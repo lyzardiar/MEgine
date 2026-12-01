@@ -4000,3 +4000,9 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
   - **环境阻塞核实**：经 `quser` 与 `Win32_VideoController` 检查，当前宿主仅有单一共享活动控制台会话 `Session 1`（`>administrator console 1 Active`）且仅连接单一活动显示输出（`AMD Radeon RX 6800 XT · 3840×2160`），不具备独立第二交互式桌面会话（前台拉窗注入物理鼠标会抢占用户当前焦点）与双物理显示器混合 DPI 硬件拓扑。
   - **待测项恢复条件**：① **`DESK-UA-DRAG`**（物理鼠标跨面板／Dock 页签拖放、系统焦点切换与中文 IME 切片命名）：待具备独立交互式 Windows 会话及匹配候选 `me-editor.exe` 时执行；② **`DESK-UA-DPI`**（`100% ↔ 125%/150%` 双屏实时拖窗触发 `WindowEvent::ScaleFactorChanged`）：待具备双显示器混合缩放的独立交互式 Windows 会话时，拖动打开 `1:1` 预览与 `Pixel Perfect` `Game` 视口的编辑器窗口跨屏核验实时重算。
 - **批次计数说明**：本条挂接批次 13 条目 `task_f35859b7`（固定候选 `2295bea`），属实现后视觉与交互复验回执，不增加功能测试批次计数（批次 13 已按 **3/3** 结算）。
+
+## 3D GPU 骨骼蒙皮资产烘焙（`subtask_0a5ece13`）
+
+- 变更路径包括 `crates/me-asset/src/gltf_skin.rs`、`crates/me-asset/src/gltf_skin/`、`crates/me-asset/src/cooker.rs` 和 `crates/me-asset/src/lib.rs`。资产层提供蒙皮烘焙、v5 缓存和 Reimport 入口。
+- 定向检查通过。`cargo check --locked -p me-asset --message-format=short` 退出 0，`cargo test --locked -q -p me-asset gltf_skin` 通过 14 项、失败 0 项。覆盖 48B／24B 布局、静态 v4 兼容、多 Primitive 对齐、逆序关节和 IBM、独立 TRS 插值、权重门禁、降级提示、外部缓冲更新、缓存重开与损坏回退。生成式夹具运行结束后清理。
+- 固定候选待批次验证。在同一候选中选择 `TwoJointBar.glb` 查看 Rig／Animation，实例化双实例后验证相同网格、不同时点的双端姿态。用 `InvalidWeightsBar.glb` 核对首个违规顶点、Editor 绑定姿态回退和 Player 启动拒绝。覆盖修复后的源资产并执行 Reimport，核对诊断清除和恢复蒙皮。执行方法见 [3D 蒙皮 UE 规格 §6](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。

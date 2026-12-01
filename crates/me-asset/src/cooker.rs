@@ -87,13 +87,15 @@ pub struct CookedTexture {
 
 /// Packed 48-byte GPU vertex (`pos`, `normal`, `uv`, `tangent`).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct CookedVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub tangent: [f32; 4],
 }
+
+const _: () = assert!(size_of::<CookedVertex>() == 48);
 
 #[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
 #[rkyv(derive(Debug))]
@@ -106,7 +108,7 @@ struct CookedMeshHeader {
     sphere_radius: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct CookedMesh {
     pub vertices: Vec<CookedVertex>,
     pub indices: Vec<u32>,
@@ -211,7 +213,7 @@ fn encode_mcook(header_bytes: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetErr
     Ok(file_bytes)
 }
 
-fn read_mcook_parts(path: &Path) -> Result<(Vec<u8>, Vec<u8>), AssetError> {
+pub(crate) fn read_mcook_parts(path: &Path) -> Result<(Vec<u8>, Vec<u8>), AssetError> {
     let file = File::open(path)?;
     // SAFETY: `.mcook` artifacts are written atomically via rename and immutable once published.
     let mmap = unsafe { Mmap::map(&file)? };
@@ -482,12 +484,20 @@ pub fn cook_gltf_mesh(
 pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetError> {
     let (doc, buffers, _) =
         gltf::import(gltf_path).map_err(|e| AssetError::Gltf(e.to_string()))?;
+    Ok(cook_gltf_geometry(doc.meshes(), &buffers, |_, _| {}))
+}
+
+pub(crate) fn cook_gltf_geometry<'a>(
+    meshes: impl Iterator<Item = gltf::Mesh<'a>>,
+    buffers: &[gltf::buffer::Data],
+    mut record_vertices: impl FnMut(usize, usize),
+) -> CookedMesh {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
 
-    for mesh in doc.meshes() {
+    for mesh in meshes {
         for prim in mesh.primitives() {
             let reader = prim.reader(|b| Some(&buffers[b.index()]));
             let Some(positions) = reader.read_positions() else {
@@ -495,6 +505,7 @@ pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetErro
             };
             let base = vertices.len() as u32;
             let pos_vec: Vec<[f32; 3]> = positions.collect();
+            record_vertices(vertices.len(), pos_vec.len());
             let norm_vec: Vec<[f32; 3]> = reader
                 .read_normals()
                 .map(|it| it.collect())
@@ -552,14 +563,14 @@ pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetErro
         radius_sq = radius_sq.max(dx * dx + dy * dy + dz * dz);
     }
 
-    Ok(CookedMesh {
+    CookedMesh {
         vertices,
         indices,
         aabb_min: min,
         aabb_max: max,
         sphere_center: center,
         sphere_radius: radius_sq.sqrt(),
-    })
+    }
 }
 
 fn compute_uv_tangents(

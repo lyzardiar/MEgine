@@ -1,0 +1,335 @@
+//! glTF mesh, skin and animation cooking in right-handed, Y-up bind space.
+
+use crate::cooker::{CookedMesh, cook_gltf_geometry};
+use crate::AssetError;
+use bytemuck::{Pod, Zeroable};
+use gltf::mesh::Semantic;
+use rkyv::{Archive, Deserialize, Serialize};
+use std::path::Path;
+
+mod accessors;
+mod animation;
+mod cache;
+mod skeleton;
+#[cfg(test)]
+mod tests;
+
+pub use cache::{cached_cook_gltf_model, reimport_gltf_model};
+
+pub const MAX_SKIN_JOINTS: usize = 256;
+
+/// Adjacent to the static stream, in identical vertex order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable, Archive, Serialize, Deserialize)]
+pub struct SkinVertexData {
+    pub joints: [u16; 4],
+    pub weights: [f32; 4],
+}
+
+const _: () = assert!(size_of::<SkinVertexData>() == 24);
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedGltfModel {
+    pub mesh: CookedMesh,
+    pub skin: Option<Result<CookedSkin, SkinDiagnostic>>,
+    pub warnings: Vec<SkinDiagnostic>,
+}
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedSkin {
+    pub vertices: Vec<SkinVertexData>,
+    pub joints: CookedSkeleton,
+    pub clips: Vec<CookedAnimClip>,
+}
+
+/// Stable topological order. Every parent index precedes its children.
+pub type CookedSkeleton = Vec<CookedJoint>;
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedJoint {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub rest_pose: CookedJointPose,
+    pub inverse_bind_matrix: [[f32; 4]; 4],
+}
+
+#[derive(Clone, Copy, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedJointPose {
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
+pub enum CookedAnimInterpolation {
+    Step,
+    Linear,
+}
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedAnimChannel<const N: usize> {
+    pub times: Vec<f32>,
+    pub values: Vec<[f32; N]>,
+    pub interpolation: CookedAnimInterpolation,
+}
+
+#[derive(Clone, Debug, Default, Archive, Serialize, Deserialize)]
+pub struct CookedJointTrack {
+    pub joint_index: usize,
+    pub translation: Option<CookedAnimChannel<3>>,
+    pub rotation: Option<CookedAnimChannel<4>>,
+    pub scale: Option<CookedAnimChannel<3>>,
+}
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedAnimClip {
+    pub name: String,
+    pub duration: f32,
+    pub tracks: Vec<CookedJointTrack>,
+    pub source_animation_index: usize,
+    pub cubic_spline_downgraded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
+pub enum SkinDiagnosticCode {
+    InvalidSkeleton,
+    JointLimitExceeded,
+    InvalidInverseBindMatrix,
+    InvalidSkinAttributes,
+    InvalidWeights,
+    JointIndexOutOfRange,
+    ZeroWeightSum,
+    UnnormalizedWeights,
+    InvalidAnimation,
+    ExtraInfluencesTruncated,
+    CubicSplineDowngraded,
+}
+
+/// Vertex indices refer to the merged static stream; joint indices in source
+/// diagnostics refer to the original glTF skin.joints array.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Archive, Serialize, Deserialize)]
+pub struct SkinDiagnosticLocation {
+    pub skin_index: u32,
+    pub mesh_index: Option<usize>,
+    pub primitive_index: Option<usize>,
+    pub vertex_index: Option<usize>,
+    pub joint_index: Option<usize>,
+    pub node_index: Option<usize>,
+    pub animation_index: Option<usize>,
+    pub channel_index: Option<usize>,
+    pub influence_slot: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Archive, Serialize, Deserialize, thiserror::Error)]
+#[error("{code:?}: {message} ({location:?})")]
+pub struct SkinDiagnostic {
+    pub code: SkinDiagnosticCode,
+    pub location: SkinDiagnosticLocation,
+    pub message: String,
+}
+
+impl SkinDiagnosticLocation {
+    fn diagnostic(self, code: SkinDiagnosticCode, message: impl Into<String>) -> SkinDiagnostic {
+        SkinDiagnostic { code, location: self, message: message.into() }
+    }
+}
+
+/// Cook the given skin and its bound meshes. A static document uses skin index 0.
+/// Invalid skins still return the available static geometry in mesh bind space.
+pub fn cook_gltf_model(path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+    Source::read(path)?.cook(skin_index)
+}
+
+struct Source {
+    bytes: Vec<u8>,
+    document: gltf::Document,
+    buffers: Vec<gltf::buffer::Data>,
+}
+
+impl Source {
+    fn read(path: &Path) -> Result<Self, AssetError> {
+        let bytes = std::fs::read(path)?;
+        // Geometry and skin references are validated where consumed so a malformed
+        // skin or animation can still return a static mesh.
+        let gltf::Gltf { document, mut blob } = gltf::Gltf::from_slice_without_validation(&bytes)
+            .map_err(|error| AssetError::Gltf(error.to_string()))?;
+        let base = path.parent().unwrap_or_else(|| Path::new(""));
+        let mut buffers = Vec::new();
+        for buffer in document.buffers() {
+            let source = buffer.source();
+            let data = match source {
+                gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
+                    let path = if let Some(file) = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("file:")) {
+                        Path::new(file).to_path_buf()
+                    } else {
+                        if uri.contains(':') {
+                            return Err(AssetError::Gltf(format!("unsupported buffer URI: {uri}")));
+                        }
+                        let relative = urlencoding::decode(uri).map_err(|error| AssetError::Gltf(error.to_string()))?;
+                        base.join(relative.as_ref())
+                    };
+                    gltf::buffer::Data(std::fs::read(path)?)
+                }
+                _ => gltf::buffer::Data::from_source_and_blob(source, Some(base), &mut blob)
+                    .map_err(|error| AssetError::Gltf(error.to_string()))?,
+            };
+            if data.len() < buffer.length() {
+                return Err(AssetError::Gltf(format!("buffer {} is shorter than byteLength {}", buffer.index(), buffer.length())));
+            }
+            buffers.push(data);
+        }
+        Ok(Self { bytes, document, buffers })
+    }
+
+    fn cook(&self, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+        use SkinDiagnosticCode::InvalidSkeleton;
+
+        let location = SkinDiagnosticLocation { skin_index, ..Default::default() };
+        let json = self.document.as_json();
+        let selected_skin = json.skins.get(skin_index as usize);
+        let static_model = skin_index == 0 && json.skins.is_empty() && json.nodes.iter().all(|node| node.skin.is_none());
+        let mut bound_meshes = vec![false; json.meshes.len()];
+        let mut bad_binding = None;
+        for (node_index, node) in json.nodes.iter().enumerate() {
+            if node.skin.is_none_or(|skin| skin.value() != skin_index as usize) {
+                continue;
+            }
+            if let Some(slot) = node.mesh.and_then(|mesh| bound_meshes.get_mut(mesh.value())) {
+                *slot = true;
+            } else if bad_binding.is_none() {
+                bad_binding = Some(node_index);
+            }
+        }
+        let has_bound_meshes = bound_meshes.iter().any(|bound| *bound);
+        let meshes = || self.document.meshes().filter(|mesh| !has_bound_meshes || bound_meshes[mesh.index()]);
+        let primitives: Vec<_> = meshes().flat_map(|mesh| {
+                let mesh_index = mesh.index();
+                mesh.primitives().map(move |primitive| (mesh_index, primitive))
+            })
+            .collect();
+        for (mesh_index, primitive) in &primitives {
+            self.validate_geometry(*mesh_index, primitive)?;
+        }
+        let mut spans = Vec::with_capacity(primitives.len());
+        let mesh = cook_gltf_geometry(meshes(), &self.buffers, |first, count| spans.push((first, count)));
+        if !valid_mesh(&mesh) {
+            return Err(AssetError::Gltf("invalid static glTF geometry or bounds".into()));
+        }
+        let mut warnings = Vec::new();
+        let skin = if static_model {
+            None
+        } else if selected_skin.is_none() {
+            Some(Err(location.diagnostic(InvalidSkeleton, "skin index does not exist")))
+        } else if let Some(node_index) = bad_binding {
+            let location = SkinDiagnosticLocation { node_index: Some(node_index), ..location };
+            Some(Err(location.diagnostic(InvalidSkeleton, "skin node has no valid mesh binding")))
+        } else if !has_bound_meshes || mesh.vertices.is_empty() {
+            Some(Err(location.diagnostic(InvalidSkeleton, "skin has no bound mesh geometry")))
+        } else {
+            Some(self.cook_skin(location, &primitives, &spans, &mut warnings))
+        };
+        Ok(CookedGltfModel { mesh, skin, warnings })
+    }
+
+    fn cook_skin(
+        &self,
+        location: SkinDiagnosticLocation,
+        primitives: &[(usize, gltf::Primitive<'_>)],
+        spans: &[(usize, usize)],
+        warnings: &mut Vec<SkinDiagnostic>,
+    ) -> Result<CookedSkin, SkinDiagnostic> {
+        let rig = skeleton::cook(self, location)?;
+        let mut vertices = Vec::new();
+        for ((mesh_index, primitive), &(first, count)) in primitives.iter().zip(spans) {
+            let location = SkinDiagnosticLocation { mesh_index: Some(*mesh_index), primitive_index: Some(primitive.index()), ..location };
+            self.append_skin_vertices(primitive, (first, count), &rig.to_topo, location, &mut vertices, warnings)?;
+        }
+        let clips = animation::cook(self, &rig, location, warnings)?;
+        Ok(CookedSkin { vertices, joints: rig.joints, clips })
+    }
+
+    fn append_skin_vertices(
+        &self,
+        primitive: &gltf::Primitive<'_>,
+        (first, count): (usize, usize),
+        to_topo: &[u16],
+        location: SkinDiagnosticLocation,
+        vertices: &mut Vec<SkinVertexData>,
+        warnings: &mut Vec<SkinDiagnostic>,
+    ) -> Result<(), SkinDiagnostic> {
+        use gltf::accessor::{DataType::*, Dimensions::Vec4};
+        use gltf::json::validation::Checked::Valid;
+        use SkinDiagnosticCode::*;
+
+        let mesh = &self.document.as_json().meshes[location.mesh_index.unwrap()];
+        let attrs = &mesh.primitives[primitive.index()].attributes;
+        if attrs.keys().any(|key| matches!(key, Valid(Semantic::Joints(set) | Semantic::Weights(set)) if *set > 0)) {
+            warn_once(warnings, location.diagnostic(ExtraInfluencesTruncated, "joint influences beyond the first four were discarded"));
+        }
+        let has_extra_set = attrs.keys().any(|key| {
+            matches!(key, Valid(Semantic::Weights(set)) if *set > 0 && attrs.contains_key(&Valid(Semantic::Joints(*set))))
+        });
+        let attribute_error = || location.diagnostic(InvalidSkinAttributes, "expected JOINTS_0 and WEIGHTS_0 for every POSITION");
+        let joint_accessor = attrs.get(&Valid(Semantic::Joints(0))).and_then(|index| self.checked_accessor(*index, Vec4, &[U8, U16]));
+        let weight_accessor = attrs.get(&Valid(Semantic::Weights(0))).and_then(|index| self.checked_accessor(*index, Vec4, &[F32, U8, U16]));
+        let (Some(joint_accessor), Some(weight_accessor)) = (joint_accessor, weight_accessor) else {
+            return Err(attribute_error());
+        };
+        if joint_accessor.count() != count || weight_accessor.count() != count || joint_accessor.normalized()
+            || weight_accessor.normalized() != (weight_accessor.data_type() != F32)
+        {
+            return Err(attribute_error());
+        }
+        let reader = primitive.reader(|buffer| Some(&self.buffers[buffer.index()]));
+        let joints = reader.read_joints(0).ok_or_else(attribute_error)?.into_u16();
+        let weights = reader.read_weights(0).ok_or_else(attribute_error)?.into_f32();
+        for (index, (mut joints, mut weights)) in joints.zip(weights).enumerate() {
+            let location = SkinDiagnosticLocation { vertex_index: Some(first + index), ..location };
+            for (slot, (joint, &weight)) in joints.iter_mut().zip(&weights).enumerate() {
+                let slot_location = SkinDiagnosticLocation { influence_slot: Some(slot), ..location };
+                if !weight.is_finite() || weight < 0.0 {
+                    return Err(slot_location.diagnostic(InvalidWeights, format!("invalid weight {weight}")));
+                }
+                if weight == 0.0 {
+                    *joint = 0;
+                    continue;
+                }
+                let joint_index = usize::from(*joint);
+                *joint = *to_topo.get(joint_index).ok_or_else(|| {
+                    SkinDiagnosticLocation { joint_index: Some(joint_index), ..slot_location }
+                        .diagnostic(JointIndexOutOfRange, format!("active joint {joint_index} exceeds {} joints", to_topo.len()))
+                })?;
+            }
+            let sum = weights.iter().sum::<f32>();
+            if sum <= 1e-4 {
+                return Err(location.diagnostic(ZeroWeightSum, format!("weight sum {sum} is too small")));
+            }
+            // Discarding additional influences can lower the retained sum below 0.99.
+            if sum > 1.01 || (sum < 0.99 && !has_extra_set) {
+                return Err(location.diagnostic(UnnormalizedWeights, format!("weight sum {sum} is outside the tolerance")));
+            }
+            for weight in &mut weights {
+                *weight /= sum;
+            }
+            vertices.push(SkinVertexData { joints, weights });
+        }
+        if vertices.len() != first + count {
+            return Err(attribute_error());
+        }
+        Ok(())
+    }
+}
+
+fn warn_once(warnings: &mut Vec<SkinDiagnostic>, diagnostic: SkinDiagnostic) {
+    if warnings.iter().all(|existing| existing.code != diagnostic.code) {
+        warnings.push(diagnostic);
+    }
+}
+
+fn valid_mesh(mesh: &CookedMesh) -> bool {
+    mesh.vertices.len() <= u32::MAX as usize && mesh.indices.iter().all(|&index| (index as usize) < mesh.vertices.len())
+        && bytemuck::cast_slice::<_, f32>(&mesh.vertices).iter().all(|value| value.is_finite())
+        && mesh.aabb_min.iter().chain(&mesh.aabb_max).chain(&mesh.sphere_center).all(|value| value.is_finite())
+        && mesh.sphere_radius.is_finite() && mesh.sphere_radius >= 0.0
+        && mesh.aabb_min.iter().zip(&mesh.aabb_max).all(|(min, max)| min <= max)
+}

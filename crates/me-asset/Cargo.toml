@@ -23,5 +23,6 @@ intel_tex_2.workspace = true
 zstd.workspace = true
 memmap2.workspace = true
 gltf.workspace = true
+urlencoding = "2"
 image.workspace = true
 etagere.workspace = true

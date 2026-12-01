@@ -14,6 +14,7 @@ pub use animation_index::AnimationAssetIndex;
 
 pub mod cooker;
 mod file;
+pub mod gltf_skin;
 pub mod material;
 pub mod meta;
 mod rule_tile;
