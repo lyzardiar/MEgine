@@ -200,7 +200,7 @@ impl PlayerCanvas {
     fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(PLAYER_VIEW_ID, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.layout_frame_with_text(world, view, None);
+            canvas.layout_frame(world, view);
             canvas.take_content_fit_diagnostics();
             canvas.take_diagnostics();
         });
