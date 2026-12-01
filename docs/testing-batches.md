@@ -4382,6 +4382,7 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 - 基线 `f48984e`，复用 `696b9e0` 的法线配对、线性图集、散图回退和 Cook。合入 `548e686`、`1eb86d2`、`0bac623`、`a74ca1f` 与 `487effb` 的实现及用例。归档冻结 `MSCENE24`，新写 `MSCENE25`，保留 v24 相机、v23 粒子翻页及历史读档。法线强度和点光高度默认 `1.0`。v24 固定见证 SHA-256 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。
 - `crates/me-{gpu,render}/` 接入四切片方向 LightMap、独立 UV 和双页相邻合批。`World2dDraw` 保持 Sprite、瓦片及粒子的画家序，Canvas Overlay 独立合成。`crates/me-{editor,player}/` 共用绘制路径，编辑器接通侧车、图集、Scene 预览、Inspector 事务和 Frame Debugger。`assets/sprite-normal-lighting-2d/` 提供四场景和十对资产及侧车。
 - 静态检查通过 `git diff --cached --check`、`npm.cmd run check:asset-meta`、`python -B scripts/check-arch.py` 和 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures`。39 个闭式像素真值与规格一致，架构门禁报告 17 项既有文件长度软警告。
+- 集成提交 `d9391c0` 的按包定向检查通过 53 项、失败 0 项。`me-gpu` 8 项覆盖 MRT 与双页有序流，`me-asset` 15 项覆盖法线解析与存量侧车，`me-scene` 17 项覆盖归档、相机与光照事务，`me-render` 8 项覆盖共享世界绘制、镜像／旋转／负缩放、独立 UV、硬阴影、Overlay 及冻结图，`me-editor` 4 项覆盖实际控件和编辑历史，`me-player` 1 项覆盖预检。命令、退出码和原始日志指纹见 [定向回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_49e1fe62/receipt.json)，SHA-256 `f7c1db0d56bd2bd1aa8052002159e1f29a208b49682a03ba0ee1afe55e2d6c05`。
 - 固定 Release 双端像素、pad 2／8 与缺页回退、旧光照零退化及原生操作进入 `task_da4d63c0`／`task_8aa1b31f`。风险集中在双端 GPU 后端一致性、重新导入和 200 px 原生交互。候选入口见下方。依据 [系统规格](designs/sprite-normal-lighting-2d.md) 与 [编辑器规格](designs/sprite-normal-lighting-2d-ue.md)。
 
 ```powershell
