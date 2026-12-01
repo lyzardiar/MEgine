@@ -4477,3 +4477,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 | FA-QA-02 · 阻塞 | 同一主夹具缺少工程配置、场景、FA-01～08 两档事件真值、编辑输入和隔离变异脚本，归为一项待交付。 | 提交 1280×720／1024×768 的真值与输入，检查热重导入、缺字和回退用例。变异只在派生副本执行，并以基线前后指纹见证。 |
 
 独立静态复算 85 px 折行。标准字面行宽 85／65 px，首选 150×50。宽体行宽 85／60／30 px，首选 180×75。以上为规格预期值。当前 `crates/me-player/src/canvas_events.rs` 尚无 `text_metrics`、`font_diagnostics`、`input_state` 三个 Checkpoint 字段，源码搜索无匹配退出 `1`，作为下游实跑依赖登记。字体复生成、侧车完整性、事件重放、变异隔离、闭包及双端像素均未执行。本轮仅提交审查台账，未新建子任务。
+
+### Canvas 项目字体返工交付核对（task_47d99a79）
+
+签收 `b432e76` 缺件审查，原回执 SHA-256 与工作区规格指纹均匹配。当前核对基线仍为 `746624d`。远端 45 个分支头均有本地提交对象，按交付路径查阅本地 Git 历史与跟踪清单均无命中。工作区中 `assets/canvas-font-assets/` 和 `crates/me-asset/src/font_fixture_builder.rs` 仍缺件，几何字体／闭包与 FA 场景／度量真值两项修正尚无可复验提交。Player Checkpoint 的三项字段查询仍无匹配，退出 `1`。[返工核对](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/retest-preflight.json) · [原联合审查](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review.json)
+
+维持 FA-QA-01／02 阻塞级别。字体复生成、资产配对、两档真值和隔离变异复验本轮未执行。两项修正交付并通过上述检查后，再向 `task_4bbc6c87` 移交以汇合实现候选。本轮没有新建子任务。
