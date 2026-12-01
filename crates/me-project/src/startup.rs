@@ -1,4 +1,4 @@
-use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, atomic_ron};
+use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, active_lock::{ActiveRole, SharedProjectLock}, atomic_ron};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,12 @@ impl Role {
             Self::Player => "player",
             Self::Cli => "cli",
         }
+    }
+}
+
+impl From<Role> for ActiveRole {
+    fn from(role: Role) -> Self {
+        match role { Role::Editor => Self::Editor, Role::Player => Self::Player, Role::Cli => Self::Cli }
     }
 }
 
@@ -89,6 +95,7 @@ pub struct LaunchReport {
 pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
+    activity: Option<SharedProjectLock>,
 }
 
 impl StartupReporter {
@@ -99,6 +106,7 @@ impl StartupReporter {
         let project = if path.is_some() { project.canonicalize().unwrap_or_else(|_| project.into()) } else { project.into() };
         Ok(Self {
             path,
+            activity: None,
             report: LaunchReport {
                 schema_version: SCHEMA_VERSION, pid: std::process::id(), role,
                 engine_version: ENGINE_VERSION.into(), build_id: BUILD_ID.into(),
@@ -119,7 +127,19 @@ impl StartupReporter {
         Ok(())
     }
 
-    pub fn ready(&mut self) -> Result<()> { self.publish(None) }
+    pub fn acquire_project_activity(&mut self, root: &Path) -> Result<()> {
+        if self.activity.is_none() {
+            self.activity = Some(SharedProjectLock::acquire(root, self.report.role.into(), "Run")?);
+        }
+        Ok(())
+    }
+
+    pub fn ready(&mut self) -> Result<()> {
+        if self.requested() && self.activity.is_none() {
+            return Err(ProjectError::new("InvalidLaunchReceipt", "Ready requires a project activity lock"));
+        }
+        self.publish(None)
+    }
 
     pub fn failed(&mut self, error: &ProjectError) -> Result<()> { self.publish(Some(error)) }
 
@@ -137,5 +157,37 @@ impl StartupReporter {
         atomic_ron(path, &self.report, false)?;
         self.path = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{StagingDir, active_lock::{CacheLockState, ExclusiveProjectLock, probe_active_sessions}};
+    use std::fs;
+
+    #[test]
+    fn startup_activity_survives_ready_for_both_runtime_roles() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd");
+        fs::create_dir_all(&base).unwrap();
+        let fixture = StagingDir::new(&base).unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        for role in [Role::Editor, Role::Player] {
+            let receipt = root.join(format!("{}.ron", role.flag()));
+            let mut reporter = StartupReporter::new(Some(receipt.clone()), role, &root, Some(Path::new("Main.mscene.ron"))).unwrap();
+            assert_eq!(reporter.ready().unwrap_err().code, "InvalidLaunchReceipt");
+            reporter.acquire_project_activity(&root).unwrap();
+            reporter.ready().unwrap();
+            let report: LaunchReport = ron::from_str(&fs::read_to_string(receipt).unwrap()).unwrap();
+            let (state, holders) = probe_active_sessions(&root).unwrap();
+            assert_eq!(state, CacheLockState::ActiveShared);
+            assert_eq!(holders.len(), 1);
+            assert_eq!((holders[0].pid, holders[0].role), (report.pid, role.into()));
+            assert_eq!(report.status, LaunchStatus::Ready);
+            let maintenance = || ExclusiveProjectLock::acquire(&root, ActiveRole::Hub, "Clean", None);
+            assert_eq!(maintenance().err().unwrap().code, "CacheInUse");
+            drop(reporter);
+            assert!(maintenance().is_ok());
+        }
     }
 }

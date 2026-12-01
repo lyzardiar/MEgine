@@ -30,6 +30,9 @@ impl ProjectError {
     pub fn at(code: &str, path: &std::path::Path, message: impl std::fmt::Display) -> Self {
         Self::new(code, format!("{}: {message}", cache_paths::display(path)))
     }
+    pub fn is_activity_conflict(&self) -> bool {
+        matches!(self.code.as_str(), "CacheInUse" | "CacheMaintenanceInProgress")
+    }
 }
 
 impl std::fmt::Display for ProjectError {

@@ -38,8 +38,28 @@ fn main() {
     println!("{}", exe.parent().unwrap().file_name().unwrap().to_string_lossy());
     let report = format!("(schema_version:{schema},pid:{pid},role:{role},engine_version:{version:?},build_id:{build:?},project:{project:?},scene:{scene:?},status:{status},error_code:{code},message:None)");
     let temporary = result.with_extension("tmp");
+    let activity = (behavior == "handoff").then(|| {
+        let library = project.join("Library");
+        let sentinel = fs::File::options().read(true).write(true).open(library.join(".project-active.lock")).unwrap();
+        sentinel.try_lock_shared().unwrap();
+        let session_path = library.join(".active-sessions").join(format!("{pid}-c0ffee00.ron"));
+        fs::write(&session_path, format!("(schema_version:{schema},pid:{pid},role:{role},mode:Shared,operation:\"Run\",engine_version:{version:?},build_id:{build:?},started_at_ms:0)")).unwrap();
+        let session = fs::File::open(&session_path).unwrap();
+        session.try_lock_shared().unwrap();
+        (sentinel, session, session_path)
+    });
     fs::write(&temporary, report).unwrap();
-    fs::rename(temporary, result).unwrap();
+    fs::rename(temporary, &result).unwrap();
+    if matches!(behavior.as_str(), "handoff" | "unlocked-ready") {
+        for _ in 0..1200 {
+            if result.with_extension("exit").is_file() { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    if let Some((_sentinel, session, session_path)) = activity {
+        drop(session);
+        fs::remove_file(session_path).unwrap();
+    }
 }
 
 fn scaffold(args: &[std::ffi::OsString], engine: &std::path::Path, version: &str, build: &str, schema: u32) {

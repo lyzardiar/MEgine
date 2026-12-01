@@ -4472,3 +4472,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 变更路径为 `crates/me-project/src/{cache_paths,cache_inspect,active_lock,cache_journal,cache_platform,cache_verify}.rs`、`crates/me-hub/src/{cache_tx,cache_process,cli,launch_runner}.rs`、`crates/me-cli/src/{cook,main}.rs`、`crates/me-asset/src/cooker/sprite.rs` 及 Editor／Player 的启动入口。维护命令复用同一排他事务，供原生 Hub 状态层接入阶段回调与取消标志。Cook 同时校验父进程、排他锁侧写与事务日志，并在自身仍存活时持有可探测的租约。
 - 单包定向场景覆盖四类统计和字节守恒、旧工程无 Library 零落盘、联接点和共享句柄阻断、只读硬链接保护、四种重启形态，以及子进程必先退出的取消／超时／失败回滚。命令为 `cargo test -q -p me-project --lib cache_`、`cargo test -q -p me-hub --bin me-hub cache_tx::tests`，CLI／Editor／Player 分别做 `cargo check -p <包名> --message-format=short`。本地回执路径为 `tmp/docs-artifacts/testing-batches/hub-cache-subtask-597adbd3/receipt.ron`。
 - 待批次用集成后的固定四程序执行 HC-01～08、HCU-01～10。重点覆盖真实 Cook 连续两轮生成图集、超长路径、匹配 Ready 后才写入最近打开时间、离屏界面取消和重启后的启动回归。回收一旦进入物理删除阶段，再启动时只允许继续清退该隔离树。
+
+## 四端工程活动锁与 Ready 交接（`subtask_3024a5fd`）
+
+变更涉及 `crates/me-project/src/{lib,startup}.rs`、`crates/me-hub/src/{launch_runner,state/retry_child,state/retry_tests}.rs`、`crates/me-editor/src/{main,project_startup}.rs`、`crates/me-player/src/main.rs` 和 `crates/me-cli/{src/main.rs,src/cook.rs,src/sprite_normals/authored.rs,tests/project_templates.rs,tests/sprite_normal.rs}`。运行中子进程交接需要身份相符的 Ready 和会话侧写，启动失败或取消仍由 Attempt 排空子进程。维护委托沿用共享库的父进程、事务与日志校验，必需资产错误汇总返回，允许可选法线平面回退。
+
+- 定向检查使用 `cargo test -p me-project --lib startup_activity_survives_ready_for_both_runtime_roles`、`cargo test -p me-hub activity_lock_overlaps_matching_ready_and_survives_through_child_exit`、`cargo test -p me-cli --test project_templates activity_` 和 `cargo test -p me-cli --test sprite_normal sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblocking`。另单包检查 Editor 和 Player。回执位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
+- 固定候选的 HC-02、HC-05 和 HC-06 批次验证见本节上方命令。重点核对真实 Editor／Player 离屏 Ready、并发占用下缓存保全、重建成功与回滚。启动握手用例使用后台夹具进程，实体窗口生命周期由 QA 独立验证。

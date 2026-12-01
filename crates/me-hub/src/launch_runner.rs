@@ -2,7 +2,7 @@
 
 use crate::{catalog::Store, install::{hide_console, select}};
 use me_project::{EngineInfo, LaunchReport, LaunchStatus, Project, ProjectError, Result, Role, SCHEMA_VERSION, SceneLocation, unique_id};
-use me_project::active_lock::{ActiveRole, CacheLockConflict, SharedProjectLock};
+use me_project::active_lock::{ActiveRole, CacheLockConflict, LockMode, SharedProjectLock, probe_active_sessions};
 use serde::Serialize;
 use std::{collections::hash_map::DefaultHasher, fs::{self, File}, hash::{Hash, Hasher}, path::{Path, PathBuf}, process::{Child, Command, ExitStatus, Stdio}, time::{Duration, Instant}};
 
@@ -96,7 +96,7 @@ impl Attempt {
     }
 
     pub fn poll(&mut self) -> Poll {
-        let status = match self.child.try_wait() {
+        let mut status = match self.child.try_wait() {
             Ok(status) => status,
             Err(err) => return Poll::Finished(Err(self.failure("ExitedBeforeReady", err.to_string()))),
         };
@@ -109,9 +109,26 @@ impl Attempt {
                 let code = report.error_code.as_deref().unwrap_or("SceneLoadFailed");
                 return Poll::Finished(Err(self.failure(code, report.message.unwrap_or_default())));
             }
+            if self.cache_lock.is_some() {
+                if status.is_none() {
+                    match self.child_has_activity(&report) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            // A headless child may be closing its lock as its process exits.
+                            status = match self.child.try_wait() {
+                                Ok(Some(status)) => Some(status),
+                                Ok(None) if Instant::now() < self.deadline => return Poll::Pending,
+                                Ok(None) => return Poll::Finished(Err(self.failure("InvalidLaunchReceipt", "Ready child has no live project activity lock"))),
+                                Err(err) => return Poll::Finished(Err(self.failure("ExitedBeforeReady", err.to_string()))),
+                            };
+                        }
+                        Err(err) => return Poll::Finished(Err(err)),
+                    }
+                }
+                self.cache_lock.take();
+            }
             if !self.request.headless || status.is_some_and(|status| status.success()) {
                 self.finished = true;
-                self.cache_lock.take();
                 let result = self.store.record_ready(&self.project).map(|_| report)
                     .map_err(|error| Failure { error, attempt_dir: Some(self.dir.clone()), lock_conflict: None });
                 return Poll::Finished(result);
@@ -122,6 +139,13 @@ impl Attempt {
             return Poll::Finished(Err(self.exited(status)));
         }
         if Instant::now() >= self.deadline { Poll::Timeout } else { Poll::Pending }
+    }
+
+    fn child_has_activity(&self, report: &LaunchReport) -> std::result::Result<bool, Failure> {
+        let (_, holders) = probe_active_sessions(&self.project.root).map_err(|err| self.failure("InvalidLaunchReceipt", err.to_string()))?;
+        Ok(holders.iter().any(|holder| holder.pid == report.pid && holder.role == report.role.into()
+            && holder.mode == LockMode::Shared && holder.operation == "Run"
+            && holder.engine_version == report.engine_version && holder.build_id == report.build_id))
     }
 
     fn read_report(&self) -> std::result::Result<Option<LaunchReport>, Failure> {

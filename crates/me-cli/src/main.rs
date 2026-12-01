@@ -126,7 +126,7 @@ fn main() {
                 let token = delegation.as_deref().map(|value| value.to_str().unwrap_or_default());
                 let s = match cook::cook_locked(&d, clean, token) {
                     Ok(summary) => summary,
-                    Err(err) if matches!(err.code.as_str(), "CacheInUse" | "CacheMaintenanceInProgress") => {
+                    Err(err) if err.is_activity_conflict() => {
                         eprintln!("me-cli error: {err}");
                         std::process::exit(5);
                     }
@@ -176,16 +176,16 @@ fn main() {
                 let root = p.canonicalize().map_err(|err| format!("{}: {err}", p.display()))?;
                 let _cache_lock = match me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build") {
                     Ok(lock) => lock,
-                    Err(err) if err.code == "CacheMaintenanceInProgress" => {
+                    Err(err) if err.is_activity_conflict() => {
                         eprintln!("me-cli error: {err}");
                         std::process::exit(5);
                     }
                     Err(err) => return Err(err.to_string()),
                 };
                 let (s, manifest) = match target {
-                    export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir)?,
-                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir)?,
-                    export::ExportTarget::Android => export::export_android(&p, &out_dir)?,
+                    export::ExportTarget::Windows => build_cmd::build_project(&root, &out_dir)?,
+                    export::ExportTarget::WebWasm => export::export_web_wasm(&root, &out_dir)?,
+                    export::ExportTarget::Android => export::export_android(&root, &out_dir)?,
                 };
                 println!(
                     "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",

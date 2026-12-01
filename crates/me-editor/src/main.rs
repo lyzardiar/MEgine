@@ -190,7 +190,6 @@ const RESIZE_BAND: f64 = 5.0;
 struct NativeEditorRunner {
     app: App,
     startup_scene: Option<std::path::PathBuf>,
-    startup_reporter: me_project::StartupReporter,
     startup_error: Option<me_project::ProjectError>,
     editor_state: EditorState,
     controls: EditorInputController,
@@ -203,6 +202,7 @@ struct NativeEditorRunner {
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
     compositor: Option<EditorCompositor>,
+    startup_reporter: me_project::StartupReporter,
 }
 
 impl NativeEditorRunner {
@@ -602,12 +602,12 @@ fn main() {
     }
     if let Err(err) = run_editor(&args_os) {
         eprintln!("me-editor: {err}");
-        std::process::exit(if err.code == "CacheMaintenanceInProgress" { 5 } else { 1 });
+        std::process::exit(if err.is_activity_conflict() { 5 } else { 1 });
     }
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, cache_lock: _cache_lock } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics {

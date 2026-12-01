@@ -187,7 +187,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         let authored = match authored {
             Some(authored) => authored,
             None => {
-                collected = AuthoredSprites::collect(project_dir, sprites)?;
+                collected = AuthoredSprites::collect_for_cook(project_dir, sprites)?;
                 &collected
             }
         };
@@ -316,30 +316,31 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
             });
         }
     });
-    let errs = errors.lock().unwrap();
-    if clean_cache && !errs.is_empty() {
-        let mut errors = errs.clone();
-        errors.sort_unstable();
-        return Err(errors.join("\n"));
-    }
-    if !errs.is_empty() {
+    let mut errs = errors.lock().unwrap();
+    if !clean_cache && !errs.is_empty() {
         tracing::warn!(count = errs.len(), first = %errs[0], "some assets failed to cook");
+        errs.clear();
     }
     let mut sprite_failures = sprite_errors.lock().unwrap();
     if !sprite_failures.is_empty() {
         sprite_failures.sort_unstable();
-        let errors: Vec<_> = sprite_failures.iter().map(|(relative, error)| {
+        errs.extend(sprite_failures.iter().map(|(relative, error)| {
             let dependents: Vec<_> = tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative)
                 .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id))
                 .chain(rule_tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative).map(|dep| {
                     format!("RuleTile {} (GUID {}, {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, rule_label(dep.rule_id), dep.sprite.guid, dep.sprite.slice_id)
                 })).collect();
             if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) }
-        }).collect();
-        return Err(errors.join("; "));
+        }));
+    }
+    if !errs.is_empty() {
+        errs.sort_unstable();
+        return Err(errs.join("\n"));
     }
     let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
-    if delegated && atlases.len() != items.iter().filter(|item| matches!(item, SourceItem::Atlas { .. })).count() {
+    // A skipped atlas can contain an unavailable optional normal. Baking still
+    // validates every required atlas and the Hub verifies the published catalog.
+    if delegated && sprite_normals.unavailable.is_empty() && atlases.len() != items.iter().filter(|item| matches!(item, SourceItem::Atlas { .. })).count() {
         return Err("Cook did not rebuild every authored Sprite Atlas".into());
     }
     sprite_normals.report();

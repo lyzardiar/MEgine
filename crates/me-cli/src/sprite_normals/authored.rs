@@ -20,19 +20,37 @@ pub(crate) struct AuthoredSprites {
 
 impl AuthoredSprites {
     pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
+        Self::collect_impl(project, sprites, true)
+    }
+
+    pub(crate) fn collect_for_cook(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
+        Self::collect_impl(project, sprites, false)
+    }
+
+    fn collect_impl(project: &Path, sprites: &SpriteAssetIndex, require_startup_scene: bool) -> Result<Self, String> {
         let scenes = me_project::asset_mount(project).join("scenes");
         let scene_dir = scenes.strip_prefix(project).expect("asset mount is inside project").to_path_buf();
         let mut startup = scene_dir.join("Main.mscene.ron");
         if project.join(me_project::PROJECT_FILE).is_file() {
             let manifest = me_project::Project::open(project).map_err(|err| err.to_string())?;
             let role = if manifest.manifest.startup_scene.ends_with(".mscene") { me_project::Role::Editor } else { me_project::Role::Player };
-            startup = manifest.scene(None, role, false).map_err(|err| err.to_string())?.relative;
+            match manifest.scene(None, role, false) {
+                Ok(scene) => startup = scene.relative,
+                Err(err) if !require_startup_scene && err.code == "StartupSceneMissing" => {
+                    startup = me_project::relative_path(Path::new(&manifest.manifest.startup_scene)).map_err(|err| err.to_string())?;
+                }
+                Err(err) => return Err(err.to_string()),
+            }
         } else if !project.join(&startup).is_file() && project.join(startup.with_extension("bin")).is_file() {
             startup.set_extension("bin");
         }
         let mut paths = BTreeSet::new();
         scene_paths(project, &scene_dir, &mut paths)?;
-        if !startup.starts_with(&scene_dir) && (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) { paths.insert(startup.clone()); }
+        if !startup.starts_with(&scene_dir) && (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin"))
+            && (require_startup_scene || project.join(&startup).is_file())
+        {
+            paths.insert(startup.clone());
+        }
         let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
         let mut world = World::new();
         let mut drivers = Vec::new();

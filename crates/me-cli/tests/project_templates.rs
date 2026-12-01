@@ -226,6 +226,76 @@ fn empty_template_is_camera_only_and_cooks_and_builds_without_scripts() {
 }
 
 #[test]
+fn activity_modes_block_only_incompatible_cli_operations() {
+    use me_project::active_lock::{ActiveRole, ExclusiveProjectLock, HUB_LOCK_TX, SharedProjectLock};
+
+    let base = test_dir();
+    let project = create(&base.path().join("Activity"), &["--template", "empty"]);
+    let cook = |clean: bool| {
+        let mut command = cli();
+        command.arg("cook").arg(&project.root).env_remove(HUB_LOCK_TX);
+        if clean { command.arg("--clean"); }
+        command
+    };
+    let out = base.path().join("package");
+    let build = || cli().arg("build").arg(&project.root).arg("--out").arg(&out).output().unwrap();
+    let expect = |output, code, diagnostic| {
+        let output = assert_exit(output, code);
+        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{output:?}");
+    };
+    let editor = SharedProjectLock::acquire(&project.root, ActiveRole::Editor, "Run").unwrap();
+    let marker = project.root.join("Library/Cache/preserve.txt");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, b"warm cache").unwrap();
+    expect(cook(true).output().unwrap(), 5, "CacheInUse");
+    assert_eq!(fs::read(&marker).unwrap(), b"warm cache");
+    assert_exit(cook(false).output().unwrap(), 0);
+    assert_exit(build(), 0);
+    drop(editor);
+
+    let hub = ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Clean", None).unwrap();
+    expect(cook(false).output().unwrap(), 5, "CacheMaintenanceInProgress");
+    expect(build(), 5, "CacheMaintenanceInProgress");
+    expect(cook(true).output().unwrap(), 5, "CacheInUse");
+    assert_eq!(fs::read(&marker).unwrap(), b"warm cache");
+    drop(hub);
+    assert_exit(cook(true).output().unwrap(), 0);
+    assert!(!marker.exists());
+}
+
+#[test]
+fn activity_delegated_clean_requires_a_live_matching_rebuild_and_reports_required_failures() {
+    use me_project::{active_lock::{ActiveRole, ExclusiveProjectLock, HUB_LOCK_TX}, cache_journal::{CacheJournal, CacheTxMode, CacheTxStage}, unique_id};
+
+    let base = test_dir();
+    let project = create(&base.path().join("Delegation"), &["--template", "empty"]);
+    let tx = unique_id().unwrap();
+    let mut journal = CacheJournal::new(tx.clone(), CacheTxMode::Rebuild, false, false, None);
+    let lock = ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Rebuild", Some(&tx)).unwrap();
+    let cook = |id: &str| cli().arg("cook").arg(&project.root).arg("--clean")
+        .env(HUB_LOCK_TX, format!("{id}:{}", std::process::id())).output().unwrap();
+    journal.publish(&project.root).unwrap();
+    assert_exit(cook(&tx), 5);
+    journal.transition(&project.root, CacheTxStage::Rebuilding).unwrap();
+    assert_exit(cook(&unique_id().unwrap()), 5);
+    assert_exit(cook(&tx), 0);
+
+    let texture = project.assets.join("bad.png");
+    let mesh = project.assets.join("bad.gltf");
+    let sprite = project.assets.join("bad-sprite.png");
+    fs::write(&texture, b"truncated texture").unwrap();
+    fs::write(&mesh, b"truncated mesh").unwrap();
+    fs::write(&sprite, b"truncated sprite").unwrap();
+    AssetMeta::for_path("assets/bad-sprite.png", ImporterKind::Sprite).write(&sprite).unwrap();
+    let output = assert_exit(cook(&tx), 1);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(["bad.png", "bad.gltf", "bad-sprite.png"].iter().all(|path| errors.contains(path)), "{errors}");
+    assert_exit(cli().arg("cook").arg(&project.root).arg("--clean").env_remove(HUB_LOCK_TX).output().unwrap(), 5);
+    drop(lock);
+    assert_exit(cook(&tx), 5);
+}
+
+#[test]
 fn invalid_arguments_and_conflicting_or_invalid_paths_have_distinct_exit_codes() {
     let root = test_dir();
     let path = root.path().join("existing");
