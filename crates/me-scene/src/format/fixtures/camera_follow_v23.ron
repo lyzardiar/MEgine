@@ -1,0 +1,12 @@
+(
+    schema_version: 23,
+    name: "Particle Flipbook before Camera Follow",
+    entities: [(
+        stable_id: 17, name: "Emitter", tag: "", parent_id: None, sibling_index: 0,
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        particle_system_2d: Some((
+            duration: 1.25, looping: false, light_mode: Lit, seed: Fixed(23),
+            flipbook: (enabled: true, frames: [(), ()], mode: FixedFps(fps: 24.0), start_phase: FixedFrame(1), wrap: Clamp),
+        )),
+    )],
+)

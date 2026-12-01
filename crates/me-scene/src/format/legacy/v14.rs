@@ -18,6 +18,7 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 pub(super) mod particle_v17;
+pub(super) mod particle_v23;
 
 #[derive(Archive, Deserialize)]
 struct ParticleBurstV14 {
@@ -199,6 +200,7 @@ impl From<EntityV14> for EntityRecord {
             hinge_joint_2d: None,
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
+            camera_follow_2d: None,
             snapshot_record_id: None,
         }
     }

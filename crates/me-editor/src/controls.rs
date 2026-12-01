@@ -10,6 +10,8 @@ mod sprite_asset;
 mod sprite_preview;
 mod wheel;
 mod window;
+#[path = "scene_2d_gizmo_input.rs"]
+pub(crate) mod scene_2d_gizmo_input;
 
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
@@ -20,7 +22,7 @@ use crate::controls_ctx::{
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
-use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, try_begin_gizmo_drag, update_gizmo_hover, GizmoDragState};
+use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover, GizmoDragState};
 use crate::insp_widgets::fmt_num;
 use crate::panels::SCENE_ROOT_KEY;
 use crate::state::{
@@ -118,7 +120,7 @@ impl EditorInputController {
         if self.move_sprite_preview(state) { return; }
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) || crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
-        if crate::lighting_2d_input::motion(state, app, self.cursor_px) { return; }
+        if self.motion_scene_handles(state, app) { return; }
         self.tile_brush_has_pointer = true;
 
         if self.active_drag.is_some() || self.space_held {
@@ -209,6 +211,7 @@ impl EditorInputController {
                     && let Some(t) = tree
                 {
                     let over = hover_name(t, x, y);
+                    state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
                     state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&over);
                     state.hier_drop_target = if over == "HierSceneRoot" {
                         Some(SCENE_ROOT_KEY)
@@ -331,7 +334,7 @@ impl EditorInputController {
             tile_brush::release(state, app);
             return;
         }
-        if crate::lighting_2d_input::button(state, app, button, btn_state) { if button == MouseButton::Left && !btn_state.is_pressed() { self.active_drag = None; } return; }
+        if self.button_scene_handles(state, app, button, btn_state) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
@@ -427,7 +430,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::HierReparent { entity, active: true, camera_canvas, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    if crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -625,10 +628,12 @@ impl EditorInputController {
             return;
         }
 
+        if crate::inspector_camera_follow_2d::picker::click(&name, state, app) { return; }
         if !matches!(
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
         ) && !name.starts_with("Scrub_") && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
+            && !crate::inspector_camera_follow_2d::input::same_field(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
@@ -638,6 +643,8 @@ impl EditorInputController {
         if crate::inspector_skin2d::selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["AssetInsp_SpriteRig2D", "InspectorBody"]).is_some() {
             state.focus_panel = FocusPanel::Inspector;
         }
+        state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
+        if crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
         state.canvas_controls.focus = crate::inspector_image_fill_actions::is_control(&name).then(|| name.clone());
         state.physics_ui.keyboard_target = None;
         if crate::physics_2d::popup_press(&name, state, app) { return; }
@@ -739,7 +746,7 @@ impl EditorInputController {
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
             let preserve_inspector = camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
-                || state.inspected_entity().is_some_and(|e| app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
+                || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
             self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
@@ -855,7 +862,6 @@ impl EditorInputController {
         let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
         let keep_joint_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D");
         if !keep_group_menu && !keep_joint_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) { state.close_menus(); }
-        state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
@@ -920,49 +926,7 @@ impl EditorInputController {
             "CamPreset_Z" => state.set_camera_preset("Z", app),
             "CamPreset_Persp" => state.set_camera_preset("Persp", app),
             "game_view" => state.focus_panel = FocusPanel::Game,
-            "scene_view" => {
-                state.focus_panel = FocusPanel::Scene;
-                let alt = self.modifiers.alt_key();
-                if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
-                    self.tile_brush_left_held = state.tile_brush.captured();
-                    return;
-                }
-                if state.tile_brush.mode().is_some() && !self.space_held { return; }
-                if !self.space_held && !alt && self.active_drag.is_none()
-                    && crate::physics_2d::joints_gizmo::press(state, app, self.cursor_px, rect, joint_handle.as_deref()) { return; }
-                if alt && !state.scene_is_2d {
-                    // Unity Alt + LMB: Orbit around pivot
-                    self.active_drag = Some(ActiveDrag::SceneAltOrbit);
-                } else if !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) {
-                } else if self.space_held || (!state.rect_tool && state.gizmo_mode == GizmoMode::View) {
-                    // Unity Space+LMB or Q (Hand/View) tool: Pan
-                    state.tile_brush.pointer_left();
-                    self.active_drag = Some(ActiveDrag::Pan);
-                } else if alt && let Some(drag) = crate::canvas_clip_gizmos::begin(app, state, self.cursor_px, rect) {
-                    self.active_drag = Some(ActiveDrag::Mask(drag));
-                } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
-                    self.active_drag = Some(ActiveDrag::Rect(drag));
-                } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
-                    self.active_drag = Some(ActiveDrag::Gizmo(g));
-                } else if let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
-                    state.select_entity(Some(hit), app);
-                } else {
-                    let ray = scene_ray(state, self.cursor_px, rect);
-                    let hidden = &state.hidden_entities;
-                    let locked = &state.locked_entities;
-                    let allow = |e: Entity| {
-                        let b = e.to_bits();
-                        !hidden.contains(&b) && !locked.contains(&b)
-                    };
-                    let picked = match renderer.as_deref() {
-                        Some(r) => r.pick_entity_ray_exact(&mut app.world, ray, allow),
-                        None => pick_entity_ray_filtered(&mut app.world, ray, allow),
-                    }
-                    .map(|h| h.entity)
-                    .filter(|&e| EditorState::is_entity_active(app, e));
-                    state.select_entity(picked, app);
-                }
-            }
+            "scene_view" => self.press_scene_view(state, app, rect, joint_handle.as_deref(), renderer.as_deref()),
 
             other => route_dynamic_click(other, dbl, state, app, renderer),
         }

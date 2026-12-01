@@ -61,22 +61,9 @@ impl PixelPerfectLayout {
 impl ExtractedScene {
     /// The authored camera remains unchanged. The selected active camera is tested against the current frame and device.
     pub fn pixel_perfect_layout(&self, output: [u32; 2], max_texture_side: u32) -> Result<Option<PixelPerfectLayout>, &'static str> {
-        let Some(settings) = self.camera.pixel_perfect_2d else { return Ok(None) };
         if output.contains(&0) || self.active_camera.is_none() { return Ok(None); }
+        let Some(settings) = self.camera.pixel_perfect_settings(max_texture_side, !self.draws.is_empty())? else { return Ok(None); };
         let [rw, rh] = settings.reference_resolution;
-        if ![rw, rh, settings.assets_pixels_per_unit].into_iter().all(|n| (1..=4096).contains(&n)) {
-            return Err("Reference Resolution and Assets PPU must be in 1..=4096");
-        }
-        if rw.max(rh) > max_texture_side { return Err("Reference Resolution exceeds the GPU texture limit"); }
-        if self.camera.projection != CameraProjection::Orthographic { return Err("Pixel Perfect requires an Orthographic camera"); }
-        if self.camera.clear_flags != CameraClearFlags::SolidColor { return Err("Pixel Perfect requires Solid Color clearing"); }
-        if !self.draws.is_empty() { return Err("Pixel Perfect requires a scene with no 3D draws"); }
-        let basis = self.camera.view.transpose();
-        if !basis.is_finite() || !self.camera.position.is_finite() || basis.x_axis.truncate().distance(Vec3::X) > 1e-5
-            || basis.y_axis.truncate().distance(Vec3::Y) > 1e-5 || basis.z_axis.truncate().distance(Vec3::Z) > 1e-5
-        {
-            return Err("Pixel Perfect requires an unrotated camera aligned to world XY");
-        }
         let [width, height] = output;
         let scale = (width / rw).min(height / rh).max(1);
         let world_size = [rw * scale, rh * scale];
@@ -96,12 +83,36 @@ impl ExtractedScene {
     }
 }
 
+impl ExtractedCamera {
+    pub(crate) fn pixel_perfect_settings(self, max_texture_side: u32, has_3d_draws: bool) -> Result<Option<PixelPerfectCamera2D>, &'static str> {
+        let Some(settings) = self.pixel_perfect_2d else { return Ok(None) };
+        let [rw, rh] = settings.reference_resolution;
+        if ![rw, rh, settings.assets_pixels_per_unit].into_iter().all(|n| (1..=4096).contains(&n)) {
+            return Err("Reference Resolution and Assets PPU must be in 1..=4096");
+        }
+        if rw.max(rh) > max_texture_side { return Err("Reference Resolution exceeds the GPU texture limit"); }
+        if self.projection != CameraProjection::Orthographic { return Err("Pixel Perfect requires an Orthographic camera"); }
+        if self.clear_flags != CameraClearFlags::SolidColor { return Err("Pixel Perfect requires Solid Color clearing"); }
+        if has_3d_draws { return Err("Pixel Perfect requires a scene with no 3D draws"); }
+        let basis = self.view.transpose();
+        if !basis.is_finite() || !self.position.is_finite() || basis.x_axis.truncate().distance(Vec3::X) > 1e-5
+            || basis.y_axis.truncate().distance(Vec3::Y) > 1e-5 || basis.z_axis.truncate().distance(Vec3::Z) > 1e-5
+        {
+            return Err("Pixel Perfect requires an unrotated camera aligned to world XY");
+        }
+        Ok(Some(settings))
+    }
+}
+
 fn reference_grid(camera: &ExtractedCamera, size: [u32; 2]) -> PixelGrid2D {
     let settings = camera.pixel_perfect_2d.expect("pixel-perfect layout requires camera settings");
     let [half_x, half_y] = size.map(|n| f64::from(n) * 0.5);
     let ppu = f64::from(settings.assets_pixels_per_unit);
-    let left = (f64::from(camera.position.x) * ppu - half_x).round();
-    let top = (f64::from(camera.position.y) * ppu + half_y).round();
+    let center = [f64::from(camera.position.x), f64::from(camera.position.y)];
+    let [left, top] = camera.camera_follow_bounds.map_or_else(
+        || [(center[0] * ppu - half_x).round(), (center[1] * ppu + half_y).round()],
+        |bounds| bounds.reference_edges(center, size, settings.assets_pixels_per_unit),
+    );
     PixelGrid2D { left, top, ppu: settings.assets_pixels_per_unit }
 }
 

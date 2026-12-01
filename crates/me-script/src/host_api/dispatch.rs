@@ -1,0 +1,218 @@
+//! Decode typed host requests and append writes to the active invocation.
+
+use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
+use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi};
+use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
+use me_ecs::{Entity, LocalTransform};
+use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
+use std::cell::RefCell;
+
+pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+    let (entity, snapshot) = {
+        let active = current.borrow();
+        let invocation = valid_invocation(active.as_ref(), token)
+            .ok_or_else(|| Exception::throw_type(ctx, "script host API requires an active callback"))?;
+        (invocation.entity, invocation.snapshot.clone())
+    };
+    let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
+    if op == "findEntityByName" {
+        let name = String::from_js(ctx, a)?;
+        return match snapshot.names.get(&name) {
+            Some(entity) => entity_object(ctx, *entity).map(Object::into_value),
+            None => Ok(Value::new_null(ctx.clone())),
+        };
+    }
+    let level = match op {
+        "info" => Some(ScriptLogLevel::Info),
+        "warn" => Some(ScriptLogLevel::Warn),
+        "error" => Some(ScriptLogLevel::Error),
+        _ => None,
+    };
+    if let Some(level) = level {
+        let message = truncate_utf8(String::from_js(ctx, a)?, MAX_TEXT_BYTES);
+        let mut active = current.borrow_mut();
+        let logs = &mut active.as_mut().unwrap().logs;
+        if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
+    if let Some(field) = GroupField::getter(op) {
+        let target = canvas_target(ctx, a, entity, token == 0, false, "CanvasGroup")?;
+        return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.canvas_group));
+    }
+    if let Some(field) = ImageFillApi::getter(op) {
+        let target = canvas_target(ctx, a, entity, token == 0, false, "UiImage")?;
+        return field.read(ctx, target.and_then(|entity| snapshot.entities.get(&entity)?.image_fill));
+    }
+    let group_field = GroupField::setter(op);
+    let image_field = ImageFillApi::setter(op);
+    let camera_field = CameraFollowApi::setter(op);
+    if b.is_some() || group_field.is_some() || image_field.is_some() || camera_field.is_some() {
+        let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+        let parsed = if let Some(field) = group_field {
+            canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
+                let write = field.write(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
+            })
+        } else if let Some(field) = image_field {
+            canvas_target(ctx, a, entity, token == 0, true, "UiImage").and_then(|target| {
+                let patch = field.write(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.get(entity).is_some_and(|state| state.image_fill.is_some())).map(|entity| StagedOp::ImageFill(entity, patch)))
+            })
+        } else if let Some(field) = camera_field {
+            let camera = if a.is_null() { Err(Exception::throw_type(ctx, "expected a camera entity reference")) }
+                else { canvas_target(ctx, a, entity, token == 0, true, "Camera Follow 2D") };
+            camera.and_then(|camera| {
+                let command = field.parse(ctx, value, notify, camera, |target| snapshot.entities.get(&target)?.stable_id)?;
+                Ok(camera.filter(|entity| snapshot.entities.contains_key(entity))
+                    .zip(command).map(|(entity, command)| StagedOp::Runtime(entity, ScriptRuntimeCommand::CameraFollow(command))))
+            })
+        } else {
+            parse_target(ctx, a, entity).and_then(|target| {
+                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot)
+            })
+        };
+        let mut active = current.borrow_mut();
+        let invocation = active.as_mut().unwrap();
+        match parsed {
+            Ok(Some(op)) => invocation.ops.push(op),
+            Ok(None) => {}
+            Err(error) => {
+                invocation.invalid.get_or_insert_with(|| format!("invalid host write in {op}"));
+                return Err(error);
+            }
+        }
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
+    let target = parse_target(ctx, a, entity)?;
+    let state = target.and_then(|entity| snapshot.entities.get(&entity));
+    match op {
+        "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
+        "getTransform" => match state.and_then(|entry| entry.transform) {
+            Some(transform) => transform_object(ctx, transform).map(Object::into_value),
+            None => Ok(Value::new_null(ctx.clone())),
+        },
+        "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
+        "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
+        "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
+        "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
+        "getBodyVelocity2D" => state.and_then(|entry| entry.body_motion)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |motion| array(ctx, motion.velocity).map(Array::into_value)),
+        "getFixedJoint2D" => state.and_then(|entry| entry.fixed_joint.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
+        "getHingeJoint2D" => state.and_then(|entry| entry.hinge_joint.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
+        "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into_js(ctx),
+        "getCanvasSize" => state.and_then(|entry| entry.canvas_size)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |size| array(ctx, size).map(Array::into_value)),
+        _ => Err(Exception::throw_type(ctx, "unknown script host operation")),
+    }
+}
+
+fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Result<Value<'js>> {
+    value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
+}
+
+fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
+    invocation.filter(|invocation| token == 0 || invocation.token == token)
+}
+
+pub(crate) fn canvas_target<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: Option<Entity>, explicit: bool, write: bool, component: &str) -> rquickjs::Result<Option<Entity>> {
+    if value.is_undefined() {
+        if explicit { return Err(Exception::throw_type(ctx, &format!("ME {component} API requires a target"))); }
+        return Ok(default);
+    }
+    if value.is_null() { return Ok(None); }
+    let invalid = || {
+        if write { Err(Exception::throw_type(ctx, &format!("expected a {component} entity reference"))) } else { Ok(None) }
+    };
+    let Some(target) = value.as_object() else { return invalid(); };
+    let half = |key| -> rquickjs::Result<Option<u32>> {
+        let part: Value = target.get(key)?;
+        Ok(part.as_number().filter(|number| (0.0..=f64::from(u32::MAX)).contains(number) && number.fract() == 0.0).map(|number| number as u32))
+    };
+    let (Some(lo), Some(hi)) = (half("lo")?, half("hi")?) else { return invalid(); };
+    Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
+}
+
+pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Option<Entity>) -> rquickjs::Result<Option<Entity>> {
+    if target.is_undefined() { return Ok(default); }
+    if target.is_null() { return Ok(None); }
+    let target = target.as_object().ok_or_else(|| Exception::throw_type(ctx, "expected an entity reference"))?;
+    let half = |key| -> rquickjs::Result<u32> {
+        let number: f64 = target.get(key)?;
+        if !(0.0..=f64::from(u32::MAX)).contains(&number) || number.fract() != 0.0 {
+            return Err(Exception::throw_range(ctx, "invalid entity reference"));
+        }
+        Ok(number as u32)
+    };
+    Ok(Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)))
+}
+
+fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Option<StagedOp>> {
+    if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
+        let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
+        return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
+    }
+    let Some(target) = target else { return Ok(None); };
+    let operation = match op {
+        "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),
+        "setTransform" => {
+            let trs = Object::from_js(ctx, value)?;
+            let position: Value = trs.get("position")?;
+            let position = if position.is_undefined() { trs.get("translation")? } else { position };
+            StagedOp::Transform(target, LocalTransform {
+                translation: finite_vector(ctx, position, "non-finite transform")?,
+                rotation: finite_vector(ctx, trs.get("rotation")?, "non-finite transform")?,
+                scale: finite_vector(ctx, trs.get("scale")?, "non-finite transform")?,
+                ..LocalTransform::IDENTITY
+            })
+        }
+        "setText" => {
+            let text = String::from_js(ctx, value)?;
+            if text.len() > MAX_TEXT_BYTES { return Err(Exception::throw_range(ctx, "text exceeds 16 KiB")); }
+            StagedOp::Text(target, text)
+        }
+        "setSpriteOrder" => {
+            let order = f64::from_js(ctx, value)?;
+            if !order.is_finite() { return Err(Exception::throw_range(ctx, "non-finite sprite order")); }
+            StagedOp::SpriteOrder(target, order as i32)
+        }
+        "setSpriteColor" => StagedOp::SpriteColor(target, finite_vector::<4>(ctx, value, "non-finite sprite color")?.map(|value| value.clamp(0.0, 1.0))),
+        "setActive" => StagedOp::Active(target, bool::from_js(ctx, value)?),
+        "setFixedJointConnectedBody" => {
+            let binding = if value.is_null() { None } else {
+                if value.is_undefined() { return Err(Exception::throw_type(ctx, "expected an entity reference")); }
+                let Some(body) = parse_target(ctx, value, None)? else { return Ok(None); };
+                if body == target { return Err(Exception::throw_range(ctx, "self-connected joint")); }
+                let Some(stable_id) = snapshot.entities.get(&body).and_then(|body| body.stable_id) else { return Ok(None); };
+                Some((body, stable_id))
+            };
+            StagedOp::Runtime(target, ScriptRuntimeCommand::FixedJointConnectedBody(binding))
+        }
+        _ => StagedOp::Runtime(target, parse_runtime_write(ctx, op, value)?),
+    };
+    Ok(Some(operation))
+}
+
+pub(crate) fn finite_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, message: &str) -> rquickjs::Result<[f32; N]> {
+    let array = Array::from_js(ctx, value)?;
+    if array.len() != N { return Err(Exception::throw_range(ctx, "incorrect vector length")); }
+    let mut values = [0.0; N];
+    for (index, slot) in values.iter_mut().enumerate() {
+        *slot = array.get::<f64>(index)? as f32;
+        if !slot.is_finite() { return Err(Exception::throw_range(ctx, message)); }
+    }
+    Ok(values)
+}
+
+fn transform_object<'js>(ctx: &Ctx<'js>, transform: LocalTransform) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    let position = array(ctx, transform.translation)?;
+    object.set("position", position.clone())?;
+    object.set("translation", position)?;
+    object.set("rotation", array(ctx, transform.rotation)?)?;
+    object.set("scale", array(ctx, transform.scale)?)?;
+    Ok(object)
+}

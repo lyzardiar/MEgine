@@ -20,7 +20,16 @@
             if (joint.connectedEntity !== null) freeze(joint.connectedEntity);
             return freeze(joint);
         };
+        const setCameraFollowTarget = (...args) => {
+            const local = entity !== undefined && (args.length <= 1 || (args.length === 2 && (typeof args[1] === "string" || args[1] === undefined)));
+            if (local) call(token, "setCameraFollowTarget", entity, args[0], args[1]);
+            else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
+        };
         return {
+            setCameraFollowTarget,
+            snapCameraFollow: (camera = entity) => call(token, "snapCameraFollow", camera),
+            setCameraFollowOffset: scopedWrite("setCameraFollowOffset"),
+            setCameraFollowBounds: scopedWrite("setCameraFollowBounds"),
             findEntityByName(name) {
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);

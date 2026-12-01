@@ -73,6 +73,11 @@ mod lighting_panel;
 mod inspector_lighting_2d;
 mod lighting_2d_actions;
 mod lighting_2d_gizmos;
+mod camera_follow_gizmos;
+mod headless_camera_follow_2d;
+#[cfg(test)]
+mod camera_follow_editor_tests;
+mod inspector_camera_follow_2d;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
 mod lighting_2d_panel;
@@ -164,6 +169,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(AnimPlugin)
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
+        .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
         .add_plugin(me_vfx::ParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
@@ -563,6 +569,13 @@ fn main() {
     if headless_script_ui::run_if_requested(&args) { return; }
     if headless_script_debugger::run_if_requested(&args) { return; }
     if headless_skinning_3d::run_if_requested(&args) { return; }
+    if let Some(result) = headless_camera_follow_2d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Camera Follow 2D verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(result) = headless_platformer_sample::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Platformer Editor verification failed: {error}");

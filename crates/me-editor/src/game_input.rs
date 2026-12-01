@@ -351,8 +351,13 @@ impl crate::NativeEditorRunner {
         if let Some(window) = &self.window {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
-            let rule_tile_anchor = self.last_tree.as_ref().and_then(|tree| crate::rule_tile_ui::ime_anchor(tree, &self.editor_state));
-            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, rule_tile_anchor);
+            let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
+                }
+                crate::rule_tile_ui::ime_anchor(tree, &self.editor_state)
+            });
+            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor);
         }
     }
 }
@@ -404,6 +409,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size: [0; 2], dpi_scale: metrics.dpi_scale }, None));
     };
     let aspect = physical.width / physical.height;
+    if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+        viewport.target_size = [physical.width as u32, physical.height as u32];
+        viewport.max_texture_side = metrics.texture_limit;
+    }
     app.world.resource_mut::<ExtractedScene>().aspect = aspect;
     app.tick_edit_only();
     let mut scene = crate::build_viewport_scene(app, state, false, aspect);

@@ -1,0 +1,402 @@
+use super::*;
+use me_base::{Vec3, Vec4};
+use me_render::{Camera3D, CameraProjection};
+use me_scene::{SceneAsset, capture_scene_document};
+use me_ui::{UiStyle, WidgetKind};
+
+impl Editor {
+    fn snapshot(&mut self) -> SceneAsset { capture_scene_document(&mut self.app.world, "Camera Follow Verification") }
+
+    fn history(&self) -> (Vec<(u64, String)>, Vec<(u64, String)>) {
+        let log = self.app.world.resource::<TransactionLog>();
+        (log.undo_labels(), log.redo_labels())
+    }
+
+    fn undo(&mut self) { self.key(KeyCode::KeyZ, ModifiersState::CONTROL); }
+    fn redo(&mut self) { self.key(KeyCode::KeyY, ModifiersState::CONTROL); }
+
+    fn label(&mut self, text: &str) -> Result<[f32; 2]> {
+        let tree = self.tree();
+        let (_, node) = tree.iter().find(|(_, node)| matches!(&node.kind, WidgetKind::Label { text: label, .. } if label == text))
+            .ok_or_else(|| format!("missing label {text:?}"))?;
+        Ok(center(node.computed_rect))
+    }
+
+    fn has_text(&mut self, expected: &str) -> bool {
+        self.tree().iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains(expected)))
+    }
+
+    fn fold(&mut self, toggle: &str, child: &str) -> Result {
+        if rect(&self.tree(), child).is_err() { self.click(toggle)?; }
+        Ok(())
+    }
+
+    fn scene_screen(&mut self, [x, y]: [f32; 2]) -> Result<[f32; 2]> {
+        let tree = self.tree();
+        let view = tree.iter().find(|(_, node)| matches!(node.kind, WidgetKind::ViewportSlot { view_id: 0, .. }))
+            .map(|(_, node)| node.computed_rect).ok_or("missing Scene viewport")?;
+        let camera = self.state.build_scene_camera(view.width / view.height);
+        let ndc = camera.proj * camera.view * Vec4::new(x, y, 0.0, 1.0);
+        require(ndc.w.is_finite() && ndc.w != 0.0, "invalid Scene projection")?;
+        Ok([view.x + view.width * (0.5 + 0.5 * ndc.x / ndc.w), view.y + view.height * (0.5 - 0.5 * ndc.y / ndc.w)])
+    }
+
+    fn scene_2d(&mut self, distance: f32) {
+        self.state.scene_is_2d = true;
+        self.state.scene_is_iso = false;
+        self.state.show_gizmos = true;
+        self.state.snap_enabled = false;
+        self.state.cam_distance = distance;
+        self.state.cam_target = Vec3::ZERO;
+    }
+
+    fn press_at(&mut self, at: [f32; 2], modifiers: ModifiersState) {
+        self.controls.modifiers = modifiers;
+        self.move_cursor(at);
+        self.button(ElementState::Pressed);
+    }
+
+    fn release_drag(&mut self) {
+        self.button(ElementState::Released);
+        self.controls.modifiers = ModifiersState::empty();
+        self.app.tick_edit_only();
+    }
+
+    pub(super) fn creation_and_admission(&mut self) -> Result {
+        self.open("Case01_DeadZoneDamping")?;
+        let before = self.snapshot();
+        self.click("Menu_GameObject")?;
+        let at = center(rect(&self.tree(), "MenuSub_go-camera")?);
+        self.move_cursor(at);
+        self.click("CreateCameraFollow2DBtn")?;
+        let entity = self.state.selected.ok_or("preset did not select its camera")?;
+        require(self.app.world.get::<Camera3D>(entity).is_some_and(|cam| cam.projection == CameraProjection::Orthographic)
+            && self.follow(entity)? == CameraFollow2D::default() && self.state.scene_is_2d && self.state.show_gizmos
+            && self.history().0.len() == 1, "preset did not create and select a 2D follow camera in one transaction")?;
+        let after = self.snapshot();
+        self.undo();
+        require(self.snapshot() == before, "preset Undo left changes")?;
+        self.redo();
+        require(self.snapshot() == after, "preset Redo changed authored data")?;
+
+        let sprite = self.select("Target_A")?;
+        self.click("OpenAddCompBtn")?;
+        let at = self.label("Rendering").or_else(|_| self.label("Rendering 2D")).or_else(|_| self.label("2D Object"))?;
+        self.move_cursor(at);
+        require(self.has_text("Requires a Camera component"), "non-camera Add Component did not show its requirement")?;
+        let tree = self.tree();
+        let at = center(rect(&tree, "Add2D_CameraFollow")?);
+        self.click_at(at);
+        require(self.app.world.get::<CameraFollow2D>(sprite).is_none(), "Add Component mounted on a Sprite without Camera")?;
+
+        self.open("Case05_LegacyPerspective")?;
+        self.scene_2d(16.0);
+        let camera = self.camera()?;
+        require(self.has_text("2D Follow Inactive (Perspective)"), "missing perspective status in Scene")?;
+        self.click("CamFollow2DSwitchOrthoBtn")?;
+        require(self.app.world.get::<Camera3D>(camera).is_some_and(|cam| cam.projection == CameraProjection::Orthographic), "switch-to-orthographic control did not set projection")?;
+        require(has_guides(&self.tree()), "parallel projection did not restore Scene guides")?;
+        self.click("CompMenu_Camera")?;
+        let history = self.history();
+        if let Ok(at) = self.label("Remove Component") { self.click_at(at); }
+        require(self.app.world.get::<Camera3D>(camera).is_some() && self.history() == history, "camera removal bypassed follow component admission")?;
+        self.key(KeyCode::Escape, ModifiersState::empty());
+        self.undo();
+        require(self.app.world.get::<Camera3D>(camera).is_some_and(|cam| cam.projection == CameraProjection::Perspective), "switch projection Undo failed")
+    }
+
+    pub(super) fn handles_and_align(&mut self) -> Result {
+        self.open("Case01_DeadZoneDamping")?;
+        self.scene_2d(10.0);
+        let cam = self.camera()?;
+        self.number("CamFollow2DDeadZoneW", "0")?;
+        self.number("CamFollow2DDeadZoneH", "0")?;
+        let [x, y] = self.scene_screen([0.0, 0.0])?;
+        self.press_at([x + 12.0, y], ModifiersState::empty());
+        self.move_cursor([x + 54.0, y]);
+        self.release_drag();
+        require(self.follow(cam)?.dead_zone[0] > 0.0 && self.follow(cam)?.dead_zone[1] == 0.0, "12 px ear did not expand zero-width dead zone")?;
+
+        self.open("Case01_DeadZoneDamping")?;
+        self.scene_2d(10.0);
+        let cam = self.camera()?;
+        self.number("CamFollow2DOffsetX", "1")?;
+        self.number("CamFollow2DOffsetY", "0.5")?;
+        let before = self.follow(cam)?;
+        let history = self.history();
+        let dirty = self.state.scene_dirty;
+        let hit = self.scene_screen([1.0, 0.5])?;
+        let end = self.scene_screen([2.0, 0.8])?;
+        for lost_focus in [false, true] {
+            self.press_at(hit, ModifiersState::SHIFT);
+            self.move_cursor(end);
+            if lost_focus {
+                self.controls.handle_window_focus_lost(&mut self.state, &mut self.app);
+            } else {
+                self.key(KeyCode::Escape, ModifiersState::SHIFT);
+            }
+            self.release_drag();
+            require(self.follow(cam)? == before && self.history() == history && self.state.scene_dirty == dirty, "cancelled drag left data, history or dirtiness")?;
+        }
+        self.press_at(hit, ModifiersState::SHIFT);
+        self.move_cursor(end);
+        self.release_drag();
+        let after = self.follow(cam)?;
+        require((after.offset[0] - 2.0).abs() <= 0.02 && after.offset[1] == before.offset[1] && after.dead_zone == before.dead_zone
+            && self.history().0.len() == history.0.len() + 1, "overlapping corner won over Offset or Shift changed both axes")?;
+        let corner = self.scene_screen([1.0, 0.5])?;
+        let end = self.scene_screen([1.5, 0.75])?;
+        let history = self.history();
+        self.press_at(corner, ModifiersState::empty());
+        self.move_cursor(end);
+        self.release_drag();
+        let edited = self.follow(cam)?;
+        require(edited.dead_zone.into_iter().zip([3.0, 1.5]).all(|(a, b)| (a - b).abs() <= 0.02)
+            && self.history().0.len() == history.0.len() + 1
+            && self.app.world.resource::<TransactionLog>().last_undo_label() == Some("Adjust Camera Follow 2D"), "corner release failed to commit one follow transaction")?;
+        self.undo();
+        require(self.follow(cam)? == after, "corner Undo lost previous settings")?;
+        self.redo();
+        require(self.follow(cam)? == edited, "corner Redo lost dragged settings")?;
+
+        self.open("Case06_EditorLifecycle")?;
+        let cam = self.camera()?;
+        let position = self.transform_bits(cam)?;
+        self.number("CamFollow2DOffsetX", "1")?;
+        self.number("CamFollow2DOffsetY", "-0.5")?;
+        require(self.transform_bits(cam)? == position, "Edit offset changed camera transform")?;
+        let history = self.history();
+        self.click("CamFollow2DAlignNowBtn")?;
+        let aligned = self.app.world.get::<LocalTransform>(cam).ok_or("missing aligned camera")?.translation;
+        require(aligned == [1.0, -0.5, 10.0] && self.history().0.len() == history.0.len() + 1, "Align Now did not preserve Z and commit once")?;
+        self.undo();
+        require(self.transform_bits(cam)? == position, "Align Now Undo failed")
+    }
+
+    pub(super) fn bounds_ui(&mut self) -> Result {
+        self.open("Case02_BoundsClampAndCenter")?;
+        self.scene_2d(30.0);
+        let cam = self.camera()?;
+        self.fold("Fold_CamFollow2DBounds", "CamFollow2DBoundsMinX")?;
+        require(self.has_text("Center Locked Y") && self.has_text("Small Bounds (Y)"), "small Y bounds have no lock label or summary")?;
+        let before = self.follow(cam)?;
+        let start = self.scene_screen([12.0, 3.0])?;
+        let end = self.scene_screen([10.0, 2.0])?;
+        self.press_at(start, ModifiersState::ALT);
+        self.move_cursor(end);
+        self.release_drag();
+        let after = self.follow(cam)?;
+        require(after.bounds_min.into_iter().zip(after.bounds_max).zip([4.0, 2.0]).all(|((min, max), sum)| (min + max - sum).abs() <= 0.02)
+            && after.bounds_max != before.bounds_max, "Alt drag failed to preserve boundary midpoint")?;
+        self.undo();
+        self.number("CamFollow2DBoundsMinX", "13")?;
+        let inverted = self.follow(cam)?;
+        require(inverted.bounds_min[0] > inverted.bounds_max[0], "inverted bound was not authorable for normalization")?;
+        let history = self.history();
+        self.click("CamFollow2DNormalizeBoundsBtn")?;
+        let normalized = self.follow(cam)?;
+        require(normalized.bounds_min[0] == inverted.bounds_max[0] && normalized.bounds_max[0] == inverted.bounds_min[0]
+            && self.history().0.len() == history.0.len() + 1, "Normalize Bounds did not exchange limits in a single transaction")
+    }
+
+    pub(super) fn mapped_damping(&mut self) -> Result {
+        self.open("Case01_DeadZoneDamping")?;
+        let cam = self.camera()?;
+        self.number("CamFollow2DDampingX", "0")?;
+        require(self.follow(cam)?.damping[0] == 0.0 && self.has_text("Instant Lock"), "Damping did not expose instant-lock mode")?;
+        self.undo();
+        require(self.follow(cam)?.damping == [0.10, 0.10], "Damping Undo lost fixture values")
+    }
+
+    pub(super) fn mapped_switch(&mut self) -> Result {
+        self.open("Case03_SwitchSmooth")?;
+        let cam = self.camera()?;
+        self.fold("Fold_CamFollow2DTransitions", "CamFollow2DModeSnap")?;
+        self.click("CamFollow2DModeSnap")?;
+        require(self.follow(cam)?.on_target_changed == me_base::FollowTransitionMode::Snap, "Snap segment did not commit")?;
+        self.click("CamFollow2DModeSmooth")?;
+        require(self.follow(cam)?.on_target_changed == me_base::FollowTransitionMode::Smooth, "Smooth segment did not commit")
+    }
+
+    pub(super) fn target_picker_and_undo(&mut self) -> Result {
+        self.open("Case04_TargetLifecycle")?;
+        let cam = self.camera()?;
+        let before = self.follow(cam)?;
+        let history = self.history();
+        for invalid in ["#1", "#5"] {
+            self.click("CamFollow2DTargetPickBtn")?;
+            self.click("CamFollowTargetSearchInput")?;
+            self.key(KeyCode::KeyA, ModifiersState::CONTROL);
+            self.text(invalid);
+            require(self.has_text("Self / Child of Camera"), format!("{invalid} was not marked forbidden"))?;
+            let at = self.label("Self / Child of Camera")?;
+            self.click_at(at);
+            require(self.follow(cam)? == before && self.history() == history, "forbidden picker row changed binding")?;
+            self.key(KeyCode::Escape, ModifiersState::empty());
+        }
+        let target = self.entity("Target_A")?;
+        self.click("CamFollow2DPingBtn")?;
+        require(self.state.selected == Some(target), "Locate did not select the target")?;
+        self.key(KeyCode::Delete, ModifiersState::empty());
+        self.camera()?;
+        require(self.follow(cam)?.target == RuntimeEntityBinding::Missing(2) && self.has_text("!Follow"), "delete did not show Missing and hierarchy warning")?;
+        rect(&self.tree(), "CamFollow2DRebindBtn")?;
+        self.undo();
+        let restored = self.entity("Target_A")?;
+        require(self.follow(cam)?.target == (RuntimeEntityBinding::Entity { entity: restored, stable_id: 2 }), "Undo did not rebind the restored stable ID")
+    }
+
+    pub(super) fn guides_are_scene_only(&mut self) -> Result {
+        self.open("Case02_BoundsClampAndCenter")?;
+        self.scene_2d(30.0);
+        self.camera()?;
+        require(has_guides(&self.tree()), "selected Scene camera did not emit guide strokes")?;
+        self.state.open_dock_panel("game_view", "Game", &["scene_view"]);
+        if !self.state.game_show_gizmos { self.click("GameGizmosBtn")?; }
+        require(self.state.game_show_gizmos && !has_guides(&self.tree()), "Game generated follow strokes with Gizmos enabled")?;
+        let before = self.render_game_slot([320, 180])?;
+        self.number("CamFollow2DOffsetX", "2")?;
+        require(before == self.render_game_slot([320, 180])?, "author guide edit leaked into the Game viewport with Gizmos enabled")
+    }
+
+    fn render_game_slot(&mut self, size: [u32; 2]) -> Result<Vec<u8>> {
+        let mut tree = UiTree::new();
+        let view = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: String::new() },
+            UiStyle { width: Some(size[0] as f32), height: Some(size[1] as f32), ..Default::default() });
+        tree.set_root(view);
+        tree.compute_layout(size[0] as f32, size[1] as f32);
+        let paint = self.compositor.collect_ui_paint(&tree);
+        let (_, _, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
+        let (scene, w, h) = game.ok_or("unavailable Game viewport")?;
+        let target = OffscreenCaptureTarget::new(&self.gpu, size[0], size[1]);
+        self.compositor.render_frame(&[(2, &scene, w, h)], crate::overlay_cfg(&self.app, &self.state), self.state.game_show_gizmos, &paint, &target.view, size);
+        Ok(target.readback_rgba8(&self.gpu)?)
+    }
+
+    pub(super) fn lifecycle(&mut self) -> Result {
+        self.open("Case06_EditorLifecycle")?;
+        self.scene_2d(10.0);
+        let cam = self.camera()?;
+        let mut follow = self.follow(cam)?;
+        let original = follow;
+        follow.damping = [0.10, 0.10];
+        let before_pose = self.transform_bits(cam)?;
+        self.state.commit_tx(&mut self.app, TransactionBatch {
+            label: "Set both damping axes".into(), ops: vec![SceneOp::UpdateCameraFollow2D { entity_bits: cam.to_bits(), follow }],
+        }).ok_or("could not prepare authored damping transaction")?;
+        let before = self.snapshot();
+        let authored_words = settings_bits(follow);
+        let history = self.history();
+        let dirty = self.state.scene_dirty;
+        require(history.0.len() == 1 && history.1.is_empty() && self.transform_bits(cam)? == before_pose, "edit fixture did not start with one authoring transaction")?;
+        self.click("PlayButton")?;
+        require(self.state.is_playing && self.app.world.get::<LocalTransform>(cam).unwrap().translation == [0.0, 0.0, 10.0], "Play did not snap in F0")?;
+        self.click("PauseButton")?;
+        require(self.state.is_paused, "Pause button failed")?;
+        let paused = self.sample(SIZES[0])?;
+        let image = self.game(SIZES[0])?;
+        for _ in 0..5 {
+            self.app.tick_edit_only();
+            require(self.sample(SIZES[0])? == paused, "Pause drifted during an edit-only tick")?;
+        }
+        require(self.game(SIZES[0])? == image, "Pause changed Game pixels")?;
+        for step in 1..=15 {
+            self.click("StepButton")?;
+            let sample = self.sample(SIZES[0])?;
+            require(sample["frame"] == step && self.state.is_paused, format!("Step advanced incorrectly at {step}"))?;
+            let checkpoints = match step { 1..=10 => Some(0.0), 11 => Some(0.01535183), 15 => Some(0.18824410), _ => None };
+            if let Some(expected) = checkpoints {
+                require((sample["center"][0].as_f64().ok_or("missing center")? - expected).abs() <= 1e-5, format!("Step {step} did not match specification"))?;
+            }
+        }
+        self.layout([1600, 900], 360.0);
+        let at = self.scene_screen([1.5, 0.0])?;
+        let end = self.scene_screen([3.0, 0.0])?;
+        self.press_at(at, ModifiersState::empty());
+        self.move_cursor(end);
+        self.release_drag();
+        require(self.follow(cam)? == follow, "Play allowed a Scene authoring drag")?;
+        self.camera()?;
+        self.number("CamFollow2DOffsetX", "2")?;
+        require(self.follow(cam)?.offset[0] == 2.0, "runtime offset preview did not update")?;
+        self.click("StopButton")?;
+        let restored = self.camera()?;
+        require(!self.state.is_playing && self.snapshot() == before && self.transform_bits(restored)? == before_pose
+            && settings_bits(self.follow(restored)?) == authored_words
+            && self.history() == history && self.state.scene_dirty == dirty, "Stop did not restore authored state and transaction identities")?;
+        self.undo();
+        require(self.follow(restored)?.damping.map(f32::to_bits) == original.damping.map(f32::to_bits), "post-Stop Undo failed to rebind camera")?;
+        self.redo();
+        require(self.follow(restored)?.damping.map(f32::to_bits) == follow.damping.map(f32::to_bits), "post-Stop Redo changed damping bits")
+    }
+
+    pub(super) fn narrow_archive(&mut self, root: &Path, output: &Path) -> Result {
+        self.open("Case02_BoundsClampAndCenter")?;
+        let cam = self.camera()?;
+        self.layout([880, 640], 200.0);
+        self.fold("Fold_CamFollow2DTransitions", "CamFollow2DModeSmooth")?;
+        self.fold("Fold_CamFollow2DBounds", "CamFollow2DBoundsMinX")?;
+        let pairs = [
+            ("CamFollow2DOffsetX", "CamFollow2DOffsetY"), ("CamFollow2DDeadZoneW", "CamFollow2DDeadZoneH"),
+            ("CamFollow2DDampingX", "CamFollow2DDampingY"), ("CamFollow2DBoundsMinX", "CamFollow2DBoundsMinY"),
+            ("CamFollow2DBoundsMaxX", "CamFollow2DBoundsMaxY"),
+        ];
+        for (x, y) in pairs {
+            let tree = self.reveal(x)?;
+            let body = rect(&tree, "InspectorBody")?;
+            require((body.width - 200.0).abs() <= 16.0, format!("unexpected Inspector width {}", body.width))?;
+            require(rect(&tree, x)?.y < rect(&tree, y)?.y, format!("{x}/{y} do not stack at 200 px"))?;
+            for id in [x, y] {
+                let tree = self.reveal(id)?;
+                let item = rect(&tree, id)?;
+                require(item.x >= body.x && item.x + item.width <= body.x + body.width + 0.25 && item.width > 0.0
+                    && hover_name(&tree, center(item)[0], center(item)[1]) == id, format!("{id} overflows or cannot be hit at 200 px"))?;
+            }
+        }
+        self.click("CamFollow2DOffsetX")?;
+        self.key(KeyCode::Tab, ModifiersState::empty());
+        require(self.tree().iter().any(|(_, node)| node.name == "CamFollow2DOffsetY" && matches!(node.kind, WidgetKind::TextInput { focused: true, .. })),
+            "Tab did not focus the next axis")?;
+        let history = self.history();
+        let before = self.follow(cam)?;
+        self.key(KeyCode::KeyA, ModifiersState::CONTROL);
+        self.text("99");
+        self.key(KeyCode::Escape, ModifiersState::empty());
+        require(self.follow(cam)? == before && self.history() == history, "Escape committed a narrow-panel number draft")?;
+
+        self.number("CamFollow2DOffsetX", "0.25")?;
+        let pose = self.transform_bits(cam)?;
+        let scene = self.snapshot();
+        let path = self.path("Case02_BoundsClampAndCenter");
+        let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+        let meta = fs::read(&sidecar)?;
+        self.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        require(!self.state.scene_dirty && fs::read(sidecar)? == meta, "save failed or rewrote scene GUID sidecar")?;
+        self.open_path(&path)?;
+        let cam = self.camera()?;
+        require(self.snapshot() == scene && self.transform_bits(cam)? == pose, "saved RON lost settings or transform bits")?;
+        let binary = output.join("saved.mscene.bin");
+        me_scene::save_scene_bin(&binary, &scene)?;
+        require(me_scene::load_scene_bin(&binary)? == scene, "current binary roundtrip lost Camera Follow data")?;
+        for legacy in ["canvas_group_v17.bin", "joints_v18.bin"] {
+            let binary = root.join("crates/me-scene/src/format/fixtures").join(legacy);
+            let archive = me_scene::load_scene_bin(&binary)?;
+            require(!archive.entities.is_empty() && archive.entities.iter().all(|record| record.camera_follow_2d.is_none()), format!("{legacy} gained a camera follow component"))?;
+            if legacy == "joints_v18.bin" {
+                let camera = archive.entities.iter().find(|record| record.name == "MainCamera2D").ok_or("frozen v18 orthographic camera is missing")?;
+                require(camera.translation.map(f32::to_bits) == [0.0_f32, 0.0, 10.0].map(f32::to_bits)
+                    && camera.camera.as_ref().is_some_and(|cam| cam.projection == CameraProjection::Orthographic
+                        && cam.orthographic_size.to_bits() == 5.0_f32.to_bits() && cam.pixel_perfect_2d.is_none()),
+                    "frozen v18 archive changed orthographic camera data")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn has_guides(tree: &UiTree) -> bool { tree.iter().any(|(_, node)| node.name.starts_with("scene_view::cam_follow_stroke")) }
+
+fn settings_bits(follow: CameraFollow2D) -> Vec<u32> {
+    follow.offset.into_iter().chain(follow.dead_zone).chain(follow.damping).chain([follow.teleport_distance])
+        .chain(follow.bounds_min).chain(follow.bounds_max).map(f32::to_bits).collect()
+}

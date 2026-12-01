@@ -8,7 +8,8 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
-                 [--platformer-state-report JSON] [--warmup-frames N --bench-frames N]
+                 [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
+                 [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
@@ -36,6 +37,8 @@ pub struct Options {
     pub benchmark: Option<BenchmarkFrames>,
     pub physics_2d_joints_state: Option<PathBuf>,
     pub platformer_state_report: Option<PathBuf>,
+    pub camera_follow_report: Option<PathBuf>,
+    pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
 }
@@ -64,6 +67,8 @@ impl Options {
             benchmark: None,
             physics_2d_joints_state: None,
             platformer_state_report: None,
+            camera_follow_report: None,
+            camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
         };
@@ -91,6 +96,8 @@ impl Options {
                 "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
+                "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
                     options.capture = Some(path.into());
@@ -121,7 +128,7 @@ impl Options {
                 if options.capture.is_none() || [options.width, options.height] != [2560, 1440] {
                     return Err("benchmark requires --headless-capture and a 2560x1440 target".into());
                 }
-                if frames.is_some() || options.frame_debug_capture.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                if frames.is_some() || options.frame_debug_capture.is_some() || options.camera_follow_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
                     return Err("benchmark uses scene auto-replay and conflicts with --frames, --frame-debug-capture and external input".into());
                 }
                 if warmup.checked_add(samples).is_none() { return Err("benchmark frame count exceeds a 32-bit integer".into()); }
@@ -161,11 +168,20 @@ impl Options {
             }
             if options.benchmark.is_some() { return Err("--sprite-skin-report conflicts with benchmark mode".into()); }
         }
+        if let Some(path) = &options.camera_follow_report
+            && (options.capture.as_ref() == Some(path) || options.platformer_state_report.is_some()
+                || options.physics_2d_joints_state.as_ref() == Some(path) || options.sprite_skin_report.as_ref() == Some(path))
+        {
+            return Err("--camera-follow-report requires its own output and cannot share --platformer-state-report".into());
+        }
+        if options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()) {
+            return Err("--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay".into());
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {

@@ -201,6 +201,7 @@ pub struct ExtractedCamera {
     pub projection: CameraProjection,
     pub clear_flags: CameraClearFlags,
     pub pixel_perfect_2d: Option<crate::PixelPerfectCamera2D>,
+    pub camera_follow_bounds: Option<me_base::camera_follow_2d::FollowBounds2D>,
 }
 
 impl ExtractedCamera {
@@ -218,6 +219,7 @@ impl ExtractedCamera {
             projection: CameraProjection::Perspective,
             clear_flags: CameraClearFlags::Skybox,
             pixel_perfect_2d: None,
+            camera_follow_bounds: None,
         }
     }
 
@@ -232,10 +234,11 @@ impl ExtractedCamera {
             projection: CameraProjection::Orthographic,
             clear_flags: CameraClearFlags::Skybox,
             pixel_perfect_2d: None,
+            camera_follow_bounds: None,
         }
     }
 
-    fn from_component(cam: &Camera3D, wt: &WorldTransform, aspect: f32) -> Self {
+    pub(crate) fn from_component(cam: &Camera3D, wt: &WorldTransform, aspect: f32, camera_follow_bounds: Option<me_base::camera_follow_2d::FollowBounds2D>) -> Self {
         let m = wt.to_mat4();
         let pos = m.w_axis.truncate();
         let forward = -m.z_axis.truncate().normalize_or_zero();
@@ -247,20 +250,21 @@ impl ExtractedCamera {
         let proj = match cam.projection {
             CameraProjection::Perspective => glam::camera::rh::proj::directx::perspective(cam.fov_y_degrees.clamp(15.0, 140.0).to_radians(), aspect, near, far),
             CameraProjection::Orthographic => {
-                let hh = cam.orthographic_size.clamp(0.01, 10000.0);
+                let hh = if camera_follow_bounds.is_some() { crate::camera_follow::orthographic_half_height(cam) } else { cam.orthographic_size.clamp(0.01, 10000.0) };
                 let hw = hh * aspect.max(0.05);
                 glam::camera::rh::proj::directx::orthographic(-hw, hw, -hh, hh, near, far)
             }
         };
         Self { view: glam::camera::rh::view::look_at_mat4(pos, pos + f, u), proj, position: pos,
-            clear_color: cam.clear_color, projection: cam.projection, clear_flags: cam.clear_flags, pixel_perfect_2d: cam.pixel_perfect_2d }
+            clear_color: cam.clear_color, projection: cam.projection, clear_flags: cam.clear_flags, pixel_perfect_2d: cam.pixel_perfect_2d, camera_follow_bounds }
     }
 
     /// Uses the actual render target aspect for scene orthographic cameras.
     pub(crate) fn projection_for_target(&self, width: u32, height: u32) -> Mat4 {
         let mut proj = self.proj;
         if self.projection == CameraProjection::Orthographic {
-            let aspect = (width as f32 / height.max(1) as f32).max(0.05);
+            let aspect = width as f32 / height.max(1) as f32;
+            let aspect = if self.camera_follow_bounds.is_some() { aspect } else { aspect.max(0.05) };
             proj.x_axis.x = proj.y_axis.y / aspect;
         }
         proj
@@ -278,6 +282,7 @@ impl Default for ExtractedCamera {
             projection: CameraProjection::Perspective,
             clear_flags: CameraClearFlags::Skybox,
             pixel_perfect_2d: None,
+            camera_follow_bounds: None,
         }
     }
 }
@@ -431,6 +436,7 @@ impl ExtractedScene {
                 projection: CameraProjection::Perspective,
                 clear_flags: CameraClearFlags::Skybox,
                 pixel_perfect_2d: None,
+                camera_follow_bounds: None,
             },
             active_camera: None,
             aspect: aspect.max(0.25),
@@ -511,7 +517,7 @@ pub fn extract_scene_system(
     mut out: ResMut<ExtractedScene>,
     pipe: Option<Res<RenderPipelineAsset>>,
     hierarchy: SceneHierarchy,
-    q_cams: Query<(Entity, &Camera3D, &WorldTransform)>,
+    q_cams: Query<(Entity, &Camera3D, &WorldTransform, Option<&crate::CameraFollow2D>)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: MeshQuery,
@@ -527,9 +533,11 @@ pub fn extract_scene_system(
         out.pipeline = *p;
     }
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
-    let active_camera = q_cams.iter().find(|(entity, cam, _)| cam.active && hierarchy.is_active(*entity));
+    let active_camera = q_cams.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
     out.active_camera = active_camera.map(|(entity, ..)| entity);
-    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(_, cam, wt)| ExtractedCamera::from_component(cam, wt, aspect));
+    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(_, cam, wt, follow)| {
+        ExtractedCamera::from_component(cam, wt, aspect, follow.and_then(|follow| follow.active_bounds(cam)))
+    });
 
     out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
         let m = wt.to_mat4();

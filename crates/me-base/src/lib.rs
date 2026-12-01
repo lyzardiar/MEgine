@@ -4,6 +4,8 @@
 //! zero-`serde_json` stable-UUID reflection metadata, 4-byte aligned POD command framing,
 //! and unified `tracing` + `puffin` telemetry.
 
+pub mod camera_follow_2d;
+mod follow_transition;
 pub mod id;
 pub mod image_fill;
 mod joint_pose_2d;
@@ -13,6 +15,7 @@ pub mod shadow_2d;
 pub mod sprite_geometry;
 pub mod telemetry;
 
+pub use follow_transition::FollowTransitionMode;
 pub use glam::{
     Affine3A, IVec2, IVec3, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
 };

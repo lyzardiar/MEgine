@@ -103,6 +103,7 @@ pub fn build_editor_ui_tree(
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::physics_2d::register_focus(&mut tree, app, state);

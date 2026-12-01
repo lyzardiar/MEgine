@@ -34,6 +34,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if crate::inspector_camera_follow_2d::picker::is_open(state) { return crate::inspector_camera_follow_2d::picker::attach(tree, root, state, app, [win_w, win_h]); }
     if state.open_menu == OpenMenu::ScriptDebugPopover { return crate::script_debug_ui::attach_popover(tree, root, state, win_w, win_h); }
     if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) {
         crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
@@ -64,6 +65,8 @@ pub fn attach_active_popover(
             }
             return;
         }
+        OpenMenu::CanvasPicker if state.canvas_picker.as_deref() == Some(crate::inspector_camera_follow_2d::MENU) =>
+            (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             let anchor = if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
@@ -162,7 +165,7 @@ pub fn attach_active_popover(
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
-                crate::canvas_menus::camera_menu(),
+                crate::canvas_menus::camera_menu(state.is_playing),
                 MenuEntry::Separator,
                 item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
                 item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", has_sel, false),
@@ -267,12 +270,12 @@ pub fn attach_active_popover(
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
                 submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries()),
-                crate::canvas_menus::camera_menu(),
+                crate::canvas_menus::camera_menu(state.is_playing),
             ],
         ),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
-        OpenMenu::CompContext => ("__ANCHOR__", crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state))),
+        OpenMenu::CompContext => ("__ANCHOR__", crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app))),
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
@@ -446,7 +449,8 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     if !enabled {
-        return vec![scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
+        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -462,6 +466,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
             "Rendering",
             vec![
                 item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
+                crate::inspector_camera_follow_2d::actions::entry(state, app, target),
                 item("AddComp_DirLight", Some(ic::SUN), "Directional Light", ""),
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
             ],

@@ -39,16 +39,17 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
     submenu("go-ui", Some(ic::LAYOUT_GRID), "UI", entries)
 }
 
-pub(crate) fn camera_menu() -> MenuEntry {
+pub(crate) fn camera_menu(playing: bool) -> MenuEntry {
     submenu("go-camera", Some(ic::VIDEO), "Camera", vec![
         item("CreateCameraBtn", Some(ic::VIDEO), "Perspective Camera", ""),
         item("CreateCamera2DBtn", Some(ic::VIDEO), "Orthographic 2D Camera", ""),
+        item_ex(crate::inspector_camera_follow_2d::actions::CREATE, Some(ic::VIDEO), "Orthographic Follow Camera 2D", if playing { "Read-only while playing" } else { "" }, !playing, false),
     ])
 }
 
 pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry> {
     let mut entries = crate::context_menus::create_3d_object_entries();
-    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(), ui_menu(playing)]);
+    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(playing), ui_menu(playing)]);
     if is_2d { entries.push(submenu("scene-create-light", Some(ic::SUN), "Light", crate::context_menus::create_light_entries())); }
     entries
 }
@@ -70,6 +71,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)];
             let has_skin = entity.is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some());
             entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
+            entries.push(crate::inspector_camera_follow_2d::actions::entry(state, app, group_target));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),

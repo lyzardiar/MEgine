@@ -37,6 +37,7 @@ impl PlayerCanvas {
             return Err(format!("requested Canvas target {width}x{height} exceeds GPU limit {}", self.max_texture_side));
         }
         self.viewport = CanvasViewport::from_target(width, height, self.viewport.dpi_scale);
+        crate::sync_camera_follow_viewport(app, self.viewport.target_size, self.max_texture_side);
         if self.viewport.is_valid() {
             app.world.resource_mut::<ExtractedScene>().aspect = width as f32 / height as f32;
         }

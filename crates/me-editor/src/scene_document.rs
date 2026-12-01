@@ -27,7 +27,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -71,6 +71,7 @@ impl EditorState {
         }
         self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
         self.particle_inspector.prefab.remap(ids);
+        self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
     }
 
     pub(crate) fn absolute_scene_path(&self, path: &Path) -> PathBuf {
@@ -131,6 +132,8 @@ impl EditorState {
         self.scene_dirty = false;
         self.scene_is_2d = false;
         crate::lighting_2d_input::reset_document(self);
+        self.camera_follow = Default::default();
+        self.camera_follow_gizmo = Default::default();
         self.scene_is_iso = false;
         self.rect_tool = false;
         self.canvas_controls = Default::default();

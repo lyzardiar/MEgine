@@ -32,7 +32,8 @@ impl EditorInputController {
         crate::inspector_particle_2d::window_unfocus(state, app);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
-        if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
+        self.cancel_scene_handles(state, app);
+        if crate::inspector_camera_follow_2d::picker::is_open(state) { state.close_menus(); }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         self.cancel_sprite_preview_drag(state);

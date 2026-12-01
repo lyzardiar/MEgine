@@ -43,6 +43,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     state.script_ui.focus_order.borrow_mut().clear();
+    crate::inspector_camera_follow_2d::clear_layout(state);
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_skin2d::asset(tree, state, path, w, h);
     }
@@ -265,6 +266,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
     }
 
+    crate::inspector_camera_follow_2d::build(tree, app, state, content, e, w);
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);

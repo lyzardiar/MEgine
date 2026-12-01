@@ -407,6 +407,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
 
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
+    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+    if !reason.is_empty() { state.log("WARN", reason); return; }
     match kind {
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Light2D | CompKind::ShadowCaster2D => return,

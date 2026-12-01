@@ -51,7 +51,7 @@ impl From<FillMethodV22> for ImageFillMethod {
 struct FillV22 { method: FillMethodV22, origin: u8, amount: f32, clockwise: bool }
 
 #[derive(Archive, Deserialize)]
-struct ImageV22 {
+pub(super) struct ImageV22 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
@@ -76,7 +76,7 @@ impl From<ImageV22> for UiImage {
 }
 
 #[derive(Archive, Deserialize)]
-struct SpriteV22 {
+pub(super) struct SpriteV22 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -175,7 +175,7 @@ impl From<EntityV22> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
-            snapshot_record_id: None,
+            camera_follow_2d: None, snapshot_record_id: None,
         }
     }
 }

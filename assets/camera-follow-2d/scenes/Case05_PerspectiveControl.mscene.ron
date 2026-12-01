@@ -1,0 +1,19 @@
+(
+    schema_version: 4, name: "Case05_PerspectiveControl", entities: [
+        (
+            stable_id: 1, name: "Camera", parent_id: None, sibling_index: 1, active: true,
+            translation: (-1.25, 0.75, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Perspective, orthographic_size: 2.8125, clear_flags: SolidColor, clear_color: (0.08, 0.02, 0.10, 1.0), pixel_perfect_2d: None)),
+        ),
+        (
+            stable_id: 2, name: "Target_A", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            scripts: [(slot_id: 1, enabled: true, script_path: "Scripts/LinearMover.js", script_guid: Some(((9, 153, 83, 5, 211, 22, 83, 68, 184, 240, 186, 139, 88, 128, 5, 98))), fields: [])],
+        ),
+        (
+            stable_id: 3, name: "Ruler", parent_id: None, sibling_index: 3, active: true,
+            translation: (1.0, -0.75, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((154, 197, 243, 250, 177, 196, 88, 64, 150, 22, 16, 172, 152, 60, 95, 23))), sprite_path: "Textures/FollowMarkers.png", sprite_slice_id: 2, order_in_layer: 0)),
+        ),
+    ],
+)

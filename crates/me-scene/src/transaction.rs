@@ -29,9 +29,17 @@ mod sprite_skin_2d_transaction;
 #[cfg(test)]
 #[path = "canvas_binding_tests.rs"]
 mod canvas_binding_tests;
+#[path = "camera_follow_transaction.rs"]
+mod camera_follow_transaction;
+#[cfg(test)]
+#[path = "camera_follow_transaction_tests.rs"]
+mod camera_follow_transaction_tests;
+pub use camera_follow_transaction::is_camera_follow_target_allowed;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
+use camera_follow_transaction::{CameraFollowBefore, CameraFollowDryRun};
+use crate::format::camera_follow;
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
 use removed_entity::RemovedEntity;
@@ -44,7 +52,7 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{PhysicsSettings2D, set_physics_settings_2d};
-use me_render::{Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_render::{Camera3D, CameraFollow2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -79,6 +87,20 @@ pub enum TxError {
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
     DuplicateLightingComponent { entity_bits: u64, component: &'static str },
+    #[error("entity {0} requires a Camera component")]
+    CameraFollowRequiresCamera(u64),
+    #[error("entity {0} already has Camera Follow 2D")]
+    DuplicateCameraFollow(u64),
+    #[error("entity {0} has no Camera Follow 2D")]
+    MissingCameraFollow(u64),
+    #[error("entity {0}: Self / Child of Camera")]
+    InvalidCameraFollowTarget(u64),
+    #[error("Camera Follow 2D requires finite values and nonnegative dead zone, damping and teleport distance")]
+    InvalidCameraFollowValues,
+    #[error("Follow Camera 2D requires a finite spawn position")]
+    InvalidCameraFollowPosition,
+    #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
+    CameraFollowBlocksCameraRemoval,
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -144,6 +166,15 @@ pub enum SceneOp {
         metallic: Option<f32>,
         roughness: Option<f32>,
     },
+    #[serde(skip)]
+    AddCameraFollow2D { entity_bits: u64, follow: CameraFollow2D },
+    #[serde(skip)]
+    UpdateCameraFollow2D { entity_bits: u64, follow: CameraFollow2D },
+    RemoveCameraFollow2D { entity_bits: u64 },
+    SwitchCameraFollow2DToOrthographic { entity_bits: u64 },
+    #[serde(skip)]
+    SpawnCameraFollow2D { parent: Option<Entity>, position: [f32; 2], sibling_index: u32 },
+    RemoveCamera3D { entity_bits: u64 },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
     RemoveLight2D { entity_bits: u64 },
@@ -186,6 +217,8 @@ pub struct DryRunReport {
 enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
+    RestoreCameraFollow(Entity, CameraFollowBefore),
+    RestoreCamera3D(Entity, Camera3D),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
@@ -270,7 +303,9 @@ impl TransactionLog {
         let mut particle_presence = HashMap::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
+        let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
         for op in &batch.ops {
+            if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
             if let Some(preview) = &mut preview {
                 match preview.step(op) {
                     Ok(changed) => mutations += usize::from(changed),
@@ -299,7 +334,9 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } => spawns += 1,
+                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } => spawns += 1,
+                SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
+                | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
                 SceneOp::SpawnGltfModel { parent, .. } => {
                     spawns += 1;
                     if let Some(parent) = parent && world.get_entity(*parent).is_err() {
@@ -433,6 +470,7 @@ impl TransactionLog {
         mut batch: TransactionBatch,
     ) -> Result<(u64, Vec<Entity>), TxError> {
         preflight_mixed_patches(world, &batch.ops, false)?;
+        camera_follow_transaction::preflight(world, &batch.ops)?;
         let mut inverse_ops = Vec::with_capacity(batch.ops.len());
         let mut spawned_entities = Vec::new();
         let mut effects = PatchEffects::new(batch.ops.len(), false);
@@ -456,6 +494,7 @@ impl TransactionLog {
         for op in &mut batch.ops {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
+        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
         batch.ops.retain(|op| !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty()));
         let id = self.next_id.max(1);
         self.next_id = id + 1;
@@ -505,6 +544,7 @@ impl TransactionLog {
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
+        camera_follow_transaction::preflight(world, &tx.forward_ops)?;
         let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
         let label = tx.label.clone();
         let batch = TransactionBatch {
@@ -531,8 +571,10 @@ impl TransactionLog {
             let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
+            camera_follow::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
         }
+        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
             label: batch.label,
@@ -609,6 +651,9 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
+        SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
+        | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
+            camera_follow_transaction::apply(world, op, spawned),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
@@ -797,6 +842,7 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
     stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
     joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
+    camera_follow::rebind_world(world, &remapped);
     remapped
 }
 
@@ -830,6 +876,10 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             for entity in entities.into_iter().rev() {
                 world.despawn(entity);
             }
+        }
+        InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreCamera3D(entity, previous) => {
+            if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),

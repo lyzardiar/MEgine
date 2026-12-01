@@ -1,3 +1,7 @@
+export type ScriptCameraFollowBounds =
+  | { min: readonly [number, number]; max: readonly [number, number] }
+  | readonly [number, number, number, number];
+
 export type ScriptVec2 = [number, number];
 export type ScriptVec3 = [number, number, number];
 export type ScriptRgba = [number, number, number, number];
@@ -118,6 +122,10 @@ export interface ScriptHostApi {
   getSliderValue(target?: EntityId | null): number | null;
   getToggleOn(target?: EntityId | null): boolean | null;
   getDropdownValue(target?: EntityId | null): number | null;
+  setCameraFollowTarget(camera: EntityId, target: EntityId | null, mode?: "smooth" | "snap"): void;
+  snapCameraFollow(camera: EntityId): void;
+  setCameraFollowOffset(camera: EntityId, offset: readonly [number, number]): void;
+  setCameraFollowBounds(camera: EntityId, bounds: ScriptCameraFollowBounds | null): void;
   getImageFill(target: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target: EntityId | null): number | null;
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
@@ -156,6 +164,13 @@ export interface ScriptHostApi {
 export interface ScriptContext extends ScriptHostApi {
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target?: EntityId | null): number | null;
+  setCameraFollowTarget(target: EntityId | null, mode?: "smooth" | "snap"): void;
+  setCameraFollowTarget(camera: EntityId, target: EntityId | null, mode?: "smooth" | "snap"): void;
+  snapCameraFollow(camera?: EntityId): void;
+  setCameraFollowOffset(offset: readonly [number, number]): void;
+  setCameraFollowOffset(camera: EntityId, offset: readonly [number, number]): void;
+  setCameraFollowBounds(bounds: ScriptCameraFollowBounds | null): void;
+  setCameraFollowBounds(camera: EntityId, bounds: ScriptCameraFollowBounds | null): void;
   setImageFill(patch: ScriptImageFillPatch): void;
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(amount: number): void;

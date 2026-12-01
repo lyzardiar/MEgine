@@ -60,6 +60,7 @@ impl EditorState {
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
         if self.is_playing { return 0.0; }
+        crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
@@ -123,6 +124,7 @@ impl EditorState {
         crate::timeline_2d_actions::begin_play(self, app);
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
+        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();
         self.play_step_count = 0;
         self.play_clock = None;
@@ -177,6 +179,7 @@ impl EditorState {
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
+        me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::script_ui::end_session(self, app);
         reset_physics_worlds(app);
