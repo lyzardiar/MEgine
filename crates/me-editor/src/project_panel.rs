@@ -403,6 +403,7 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
     let requested = state.tile_palette.project_reveal().filter(|path| state.selected_asset.as_ref() == Some(path));
     let script_reveal = state.script_ui.project_reveal.replace(false);
     let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
+    let prefab_ping = requested.is_some_and(|path| state.prefab_ui.ping.as_ref().is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600));
     let mut offset = 0.0;
     let initial_scroll = if let Some(path) = requested {
         let selected_slice = state.project_sprite_slice;
@@ -413,7 +414,7 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
             if !contains { offset += stride(row); }
             contains
         });
-        let offset = if row.is_some() { offset.clamp(0.0, scroll_max) } else { state.script_ui.project_scroll.get().unwrap_or(state.project_scroll) };
+        let offset = if let Some(row) = row { (offset - if prefab_ping { (h - stride(row)) * 0.5 } else { 0.0 }).clamp(0.0, scroll_max) } else { state.script_ui.project_scroll.get().unwrap_or(state.project_scroll) };
         if script_reveal { state.script_ui.project_scroll.set(Some(offset)); }
         else { state.tile_palette.set_project_reveal_offset(offset); }
         offset
@@ -480,7 +481,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
     }
     let (stem, ext) = if entry.is_dir { (entry.name.as_str(), "") } else { split_ext(&entry.name) };
     let source = state.project_sprite_sources.get(&entry.path);
-    kit::tree_row(tree, state, TreeRowSpec {
+    let row = kit::tree_row(tree, state, TreeRowSpec {
         id,
         depth: 0,
         expanded: source.map(|source| state.expanded_project_sprites.contains(&source.guid)),
@@ -493,7 +494,16 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         badge: None,
         selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == 0,
         focused_panel,
-    })
+    });
+    prefab_ping_border(tree, state, row, &entry.path);
+    row
+}
+
+fn prefab_ping_border(tree: &mut UiTree, state: &EditorState, id: UiNodeId, path: &std::path::Path) {
+    if state.selected_asset.as_deref() == Some(path) && state.prefab_ui.ping.as_ref().is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600) {
+        let style = tree.get(id).unwrap().style;
+        tree.set_style(id, UiStyle { border_width: 1.5, border_color: pk::PREFAB_BLUE, ..style });
+    }
 }
 
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
@@ -525,6 +535,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             ..Default::default()
         },
     );
+    prefab_ping_border(tree, state, tile, &e.path);
     let thumb = tree.spawn(
         format!("{id}::thumb"),
         WidgetKind::Panel,
