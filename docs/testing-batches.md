@@ -4562,3 +4562,47 @@ F00 全图上传 10 块，F05／F10／F30 AnimLayer 分别上传 3／6／4 块�
 
 总回执 SHA-256 `9ce0ce29906b91d2157807538dc641200e932537703498633540d32be85233d7`。原始夹具在 `assets/tilemap-animated-tiles/`，隔离工程在 `matrix\acceptance-f91ec99d2df6\editor\project`（相对于证据根）。
 DESK-AT-01～04 尚未放行。
+
+
+### task_b6654b4e · AT-06 与 AT-09 Release 返工复验
+
+**AT-01～12 12/12 通过。** 修正提交 `e44e3e4a1d5c4351804757afb4e14e52d3525f2e` 与远端核对一致。相对 `aa7a412` 仅 `crates/me-editor/src/headless_canvas/tilemap/widgets.rs`、`scripts/verify-animated-tiles.py` 和台账变化。源码、夹具、锁文件、工具链和目标已核对。只重建 Windows x64 MSVC Release Editor，沿用原 Player、CLI 和已通过证据。原驱动退出 1 的回执与指纹保留。
+
+| 程序 | 源码 | 冻结路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | --- | ---: |
+| Editor | `e44e3e4` | `target/animated-tiles-release-e44e3e4/bin/me-editor.exe` | `ea4a3dac7a2e06edf6b2b5817d3e3e025d59e63061b7f17e3e31c80a4cef7dbe` | 0 |
+| Player | `aa7a412` | `target/animated-tiles-release-aa7a412/bin/me-player.exe` | `819b41399bc3b7af11d3c7fbf2e14c54fb3bc570ece72156b527232b99673bdd` | 0 |
+| Cli | `aa7a412` | `target/animated-tiles-release-aa7a412/bin/me-cli.exe` | `910208a6c43e321e358006f848f165ada406ff505f07680eefd9b259f1eef65a` | 0 |
+
+| 用例 | 结论 | 验证依据 |
+| --- | --- | --- |
+| AT-01 | 通过 | 沿用首轮实测。架构、资产侧车、命中与样式 |
+| AT-02 | 通过 | 沿用首轮实测。创建入口 |
+| AT-03 | 通过 | 沿用首轮实测。帧表编辑 |
+| AT-04 | 通过 | 沿用首轮实测。Inspector 播停与相位预览 |
+| AT-05 | 通过 | 沿用首轮实测。Palette 混排与筛选 |
+| AT-06 | 通过 | 本轮复验。旧静态 TP-01～12 与保存副本 F00／F60 |
+| AT-07 | 通过 | 沿用首轮实测。画笔预览 |
+| AT-08 | 通过 | 沿用首轮实测。保存重开与双轨撤销 |
+| AT-09 | 通过 | 本轮复验。F00～F60 正式像素和上传对账 |
+| AT-10 | 通过 | 沿用首轮实测。缺帧、缺基底与重绑 |
+| AT-11 | 通过 | 沿用首轮实测。图集、重烘焙、缺页回源与资产守恒 |
+| AT-12 | 通过 | 沿用首轮实测。三档布局及 200 px 窄栏 |
+
+AT-06 新 Editor 的 TP-01～12 通过 12/12，退出 `0`。滚轮把 TP-02 创建按钮从 Y=526 移至 415，TP-02 点击通过。原 Player 的保存副本 F00／F60 目标为 320×180，实测最大 RGBA 通道差 `0`，变化像素 `0`。逐点和保存副本指纹见 `at06-receipt.json`。
+AT-09 复核 124 份首轮原始报告和帧指纹。修正驱动直接比较留存的 61 帧，RGBA 最大差 `0`，各步上传坐标和字节与真值相同。F00 全图 10 块，F05／F10／F30 AnimLayer 为 3／6／4。静态块后续零上传，屏外块全程剔除。
+沿用图集初烘、重烘、缺页回源 24/24，最大差 0 LSB。缺帧、缺基底和碰撞／阴影稳定性回执沿用。CrateBox 最大 Y 偏差 `0.00002146`，额外接触为 0。首轮跨包及 CLI 486 项通过、2 忽略，本轮范围为两项返工门禁。
+
+证据根为 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/`。命令在隔离源码树执行。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `cargo build --locked --release -p me-editor --message-format=short -v` | 0 | `source-inputs.json`、`release-build.log`、`candidate.json` |
+| `<新 Editor> --nographics --verify-tilemap-editor <隔离输出>` | 0 | `at06/legacy-editor.log`、`at06/editor/ue/input.tsv` |
+| `<原 Player> --project <隔离输出>/project --scene assets/tilemap-grid/scenes/Main.mscene.ron --width 320 --height 180 --frames 0 --headless-capture <F00.png>` | 0 | `at06-receipt.json` |
+| `<原 Player> --project <隔离输出>/project --scene assets/tilemap-grid/scenes/Main.mscene.ron --width 320 --height 180 --frames 60 --headless-capture <F60.png>` | 0 | `at06-receipt.json` |
+| `python -B scripts/verify-animated-tiles.py --repo <隔离源码树> --evidence-root <证据根>/at09 --editor-report <首轮 Editor frames.json> --player-report <首轮 Player frames.json>` | 0 | `at09/acceptance-cc20f3a6bd31/summary.json` |
+| `python -B scripts/verify-animated-tiles.py --repo <隔离源码树> --evidence-root <证据根>/self-test --self-test` | 0 | `self-test/acceptance-c1fbfea6494b/summary.json` |
+
+完整回执 SHA-256 `74667984f63efca299bac96a07e6576f33e822a456af46361dd07e544f095975`。首轮退出 1 的矩阵回执保留于上一节。
+`task_11c9133c` 从本单复用冻结 Editor 和 `native-fixture/meproject.ron`，执行 DESK-AT-01～04。
