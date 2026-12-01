@@ -7,6 +7,7 @@ pub mod joints2d;
 pub mod joints2d_math;
 pub mod one_way2d;
 mod queries2d;
+mod queries2d_sweep;
 pub mod tilemap_contract;
 mod transforms2d;
 pub mod world2d;
@@ -24,11 +25,13 @@ pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, 
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
+pub use colliders2d::ColliderSlot as ParticleColliderSlot2D;
+pub use queries2d_sweep::{ParticleCollisionLayers2D, ParticleOverlapProjection2D, ParticleSweepHit2D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
-pub use world2d::{PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
+pub use world2d::{ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 pub use world3d::{
     BodyKind, Collider3D, ColliderShape3D, PhysicsHandle3D, PhysicsRayHit3D, PhysicsWorld3D,
     RigidBody3D,

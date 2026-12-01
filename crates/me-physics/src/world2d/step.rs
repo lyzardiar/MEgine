@@ -1,7 +1,39 @@
 use super::PhysicsWorld2D;
-use crate::{PhysicsEvents2D, PhysicsSettings2D, TileColliderProvider2D, events2d::EventCollector, one_way2d::OneWayHooks};
+use crate::{Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
+    events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
-use me_ecs::World;
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
+use std::collections::HashMap;
+
+pub(super) fn particle_body_enabled(world: &World, entity: Entity) -> bool {
+    world.get::<RigidBody2D>(entity).is_none_or(|body| body.enabled)
+}
+
+/// Immutable query geometry captured independently of the running 2D simulation.
+pub struct ParticleQuerySnapshot2D(PhysicsWorld2D);
+
+impl ParticleQuerySnapshot2D {
+    /// Capture live author transforms and already computed tile chunks without running a provider or a solver.
+    pub fn capture(world: &mut World) -> Self {
+        let mut physics = PhysicsWorld2D::default();
+        let mut hierarchy = HashMap::new();
+        let mut events = PhysicsEvents2D::default();
+        let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), Or<(With<Collider2D>, With<TilemapCollider2D>)>>();
+        let mut entities: Vec<_> = query.iter(world).map(|(entity, local, order)| (entity, *local, order.map_or(u32::MAX, |order| order.0))).collect();
+        entities.sort_unstable_by_key(|(entity, _, order)| (*order, entity.to_bits()));
+        for (entity, local, order) in entities {
+            let node = hierarchy_transform(world, entity, &mut hierarchy);
+            let frame = TransformFrame::new(node.matrix, &local);
+            if !node.active || !frame.valid_pose() || !frame.valid_scale() || !particle_body_enabled(world, entity) { continue; }
+            physics.orders.insert(entity, order);
+            physics.sync_colliders(world, entity, frame, node.matrix, None, &mut events);
+        }
+        physics.refresh_queries();
+        Self(physics)
+    }
+
+    pub fn queries(&self) -> &PhysicsWorld2D { &self.0 }
+}
 
 /// Apply scene gravity immediately and retain the author settings for subsequent steps.
 pub fn set_physics_settings_2d(world: &mut World, settings: PhysicsSettings2D) {
