@@ -1,6 +1,6 @@
 
 use crate::{Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D};
-use me_base::{Mat4, Quat, Vec3};
+use me_base::{Mat3, Mat4, Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World};
 use rapier3d::prelude::Pose;
 use std::collections::HashMap;
@@ -27,12 +27,13 @@ pub fn effective_collider_3d(world: &World, entity: Entity, collider: &Collider3
 pub(crate) struct TransformFrame3D {
     pub matrix: Mat4,
     pub rotation: Quat,
+    pub signed_scale: Vec3,
     pub active: bool,
     pub depth: usize,
 }
 
 impl Default for TransformFrame3D {
-    fn default() -> Self { Self { matrix: Mat4::IDENTITY, rotation: Quat::IDENTITY, active: true, depth: 0 } }
+    fn default() -> Self { Self { matrix: Mat4::IDENTITY, rotation: Quat::IDENTITY, signed_scale: Vec3::ONE, active: true, depth: 0 } }
 }
 
 impl TransformFrame3D {
@@ -40,9 +41,7 @@ impl TransformFrame3D {
 
     pub fn valid_pose(self) -> bool { self.pose().translation.is_finite() && self.rotation.is_finite() }
 
-    pub fn scale(self) -> Vec3 {
-        Vec3::new(self.matrix.x_axis.truncate().length(), self.matrix.y_axis.truncate().length(), self.matrix.z_axis.truncate().length())
-    }
+    pub fn scale(self) -> Vec3 { self.signed_scale.abs() }
 
     pub fn valid_scale(self) -> bool {
         let scale = self.scale();
@@ -53,9 +52,7 @@ impl TransformFrame3D {
         if !self.valid_pose() || !self.valid_scale() { return None; }
         let scale = self.scale();
         let shape = collider.shape.scaled(scale)?;
-        let axes = [self.matrix.x_axis.truncate(), self.matrix.y_axis.truncate(), self.matrix.z_axis.truncate()];
-        let signed_scale = Vec3::from_array(std::array::from_fn(|i| scale[i].copysign(axes[i].dot(self.rotation * Vec3::AXES[i]))));
-        let offset = signed_scale * Vec3::from_array(collider.offset);
+        let offset = self.signed_scale * Vec3::from_array(collider.offset);
         self.with_offset(offset).translation.is_finite().then_some((shape, offset))
     }
 
@@ -63,6 +60,22 @@ impl TransformFrame3D {
         let pose = self.pose();
         Pose::from_parts(pose * offset, pose.rotation)
     }
+}
+
+fn columns(matrix: Mat4) -> [Vec3; 3] { [matrix.x_axis.truncate(), matrix.y_axis.truncate(), matrix.z_axis.truncate()] }
+
+fn orthogonal_frame(columns: [Vec3; 3], mut signs: Vec3) -> Option<(Quat, Vec3)> {
+    let magnitudes = Vec3::from_array(columns.map(|column| column.abs().max_element()));
+    if columns.iter().any(|column| !column.is_finite()) || magnitudes.min_element() == 0.0 { return None; }
+    let unit = std::array::from_fn::<_, 3, _>(|i| columns[i] / magnitudes[i]);
+    let lengths = Vec3::from_array(unit.map(Vec3::length));
+    let [mut x, y, z] = std::array::from_fn(|i| unit[i] * (signs[i] / lengths[i]));
+    let determinant = x.dot(y.cross(z));
+    if determinant == 0.0 { return None; }
+    if determinant < 0.0 { x = -x; signs.x = -signs.x; }
+    let y = (y - x * x.dot(y)).try_normalize()?;
+    let z = x.cross(y).try_normalize()?;
+    Some((Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)).normalize(), signs * magnitudes * lengths))
 }
 
 pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut HashMap<Entity, TransformFrame3D>) -> TransformFrame3D {
@@ -79,7 +92,14 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
     for node in path.into_iter().rev() {
         if let Some(local) = world.get::<LocalTransform>(node) {
             frame.matrix *= Mat4::from(local.to_affine());
-            frame.rotation = (frame.rotation * local.rotation_quat()).normalize();
+            let signs = Vec3::from_array(local.scale.map(|scale| if scale < 0.0 { -1.0 } else { 1.0 }));
+            if frame.signed_scale != Vec3::ZERO && let Some((rotation, scale)) = orthogonal_frame(columns(frame.matrix), signs) {
+                frame.rotation = rotation;
+                frame.signed_scale = scale;
+            } else {
+                frame.rotation = (frame.rotation * local.rotation_quat()).normalize();
+                frame.signed_scale = Vec3::ZERO;
+            }
         }
         frame.active &= world.get::<SceneActive>(node).is_none_or(|active| active.0);
         frame.depth += 1;
@@ -99,8 +119,10 @@ fn rotation_changed(a: Quat, b: Quat) -> bool {
 
 pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame3D, parent: TransformFrame3D) -> Option<LocalTransform> {
     if !pose_changed(frame.pose(), pose) { return None; }
-    let position = parent.matrix.inverse().transform_point3(pose.translation);
-    let rotation = (parent.rotation.conjugate() * pose.rotation).normalize();
+    let inverse = parent.matrix.inverse();
+    let position = inverse.transform_point3(pose.translation);
+    // Invert the same orthogonalization under nonuniform or mirrored parents.
+    let (rotation, _) = orthogonal_frame(Vec3::AXES.map(|axis| inverse.transform_vector3(pose.rotation * axis)), Vec3::ONE)?;
     if !position.is_finite() || !rotation.is_finite() { return None; }
     if (local.translation_vec() - position).length_squared() > POSE_EPSILON * POSE_EPSILON {
         local.translation = position.to_array();

@@ -8,6 +8,7 @@ use crate::{
     colliders3d::{collision_groups, collision_types},
     events2d::order_key,
     events3d::{EventCollector3D, Overlaps3D, Transition},
+    joints3d_sync::JointState3D,
     transforms3d::{TransformFrame3D, hierarchy_transform, local_from_pose, pose_changed},
 };
 use me_app::Time;
@@ -73,7 +74,7 @@ pub struct PhysicsWorld3D {
     pub(crate) narrow_phase: NarrowPhase,
     physics_pipeline: PhysicsPipeline,
     island_manager: IslandManager,
-    impulse_joint_set: ImpulseJointSet,
+    pub(crate) impulse_joint_set: ImpulseJointSet,
     multibody_joint_set: MultibodyJointSet,
     soft_body_set: SoftBodySet,
     ccd_solver: CCDSolver,
@@ -83,6 +84,7 @@ pub struct PhysicsWorld3D {
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner3D>,
     pub(crate) orders: HashMap<Entity, u32>,
     pub(crate) overlaps: Overlaps3D,
+    pub(crate) joints: JointState3D,
     removed_colliders: bool,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
@@ -109,6 +111,7 @@ impl Default for PhysicsWorld3D {
             collider_to_entity: HashMap::new(),
             orders: HashMap::new(),
             overlaps: Overlaps3D::default(),
+            joints: JointState3D::default(),
             removed_colliders: false,
             diagnostics: HashSet::new(),
             warned_gravity: false,
@@ -120,7 +123,10 @@ impl PhysicsWorld3D {
     /// Active solid contacts and sensor overlaps for the entity's registered collider.
     pub fn interaction_counts(&self, entity: Entity) -> (usize, usize) {
         let Some(handle) = self.collider_handle(entity) else { return (0, 0); };
-        let contacts = self.narrow_phase.contact_pairs_with(handle).filter(|pair| pair.has_any_active_contact()).count();
+        let contacts = self.narrow_phase.contact_pairs_with(handle).filter(|pair| {
+            let other = if pair.collider1 == handle { pair.collider2 } else { pair.collider1 };
+            pair.has_any_active_contact() && self.collider_entity(other).is_none_or(|other| !self.blocks_solid_contact_3d(entity, other))
+        }).count();
         let overlaps = self.narrow_phase.intersection_pairs_with(handle).filter(|(_, _, intersects)| *intersects).count();
         (contacts, overlaps)
     }
@@ -156,16 +162,15 @@ impl PhysicsWorld3D {
         if self.diagnostics.insert((entity, code)) { tracing::warn!(?entity, "{message}"); }
     }
 
-    fn read_states(&mut self, world: &World, query: &mut PhysicsQuery3D) -> (Vec<Entity>, HashMap<Entity, EntityState>) {
+    fn read_states(&mut self, world: &World, query: &mut PhysicsQuery3D, frames: &mut HashMap<Entity, TransformFrame3D>) -> (Vec<Entity>, HashMap<Entity, EntityState>) {
         let mut entities: Vec<_> = query.iter(world).map(|(entity, order)| {
             self.orders.insert(entity, order.map_or(u32::MAX, |order| order.0));
             entity
         }).collect();
         entities.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
-        let mut frames = HashMap::new();
         let mut states = HashMap::with_capacity(entities.len());
         for &entity in &entities {
-            let frame = hierarchy_transform(world, entity, &mut frames);
+            let frame = hierarchy_transform(world, entity, frames);
             if !frame.active { continue; }
             let body = world.get::<RigidBody3D>(entity).copied().filter(|body| body.enabled);
             let collider = world.get::<Collider3D>(entity).copied().filter(|collider| collider.enabled);
@@ -219,6 +224,10 @@ impl PhysicsWorld3D {
             }
             let binding = self.entity_to_body.remove(&entity).unwrap();
             self.body_to_entity.remove(&binding.handle);
+            if let Some(state) = states.get(&entity) && let Some(config) = state.body {
+                self.sync_body(entity, config, state.frame.pose());
+                self.rebind_body_joints_3d(binding.handle, self.body_handle(entity).expect("rebuilt rigid body"));
+            }
             self.rigid_body_set.remove(binding.handle, &mut self.island_manager, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, true);
             changed.insert(entity);
@@ -283,9 +292,11 @@ impl PhysicsWorld3D {
         true
     }
 
-    fn synchronize(&mut self, world: &World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
+    fn synchronize(&mut self, world: &mut World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
         self.apply_settings(*world.resource::<PhysicsSettings3D>());
-        let (entities, states) = self.read_states(world, query);
+        let mut frames = HashMap::new();
+        let (entities, states) = self.read_states(world, query, &mut frames);
+        let joints = self.cleanup_invalid_joints_3d(world, &mut frames);
         let mut changed = HashSet::new();
         self.cleanup_removed_or_inactive_3d(&states, &mut changed);
         for &entity in &entities {
@@ -308,6 +319,7 @@ impl PhysicsWorld3D {
         wake.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
         wake.dedup();
         for entity in wake { self.wake_body(entity); }
+        self.sync_joints_3d(joints, dt.is_some(), transitions);
         self.diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
     }
 
@@ -425,7 +437,7 @@ pub fn reset_physics_3d(world: &mut World, settings: PhysicsSettings3D) {
     set_physics_settings_3d(world, settings);
 }
 
-/// Register or refresh live query geometry at F0 without stepping or publishing events.
+/// Register or refresh bodies, colliders and joints at F0 without stepping or publishing events.
 pub fn sync_bodies_and_colliders_3d(world: &mut World) {
     let mut query = world.query_filtered::<_, PhysicsEntities>();
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| {

@@ -6,8 +6,12 @@ mod components2d;
 mod components3d;
 mod events2d;
 mod events3d;
+pub mod joint_binding;
 pub mod joints2d;
 pub mod joints2d_math;
+pub mod joints3d;
+pub mod joints3d_math;
+mod joints3d_sync;
 pub mod one_way2d;
 mod queries2d;
 mod queries3d;
@@ -21,6 +25,8 @@ mod world2d_tests;
 #[cfg(test)]
 mod joints2d_tests;
 #[cfg(test)]
+mod joints3d_tests;
+#[cfg(test)]
 mod one_way2d_tests;
 #[cfg(test)]
 mod physics_3d_tests;
@@ -29,8 +35,12 @@ pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, Physic
 pub use components3d::{BodyKind, Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
-pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D, RuntimeBodyBinding, SerializedBodyBinding};
+pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
+pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
+pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub use joints3d_math::{EffectiveJointGizmo3D, MIN_JOINT_SCALE_3D, compute_hinge_angle_rad_3d, effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
+    joint_anchor_local_to_world_3d, joint_anchor_world_to_local_3d, wrap_joint_angle_3d};
 pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
 pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
@@ -69,6 +79,10 @@ impl Plugin for PhysicsPlugin {
             .insert_resource(PhysicsEvents2D::default())
             .add_systems(Stage::First, (clear_physics_events_2d, clear_physics_events_3d))
             .register_type::<RigidBody3D>()
+            .register_type::<FixedJoint3D>()
+            .register_type::<HingeJoint3D>()
+            .register_type::<JointAngleLimits3D>()
+            .register_type::<JointMotor3D>()
             .add_systems(
                 Stage::FixedUpdate,
                 (

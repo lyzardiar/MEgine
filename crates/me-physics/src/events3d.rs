@@ -138,6 +138,12 @@ struct EntityPair {
     sensor: Option<Entity>,
 }
 
+pub(crate) type SolidEntityPair3D = (Entity, Entity);
+
+pub(crate) fn solid_pair_3d(a: Entity, b: Entity) -> SolidEntityPair3D {
+    if a.to_bits() < b.to_bits() { (a, b) } else { (b, a) }
+}
+
 impl EntityPair {
     fn new(a: ColliderOwner3D, b: ColliderOwner3D, orders: &HashMap<Entity, u32>) -> Option<Self> {
         if a.entity == b.entity || !a.groups.test(b.groups) { return None; }
@@ -147,7 +153,7 @@ impl EntityPair {
             (false, true) => Some(b.entity),
             (true, true) => Some(if order_key(orders, a.entity) < order_key(orders, b.entity) { a.entity } else { b.entity }),
         };
-        let (a, b) = if a.entity.to_bits() < b.entity.to_bits() { (a.entity, b.entity) } else { (b.entity, a.entity) };
+        let (a, b) = solid_pair_3d(a.entity, b.entity);
         Some(Self { a, b, sensor })
     }
 
@@ -192,6 +198,13 @@ pub(crate) struct Overlaps3D {
 }
 
 impl Overlaps3D {
+    pub(crate) fn suppress_solids(&mut self, blocked: &HashSet<SolidEntityPair3D>, events: &mut Vec<Transition>) {
+        for &(a, b) in blocked {
+            let pair = EntityPair { a, b, sensor: None };
+            if self.active.remove(&pair).is_some() { events.push(Transition::exit(pair)); }
+        }
+    }
+
     pub(crate) fn neighbors_to_wake(&self, changed: &HashSet<Entity>) -> Vec<Entity> {
         if changed.is_empty() { return Vec::new(); }
         self.active.keys().flat_map(|pair| {
@@ -223,7 +236,8 @@ impl PhysicsWorld3D {
     fn event_pair(&self, a: ColliderHandle, b: ColliderHandle) -> Option<(EntityPair, Entity)> {
         let first = *self.collider_to_entity.get(&a)?;
         let second = *self.collider_to_entity.get(&b)?;
-        Some((EntityPair::new(first, second, &self.orders)?, first.entity))
+        let pair = EntityPair::new(first, second, &self.orders)?;
+        (pair.sensor.is_some() || !self.blocks_solid_contact_3d(pair.a, pair.b)).then_some((pair, first.entity))
     }
 
     pub(crate) fn collect_events(&mut self, collector: EventCollector3D, events: &mut Vec<Transition>) {
