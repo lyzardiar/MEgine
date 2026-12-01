@@ -3,7 +3,7 @@
 use crate::compositor::ViewportOverlayConfig;
 use crate::game_input::{self, viewport_dimensions};
 use crate::mesh_inspector::resolve_mesh_meta;
-use crate::state::{EditorState, FocusPanel, PreviewMode};
+use crate::state::{EditorState, PreviewMode};
 use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
@@ -136,20 +136,20 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
 /// Build the interactive 3D Preview scene (`view_id: 1`) for either `Mesh` or `Material` mode.
 fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
     let mr = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
-    let glb_focus = !state.inspector_locked && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
-    let (mesh_id, meta) = if glb_focus
-        && let Some((_, ref gm)) = *state.inspected_glb_meta.borrow()
+    let glb_focus = crate::inspector_skinned_3d::selected_model(state);
+    let (mesh_id, meta) = if let Some(path) = glb_focus
     {
-        (gm.mesh_id, gm.clone())
+        let meta = crate::inspector_skinned_3d::metadata(state, path);
+        (meta.mesh_id, meta)
     } else if state.preview_mode == PreviewMode::Material {
         (1, resolve_mesh_meta(state, 1))
     } else {
         let mid = mr.map(|m| m.mesh_id).unwrap_or(1);
         (mid, resolve_mesh_meta(state, mid))
     };
-    ExtractedScene::interactive_preview(
+    let mut scene = ExtractedScene::interactive_preview(
         mesh_id,
-        mr,
+        mr.filter(|_| glb_focus.is_none()),
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,
@@ -157,7 +157,17 @@ fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> Extracted
         Vec3::from_array(meta.local_center()),
         state.preview_debug,
         aspect,
-    )
+    );
+    if glb_focus.is_some() {
+        if mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH { scene.draws.clear(); }
+        else { crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene); }
+    } else if state.preview_mode == PreviewMode::Mesh
+        && let Some(palette) = state.inspected_entity().filter(|&entity| app.world.get::<me_render::SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled))
+            .and_then(|entity| app.world.get::<me_anim::SkinMatrices>(entity))
+    {
+        scene.set_preview_skin_palette(&palette.palette);
+    }
+    scene
 }
 
 pub(crate) type ViewportSceneSlot = Option<(ExtractedScene, u32, u32)>;

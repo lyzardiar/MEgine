@@ -174,6 +174,7 @@ pub struct EditorState {
     pub preview_zoom: f32,
     pub mesh_registry_snapshot: Vec<MeshMetadata>,
     pub inspected_glb_meta: RefCell<Option<(PathBuf, MeshMetadata)>>,
+    pub(crate) skin_ui: crate::inspector_skinned_3d::SkinUi,
     pub custom_textures: Vec<(String, u32, bool)>,
 
     pub color_target: Option<ColorTarget>,
@@ -397,6 +398,7 @@ impl EditorState {
             preview_zoom: 1.0,
             mesh_registry_snapshot: Vec::new(),
             inspected_glb_meta: RefCell::new(None),
+            skin_ui: Default::default(),
             custom_textures: Vec::new(),
             color_target: None,
             context_comp: None,

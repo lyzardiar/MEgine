@@ -166,7 +166,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else {
             (ic::BOX, pk::IC_NODE, "empty")
         };
-        let badge = crate::canvas_binding_ui::badge(&app.world, e)
+        let badge = crate::inspector_skinned_3d::badge(app, state, e).or_else(|| crate::canvas_binding_ui::badge(&app.world, e))
             .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
         let badge = badge.or_else(|| if let Some(sprite) = sprite {
             let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };

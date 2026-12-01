@@ -27,7 +27,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
-            if self.open_menu == crate::state::OpenMenu::PhysicsBodies { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Skin3dPicker) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);

@@ -1,0 +1,222 @@
+use super::*;
+use crate::{animator_panel, control_actions, controls::EditorInputController, controls_ctx::hover_name, workspace::find_rect};
+use me_anim::AnimatorStateNode;
+use me_ecs::{LocalTransform, WorldTransform};
+use me_scene::{SceneName, SerializedSkinnedMesh3D, TransactionLog};
+use winit::event::{ElementState, MouseButton};
+
+fn model(project: &Path, name: &str, weight: f32) -> PathBuf {
+    let assets = project.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let mut bytes = Vec::new();
+    for value in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] { bytes.extend(value.to_le_bytes()); }
+    bytes.extend([0; 12]);
+    for value in [weight, 0.0, 0.0, 0.0].repeat(3).into_iter().chain([0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]) { bytes.extend(value.to_le_bytes()); }
+    std::fs::write(assets.join(format!("{name}.bin")), &bytes).unwrap();
+    let path = assets.join(format!("{name}.gltf"));
+    std::fs::write(&path, format!(r#"{{
+        "asset":{{"version":"2.0"}},
+        "buffers":[{{"uri":"{name}.bin","byteLength":128}}],
+        "bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":12}},
+            {{"buffer":0,"byteOffset":48,"byteLength":48}},{{"buffer":0,"byteOffset":96,"byteLength":8}},{{"buffer":0,"byteOffset":104,"byteLength":24}}],
+        "accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+            {{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"}},{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}},
+            {{"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}},{{"bufferView":4,"componentType":5126,"count":2,"type":"VEC3"}}],
+        "nodes":[{{"mesh":0,"skin":0}},{{"name":"Root"}}],"scenes":[{{"nodes":[0,1]}}],"scene":0,
+        "skins":[{{"joints":[1]}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}},"material":0}}]}}],
+        "animations":[{{"name":"Move","samplers":[{{"input":3,"output":4}}],"channels":[{{"sampler":0,"target":{{"node":1,"path":"translation"}}}}]}}],
+        "materials":[{{"name":"Fixture","pbrMetallicRoughness":{{"baseColorFactor":[0.4,0.2,0.5,1],"metallicFactor":0.25,"roughnessFactor":0.8}}}}]
+    }}"#)).unwrap();
+    path
+}
+
+fn stage() -> me_project::StagingDir {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&path).unwrap();
+    me_project::StagingDir::new(&path).unwrap()
+}
+
+fn inspector(app: &App, state: &EditorState, w: f32, h: f32) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = crate::inspector_panel::build_inspector(&mut tree, app, state, w, h);
+    tree.set_root(root);
+    tree.compute_layout(w, h);
+    tree
+}
+
+fn rect(tree: &UiTree, id: &str) -> me_ui::UiRect { find_rect(tree, id).unwrap_or_else(|| panic!("missing node {id}")) }
+
+fn reveal(app: &mut App, state: &mut EditorState, id: &str, width: f32, height: f32) -> UiTree {
+    let tree = inspector(app, state, width, height);
+    let body = rect(&tree, "InspectorBody");
+    let content = rect(&tree, "InspectorContent");
+    crate::panels::set_scroll_max(state, 3, content.height - body.height + 16.0);
+    let target = rect(&tree, id);
+    let offset = target.y + target.height * 0.5 - (body.y + body.height * 0.6);
+    crate::controls_ctx::route_wheel_scroll([body.x + body.width * 0.5, body.y + body.height * 0.5],
+        winit::event::MouseScrollDelta::LineDelta(0.0, -offset / 66.0), Some(&tree), state, app);
+    inspector(app, state, width, height)
+}
+
+fn click(tree: &UiTree, input: &mut EditorInputController, state: &mut EditorState, app: &mut App, id: &str, t: f32) {
+    let r = rect(tree, id);
+    input.cursor_px = [r.x + r.width * t, r.y + r.height * 0.5];
+    assert_eq!(hover_name(tree, input.cursor_px[0], input.cursor_px[1]), id);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, tree, state, app, None);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
+}
+
+#[test]
+fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
+    let stage = stage();
+    let path = model(stage.path(), "Bar", 1.0);
+    let bad = model(stage.path(), "Bad", 1.6);
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path);
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let w = 200.0;
+    let h = 600.0;
+    let tree = inspector(&app, &state, w, h);
+    let tabs: Vec<_> = (0..4).map(|i| rect(&tree, &format!("GlbTab_{i}"))).collect();
+    assert!(tabs.iter().all(|tab| tab.width >= 42.0 && tab.x + tab.width <= w));
+    assert!(tabs.windows(2).all(|pair| pair[0].x + pair[0].width <= pair[1].x));
+    assert!({ let button = rect(&tree, "AssetOpenSelectedBtn"); button.y + button.height <= rect(&tree, "AssetRevealBtn").y });
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_1", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    assert!(find_rect(&tree, "GlbJointList").is_some());
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_2", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbClipRow_0", 0.5);
+    click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.5);
+    let mut scene = ExtractedScene::material_preview(None, 1.0);
+    apply_preview_palette(&state, &mut scene);
+    assert!((scene.skin_matrices[1].cols[3][0] - 0.5).abs() < 1e-4);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
+    assert!(find_rect(&inspector(&app, &state, w, h), "GlbMatSummary").is_some());
+    assert!(find_rect(&tree, "MaterialPreviewViewport").is_some());
+    state.selected_asset = Some(bad);
+    let tree = inspector(&app, &state, w, h);
+    let labels: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("GlbImportFault::") => {
+            assert!(!node.style.ellipsis && node.computed_rect.x + node.computed_rect.width <= w);
+            Some(text.as_str())
+        }
+        _ => None,
+    }).collect();
+    assert!(labels.join(" ").contains("UnnormalizedWeights"));
+    assert!(labels.join(" ").contains("vertex_index: Some(0)"));
+    assert!(rect(&tree, "Btn_GlbReimportFault").width >= 20.0);
+    let tree = reveal(&mut app, &mut state, "AssetRevealBtn", w, 340.0);
+    let action = rect(&tree, "AssetRevealBtn");
+    assert_eq!(hover_name(&tree, action.x + action.width * 0.5, action.y + action.height * 0.5), "AssetRevealBtn");
+}
+
+#[test]
+fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
+    let stage = stage();
+    let path = model(stage.path(), "Bar", 1.0);
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.focus_panel = FocusPanel::Hierarchy;
+    let mut app = crate::build_editor_app(true);
+    let source = ModelSource::from_file(stage.path(), &path).unwrap();
+    let binding = SerializedSkinnedMesh3D { model_path: source.relative, clip_name: "Move".into(), ..Default::default() };
+    let entity = app.world.spawn((SkinnedMesh3D::from(&binding), MeshRenderer::default(), SceneName("Bar".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    state.select_entity(Some(entity), &app);
+    state.sync_after_scene_edit(&mut app);
+    let mut input = EditorInputController::default();
+    let make_tree = |app: &App, state: &EditorState| inspector(app, state, 200.0, 780.0);
+    let tree = make_tree(&app, &state);
+    assert!({ let label = rect(&tree, "Skin3dModel::label"); label.y + label.height <= rect(&tree, "Slot_Skin3dModel").y });
+    click(&tree, &mut input, &mut state, &mut app, "Chk_Skin3dEnabled", 0.5);
+    assert!(!app.world.get::<SkinnedMesh3D>(entity).unwrap().enabled);
+    state.undo(&mut app).unwrap();
+    let tree = reveal(&mut app, &mut state, "Slider_Skin3dTime", 200.0, 640.0);
+    let time = rect(&tree, "Slider_Skin3dTime");
+    input.cursor_px = [time.x + time.width * 0.1, time.y + 10.0];
+    assert_eq!(hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), "Slider_Skin3dTime");
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    for t in [0.2, 0.4, 0.6] { input.handle_cursor_moved(time.x + time.width * t, input.cursor_px[1], Some(&tree), &mut state, &mut app); }
+    assert_eq!(app.world.get::<SkinnedMesh3D>(entity).unwrap().initial_time, 0.0);
+    assert!((app.world.get::<SkinMatrices>(entity).unwrap().palette[0].cols[3][0] - 0.6).abs() < 1e-4);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert!((app.world.get::<SkinnedMesh3D>(entity).unwrap().initial_time - 0.6).abs() < 1e-4);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<SkinnedMesh3D>(entity).unwrap().initial_time, 0.0);
+    state.redo(&mut app).unwrap();
+    assert!((app.world.get::<SkinnedMesh3D>(entity).unwrap().initial_time - 0.6).abs() < 1e-4);
+    let tree = reveal(&mut app, &mut state, "Pick_Skin3dClip", 200.0, 640.0);
+    click(&tree, &mut input, &mut state, &mut app, "Pick_Skin3dClip", 0.5);
+    assert_eq!(state.open_menu, OpenMenu::Skin3dPicker);
+    control_actions::handle_unity_command("SkinClip_0", &mut state, &mut app, None);
+    assert!(app.world.get::<SkinnedMesh3D>(entity).unwrap().clip_name.is_empty());
+    state.undo(&mut app).unwrap();
+
+    let mut controller = AnimatorController::default();
+    controller.states = vec![AnimatorStateNode { name: "Idle".into(), motion: String::new(), motion_2d: None, speed: 1.0, looping: true, duration: 1.0, position: [0.0; 2], bob_amp: 12.0, spin_deg: 90.0 }];
+    controller.default_state = "Idle".into();
+    controller.current_state = "Idle".into();
+    app.world.entity_mut(entity).insert(controller);
+    state.tools.anim_selected = crate::tool_state::AnimatorSelection::State(0);
+    let graph = |state: &EditorState, app: &App, width: f32| {
+        let mut tree = UiTree::new();
+        let root = animator_panel::build_animator_body(&mut tree, app, state, width, 410.0);
+        tree.set_root(root);
+        tree.compute_layout(width, 410.0);
+        tree
+    };
+    let narrow = graph(&state, &app, 440.0);
+    assert!(find_rect(&narrow, "AnimatorSidebar").is_none());
+    click(&narrow, &mut input, &mut state, &mut app, "Btn_AnimatorSkin3dSidebar", 0.5);
+    let narrow = graph(&state, &app, 440.0);
+    click(&narrow, &mut input, &mut state, &mut app, "Pick_AnimStateMotion3D", 0.5);
+    control_actions::handle_unity_command("SkinClip_1", &mut state, &mut app, None);
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().states[0].motion, "Move");
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get::<AnimatorController>(entity).unwrap().states[0].motion.is_empty());
+    assert!(find_rect(&graph(&state, &app, 600.0), "Pick_AnimStateMotion3D").is_some());
+}
+
+#[test]
+fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
+    let stage = stage();
+    let replacement = model(stage.path(), "Replacement", 1.0);
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.assets_root = stage.path().join("assets");
+    state.open_folder(state.assets_root.clone());
+    state.focus_panel = FocusPanel::Hierarchy;
+    let mut app = crate::build_editor_app(true);
+    let missing = SerializedSkinnedMesh3D { model_path: "assets/Missing.gltf".into(), clip_name: "Move".into(), initial_time: 0.4, ..Default::default() };
+    let entity = app.world.spawn((SkinnedMesh3D::from(&missing), MeshRenderer::default(), SceneName("Bar".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    state.select_entity(Some(entity), &app);
+    state.sync_after_scene_edit(&mut app);
+    let mut tree = reveal(&mut app, &mut state, "Slot_Skin3dModel", 200.0, 640.0);
+    assert!(find_rect(&tree, "Btn_Skin3dRebind").is_some());
+    assert_eq!(badge(&app, &state, entity).unwrap().1, pk::ERR);
+    let index = state.project_items().iter().position(|entry| entry.path == replacement).unwrap();
+    let source_id = format!("ProjItem_{index}");
+    let source = tree.spawn(&source_id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle { width: Some(80.0), height: Some(24.0), absolute_pos: Some([0.0, 600.0]), ..Default::default() });
+    tree.add_child(tree.root().unwrap(), source);
+    tree.compute_layout(200.0, 640.0);
+    assert_eq!(hover_name(&tree, 40.0, 612.0), source_id);
+    let mut input = EditorInputController::default();
+    input.cursor_px = [40.0, 612.0];
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    assert_eq!(state.focus_panel, FocusPanel::Hierarchy);
+    let slot = rect(&tree, "Slot_Skin3dModel");
+    input.handle_cursor_moved(slot.x + slot.width * 0.5, slot.y + slot.height * 0.5, Some(&tree), &mut state, &mut app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    let skin = app.world.get::<SkinnedMesh3D>(entity).unwrap();
+    assert_eq!(skin.model_path, "assets/Replacement.gltf");
+    assert_eq!(skin.initial_time, 0.4);
+    assert!((app.world.get::<SkinMatrices>(entity).unwrap().palette[0].cols[3][0] - 0.4).abs() < 1e-4);
+    assert_eq!(badge(&app, &state, entity).unwrap().1, pk::IC_PHYSICS);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Rebind Skinned Mesh 3D"));
+    assert_eq!(SerializedSkinnedMesh3D::from(app.world.get::<SkinnedMesh3D>(entity).unwrap()), missing);
+}

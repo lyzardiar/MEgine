@@ -214,6 +214,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     // 3-Part Unity Mesh Filter + Mesh Renderer + Material foldouts
     if let Some(ref mr) = mesh_comp {
         build_unity_mesh_sections(tree, app, state, content, e, mr);
+    } else {
+        crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, w);
     }
 
     // DirectionalLight / PointLight components

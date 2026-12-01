@@ -62,20 +62,15 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         return root;
     };
 
+    let skin3d = crate::animator_skin3d_ext::entity_controller(app, e);
+    let skin_compact = skin3d && w < 520.0;
     let live = if state.is_playing && state.animator2d.active.is_some() { crate::inspector_anim2d::live_controller(state, app, ctrl) } else { None };
     let ctrl = live.as_ref().unwrap_or(ctrl);
 
     // 1. Top Toolbar
     let compact = w < 680.0;
     let bar = kit::row(tree, "AnimatorBar", BAR_H, 5.0, [8.0, 8.0]);
-    for (id, lbl, tab) in [
-        ("AnimTab_Params", "Parameters", AnimatorSidebarTab::Parameters),
-        ("AnimTab_Layers", "Layers", AnimatorSidebarTab::Layers),
-    ] {
-        let act = state.tools.anim_sidebar == tab;
-        let b = kit::text_btn(tree, state, id, None, lbl, false, 21.0, true, act, if act { pk::PINK } else { pk::MUTED });
-        tree.add_child(bar, b);
-    }
+    crate::animator_skin3d_ext::sidebar_tabs(tree, state, bar, skin_compact);
     let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
     tree.add_child(bar, v1);
     let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}.controller", ctrl.controller_name) };
@@ -112,7 +107,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     // 2. Main Split: Left Parameters/Layers + Mini-Inspector | Right Blueprint Canvas
     let content_h = (h - BAR_H - 1.0).max(80.0);
-    let show_side = w >= 520.0 || state.animator2d.active.is_some();
+    let show_side = !skin_compact && (w >= 520.0 || state.animator2d.active.is_some());
     let side_w = if show_side { SIDE_W.min(w * 0.48) } else { 0.0 };
     let split = tree.spawn(
         "AnimatorSplit",
@@ -121,7 +116,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
 
     if show_side {
-        let side = build_animator_sidebar(tree, state, ctrl, side_w, content_h);
+        let side = build_animator_sidebar(tree, app, state, ctrl, skin3d.then_some(e), side_w, content_h);
         tree.add_child(split, side);
         let vs = tree.spawn("AnimatorSplit::v", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(content_h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() });
         tree.add_child(split, vs);
@@ -130,14 +125,21 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let canvas_w = (w - if show_side { side_w + 1.0 } else { 0.0 }).max(180.0);
     let canvas = build_graph_canvas(tree, state, ctrl, canvas_w, content_h);
     tree.add_child(split, canvas);
+    if skin_compact && state.skin_ui.sidebar {
+        let sidebar = build_animator_sidebar(tree, app, state, ctrl, Some(e), SIDE_W.min(w), content_h);
+        crate::animator_skin3d_ext::float_sidebar(tree, sidebar);
+        tree.add_child(split, sidebar);
+    }
     tree.add_child(root, split);
     root
 }
 
 fn build_animator_sidebar(
     tree: &mut UiTree,
+    app: &App,
     state: &EditorState,
     ctrl: &AnimatorController,
+    skin3d: Option<me_ecs::Entity>,
     w: f32,
     h: f32,
 ) -> UiNodeId {
@@ -270,7 +272,8 @@ fn build_animator_sidebar(
             let hdr = kit::text(tree, "AnimSel::hdr", &format!("STATE: {}", st.name), 10.5, pk::WARN, FontKind::SansSemibold, None);
             let mot = kit::text(tree, "AnimSel::mot", &format!("Motion: {}", st.motion), 10.0, pk::MUTED, FontKind::Mono, None);
             tree.add_child(side, hdr);
-            if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_state(tree, state, side, st.motion_2d.as_ref()); }
+            if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
+            else if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_state(tree, state, side, st.motion_2d.as_ref()); }
             else { tree.add_child(side, mot); }
             slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0);
             checkbox_row(tree, side, "AnimStateLoopToggle", "Loop Time", st.looping);
@@ -288,7 +291,7 @@ fn build_animator_sidebar(
             let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, None);
             tree.add_child(side, hdr);
             tree.add_child(side, cl);
-            if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_transition(tree, side); }
+            if skin3d.is_none() && state.animator2d.active.is_some() { crate::inspector_anim2d::animator_transition(tree, side); }
             else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
@@ -302,6 +305,7 @@ fn build_animator_sidebar(
             tree.add_child(side, tip);
         }
     }
+    if skin3d.is_some() { crate::animator_skin3d_ext::guard(tree, side, w - 20.0); }
     side
 }
 

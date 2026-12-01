@@ -54,6 +54,7 @@ pub struct EditorCompositor {
     pub(crate) canvas: CanvasPreview,
     scene_lighting_preview: me_render::Lighting2DPreview,
     pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
+    pub(crate) skin_telemetry: std::collections::HashMap<me_ecs::Entity, me_render::SkinInstanceTelemetry>,
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
@@ -95,6 +96,7 @@ impl EditorCompositor {
             canvas: CanvasPreview::default(),
             scene_lighting_preview: Default::default(),
             lighting_stats: None,
+            skin_telemetry: Default::default(),
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
             animation_preview: None,
@@ -107,6 +109,7 @@ impl EditorCompositor {
 
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
@@ -234,6 +237,7 @@ impl EditorCompositor {
         let mut pixel_game = false;
         let mut game_stats = None;
         self.lighting_stats = None;
+        self.skin_telemetry.clear();
         for &(view_id, scene, w, h) in scenes {
             if debug.as_ref().is_some_and(|debug| debug.target == view_id) { continue; }
             self.ensure_blitter(view_id);
@@ -251,6 +255,13 @@ impl EditorCompositor {
                 let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
                 let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None);
+                if view_id == 0 || view_id == 2 {
+                    for draw in scene.draws.iter().filter(|draw| draw.skin.is_some()) {
+                        if let Some(telemetry) = self.scene_renderer.skin_instance_telemetry(draw.entity) {
+                            self.skin_telemetry.entry(draw.entity).or_insert(telemetry);
+                        }
+                    }
+                }
                 crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {

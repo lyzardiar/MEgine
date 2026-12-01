@@ -329,7 +329,7 @@ impl CommittedTransaction {
                     subtree.rebind_scene_entities(entities);
                 }
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
-                | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
+                | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
@@ -363,7 +363,7 @@ impl InverseOp {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
-            | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
+            | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreSpriteSkin2D(entity, _) => rebind(entity),

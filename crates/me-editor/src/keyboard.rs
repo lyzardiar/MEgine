@@ -100,6 +100,7 @@ impl EditorInputController {
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
             self.cancel_bone_drag(state);
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
+            if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
             self.cancel_canvas_field_drag(state, app);
             if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; }
         }
@@ -377,6 +378,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if crate::lighting_2d_input::finish(state, app, false) { self.active_drag = None; return true; }
         if crate::tile_palette::escape(state) { return true; }

@@ -3,6 +3,7 @@
 
 mod agent_panel;
 mod animator_panel;
+mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
 mod asset_import;
@@ -58,6 +59,7 @@ mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
+mod inspector_skinned_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
 mod keyboard;

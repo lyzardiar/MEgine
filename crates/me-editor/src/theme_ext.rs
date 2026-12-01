@@ -247,6 +247,7 @@ pub enum OpenMenu {
     Shading,
     GameAspect,
     CanvasPicker,
+    Skin3dPicker,
     AnchorPreset,
     ScriptAssetPick,
     ScriptEntityPick,

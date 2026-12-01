@@ -69,6 +69,7 @@ struct Assembly {
     binding: SkinnedMesh3D,
     key: Option<SkinMeshKey>,
     issues: Vec<SkinningIssue>,
+    controller_bound: bool,
 }
 
 struct Model {
@@ -232,7 +233,8 @@ impl Assets {
         let mut current_issues = HashSet::new();
         for entity in entities {
             let binding = world.get::<SkinnedMesh3D>(entity).unwrap();
-            if world.get::<Assembly>(entity).is_none_or(|assembly| !same_binding(&assembly.binding, binding)) {
+            let controller_bound = world.get::<AnimatorController>(entity).is_some();
+            if world.get::<Assembly>(entity).is_none_or(|assembly| !same_binding(&assembly.binding, binding) || assembly.controller_bound != controller_bound) {
                 self.assemble(world, entity, binding.clone());
                 changed = true;
             }
@@ -249,7 +251,8 @@ impl Assets {
     fn assemble(&mut self, world: &mut World, entity: Entity, mut binding: SkinnedMesh3D) {
         let source = self.resolve(&binding);
         let stable_id = crate::record_keys::record_id(world, entity);
-        let mut assembly = Assembly { binding: binding.clone(), key: None, issues: Vec::new() };
+        let controller_bound = world.get::<AnimatorController>(entity).is_some();
+        let mut assembly = Assembly { binding: binding.clone(), key: None, issues: Vec::new(), controller_bound };
         let mut mesh = world.get::<MeshRenderer>(entity).copied().unwrap_or_default();
         mesh.mesh_id = UNRESOLVED_MESH;
         let mut runtime = None;
@@ -272,10 +275,14 @@ impl Assets {
                         }
                         match &model.skin {
                             Some(Ok(skin)) => {
-                                let missing = !binding.clip_name.is_empty() && !skin.clips.iter().any(|clip| clip.name == binding.clip_name);
-                                if missing { assembly.issue(stable_id, "ClipMissing", format!("missing Clip '{}'; using bind pose", binding.clip_name), false); }
                                 let mut live = world.get_mut::<AnimatorController>(entity);
-                                runtime = Some(assemble_instance(skin, &binding, missing, live.as_deref_mut()));
+                                let motion = live.as_deref().map_or(binding.clip_name.as_str(), |ctrl| {
+                                    ctrl.states.iter().find(|state| state.name == ctrl.current_state).or_else(|| ctrl.states.iter().find(|state| state.name == ctrl.default_state))
+                                        .map_or("", |state| state.motion.as_str())
+                                });
+                                let missing = !motion.is_empty() && !skin.clips.iter().any(|clip| clip.name == motion);
+                                if missing { assembly.issue(stable_id, "ClipMissing", format!("missing Clip '{motion}'; using bind pose"), false); }
+                                runtime = Some(assemble_instance(skin, &binding, missing && !controller_bound, live.as_deref_mut()));
                             }
                             Some(Err(error)) => assembly.issue(stable_id, format!("{:?}", error.code), error.to_string(), true),
                             None => assembly.issue(stable_id, "InvalidSkeleton", "model has no matching skin", true),
@@ -337,6 +344,12 @@ fn same_binding(a: &SkinnedMesh3D, b: &SkinnedMesh3D) -> bool {
     a.enabled == b.enabled && a.model_guid == b.model_guid && a.model_path == b.model_path && a.skin_index == b.skin_index
         && a.clip_name == b.clip_name && a.playing == b.playing && a.looping == b.looping
         && a.speed.to_bits() == b.speed.to_bits() && a.initial_time.to_bits() == b.initial_time.to_bits()
+}
+
+/// Build the same rig and sampler used by scene instances for the standalone model preview.
+pub fn prepare_skin_preview(skin: &CookedSkin) -> (Skeleton, SkinMatrices, AnimatorStateMachine) {
+    let (skeleton, palette, sampler, _) = assemble_instance(skin, &SkinnedMesh3D::default(), false, None);
+    (skeleton, palette, sampler)
 }
 
 fn assemble_instance(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>) -> (Skeleton, SkinMatrices, AnimatorStateMachine, bool) {

@@ -4033,3 +4033,9 @@ python scripts/verify-physics-2d-joints.py --editor target/release/me-editor.exe
 
 - `task_b16023d1` 使用固定候选 `acceptance/editor/ui-01…ui-05` 与 [UE §6](designs/sprite-skinning-2d-ue.md#6-基于-twojointarm-真值的复现流程与逐项走查清单) 做原生视觉和输入走查。
 - `task_779b6d3d` 复用 `resolved_sprite_rig_2d`、`SpriteSkinPose2D` 与 `TwoJointArm` 的关节 `1`、`2`。求解接在固定步骨姿态发布后、渲染提取前，测试末端使用 `LocalOffset([1.0, 0.0])`。场景归档版本按后续合入基线分配。参照 [双骨 IK 规格](designs/sprite-ik-2d.md)。
+
+## 3D GPU 骨骼蒙皮 Editor 制作入口（`subtask_646e6c99`）
+
+- 接通 `crates/me-editor/src/` 的 Model Importer、实体 Inspector、Hierarchy 和 Animator。预览复用场景骨骼采样，实体遥测读取渲染提交的共享网格及调色板区间。`crates/me-asset/src/gltf_skin.rs` 提供材质摘要，`crates/me-scene/src/` 提供共用采样及 Motion 的场景事务。
+- 快检通过。`cargo check --locked -p me-editor --message-format=short` 退出 0。`cargo test --locked -q -p me-editor -p me-scene --lib --bins skin` 在 Editor 通过 7 项、在 Scene 通过 10 项，均 0 失败。覆盖 200px 布局及错误卡滚轮可达性、页签与 Scrub 命中、单步撤销、缺模型拖放重绑和 Animator Motion。`git diff --check` 与 `python scripts/check-arch.py` 通过。
+- 待批次验证。使用 `TwoJointBar.glb` 和 `MultiInstance.mscene.ron` 执行 UE §6 的 GS-01、02、05、06、08、11。实机重点核对 Lit／Wire／Normal 形变、双实例 GPU 区间、启停阴影、源文件覆盖与 Reimport，以及窄栏视觉和原生输入。命令与步骤见 [3D 蒙皮 UE 规格](designs/gpu-skinning-3d-ue.md#6-双端无窗口复现流程与逐项走查检查表)。

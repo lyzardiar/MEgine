@@ -71,6 +71,8 @@ pub enum TxError {
     MissingParticleComponent(u64),
     #[error("entity {0} has no SkinnedMesh3D")]
     MissingSkinnedMesh3D(u64),
+    #[error("entity {0} has no Animator state '{1}'")]
+    MissingAnimatorState(u64, String),
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
     #[error("entity {entity_bits} has no {component}")]
@@ -108,6 +110,8 @@ pub enum SceneOp {
     #[serde(skip)]
     SpawnGltfModel { name: String, mesh: MeshRenderer, skin: Option<Box<crate::SerializedSkinnedMesh3D>>, parent: Option<Entity>, triangle_count: usize },
     SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
+    #[serde(skip)]
+    SetAnimatorMotion3D { entity_bits: u64, state: String, motion: String },
     Spawn {
         name: String,
         tag: String,
@@ -196,6 +200,7 @@ enum InverseOp {
     RestoreParent(Entity, Option<Entity>),
     RestoreMesh(Entity, MeshRenderer),
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
+    RestoreAnimatorMotion3D(Entity, String, String),
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestoreGrid2D(Entity, Grid2D),
     RestoreTilemapStyle(Entity, TilemapStyle),
@@ -308,6 +313,14 @@ impl TransactionLog {
                         Ok(_) => errors.push(TxError::MissingSkinnedMesh3D(*entity_bits).to_string()),
                         Err(error) => errors.push(error.to_string()),
                     }
+                }
+                SceneOp::SetAnimatorMotion3D { entity_bits, state, .. } => {
+                    mutations += 1;
+                    let validation = entity_from_bits(*entity_bits).and_then(|entity| {
+                        world.get::<me_anim::AnimatorController>(entity).filter(|ctrl| ctrl.states.iter().any(|node| node.name == *state))
+                            .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))
+                    });
+                    if let Err(error) = validation { errors.push(error.to_string()); }
                 }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;
@@ -629,6 +642,12 @@ fn apply_single_op(
             if *skin == next { return Ok(InverseOp::Noop); }
             Ok(InverseOp::RestoreSkinBinding(entity, Box::new(std::mem::replace(&mut *skin, next))))
         }
+        SceneOp::SetAnimatorMotion3D { entity_bits, state, motion } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let before = replace_animator_motion(world, entity, state, motion.clone())
+                .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))?;
+            Ok(InverseOp::RestoreAnimatorMotion3D(entity, state.clone(), before))
+        }
         SceneOp::Spawn {
             name,
             tag,
@@ -789,6 +808,14 @@ fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity) {
     if let Some(&new) = entities.get(&entity.to_bits()) { *entity = new; }
 }
 
+fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motion: String) -> Option<String> {
+    let mut controller = world.get_mut::<me_anim::AnimatorController>(entity)?;
+    let node = controller.states.iter_mut().find(|node| node.name == state)?;
+    let before = std::mem::replace(&mut node.motion, motion);
+    crate::skinning_3d::invalidate_skinning_instance(world, entity);
+    Some(before)
+}
+
 fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
     match inv {
         InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
@@ -817,6 +844,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreSkinBinding(entity, binding) => {
             if let Ok(mut entity) = world.get_entity_mut(entity) { entity.insert(*binding); }
         }
+        InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
         InverseOp::DespawnSpawned(e) => {
             joint_bindings::mark_targets_removed(world, &[e]);
             let _ = world.despawn(e);

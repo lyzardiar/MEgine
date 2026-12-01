@@ -16,6 +16,31 @@ mod tests;
 
 pub use cache::{cached_cook_gltf_model, reimport_gltf_model};
 
+/// Read authoring material slots without decoding texture images or loading mesh buffers.
+pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, AssetError> {
+    let source = gltf::Gltf::from_slice(&std::fs::read(path)?).map_err(|error| AssetError::Gltf(error.to_string()))?;
+    Ok(source.document.materials().enumerate().map(|(index, material)| {
+        let pbr = material.pbr_metallic_roughness();
+        GltfMaterialSummary {
+            name: material.name().map_or_else(|| format!("Material #{index}"), str::to_owned),
+            base_color: pbr.base_color_factor(), metallic: pbr.metallic_factor(), roughness: pbr.roughness_factor(),
+            textures: ["Base Color", "Metallic/Roughness", "Normal", "Occlusion", "Emissive"].into_iter().zip([
+                pbr.base_color_texture().map(|info| info.texture().index()), pbr.metallic_roughness_texture().map(|info| info.texture().index()),
+                material.normal_texture().map(|info| info.texture().index()), material.occlusion_texture().map(|info| info.texture().index()),
+                material.emissive_texture().map(|info| info.texture().index()),
+            ]).filter_map(|(slot, index)| index.map(|index| (slot, index))).collect(),
+        }
+    }).collect())
+}
+
+pub struct GltfMaterialSummary {
+    pub name: String,
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub textures: Vec<(&'static str, usize)>,
+}
+
 pub const MAX_SKIN_JOINTS: usize = 256;
 
 /// Adjacent to the static stream, in identical vertex order.

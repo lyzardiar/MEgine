@@ -15,7 +15,6 @@ use crate::kit;
 use crate::state::{EditorState, FocusedInput, OpenMenu, PreviewMode};
 use crate::theme_ext::pk;
 use me_app::App;
-use me_asset::{cook_gltf_mesh, CookCache, CookKey};
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
@@ -157,6 +156,9 @@ pub fn build_unity_mesh_sections(
         tree.add_child(content, sec);
     }
 
+    let width = crate::insp_widgets::inspector_available_width(tree, content);
+    crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, width);
+
     // 3. MATERIAL (SHADER) FOLDOUT
     let shader_lbl = match mr.shading_model {
         1 => "Stylized Toon",
@@ -289,7 +291,7 @@ pub fn attach_dual_preview_drawer(
     let pl = kit::hline(tree, "MatPreview::line");
     tree.add_child(outer, pl);
 
-    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, 4.0, [8.0, 8.0]);
+    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if w < 300.0 { 3.0 } else { 4.0 }, if w < 300.0 { [4.0, 4.0] } else { [8.0, 8.0] });
     tree.set_style(bar, UiStyle { fill_color: pk::TITLE, ..tree.get(bar).unwrap().style });
     let fold = kit::icon_btn(
         tree,
@@ -303,9 +305,17 @@ pub fn attach_dual_preview_drawer(
     );
     let title = kit::text(tree, "PreviewHeaderBar::lbl", "PREVIEW", 11.0, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(bar, fold);
-    tree.add_child(bar, title);
+    if w >= 300.0 { tree.add_child(bar, title); }
 
-    if state.show_material_preview {
+    if state.show_material_preview && w < 300.0 {
+        for (id, lbl, width, active) in [
+            ("PreviewMode_Mesh", "Mesh", 35.0, state.preview_mode == PreviewMode::Mesh),
+            ("PreviewMode_Mat", "Mat", 29.0, state.preview_mode == PreviewMode::Material),
+            ("PrevShade_Lit", "Lit", 25.0, state.preview_debug == DebugViewMode::Lit),
+            ("PrevShade_Wire", "Wire", 35.0, matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
+            ("PrevShade_Norm", "Norm", 36.0, state.preview_debug == DebugViewMode::Normal),
+        ] { crate::inspector_skinned_3d::button(tree, state, bar, id, lbl, width, active, if active { pk::INFO } else { pk::MUTED }); }
+    } else if state.show_material_preview {
         for (id, lbl, active) in [
             ("PreviewMode_Mesh", "Mesh", state.preview_mode == PreviewMode::Mesh),
             ("PreviewMode_Mat", "Material", state.preview_mode == PreviewMode::Material),
@@ -363,7 +373,7 @@ pub fn build_glb_model_inspector(
     w: f32,
     h: f32,
 ) -> UiNodeId {
-    let meta = cached_glb_metadata(state, path);
+    let meta = crate::inspector_skinned_3d::metadata(state, path);
     let preview_h = if state.show_material_preview {
         PREVIEW_HDR_H + PREVIEW_VP_H + PREVIEW_FOOT_H + 1.0
     } else {
@@ -384,7 +394,7 @@ pub fn build_glb_model_inspector(
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 6.0, pad: Some([12.0, 10.0, 12.0, 10.0]), width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 6.0, pad: Some([10.0; 4]), width: Some(w), absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), ..Default::default() },
     );
 
     let hdr = kit::row(tree, "GlbInspHdr", 32.0, 8.0, [2.0, 2.0]);
@@ -394,26 +404,7 @@ pub fn build_glb_model_inspector(
     tree.add_child(hdr, title);
     tree.add_child(content, hdr);
 
-    // Unity Model Importer 4-tab strip
-    let tabs = kit::row(tree, "GlbImporterTabs", 26.0, 4.0, [0.0, 0.0]);
-    for (i, t_lbl) in ["Model", "Rig", "Animation", "Materials"].iter().enumerate() {
-        let b = kit::text_btn(tree, state, &format!("GlbTab_{i}"), None, t_lbl, false, 22.0, true, i == 0, if i == 0 { pk::PINK } else { pk::MUTED });
-        tree.add_child(tabs, b);
-    }
-    tree.add_child(content, tabs);
-
-    let card = build_mesh_telemetry_card(tree, "GlbMetaCard", &meta);
-    tree.add_child(content, card);
-
-    let rel_lbl = kit::text(tree, "GlbRelPath", &format!("Source: {}", state.asset_rel(path)), 11.0, pk::MUTED, FontKind::Mono, None);
-    tree.add_child(content, rel_lbl);
-
-    let acts = kit::row(tree, "GlbActions", 32.0, 8.0, [0.0, 0.0]);
-    let imp = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), "Instantiate in Scene", false, 26.0, true, true, pk::PINK);
-    let rev = kit::text_btn(tree, state, "AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 26.0, true, false, pk::TEXT);
-    tree.add_child(acts, imp);
-    tree.add_child(acts, rev);
-    tree.add_child(content, acts);
+    crate::inspector_skinned_3d::importer_contents(tree, state, content, hdr, path, &meta, w);
 
     tree.add_child(body, content);
     tree.add_child(outer, body);
@@ -423,50 +414,7 @@ pub fn build_glb_model_inspector(
 
 /// Upload any newly selected `.glb` / `.gltf` asset in `Project` to `SceneRenderer` so the 3D Preview renders the real model!
 pub fn sync_selected_glb_preview(state: &EditorState, renderer: &mut me_render::SceneRenderer) {
-    let Some(ref path) = state.selected_asset else { return };
-    let is_glb = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "glb" | "gltf"));
-    if !is_glb {
-        return;
-    }
-    let rel = state.asset_rel(path);
-    if let Some(existing) = renderer.all_meshes().iter().find(|m| m.source_path.as_deref() == Some(rel.as_str())).cloned() {
-        *state.inspected_glb_meta.borrow_mut() = Some((path.clone(), existing));
-        return;
-    }
-    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Model".into());
-    if let Ok(raw) = std::fs::read(path)
-        && let Ok(cache) = CookCache::new(state.project_root.join("Library/Cache"), 512 * 1024 * 1024)
-        && let Ok(cooked) = cook_gltf_mesh(&cache, CookKey::compute(&raw, &[], b"gltf_mesh_v2"), path)
-        && let Some(mid) = renderer.upload_named_mesh(stem, Some(rel), &cooked)
-        && let Some(meta) = renderer.mesh_metadata(mid).cloned()
-    {
-        *state.inspected_glb_meta.borrow_mut() = Some((path.clone(), meta));
-    }
-}
-
-fn cached_glb_metadata(state: &EditorState, path: &Path) -> MeshMetadata {
-    if let Some((ref cached_p, ref m)) = *state.inspected_glb_meta.borrow()
-        && cached_p == path
-    {
-        return m.clone();
-    }
-    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Model".into());
-    if let Some(reg) = state.mesh_registry_snapshot.iter().find(|m| m.name == stem) {
-        return reg.clone();
-    }
-    let meta = if let Ok(raw) = std::fs::read(path)
-        && let Ok(cache) = CookCache::new(state.project_root.join("Library/Cache"), 512 * 1024 * 1024)
-        && let Ok(cooked) = cook_gltf_mesh(&cache, CookKey::compute(&raw, &[], b"gltf_mesh_v2"), path)
-    {
-        MeshMetadata::from_cooked(1, stem, Some(state.asset_rel(path)), false, &cooked)
-    } else {
-        resolve_mesh_meta(state, 0)
-    };
-    *state.inspected_glb_meta.borrow_mut() = Some((path.to_path_buf(), meta.clone()));
-    meta
+    crate::inspector_skinned_3d::sync_preview(state, renderer);
 }
 
 fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (Vec3, Vec3) {

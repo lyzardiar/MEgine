@@ -73,6 +73,10 @@ pub fn attach_active_popover(
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else { picker };
             (anchor, crate::inspector_2d_actions::picker_entries(state, app))
         },
+        OpenMenu::Skin3dPicker => {
+            let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
+            (anchor, entries)
+        }
         OpenMenu::File => (
             "Menu_File",
             vec![

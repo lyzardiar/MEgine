@@ -171,6 +171,8 @@ pub fn handle_inspector_command(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    let mut renderer = renderer;
+    if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
     {

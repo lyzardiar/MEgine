@@ -131,7 +131,7 @@ impl EditorInputController {
 
         if let Some(t) = tree {
             update_menu_hover(t, x, y, state);
-            if !self.group_alpha_drag() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
+            if !self.group_alpha_drag() && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
                 return;
             }
         }
@@ -318,7 +318,7 @@ impl EditorInputController {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
             return;
         }
-        if self.group_alpha_drag() && button != MouseButton::Left { return; }
+        if (self.group_alpha_drag() || state.skin_ui.draft.is_some()) && button != MouseButton::Left { return; }
         if self.sprite_preview_button(state, button, btn_state) { return; }
         if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
             state.release_game_input();
@@ -336,8 +336,8 @@ impl EditorInputController {
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         if self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
-        let sprite_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_)))) && btn_state == ElementState::Released;
-        if !sprite_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
+        let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
+        if !editor_release && !self.group_alpha_drag() && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
@@ -356,6 +356,7 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
@@ -726,7 +727,7 @@ impl EditorInputController {
         }
 
         if name == "MaterialPreviewViewport" {
-            state.focus_panel = FocusPanel::Inspector;
+            if crate::inspector_skinned_3d::selected_model(state).is_none() { state.focus_panel = FocusPanel::Inspector; }
             self.active_drag = Some(ActiveDrag::PreviewOrbit);
             return;
         }
@@ -887,8 +888,9 @@ impl EditorInputController {
             let key = if preserve_atlas && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path) {
                 crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
             } else { None };
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: preserve_atlas.then_some(dbl), start: self.cursor_px, moved: false });
-            if preserve_atlas { return; }
+            let defer = preserve_atlas || crate::inspector_skinned_3d::is_model(&asset.path);
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
+            if defer { return; }
         }
 
         match name.as_str() {

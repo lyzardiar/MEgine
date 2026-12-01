@@ -453,7 +453,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     }
     tree.add_child(bar, prob);
 
-    let brush_status = crate::script_debug_ui::status_hover(state, w).or_else(|| state.tile_brush.status(app, state));
+    let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.tile_brush.status(app, state));
     let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
     let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, msg);

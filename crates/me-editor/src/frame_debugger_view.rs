@@ -90,6 +90,7 @@ impl EditorCompositor {
         else { self.frame_debug_blitters = None; }
         let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug);
         state.lighting_stats = self.lighting_stats;
+        std::mem::swap(&mut state.skin_ui.telemetry, &mut self.skin_telemetry);
         stats
     }
 
