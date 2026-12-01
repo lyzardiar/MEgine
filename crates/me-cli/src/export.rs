@@ -1,6 +1,7 @@
 //! M6 cross-platform export targets (`web-wasm` WebGPU shell + `android` Gradle/NDK scaffold).
 
-use crate::cook::{cook_project, CookSummary};
+use crate::cook::CookSummary;
+use crate::runtime_payload::stage_runtime_payload;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -43,15 +44,7 @@ struct WebManifest {
 
 /// Export a self-contained WebGPU/WebGL2 browser package with BLAKE3 integrity manifest.
 pub fn export_web_wasm(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let summary = cook_project(project_dir, false)?;
-    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-
-    for sub in ["assets/scenes", "scripts"] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir(&src, &out_dir.join(sub))?;
-        }
-    }
+    let (summary, startup) = stage_runtime_payload(project_dir, out_dir)?;
 
     let project_name = project_dir
         .file_name()
@@ -104,7 +97,7 @@ bootMEngineWeb();
         engine_version: "2.0.0-alpha.0".into(),
         target: "web-wasm",
         graphics_api: "webgpu-with-webgl2-fallback",
-        startup_scene: "assets/scenes/Main.mscene.ron".into(),
+        startup_scene: startup.to_string_lossy().replace('\\', "/"),
         files,
     };
     let manifest_path = out_dir.join("mengine-web-manifest.json");
@@ -115,19 +108,11 @@ bootMEngineWeb();
 
 /// Export a clean Android NDK/Gradle project shell ready for `cargo-ndk` + Vulkan/GLES3 packaging.
 pub fn export_android(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let summary = cook_project(project_dir, false)?;
     let app_src = out_dir.join("app").join("src").join("main");
     let kotlin_dir = app_src.join("java").join("dev").join("mengine").join("player");
     let assets_dir = app_src.join("assets");
+    let (summary, _) = stage_runtime_payload(project_dir, &assets_dir)?;
     std::fs::create_dir_all(&kotlin_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
-
-    for sub in ["assets/scenes", "scripts"] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir(&src, &assets_dir.join(sub))?;
-        }
-    }
 
     let project_name = project_dir
         .file_name()
@@ -184,26 +169,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     Ok((summary, manifest_path))
 }
 
-fn copy_dir(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir(&from, &to)?;
-        } else if from.is_file() {
-            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 fn collect_hashes(root: &Path, dir: &Path, out: &mut Vec<WebFileHash>) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let p = entry.path();
         if p.is_dir() {
             collect_hashes(root, &p, out)?;
-        } else if p.is_file() {
+        } else if p.is_file() && p != root.join("mengine-web-manifest.json") {
             let rel = p
                 .strip_prefix(root)
                 .unwrap_or(&p)

@@ -5,6 +5,7 @@ mod bench;
 mod build_cmd;
 mod cook;
 mod export;
+mod runtime_payload;
 mod scaffold;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
