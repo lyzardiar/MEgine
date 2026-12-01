@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "base_commit": "15de4818e0633f2734a1abebca71a941f37a33ce",
+  "reference_documents": [
+    {
+      "path": "ProjectSettings/FontSettings.ron",
+      "guid": null,
+      "records": [
+        "default_font",
+        "fallback_fonts[0]"
+      ]
+    },
+    {
+      "path": "assets/scenes/Main.mscene.ron",
+      "guid": "a8c30a2c-19df-5d8d-b087-25978ec28979",
+      "records": [
+        "41 (active: false)"
+      ]
+    },
+    {
+      "path": "assets/prefabs/Label.prefab.ron",
+      "guid": "b58f484d-721b-5188-911b-a4f261d8c966",
+      "records": [
+        "99 (Prefab only)"
+      ]
+    }
+  ],
+  "expected": {
+    "fonts_packaged": 4,
+    "font_bytes": 57568
+  },
+  "files": [
+    {
+      "path": "ProjectSettings/FontSettings.ron",
+      "kind": "project-font-settings",
+      "guid": null,
+      "bytes": 282,
+      "sha256": "590f5447d592967f7fa10e854f1034c4881d15bcda6d9b7a4844c13baef76b93",
+      "references": [
+        {
+          "source": "ProjectSettings/FontSettings.ron",
+          "field": "conventional project settings file",
+          "cli_origin": "project.font_settings"
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      }
+    },
+    {
+      "path": "assets/Fonts/InactiveText.ttf",
+      "kind": "font",
+      "guid": "0b3361ea-da68-5d8c-b89f-d917f9dcb335",
+      "bytes": 868,
+      "sha256": "598f44be58673dbe762b2d0e94ffad00775ff7c3054a96210f26240ff77cc58f",
+      "references": [
+        {
+          "source": "assets/scenes/Main.mscene.ron",
+          "field": "UiText.font",
+          "cli_origin": "scene:assets/scenes/Main.mscene.ron#41:UiText.font",
+          "record_id": 41
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      },
+      "face_index": 0,
+      "source_geometry": "crates/me-ui/assets/fonts/tofu-sentinel.ttf"
+    },
+    {
+      "path": "assets/Fonts/InactiveText.ttf.meta",
+      "kind": "font-sidecar",
+      "guid": "0b3361ea-da68-5d8c-b89f-d917f9dcb335",
+      "bytes": 135,
+      "sha256": "5a537bdb8c49a22b1f3b151a9a10572a51c6a607415bf31eea291b7ee800fb0a",
+      "references": [
+        {
+          "source": "assets/scenes/Main.mscene.ron",
+          "field": "UiText.font",
+          "cli_origin": "scene:assets/scenes/Main.mscene.ron#41:UiText.font",
+          "record_id": 41
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      }
+    },
+    {
+      "path": "assets/Fonts/PrefabOnly.ttf",
+      "kind": "font",
+      "guid": "47397628-3399-565d-9f0c-b011e190eeec",
+      "bytes": 27916,
+      "sha256": "4723ddb9c1569e864571236ef435964f143bbbb8a7387d7bc638cafa4a6f8e21",
+      "references": [
+        {
+          "source": "assets/prefabs/Label.prefab.ron",
+          "field": "UiText.font",
+          "cli_origin": "prefab:assets/prefabs/Label.prefab.ron#99:UiText.font",
+          "record_id": 99
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      },
+      "face_index": 0,
+      "source_geometry": "crates/me-ui/assets/fonts/engine-builtin-sans.ttf"
+    },
+    {
+      "path": "assets/Fonts/PrefabOnly.ttf.meta",
+      "kind": "font-sidecar",
+      "guid": "47397628-3399-565d-9f0c-b011e190eeec",
+      "bytes": 133,
+      "sha256": "45f4ae07f3fa06cef3d5f00c10d02669b0fa40f340edba5f02843530e96fbbcc",
+      "references": [
+        {
+          "source": "assets/prefabs/Label.prefab.ron",
+          "field": "UiText.font",
+          "cli_origin": "prefab:assets/prefabs/Label.prefab.ron#99:UiText.font",
+          "record_id": 99
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      }
+    },
+    {
+      "path": "assets/Fonts/ProjectFallback.ttf",
+      "kind": "font",
+      "guid": "3188b80c-901e-5d52-b502-76478010f666",
+      "bytes": 868,
+      "sha256": "598f44be58673dbe762b2d0e94ffad00775ff7c3054a96210f26240ff77cc58f",
+      "references": [
+        {
+          "source": "ProjectSettings/FontSettings.ron",
+          "field": "fallback_fonts[0]",
+          "cli_origin": "project.fallback_fonts[0]"
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      },
+      "face_index": 0,
+      "source_geometry": "crates/me-ui/assets/fonts/tofu-sentinel.ttf"
+    },
+    {
+      "path": "assets/Fonts/ProjectFallback.ttf.meta",
+      "kind": "font-sidecar",
+      "guid": "3188b80c-901e-5d52-b502-76478010f666",
+      "bytes": 132,
+      "sha256": "89c2f8896984917907f6b1e1a8d360c6a960a6f166d571537112537b284fda7a",
+      "references": [
+        {
+          "source": "ProjectSettings/FontSettings.ron",
+          "field": "fallback_fonts[0]",
+          "cli_origin": "project.fallback_fonts[0]"
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      }
+    },
+    {
+      "path": "assets/Fonts/ProjectPrimary.ttf",
+      "kind": "font",
+      "guid": "69d6103b-4013-56fa-8e24-8cb67c3ed65b",
+      "bytes": 27916,
+      "sha256": "4723ddb9c1569e864571236ef435964f143bbbb8a7387d7bc638cafa4a6f8e21",
+      "references": [
+        {
+          "source": "ProjectSettings/FontSettings.ron",
+          "field": "default_font",
+          "cli_origin": "project.default_font"
+        },
+        {
+          "source": "assets/scenes/Main.mscene.ron",
+          "field": "UiText.fallback_fonts[0]",
+          "cli_origin": "scene:assets/scenes/Main.mscene.ron#41:UiText.fallback_fonts[0]",
+          "record_id": 41
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      },
+      "face_index": 0,
+      "source_geometry": "crates/me-ui/assets/fonts/engine-builtin-sans.ttf"
+    },
+    {
+      "path": "assets/Fonts/ProjectPrimary.ttf.meta",
+      "kind": "font-sidecar",
+      "guid": "69d6103b-4013-56fa-8e24-8cb67c3ed65b",
+      "bytes": 133,
+      "sha256": "f7089f9c2cc34f93202f3f6fbc732b43ff28f5ad2438a873ee799a328d2df2cd",
+      "references": [
+        {
+          "source": "ProjectSettings/FontSettings.ron",
+          "field": "default_font",
+          "cli_origin": "project.default_font"
+        },
+        {
+          "source": "assets/scenes/Main.mscene.ron",
+          "field": "UiText.fallback_fonts[0]",
+          "cli_origin": "scene:assets/scenes/Main.mscene.ron#41:UiText.fallback_fonts[0]",
+          "record_id": 41
+        }
+      ],
+      "windows": "include",
+      "webgpu": {
+        "decision": "include",
+        "required": true,
+        "vfs": true
+      }
+    },
+    {
+      "path": "assets/scenes/Dormant.ttf",
+      "kind": "font",
+      "guid": "34bfc2ce-d05a-5fef-b910-220b96eef666",
+      "bytes": 868,
+      "sha256": "598f44be58673dbe762b2d0e94ffad00775ff7c3054a96210f26240ff77cc58f",
+      "references": [],
+      "windows": "exclude",
+      "webgpu": {
+        "decision": "exclude"
+      },
+      "face_index": 0,
+      "source_geometry": "crates/me-ui/assets/fonts/tofu-sentinel.ttf"
+    },
+    {
+      "path": "assets/scenes/Dormant.ttf.meta",
+      "kind": "font-sidecar",
+      "guid": "34bfc2ce-d05a-5fef-b910-220b96eef666",
+      "bytes": 135,
+      "sha256": "3f4b13c8c86c0bb0de71a9c160d4b6611478d6de31c4ec9a6b711adae2bbc2b4",
+      "references": [],
+      "windows": "exclude",
+      "webgpu": {
+        "decision": "exclude"
+      }
+    }
+  ]
+}

@@ -4513,3 +4513,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 单包验证逐文件对账独立输出的 SHA-256，解析两个 TTC 字面、固定 GUID／默认字面、嵌入标志、完整字符覆盖、轮廓绕向与推进。FA 场景装配、热重导入的双端同帧发布和打包归入 Canvas 字体集成批次。
 
 - 本次 `cargo check --locked -p me-asset --message-format=short`、`font_fixture_builder::font_import_summary_and_ordered_failures` 定向测试、四次生成和 `npm run check:asset-meta` 均退出 `0`。基线两次的九个文件及宽体两次的单个文件逐项同 SHA-256。最大字体 TTC 为 11,712 B，默认字面 1。FA-07 隔离替换保留原侧车，FA-01 宽度 100→130 px，FA-03 宽体断行推进为 85／60／30 px。[命令和指纹回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3d281ac9/commands.json)
+
+## Canvas 字体几何与闭包夹具（`task_9f8c1edc`）
+
+- 以 `15de481` 为基线汇合 `0271542` 与 `fa9f73d`，主夹具字体位于 `assets/canvas-font-assets/assets/Fonts/`。合入树用 Rust 入口分别生成两批基线和两批 FA-07 宽体，四次退出 0。独立解析检查退出 0，核对基线四文件五字面、9 个发布文件和宽体的逐字节一致性、固定 GUID、轮廓和推进、`fsType=0` 及 TTC 0 窄／1 宽。宽体隔离替换保留侧车，基线指纹一致。[生成命令](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/generator-commands.json) · [生成指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/font-sha256.json)
+- `assets/canvas-font-assets-closure/font-closure.json` 逐文件标明工程默认与回退、非激活实体 41、仅 Prefab 实体 99、游离字体及两端纳入预期。复用已核对指纹的集成 Debug CLI，在隔离副本实跑 Cook、Windows Build 与 WebGPU Build，均退出 0。两端各纳入 4 对字体及侧车（字体 57,568 B）和一份配置，游离字体与侧车均排除。侧车检查退出 0。[闭包实测回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/closure-check.json)
+- 候选交 `task_dfdcaa33` 汇合 FA 场景与度量真值，正式双端固定 Release 与包验收由 `task_4bbc6c87` 执行。[集成回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/receipt.json)

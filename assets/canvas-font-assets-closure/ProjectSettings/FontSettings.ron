@@ -1,0 +1,6 @@
+(
+    schema_version: 1,
+    default_font: Some((guid: Some(((105, 214, 16, 59, 64, 19, 86, 250, 142, 36, 140, 182, 124, 62, 214, 91))), path: "assets/Fonts/ProjectPrimary.ttf")),
+    fallback_fonts: [(path: "assets/Fonts/ProjectFallback.ttf")],
+    allow_system_fallback: false,
+)

@@ -1,0 +1,36 @@
+(
+    schema_version: 25,
+    name: "Font Closure",
+    entities: [
+        (
+            stable_id: 10, name: "Camera", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 5.0, clear_flags: SolidColor,
+                fov_y_degrees: 45.0, near: 0.1, far: 100.0, clear_color: (0.08, 0.10, 0.14, 1.0), active: true,
+            )),
+        ),
+        (
+            stable_id: 20, name: "Canvas", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay)),
+        ),
+        (
+            stable_id: 40, name: "Project Font Label", tag: "", parent_id: Some(20),
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (260.0, 48.0))),
+            ui_text: Some((text: "Canvas font closure", font_size: 24.0, h_align: Center)),
+        ),
+        (
+            stable_id: 41, name: "Inactive Font Witness", tag: "", parent_id: Some(20), sibling_index: 1, active: false,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchored_position: (0.0, -48.0), size_delta: (260.0, 48.0))),
+            ui_text: Some((
+                text: "Inactive font witness",
+                font: Some((guid: Some(((11, 51, 97, 234, 218, 104, 93, 140, 184, 159, 217, 23, 249, 220, 179, 53))), path: "assets/Fonts/InactiveText.ttf")),
+                fallback_fonts: [(guid: Some(((105, 214, 16, 59, 64, 19, 86, 250, 142, 36, 140, 182, 124, 62, 214, 91))), path: "assets/Fonts/OldPrimary.ttf")],
+            )),
+        ),
+    ],
+)
