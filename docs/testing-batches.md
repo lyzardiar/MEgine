@@ -4482,3 +4482,26 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 共用字体快照在 Scene／Game 前发布。真实 GPU 离屏见证在半写期保留相同 RGBA 和光标，发布帧两视图读取纪元 2，拟合宽 48.00→74.00 px，光标 x 129.00→154.60 px，584 个像素变化。重复输入保持纪元，Editor 外壳图集代际稳定。样张使用单字面独立图集。样张与拾取器均通过原生 IME 事件路由回放，覆盖预编辑和中文提交。缺字卡按当前字面链筛选，局部回退改动后排除历史链诊断。
 - 定向命令为 `me-editor --nographics --verify-canvas-font-assets <out>`、`cargo test --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q font_ -- --nocapture` 与 `python -B scripts/check-arch.py`。实际退出码和离屏回执位于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3bb8a532/`。
 - 固定 FA-01～08、双端 Release 和 Windows／Web 独立包对账由 `task_4bbc6c87` 验收，原生操作由 `task_fdf19896` 复用同一候选。本条随 Canvas 字体母任务计数。
+
+## Canvas 项目字体共享回退与编辑入口（`task_94a94082`）
+
+集成基线为 `746624d`。以 Editor 候选 `5cd4169` 为第一父提交，保留其已合入的字体资产 `41cece8`、逐簇排版 `ff303aa`、场景归档 `42c61b7`、桥接 `1e28827` 和 Player `9863273`，合入 CLI `8cfadab`。
+
+- `crates/me-asset/src/{font,font_index}.rs` 和 `crates/me-project/src/font_settings.rs` 提供保 GUID 的字面选择、索引冲突诊断和工程字体配置。场景与 Prefab 经 `crates/me-scene/src/format/` 和 Canvas 事务保存，新增 `MSCENE25`，保留 `MSCENE22～24` 读取见证。
+- `crates/me-ui/src/{canvas_font,font_fallback}.rs` 和 `crates/me-ui-bridge/src/canvas_font.rs` 共享逐字素簇回退、主字面基线、缺字几何和帧内目录。Scene、Game 与 Player 以同一布局入口供 Fitter、绘制和编辑。Editor 在帧首处理热重导入和工程设置变更。
+- `crates/me-editor/src/{canvas_scene_camera,canvas_clip_ghost}.rs` 将相机平面和遮罩外文字绘制接到帧快照。离屏热发布探针使用 Scene 和 Game 的生产绘制命令，对比发布前后两视图的文字 RGBA。
+- `crates/me-editor/src/{font_importer,font_watcher,font_settings_ui,inspector_font_ui,headless_font_assets}.rs` 接通导入、工程字体栈、局部事务和离屏验证。`crates/me-player/src/canvas_events.rs` 新增默认空值的 `text_metrics`、`font_diagnostics`、`input_state` 检查字段，兼容原回放。
+- `crates/me-cli/src/{font_pack,build_cmd,export}.rs` 共用字体引用闭包，复制 Windows 载荷，登记 WebGPU 的 `required`、`vfs`、字节数及 BLAKE3。Windows 与 WebGPU 的最终启动验证跟随固定候选。当前仓库 Web 导出入口只生成启动壳，首帧 Canvas/VFS 运行见证依赖实际 Web 运行器。
+
+离屏入口 `me-editor --project <隔离工程> --nographics --verify-canvas-font-assets <out>` 读取工程启动场景，并生成 `game-1280x720.png` 和 `game-1024x768.png`。Player 使用已有 `--canvas-event-script` 与 `--headless-capture` 消费 FA 回放。正式批次待 `task_47d99a79` 提供 FA 夹具与度量真值，由 `task_4bbc6c87` 按系统规格 §4.3.2～4.4 固定 Release Editor／Player／CLI，核对 FA-01～08、旧场景像素和独立包。Importer 与字体栈原生走查交 `task_fdf19896`。
+
+本次 Editor 离屏运行退出 `0`，实测 TTC 字面 0→1 保持 GUID，失败 Apply 保留原侧车字节。200 px 两面板共 18 个中心命中，横向溢出 0 px。半写期 RGBA 保持一致，正式发布当帧拟合宽度 48→74 px、光标 x 129→154.60 px、文字 RGBA 变化 528 像素。Scene 与 Game 在发布前后两点分别逐字节相等。隔离冒烟工程产生的两档 Game PNG 通过 IHDR 尺寸核对。[候选定向回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_94a94082/receipt.json)
+
+| 定向范围 | 判定 |
+| --- | --- |
+| `cargo test --locked --offline -q -p me-asset --lib font` 与 `-p me-project --lib font_settings` | 4＋2 通过，退出 0。覆盖 GUID、冲突、VFS 索引和四态工程配置。 |
+| `cargo test --locked --offline -q -p me-scene --lib format::font_tests`，以及 `-p me-ui --lib canvas_font`、`-p me-ui-bridge --lib canvas_font` | 4＋4＋2 通过，退出 0。覆盖旧档、Prefab、整簇回退、基线、缺字编辑几何和帧内发布。 |
+| `cargo test --locked --offline -q -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 font_ -- --nocapture` | 3 通过，退出 0。 |
+| `cargo test --locked --offline -q -p me-player --bin me-player canvas_events::tests -- --test-threads=1` | 首轮退出 101，命中缺少字体类型的旧共享缓存。刷新工作树源码时间戳后原命令 6 通过，退出 0。 |
+| `cargo test --locked --offline -q -p me-cli --test font_pack -- --nocapture` | 2 通过，退出 0。Windows／WebGPU 的四类引用闭包、载荷指纹及拒绝时输出守恒通过。 |
+| `python -B scripts/check-arch.py`、`npm run check:asset-meta` 和暂存差异检查 | 均退出 0。架构检查有 17 条既有软告警。 |

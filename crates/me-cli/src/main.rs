@@ -5,6 +5,8 @@ mod bench;
 mod build_cmd;
 mod cook;
 mod export;
+mod font_pack;
+mod package_output;
 mod scaffold;
 mod sprite_normals;
 
@@ -125,6 +127,9 @@ fn main() {
                 let s = cook::cook_project(&d, clean)?;
                 if s.sprite_atlases_cooked != 0 {
                     println!("Sprite Atlas catalog: {} atlas(es), {} page(s)", s.sprite_atlases_cooked, s.sprite_atlas_pages);
+                }
+                if s.fonts_packaged != 0 {
+                    println!("Font dependencies: {} file(s), {} bytes", s.fonts_packaged, s.font_bytes);
                 }
                 println!(
                     "Cooked {} textures, {} meshes ({} tris, {:.2} MB) in {:.2}s ({:.1} MB/s) | warm rkyv+mmap load: {:.2} ms",

@@ -19,9 +19,17 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
         require(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-font-assets requires --nographics")?;
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected --verify-canvas-font-assets <output directory>")?;
         let output = Path::new(output);
+        let project = args.iter().position(|arg| arg == "--project").map(|index| {
+            args.get(index + 1).filter(|arg| !arg.starts_with("--")).map(Path::new).ok_or("expected --project <project directory>")
+        }).transpose()?;
+        let contract_only = args.iter().any(|arg| arg == "--editor-contract-only");
+        require(project.is_none() || !contract_only, "--project requires the full offscreen font probe")?;
         let mut receipt = verify(output)?;
-        if !args.iter().any(|arg| arg == "--editor-contract-only") {
-            let runtime = runtime::verify(output);
+        if !contract_only {
+            let runtime = runtime::verify(output).and_then(|mut line| {
+                if let Some(project) = project { line.push_str(&format!("\n{}", runtime::capture_project(project, output)?)); }
+                Ok(line)
+            });
             receipt.push_str(&format!("{}\n", runtime.as_ref().map_or_else(|error| format!("live_scene_game=FAILED {error}"), |line| line.clone())));
             fs::write(output.join("canvas-font-editor.txt"), &receipt).map_err(|error| error.to_string())?;
             print!("{receipt}");
