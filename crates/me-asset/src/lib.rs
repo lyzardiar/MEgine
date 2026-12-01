@@ -41,6 +41,7 @@ pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, Sprite
 pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason};
 pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, SkinVertex2D, SpriteRig2DAsset, SpriteRigAssetIndex, SpriteRigAssetSource, SpriteRigError, SpriteRigFaultCode, SpriteSkinMesh2D};
 pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
+pub use tile::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimationFrameWarning, TileAnimationLoopMode, TileAnimationSample, TileAnimationSampler, TilePhaseMode, TileSpriteDependencies, TileSpriteRef, cell_hash_phase};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
