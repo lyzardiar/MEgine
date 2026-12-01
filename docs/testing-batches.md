@@ -4531,3 +4531,16 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 
 - 在 `0a0a2c7` 应用与旧基线 `746624d` 相同的捕获修正。旧 `--verify-canvas-editor` 夹具以日志序号和稳定根路径、耗时占位值构建 UI 树。保留真实编辑器日志、状态变化、旧夹具断言和 1600×900 全窗口合成。
 - `python -B scripts/verify-canvas-editor-legacy.py --baseline <旧端两次目录> --candidate <候选两次目录> --report <新回执>` 核对 16 个完整 RGBA 帧，包含原失败的 00、05、10～15。两端各自复抓和两轮跨版本均以最大通道差 `0` 为门槛。旧冻结四轮复算退出 `1`，8 组失败与原指纹一致；修正后的首轮跨版本 16／16 达到 `0`。完整复抓结论、原图指纹和命令保存在回执中。[定向复抓与逐组回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_13aea16e/commands.json)
+
+## Canvas 字体正式夹具动态取证（`subtask_d1c19e82`）
+
+- 基于 `0a0a2c7`，在 `crates/me-editor/src/headless_font_assets.rs` 与 `headless_font_assets/formal{.rs,/truth.rs}` 增加显式 `--fa-dynamics` 模式。按 `assets/canvas-font-assets/scripts/fa_truth.json`，在独立工程副本回放生产 Importer、字体帧首发布、Inspector 事务和 Game 输入。原工程与宽体输入指纹保持一致。
+- 定向命令为 `cargo run --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q -- --nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>/MeTestLatin.ttf`。最终退出 0，1280×720／1024×768 共 10 项通过，采集 34 帧、核对 86 个像素。架构检查和暂存差异检查退出 0。
+- 两档均实测 TTC 字面 1→0 保持 GUID，首帧 130→100 px。调序增加一笔事务，一次 Undo 恢复 40 px 和基线像素。输入由 `A龘B` 改为 `AB`，退格后光标索引为 1，Stop 恢复原文本、字体链、作者历史、脏标和基线像素。移除／恢复 Latin 帧的纪元为 2／3，宽体替换首帧 150×50→180×75，半写与重复写入保持纪元、图集和像素。
+- 固定 Release 双端、旧档和独立包回归由 `task_4bbc6c87` 验收。本条随 Canvas 字体母任务计数。[命令、退出码与报告指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_d1c19e82/receipt.json)
+
+## Canvas 旧 Editor 复合帧与正式字体取证汇合（`task_07beb6da`）
+
+- 以 `0a0a2c7` 汇合 `462fb9f` 与 `e6a6a9b`。旧基线使用 `origin/codex/subtask-13aea16e-legacy` 的 `613c6a3`。`headless_canvas{.rs,/legacy_composite.rs}` 在构建取证树时固定 Play／载入耗时、Console 时间和两种机器路径，保留完整 1600×900 RGBA 复合帧及事件语义。用 `scripts/verify-canvas-editor-legacy.py` 重算原冻结 PNG，原始八组失败，退出 1。修正后的两次自复抓与两次跨版本共 64 项比较全部零差，退出 0。
+- `headless_font_assets{.rs,/formal.rs,/formal/truth.rs}` 对正式 FA 场景执行生产发布和事务。两档均记录 TTC Face 1→0 的首发布帧（130→100 px）、调序一笔事务和单步 Undo（40→50→40 px）、`A龘B` 退格后索引 1 与 Stop 恢复、Latin 移除／恢复帧（纪元 2／3），以及宽体首发布帧（150×50→180×75）。半写和重复通知保持像素与纪元。`docs/designs/canvas-font-assets.md` 的 FA-07 宽度已同步为批准的 180 px。
+- 集成 Debug Editor 单包构建退出 0，验证程序使用 16 MiB Windows 主线程栈。复跑 `--nographics --verify-canvas-editor <out>` 和 `--nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>`。原夹具和引用闭包未改动。候选交 `task_4bbc6c87` 固定同源 Release 复跑两条入口及受影响回归。[命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_07beb6da/receipt.json)
