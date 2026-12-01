@@ -4536,3 +4536,6 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - `crates/me-agent` 在 WASM 保留内存工具内核，原生 HTTP、编排、磁盘会话与同步 GPU 读回条件裁剪。`crates/me-audio` Web 启动走 48 kHz 静默后端，输入手势可用 `try_activate_web_audio()` 切换 CPAL WebAudio。
 - 定向使用 `cargo test --locked --offline -q -p me-scene --lib production_fa_scene_restores_from_vfs_ron_and_binary`、`cargo test --locked --offline -q -p me-ui-bridge --lib production_fa_first_layout_uses_one_vfs_font_publication` 和 `cargo test --locked --offline -q -p me-script --lib lifecycle_tests`。WASM 检查使用 `cargo check --locked --offline -p <me-script|me-audio|me-ui-bridge> --target wasm32-unknown-unknown --message-format=short`。
 - 正式 WASM 产物、脚本执行、首次手势及 FA 首帧集成待生产 Web Player 与无头浏览器批次对账。命令日志位于 `tmp/docs-artifacts/testing-batches/webgpu/subtask_6e68eaee/`。
+
+- 本次定向实测中，me-scene 正式 FA 内存恢复 1 项通过，覆盖 RON、BIN 与损坏档保留旧 World。me-ui-bridge 首布局 1 项通过，1280×720 与 1024×768 均为 epoch 1，FA-02 实际字面 TTC#1／CJK#0，FA-03 行宽 85／65 px、首选 150×50、矩形 (40,140,85,50)，FA-05 诊断 U+9F98。QuickJS 生命周期 26 项通过，退出均为 0。
+- me-script、me-audio 的 WASM 单包检查退出 0。独立基线的 me-ui-bridge WASM 检查退出 101，原因是基线 me-asset 仍编译 zstd-sys。叠加 Web 资源、GPU 适配和宿主的验证树，me-web-player WASM 类型检查退出 0，该验证树同时调整了 cosmic-text 的 WASM 特性。详见 [定向回执](../tmp/docs-artifacts/testing-batches/webgpu/subtask_6e68eaee/receipt.md)。

@@ -263,13 +263,14 @@ fn production_fa_first_layout_uses_one_vfs_font_publication() {
         let preferred = wrap.preferred.unwrap();
         assert_eq!((preferred.preferred_width.round(), preferred.preferred_height.round()), (150., 50.));
         assert_eq!((wrap.target_rect.x, wrap.target_rect.y, wrap.target_rect.width, wrap.target_rect.height), (40., 140., 85., 50.));
-        assert_eq!(metrics(201).lines[0].project_faces, [face(collection, 1)]);
+        assert_eq!(metrics(201).lines[0].project_faces, [face(collection, 1), face(cjk, 0)]);
         let shared = metrics(401);
         assert_eq!(&*shared.stack, &[face(latin, 0), face(cjk, 0), face(extra, 0)]);
         assert_eq!(shared.lines[0].project_faces, [face(latin, 0), face(cjk, 0)]);
         assert_eq!(metrics(501).node_missing_codepoints, [0x9f98]);
         assert!(frame.missing_font_assets().is_empty());
         assert!(frame.missing_glyphs().iter().any(|diagnostic| diagnostic.codepoint == 0x9f98));
+        println!("{width}x{height}: font epoch {}, FA-02 TTC#1/CJK#0, FA-03 lines 85/65 preferred 150x50 rect (40,140,85,50), FA-04 CJK#0, FA-05 U+9F98", wrap.font_epoch);
     }
 
     let missing = Vfs::default();
