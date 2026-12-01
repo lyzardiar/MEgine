@@ -1,0 +1,111 @@
+//! Shared desktop, Web and Android runtime Sprite dependency staging.
+
+use super::AuthoredSprites;
+use crate::cook::{CookSummary, cook_with_sprites};
+use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
+use me_base::AssetGuid;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::Path};
+
+pub(crate) struct SpritePayload {
+    pub(crate) authored: AuthoredSprites,
+    sprites: SpriteAssetIndex,
+}
+
+// Preserve the asset cooker's published metadata while selecting the needed generations.
+#[derive(Deserialize, Serialize)]
+struct PublishedCatalog {
+    magic: String,
+    schema_version: u32,
+    atlases: Vec<PublishedAtlas>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PublishedAtlas {
+    guid: AssetGuid,
+    content_key: String,
+    generation: String,
+}
+
+impl SpritePayload {
+    pub(crate) fn cook(project: &Path) -> Result<(CookSummary, Self), String> {
+        let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
+        let authored = AuthoredSprites::collect(project, &sprites)?;
+        let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
+        Ok((summary, Self { authored, sprites }))
+    }
+
+    pub(crate) fn stage(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
+        let mut keys = self.authored.keys.clone();
+        keys.extend(summary.tile_dependencies.iter().map(|dep| dep.sprite));
+        keys.extend(summary.rule_tile_dependencies.iter().map(|dep| dep.sprite));
+        let mut sources = summary.tile_payload.clone();
+        sources.extend(self.authored.motions.iter().cloned());
+        let mut normal_keys = BTreeSet::new();
+        for &key in &keys {
+            let source = self.sprites.resolve(Some(key.guid), "").map_err(|error| error.to_string())?;
+            sources.insert(source.relative.clone());
+            normal_keys.extend(summary.sprite_normals.include(key, &mut sources));
+        }
+
+        let catalog = SpriteAtlasCatalog::open(project, &self.sprites).map_err(|error| error.to_string())?;
+        let mut atlases: BTreeSet<_> = keys.into_iter().chain(normal_keys).filter_map(|key| catalog.lookup(key).map(|(manifest, _)| manifest.atlas_guid)).collect();
+        let mut pending: Vec<_> = atlases.iter().copied().collect();
+        while let Some(guid) = pending.pop() {
+            let author = summary.atlas_authors.get(&guid).ok_or_else(|| format!("missing published Sprite Atlas author {guid}"))?;
+            sources.insert(author.clone());
+            let manifest = catalog.manifest(guid).expect("selected current Sprite Atlas");
+            for entry in &manifest.entries {
+                let source = self.sprites.resolve(Some(entry.key.guid), "").map_err(|error| format!("{author}: {error}"))?;
+                sources.insert(source.relative.clone());
+                if let Some(normal) = summary.sprite_normals.include(entry.key, &mut sources)
+                    && let Some((atlas, _)) = catalog.lookup(normal) && atlases.insert(atlas.atlas_guid) {
+                    pending.push(atlas.atlas_guid);
+                }
+            }
+        }
+        for relative in sources {
+            let source = project.join(&relative);
+            let target = output.join(&relative);
+            copy_file(&source, &target)?;
+            copy_file(&AssetMeta::sidecar_path(&source), &AssetMeta::sidecar_path(&target))?;
+        }
+        stage_catalog(project, output, &catalog, &atlases)
+    }
+}
+
+fn stage_catalog(project: &Path, output: &Path, catalog: &SpriteAtlasCatalog, atlases: &BTreeSet<AssetGuid>) -> Result<(), String> {
+    let input = SpriteAtlasCatalog::index_path(project);
+    let target = SpriteAtlasCatalog::index_path(output);
+    if atlases.is_empty() && !target.is_file() { return Ok(()); }
+    let mut published = if input.is_file() {
+        let text = std::fs::read_to_string(&input).map_err(|error| format!("{}: {error}", input.display()))?;
+        ron::from_str::<PublishedCatalog>(&text).map_err(|error| format!("{}: {error}", input.display()))?
+    } else {
+        PublishedCatalog { magic: "ME-SPRITE-ATLAS-CATALOG".into(), schema_version: 1, atlases: Vec::new() }
+    };
+    published.atlases.retain(|entry| atlases.contains(&entry.guid));
+    for &guid in atlases {
+        let manifest = catalog.manifest(guid).expect("selected current Sprite Atlas");
+        let generation = catalog.generation(guid).expect("selected published Sprite Atlas");
+        if !published.atlases.iter().any(|entry| entry.guid == guid && entry.generation == generation && entry.content_key == manifest.content_key) {
+            return Err(format!("Sprite Atlas {guid} changed during packaging"));
+        }
+        let output_dir = target.parent().expect("Sprite Atlas catalog has a parent").join("generations").join(generation);
+        let first = catalog.page_path(manifest, 0).ok_or_else(|| format!("Sprite Atlas {guid} has no first page"))?;
+        copy_file(&first.with_file_name("manifest.ron"), &output_dir.join("manifest.ron"))?;
+        for page in &manifest.pages {
+            let path = catalog.page_path(manifest, page.page_index).ok_or_else(|| format!("Sprite Atlas {guid} is missing page {}", page.page_index))?;
+            copy_file(&path, &output_dir.join(path.file_name().expect("Sprite Atlas page filename")))?;
+        }
+    }
+    let parent = target.parent().expect("Sprite Atlas catalog has a parent");
+    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    me_project::atomic_ron(&target, &published, true).map_err(|error| error.to_string())
+}
+
+fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
+    std::fs::copy(source, target).map_err(|error| format!("package {}: {error}", source.display()))?;
+    Ok(())
+}

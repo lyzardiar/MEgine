@@ -1,11 +1,13 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
+use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases, cook_gltf_mesh,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
 };
+use me_base::AssetGuid;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,6 +23,10 @@ pub struct CookSummary {
     pub rule_tile_dependencies: Vec<RuleTileSpriteDependency>,
     #[serde(skip)]
     pub(crate) tile_payload: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) atlas_authors: BTreeMap<AssetGuid, String>,
+    #[serde(skip)]
+    pub(crate) sprite_normals: SpriteNormals,
     pub total_triangles: u64,
     pub source_bytes: u64,
     pub cook_seconds: f64,
@@ -31,7 +37,7 @@ pub struct CookSummary {
 
 #[derive(Clone)]
 enum SourceItem {
-    Texture { path: PathBuf, is_normal: bool },
+    Texture { path: PathBuf, relative: String, is_normal: bool },
     Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
     Atlas { path: PathBuf, relative: String },
@@ -78,7 +84,7 @@ fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<S
                     let is_normal = stem.ends_with("_norm")
                         || stem.ends_with("_normal")
                         || stem.contains("normal");
-                    out.push(SourceItem::Texture { path: p, is_normal });
+                    out.push(SourceItem::Texture { path: p, relative, is_normal });
                 }
                 "glb" | "gltf" => {
                     out.push(SourceItem::Mesh { path: p });
@@ -133,11 +139,30 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
+    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
+    cook_with_sprites(project_dir, clean_cache, &sprites, None)
+}
+
+pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    let tile_dependencies = tiles.validate_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
-    let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(&sprites).map_err(|err| err.to_string())?;
+    let tile_dependencies = tiles.validate_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
+    let mut sprite_normals = SpriteNormals::collect(sprites);
+    if !sprite_normals.unavailable.is_empty() {
+        let collected;
+        let authored = match authored {
+            Some(authored) => authored,
+            None => {
+                collected = AuthoredSprites::collect(project_dir, sprites)?;
+                &collected
+            }
+        };
+        let required: BTreeSet<_> = authored.required.iter().copied().chain(tile_dependencies.iter().map(|dep| dep.sprite.guid))
+            .chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid)).collect();
+        sprite_normals.unavailable.retain(|(guid, _)| guid.is_none_or(|guid| !required.contains(&guid)));
+        sprite_normals.broken_sources.retain(|_, guid| !required.contains(guid));
+    }
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
     let cache_dir = project_dir.join("Library").join("Cache");
     if clean_cache {
@@ -163,6 +188,11 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
         for item in &items {
+            match item {
+                SourceItem::Sprite { relative, .. } if sprite_normals.broken_sources.contains_key(relative) => continue,
+                SourceItem::Texture { relative, .. } if sprite_normals.skip_generic.contains(relative) => continue,
+                _ => {}
+            }
             let cache = Arc::clone(&cache);
             let tex_count = Arc::clone(&tex_count);
             let mesh_count = Arc::clone(&mesh_count);
@@ -190,7 +220,7 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
                             sprite_errors.lock().unwrap().push((relative, error.to_string()));
                         }
                     }
-                    SourceItem::Texture { path, is_normal } => {
+                    SourceItem::Texture { path, is_normal, .. } => {
                         let Ok(raw) = std::fs::read(&path) else {
                             return;
                         };
@@ -268,7 +298,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         }).collect();
         return Err(errors.join("; "));
     }
-    let atlases = bake_sprite_atlases(project_dir, clean_cache).map_err(|error| error.to_string())?;
+    let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
+    sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 
     // Measure warm rkyv + mmap parallel load across all cooked artifacts.
@@ -315,19 +346,17 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         }
     }
 
-    let mut tile_payload: BTreeSet<_> = tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])
+    let tile_payload = tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])
         .chain(rule_tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])).collect();
-    if !tile_payload.is_empty() && !atlases.is_empty() {
-        // Runtime validates the packed pages against their atlas authoring inputs.
-        tile_payload.extend(items.iter().filter_map(|item| match item {
-            SourceItem::Atlas { path, relative } if AssetMeta::sidecar_path(path).is_file() => Some(relative.clone()),
-            _ => None,
-        }));
-        for entry in atlases.iter().flat_map(|atlas| &atlas.entries) {
-            let source = sprites.resolve(Some(entry.key.guid), "").map_err(|error| error.to_string())?;
-            tile_payload.insert(source.relative.clone());
+    let published: BTreeSet<_> = atlases.iter().map(|atlas| atlas.atlas_guid).collect();
+    let mount = me_project::asset_mount(project_dir);
+    let atlas_authors = items.iter().filter_map(|item| match item {
+        SourceItem::Atlas { path, relative } if path.starts_with(&mount) && AssetMeta::sidecar_path(path).is_file() => {
+            let meta = AssetMeta::read(path, relative, ImporterKind::SpriteAtlas).ok()?;
+            published.contains(&meta.guid).then(|| (meta.guid, relative.clone()))
         }
-    }
+        _ => None,
+    }).collect();
 
     Ok(CookSummary {
         textures_cooked: tex_count.load(Ordering::Relaxed),
@@ -337,6 +366,8 @@ pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary
         tile_dependencies,
         rule_tile_dependencies,
         tile_payload,
+        atlas_authors,
+        sprite_normals,
         total_triangles: tri_count.load(Ordering::Relaxed),
         source_bytes: total_src,
         cook_seconds,

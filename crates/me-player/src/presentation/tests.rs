@@ -141,3 +141,83 @@ fn sprite_skin_player_startup_rejects_invalid_weights_only_when_enabled() {
     app.world.get_mut::<SpriteSkin2D>(arm).unwrap().enabled = false;
     assert!(start(&mut app).is_ok());
 }
+
+#[test]
+fn player_sprite_normal_preflight_covers_world_animation_and_tiles() {
+    use me_anim::anim2d::{AnimationClip2D, ClipRef, SpriteFrameRef, Track2D, TrackProperty2D, TrackValue2D};
+    use me_render::sprite_assets::sprite_normal_assets::{SpriteNormalDiagnosticCode, SpriteNormalState};
+    use me_scene::animation_2d::{AnimationDriver2D, SerializedAnimationPlayer2D};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask-628cab7a");
+    fs::create_dir_all(&root).unwrap();
+    let stage = me_project::StagingDir::new(&root).unwrap();
+    let project = stage.path();
+    fs::create_dir_all(project.join("assets")).unwrap();
+    let png = |relative: &str, size: [u32; 2]| {
+        image::RgbaImage::from_pixel(size[0], size[1], image::Rgba([128, 128, 255, 255])).save(project.join(relative)).unwrap();
+    };
+    let normal_path = "assets/Normal.png";
+    png(normal_path, [4, 4]);
+    let mut normal = AssetMeta::for_path(normal_path, ImporterKind::Sprite);
+    normal.sprite.srgb = false;
+    normal.write(&project.join(normal_path)).unwrap();
+    let write_albedo = |path: &str| {
+        png(path, [4, 4]);
+        let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+        meta.sprite.normal_map_guid = Some(normal.guid);
+        meta.sprite.normal_map_path = "assets/BeforeRename.png".into();
+        meta.write(&project.join(path)).unwrap();
+        SpriteKey { guid: meta.guid, slice_id: 0 }
+    };
+    let main_path = "assets/Main.png";
+    let main = write_albedo(main_path);
+    let frame_path = "assets/FutureFrame.png";
+    let frame = write_albedo(frame_path);
+    let tile_path = "assets/Tile.png";
+    let tile = write_albedo(tile_path);
+    let tile_asset = TileAsset::new(tile, tile_path).create(project, "assets/Normal.tile.ron").unwrap();
+    let mut layer = Tilemap::default();
+    layer.enabled = false;
+    layer.set_tile(CellCoord::new(320, -3), Some(TileRef { tile_guid: tile_asset.meta.guid, tile_path: tile_asset.relative })).unwrap();
+    let mut track = TrackProperty2D::SpriteFrame.empty_kind();
+    assert!(track.upsert_key(30, TrackValue2D::SpriteFrame(SpriteFrameRef { sprite_guid: frame.guid, sprite_path: frame_path.into(), sprite_slice_id: 0 })));
+    let clip = AnimationClip2D { tracks: vec![Track2D { slot: 0, kind: track }], ..Default::default() };
+    let clip_path = "assets/Future.anim2d.ron";
+    fs::write(project.join(clip_path), clip.to_ron().unwrap()).unwrap();
+    let clip_meta = AssetMeta::for_path(clip_path, ImporterKind::Animation2DClip);
+    clip_meta.write(&project.join(clip_path)).unwrap();
+    let motion = SerializedAnimationPlayer2D { driver: AnimationDriver2D::Timeline(ClipRef { guid: clip_meta.guid, path: clip_path.into() }), ..Default::default() };
+    let atlas_path = "assets/Normal.spriteatlas.ron";
+    SpriteAtlas { entries: vec![SpriteAtlasEntry::Sprite { guid: normal.guid, path: normal_path.into(), slice_id: 0 }], ..Default::default() }.write(&project.join(atlas_path)).unwrap();
+    AssetMeta::for_path(atlas_path, ImporterKind::SpriteAtlas).write(&project.join(atlas_path)).unwrap();
+    let manifest = bake_sprite_atlases(project, false).unwrap().remove(0);
+    let sprites = SpriteAssetIndex::scan(project).unwrap();
+    let catalog = SpriteAtlasCatalog::open(project, &sprites).unwrap();
+    let page = catalog.page_path(&manifest, 0).unwrap();
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let start = || {
+        let mut app = App::new();
+        app.world.spawn((SpriteRenderer { sprite_guid: Some(main.guid), sprite_path: main_path.into(), ..Default::default() }, motion.resolve(|_| None)));
+        app.world.spawn((layer.clone(), SceneActive(false)));
+        Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, project, None)
+    };
+    let assert_status = |expected, diagnostic| {
+        let presentation = start().unwrap();
+        let assets = presentation.assets.unwrap().unwrap();
+        for key in [main, frame, tile] {
+            let status = assets.normal_status(key).unwrap();
+            assert_eq!(status.state, expected);
+            assert_eq!(status.diagnostic.map(|issue| issue.code), diagnostic);
+        }
+    };
+    assert_status(SpriteNormalState::AtlasLinearPage, None);
+    fs::remove_file(page).unwrap();
+    assert_status(SpriteNormalState::SourceFallback, None);
+    png(normal_path, [2, 4]);
+    assert_status(SpriteNormalState::FlatFallback, Some(SpriteNormalDiagnosticCode::SizeMismatch));
+    fs::write(project.join(normal_path), b"broken normal").unwrap();
+    assert_status(SpriteNormalState::FlatFallback, Some(SpriteNormalDiagnosticCode::Missing));
+    fs::remove_file(project.join(main_path)).unwrap();
+    assert!(start().err().expect("missing main Sprite must block startup").contains(main_path));
+}
