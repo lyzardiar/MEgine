@@ -8,6 +8,8 @@ use std::fmt;
 use std::ops::Bound::{Excluded, Included};
 use std::ops::RangeBounds;
 
+use crate::flipbook::ParticleFlipbook2D;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
 pub struct ParticleBurst {
@@ -111,6 +113,8 @@ pub struct ParticleSystem2D {
     pub blend_mode: ParticleBlendMode,
     #[serde(skip_serializing_if = "ParticleLightMode2D::is_unlit")]
     pub light_mode: ParticleLightMode2D,
+    #[serde(default, skip_serializing_if = "ParticleFlipbook2D::is_default")]
+    pub flipbook: ParticleFlipbook2D,
 }
 
 /// Scene serialization uses the same author fields as the ECS component.
@@ -145,6 +149,7 @@ impl Default for ParticleSystem2D {
             sort_mode: ParticleSortMode::default(),
             blend_mode: ParticleBlendMode::default(),
             light_mode: ParticleLightMode2D::default(),
+            flipbook: ParticleFlipbook2D::default(),
         }
     }
 }
@@ -235,10 +240,8 @@ impl ParticleSystem2D {
             check_elements(key.value, &(0.0..=1.0), "[0, 1]", format_args!("color_gradient[{row}].value"))
         })?;
 
-        if self.sprite_path.starts_with('/') || self.sprite_path.contains(['\\', ':', '\0']) || self.sprite_path.split('/').any(|part| part == "..") {
-            return Err(invalid("sprite_path", ProjectRelativeSpritePath));
-        }
-        Ok(())
+        check_sprite_path(&self.sprite_path, "sprite_path")?;
+        self.flipbook.validate()
     }
 
     pub fn sample_size_curve(&self, t: f32) -> f32 { sample_size_curve(&self.size_curve, t) }
@@ -246,11 +249,18 @@ impl ParticleSystem2D {
     pub fn sample_color_gradient(&self, t: f32) -> [f32; 4] { sample_color_gradient(&self.color_gradient, t) }
 }
 
-fn invalid(field: impl fmt::Display, reason: ParticleValidationReason) -> ParticleValidationError {
+pub(crate) fn invalid(field: impl fmt::Display, reason: ParticleValidationReason) -> ParticleValidationError {
     ParticleValidationError { field: field.to_string(), reason }
 }
 
-fn check_number(value: impl Into<f64>, bounds: &impl RangeBounds<f64>, range: &'static str, field: impl fmt::Display) -> Result<(), ParticleValidationError> {
+pub(crate) fn check_sprite_path(path: &str, field: impl fmt::Display) -> Result<(), ParticleValidationError> {
+    if path.starts_with('/') || path.contains(['\\', ':', '\0']) || path.split('/').any(|part| part == "..") {
+        return Err(invalid(field, ParticleValidationReason::ProjectRelativeSpritePath));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_number(value: impl Into<f64>, bounds: &impl RangeBounds<f64>, range: &'static str, field: impl fmt::Display) -> Result<(), ParticleValidationError> {
     let value = value.into();
     if !value.is_finite() { return Err(invalid(field, ParticleValidationReason::NonFinite)); }
     if !bounds.contains(&value) { return Err(invalid(field, ParticleValidationReason::OutOfRange(range))); }

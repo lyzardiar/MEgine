@@ -4197,3 +4197,12 @@ try {
 ```
 
 原生待测项为 DESK-01 真实鼠标按住 Shift 的 5% 连续吸附、松手撤销，DESK-02 拖动中 Alt+Tab 后值、脏标和历史的回滚，及三档实际窗口的 Inspector 视觉走查。风险集中于原生事件顺序、DPI 与关联 Prefab 的覆盖集联动。依据工作区接续大纲 `docs/designs/canvas-image-fill-round1.md` 和 [Inspector 和预览 UE](designs/canvas-image-fill-ue.md)。
+
+
+## 2D 粒子固定步帧采样与 MSCENE22 迁移（`subtask_a12baf80`）
+
+- 以 `e18e325` 为基线，迁入 `d87ccaf` 的 `crates/me-vfx/src/{flipbook,config,simulation}.rs` 及对应测试。固定步输出 `ParticleQuad2D.frame_index`，随机起始相位使用 PCG 槽 6，容量淘汰继续消耗请求序号。覆盖 Loop／Clamp、关闭或空帧表回到单图以及保留会话种子的重演。
+- `crates/me-scene/src/format/{binary,legacy/v22,particle_2d_tests}.rs` 以 `MSCENE23` 写出新增字段，按 `MSCENE22` 原布局读取粒子、Canvas Fill、Sprite 和两类蒙皮绑定。历史粒子补默认帧表，旧 RON 省略默认键，已配置但关闭的帧表可保存重开。`crates/me-scene/src/prefab_particle_fields.rs` 提供独立的 Sprite 与 Flipbook 复合键以及单笔还原事务。
+- 冻结见证 `crates/me-scene/src/format/fixtures/particle_flipbook_v22.{bin,ron}` 使用 `e18e325` 原写入器从相邻 RON 生成。二进制 10,812 字节，SHA-256 为 `f65b791d3ad0d981285ab96344ae8445ceba39f1f91f4ef1c767d16711acfd50`。同时复用 `crates/me-scene/tests/fixtures/particle-v{17,18,19}.bin`。
+- Debug 快检均退出 0。`cargo test --locked -q -p me-vfx flipbook` 通过 7 项，`cargo test --locked -q -p me-scene particle` 通过 18 项，`cargo test --locked -q -p me-scene --lib format:: -- --skip particle` 通过 83 项，`cargo test --locked -q -p me-render particle_2d` 通过 5 项。冻结见证与相邻 RON 解码值相等，原字节无变动。
+- 待批次验证。随主程序集成候选执行夹具 A～C，核对逐槽绘制与像素、Inspector／预览回放、旧单 Sprite 像素和三端 Cook 依赖闭包。风险集中于后续 Editor／Player 帧索引消费及并发归档升版，若下一版本已被占用，由主程序按实际合入顺序编号。
