@@ -4558,3 +4558,21 @@ python -B scripts/check-arch.py
 `cargo run --locked --offline -q -p me-scene --example check_animation_event_fixtures` 与 `python -B <证据目录>/check_ordered_traces.py` 均退出 `0`。将证据中的临时示例置于 `crates/me-scene/examples/`，`ME_EVENT_SCENE_PROJECT` 指向集成工作树，`ME_EVENT_G1_PROJECT` 指向隔离副本。加载及快照往返核对 68 条稳定实体记录。九场景的 72 次派发逐条命中预期，含 15 次跳过与 5 条去重告警、一次 `ROLLBACK ops=2`，健康槽继续提交。G1 独立复跑 5 次派发，F30 仅 `onAttackStart`。G2 的 F30 先派发 `onIdleExitReady` 再派发 `onAttackStart`，两条路径的 Banner 都恢复到 `(0,0)`。临时示例和 G1 副本验证后已清理。候选作者资产指纹复核一致。
 
 交 `task_cd735ddf` 对接日志真值与逐行驱动。固定 Release Editor／Player、Windows／WebGPU／Android 载荷闭包交 `task_51e958a6`。本条随动画片段事件专项计数。证据见 [定向回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/receipt.json)、[场景顺序](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/trace-order.log) 和 [Editor 判定](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_3876ccdb/editor/ue-animation-events.txt)。
+
+## 动画片段事件日志真值与逐行对账 · task_cd735ddf
+
+在夹具候选 `fead245` 上汇合独立真值 `a4e24bf`、逐行比较器 `6b95443` 和无头驱动 `36677c9`。九场景资产和侧车与 `fead245` 字节一致。
+
+- `scripts/animation_event_truth.py` 按规格 §5.2～5.3、§5.6 手工给出 13 个运行检查点的 191 条记录和空 Edit 真值。真值保留全局顺序、稳定实体／脚本槽 ID、字段次序及转义。
+- `scripts/verify-animation-events.py` 分别核对 Editor、Player 与真值，再按索引比较两端原文。首差回报零基协议索引、日志物理行及字段原因。Edit 只提交 Editor 日志，并使用同一严格解析。
+- `scripts/run-animation-event-verification.py` 在按检查点隔离的副本启动两端，要求 Player 实际输出 320×180 PNG，留存日志及命令回执。Editor 使用 `crates/me-editor/src/headless_anim2d_events.rs` 的生产 Play／固定步／Stop 与 Edit 离屏入口。G1 在副本保留条件转移，并用已有 `EventControl.js` 的 `force_attack_step` 在 F30 启用 `ForceAttack`。
+
+| 定向命令 | 退出码 | 结果 |
+| --- | ---: | --- |
+| `python -B -X utf8 scripts/verify-animation-events.py --self-test` | 0 | 3 个正例退出 0。13 个反例退出 1，涵盖漏行、增行、换序、重复、摘要计数差、两端同错及 Edit 残缺协议行。 |
+| `python -B -X utf8 <证据目录>/check-truth-contract.py` | 0 | 13 个运行点与空 Edit 真值均通过协议读取。 |
+| `python -B -X utf8 <证据目录>/driver-smoke.py` | 0 | 固定样本双端通过。模拟超时、子进程退出 7、缺 PNG、Edit 残缺协议行时驱动均退出 1，并清理隔离目录。 |
+
+`cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-animation-events <证据目录>/edit-evidence --edit-only` 退出 0。随后 `python -B -X utf8 scripts/verify-animation-events.py --case edit --editor-log <证据目录>/edit.log` 退出 0，确认零协议行及三项零副作用。用 `python -B -X utf8 <证据目录>/driver-smoke.py <Debug Editor>` 驱动真实 Editor 与固定 Player 样本，退出 0。42 条子命令均退出 0，Editor 13 个运行点的 191 条协议记录和空 Edit 均与独立真值一致，资产指纹与隔离目录清理核对通过。
+
+`task_51e958a6` 从此候选固定同源码 Release Editor／Player／CLI，运行 `python -B -X utf8 scripts/run-animation-event-verification.py --editor <固定 Editor> --player <固定 Player>`，保留双端逐行回执并验三端载荷。真值和驱动随动画片段事件专项计数。见 [定向回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_cd735ddf/receipt.json) 与 [驱动命令记录](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_cd735ddf/driver-native-editor/verification.json)。
