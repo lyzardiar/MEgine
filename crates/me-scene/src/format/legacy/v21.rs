@@ -103,6 +103,7 @@ impl From<EntityV21> for EntityRecord {
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
             snapshot_record_id: None,
+            prefab_link: None,
         }
     }
 }

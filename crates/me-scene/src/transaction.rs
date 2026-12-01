@@ -31,6 +31,7 @@ mod sprite_skin_2d_transaction;
 mod canvas_binding_tests;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
+pub(crate) use scene_copy::prefab_subtree_order;
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn, validate_physics_settings_2d};
 use lighting_transaction::{LightingComponentBefore, LightingDryRun, LightingOp};
@@ -53,6 +54,8 @@ use std::collections::HashMap;
 pub enum TxError {
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
+    #[error("invalid Prefab instance root for entity {0}")]
+    InvalidPrefabRoot(u64),
     #[error("parent cycle or self-parenting detected on entity {0}")]
     InvalidParent(u64),
     #[error("2D creation parent must refer to an earlier entry")]
@@ -107,6 +110,8 @@ pub enum SceneOp {
     SetScripts { entity_bits: u64, before: ScriptComponents, after: ScriptComponents },
     #[serde(skip)]
     PasteSubtree { subtree: Box<SceneSubtree>, parent: Option<Entity>, root_offset: [f32; 3] },
+    #[serde(skip)]
+    SetPrefabLinks(Vec<(Entity, crate::PrefabInstanceNode)>),
     #[serde(skip)]
     SpawnGltfModel { name: String, mesh: MeshRenderer, skin: Option<Box<crate::SerializedSkinnedMesh3D>>, parent: Option<Entity>, triangle_count: usize },
     SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
@@ -186,6 +191,7 @@ pub struct DryRunReport {
 enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
+    RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
@@ -344,6 +350,10 @@ impl TransactionLog {
                     if let Some(parent) = parent && world.get_entity(*parent).is_err() {
                         errors.push(format!("unknown parent entity {}", parent.to_bits()));
                     }
+                }
+                SceneOp::SetPrefabLinks(links) => {
+                    mutations += links.len();
+                    if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
                 }
                 SceneOp::Despawn { entity_bits } => {
                     despawns += 1;
@@ -609,6 +619,15 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
+        SceneOp::SetPrefabLinks(links) => {
+            crate::prefab_instance::validate_live_links(world, links)?;
+            let previous = links.iter().map(|(entity, node)| {
+                let previous = world.get::<crate::PrefabInstanceNode>(*entity).cloned();
+                world.entity_mut(*entity).insert(node.clone());
+                (*entity, previous)
+            }).collect();
+            Ok(InverseOp::RestorePrefabLinks(previous))
+        }
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
@@ -819,6 +838,13 @@ fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motio
 fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
     match inv {
         InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
+        InverseOp::RestorePrefabLinks(links) => {
+            for (entity, previous) in links.into_iter().rev() {
+                if let Ok(mut owner) = world.get_entity_mut(entity) {
+                    if let Some(previous) = previous { owner.insert(previous); } else { owner.remove::<crate::PrefabInstanceNode>(); }
+                }
+            }
+        }
         InverseOp::RestoreGrid2D(entity, grid) => {
             if let Some(mut live) = world.get_mut::<Grid2D>(entity) { *live = grid; }
         }

@@ -398,7 +398,7 @@ impl EditorState {
             "scene" => ("NewScene", "mscene.ron", "(\n    schema_version: 2,\n    name: \"NewScene\",\n    entities: [],\n)\n"),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine Surface WGSL Template\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
-            "prefab" => ("NewPrefab", "prefab.ron", "(\n    schema_version: 2,\n    name: \"NewPrefab\",\n    entities: [],\n)\n"),
+            "prefab" => ("NewPrefab", "prefab.ron", ""),
             "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
             "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),
             _ => return,
@@ -407,8 +407,21 @@ impl EditorState {
         loop {
             let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
             let candidate = base.join(&fname);
-            if !candidate.exists() {
-                match std::fs::write(&candidate, content) {
+            if !candidate.exists() && (kind != "prefab" || !AssetMeta::sidecar_path(&candidate).exists()) {
+                let result = if kind == "prefab" {
+                    let prefab_name = fname.trim_end_matches(".prefab.ron");
+                    let version = me_scene::SCENE_SCHEMA_VERSION;
+                    let content = format!(r#"(
+    schema_version: {version}, name: "{prefab_name}",
+    entities: [(stable_id: 1, name: "{prefab_name}", tag: "",
+        translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))],
+)"#);
+                    me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&candidate), content.as_bytes())
+                        .map(|_| ()).map_err(|err| err.to_string())
+                } else {
+                    std::fs::write(&candidate, content).map_err(|err| err.to_string())
+                };
+                match result {
                     Ok(()) => {
                         self.refresh_assets();
                         self.selected_asset = Some(candidate);

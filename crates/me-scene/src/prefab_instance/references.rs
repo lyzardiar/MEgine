@@ -1,0 +1,110 @@
+//! Traverse the authored entity references shared by export and instantiation.
+
+use crate::{AnimationTarget2D, CanvasEntityBinding, EntityRecord};
+use me_physics::SerializedBodyBinding;
+use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+use std::collections::{HashMap, HashSet};
+
+/// A missing reference stays missing even when the same number exists in the remap.
+pub(super) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str, u64, bool) -> Option<(u64, bool)>) {
+    let mut canvas = |key, binding: &mut CanvasEntityBinding| {
+        let (id, missing) = match *binding {
+            CanvasEntityBinding::Entity(id) => (id, false),
+            CanvasEntityBinding::Missing(id) => (id, true),
+            CanvasEntityBinding::Unassigned => return,
+        };
+        *binding = match map(key, id, missing) {
+            Some((id, false)) => CanvasEntityBinding::Entity(id),
+            Some((id, true)) => CanvasEntityBinding::Missing(id),
+            None => CanvasEntityBinding::Unassigned,
+        };
+    };
+    if let Some(value) = &mut record.ui_canvas {
+        canvas("ui_canvas.camera_binding", &mut value.camera_binding);
+        canvas("ui_canvas.first_selected", &mut value.first_selected);
+    }
+    if let Some(value) = &mut record.ui_navigation {
+        canvas("ui_navigation.select_on_up", &mut value.select_on_up);
+        canvas("ui_navigation.select_on_down", &mut value.select_on_down);
+        canvas("ui_navigation.select_on_left", &mut value.select_on_left);
+        canvas("ui_navigation.select_on_right", &mut value.select_on_right);
+    }
+    if let Some(value) = &mut record.ui_scroll_rect {
+        canvas("ui_scroll_rect.viewport", &mut value.viewport);
+        canvas("ui_scroll_rect.content", &mut value.content);
+    }
+    if let Some(value) = &mut record.ui_input_field {
+        canvas("ui_input_field.text_entity", &mut value.text_entity);
+        canvas("ui_input_field.placeholder_entity", &mut value.placeholder_entity);
+    }
+    if let Some(value) = &mut record.ui_slider {
+        canvas("ui_slider.fill_rect", &mut value.fill_rect);
+        canvas("ui_slider.handle_rect", &mut value.handle_rect);
+        canvas("ui_slider.target_graphic", &mut value.target_graphic);
+    }
+    if let Some(value) = &mut record.ui_toggle {
+        canvas("ui_toggle.group", &mut value.group);
+        canvas("ui_toggle.graphic", &mut value.graphic);
+        canvas("ui_toggle.target_graphic", &mut value.target_graphic);
+    }
+    if let Some(value) = &mut record.ui_dropdown {
+        canvas("ui_dropdown.caption_text", &mut value.caption_text);
+        canvas("ui_dropdown.caption_image", &mut value.caption_image);
+        canvas("ui_dropdown.target_graphic", &mut value.target_graphic);
+    }
+    if let Some(animation) = &mut record.animation_player_2d {
+        animation.bindings.retain_mut(|binding| {
+            let (id, missing) = match binding.target {
+                AnimationTarget2D::Entity(id) => (id, false),
+                AnimationTarget2D::Missing(id) => (id, true),
+            };
+            let Some((id, missing)) = map(&format!("animation_player_2d.bindings.{}", binding.slot), id, missing) else { return false; };
+            binding.target = if missing { AnimationTarget2D::Missing(id) } else { AnimationTarget2D::Entity(id) };
+            true
+        });
+    }
+    for slot in &mut record.scripts {
+        for field in &mut slot.fields {
+            let ScriptFieldValue::EntityRef(reference) = &mut field.value else { continue; };
+            let (id, missing) = match *reference {
+                ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. } => (id, false),
+                ScriptEntityRef::Missing(id) => (id, true),
+                ScriptEntityRef::Unassigned => continue,
+            };
+            *reference = match map(&format!("scripts.{}.{}", slot.slot_id, field.name), id, missing) {
+                Some((id, true)) => ScriptEntityRef::Missing(id),
+                Some((id, false)) => ScriptEntityRef::Entity(id),
+                None => ScriptEntityRef::Unassigned,
+            };
+        }
+    }
+    let mut body = |key, binding: &mut SerializedBodyBinding| {
+        let (id, missing) = match *binding {
+            SerializedBodyBinding::Entity(id) => (id, false),
+            SerializedBodyBinding::Missing(id) => (id, true),
+            SerializedBodyBinding::Unassigned => return,
+        };
+        *binding = match map(key, id, missing) {
+            Some((id, false)) => SerializedBodyBinding::Entity(id),
+            Some((id, true)) => SerializedBodyBinding::Missing(id),
+            None => SerializedBodyBinding::Unassigned,
+        };
+    };
+    if let Some(value) = &mut record.fixed_joint_2d { body("fixed_joint_2d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.hinge_joint_2d { body("hinge_joint_2d.connected_body", &mut value.connected_body); }
+}
+
+pub(super) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &mut HashSet<u64>) {
+    for mut record in records {
+        map_references(&mut record, |_, id, missing| {
+            if missing { occupied.insert(id); }
+            Some((id, missing))
+        });
+    }
+}
+
+/// Project all live template-local references onto one instance.
+pub fn remap_prefab_record_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>) {
+    record.parent_id = record.parent_id.and_then(|id| ids.get(&id).copied());
+    map_references(record, |_, id, missing| Some(match ids.get(&id) { Some(&mapped) if !missing => (mapped, false), _ => (id, true) }));
+}

@@ -43,7 +43,7 @@ fn image_fill_reads_original_mscene21_and_preserves_sprite_and_skin_bindings() {
     assert!(bytes.starts_with(b"MSCENE21"));
     let scene = load_scene_bin(&old).unwrap();
     assert_eq!(scene, load_scene_ron(&fixture()).unwrap());
-    assert_eq!(scene.schema_version, 22);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(scene.physics_2d.gravity, [0.0, -7.5]);
     let image = gauge(&scene);
     assert_eq!(image.fill, ImageFillConfig::DEFAULT);
@@ -68,7 +68,7 @@ fn image_fill_reads_original_mscene21_and_preserves_sprite_and_skin_bindings() {
 }
 
 #[test]
-fn image_fill_ron_default_keys_and_partial_config_roundtrip_through_mscene22() {
+fn image_fill_ron_default_keys_and_partial_config_roundtrip_through_current_archive() {
     let old_ron = fs::read_to_string(fixture()).unwrap();
     let old: SceneAsset = ron::from_str(&old_ron).unwrap();
     assert!(gauge(&old).fill.is_default());
@@ -95,7 +95,7 @@ fn image_fill_ron_default_keys_and_partial_config_roundtrip_through_mscene22() {
 
     let binary = TempScene::new("roundtrip", "bin");
     save_scene_bin(&binary.0, &scene).unwrap();
-    assert!(fs::read(&binary.0).unwrap().starts_with(b"MSCENE22"));
+    assert!(fs::read(&binary.0).unwrap().starts_with(binary::SCENE_BIN_MAGIC));
     let reloaded = load_scene_bin(&binary.0).unwrap();
     assert_eq!(reloaded, scene);
     let mut world = World::new();

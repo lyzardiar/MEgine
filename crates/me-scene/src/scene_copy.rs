@@ -1,6 +1,6 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, capture_scene_snapshot, spawn_records};
-use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, record_keys::{assign_document_ids, record_id}};
+use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity};
@@ -25,23 +25,14 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
     let root_id = root.to_bits();
     assign_document_ids(world);
     let scene = capture_scene_snapshot(world, "");
-    let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
-    for record in &scene.entities {
-        if let Some(parent) = record.parent_id {
-            children.entry(parent).or_default().push(record.stable_id);
-        }
-    }
-    let mut ids = HashSet::new();
-    let mut stack = vec![root_id];
-    while let Some(id) = stack.pop() {
-        if ids.insert(id) && let Some(children) = children.remove(&id) {
-            stack.extend(children);
-        }
-    }
+    let order = prefab_subtree_order(&scene.entities, root_id);
+    let ids: HashSet<_> = order.iter().copied().collect();
+    let mut by_id: HashMap<_, _> = scene.entities.into_iter().filter(|record| ids.contains(&record.stable_id)).map(|record| (record.stable_id, record)).collect();
     let mut records = Vec::with_capacity(ids.len());
     let mut external_targets = HashMap::new();
     let mut external_binding_ids = HashMap::new();
-    for mut record in scene.entities.into_iter().filter(|record| ids.contains(&record.stable_id)) {
+    for id in order {
+        let mut record = by_id.remove(&id)?;
         if record.stable_id == root_id {
             record.parent_id = None;
         }
@@ -93,15 +84,34 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         }
         records.push(record);
     }
-    let root_index = records.iter().position(|record| record.stable_id == root_id)?;
-    records[..=root_index].rotate_right(1);
     let skin_controllers = records.iter().filter(|record| record.skinned_mesh_3d.is_some()).filter_map(|record| {
         world.get::<me_anim::AnimatorController>(Entity::from_bits(record.stable_id)).cloned().map(|controller| (record.stable_id, controller))
     }).collect();
     Some(SceneSubtree { source_world: world.id(), records, skin_controllers, external_targets, external_binding_ids })
 }
 
+/// Walk preorder, preserving the input order of siblings.
+pub(crate) fn prefab_subtree_order(records: &[EntityRecord], root: u64) -> Vec<u64> {
+    let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
+    for record in records {
+        if let Some(parent) = record.parent_id { children.entry(parent).or_default().push(record.stable_id); }
+    }
+    let (mut seen, mut order) = (HashSet::new(), Vec::new());
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if seen.insert(id) {
+            order.push(id);
+            if let Some(children) = children.get(&id) { stack.extend(children.iter().rev()); }
+        }
+    }
+    order
+}
+
 impl SceneSubtree {
+    pub(crate) fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.records.iter().map(|record| Entity::from_bits(record.stable_id))
+    }
+
     pub fn has_skinning_3d(&self) -> bool { self.records.iter().any(|record| record.skinned_mesh_3d.is_some()) }
 
     pub fn rename_root(&mut self, name: String) { self.records[0].name = name; }
@@ -115,7 +125,9 @@ impl SceneSubtree {
         let external = (self.source_world == world.id()).then_some(&self.external_targets);
         // A layer must keep its authored local TRS when pasted under a Grid.
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
-        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids))?;
+        let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
+        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
+        copy_prefab_links(world, &self.records, &entities);
         for (id, controller) in &self.skin_controllers { world.entity_mut(entities[id]).insert(controller.clone()); }
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {

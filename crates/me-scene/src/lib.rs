@@ -14,6 +14,11 @@ mod canvas_navigation;
 mod control_bindings;
 pub mod format;
 pub mod prefab_image_fill;
+pub mod prefab_instance;
+pub use prefab_instance::{
+    PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
+    capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
+};
 pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;

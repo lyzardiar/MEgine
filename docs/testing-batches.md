@@ -4226,3 +4226,12 @@ try {
 - `SpriteAssets::resolve_normal(&mut SceneRenderer, albedo: SpriteKey) -> Option<(SpriteTexture, SpriteSampling)>` 提供独立纹理和驻留状态。使用法线自己的 UV 和最近邻原点。无有效法线时走平面分支，`normal_status(albedo)` 提供恢复和失效诊断。
 
 实现与定向检查随原资产前置交付。方向光场、Editor／Player 实际受光和 Release 四场景像素属于下游验收。Windows、Web 和 Android 已比较运行包载荷，目标环境原生运行留固定候选单。依据 [Sprite 法线系统规格](designs/sprite-normal-lighting-2d.md)。
+
+
+## Prefab 源注册、独立实例身份与场景归档（`subtask_35910b64`）
+
+- 候选 `codex/task-d791b644-prefab-identity` 基于 `8670bf4`。`crates/me-asset/src/prefab_index.rs` 提供 `PrefabAssetIndex::scan(project: &Path)`、`resolve(guid: Option<AssetGuid>, hint: &str)` 与源文件配对发布。兼容 `Raw` 侧车，GUID 唯一命中优先于安全相对路径，冲突返回无效。
+- `crates/me-scene/src/prefab_instance.rs` 提供 `PrefabSourceRef`、`SerializedPrefabLink`、`PrefabInstanceNode`、`PrefabSourceState` 与 `PrefabSourceRegistry`。下游使用 `PrefabSourceRegistry::{scan, register, get, reload, refresh_live_nodes, refresh_document_links}`、`instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source: PrefabSourceRef, root_offset: Vec3) -> Result<Vec<Entity>, SceneFormatError>`、`upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError>`、`remap_prefab_record_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>)`。子树发布使用 `save_prefab_subtree(world, root, project, relative)`，用 `SceneOp::SetPrefabLinks(saved.links)` 统一提交现场链接。
+- `crates/me-scene/src/format/` 同时读历史归档和当前物化记录，历史实体的链接默认为空。兼容见证复用由 `e18e325` 写入器生成的 `crates/me-scene/src/format/fixtures/particle_flipbook_v22.bin` 与相邻 RON，二进制 SHA-256 为 `f65b791d3ad0d981285ab96344ae8445ceba39f1f91f4ef1c767d16711acfd50`。候选在基线写 `MSCENE23`。主线的 `b4e782b` 已将 `MSCENE23` 用于粒子翻页，集成由主程序在保留主线 v22、v23 历史布局后统一顺延。
+- 定向快检通过。`cargo test --locked -q -p me-asset prefab` 为 1 通过、0 失败。`cargo test --locked -q -p me-scene --lib format::` 为 97 通过、0 失败，覆盖历史归档、两实例引用隔离、复制／撤销重做、失效源恢复和无源物化读取。`cargo check --locked -p me-editor --message-format=short`、`npm.cmd run check:asset-meta` 与 `git diff --cached --check` 退出码均为 0。侧车门禁另外验证缺失、空文件、有效配对和孤立 sidecar 四种输入。
+- 等待母任务集成验证。集成后重跑归档回归，在正式 Editor／Player 候选执行 Prefab T0–T9、双分辨率物化 Player 和 CIFU-11，覆盖资产双击、源重扫、字段差异与还原、Play／Stop 以及无源资产打包运行。风险集中在顺延后 rkyv 跨版本布局和 Editor 源传播／控件入口接线。

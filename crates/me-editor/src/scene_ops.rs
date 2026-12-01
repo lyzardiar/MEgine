@@ -13,8 +13,8 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
-    SceneName, SceneOp, TransactionBatch, TransactionLog, SCENE_SCHEMA_VERSION,
+    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive,
+    SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use me_ui::DockTab;
 
@@ -461,21 +461,20 @@ impl EditorState {
 
     pub fn save_selected_as_prefab(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
-        let snap = capture_scene_snapshot(&mut app.world, "PrefabCapture");
-        let Some(mut rec) = snap.entities.into_iter().find(|r| r.stable_id == e.to_bits()) else { return };
-        rec.parent_id = None;
-        let name = rec.name.clone();
-        let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.clone(), entities: vec![rec] };
-        let dir = self.assets_root.join("Prefabs");
-        let _ = std::fs::create_dir_all(&dir);
-        let out = dir.join(format!("{name}.prefab.ron"));
-        if let Ok(txt) = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())
-            && std::fs::write(&out, txt).is_ok()
-        {
-            self.refresh_assets();
-            self.selected_asset = Some(out.clone());
-            self.log("INFO", format!("Saved Prefab -> '{}'", self.asset_rel(&out)));
-        }
+        if self.is_playing || !app.world.contains_resource::<TransactionLog>() { return; }
+        let name = app.world.get::<SceneName>(e).map_or("Entity", |name| name.0.as_str());
+        if name.contains(['/', '\\']) { self.log("ERR", "Prefab name must be a file name"); return; }
+        let out = self.assets_root.join("Prefabs").join(format!("{name}.prefab.ron"));
+        let relative = self.rel_path(&out);
+        let saved = match save_prefab_subtree(&mut app.world, e, &self.project_root, &relative) {
+            Ok(saved) => saved,
+            Err(error) => { self.log("ERR", format!("Save Prefab {relative} failed: {error}")); return; }
+        };
+        let batch = TransactionBatch { label: "Save As Prefab".into(), ops: vec![SceneOp::SetPrefabLinks(saved.links)] };
+        if self.commit_tx(app, batch).is_none() { return; }
+        self.refresh_assets();
+        self.selected_asset = Some(saved.asset.path);
+        self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 
     pub fn unparent_selected(&mut self, app: &mut App) {

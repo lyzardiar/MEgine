@@ -20,10 +20,11 @@ pub(crate) fn spawn_records(
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
     external_binding_ids: Option<&HashMap<u64, u64>>,
+    document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     if let Some(err) = records.iter().find_map(particle_record_error) { return Err(err); }
     let tilemaps = tilemap::prepare_records(records)?;
-    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, tilemaps))
+    Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
 pub(super) fn spawn_prepared_records(
@@ -33,6 +34,7 @@ pub(super) fn spawn_prepared_records(
     root_offset: Option<Vec3>,
     external_targets: Option<&HashMap<u64, Entity>>,
     external_binding_ids: Option<&HashMap<u64, u64>>,
+    document_ids: Option<&HashMap<u64, u64>>,
     tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
@@ -42,7 +44,11 @@ pub(super) fn spawn_prepared_records(
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
-        if restoring_scene { world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id))); }
+        if let Some(ids) = document_ids {
+            world.entity_mut(entity).insert(SceneRecordId(ids[&rec.stable_id]));
+        } else if restoring_scene {
+            world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id)));
+        }
         if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
             canvas_bindings::upgrade_legacy_button(&mut button);
         }
@@ -66,7 +72,7 @@ pub(super) fn spawn_prepared_records(
         });
         let player = rec.animation_player_2d.as_ref().map(|animation| {
             let mut player = animation.resolve(resolve_target);
-            if restoring_snapshot {
+            if restoring_snapshot || document_ids.is_some() {
                 for binding in &animation.bindings {
                     if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = player.bindings().get(&binding.slot) {
                         player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id: record_id(world, entity) }));
@@ -100,6 +106,7 @@ pub(super) fn spawn_prepared_records(
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
+    if restoring_scene { crate::prefab_instance::restore_prefab_links(world, records, &id_map); }
     crate::hierarchy::update_hierarchy_order(world);
     id_map
 }

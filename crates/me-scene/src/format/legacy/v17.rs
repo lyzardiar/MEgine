@@ -91,6 +91,7 @@ impl From<EntityV17> for EntityRecord {
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
             snapshot_record_id: None,
+            prefab_link: None,
         }
     }
 }

@@ -328,6 +328,9 @@ impl CommittedTransaction {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                     subtree.rebind_scene_entities(entities);
                 }
+                SceneOp::SetPrefabLinks(links) => {
+                    for (owner, node) in links { rebind_entity(entities, owner); rebind_entity(entities, &mut node.instance_root); }
+                }
                 SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
@@ -362,6 +365,12 @@ impl InverseOp {
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         let rebind = |entity: &mut Entity| rebind_entity(entities, entity);
         match self {
+            Self::RestorePrefabLinks(links) => {
+                for (owner, node) in links {
+                    rebind(owner);
+                    if let Some(node) = node { rebind(&mut node.instance_root); }
+                }
+            }
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _)

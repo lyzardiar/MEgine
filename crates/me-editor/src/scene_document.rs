@@ -4,7 +4,7 @@ use crate::scene_ops::reset_physics_worlds;
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
+use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document, load_scene_bin, load_scene_ron};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -85,7 +85,21 @@ impl EditorState {
         }
         self.warn_scene_replacement(app);
         reset_physics_worlds(app);
-        me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let mut registry = PrefabSourceRegistry::default();
+        if scene.entities.iter().any(|record| record.prefab_link.is_some()) {
+            match PrefabSourceRegistry::scan(&self.project_root) {
+                Ok(scanned) => registry = scanned,
+                Err(error) => self.log("WARN", format!("Prefab source scan failed: {error}")),
+            }
+            registry.register_document(&scene);
+        }
+        let previous = app.world.remove_resource::<PrefabSourceRegistry>();
+        app.world.insert_resource(registry);
+        if let Err(error) = me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene) {
+            app.world.remove_resource::<PrefabSourceRegistry>();
+            if let Some(previous) = previous { app.world.insert_resource(previous); }
+            return Err(format!("Open {} failed: {error}", path.display()));
+        }
         self.reset_scene_editor_state(app);
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -156,6 +170,15 @@ impl EditorState {
         let mut snapshot = capture_scene_document(&mut app.world, stem);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
+        if snapshot.entities.iter().any(|record| record.prefab_link.is_some()) {
+            let mut registry = app.world.remove_resource::<PrefabSourceRegistry>().unwrap_or_default();
+            if registry.reload(&self.project_root).is_ok() {
+                registry.register_document(&snapshot);
+                registry.refresh_document_links(&mut snapshot);
+                registry.refresh_live_nodes(&mut app.world);
+            }
+            app.world.insert_resource(registry);
+        }
         let relative = self.rel_path(&path);
         match save_scene_document(&path, &relative, &snapshot) {
             Ok(()) => {
