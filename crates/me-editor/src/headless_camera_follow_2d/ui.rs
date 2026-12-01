@@ -81,13 +81,12 @@ impl Editor {
 
         let sprite = self.select("Target_A")?;
         self.click("OpenAddCompBtn")?;
-        let at = self.label("Rendering").or_else(|_| self.label("Rendering 2D")).or_else(|_| self.label("2D Object"))?;
-        self.move_cursor(at);
-        require(self.has_text("Requires a Camera component"), "non-camera Add Component did not show its requirement")?;
-        let tree = self.tree();
-        let at = center(rect(&tree, "Add2D_CameraFollow")?);
+        self.click("MenuSub_comp-render-2d")?;
+        let at = self.label("Requires a Camera component")?;
+        let history = self.history();
+        require(rect(&self.tree(), "Add2D_CameraFollow").is_err(), "non-camera Add Component exposes an enabled target")?;
         self.click_at(at);
-        require(self.app.world.get::<CameraFollow2D>(sprite).is_none(), "Add Component mounted on a Sprite without Camera")?;
+        require(self.app.world.get::<CameraFollow2D>(sprite).is_none() && self.history() == history, "Add Component mounted on a Sprite without Camera")?;
 
         self.open("Case05_LegacyPerspective")?;
         self.scene_2d(16.0);
@@ -98,6 +97,7 @@ impl Editor {
         require(has_guides(&self.tree()), "parallel projection did not restore Scene guides")?;
         self.click("CompMenu_Camera")?;
         let history = self.history();
+        require(self.has_text("Cannot remove Camera while Camera Follow 2D depends on it"), "missing camera dependency diagnostic")?;
         if let Ok(at) = self.label("Remove Component") { self.click_at(at); }
         require(self.app.world.get::<Camera3D>(camera).is_some() && self.history() == history, "camera removal bypassed follow component admission")?;
         self.key(KeyCode::Escape, ModifiersState::empty());
@@ -236,7 +236,12 @@ impl Editor {
         }
         let target = self.entity("Target_A")?;
         self.click("CamFollow2DPingBtn")?;
-        require(self.state.selected == Some(target), "Locate did not select the target")?;
+        require(self.state.selected == Some(cam) && self.state.script_ui.hierarchy_flash.is_some_and(|(entity, _)| entity == target),
+            "Locate did not highlight the target while keeping the camera selected")?;
+        self.controls.modifiers = ModifiersState::ALT;
+        self.click("CamFollow2DPingBtn")?;
+        self.controls.modifiers = ModifiersState::empty();
+        require(self.state.selected == Some(target), "Alt+Locate did not select the target")?;
         self.key(KeyCode::Delete, ModifiersState::empty());
         self.camera()?;
         require(self.follow(cam)?.target == RuntimeEntityBinding::Missing(2) && self.has_text("!Follow"), "delete did not show Missing and hierarchy warning")?;
@@ -319,7 +324,7 @@ impl Editor {
         self.camera()?;
         self.number("CamFollow2DOffsetX", "2")?;
         require(self.follow(cam)?.offset[0] == 2.0, "runtime offset preview did not update")?;
-        self.click("StopButton")?;
+        self.click("PlayButton")?;
         let restored = self.camera()?;
         require(!self.state.is_playing && self.snapshot() == before && self.transform_bits(restored)? == before_pose
             && settings_bits(self.follow(restored)?) == authored_words
@@ -355,7 +360,7 @@ impl Editor {
         }
         self.click("CamFollow2DOffsetX")?;
         self.key(KeyCode::Tab, ModifiersState::empty());
-        require(self.tree().iter().any(|(_, node)| node.name == "CamFollow2DOffsetY" && matches!(node.kind, WidgetKind::TextInput { focused: true, .. })),
+        require(self.tree().iter().any(|(_, node)| node.name == "CamFollow2DOffsetY::draft" && matches!(node.kind, WidgetKind::TextInput { focused: true, .. })),
             "Tab did not focus the next axis")?;
         let history = self.history();
         let before = self.follow(cam)?;

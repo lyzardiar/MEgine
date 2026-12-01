@@ -9,7 +9,7 @@ import zlib
 
 PACK = Path(__file__).resolve().parent
 NAMESPACE = uuid.UUID("479ee5c4-262e-48ad-ac93-da15becfce29")
-SCENE_VERSION = 19
+SCENE_VERSION = 24
 MARKERS = "Textures/FollowMarkers.png"
 SCRIPTS = ("LinearMover", "BoundsSweeper", "TeleportAndSwitchController", "LifecycleController")
 
@@ -45,7 +45,7 @@ def png():
 
 def entity(stable_id, name, position, *components, scale=(1.0, 1.0, 1.0), parent="None"):
     rows = [
-        f"stable_id: {stable_id}, name: {json.dumps(name)}, parent_id: {parent}, sibling_index: {stable_id}, active: true",
+        f'stable_id: {stable_id}, name: {json.dumps(name)}, tag: "", parent_id: {parent}, sibling_index: {stable_id}, active: true',
         f"translation: {position}, rotation: (0.0, 0.0, 0.0, 1.0), scale: {scale}",
         *components,
     ]
@@ -69,6 +69,7 @@ def camera(position, *, pixel=True, perspective=False, follow=True, damping=0.10
     projection = "Perspective" if perspective else "Orthographic"
     pixel_settings = "Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32))" if pixel else "None"
     components = [f"camera: Some((projection: {projection}, orthographic_size: 2.8125, "
+                  f"fov_y_degrees: 60.0, near: 0.1, far: 500.0, active: true, "
                   f"clear_flags: SolidColor, clear_color: (0.08, 0.02, 0.10, 1.0), pixel_perfect_2d: {pixel_settings}))"]
     if follow:
         bounds_fields = f", bounds_enabled: true, bounds_min: {bounds[0]}, bounds_max: {bounds[1]}" if bounds else ""
