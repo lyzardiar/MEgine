@@ -1,7 +1,7 @@
 //! Shared authored Canvas components. Pointer and button state belong to the runtime bridge.
 
 use crate::{CanvasEntityBinding, RuntimeCanvasEntityBinding, canvas_navigation::default_focused_color};
-use me_base::AssetGuid;
+use me_base::{AssetGuid, FontAssetRef};
 use me_ecs::{Component, Entity, LocalTransform, WorldTransform};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -206,6 +206,10 @@ pub enum UiTextAlignV {
 #[serde(default)]
 pub struct UiText {
     pub text: String,
+    #[serde(default, deserialize_with = "crate::format::font::deserialize_primary", skip_serializing_if = "Option::is_none")]
+    pub font: Option<FontAssetRef>,
+    #[serde(default, deserialize_with = "crate::format::font::deserialize_fallbacks", skip_serializing_if = "Vec::is_empty")]
+    pub fallback_fonts: Vec<FontAssetRef>,
     pub font_size: f32,
     pub line_height_scale: f32,
     pub color: [f32; 4],
@@ -218,7 +222,7 @@ pub struct UiText {
 impl Default for UiText {
     fn default() -> Self {
         Self {
-            text: "New Text".into(), font_size: 24.0, line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
+            text: "New Text".into(), font: None, fallback_fonts: Vec::new(), font_size: 24.0, line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
             h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false,
         }
     }

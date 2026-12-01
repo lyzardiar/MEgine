@@ -35,6 +35,9 @@ mod binary;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 mod canvas_bindings;
+pub(crate) mod font;
+#[cfg(test)]
+mod font_tests;
 mod legacy;
 mod joints_2d;
 #[cfg(test)]
@@ -99,7 +102,7 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 24;
+pub const SCENE_SCHEMA_VERSION: u32 = 25;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -452,7 +455,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), target_id)),
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
-        ui_text: text.cloned(),
+        ui_text: text.cloned().map(font::normalize_ui_text_fonts),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
         collider_2d: world.get::<Collider2D>(e).copied(),
