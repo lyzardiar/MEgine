@@ -183,6 +183,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
     button(tree, state, line, "UiTextOpenProjFontsBtn", "Open Project Fonts", None, true, false);
 }
 
+pub(crate) fn ime_field(state: &EditorState) -> Option<&'static str> {
+    if picker::active(state) { Some(picker::SEARCH) }
+    else { crate::font_importer::editing_text(state).then_some(crate::font_importer::SPECIMEN) }
+}
+
 pub(crate) fn picker_action(id: &str, project: bool) -> Option<Placement> {
     if id == if project { "ProjFontPrimaryPickBtn" } else { "UiTextFontPickBtn" } { return Some(Placement::Primary); }
     if id == if project { "ProjFontRebindBtn" } else { "UiTextFontRebindBtn" } { return Some(Placement::Rebind); }

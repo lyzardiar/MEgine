@@ -11,7 +11,7 @@ use me_ecs::Entity;
 use me_scene::{TransactionLog, UiText};
 use me_ui::{UiStyle, UiTree, WidgetKind};
 use std::{fs, path::Path, sync::Arc, time::{Duration, Instant}};
-use winit::keyboard::KeyCode;
+use winit::{event::Ime, keyboard::KeyCode};
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
     let index = args.iter().position(|arg| arg == "--verify-canvas-font-assets")?;
@@ -164,6 +164,16 @@ fn importer(state: &mut EditorState, app: &mut App, path: &Path) -> Result<Strin
     let ids = ["FontImportFacePicker", "FontFacePrevBtn", "FontImportApplyBtn", "FontImportRevertBtn", "FontSpecimenSize14Btn", "FontSpecimenSize20Btn", "FontSpecimenSize32Btn"];
     for id in ids { center(&tree, id, 200.0)?; }
     require(find_rect(&tree, "FontSpecimenBox").is_some_and(|rect| (rect.width - 184.0).abs() <= 0.01), "specimen width is not 184 px")?;
+    click(state, app, font_importer::SPECIMEN)?;
+    state.game_window_focus(app, true);
+    state.sync_replay_ime(app);
+    state.route_native_ime(app, Ime::Preedit("zi ti".into(), None));
+    require(state.ime_preedit == "zi ti", "specimen did not own native IME")?;
+    state.route_native_ime(app, Ime::Commit("字体".into()));
+    let mut ime_tree = UiTree::new();
+    font_importer::build(&mut ime_tree, app, state, path, 200.0, 700.0);
+    require(ime_tree.iter().any(|(_, node)| node.name == font_importer::SPECIMEN &&
+        matches!(&node.kind, WidgetKind::TextInput { value, .. } if value.ends_with("字体"))), "specimen lost committed Chinese text")?;
     click(state, app, "FontImportApplyBtn")?;
     let after = fs::read_to_string(&meta).map_err(|e| e.to_string())?;
     require(after.ends_with(" 1") && after.split_once(' ').map(|parts| parts.0) == applied.split_once(' ').map(|parts| parts.0), "Apply changed fixture GUID")?;
@@ -176,7 +186,7 @@ fn importer(state: &mut EditorState, app: &mut App, path: &Path) -> Result<Strin
     state.selected_asset = Some(unsupported.clone());
     font_importer::sync(state, app);
     require(!me_asset::AssetMeta::sidecar_path(&unsupported).exists(), "unsupported file gained a sidecar")?;
-    Ok(format!("importer=200px, {} centers hit, 0px overflow, 184px specimen well, Apply/failed Apply fixture sidecar checked", ids.len()))
+    Ok(format!("importer=200px, {} centers hit, 0px overflow, 184px specimen well, replayed Chinese IME commit, Apply/failed Apply fixture sidecar checked", ids.len()))
 }
 
 fn inspector(state: &mut EditorState, app: &mut App) -> Result<String, String> {
@@ -185,7 +195,10 @@ fn inspector(state: &mut EditorState, app: &mut App) -> Result<String, String> {
     state.focus_panel = FocusPanel::Inspector;
     state.select_entity(Some(entity), app);
     click(state, app, "UiTextFontPickBtn")?;
-    crate::keyboard::push_text(state, "fixture #1");
+    state.sync_replay_ime(app);
+    state.route_native_ime(app, Ime::Preedit("fixture".into(), None));
+    require(state.ime_preedit == "fixture", "font picker did not own native IME")?;
+    state.route_native_ime(app, Ime::Commit("fixture #1".into()));
     require(font_ui::key(state, app, Some(KeyCode::ArrowDown), None, false, false, false)
         && font_ui::key(state, app, Some(KeyCode::Enter), None, false, false, false), "picker does not accept keyboard")?;
     require(app.world.get::<UiText>(entity).and_then(|text| text.font.clone()) == Some(FixtureBridge::font().reference), "UiText.font did not change")?;

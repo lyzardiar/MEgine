@@ -1,6 +1,6 @@
 //! Font Importer draft, collection selection and isolated specimen preview.
 
-use crate::{font_watcher::{self as bridge, FontIssue, ImportView, Specimen}, inspector_font_ui::widgets::*, kit, state::{EditorState, FocusPanel, OpenMenu}, theme_ext::pk, workspace::find_rect};
+use crate::{font_watcher::{self as bridge, FontIssue, ImportView, Specimen}, inspector_font_ui::widgets::*, kit, state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk, workspace::find_rect};
 use me_app::App;
 use me_render::SceneRenderer;
 use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
@@ -10,7 +10,7 @@ use winit::keyboard::KeyCode;
 
 const SAMPLE: &str = "Play 按钮测试 OK · 0123456789";
 const FACE_PICK: &str = "FontImportFacePicker";
-const SPECIMEN: &str = "FontSpecimenTextInput";
+pub(crate) const SPECIMEN: &str = "FontSpecimenTextInput";
 
 pub(crate) fn supported(ext: &str) -> bool { ["ttf", "otf", "ttc", "otc"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)) }
 pub(crate) fn recognizes(path: &Path) -> bool {
@@ -298,7 +298,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "FontImportPageNext" => state.font_import.face_page += 1,
         "FontFacePrevBtn" => face(state, app, current.saturating_sub(1)),
         "FontFaceNextBtn" if current as usize + 1 < count => face(state, app, current + 1),
-        SPECIMEN => { state.focus_panel = FocusPanel::Inspector; state.font_import.preview_focus = true; }
+        SPECIMEN => { state.focus_panel = FocusPanel::Project; state.focused_input = FocusedInput::None; state.font_import.preview_focus = true; }
         "FontSpecimenResetBtn" => { state.font_import.specimen = SAMPLE.into(); }
         "FontSpecimenWrapToggle" => state.font_import.wrap = !state.font_import.wrap,
         "FontSpecimenSize14Btn" => state.font_import.size = 14.0,
@@ -313,8 +313,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
     true
 }
 
+pub(crate) fn editing_text(state: &EditorState) -> bool {
+    state.font_import.preview_focus && state.active_modal == ActiveModal::None
+        && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
+        && state.font_import.draft.as_ref().is_some_and(|draft| state.selected_asset.as_ref() == Some(&draft.path))
+}
+
 pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {
-    if !state.font_import.preview_focus { return false; }
+    if !editing_text(state) { return false; }
     let import = &mut state.font_import;
     if std::mem::take(&mut import.replace_text) { import.specimen.clear(); }
     let available = 256usize.saturating_sub(import.specimen.chars().count());
@@ -324,8 +330,7 @@ pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {
 
 pub(crate) fn key(state: &mut EditorState, code: Option<KeyCode>, value: Option<&str>, ctrl: bool) -> bool {
     if code == Some(KeyCode::Escape) && state.font_import.pending.take().is_some() { return true; }
-    let active = state.font_import.preview_focus && state.font_import.draft.as_ref().is_some_and(|draft| state.selected_asset.as_ref() == Some(&draft.path));
-    if !active { return false; }
+    if !editing_text(state) { return false; }
     match code {
         Some(KeyCode::Escape | KeyCode::Enter) => { state.font_import.preview_focus = false; state.ime_preedit.clear(); }
         Some(KeyCode::Tab) => { state.font_import.preview_focus = false; return false; }
