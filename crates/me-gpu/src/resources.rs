@@ -195,6 +195,7 @@ impl StagingRing {
 pub struct BindlessTextureTable {
     pub(crate) identity: std::sync::Arc<()>,
     pub(crate) normal_format_revision: u64,
+    pub(crate) split_sampler_views: bool,
     slots_per_page: u32,
     textures: Vec<(wgpu::Texture, wgpu::TextureView)>,
     pub layout: wgpu::BindGroupLayout,
@@ -213,35 +214,23 @@ impl BindlessTextureTable {
             1
         };
 
-        let layout = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("me-gpu-bindless-tex-layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: if count > 1 {
-                            NonZeroU32::new(count)
-                        } else {
-                            None
-                        },
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                    clamp_sampler_entry(2),
-                    clamp_sampler_entry(3),
-                ],
-            });
+        // GLSL associates each image binding with a single sampler.
+        let split_sampler_views = gpu.caps.backend == wgpu::Backend::Gl && count == 1;
+        let texture_entry = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: NonZeroU32::new(count).filter(|count| count.get() > 1),
+        };
+        let mut entries = vec![texture_entry, clamp_sampler_entry(1), clamp_sampler_entry(2), clamp_sampler_entry(3)];
+        if split_sampler_views { entries.push(wgpu::BindGroupLayoutEntry { binding: 4, ..texture_entry }); }
+        let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("me-gpu-bindless-tex-layout"), entries: &entries,
+        });
 
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-gpu-default-sampler"),
@@ -261,6 +250,7 @@ impl BindlessTextureTable {
         let mut table = Self {
             identity: std::sync::Arc::new(()),
             normal_format_revision: 0,
+            split_sampler_views,
             slots_per_page: count,
             textures: Vec::new(),
             layout,
@@ -434,6 +424,10 @@ impl BindlessTextureTable {
         self.page_bind_group(gpu, 0)
     }
 
+    pub(crate) fn page_entries<'a>(&'a self, resource: wgpu::BindingResource<'a>) -> Vec<wgpu::BindGroupEntry<'a>> {
+        texture_page_entries(resource, &self.sampler, &self.linear_clamp, &self.nearest_clamp, self.split_sampler_views)
+    }
+
     pub(crate) fn page_bind_group(&mut self, gpu: &GpuDevice, page: usize) -> &wgpu::BindGroup {
         self.groups[page].get_or_insert_with(|| {
             let fallback = &self.textures[0].1;
@@ -449,15 +443,23 @@ impl BindlessTextureTable {
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("me-gpu-quad-texture-page"),
                 layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: binding },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.nearest_clamp) },
-                ],
+                entries: &texture_page_entries(binding, &self.sampler, &self.linear_clamp, &self.nearest_clamp, self.split_sampler_views),
             })
         })
     }
+}
+
+fn texture_page_entries<'a>(resource: wgpu::BindingResource<'a>, default: &'a wgpu::Sampler, linear: &'a wgpu::Sampler,
+    nearest: &'a wgpu::Sampler, split_sampler_views: bool) -> Vec<wgpu::BindGroupEntry<'a>> {
+    let alias = split_sampler_views.then(|| resource.clone());
+    let mut entries = vec![
+        wgpu::BindGroupEntry { binding: 0, resource },
+        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(default) },
+        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(linear) },
+        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(nearest) },
+    ];
+    if let Some(resource) = alias { entries.push(wgpu::BindGroupEntry { binding: 4, resource }); }
+    entries
 }
 
 fn clamp_sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

@@ -84,11 +84,18 @@ impl LightMap2D {
 }
 
 pub(crate) fn white_lightmap(gpu: &GpuDevice) -> LightMap2D {
-    let size = wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 };
+    let size = lightmap_extent(gpu, 1, 1, 1);
     let map = LightMap2D::new(gpu, size);
-    let white = [0x3c00u16; 4]; // IEEE 754 binary16 1.0
-    gpu.queue.write_texture(map.texture.as_image_copy(), bytemuck::bytes_of(&white), wgpu::TexelCopyBufferLayout::default(), size);
+    let white = [[0x3c00u16; 4]; 2]; // IEEE 754 binary16 1.0
+    gpu.queue.write_texture(map.texture.as_image_copy(), bytemuck::cast_slice(&white[..size.depth_or_array_layers as usize]),
+        wgpu::TexelCopyBufferLayout { bytes_per_row: Some(8), rows_per_image: Some(1), ..Default::default() }, size);
     map
+}
+
+fn lightmap_extent(gpu: &GpuDevice, width: u32, height: u32, layers: u32) -> wgpu::Extent3d {
+    // GLES infers 2D and cubemap targets from the physical layer count.
+    let pad = gpu.caps.backend == wgpu::Backend::Gl && (layers == 1 || layers.is_multiple_of(6));
+    wgpu::Extent3d { width, height, depth_or_array_layers: layers + u32::from(pad) }
 }
 
 pub const LIGHTMAP_2D_PASS: &str = "lightmap_2d";
@@ -238,7 +245,7 @@ impl LightMap2DRenderer {
     ) -> Option<&LightMap2D> {
         if slices.len() == 0 || dimensions.contains(&0) { return None; }
         let [width, height] = dimensions;
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: slices.len() as u32 * stride };
+        let size = lightmap_extent(gpu, width, height, slices.len() as u32 * stride);
         if self.targets.as_ref().is_none_or(|targets| targets.map.texture.size() != size) {
             let reused_stencil = self.targets.as_ref().filter(|targets| {
                 let prev = targets.map.texture.size();

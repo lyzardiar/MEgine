@@ -67,6 +67,7 @@ impl SceneRenderer {
         }
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
+        let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
         let solid_clear = scene.camera.clear_flags == CameraClearFlags::SolidColor;
         let draw_count = scene.draws.len().min(MAX_DRAWS);
@@ -97,7 +98,7 @@ impl SceneRenderer {
 
         let dir_light_vp = (light_proj * light_view).to_cols_array_2d();
         self.gpu.queue.write_buffer(
-            &self.pipelines.dir_shadow_vp_buf,
+            &pipelines.dir_shadow_vp_buf,
             0,
             bytemuck::bytes_of(&ShadowPassUniform { light_vp: dir_light_vp }),
         );
@@ -154,7 +155,7 @@ impl SceneRenderer {
             local_indices[slot / 4][slot % 4] = pl_idx as i32;
             local_active[slot] = true;
             self.gpu.queue.write_buffer(
-                &self.pipelines.local_shadow_vp_bufs[slot],
+                &pipelines.local_shadow_vp_bufs[slot],
                 0,
                 bytemuck::bytes_of(&ShadowPassUniform { light_vp: vp }),
             );
@@ -216,7 +217,7 @@ impl SceneRenderer {
             local_shadow_indices: local_indices,
             clear_srgb: scene.camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
         };
-        self.gpu.queue.write_buffer(&self.pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
+        self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         let mut gpu_objs = Vec::with_capacity(draw_count);
         let mut packets = Vec::with_capacity(draw_count);
@@ -257,7 +258,7 @@ impl SceneRenderer {
         self.skin_meshes.finish_view(preview);
         self.skin_palette.upload(&self.gpu);
         if !gpu_objs.is_empty() {
-            self.gpu.queue.write_buffer(&self.pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
+            self.gpu.queue.write_buffer(&pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
         }
 
         let pt_count = scene.point_lights.len().min(MAX_LIGHTS);
@@ -269,7 +270,7 @@ impl SceneRenderer {
                     color_intensity: p.color.extend(p.intensity).to_array(),
                 })
                 .collect();
-            self.gpu.queue.write_buffer(&self.pipelines.lights_buf, 0, bytemuck::cast_slice(&gpu_pts));
+            self.gpu.queue.write_buffer(&pipelines.lights_buf, 0, bytemuck::cast_slice(&gpu_pts));
         }
 
         let views = SceneTextureViews {
@@ -350,7 +351,7 @@ impl SceneRenderer {
             if !local_active[slot] {
                 return None;
             }
-            let view = &self.pipelines.local_shadow_layer_views[slot];
+            let view = &pipelines.local_shadow_layer_views[slot];
             let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
             ext.insert(id, view);
             shadow_access.push(PassAccess::Write(id));
@@ -369,7 +370,7 @@ impl SceneRenderer {
 
         graph.add_pass(
             Box::new(ShadowPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
@@ -382,7 +383,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
@@ -397,7 +398,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(SsaoPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 depth_id,
                 ssao_raw_id,
             }),
@@ -405,7 +406,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(SsaoBlurPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 ssao_raw_id,
                 ssao_id,
             }),
@@ -413,7 +414,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(BloomPyramidPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 hdr_id,
                 bloom_out_id: bloom_id,
                 mip_ids,
@@ -422,7 +423,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(ToneMapPassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 env_hdr_view: views.env_hdr,
                 hdr_id,
                 bloom_id,
@@ -433,7 +434,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(PostResolvePassNode {
-                pipelines: Arc::clone(&self.pipelines),
+                pipelines: Arc::clone(&pipelines),
                 ldr_id,
                 out_id,
                 output_format,

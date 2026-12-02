@@ -1,0 +1,94 @@
+package com.mengine.player;
+
+import android.app.AlertDialog;
+import android.app.NativeActivity;
+import android.graphics.Insets;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.DisplayCutout;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+
+public final class MEngineActivity extends NativeActivity {
+    private volatile int[] insets = new int[5];
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        View decor = getWindow().getDecorView();
+        decor.setOnApplyWindowInsetsListener((view, applied) -> {
+            updateInsets(applied);
+            return view.onApplyWindowInsets(applied);
+        });
+        enterFullscreen();
+        decor.requestApplyInsets();
+    }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        enterFullscreen();
+    }
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) enterFullscreen();
+    }
+    private void enterFullscreen() {
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(params);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+        }
+    }
+    private void updateInsets(WindowInsets applied) {
+        int[] next = new int[5];
+        if (Build.VERSION.SDK_INT >= 28) {
+            DisplayCutout cutout = applied.getDisplayCutout();
+            if (cutout != null) {
+                next[0] = cutout.getSafeInsetLeft();
+                next[1] = cutout.getSafeInsetTop();
+                next[2] = cutout.getSafeInsetRight();
+                next[3] = cutout.getSafeInsetBottom();
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            Insets gestures = applied.getMandatorySystemGestureInsets();
+            next[0] = Math.max(next[0], gestures.left);
+            next[1] = Math.max(next[1], gestures.top);
+            next[2] = Math.max(next[2], gestures.right);
+            next[3] = Math.max(next[3], gestures.bottom);
+        }
+        if (Build.VERSION.SDK_INT >= 30) next[4] = applied.getInsets(WindowInsets.Type.ime()).bottom;
+        insets = next;
+    }
+    public int[] getSafeAreaInsetsPx() {
+        int[] current = insets;
+        return new int[] {current[0], current[1], current[2], current[3]};
+    }
+
+    public int getImeBottomInsetPx() {
+        return insets[4];
+    }
+
+    public void showFatalErrorDialog(String code, String message) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this)
+                .setTitle(code).setMessage(message).setPositiveButton(android.R.string.ok, (dialog, which) -> finish()).show();
+        });
+    }
+}
