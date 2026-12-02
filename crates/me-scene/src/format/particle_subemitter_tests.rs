@@ -1,7 +1,7 @@
 use super::*;
 use crate::{PrefabSourceRef, capture_prefab_subtree, capture_scene_subtree, instantiate_linked_prefab, scene_record_id, upgrade_prefab};
 use crate::transaction::{ParticleEdit, SceneOp, TransactionBatch, TransactionLog};
-use me_ecs::SceneRecordId;
+use me_ecs::{SceneRecordId, WorldTransform};
 use me_vfx::{ParticleSubEmitterSlot2D as Slot, ParticleSubEmitterTarget2D as Target, ParticleSystem2D};
 
 fn emitters(world: &mut World, target: Target) -> (Entity, Entity) {
