@@ -7,7 +7,7 @@ use me_ecs::{Mut, World, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 use me_render::{CameraStackTarget2D, ExtractedScene};
 use me_scene::{UiDropdown, UiSlider, UiToggle};
-use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 use std::sync::Arc;
 
 #[derive(Default, me_ecs::Resource)]
@@ -36,6 +36,11 @@ pub struct PlayerCanvas {
     replay_input: ([f32; 2], bool, bool),
     replay_standard: bool,
     trace_input_callbacks: bool,
+}
+
+pub(crate) enum RoutedCanvasInput<'a> {
+    Pointer(&'a CanvasPointerEvent),
+    Wheel(CanvasWheelSample, CanvasWheelResult),
 }
 
 impl PlayerCanvas {
@@ -83,8 +88,18 @@ impl PlayerCanvas {
         self.apply_frame_with_a11y(app, events, dt, pads, clipboard, |_, _| {})
     }
 
-    pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+    pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
+    {
+        self.route_frame(app, events, dt, pads, clipboard, (dispatch, |_, _| {}))
+    }
+
+    pub(crate) fn apply_observed_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, observe: impl FnMut(&World, RoutedCanvasInput<'_>)) -> Result<(), String> {
+        self.route_frame(app, events, 0.0, &[], None, (|_, _| {}, observe)).map(|_| ())
+    }
+
+    fn route_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+        (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
         let time = self.sample_time;
@@ -104,6 +119,7 @@ impl PlayerCanvas {
                 CanvasEvent::Pointer(action, position) => {
                     let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                    observe(&app.world, RoutedCanvasInput::Pointer(&result));
                     self.input.pointer(position, result.consumed);
                     match action {
                         PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
@@ -121,6 +137,7 @@ impl PlayerCanvas {
                 CanvasEvent::Wheel { position, delta, shift } => {
                     let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                    observe(&app.world, RoutedCanvasInput::Wheel(sample, result));
                     if !result.consumed {
                         let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
                         self.input.wheel(Vec2::from_array(axes));

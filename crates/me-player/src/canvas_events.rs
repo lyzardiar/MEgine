@@ -1,5 +1,7 @@
 //! Player acceptance checkpoints for the shared Canvas input replay.
 
+pub(crate) mod aspect;
+
 pub use me_ui_bridge::canvas_replay::{CanvasEvent, ImeEvent, KeyPhase};
 use crate::canvas::PlayerCanvas;
 use crate::presentation::Presentation;
@@ -17,6 +19,7 @@ pub struct ScriptFrame {
     pub checks: Vec<Checkpoint>,
     pub before: Vec<ProbeEdit>,
     pub observe_stack: bool,
+    pub aspect: Option<aspect::AspectFrame>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +37,7 @@ struct AcceptanceFrame {
 pub fn load_event_script(path: &Path) -> Result<Vec<ScriptFrame>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
+    if source.starts_with("AspectRatioProbe(") { return aspect::parse(source, path); }
     if source.starts_with("CameraStackProbe(") {
         let probe: CameraStackProbe = ron::from_str(source).map_err(|err| format!("parse camera stack probe {}: {err}", path.display()))?;
         return probe.frames.into_iter().map(|frame| {
