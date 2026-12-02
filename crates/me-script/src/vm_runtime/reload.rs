@@ -32,6 +32,10 @@ impl StackFrameMapper for LoadedStackMapper {
     fn map_location(&self, path: &str, line: u32, col: u32) -> SourceLocation {
         self.0.borrow().get(path).map_or_else(|| SourceLocation { script_path: path.into(), line, col }, |source| source.map_quickjs_location(line, col))
     }
+
+    fn map_module_location(&self, module: &crate::LoadedScriptModule, line: u32, col: u32) -> SourceLocation {
+        module.map_location(line, col)
+    }
 }
 
 impl VmRuntime {
