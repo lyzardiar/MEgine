@@ -108,6 +108,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         let (Some(owner), Some(target)) = (state.inspected_entity(), state.hier_drag_entity) else { return false };
         let Err(reason) = crate::canvas_nav_actions::validate(app, owner, slot, target) else { return false };
         reason.into()
+    } else if let Some(tip) = state.inspected_entity().and_then(|owner| crate::inspector_standard_controls::scrollbar::reference_tip(&app.world, owner, id)) {
+        tip
     } else {
         let Some((slot, owner)) = actions::slot_by_id(id).zip(state.inspected_entity()) else { return false; };
         if let Some(target) = state.hier_drag_entity {
@@ -122,10 +124,13 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
+    let scrollbar = trigger.starts_with("Slot_Scrollbar");
+    let tip = if scrollbar { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
+    let height = if scrollbar { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
-    let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };
+    let y = if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) };
     let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
-    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, height: Some(22.0), padding: 5.0, fill_color: pk::INPUT,
+    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, height: Some(height), ellipsis: !scrollbar, padding: 5.0, fill_color: pk::INPUT,
         border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });
     tree.add_child(root, node);
     true
