@@ -109,6 +109,9 @@ pub(super) fn collect(runtime: &CanvasRuntime, world: &World) -> Vec<(Target, No
     for (hierarchy_order, node) in frame.nodes.iter().enumerate() {
         let Some((target, clipped)) = live_target(runtime, world, panel, node) else { continue; };
         let Some(bounds) = frame.mask_screen_bounds(node, clipped) else { continue; };
+        // Pixel-perfect Overlay geometry was snapped on the render target. Publish its
+        // clipped edges on the client pixel grid, preserving any positive subpixel extent.
+        let bounds = if node.pixel_perfect { client_pixel_bounds(bounds) } else { bounds };
         order.push(FocusCandidate { id: entries.len(), rect: clipped, canvas_priority: node.root_index, hierarchy_order, stable_id: node.entity.to_bits() });
         entries.push((target, bounds));
     }
@@ -119,6 +122,13 @@ pub(super) fn collect(runtime: &CanvasRuntime, world: &World) -> Vec<(Target, No
         let node = make_node(world, target, bounds, labels.name(world, frame, target));
         (target, node)
     }).collect()
+}
+
+fn client_pixel_bounds(bounds: UiRect) -> UiRect {
+    let snapped = me_ui::rect_layout::snap_rect(bounds);
+    let (x, width) = if snapped.width > 0.0 { (snapped.x, snapped.width) } else { (bounds.x, bounds.width) };
+    let (y, height) = if snapped.height > 0.0 { (snapped.y, snapped.height) } else { (bounds.y, bounds.height) };
+    UiRect { x, y, width, height }
 }
 
 fn make_node(world: &World, target: Target, bounds: UiRect, label: &str) -> Node {

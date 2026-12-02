@@ -368,7 +368,7 @@ pub(super) fn legacy(editor: &mut Editor, report: &mut Report) -> Result {
             let entity = editor.entity(id)?;
             let link = editor.node(entity)?;
             require(link.instance_root_id == 500 && link.source_entity_id == source && matches!(link.source_state, PrefabSourceState::Resolved { source_schema_version: 4, .. }),
-                format!("T9b incorrect source linkage for {id}"))?;
+                format!("T9b incorrect source linkage for {id}: {link:?}"))?;
             keys(record(&scene, id)?, &[])?;
         }
         let placement = record(&scene, 500)?.translation;
