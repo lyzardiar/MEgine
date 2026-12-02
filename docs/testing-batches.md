@@ -5576,3 +5576,19 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
+
+## 2D CPU 粒子碰撞固定 Release 双端轨迹 · task_a98d2be4
+
+**T1～T6 与 T5b 全部通过。** 从干净的 `1d6d721268b0835faccb11268d2eb908125be277` 同次固定 Windows x64 Release Editor／Player，AMD Radeon RX 6800 XT／Vulkan，320×180。`cargo build --locked --offline --release -p me-editor -p me-player --message-format=short` 与双端 `--engine-info` 均退出 `0`。受管构建共享主仓 `target/`，清单登记完整 `MENGINE_BUILD_ID`。
+
+| 程序 | 冻结路径 | SHA-256 |
+| --- | --- | --- |
+| Editor | `target/particles-collision-release-1d6d721/bin/me-editor.exe` | `eec3bf3906fde394f4540054bcf9a0912a53bd74d5a40cadc0ecb0104adc05c5` |
+| Player | `target/particles-collision-release-1d6d721/bin/me-player.exe` | `9f1a4a3332cbb6d7cf01a9c6ee1f2d1e23051132980c9730d8351c1d3a4b4c3c` |
+
+- `crew-build -- pwsh -NoProfile -File scripts/verify-particles-2d-collision.ps1 -Editor <冻结 Editor> -Player <冻结 Player> -Output <隔离目录> -LegacyEditorFrames <旧 Editor 帧> -LegacyPlayerFrames <旧 Player 帧>` 退出 `0`。五轨各端各两次，32 个抓帧点全部对账，未舍入最大分量误差 `0`。命中顺序、次数、寿命 tick、图元顺序一致。缺帧及 `0.001` 超差反例均退出 `1`。
+- T5／T5b F2 查询、命中、跳过、钳制分别为 `4/2/2/0`、`3/2/2/1`。T5b ord 1 的 `x=0.399899989366531`、`vx=-30`，F5 首次无预算拒绝时两端诊断清除。T6 默认关闭零查询。定向跨包 43 项通过，覆盖反序决胜、最早距离容差窗、旧 `MSCENE30` 补默认及 `MSCENE31` 重编码。
+- 核对 `59977ba` 预碰撞基线的源码树、Release 配置、目标、两端身份与指纹后复用。旧 Main、Seed8、Blend 和序列帧同宿主共 72 组全帧 RGBA 最大通道差 `0`。另以五场景 CPU 探针对照 151 条发射器状态、图元浮点位模式及序列帧索引，输出指纹一致。基线回执留有构建命令，独立的历史 `rustc -vV` 未留档。
+- 保留 `task_4c0ace14` 首轮失败。本轮旧序列帧 Editor 首跑因输出目录约束退出 `1`，按规定路径补跑两端均退出 `0`。交 `task_7609bf88` 复用同一冻结 Editor。
+
+各项实际命令、退出码和 SHA-256 见主仓 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_a98d2be4/receipt.json`，回执 SHA-256 `baf8f52cf0283c0c3cd6b01c6da4821ec5d9d6f79a3f8b2ad554bf2b42248a82`。
