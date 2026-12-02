@@ -6339,3 +6339,16 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - ZIP 依 UTF-8 路径字节序写入载荷，最后写根清单 `me-engine-package.ron`。`files` 条目字段为 `path`、`size`、`blake3`。复算 `payload_fingerprint` 时，将 ASCII `MENGINE-OFFLINE-PAYLOAD-V1` 与一个零字节、文件数（LE u32），以及按同序排列的各条目串接后求 BLAKE3。每条目的编码依次为 UTF-8 路径字节数（LE u32）、路径字节、解压字节数（LE u64）、32 字节二进制摘要。
 - `cargo build --locked --offline -p me-project --example me-engine-package --message-format=short` 退出 0。`crew-build -- python -B tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/smoke.py` 使用同版本两个无窗口角色夹具，4 个正例、12 个拒绝分支通过。独立复算 A／B 的 7／6 个文件，核对原样重打包逐字节一致、改压缩方式和条目顺序后载荷指纹一致，以及输入树保持不变。拒绝分支覆盖缺角色、构建／版本／平台／角色不符、超时、路径越界、Junction 和已有输出保护。`tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/run/report.json` SHA-256 `058576587a6644e7421facd487548fc9873cb352fab5116864936dd2ea12bd03`。
 - 待 `task_43064184` 固定同版本双 build ID 的真实 Release Editor／CLI／Player，生成 A／B 两包并以冻结 Hub 执行 HI-01～04。重点核对实际发行文件、两套角色版本报告、生成端与导入端的指纹一致性及重压缩幂等。证据目录为 `tmp/docs-artifacts/testing-batches/hub-offline-package/`。
+
+## Canvas 遮罩 MaskShown 投影真值校准（`task_18023c95`）
+
+- 按 `canvas-graphic-effects.md` §2～3 与 `canvas-image-mask.md` §2.1，只校准 `assets/canvas-graphic-effects/manifest.json` 的 `mask_shown` 探针及对应生成器 `scripts/canvas-graphic-effects-fixture.py`，容差为 0。下表 Alpha 使用 0～255，局部整数坐标为实际 Nearest 纹素，偏移为局部 8 px。切片为 `Coverage.png` ID 3，源区 `[64,0,32,32]`。两档像素中心均在祖先 Rect／Scroll 交集 `[28,88) × [26,80)` 内，遮罩源效果绘于父深度 0，模板写掩码为 0。宽 2 px 的 Outline 在这些探针的覆盖增量均为 0。
+
+| 320×180／1280×720 坐标 | 局部源纹素／Alpha | 偏移后纹素／Alpha | Shadow 开／关 |
+| --- | --- | --- | --- |
+| (34,38)／(138,154) | (2,8)／255 | 源区外／0 | 绿／绿，子图通过深度 1 |
+| (44,46)／(178,186) | (12,16)／0 | (4,8)／255 | 红／黑，孔内源图不写模板 |
+| (69,58)／(278,234) | 源区外／0 | (29,20)／255 | 红／黑，外扩仍在祖先裁剪内 |
+
+- 复算 `ef9d952` 冻结双端指纹并重用该候选的原始抓帧。原版 `42cfd2c` 对账器的 `Compare.job` 覆盖 `mask_shown`／`mask_hidden`／`mask_control`，六对帧、36 个双端探针均通过。`Compare.equality` 的四组隐藏／无效果对照通过。原 `CGE-UE-06` 的孔径、隐藏颜色与效果零模板写入断言保留，三组 Frame Debugger 证据通过。Shadow 关闭隔离对照共 12 点符合推导。
+- 生成器验证 69 个文件，原版 `--fixture-only` 和 `--self-test` 均退出 0。用相同旧捕获索引重跑原版整组 `--compare`，越过两档投影探针后在 `zero_fill_layers` 处失败（实际 2，预期 0），整组退出 1。本单校准范围通过。历史确认轮 20 条原始明细未找到，覆盖映射来自原版对账器，原失败和 Shadow 关闭对照均保留。命令、逐点推导、SHA-256 和覆盖映射见 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_18023c95/receipt.json`。
