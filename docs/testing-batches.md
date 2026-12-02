@@ -30,7 +30,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 - `crates/me-scene/src/{canvas.rs,canvas_inline_sprites.rs,canvas_transaction.rs,format/,prefab_diff.rs,prefab_diff/fields.rs,prefab_variant.rs,transaction.rs,transaction/dry_run.rs}` 接入内联开关、绑定表、Sprite 引用转换、作者校验和 Prefab 字段。插入标记与绑定可经同一个 `SceneOp::SetCanvasComponent`／`CanvasComponentEdit::Text` 事务提交。
 - 以 `d9362db` 的 `MSCENE36` 为基线，冻结旧文本并写入 `MSCENE37`。读取 `MSCENE33` 及历史链接布局。共用 v33 RON 有显式内联数据时保留其富文本和链接字段，LK-09 旧字面场景继续使用 Editor 原路径零差异保存。
-- 定向命令为 `cargo test -q --locked -p me-scene --lib format::`，覆盖 RON／BIN、旧档、Prefab 字段、跨 World 复制粘贴、Play 快照、Undo／Redo 与非法输入零事务。实测结果待本轮回填。
+- 定向命令为 `cargo test -q --locked -p me-scene --lib format::`，覆盖 RON／BIN、旧档、Prefab 字段、跨 World 复制粘贴、Play 快照、Undo／Redo 与非法输入零事务。实测 167 通过、0 失败，含共用 `InlineLink` 读回和 LK-09 旧 RON 字节一致。日志 `tmp/docs-artifacts/canvas-text-inline-sprites/scene-format-tests.log` 的 SHA-256 为 `e15167903b5cc58dbc0d09a2d5b6f95cb101baef516ba449ec3be1838eb1353b`。
 - **待固定候选离屏验证。** 由后续任务完成 Inspector、共享布局、读屏语义与 Cook 接线，合流后在固定 Editor、Player 和隔离包复核 IS-06 与 LK-01～10。原始证据存 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
 
 ## 2D 多边形碰撞体顶点编辑 UE（`task_433d9451`）
