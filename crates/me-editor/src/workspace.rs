@@ -127,6 +127,7 @@ pub fn build_editor_ui_tree(
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
+            if node.style.hit_test_transparent && (field == "UiText" || field.starts_with("InlineSprite")) { return None; }
             if field.starts_with("Lighting2dIntensity@") { return None; }
             if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor")) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
