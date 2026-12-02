@@ -16,7 +16,18 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 本次合入在同一共享缓存上复跑上述离屏渲染命令，5/5 通过。上述类型检查以 `-p me-editor` 单包执行，退出 0。
 - 归档测试初次在依赖编译中遇到共享缓存的 `hashbrown`、`indexmap`、`windows-core` 元数据缺失。同一共享缓存队列复跑 `cargo test --locked --offline -q -p me-scene --lib --message-format=short --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- format:: --test-threads=1`，168/168 通过。含两种 `MSCENE36` 读入、遮罩与文本链接同存 `MSCENE37`、旧格式缺省值及七个验收场景读取。
 - 后续同步 `rewrite/v2@9ee3cdd` 的 Canvas 读屏和 Prefab 变体验收更新，试合并无冲突。对比归档实现、渲染代码和 Sprite Mask 夹具与已测的 `ebcceb8` 逐字节一致。
+- 复审保留 `7290aeb`，同步含多边形 Inspector／Scene 验收的 `rewrite/v2@bac06a2`，合并冲突仅在本台账，并保留双方记录。归档、渲染实现和夹具对应的 Git 改动为空，沿用渲染 5/5 和 Cook 1/1 原始回执。夹具复核 25 个生成文件逐字节一致。
+- 历史台账所记 168 项完整归档测试的原始日志未找到。按复审范围执行 `cargo test --locked --offline -q -p me-scene --lib --message-format=short --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- sprite_mask_and_canvas_links_read_both_v36_archives --test-threads=1`，退出 0、1 项通过。同一用例读取两种 `MSCENE36` 布局，并验证遮罩及链接同存 `MSCENE37` 往返。证据为 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/review-7290aeb/archive.log`，SHA-256 `86711a837d000bd5a162e355a68a0046bcc1fcec7b65935625be7b3bdbce9266`。
+- 在主线 `bac06a2` 合流完成后，受管队列执行 `cargo check --locked --offline -p me-editor --message-format=short --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`，退出 0。日志 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/review-7290aeb/editor-retry.log` 的 SHA-256 为 `2de90b9b94a91b26a7f8d9d13ac54df2b680c614696eafc1ec14044478244d2f`。首轮共享缓存缺少第三方依赖中间文件，退出 101，原始日志为同目录 `editor.log`。
 - 待 `task_310a3af8` 使用同提交 Release 双端候选按规范 §5 运行 SM-01～07、独立 Cook 包、资产重烘焙前后冻结回放及 Canvas 共帧回归。夹具真值为 `assets/sprite-mask-2d/repros/sm-truth.json`，产物目录为 `tmp/docs-artifacts/sprite-mask-2d/`。
+
+## 多边形碰撞体 Inspector 与 Scene 顶点事务（`task_895ce8e9`）
+
+- 合入 Inspector `c4d7736`、Scene 顶点工具 `d9cfc80` 和正式无头探针 `ad9d383`，基线为 `rewrite/v2@9ee3cdd`。`crates/me-editor/src/physics_2d.rs` 和 `physics_2d/form.rs` 复用 Collider2D 菜单与事务；`polygon_vertices.rs`、`polygon_vertices/overlay.rs` 及 Scene 输入钩子实现预览、手柄优先级与一次性提交。
+- `crates/me-editor/src/headless_polygon_collider_2d.rs` 和 `headless_polygon_collider_2d/replay/` 通过正式输入路由读取作者快照。合流后直接注册顶点模块与探针，移除子单暂用的构建条件，避免正式构建误走占位入口。
+- `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-polygon-collider-2d tmp/docs-artifacts/polygon-collider-2d/task_895ce8e9/replay-20261202-212130` 退出 0，6 组、58 个检查点通过。覆盖 E0／E2 修复、合法 V5 一笔、E1／E4 非法释放零笔、取消及迟到释放、手柄命中排序，以及重开、Play 与 Stop 恢复。该目录的 `editor-scene-receipt.json` SHA-256 为 `8512de918a1975b48e476f952f5dd42c41a54897988d73893d8744a80d9084c8`。
+- `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor -- polygon_collider_ polygon_vertices --test-threads=1` 退出 0，8 项通过。覆盖组件菜单、切换及撤销、160／360 px Inspector 动作与反馈，以及 Scene 事务和 Play／Pause。日志为 `tmp/docs-artifacts/polygon-collider-2d/task_895ce8e9/unit.log`。
+- 待 `task_5c14ac13` 使用固定 Release Editor／Player 验证 PC-01～08。按 UE §4 的主／补档离屏尺寸，用 `--nographics --verify-polygon-collider-2d <新证据目录> --polygon-collider-capture` 并在补档追加 `--polygon-collider-narrow`。视觉节点 `task_a2d4f0f3` 复用 PC-03／06／07 取证，重点检查首错索引、窄栏和模态切换反馈。
 
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
 
@@ -44,10 +55,24 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
 
+## 2D 多边形碰撞体｜组件菜单与 Inspector（`subtask_475968f0`）
+
+- 变更在 `crates/me-editor/src/{controls,physics_2d,physics_2d/form,physics_2d/focus,physics_2d/polygon_tests}.rs`。两种添加菜单共用 `Collider2D` 槽，Shape 切换沿用组件事务。Inspector 通过 `polygon_vertices::inspector_status` 显示作者顶点数、首错、当前工具状态与锁定原因。
+- 单包定向命令为 `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor polygon_collider_`。覆盖两种菜单分别命中选中及锁定检查对象、切换和撤销完整字段、160 px 换行与按钮命中、360 px 并排计数，以及作者首错、映射退化与 Play／Pause 锁定。
+- 当前单包验证临时载入配套 Scene 模块快照，使用共享目标目录，退出 0，2 项通过。日志 `tmp/docs-artifacts/polygon-collider-2d/subtask_475968f0/me-editor.log` 的 SHA-256 为 `36481ce432de7120997bdb625e9245a49e7fa74c83453ca02ae23f023b78d723`，同目录 `companion-source.sha256` 记录联编文件指纹。与已合入正式后台探针的父分支 `e05572c` 试合并通过。
+- **待固定候选验证。** 合流后由 `task_895ce8e9` 复验 Inspector 与正式 Scene 输入的反馈同步。按 [UE §4](designs/polygon-collider-2d-ue.md#4-离屏布置与验收) 检查 PC-03／06／07 的读档修复、草稿／拒绝反馈和 Play／Pause／Stop，覆盖普通栏与窄栏。
+
 ## 2D 多边形碰撞体｜共享几何（`subtask_9bb1c19e`）
 
 - 路径为 `crates/me-physics/src/{components2d,lib,polygon2d,colliders2d,transforms2d,world2d,world2d/step}.rs` 及 `crates/me-physics/src/{polygon2d,queries2d_sweep}/tests.rs`。单包快检命令为 `cargo test -q -p me-physics --lib polygon2d::tests`，覆盖 PC-02／03 的共享几何与变换。
 - **待集成批次验证。** 按[系统规格 §6](designs/polygon-collider-2d.md)复跑双端 PC-02／03，检查镜像附属体的偏移、退化诊断与恢复，以及 Inspector 诊断的作者边索引。归档迁移与实际碰撞注册由下游接入。
+
+## 多边形碰撞体｜Scene 顶点工具（`subtask_6b11ad7d`）
+
+- `crates/me-editor/src/polygon_vertices.rs` 与 `polygon_vertices/{overlay,tests}.rs` 提供顶点工具、只读 Inspector 状态、屏幕手柄和草稿快照。Scene 覆盖层接在 `viewport_tabs.rs`，由 `controls.rs`、`scene_2d_gizmo_input.rs`、`controls/window.rs` 和 `keyboard.rs` 路由，场景、历史和 Play 钩子清理捕获。合法提交沿用 `Collider2D` 组件事务。
+- 定向复现命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor polygon_vertices -- --test-threads=1`。探针子单在 `main.rs` 注册模块，Inspector 使用 `toggle`、`inspector_status`，后台事件探针可从 `snapshot` 取得手柄坐标、当前草稿、首错与拒绝位置。
+- **单包无头通过。** 在本工作树临时注册同一模块，执行定向命令，6 通过、0 失败。PC-03 识别 E0／E2 并完成一笔修复。PC-06 经真实鼠标与键盘路由验证拖动、插入、删除各一笔，非法拖动定位 E1／E4，回滚、无变化与取消均零写入。实际重叠的缩放 Gizmo 没有获得命中。Play／Pause 隐藏手柄，Stop 恢复作者轮廓、脏标与撤销深度。临时模块声明已撤除，正式注册随探针交付。
+- **待固定候选离屏验证。** `task_5c14ac13` 按 [UE §4](designs/polygon-collider-2d-ue.md#4-离屏布置与验收) 复验 PC-03／06／07，重点检查 Inspector 按钮与 Scene 工具联动、两档视口的首错索引排布和 Play／Stop 恢复。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
 
 ## 多边形碰撞体场景归档（`subtask_5463fc63`）
 
@@ -70,6 +95,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 共享作者接口为 `me_physics::polygon2d::{validate_polygon, PolygonMapping}`。宿主同步后可在 F0 调用 `me_physics::world2d::sample_physics_2d`，随后每个固定步重新采样。现有 Editor 碰撞体调用和 Scene 线框已适配带顶点数组的组件。顶点作者交互由 `task_895ce8e9` 承接。
 - 局部复现命令为 `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- polygon --nocapture`、`cargo test --locked --offline -q -p me-scene --lib --message-format=short -- format::` 和 `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short`。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/integrated/`。固定 Release 双端 PC-01～08 及离屏走查仍由对应验收任务执行。
 - 三项最终均退出 0。物理 12 通过，覆盖 PC-01～05。PC-04 的 F210 为 `x=3.749986`，最低支撑法线 Y 分量为 `1.000000`，接触只在 F1 发出一次 Enter。场景归档 156 通过，PC-08 的 F0 TOI 为 `[2.5, 2.5, 2.5, 2.0]`，四种形状全字段等值。Editor 首轮命中旧 ECS／VFX 元数据，刷新当前工作树的包入口时间戳后复检通过。物理与场景日志 SHA-256 分别为 `4afe428ee706c8a7477fecc352e568bb38e327ed06ef1de2db09b7f4f15666fd`、`83be3afd7bffb4a2d1460d713a9fa9de86a6efc00276fe9b41d0c5e04464c2a4`。
+
+## 2D 多边形碰撞体｜正式 Scene 输入探针（`subtask_6520d5b3`）
+
+- `crates/me-editor/build.rs`、`crates/me-editor/src/main.rs` 和 `crates/me-editor/src/headless_polygon_collider_2d{.rs,/}` 注册正式工具和 PC-03／06／07。隔离工程以手写 RON 打开，指针、键盘和失焦事件走 `EditorInputController`；报告采集生产快照、作者点序、脏标、Undo／Redo、命中、首错和 F0 物理。PC-07 仅在 Play 世界注入规格要求的运行时变化，检查 Stop 恢复及磁盘字节等值。
+- 联编首轮 `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short` 在 Scene 接线 `keyboard.rs:91` 命中 `E0599`。验证副本改用 `Modifiers.super_key` 字段后，`cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-polygon-collider-2d tmp/docs-artifacts/polygon-collider-2d/replay-main --polygon-collider-capture` 退出 0。用同一 Debug 二进制追加 `--polygon-collider-narrow` 复跑也退出 0。两档各 6 组通过、58 个检查点、21 帧，文件均齐全。该字段访问已在 Scene 子单工作树中修正，待合流复核。
+- `tmp/docs-artifacts/polygon-collider-2d/{replay-main,replay-narrow}/editor-scene-receipt.json` 记录逐步作者数据和产物路径。主档 SHA-256 为 `1570cd5119dad58af4b1cb3c58e3671bc45a3c12515e07b866e48c81339c504a`，补档为 `21e4ad49897fa27150ccc68a650c598b6c620b91b17fe14b47873fb24e9f063e`。E0/E2 修复一笔，V5 合法释放一笔，E1/E4 非法释放零笔。重开、Play F0、运行时试改及再入 Play 的 TOI 依次为 `3.75 / 3.75 / 4 / 3.75`，Stop 恢复作者轮廓及入场的 Redo 记录。
+- **待固定候选验收。** `task_5c14ac13` 用同一固定候选的 `me-editor.exe --nographics --verify-polygon-collider-2d <新证据子目录> --polygon-collider-capture` 留取 1280×720 整窗，另用新目录追加 `--polygon-collider-narrow` 留取 880×640 整窗。复核 PC-03 首错与修复、PC-06 零笔回滚和输入排序、PC-07 只读与重开后的材质／过滤字段。按系统 §6 对账同候选 Player 的 F0 射线与归档。
 
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
