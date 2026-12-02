@@ -6,6 +6,8 @@ use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, Orde
 
 #[path = "frame_debugger/canvas_mask_tests.rs"]
 mod canvas_mask_tests;
+#[path = "frame_debugger/lod_tests.rs"]
+mod lod_tests;
 #[path = "sprite_mask/tests.rs"]
 mod sprite_mask_tests;
 
