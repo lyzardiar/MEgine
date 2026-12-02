@@ -5,7 +5,7 @@ use me_scene::transaction::PrefabApplyScope;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity};
-use me_scene::{PrefabInstanceNode, PrefabSourceState, SceneOp, TransactionBatch};
+use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneOp, TransactionBatch};
 use me_scene::prefab_diff::{PrefabFieldId, read_prefab_field};
 use me_ui::UiTree;
 use std::{cell::{Cell, RefCell}, path::{Component, Path, PathBuf}, time::Instant};
@@ -52,6 +52,16 @@ pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Opt
     if !path.components().all(|part| matches!(part, Component::Normal(_))) || !rel.ends_with(".prefab.ron") { return None; }
     let path = state.project_root.join(path);
     path.starts_with(&state.assets_root).then_some(path)
+}
+
+pub(super) fn variant_base_ref(app: &App, source: &PrefabSourceRef) -> Option<PrefabSourceRef> {
+    let entry = app.world.get_resource::<PrefabSourceRegistry>()?.get(source)?;
+    entry.variant.as_ref().map(|variant| PrefabSourceRef::from(&variant.base))
+        .or_else(|| entry.variant_issue.as_ref().map(|issue| issue.base.clone()))
+}
+
+pub(super) fn variant_base(app: &App, node: &PrefabInstanceNode) -> Option<PrefabSourceRef> {
+    variant_base_ref(app, &node.source)
 }
 
 pub(crate) fn child_locked(app: &App, entity: Entity) -> bool {
@@ -128,6 +138,22 @@ fn transact(state: &mut EditorState, app: &mut App, label: &str, op: SceneOp) ->
 
 fn select_asset(state: &mut EditorState, node: &PrefabInstanceNode) {
     let Some(path) = source_path(state, node).filter(|path| path.is_file()) else { return };
+    select_asset_path(state, path);
+}
+
+fn select_base(state: &mut EditorState, app: &App, node: &PrefabInstanceNode) {
+    let Some(base) = variant_base(app, node) else { return; };
+    let result = me_asset::PrefabAssetIndex::scan(&state.project_root).and_then(|index| {
+        index.resolve_strict(base.guid, &base.path).map(|entry| entry.path.clone())
+    });
+    match result {
+        Ok(path) if path.starts_with(&state.assets_root) => select_asset_path(state, path),
+        Ok(_) => state.status_message = "Base Prefab is outside the assets folder".into(),
+        Err(error) => state.status_message = format!("Base Prefab {}: {error}", base.path),
+    }
+}
+
+fn select_asset_path(state: &mut EditorState, path: PathBuf) {
     let Some(parent) = path.parent() else { return };
     state.open_folder(parent.to_owned());
     state.project_search.clear();
@@ -225,6 +251,10 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
         "PrefabSelectAssetBtn" | "HierPrefabSelectAsset" => {
             if hier { state.close_menus(); }
             select_asset(state, &node);
+        }
+        "PrefabSelectBaseBtn" | "PrefabPopupSelectBaseBtn" => {
+            if state.open_menu == OpenMenu::PrefabOverrides { dismiss(state); }
+            select_base(state, app, &node);
         }
         "PrefabSelectRootBtn" => { dismiss(state); jump(state, app, node.instance_root, ""); }
         "PrefabOverridesPopup" => {}

@@ -337,11 +337,12 @@ impl EditorState {
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let (res, restored) = match log.undo_with_restored(&mut app.world) {
-            Ok((label, restored)) => (Some(label), restored),
-            Err(_) => (None, Vec::new()),
-        };
+        let result = log.undo_with_restored(&mut app.world);
         app.world.insert_resource(log);
+        let (res, restored) = match self.prefab_history_result(result, "Undo") {
+            Some((label, restored)) => (Some(label), restored),
+            None => (None, Vec::new()),
+        };
         if let Some(ref label) = res {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
@@ -351,6 +352,7 @@ impl EditorState {
             self.log("INFO", format!("Undo `{label}`"));
             crate::inspector_particle_2d::discard(self);
         }
+        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
 
@@ -362,15 +364,28 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let res = log.redo(&mut app.world).ok();
+        let result = log.redo(&mut app.world);
         app.world.insert_resource(log);
+        let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard(self);
         }
+        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
+    }
+
+    fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(me_scene::transaction::TxError::PrefabSourceHistory(error)) => {
+                self.log("WARN", format!("{action} Prefab source edit blocked. Review Changes or Re-scan. {error}"));
+                None
+            }
+            Err(_) => None,
+        }
     }
 
     /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.

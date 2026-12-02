@@ -275,6 +275,10 @@ pub fn same_directory(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Compare path spelling without opening a directory or following a link.
+#[cfg(any(windows, unix))]
+pub fn same_absolute_path(a: &Path, b: &Path) -> bool { missing_path_eq(a, b) }
+
 #[cfg(windows)]
 fn missing_path_eq(a: &Path, b: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;
@@ -313,9 +317,16 @@ pub(crate) fn cache_directory_id(path: &Path) -> std::io::Result<(u64, [u8; 16])
 
 #[cfg(windows)]
 fn windows_directory_id(path: &Path, flags: u32) -> std::io::Result<(u64, [u8; 16])> {
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
     let dir = fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags).open(path)?;
+    windows_file_id(&dir)
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_file_id(dir: &fs::File) -> std::io::Result<(u64, [u8; 16])> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
     let mut info = FILE_ID_INFO::default();
     // The open directory handle and writable FILE_ID_INFO remain valid throughout the call.
     let success = unsafe { GetFileInformationByHandleEx(dir.as_raw_handle(), FileIdInfo, (&raw mut info).cast(), size_of::<FILE_ID_INFO>() as u32) };
