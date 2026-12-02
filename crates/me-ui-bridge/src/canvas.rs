@@ -376,15 +376,15 @@ impl CanvasFrame {
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
         self.fonts.resolve_nodes(world, &entities);
-        let text_overrides = crate::canvas_font::layout_text_overrides(world, &entities, inputs, &self.fonts);
+        let text_inputs = crate::canvas_font::layout_text_inputs(world, &entities, inputs, &self.fonts);
         self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
-            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_overrides, &slider_rects);
+            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_inputs, &slider_rects);
             self.append_root(world, &hierarchy, view, index, &scrolls, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
-        self.rebuild_text_links(world, &text_overrides);
+        self.rebuild_text_links(world, text_inputs.markup);
     }
 
     fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {

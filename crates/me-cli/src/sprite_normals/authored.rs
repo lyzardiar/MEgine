@@ -1,5 +1,6 @@
 //! Authored Sprite dependencies shared by all runtime packages.
 
+mod inline_sprites;
 mod motions;
 mod particles;
 
@@ -45,6 +46,7 @@ impl AuthoredSprites {
                     authored.collect_reference(sprites, image.sprite_guid, &image.sprite_path, image.sprite_slice_id, web)
                         .map_err(|error| context("UiImage", error))?;
                 }
+                authored.collect_inline_sprites(sprites, path, record)?;
                 if let Some(player) = &record.animation_player_2d && player.driver != AnimationDriver2D::Unassigned {
                     world.spawn(player.resolve(|_| None));
                     drivers.push(player.driver.clone());
@@ -58,6 +60,7 @@ impl AuthoredSprites {
                 }
             }
         }
+        authored.collect_prefab_inline_sprites(project, sprites)?;
         if !drivers.is_empty() {
             match mode {
                 Collection::Legacy => authored.collect_motions(project, sprites, &mut world, &drivers)?,

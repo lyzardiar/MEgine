@@ -5,10 +5,12 @@
 //! sans for headers, italic sans for secondary labels, monospace for data, and Lucide icons (ISC).
 
 mod canvas;
+mod inline;
 mod raster;
 mod rich;
 
 pub use canvas::CanvasTextStyle;
+pub use inline::{CanvasInlineSprite, CanvasRichTextItem};
 pub use rich::RichTextGlyph;
 pub(crate) use rich::RichShape;
 use self::raster::RasterCache;
@@ -97,6 +99,7 @@ struct LayoutKey {
     mode: LayoutMode,
     canvas_stack: Option<(u64, u64)>,
     rich: Option<(u32, rich::RichLayoutKey)>,
+    inline: Vec<(usize, u32, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -114,11 +117,13 @@ struct CachedRun {
     glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
     edit_line: Option<TextEditLine>,
     rich_glyphs: Vec<RichTextGlyph>,
+    inline: Vec<inline::CachedSprite>,
 }
 
 #[derive(Debug)]
 pub struct CachedLayout {
     metrics: ShapedTextMetrics,
+    preferred_width: Option<f32>,
     runs: Vec<CachedRun>,
     missing: Vec<char>,
     registered_fonts: bool,
@@ -298,6 +303,7 @@ impl TextEngine {
                 rich_glyphs: if let (Some(_), Some(maps)) = (rich, &edit_maps) {
                     run.glyphs.iter().map(|glyph| RichTextGlyph::from_glyph(glyph, &maps[run.line_i])).collect()
                 } else { Vec::new() },
+                inline: Vec::new(),
             });
             if mode == LayoutMode::Ellipsis {
                 break;
@@ -305,7 +311,7 @@ impl TextEngine {
         }
         metrics.line_count = runs.len();
         if rich.is_none() { metrics.height = metrics.line_count as f32 * line_height; }
-        CachedLayout { metrics, runs, missing: Vec::new(), registered_fonts: false }
+        CachedLayout { metrics, preferred_width: None, runs, missing: Vec::new(), registered_fonts: false }
     }
 
     fn shape_cached(
@@ -327,6 +333,7 @@ impl TextEngine {
             mode,
             canvas_stack: canvas.then_some((0, self.registry_epoch)),
             rich: None,
+            inline: Vec::new(),
         };
         if let Some(hit) = self.layout_cache.get(&key) {
             return hit.clone();
@@ -432,7 +439,16 @@ impl TextEngine {
     }
 
     fn emit_layout(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
-        out_quads: &mut Vec<TextQuadInstance>, mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
+        out_quads: &mut Vec<TextQuadInstance>, color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
+    ) {
+        self.emit_layout_items(gpu, atlas, run, canvas, layout, None, |item| {
+            if let CanvasRichTextItem::Glyph(quad) = item { out_quads.push(quad); }
+        }, color);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_layout_items<'a>(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
+        parsed: Option<&'a crate::ParsedRichText>, mut emit: impl FnMut(CanvasRichTextItem<'a>), mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
     ) {
         let base_y = block_y(run, layout, canvas);
         let (raster, fonts) = if layout.registered_fonts {
@@ -444,13 +460,20 @@ impl TextEngine {
         };
 
         let snap = canvas.is_none_or(|layout| layout.pixel_perfect);
-        for line in &layout.runs {
+        for (line_index, line) in layout.runs.iter().enumerate() {
             let base_x = line_x(run, line.line_w, canvas.is_some());
-            for (index, &(cache_key, gx, gy)) in line.glyphs.iter().enumerate() {
+            let mut sprites = line.inline.iter().peekable();
+            for (index, glyph) in line.glyphs.iter().copied().map(Some).chain([None]).enumerate() {
+                if let Some(parsed) = parsed {
+                    while let Some(sprite) = sprites.next_if(|sprite| sprite.glyph_offset == index) {
+                        if let Some(item) = sprite.aligned(parsed, line_index, base_x, base_y) { emit(CanvasRichTextItem::InlineSprite(item)); }
+                    }
+                }
+                let Some((cache_key, gx, gy)) = glyph else { break; };
                 if let Some(cached) = raster.fetch_or_upload(fonts, gpu, atlas, cache_key) {
                     let x = base_x + gx + cached.left as f32;
                     let y = base_y + line.line_y + gy - cached.top as f32;
-                    out_quads.push(TextQuadInstance {
+                    emit(CanvasRichTextItem::Glyph(TextQuadInstance {
                         bounds: [if snap { x.round() } else { x }, if snap { y.round() } else { y }, cached.region.width as f32, cached.region.height as f32],
                         uv_rect: [
                             cached.region.uv_min[0],
@@ -460,7 +483,7 @@ impl TextEngine {
                         ],
                         color: color(line.rich_glyphs.get(index)),
                         clip_rect: run.clip,
-                    });
+                    }));
                 }
             }
         }
