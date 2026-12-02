@@ -5864,6 +5864,13 @@ crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting
 - 成功回执位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c70de63c/webgpu-r2/receipt.json`（SHA-256 `ff502115ac9c7dfbf86aa5bf536c78adb4235ad10bd0942e6ac16493bbfbf8fc`）。冻结 CLI 与 WASM 源码对应 `1bfcbeb08ae5d5c99cc5ad9e32594ddfd010077e`。首轮记录在同父目录的 `webgpu/`，驱动生成的 RON 项目清单缺少可选 `scenes` 的 `Some` 包装。成功重跑使用本提交同字节驱动，其 SHA-256 为 `589735b522e2a3c53964a167ee06f1f2557e457e3a5b14a61b29ce4de9cdfa1a`。
 - 交 `task_51e958a6` 使用当前分支候选复验 Release 生产包及受影响的原生动画事件回归。关注启动前资产加载、脚本槽回滚与固定步序列，并保留 `MSCENE30` 旧场景读档覆盖。
 
+## Windows 动画事件打包预检（`task_1a8f3d2e`）
+
+- 范围为 `crates/me-cli/src/` 的 Windows 打包入口、场景清单及 Sprite／动画载荷收集，以及 `scripts/verify-windows-animation-preflight.py`。按动画片段事件规格 §1.4 检查启动场景和清单中全部启用场景，使用运行时的 Animator 可达状态遍历。发布前报告 `AnimationAssetPreflightFailed` 和退出码 `3`。
+- Debug CLI 定向实测 13/13 通过。非启动场景缺控制器、缺可达剪辑，切到启动场景后的两项对照，缺源 Sprite、缺直接剪辑、无效剪辑头部和损坏 RON 均退出 `3`，发布目录均未创建。完整输入、容错事件、未绑定槽、无脚本目标，以及禁用场景缺控制器均退出 `0`。正例同时核对两份场景归档和依赖文件及侧车的原字节。
+- 复现命令为 `cargo build -p me-cli --message-format=short`，再执行 `crew-build -- python scripts/verify-windows-animation-preflight.py --cli <共享 target>/debug/me-cli.exe --out <新证据目录>`。Web 动画闭包和 Windows TypeScript 脚本打包两项定向测试各通过 1 项。
+- 本地证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_1a8f3d2e/windows-debug/windows-repro.json`，SHA-256 `7761929b395a80369373586dc7a42230df5161dccdac2bf0610569f0d1c94c4d`。同父目录的 `baseline-e52d668/windows-repro.json` 保留原缺陷复跑。待 `task_51e958a6` 在集成 Release 候选复验 Windows 载荷及跨包回归。
+
 # 批次测试台账
 
 Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。

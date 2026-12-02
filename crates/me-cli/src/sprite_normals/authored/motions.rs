@@ -1,14 +1,14 @@
-//! Strict production Web preflight for the motions and Sprite sources loaded by Anim2D.
+//! Strict package preflight for the motions and Sprite sources loaded by Anim2D.
 
 use super::AuthoredSprites;
 use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex};
 use me_base::AssetGuid;
 use me_ecs::World;
-use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
+use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D, reachable_clips};
 use std::{collections::BTreeSet, path::Path};
 
 impl AuthoredSprites {
-    pub(super) fn collect_web_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
+    pub(super) fn collect_strict_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
         let assets = AnimationAssets2D::load(world, project)?;
         let index = AnimationAssetIndex::scan(project)?;
         let relative = |guid: AssetGuid, hint: &str, importer| {
@@ -31,16 +31,7 @@ impl AuthoredSprites {
                     let controller = assets.controller(reference).map_err(|error| format!("2D animation controller {} ({}): {error}", reference.guid, reference.path))?;
                     if !controllers.insert(relative(reference.guid, &reference.path, ImporterKind::AnimatorController)?) { continue; }
 
-                    // Match AnimationAssets2D's default-state and Any State traversal.
-                    let mut pending = vec![controller.default_state.as_str()];
-                    let mut seen = BTreeSet::new();
-                    while let Some(name) = pending.pop() {
-                        if !seen.insert(name) { continue; }
-                        let Some(state) = controller.states.iter().find(|state| state.name == name) else { continue; };
-                        if let Some(clip) = &state.motion_2d { include_clip(clip)?; }
-                        pending.extend(controller.transitions.iter().filter(|link| link.from_state == name || link.from_state == "Any State")
-                            .map(|link| link.to_state.as_str()));
-                    }
+                    for clip in reachable_clips(controller) { include_clip(&clip)?; }
                 }
             }
         }

@@ -1,6 +1,7 @@
 //! Shared desktop, Web and Android runtime Sprite dependency staging.
 
 use super::AuthoredSprites;
+use crate::build_cmd::BuildError;
 use crate::cook::{CookSummary, cook_web_sprites, cook_with_sprites};
 use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
 use me_base::AssetGuid;
@@ -32,6 +33,13 @@ impl SpritePayload {
     pub(crate) fn cook(project: &Path) -> Result<(CookSummary, Self), String> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
         let authored = AuthoredSprites::collect(project, &sprites)?;
+        let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
+        Ok((summary, Self { authored, sprites, web_cache: None }))
+    }
+
+    pub(crate) fn cook_for_windows(project: &Path) -> Result<(CookSummary, Self), BuildError> {
+        let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
+        let authored = AuthoredSprites::collect_for_windows(project, &sprites)?;
         let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
         Ok((summary, Self { authored, sprites, web_cache: None }))
     }

@@ -199,7 +199,14 @@ fn main() {
                     Err(err) => return Err(err.to_string()),
                 };
                 let (s, manifest) = match target {
-                    export::ExportTarget::Windows => build_cmd::build_project(&root, &out_dir)?,
+                    export::ExportTarget::Windows => match build_cmd::build_project(&root, &out_dir) {
+                        Ok(package) => package,
+                        Err(build_cmd::BuildError::AnimationPreflight(message)) => {
+                            drop(_cache_lock);
+                            fail_web_build(web_build::WebBuildError::new(3, "AnimationAssetPreflightFailed", message, "Inspect the referenced motion, Sprite and sidecars."));
+                        }
+                        Err(build_cmd::BuildError::Other(message)) => return Err(message),
+                    },
                     export::ExportTarget::WebWasm => unreachable!(),
                     export::ExportTarget::Android => export::export_android(&root, &out_dir)?,
                 };
