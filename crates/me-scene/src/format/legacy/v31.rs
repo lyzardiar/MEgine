@@ -1,13 +1,14 @@
-//! Frozen Canvas effects (MSCENE31) and image mask (MSCENE32) layouts.
+//! Frozen entity layouts through the pre-polygon MSCENE34.
 
-use super::v14::particle_v23::ParticleV23;
+use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 
 use super::v6::ColliderV6;
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
-struct EntityV31<M> {
+#[cfg_attr(test, derive(Default))]
+struct EntityV31<M, P> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -50,7 +51,7 @@ struct EntityV31<M> {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<ParticleV23>,
+    particle_system_2d: Option<P>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -78,12 +79,12 @@ struct EntityV31<M> {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
-struct SceneV31<M> {
+struct SceneV31<M, P = ParticleV23> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV31<M>>,
+    entities: Vec<EntityV31<M, P>>,
 }
 
 pub(in crate::format) fn decode_bin_v31_canvas(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -100,7 +101,48 @@ pub(in crate::format) fn decode_bin_v32(payload: &[u8]) -> Result<SceneAsset, Sc
     Ok(into_current(scene, |mask| mask))
 }
 
-fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset {
+pub(in crate::format) fn decode_bin_v33(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, ParticleV23<ParticleCollisionV31>>, Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 33 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |mask| mask))
+}
+
+pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, SerializedParticleSystem2D>, Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 34 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |mask| mask))
+}
+
+#[cfg(test)]
+#[test]
+fn pre_polygon_v34_preserves_collider_fields_and_subemitter_ids() {
+    use me_vfx::{ParticleSubEmitterSlot2D as Slot, ParticleSubEmitterTarget2D as Target};
+    let bytes = include_bytes!("../../../tests/fixtures/polygon-collider-fields-v33.mscene.bin");
+    let bytes = &bytes[8..];
+    let mut aligned = rkyv::util::AlignedVec::<16>::new();
+    aligned.extend_from_slice(bytes);
+    let old = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, ParticleV23<ParticleCollisionV31>>, Error>(&aligned).unwrap();
+    let expected = crate::format::decode_scene_bin(include_bytes!("../../../tests/fixtures/polygon-collider-fields-v33.mscene.bin")).unwrap();
+    let mut particle = SerializedParticleSystem2D::default();
+    particle.sub_emitters.on_collision = Some(Slot { target: Target::Entity(2), count: 5 });
+    let entities = old.entities.into_iter().enumerate().map(|(index, entity)| EntityV31 {
+        stable_id: entity.stable_id, collider_2d: entity.collider_2d,
+        particle_system_2d: match index { 0 => Some(particle.clone()), 1 => Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), _ => None },
+        ..Default::default()
+    }).collect();
+    let old = SceneV31::<Option<SerializedUiMask>, _> { schema_version: 34, entities, name: "pre-polygon".into(), physics_2d: old.physics_2d, physics_3d: old.physics_3d };
+    let mut bytes = b"MSCENE34".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&old).unwrap());
+    let upgraded = crate::format::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
+    for (actual, expected) in upgraded.entities.iter().zip(expected.entities) { assert_eq!(actual.collider_2d, expected.collider_2d); }
+    assert_eq!(upgraded.entities[0].particle_system_2d.as_ref(), Some(&particle));
+    assert!(upgraded.entities[1].particle_system_2d.as_ref().unwrap().trigger_only);
+}
+
+fn into_current<M, P: Into<SerializedParticleSystem2D>>(scene: SceneV31<M, P>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| EntityRecord {

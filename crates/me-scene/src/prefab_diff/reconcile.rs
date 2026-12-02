@@ -172,7 +172,7 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
         }
         staged.retain_mut(|record| {
             if removed.contains_key(&record.stable_id) { return false; }
-            map_references(record, |_, id, missing| Some((id, missing || removed.contains_key(&id))));
+            map_references(record, |key, id, missing| Some((id, missing || !crate::particle_references::is_slot(key) && removed.contains_key(&id))));
             true
         });
         report.removed_entities = removed.len();

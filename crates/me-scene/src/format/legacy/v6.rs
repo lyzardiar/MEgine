@@ -48,7 +48,7 @@ impl From<RigidBodyV6> for RigidBody2D {
     }
 }
 
-/// The four authored variants shared by the binary archives through MSCENE33.
+/// The four authored variants shared by the binary archives through MSCENE34.
 #[derive(Archive, Deserialize, rkyv::Serialize)]
 enum ColliderShapeV6 {
     Cuboid { half_extents: [f32; 2] },

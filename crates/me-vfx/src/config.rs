@@ -117,7 +117,13 @@ pub struct ParticleSystem2D {
     pub flipbook: ParticleFlipbook2D,
     #[serde(default, skip_serializing_if = "crate::ParticleCollision2D::is_default")]
     pub collision: crate::ParticleCollision2D,
+    #[serde(skip_serializing_if = "is_false")]
+    pub trigger_only: bool,
+    #[serde(skip_serializing_if = "crate::ParticleSubEmitters2D::is_empty")]
+    pub sub_emitters: crate::ParticleSubEmitters2D,
 }
+
+fn is_false(value: &bool) -> bool { !value }
 
 /// Scene serialization uses the same author fields as the ECS component.
 pub type SerializedParticleSystem2D = ParticleSystem2D;
@@ -153,6 +159,8 @@ impl Default for ParticleSystem2D {
             light_mode: ParticleLightMode2D::default(),
             flipbook: ParticleFlipbook2D::default(),
             collision: crate::ParticleCollision2D::default(),
+            trigger_only: false,
+            sub_emitters: crate::ParticleSubEmitters2D::default(),
         }
     }
 }
@@ -252,6 +260,7 @@ impl ParticleSystem2D {
         check_number(collision.lifetime_loss, &(0.0..=1.0), "[0, 1]", "collision.lifetime_loss")?;
         if !(1..=4).contains(&collision.max_bounces_per_step) { return Err(invalid("collision.max_bounces_per_step", OutOfRange("[1, 4]"))); }
         if !(1..=65_536).contains(&collision.max_queries_per_step) { return Err(invalid("collision.max_queries_per_step", OutOfRange("[1, 65536]"))); }
+        self.sub_emitters.validate()?;
         Ok(())
     }
 

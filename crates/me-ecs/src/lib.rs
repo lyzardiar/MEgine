@@ -18,7 +18,7 @@ pub use bevy_ecs;
 pub use bevy_ecs::prelude::*;
 pub use frame_task::{yield_frames, wait_seconds, FrameTaskPool};
 pub use hierarchy::{SiblingIndex, SiblingOrdinal, sibling_sort_key};
-pub use scene_hierarchy::{HierarchyOrder, SceneActive, SceneHierarchy};
+pub use scene_hierarchy::{HierarchyOrder, SceneActive, SceneHierarchy, SceneRecordId};
 pub use script_bridge::{
     apply_pod_transform_commands, pack_pod_transforms, PackedEntityTransform, SetPositionCommand,
     SetTransformCommand, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,

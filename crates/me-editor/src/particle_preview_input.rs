@@ -95,7 +95,7 @@ pub(super) fn set_focus(preview: &mut ParticlePreview, control: Control) {
     }
 }
 
-fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl FnOnce() -> u32) {
+fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl FnMut() -> u32) {
     match control {
         Control::Play => preview.toggle(random_seed),
         Control::Step => preview.step(random_seed),
@@ -107,7 +107,7 @@ fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl F
     }
 }
 
-fn submit(preview: &mut ParticlePreview, random_seed: impl FnOnce() -> u32) {
+fn submit(preview: &mut ParticlePreview, random_seed: impl FnMut() -> u32) {
     let text = preview.input.draft.trim();
     let digits = text.strip_prefix(['F', 'f']).unwrap_or(text);
     if let Some(frame) = digits.bytes().all(|c| c.is_ascii_digit()).then(|| digits.parse::<u32>().ok()).flatten().filter(|&frame| frame <= MAX_FRAME) {
@@ -119,12 +119,12 @@ fn submit(preview: &mut ParticlePreview, random_seed: impl FnOnce() -> u32) {
     }
 }
 
-fn begin_drag(preview: &mut ParticlePreview, track: UiRect, x: f32, random_seed: impl FnOnce() -> u32) {
+fn begin_drag(preview: &mut ParticlePreview, track: UiRect, x: f32, random_seed: impl FnMut() -> u32) {
     preview.input.drag = Some(Drag { track, axis_end: preview.axis_end, completed: preview.completed.clone(), mode: preview.mode });
     drag_to(preview, x, random_seed);
 }
 
-fn drag_to(preview: &mut ParticlePreview, x: f32, random_seed: impl FnOnce() -> u32) {
+fn drag_to(preview: &mut ParticlePreview, x: f32, random_seed: impl FnMut() -> u32) {
     let Some(drag) = &preview.input.drag else { return };
     let ratio = f64::from((x - drag.track.x) / drag.track.width.max(1.0)).clamp(0.0, 1.0);
     preview.seek((ratio * f64::from(drag.axis_end)).round() as u32, random_seed);
@@ -214,7 +214,7 @@ pub(crate) fn key(state: &mut EditorState, input: crate::keyboard::EditorKeyInpu
     route_key(preview, code, [ctrl, shift, alt], input.repeat, input.text, seed)
 }
 
-pub(super) fn route_key(preview: &mut ParticlePreview, code: KeyCode, [ctrl, shift, alt]: [bool; 3], repeat: bool, text: Option<&str>, random_seed: impl FnOnce() -> u32) -> bool {
+pub(super) fn route_key(preview: &mut ParticlePreview, code: KeyCode, [ctrl, shift, alt]: [bool; 3], repeat: bool, text: Option<&str>, random_seed: impl FnMut() -> u32) -> bool {
     if code == KeyCode::Escape && !ctrl && !alt {
         escape(preview);
         return true;
