@@ -6569,6 +6569,7 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 合入 `9996c77` 富文本解析与布局、`a77cf28` 场景组件与归档、`87c8ec1` 脚本路由。Bridge 的 `canvas_text_links.rs` 接入共享塑形、裁剪、指针捕获与同帧重排，`canvas_text_links_verify.rs` 提供双分辨率 CPU 回放。Editor 和 Player 均接受 `--nographics --verify-canvas-text-links <report.ron>`。
 - 合流将归档升至 `MSCENE35`，以字节复编码区分粒子子发射和文本链接各自的旧 `MSCENE34` 布局，保留 `MSCENE33` 及更早的迁移。
 - 合流分支执行 `cargo test --locked --offline -q -p me-ui-bridge --lib --config profile.test.package.me-ui.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 --config profile.test.package.me-ui-bridge.debug=0 -- canvas_text_links_`，2 项通过。内置 CPU 夹具在 1280×720 与 960×540 分别执行 LK-01～10，覆盖命中、失效原因、轨迹、父按钮隔离与单次派发。
+- `cargo test --locked --offline -q -p me-scene --lib --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- canvas_text_links particle_subemitter_tests` 通过 11 项，覆盖两种旧 `MSCENE34` 解码、原版 `MSCENE33`、旧 RON 原字节保存、组件撤销和子发射引用。日志 SHA-256 为 `bridge.log` 的 `1a477f6e4f1e65ed51f7714dfa9f42bf8f6abbd19e0d046e0b38d07ce874b061` 和 `scene.log` 的 `a88c0e77f414b0c5195161163c55273b6666776ee2fb5f87e470a40a77ad9fac`。
 - 固定字体、正式双端抓帧与像素取样留待 Release 候选批次。定向检查产物写入 `tmp/docs-artifacts/canvas-text-links/task_15412f5c/`。
 
 ## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
