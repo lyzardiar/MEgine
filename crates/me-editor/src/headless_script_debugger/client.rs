@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use std::{collections::VecDeque, io::{BufRead, BufReader, Read, Write}, net::{Ipv4Addr, TcpStream}, path::Path, time::Duration};
 
-pub(super) const DEADLINE: Duration = Duration::from_secs(12);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(12);
 
-pub(super) struct Client {
+pub(crate) struct Client {
     stream: BufReader<TcpStream>,
     seq: u32,
     events: VecDeque<Value>,

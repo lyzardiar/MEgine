@@ -151,7 +151,7 @@ impl ScriptSourceSnapshot {
     }
 
     fn discover_with_inputs(root: &Path, components: &BTreeSet<ScriptReloadEntry>, global: Option<&ScriptReloadEntry>, active: &ScriptDependencyGraph, inputs: RevisionInputs) -> Result<Self, ScriptError> {
-        let reader = Arc::new(CaptureReader { root: root.into(), reads: Mutex::new(CaptureReads { inputs, touched: BTreeSet::new() }) });
+        let reader = Arc::new(CaptureReader { root: root.into(), reads: Mutex::new(CaptureReads { inputs, touched: BTreeSet::new(), compile_fault: None }) });
         for edge in active.edges() {
             for path in [&edge.importer, &edge.requested, edge.target()] { reader.read_source(path); }
         }
@@ -163,18 +163,20 @@ impl ScriptSourceSnapshot {
                 Ok(path) => path,
                 Err(fault) => { faults.insert(entry.clone(), fault); continue; }
             };
-            if let Err(error) = probe_entry(reader.clone(), &path, &sources, &graph) {
-                let fault = match error {
+            let result = probe_entry(reader.clone(), &path, &sources, &graph);
+            let compile_fault = reader.reads.lock().unwrap().compile_fault.take();
+            if let Err(error) = result {
+                let fault = compile_fault.unwrap_or_else(|| match error {
                     ScriptError::Fault(fault) => fault,
                     error => ScriptFault::new(ScriptFaultKind::ModuleEval, &path, error.to_string()),
-                };
+                });
                 faults.insert(entry.clone(), fault);
             }
         }
         let graph = graph.take();
         let modules: BTreeMap<_, _> = sources.take().into_iter().map(|(path, source)| (path, Rc::unwrap_or_clone(source))).collect();
         let reader = Arc::into_inner(reader).expect("QuickJS probe released its source reader");
-        let CaptureReads { mut inputs, touched } = reader.reads.into_inner().unwrap();
+        let CaptureReads { mut inputs, touched, .. } = reader.reads.into_inner().unwrap();
         inputs.files.retain(|path, _| touched.contains(path));
         let dynamic_faults: BTreeMap<_, _> = modules.iter().filter_map(|(path, source)| reject_dynamic_import(source).err().map(|fault| (path.clone(), fault))).collect();
         for entry in components {
@@ -280,6 +282,8 @@ struct CaptureReader {
 struct CaptureReads {
     inputs: RevisionInputs,
     touched: BTreeSet<String>,
+    // QuickJS converts resolver errors to text. Keep the original fault for this entry probe.
+    compile_fault: Option<ScriptFault>,
 }
 
 impl CaptureReader {
@@ -287,7 +291,7 @@ impl CaptureReader {
         let Ok(path) = validate_project_path(path) else { return FileRead::Rejected(invalid(path, "invalid dependency path")); };
         if let Err(fault) = check_extension(Path::new(&path), &path) { return FileRead::Rejected(fault); }
         let mut reads = self.reads.lock().unwrap();
-        let CaptureReads { inputs, touched } = &mut *reads;
+        let CaptureReads { inputs, touched, .. } = &mut *reads;
         touched.insert(path.clone());
         let source = inputs.files.entry(path.clone()).or_insert_with(|| read_file(&self.root, &path)).clone();
         let sidecar = AssetMeta::sidecar_path(Path::new(&path)).to_string_lossy().into_owned();
@@ -308,7 +312,9 @@ impl ScriptSourceLoader for CaptureReader {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
         let read = self.read_source(path);
         let (module, contents) = read.bytes(path)?;
-        compile_source(module, contents, None, false).map(|(source, _)| source)
+        compile_source(module, contents, None, false).map(|(source, _)| source).inspect_err(|error| {
+            if let ScriptError::Fault(fault) = error { self.reads.lock().unwrap().compile_fault.get_or_insert_with(|| fault.clone()); }
+        })
     }
 }
 
@@ -323,8 +329,11 @@ fn probe_entry(reader: Arc<CaptureReader>, path: &str, sources: &ModuleSources, 
     let context = Context::full(&runtime).map_err(|error| ScriptError::Js(error.to_string()))?;
     context.with(|ctx| {
         let wrapper = format!("import {module:?};");
-        Module::declare(ctx.clone(), format!("{WRAPPER_PREFIX}{module}"), wrapper).map(|_| ())
-            .map_err(|error| js_fault(&ctx, error, &module, ScriptFaultKind::SyntaxError).into())
+        Module::declare(ctx.clone(), format!("{WRAPPER_PREFIX}{module}"), wrapper).map(|_| ()).map_err(|error| {
+            let mut fault = js_fault(&ctx, error, &module, ScriptFaultKind::SyntaxError);
+            if fault.kind == ScriptFaultKind::SyntaxError && let Some(location) = &fault.location { fault.script_path.clone_from(&location.script_path); }
+            fault.into()
+        })
     })
 }
 

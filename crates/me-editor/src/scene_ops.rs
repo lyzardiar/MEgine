@@ -160,6 +160,7 @@ impl EditorState {
             Err(error) => { self.log("ERR", error.to_string()); false }
         };
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
+        crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
@@ -210,6 +211,7 @@ impl EditorState {
         self.frame_debug_pause_override();
         self.is_paused = true;
         self.play_clock = None;
+        crate::script_hot_reload::before_manual_step(self, app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
         self.flush_game_step(app, step_dt);
         audio::lifecycle(app, Lifecycle::BeforeStep);
@@ -222,6 +224,7 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        self.script_reload.stop();
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
         self.sprite_normal_preview.drag = None;

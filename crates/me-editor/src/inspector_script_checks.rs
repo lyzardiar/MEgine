@@ -52,6 +52,99 @@ fn scene(fixture: &Fixture, app: &mut App) -> (EditorState, Entity) {
 fn rect(tree: &UiTree, name: &str) -> UiRect { find_rect(tree, name).unwrap_or_else(|| panic!("Missing node {name}")) }
 
 #[test]
+fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
+    use me_script::{ScriptReloadGate, ScriptReloadStage, ScriptReloadState, ScriptSessionOptions};
+    use super::{script_input, script_ui};
+    let fixture = Fixture::new();
+    let mut app = crate::build_editor_app(true);
+    let path = "assets/Behaviour.ts";
+    let write = |source| std::fs::write(fixture.0.join(path), source).unwrap();
+    write("export default { onStart() {} };");
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("Reload owner".into()),
+        ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2))).id();
+    state.selected = Some(entity);
+    state.is_playing = true;
+    me_script::begin_play_session(&mut app.world, ScriptSessionOptions::editor(&fixture.0, None).with_adapter(me_scene::SceneScriptHost)).unwrap();
+    let observe = |app: &mut App, gate| {
+        let watch = me_script::script_reload_watch(&app.world).unwrap();
+        assert!(watch.set_gate(gate) && watch.observe(watch.capture()));
+        me_script::poll_script_reload(&mut app.world);
+    };
+
+    write("export default { onStart() { const next: number = 2; } };");
+    observe(&mut app, ScriptReloadGate::EditorPaused);
+    script_ui::consume_diagnostics(&mut state, &mut app);
+    let receipt = script_ui::reload_for_slot(&state, (entity, 1)).unwrap();
+    assert_eq!(script_ui::reload_label(receipt), "Pending · Editor paused");
+    let watch = me_script::script_reload_watch(&app.world).unwrap();
+    assert!(watch.set_gate(ScriptReloadGate::Running));
+    app.tick_fixed_once();
+    script_ui::consume_diagnostics(&mut state, &mut app);
+    let receipt = script_ui::reload_for_slot(&state, (entity, 1)).unwrap();
+    assert_eq!(script_ui::reload_label(receipt), "Applied · Generation 1");
+    assert_eq!(script_ui::reload_slots(&app, receipt), format!("Reload owner ({entity}) · Behaviour.ts #1 · Gen 1 · Active"));
+
+    write("export default {\n  onStart() {\n    throw Error('candidate rejected');\n  }\n};");
+    let rejected_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.message.contains("Rejected · onStart")).count();
+    for _ in 0..2 {
+        observe(&mut app, ScriptReloadGate::Running);
+        app.tick_fixed_once();
+        script_ui::consume_diagnostics(&mut state, &mut app);
+        assert_eq!(rejected_count(&state), 1);
+    }
+    assert!(!state.script_ui.fault_logs.contains_key(&(entity, 1)));
+    let log = state.console_logs.iter().find(|entry| entry.message.contains("Rejected · onStart")).unwrap();
+    let origin = log.origin.as_ref().unwrap();
+    assert_eq!(origin.hook, "hotReload/onStart");
+    let source = origin.source_location.clone().unwrap();
+    assert_eq!((&*source.script_path, source.line), (path, 3));
+    let mut tree = UiTree::new();
+    let root = console_panel::build_console_body(&mut tree, &app, &state, 419.0, 205.0);
+    tree.set_root(root);
+    tree.compute_layout(419.0, 205.0);
+    assert!(find_rect(&tree, script_ui::RELOAD_RETRY).is_some());
+    assert!(find_rect(&tree, "ConsoleStackRow_0").is_some());
+    let mut inspector = UiTree::new();
+    let root = inspector.spawn("InspectorContent", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(800.0), ..Default::default() });
+    inspector.set_root(root);
+    script::build(&mut inspector, &app, &state, root, entity, 200.0);
+    inspector.compute_layout(200.0, 800.0);
+    assert!(find_rect(&inspector, "ScriptReloadStatus_1::card").is_some());
+    for id in ["ScriptReloadSource_1", script_ui::RELOAD_RETRY] {
+        let bounds = rect(&inspector, id);
+        assert!(bounds.width >= 20.0 && bounds.x >= 0.0 && bounds.x + bounds.width <= 200.0);
+        assert_eq!(controls_ctx::hover_name(&inspector, bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5), id);
+    }
+
+    assert!(script_input::press(&mut state, &mut app, script_ui::RELOAD_RETRY, [0.0; 2], false));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while rejected_count(&state) == 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::script_hot_reload::poll(&mut state, &mut app);
+        app.tick_fixed_once();
+        script_ui::consume_diagnostics(&mut state, &mut app);
+    }
+    assert_eq!(rejected_count(&state), 2);
+    let mut shared = script_ui::reload_for_slot(&state, (entity, 1)).unwrap().clone();
+    let ScriptReloadState::Rejected(failure) = &mut shared.state else { panic!("Expected rejected receipt"); };
+    failure.stage = ScriptReloadStage::SharedGlobal;
+    assert!(script_ui::reload_label(&shared).contains("停止后重新 Play 生效"));
+    let queued = state.script_reload.pause_watch().unwrap().next_observation().unwrap();
+    assert!(queued.observe(queued.capture()));
+    state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
+        location: source, function: "onUpdate".into(), reason: "Breakpoint", entity: None,
+    });
+    assert!(script_ui::dap_reload_pending(&state));
+    assert_eq!(crate::script_debug_ui::paused_height(&state, 419.0), 68.0);
+    assert!(!script_ui::reload_retry_available(&state));
+    state.script_reload.stop();
+    me_script::end_play_session(&mut app.world);
+    script_ui::end_session(&mut state, &mut app);
+    assert!(state.script_ui.reload.is_empty() && !script_ui::reload_retry_available(&state));
+}
+
+#[test]
 fn script_inspector_geometry_and_hit_targets() {
     let fixture = Fixture::new();
     let mut app = App::new();
