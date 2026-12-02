@@ -9,14 +9,19 @@
 
 ## 定向验证
 
-单包验证使用共享 `target/`。当前隔离分支的验证临时组合创建单 `79b914cfc9f6f46450943223d6f0d3d188b5de68` 和布局单 `subtask_22174e55` 的源码快照，布局文件组合 SHA-256 为 `0415815252f035b61debd41f34e67085fccf273fc4526c39fe92a24d8e95fba2`。合入后的父分支可直接复跑。
+单包验证使用共享 `target/`。隔离工作树在验证期间采用组合候选 `0d31a31183dd490280ce62af92391510359bd2a9` 的 Editor 源码，包含创建单 `79b914c`、本单 `7ffb10e` 和布局单 `0d31a31`。合入后的父分支可直接复跑。
 
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | `git diff --check` | 退出 0。 |
 | `rustfmt --edition 2024 --emit stdout --config skip_children=true` 逐文件解析 | 18/18 本任务 Rust 文件通过，退出 0。 |
+| 提交门禁 `scripts/check-arch.py` | 退出 0，25 个 crate，24 条文件长度软警告。首次触发 `controls.rs` 1000 行硬上限，合并到原输入分派行后通过。 |
+| `git merge-tree --write-tree 7ffb10e 79b914c` 与 `git merge-tree --write-tree 7ffb10e 0d31a31` | 均退出 0。 |
+| `cargo check -p me-editor --tests --message-format=short` @ `0d31a31` | 退出 1。9 条诊断均来自布局文件 `crates/me-editor/src/inspector_standard_controls/scrollbar.rs`。第 56 行调用 `kit::text` 时缺少 `FontKind` 参数，第 163 行测宽闭包缺少 `&str` 标注导致后续可变借用编译失败。 |
 
 相关回归用例覆盖轴切换、矩形 Undo／Redo、重复选择、过期的拾取项、重绑、清空、Missing 稳定 ID、存活失效目标 Locate、Play 写入拦截、实际点击和键盘取消。
+
+为隔离布局编译故障，定向测试工作副本补入 `FontKind::Sans` 并将测宽闭包参数标注为 `&str`。该布局文件的 SHA-256 为 `67edcd8b007851578eccc9eac293d1227b1a6a1bb9387736bdbdf628339665af`。正式组合候选需要布局单提交这两处修复。
 
 ## 待批次验证
 
