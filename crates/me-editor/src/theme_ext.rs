@@ -243,6 +243,7 @@ pub enum OpenMenu {
     LayerPick,
     PhysicsLayers,
     ParticleCollisionLayers,
+    CameraStack2D,
     Physics3dLayers,
     PhysicsBodies,
     ColorPicker,
