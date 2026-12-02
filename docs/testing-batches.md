@@ -6582,3 +6582,7 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 ## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
 
 [Inspector 行布局、状态与离屏布置](designs/camera-stack-2d-ue.md)已交付。按系统 §1／§4 校对选择资格、稳定引用、整行重排、掩码事务及 Play 只读。待固定 Release 通过系统 §6 的后台驱动复验 CS-01／02／04／07，证据存 `tmp/docs-artifacts/camera-stack-2d/`。本条随相机堆叠登记。
+
+## Canvas 图像遮罩作者操作与窄栏走查（`task_0400124b`）
+
+复用 `f926fc8` 冻结 Editor、隔离夹具及同候选双端证据。Editor 离屏 10/10 组通过，退出 `0`，四张抓帧指纹与 QA 一致。`native-fixture` 无窗口启动返回 Ready。逐项记录 IM-01～03、IM-08～13 的作者操作、Scene 探针、Stencil 回放和 `200 px` 中心命中。IM-DESK-01 系统 IME、IM-DESK-02 跨窗释放均未执行，待独立交互式 Windows 会话补证。[UE 回填](designs/canvas-image-mask-ue.md#51-固定候选走查回填task_0400124b) · [证据索引](../tmp/docs-artifacts/testing-batches/canvas-image-mask/task_0400124b/evidence-index.json)
