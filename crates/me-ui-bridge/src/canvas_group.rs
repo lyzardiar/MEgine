@@ -3,7 +3,7 @@
 use crate::{CanvasFrame, CanvasNode};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
-use me_scene::{CanvasGroup, UiButton, UiInputField};
+use me_scene::{CanvasGroup, UiButton, UiInputField, UiScrollbar};
 use me_ui::{EffectiveCanvasGroup, resolve_effective_group};
 use std::collections::HashMap;
 
@@ -46,6 +46,26 @@ impl CanvasFrame {
     }
 
     pub(crate) fn group_interactable(&self, entity: Entity) -> bool { self.effective_group(entity).effective_interactable }
+
+    /// Local control availability before group and navigation policy.
+    pub(crate) fn control_interactable(&self, world: &World, entity: Entity) -> bool {
+        own_interactable(world, entity).unwrap_or_else(|| {
+            world.get::<UiScrollbar>(entity).is_some_and(|bar| bar.interactable)
+                && self.scrollbar_status(entity).is_some_and(|status| status.adjustable)
+        })
+    }
+
+    /// The Handle subtree supplies presentation for its scrollbar root.
+    pub(crate) fn is_scrollbar_part(&self, world: &World, mut entity: Entity) -> bool {
+        if self.scrollbar_handles.is_empty() { return false; }
+        let Some(&canvas) = self.owners.get(&entity) else { return false; };
+        for _ in 0..self.owners.len() {
+            if self.scrollbar_handle_owner(entity).is_some() { return true; }
+            let Some(parent) = world.get::<ParentEntity>(entity).filter(|parent| self.owners.get(&parent.0) == Some(&canvas)) else { break; };
+            entity = parent.0;
+        }
+        false
+    }
 }
 
 pub(crate) fn own_interactable(world: &World, entity: Entity) -> Option<bool> {
