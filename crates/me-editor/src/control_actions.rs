@@ -84,6 +84,15 @@ pub fn click_asset(
 }
 
 pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
+    if state.selected_asset.as_ref() != Some(&path) && (crate::asset_db::is_prefab_asset(&path)
+        || state.selected_asset.as_deref().is_some_and(crate::asset_db::is_prefab_asset))
+    {
+        state.insp_scroll = 0.0;
+        state.prefab_ui.reveal_scroll.set(None);
+        state.prefab_ui.keyboard = None;
+        state.prefab_ui.focus_fallbacks.clear();
+        state.prefab_asset_focus = false;
+    }
     if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
@@ -309,6 +318,9 @@ pub fn handle_unity_command(
         "AssetCreate_Script" => state.create_asset_file("script"),
         "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
+        "AssetCreate_PrefabVariant" => {
+            if let Err(error) = state.create_prefab_variant() { state.log("ERR", format!("Create Prefab Variant failed: {error}")); }
+        }
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset(),

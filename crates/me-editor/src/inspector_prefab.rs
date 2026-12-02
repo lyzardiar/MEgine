@@ -10,6 +10,8 @@ mod confirm;
 pub(crate) mod prefab_ops;
 #[path = "inspector_prefab_fields.rs"]
 mod fields;
+#[path = "inspector_prefab_variant_asset.rs"]
+pub(crate) mod variant_asset;
 #[cfg(test)]
 #[path = "inspector_prefab_tests.rs"]
 mod tests;
@@ -280,25 +282,29 @@ pub(crate) fn augment_component_entries(app: &App, state: &EditorState, entries:
 
 /// Register tab order from the current tree and reveal the keyboard target after layout.
 pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> bool {
-    let Some(entity) = state.inspected_entity().filter(|entity| linked(app, *entity).is_some()) else { return false; };
+    let asset = crate::workspace::find_rect(tree, variant_asset::ANCHOR).is_some();
+    let entity = state.inspected_entity().filter(|entity| linked(app, *entity).is_some());
+    if !asset && entity.is_none() { return false; }
     let Some((content, _)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
     let Some(body) = crate::workspace::find_rect(tree, "InspectorBody") else { return false; };
     let content_rect = tree.get(content).unwrap().computed_rect;
     let mut nodes = vec![content];
     let mut order = state.prefab_ui.tab_order.borrow_mut();
-    order.clear();
-    if crate::workspace::find_rect(tree, "InspLockBtn").is_some() { order.push("InspLockBtn".into()); }
-    while let Some(id) = nodes.pop() {
-        let node = tree.get(id).unwrap();
-        let name = node.name.as_str();
-        if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
-            && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
-            && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
-        nodes.extend(node.children.iter().rev());
-    }
-    if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
-        let id = order.remove(index);
-        if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
+    if !asset && let Some(entity) = entity {
+        order.clear();
+        if crate::workspace::find_rect(tree, "InspLockBtn").is_some() { order.push("InspLockBtn".into()); }
+        while let Some(id) = nodes.pop() {
+            let node = tree.get(id).unwrap();
+            let name = node.name.as_str();
+            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
+                && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
+                && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
+            nodes.extend(node.children.iter().rev());
+        }
+        if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
+            let id = order.remove(index);
+            if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
+        }
     }
     let target = prefab_ops::focus_target(state, &order);
     let hit = target.and_then(|name| tree.iter().find(|(_, node)| &node.name == name).map(|(id, node)| (id, node.computed_rect, node.style)));

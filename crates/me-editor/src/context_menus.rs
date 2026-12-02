@@ -168,6 +168,10 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         entries.insert(6, item_ex("AssetCreateAnimTileBtn", None, "Create Animated Tile…", if state.is_playing { crate::inspector_panel::tile_inspector_actions::PLAY_NOTICE } else { "" }, !state.is_playing, false));
         entries.insert(7, item_ex("AssetCreateRuleTileBtn", None, "Create Rule Tile…", "", !state.is_playing, false));
     }
+    if let Some(path) = state.selected_asset.as_deref().filter(|path| crate::asset_db::is_prefab_asset(path)) {
+        let reason = state.prefab_variant_creation_reason(path);
+        entries.insert(1, item_ex("AssetCreate_PrefabVariant", Some(ic::PACKAGE), "Create Prefab Variant", reason.unwrap_or_default(), reason.is_none(), false));
+    }
     entries
 }
 
