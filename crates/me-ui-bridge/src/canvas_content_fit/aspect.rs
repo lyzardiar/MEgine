@@ -1,11 +1,8 @@
-use super::{CanvasLayoutAxisSource as Source, SolveNode, around_pivot, range};
+use super::{CanvasLayoutAxisSource as Source, SolveNode, around_pivot, aspect_math, range};
 use crate::canvas::CanvasRoot;
 use bevy_ecs::prelude::Entity;
 use me_scene::{AspectRatioFitMode as Mode, AspectRatioFitter};
 use me_ui::rect_layout::CanvasRect;
-
-#[path = "aspect_math.rs"]
-mod aspect_math;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CanvasAspectFitIssue {
@@ -120,8 +117,8 @@ impl AspectSolve {
 
     pub(super) fn arrange(&mut self, axis: usize, baseline: [f32; 2], parent: CanvasRect, width: f32, pivot: [f32; 2], grouped: bool) -> Option<[f32; 2]> {
         let output = match (self.plan, axis) {
-            (Ok(Some(AspectPlan::HeightControlsWidth { ratio, height })), 0) => aspect_math::width_from_height(height, ratio),
-            (Ok(Some(AspectPlan::WidthControlsHeight(ratio))), 1) => aspect_math::height_from_width(width, ratio),
+            (Ok(Some(AspectPlan::HeightControlsWidth { ratio, height })), 0) => aspect_math::driven_size(self.mode, height, ratio),
+            (Ok(Some(AspectPlan::WidthControlsHeight(ratio))), 1) => aspect_math::driven_size(self.mode, width, ratio),
             (Ok(Some(AspectPlan::Parent { ratio, height, bounds_y })), 0) => {
                 let width = parent.size().x;
                 if !width.is_finite() {
@@ -133,25 +130,25 @@ impl AspectSolve {
                 return rect;
             }
             (Ok(Some(AspectPlan::ParentY { size, prepared })), 1) => {
-                return Some(aspect_math::anchored_to(range(parent, 1), size, 0.5).unwrap_or(prepared));
+                return Some(aspect_math::centered_interval(range(parent, 1), size).unwrap_or(prepared));
             }
             _ => return None,
         };
         let interval = output.and_then(|size| {
-            aspect_math::around_anchor(0.0, size, pivot[axis])?;
-            if grouped { Some([0.0, size]) } else { aspect_math::anchored_to(baseline, size, pivot[axis]) }
+            aspect_math::pivot_interval([0.0; 2], size, pivot[axis])?;
+            if grouped { Some([0.0, size]) } else { aspect_math::pivot_interval(baseline, size, pivot[axis]) }
         });
         if interval.is_none() { self.plan = Err(CanvasAspectFitIssue::AspectSizeOutOfRange { axes: [axis == 0, axis == 1] }); }
         interval
     }
 
     fn parent_ranges(&mut self, bounds_x: [f32; 2], ratio: f64, size: [f32; 2], bounds_y: [f32; 2], pivot: [f32; 2]) -> Option<[f32; 2]> {
-        let [width, height] = aspect_math::fit_parent(size, ratio, self.mode == Mode::EnvelopeParent)?;
-        aspect_math::around_anchor(0.0, width, pivot[0])?;
-        aspect_math::around_anchor(0.0, height, pivot[1])?;
-        let x = aspect_math::anchored_to(bounds_x, width, 0.5)?;
+        let [width, height] = aspect_math::parent_size(self.mode, size, ratio)?;
+        aspect_math::pivot_interval([0.0; 2], width, pivot[0])?;
+        aspect_math::pivot_interval([0.0; 2], height, pivot[1])?;
+        let x = aspect_math::centered_interval(bounds_x, width)?;
         // Validate the whole proposal before publishing X. Y placement can use the final parent center.
-        self.plan = Ok(Some(AspectPlan::ParentY { size: height, prepared: aspect_math::anchored_to(bounds_y, height, 0.5)? }));
+        self.plan = Ok(Some(AspectPlan::ParentY { size: height, prepared: aspect_math::centered_interval(bounds_y, height)? }));
         Some(x)
     }
 
