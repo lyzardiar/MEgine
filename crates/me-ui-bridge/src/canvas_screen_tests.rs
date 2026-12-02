@@ -183,7 +183,7 @@ fn camera_stack_canvas_text_link_keeps_screen_plan_and_cancels_on_owner_change()
     use me_scene::{UiText, UiTextAlignV, UiTextLinks};
 
     let mut f = Fixture::new();
-    let link = f.world.spawn((ParentEntity(f.roots[1]), RectTransform { size_delta: [140.0, 48.0], ..Default::default() },
+    let link = f.world.spawn((ParentEntity(f.roots[1]), RectTransform { anchored_position: [60.0, 0.0], size_delta: [140.0, 48.0], ..Default::default() },
         UiText { text: "<link=stack>Stack</link>".into(), rich_text: true, font_size: 20.0, v_align: UiTextAlignV::Top, ..Default::default() },
         UiTextLinks::default())).id();
     let point = |runtime: &CanvasRuntime| {
