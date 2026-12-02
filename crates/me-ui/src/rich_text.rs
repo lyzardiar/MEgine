@@ -1,9 +1,33 @@
 //! Canvas markup with literal fallback and visible Unicode scalar positions.
 
-use std::ops::Range;
+use std::{collections::{HashMap, HashSet}, ops::Range};
 
 pub const MAX_LINK_ID_BYTES: usize = 256;
 const MAX_BARE_ID_BYTES: usize = 128;
+pub const MAX_INLINE_SPRITE_KEY_BYTES: usize = 64;
+pub const MAX_INLINE_SPRITE_BINDINGS: usize = 64;
+pub const MAX_INLINE_SPRITES: usize = 256;
+pub const MAX_INLINE_SPRITE_ALT_BYTES: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InlineSpriteBinding<'a> {
+    pub key: &'a str,
+    pub width_em: f32,
+    pub height_em: f32,
+    pub alt: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParsedInlineSprite {
+    pub key: String,
+    /// The original markup location in UTF-8 bytes.
+    pub source_range: Range<usize>,
+    pub logical_index: usize,
+    pub width_em: f32,
+    pub height_em: f32,
+    pub alt: String,
+    pub style: RichTextStyle,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParsedLinkSpan {
@@ -12,10 +36,11 @@ pub struct ParsedLinkSpan {
     pub char_range: Range<usize>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RichTextDiagnosticCode {
     EmptyLinkId, LinkIdTooLong, InvalidLinkId, NestedLinkNotAllowed,
     MismatchedCloseTag, OrphanCloseTag, UnclosedTag, InvalidColor, InvalidSize, InvalidTag,
+    InvalidSpriteTag, UnknownSpriteBinding, InvalidSpriteBinding, SpriteInterpretationLimit,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,13 +88,19 @@ pub struct ParsedRichText {
     links: Vec<ParsedLinkSpan>,
     diagnostics: Vec<RichTextDiagnostic>,
     scalar_bytes: Vec<usize>,
+    sprites: Vec<ParsedInlineSprite>,
+    semantic_text: Option<String>,
 }
 
 impl ParsedRichText {
+    /// Visible byte/scalar coordinates. Typed inline slots occupy one scalar;
+    /// use `semantic_text` for a spoken label.
     pub fn text(&self) -> &str { &self.text }
     pub fn styles(&self) -> &[RichTextRun] { &self.styles }
     pub fn links(&self) -> &[ParsedLinkSpan] { &self.links }
     pub fn diagnostics(&self) -> &[RichTextDiagnostic] { &self.diagnostics }
+    pub fn inline_sprites(&self) -> &[ParsedInlineSprite] { &self.sprites }
+    pub fn semantic_text(&self) -> &str { self.semantic_text.as_deref().unwrap_or(&self.text) }
     /// Only colors authored inside a link participate in its state tint.
     pub fn link_color_at(&self, scalar: usize) -> Option<[u8; 4]> {
         let index = self.link_colors.partition_point(|(range, _)| range.end <= scalar);
@@ -84,9 +115,9 @@ impl ParsedRichText {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind { Link, Color, Size }
+enum Kind { Link, Color, Size, Sprite }
 
-enum Tag { Link(String), Color([u8; 4]), Size(f32), Close, Invalid(RichTextDiagnosticCode) }
+enum Tag { Link(String), Color([u8; 4]), Size(f32), Sprite(usize), Close, Invalid(RichTextDiagnosticCode) }
 
 struct Token { range: Range<usize>, kind: Kind, tag: Tag, paired: bool }
 
@@ -101,20 +132,41 @@ pub fn escape_rich_text(source: &str) -> String {
 
 /// Parse explicitly enabled Canvas markup. Callers with rich text disabled use the plain text path.
 pub fn parse_rich_text(source: &str) -> ParsedRichText {
+    parse(source, None)
+}
+
+/// Interpret opt-in inline sprites using layout metadata independent of resource identity.
+pub fn parse_rich_text_with_sprites(source: &str, bindings: &[InlineSpriteBinding<'_>]) -> ParsedRichText {
+    parse(source, Some(bindings))
+}
+
+fn parse(source: &str, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRichText {
+    let keys = bindings.map(|bindings| {
+        let mut keys = HashMap::new();
+        for (i, binding) in bindings.iter().take(MAX_INLINE_SPRITE_BINDINGS).enumerate() {
+            keys.entry(binding.key).or_insert(i);
+        }
+        keys
+    });
+    let mut interpreted = 0;
     let mut tokens = Vec::new();
     let mut chars = source.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
         if ch == '\\' && chars.peek().is_some_and(|(_, next)| matches!(next, '<' | '>' | '\\')) { chars.next(); }
-        else if ch == '<' && let Some(token) = token_at(source, start) {
+        else if ch == '<' && let Some(mut token) = token_at(source, start, bindings.is_some()) {
             while chars.peek().is_some_and(|(next, _)| *next < token.range.end) { chars.next(); }
+            if matches!(token.tag, Tag::Sprite(_)) {
+                let key = &source[start + "<sprite=".len()..token.range.end - 1];
+                token.tag = sprite_tag(key, bindings.unwrap(), keys.as_ref().unwrap(), &mut interpreted);
+            }
             tokens.push(token);
         }
     }
-    let diagnostics = pair(&mut tokens);
-    render(source, tokens, diagnostics)
+    let diagnostics = pair(source, &mut tokens);
+    render(source, tokens, diagnostics, bindings.unwrap_or_default())
 }
 
-fn token_at(source: &str, start: usize) -> Option<Token> {
+fn token_at(source: &str, start: usize, sprites: bool) -> Option<Token> {
     let body = &source[start + 1..];
     let (closing, body) = body.strip_prefix('/').map_or((false, body), |body| (true, body));
     let name_end = body.find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').unwrap_or(body.len());
@@ -122,6 +174,7 @@ fn token_at(source: &str, start: usize) -> Option<Token> {
     let kind = if name.eq_ignore_ascii_case("link") { Kind::Link }
         else if name.eq_ignore_ascii_case("color") { Kind::Color }
         else if name.eq_ignore_ascii_case("size") { Kind::Size }
+        else if sprites && name.eq_ignore_ascii_case("sprite") { Kind::Sprite }
         else { return None; };
     let suffix = &body[name_end..];
     let end = tag_end(suffix);
@@ -129,7 +182,9 @@ fn token_at(source: &str, start: usize) -> Option<Token> {
     let terminated = suffix.as_bytes().get(end) == Some(&b'>');
     let range = start..start + 1 + usize::from(closing) + name_end + end + usize::from(terminated);
     use RichTextDiagnosticCode::*;
-    let tag = if closing {
+    let tag = if kind == Kind::Sprite {
+        if !closing && terminated && raw.starts_with('=') { Tag::Sprite(0) } else { Tag::Invalid(InvalidSpriteTag) }
+    } else if closing {
         if raw.is_empty() && terminated { Tag::Close } else { Tag::Invalid(InvalidTag) }
     } else {
         let value = raw.strip_prefix('=');
@@ -142,6 +197,22 @@ fn token_at(source: &str, start: usize) -> Option<Token> {
         }
     };
     Some(Token { range, kind, tag, paired: false })
+}
+
+fn sprite_tag(key: &str, bindings: &[InlineSpriteBinding<'_>], keys: &HashMap<&str, usize>, interpreted: &mut usize) -> Tag {
+    use RichTextDiagnosticCode::*;
+    if !(1..=MAX_INLINE_SPRITE_KEY_BYTES).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+        return Tag::Invalid(InvalidSpriteTag);
+    }
+    let Some(&index) = keys.get(key) else { return Tag::Invalid(UnknownSpriteBinding); };
+    let binding = bindings[index];
+    if ![binding.width_em, binding.height_em].iter().all(|v| (0.25..=4.0).contains(v)) || binding.alt.len() > MAX_INLINE_SPRITE_ALT_BYTES
+        || binding.alt.chars().any(|c| matches!(c, '\u{b}'..='\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')) {
+        return Tag::Invalid(InvalidSpriteBinding);
+    }
+    if *interpreted >= MAX_INLINE_SPRITES { return Tag::Invalid(SpriteInterpretationLimit); }
+    *interpreted += 1;
+    Tag::Sprite(index)
 }
 
 fn tag_end(suffix: &str) -> usize {
@@ -205,14 +276,29 @@ fn color(value: &str) -> Option<[u8; 4]> {
     Some(rgba)
 }
 
-fn pair(tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
+fn pair(source: &str, tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
     use RichTextDiagnosticCode::*;
     let mut stack: Vec<(usize, bool)> = Vec::new();
     let mut diagnostics = Vec::new();
+    let mut sprite_diagnostics = HashSet::new();
     let mut report = |code, token: &Token| diagnostics.push(RichTextDiagnostic { code, byte_range: token.range.clone() });
     for index in 0..tokens.len() {
         let token = &tokens[index];
         let kind = token.kind;
+        if kind == Kind::Sprite {
+            if let Tag::Invalid(code) = token.tag {
+                let raw = &source[token.range.clone()];
+                let identity = match code {
+                    UnknownSpriteBinding | InvalidSpriteBinding => &raw["<sprite=".len()..raw.len() - 1],
+                    SpriteInterpretationLimit => "",
+                    _ => raw,
+                };
+                if sprite_diagnostics.insert((code, identity)) { report(code, token); }
+            } else {
+                tokens[index].paired = true;
+            }
+            continue;
+        }
         if matches!(token.tag, Tag::Close) {
             let Some(position) = stack.iter().rposition(|(open, _)| tokens[*open].kind == kind) else {
                 report(OrphanCloseTag, token);
@@ -243,8 +329,9 @@ fn pair(tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
     diagnostics
 }
 
-fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>) -> ParsedRichText {
-    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), links: Vec::new(), link_colors: Vec::new(), diagnostics, scalar_bytes: Vec::new() };
+fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>, bindings: &[InlineSpriteBinding<'_>]) -> ParsedRichText {
+    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), links: Vec::new(), link_colors: Vec::new(),
+        diagnostics, scalar_bytes: Vec::new(), sprites: Vec::new(), semantic_text: None };
     let mut frames = Vec::new();
     let mut style = RichTextStyle::default();
     let mut local_color = None;
@@ -262,6 +349,12 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
             Tag::Link(id) => link = Some((id, char_offset)),
             Tag::Color(value) => { frames.push((style, local_color)); style.color = Some(value); if link.is_some() { local_color = Some(value); } }
             Tag::Size(size) => { frames.push((style, local_color)); style.size = Some(size); }
+            Tag::Sprite(index) => {
+                let binding = bindings[index];
+                parsed.sprites.push(ParsedInlineSprite { key: binding.key.to_owned(), source_range: token.range, logical_index: char_offset,
+                    width_em: binding.width_em, height_em: binding.height_em, alt: binding.alt.to_owned(), style });
+                append(&mut parsed, "\u{fffc}", style, local_color, false, &mut char_offset);
+            }
             Tag::Close if token.kind == Kind::Link => {
                 if let Some((link_id, start)) = link.take() && start < char_offset {
                     parsed.links.push(ParsedLinkSpan { span_index: parsed.links.len() as u32, link_id, char_range: start..char_offset });
@@ -273,6 +366,18 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
     }
     append(&mut parsed, &source[offset..], style, local_color, true, &mut char_offset);
     parsed.scalar_bytes = parsed.text.char_indices().map(|(byte, _)| byte).chain([parsed.text.len()]).collect();
+    if !parsed.sprites.is_empty() {
+        let mut semantic = String::with_capacity(parsed.text.len());
+        let mut from = 0;
+        for sprite in &parsed.sprites {
+            let bytes = &parsed.scalar_bytes[sprite.logical_index..sprite.logical_index + 2];
+            semantic.push_str(&parsed.text[from..bytes[0]]);
+            semantic.push_str(&sprite.alt);
+            from = bytes[1];
+        }
+        semantic.push_str(&parsed.text[from..]);
+        parsed.semantic_text = Some(semantic);
+    }
     parsed
 }
 
