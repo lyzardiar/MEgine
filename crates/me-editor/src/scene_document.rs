@@ -37,6 +37,7 @@ impl EditorState {
         if self.selected != entity && !self.inspector_locked {
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
+            if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
