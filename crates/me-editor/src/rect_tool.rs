@@ -219,6 +219,7 @@ fn current_access(drag: &RectDrag, state: &EditorState, app: &mut App, viewport:
     let frame = viewport_frame(app, viewport, state);
     let node = frame.node(entity)?;
     let current = GuideProjection { frame: &frame, node, viewport, camera_plane: None }.access();
+    if matches!(handle, RectHandle::Pivot | RectHandle::Rotate) && current.recovery_axes(collapsed_axes(node.local_rect)).contains(&true) { return None; }
     let writes_position = !access.world_root && handle != RectHandle::Rotate;
     let resize_axes = handle.resize_axes();
     (access.world_root == current.world_root && (0..2).all(|axis| {

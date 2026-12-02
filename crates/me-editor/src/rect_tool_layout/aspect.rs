@@ -98,14 +98,14 @@ impl GuideProjection<'_> {
 pub(crate) fn draw_aspect_lock(tree: &mut UiTree, parent: UiNodeId, point: Vec2) {
     let marker = tree.spawn("scene_view::aspect_locked", WidgetKind::Panel, UiStyle {
         absolute_pos: Some((point - Vec2::splat(3.0)).to_array()), width: Some(6.0), height: Some(6.0), overlay: true,
-        hit_test_transparent: true, ..Default::default()
+        corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(parent, marker);
     for [x, y, width] in [[2.0, 0.0, 2.0], [1.0, 1.0, 1.0], [4.0, 1.0, 1.0], [0.0, 2.0, 1.0], [5.0, 2.0, 1.0],
         [0.0, 3.0, 1.0], [5.0, 3.0, 1.0], [1.0, 4.0, 1.0], [4.0, 4.0, 1.0], [2.0, 5.0, 2.0]] {
         let edge = tree.spawn("scene_view::aspect_locked::outline", WidgetKind::Panel, UiStyle {
             absolute_pos: Some([x, y]), width: Some(width), height: Some(1.0), fill_color: pk::IC_CANVAS, overlay: true,
-            hit_test_transparent: true, ..Default::default()
+            corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
         });
         tree.add_child(marker, edge);
     }
@@ -130,7 +130,7 @@ fn draw_hint(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, occupied: &m
     let bar = tree.spawn("scene_view::aspect_hint", WidgetKind::Panel, UiStyle {
         absolute_pos: Some([8.0, y]), width: Some(width), height: Some(height), overlay: true,
         fill_color: pk::CANVAS, border_color: color, border_width: 1.0, corner_radius: 4.0,
-        pad: Some([8.0, 3.0, 8.0, 3.0]), hit_test_transparent: true, ..Default::default()
+        pad: Some([8.0, 3.0, 8.0, 3.0]), gap: 0.0, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(parent, bar);
     occupied.push(UiRect { x: 8.0, y, width, height });

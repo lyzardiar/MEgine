@@ -9,10 +9,13 @@
 
 ## 验证记录
 
+集成输入为共享求解器 `b3f7e7954de6accb9227e129fce90a05f501ae49` 和 Inspector `499f5a2bae2a7ba3eb47a3b647a17c53694ce1c8`。
+
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | 对 10 个变更 Rust 文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`，输出重定向 | 语法解析通过，退出码 0。 |
 | `git diff --check` | 通过，退出码 0。 |
+| Git 提交门禁 | 架构检查通过，25 个 crate，0 个错误。资产完整性检查报告 0 个错误。 |
 
 ## 合入后的验证范围
 
