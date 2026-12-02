@@ -67,7 +67,7 @@ impl Default for UiMask {
 | 目标节点（相对实体 $E$） | 绘制先后次序 | 几何 `ClipChain` 归属 | 硬件 `Stencil8` 状态 | 裁剪归属结论 |
 | --- | --- | --- | --- | --- |
 | **祖先与前序兄弟子树** | 在 `MaskPush(E)` 之前完成（前序兄弟若有 `UiMask` 已先完成 `MaskPop` 归还至 `d`） | 各自原裁剪链 | 测试 `Equal(d_prev)`，`Keep` | **不受 $E$ 裁剪**。 |
-| **同实体 `UiImage`（遮罩源）** | **第 1 步 `MaskPush(E)`**（进入 $E$ 首步）与 **第 4 步 `MaskPop(E)`**（退出 $E$ 子树末步） | 继承父级 `E.clip_chain`（不受 $E$ 自身 `RectMask2D.padding` 内缩影响） | `MaskPush`：`Equal(d) -> IncrementClamp(d + 1)`；<br/>`MaskPop`：`Equal(d + 1) -> DecrementClamp(d)` | 定义遮罩有效孔径；`Sliced / Tiled` 多分块因 `Equal(d)` / `Equal(d+1)` 门控天然幂等，接缝绝不二次增减。 |
+| **同实体 `UiImage`（遮罩源）** | 可见时在父深度先绘 Shadow、Outline，再执行 **第 1 步 `MaskPush(E)`**。**第 4 步 `MaskPop(E)`** 在子树末步执行 | 继承父级 `E.clip_chain`（不受 $E$ 自身 `RectMask2D.padding` 内缩影响） | 效果只测试父深度，写掩码为零。`MaskPush`：`Equal(d) -> IncrementClamp(d + 1)`；<br/>`MaskPop`：`Equal(d + 1) -> DecrementClamp(d)` | 原图独立定义孔径；隐藏时源图与源图效果零颜色写入，模板仍成对执行。`Sliced / Tiled` 多分块由深度门控，接缝不重复增减。 |
 | **同实体 `UiInputField` 边框与 `UiText`** | **第 2 步**：紧随 `MaskPush(E)` 之后、首个子节点之前 | 继承 `E.clip_chain` | 测试 **`Equal(d + 1)`**，`Keep` | 绘于 `E.UiImage` 之上、子节点之下，**受 $E$ 的 `UiMask` 裁剪**且不改写模板。 |
 | **同实体 `RectMask2D` / `clip_children`** | 布局阶段求交压入 `E.children_clip_chain`（`0` GPU Draw） | 向严格后代注入有向矩形 `OrientedClip` | **零模板消耗**（不递增 `d`） | 与 $E$ 的 `UiMask` 取交集裁剪严格后代。 |
 | **严格后代子树（`children` DFS）** | **第 3 步**：同实体 `UiText` 之后、`MaskPop(E)` 之前按层级前序遍历 | 继承 `E.children_clip_chain` 及子孙新增几何裁剪 | 测试 **`Equal(d + 1)`**（内嵌 `UiMask` 递归使用 `d + 2 ..= 8`） | **绘制与指针命中全部受 $E$ 裁剪**。 |
@@ -86,7 +86,7 @@ flowchart TD
     D -- "是" --> F{"资源有效 & W,H > 0 & d < 8?"}
     F -- "否 (缺图/零尺寸/d==8 超限)" --> G["Fail-Closed: 记录单次诊断, 置 children_clipped_out=true, 跳过 E 与全部后代 (模板保持 d)"]
     F -- "是" --> H["构建遮罩图元 Q_E (若被父级视口全裁空则短路跳过子树)"]
-    H --> I["1. MaskPush(E, Q_E): Equal(d)->IncrementClamp(d+1), ColorWrites 按 show_mask_graphic"]
+    H --> I["1. 显示时父深度绘源图效果；MaskPush(E, Q_E): Equal(d)->IncrementClamp(d+1), ColorWrites 按 show_mask_graphic"]
     I --> J["2. 同实体边框/UiText: Equal(d+1), Keep"]
     J --> K["3. 递归严格后代 children(children_clip_chain, d+1)"]
     K --> L["4. 后序 MaskPop(E, Q_E): Equal(d+1)->DecrementClamp(d), ColorWrites::empty()"]
@@ -173,9 +173,9 @@ flowchart TD
 
 ## 5. 场景归档演进、旧档零回归兼容与编辑事务
 
-1. **顺序升版与 `v2..v12` 兼容**：
-   - 当前仓库基线为 `SCENE_SCHEMA_VERSION = 12`（`b"MSCENE12"`，含 `legacy/v3.rs`..`v11.rs`）。合入时读取主线最新 `N = SCENE_SCHEMA_VERSION`（当前 `N = 12`），冻结 `crates/me-scene/src/format/legacy/v{N}.rs`（旧版 `EntityRecord` 转换补 `ui_mask: None`），并将当前版本升至 `N + 1`（基准 `13` / `b"MSCENE13"`）。
-   - `EntityRecord` 新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_mask: Option<SerializedUiMask>`。全部历史 `.mscene.ron`、`.mprefab.ron` 与 `MSCENE03..MSCENE{N}` 二进制归档加载后 `ui_mask == None`，既有 `UiImage.clip_children` 与 `RectMask2D` 场景保持逐像素、逐事件零差异。
+1. **顺序升版与历史档兼容**：
+   - 合入时读取集成候选的 `N = SCENE_SCHEMA_VERSION`，冻结 `crates/me-scene/src/format/legacy/v{N}.rs` 并将当前格式升至 `N+1`。已核查 `59977ba` 为 MSCENE30，CGE 检出 `42cfd2c` 已使用 MSCENE31。保留两版读取见证，按实际合入顺序冻结上一版布局。
+   - `EntityRecord` 新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_mask: Option<SerializedUiMask>`。历史 `.mscene.ron`、`.prefab.ron` 和受支持的旧 BIN 加载后 `ui_mask == None`，既有 `UiImage.clip_children` 与 `RectMask2D` 场景保持逐像素、逐事件零差异。
 2. **原子编辑事务与 `Play / Stop` 恢复**：
    - `CanvasComponentEdit` 新增 `UiMask(Option<UiMask>)`：新建 `UI > Mask`、挂载／移除组件（移除 `UiMask` 保留同实体 `UiImage` 与子树）、修改三字段、删除含 `UiMask` 子树后 `Undo / Redo` 均完整恢复持久 `SceneRecordId` 与裁剪链；`Play -> 运行时修改 alpha_cutoff / 旋移遮罩 -> Stop` 完整恢复作者态快照、撤销栈与 `scene_dirty`。
 
@@ -218,3 +218,9 @@ flowchart TD
 5. **Step 14（Zone D1 Fail-Closed）**：点击 `(800,528)` 命中 `Btn_SafeUnderMissing(1)`，`Btn_LeakedIfOpen` 恒为 `0`。
 6. **Step 15–16（分支 C 滚轮入孔取消 & 宿主失焦取消）**：`Press(1088,620) -> Wheel(1088,620,0,-1) -> Release(1088,544)` 产出 **`Cancel #1`（`Wheel`）** 且 `Btn_CancelTarget == 0`；`Press(256,536) -> FocusLost -> Release(256,536)` 产出 **`Cancel #2`（`Host`）**；此外 Editor `--verify-canvas-image-mask` 的 `IM-RuntimeInvalidationCancel` 专项在按住按钮与编辑 `UiInputField(preedit="遮罩")` 期间将遮罩设为 `slice_id = 9999` 与零宽高，断言当帧产出 **`Cancel(ReceiverInvalid)`**、清空 `ime_preedit` 且释放 `0` 点击。
 7. **Step 17–21（`Resize(960, 540)` `0.75×` 缩放复验）**：执行 `Resize(960, 540)` 后依次点击 `(132,132)`、`(720,72)`、`(192,402)`、`(600,396)`，分别精确递增 `Btn_UnderHole(2)`、`Btn_RotClippedSquare(2)`、`Btn_DeepTarget(2)`、`Btn_SafeUnderMissing(2)`（总计 `17` 次 `Click`、`2` 次脚本 `Cancel`，`Btn_LeakedIfOpen == 0`，`Btn_CancelTarget == 0`）。
+
+## 7. 与投影描边的集成候选和复验
+
+- 沿 `task_6cb0982d` 的现有检出复用 `42cfd2c` 的投影描边、夹具和对账器。回执见该提交的 `docs/testing-batches.md`「Canvas 投影与描边集成」，确认轮 `mask_shown`、`mask_hidden`、`mask_control` 及阴性对照共 20 项待修。运行、Editor 接线与遮罩夹具合入后冻结同源 Release Editor／Player，以含 `UiMask` 的实物候选为 CGE 复验前置。
+- 同一候选按 §2～6 和 [UE §5](canvas-image-mask-ue.md#5-全链路可复现操作走查清单im-01--im-14) 核验 IM-01～14，同时用已有 `assets/canvas-graphic-effects/README.md` 和 `scripts/verify-canvas-graphic-effects.py --compare` 原样复验 CGE-03、CGE-UE-06 遮罩项。保留同帧颜色、模板截断回放和点击证据。将候选提交、二进制指纹、命令、退出码与逐项结果登记在 `docs/testing-batches.md`。
+- 普通后代的效果使用与宿主颜色相同的祖先模板测试。若宿主是遮罩源 Image，按 §2.1 在父深度绘制其效果；同实体 Text 的颜色及效果在推入遮罩后测试 `d+1`。所有效果通道保持模板写入为零。开关效果前后，原图孔径、模板深度、配对 Push／Pop 和指针赢家一致。隐藏源 Image 时比较 `MaskHidden` 与 `MaskControl`，源图及其效果颜色零输出；失效遮罩保持闭锁。

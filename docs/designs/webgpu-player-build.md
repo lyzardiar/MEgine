@@ -579,6 +579,13 @@ export interface WebLaunchReport {
    - DOM 覆盖层联动：`Booting` 显示 `#me-boot-overlay`；进入 `Ready` 立即隐藏 `#me-boot-overlay`（`#me-hud` 默认 `display: none`，仅在 `?hud=1` 或按 `F3` 时显示，严禁遮挡截图）；进入 `Failed` 立即隐藏 `#me-boot-overlay` 并显示 `#me-error-overlay`（`display: flex; visibility: visible; role="alert"`，设置 `data-error-code` 与 `data-boot-stage`，提供中文排障说明、「复制诊断 JSON」与「重新加载页面」按钮）。
 2. **首帧 `Ready` 六重门禁**：仅当（1）WebGPU 设备与 `-srgb` 表面配置完成、（2）`mengine-web-manifest.json` 校验通过、（3）全部 `required == true` 资产下载并通过 `BLAKE3` 核验注入 `MemoryMount`、（4）场景快照恢复与脚本 `begin_play_session` 成功、（5）GPU 贴图与渲染管线编译完成、（6）首帧 `frame 0`（及可选 `?frames=N` 固定步进）完成提交呈现且启动 `ErrorScope` 清零（`rendered_frames >= 1`）后，才允许发布 `status = "Ready"`。
 
+**Canvas 项目字体首帧（`task_678f02d0`）**
+
+- 集成基线复用 `0a0a2c7` 的 `FontPack`、字体清单标记与 `assets/canvas-font-assets/` 正式夹具。编辑事务见 [字体规格 §3.4](canvas-font-assets.md#34-editor-检视面板与-transactionlog-单事务撤销契约)，Web 载荷与真值以同规格 §3.5、§4.2、§4.4 为准。`task_4bbc6c87` 的 Windows 与 Web 清单回执可复用，浏览器端需补实际生产 `pkg/me_web_player.js` 与 `pkg/me_web_player_bg.wasm`。
+- 按 §2.3.2 将夹具的四个字体文件、配对侧车及 `ProjectSettings/FontSettings.ron` 作为必需 VFS 条目校验并挂载。运行时由同一个 `MemoryMount` 读取工程设置、侧车与字节，建立共享 Canvas 字体快照后才执行首帧布局、光栅和呈现。验收回执需关联挂载完成、字体快照建立和 `frame 0`，并核对选中字面、行文本与行宽、首选尺寸、实际矩形及字形采样。
+- 运行实际导出包，在无头 Chromium 通过本地 HTTP 分别采集 `1280×720`、`1024×768`、`dpr=1` 的首帧。以 §4.2 正式 FA 夹具真值验收，包括 `85 px` 折行、回退字形与缺字空心框。派生包分别模拟缺失字体、侧车或已列入清单的设置文件，以及等长改字节的 BLAKE3 失败。负例按 §3.3.3 输出 `AssetMissing` 或 `AssetIntegrityMismatch`、失败路径及阶段，保持 `rendered_frames == 0`。
+- 浏览器候选回执记录提交、工具链、浏览器与适配器、实际 WASM 路径与指纹、构建及验收命令和退出码、首帧报告及 PNG。原始证据写入 `tmp/docs-artifacts/`。`task_4bbc6c87` 的 Web 首帧补验以这份回执为前置，旧 Editor 像素复验沿原回执独立登记。
+
 #### 3.3.3 标准 `WebErrorCode` 全集真值表（11 类）
 
 | # | `error_code` | 触发阶段 | 精确触发条件 | `#me-error-overlay` 中文标题与指引摘要 | 必填诊断字段契约 |

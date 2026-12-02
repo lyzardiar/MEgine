@@ -183,7 +183,7 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
 ### 2.3 缺字（`.notdef`）确定性几何与单次去重诊断
 
 1. **主字面 `.notdef` 与内置 `TOFU_SENTINEL_TTF` 统一几何契约**：
-   - 若主字面 $F_0$ 的 `GlyphId(0)` 同时满足 `advance_width > 0` 且拥有非空可缩放轮廓，缺失簇直接绑定 $F_0$（由 `GlyphId(0)` 渲染其原生空心方框并贡献精确字宽）。
+   - 若主字面 $F_0$ 的 `GlyphId(0)` 同时满足 `advance_width > 0` 且拥有非空可缩放轮廓，缺失簇使用该字面的原生轮廓和推进宽。FA-05 固定使用 `MeTestLatin #0` 主字面，其缺字形为空心框、在 `20 px` 字号下推进 `10 px`。
    - 若 $F_0$ 的 `GlyphId(0)` 宽度为 `0` 或无轮廓（或无有效字面），绑定内置 `TOFU_SENTINEL_TTF`：固定 `units_per_em = 1000`，`ascent = 800`，`descent = -200`，**`advance_width = 500`（即 `0.50 * font_size`）**，双轮廓空心方框外框 `[50, 0]..[450, 800]`、内孔 `[150, 100]..[350, 700]`。
    - 每个缺失可见 Unicode 标量均拥有严格正宽度 `CharSpan`，在 `UiInputField` 中支持鼠标左右半侧点击落点、`ArrowLeft / ArrowRight` 跨越、框选与 `Backspace / Delete` 单标量删除。
 2. **`MissingGlyphDiagnostic` 单次去重**：
@@ -203,7 +203,8 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
    同行拉丁主字体、CJK 回退字体与 `.notdef` 框严格对齐同一 $\text{baseline}_i$，增删中文字符时同行英文垂直跳变为 **`0.0 px`**。
 3. **三路 `LayoutKey::Canvas` 100% 共享**：
    - `LayoutKey::Canvas` 以 `(text, canonical_bits(font_size), canonical_bits(max_width), canonical_bits(line_height), font_stack_id, registry_epoch, wrap, edit)` 为键；
-   - 四阶段布局 Pass 1 / Pass 3 `measure_canvas_text`、`emit_canvas_text` 绘制以及 `UiInputField` 的 `layout_canvas_edit_text` / `emit_canvas_edit_text` 在同帧 100% 命中同一 `Arc<CachedLayout>`（`Arc::ptr_eq == true`）。
+   - 测量、绘制与输入几何从同一帧字体解析快照取栈。等价键在缓存驻留期间复用同一 `Arc<CachedLayout>`，可用 `Arc::ptr_eq` 验证。无宽约束的首选宽度与定宽折行的实际行宽分别查询，`preferred_w` 取未折行宽度，`preferred_h` 取指定宽度下的行数乘行高。编辑态的光标、选区、IME 与绘制使用相同编辑键，密码框以掩码字形参与度量。
+   - 基线 `746624d` 的 `me-ui/src/text.rs` 已有 `shape_canvas_cached`，接线覆盖 `me-ui-bridge` 的 `canvas_content_fit.rs`、`canvas_draw.rs`、`canvas_input_field.rs`，以及 Editor 的 `canvas_scene_camera.rs`、`canvas_clip_ghost.rs` 和 Game／Player 共享绘制路径。保留旧项目缺省字体行为及 Editor 外壳文字字体。
 
 ---
 
@@ -228,8 +229,8 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
    - 归一化规则：将 `guid == Some(AssetGuid::ZERO)` 折算为 `None`；将非空 `path` 中的 `\` 转为 `/`；`UiText.font` 为空引用时归一化为 `None`；`fallback_fonts.len() > MAX_FALLBACK_FONTS (16)` 时截断至前 `16` 项并输出单次 `FallbackFontLimitExceeded` 警告。
    - `crates/me-scene/src/format.rs` 仅新增模块声明与一行 `normalize_ui_text_fonts` 调用，净增不超过 `4` 行。
 2. **前序二进制布局无损升级**：
-   - 以合入时刻主线实时 `SCENE_SCHEMA_VERSION = N`（当前工作区基线 `N = 16`）为准，冻结前序 `EntityV{N}` 于 `crates/me-scene/src/format/legacy/v{N}.rs`，在 `impl From<TextV4> for UiText` 中填充 `font: None, fallback_fonts: Vec::new()`，并将二进制魔数推进为 `MSCENE{N+1}`（`b"MSCENE17"`）。
-   - `PrefabAsset`（`.mprefab.ron`）、`SceneSubtree`（复制粘贴）与 `capture_scene_snapshot`（Play／Stop 快照）复用同一 `SerializedUiText` 完整保留字体链。
+   - 以实际合入时的 `SCENE_SCHEMA_VERSION = N` 为准，冻结前序二进制布局，迁移时填充 `font: None, fallback_fonts: Vec::new()`，魔数推进至 `MSCENE{N+1}`。基线 `746624d` 为 `MSCENE24`，回归保留当前及 `MSCENE22/23` 历史读取见证。
+   - `PrefabAsset`（`.prefab.ron`）、`SceneSubtree`（复制粘贴）与 `capture_scene_snapshot`（Play／Stop 快照）复用同一 `SerializedUiText` 完整保留字体链。
    - 未绑定局部字体的 `UiText` 在保存 `.mscene.ron` 时省略 `font` 与 `fallback_fonts` 键，旧工程只读打开保持 `scene_dirty == false` 且不自动创建 `ProjectSettings/FontSettings.ron`。
 
 ---
@@ -252,8 +253,8 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
 
 ### 3.3 单帧 7 步原子热重导入契约（Hot Reimport）
 
-1. **防半写守卫**：Editor 文件监视器捕获字体文件变动时比对 `(blake3_hash, FontImportSettings)`；相等则短路跳过；若遇到外部拷贝写入锁冲突（`SharingViolation` 或瞬时 `0 B`），按 `50 ms × 6` 退避重试后再解析；Inspector 点击 `Apply` 则零延迟同步执行。
-2. **帧首 7 步原子刷新顺序**（早于 `CanvasFrame::rebuild` 与 `render_frame`）：
+1. **防半写守卫**：监视器按 `(blake3_hash, FontImportSettings)` 合并重复通知，相同输入保持纪元不变。写锁或瞬时空／截断文件按 `50 ms × 6` 退避，期间继续使用上次发布的字形和度量。重试完成后在首个可发布帧提交有效字面或失效回退。Inspector `Apply` 同步校验，失败保留旧侧车与已发布状态。
+2. **帧首 7 步原子刷新顺序**（早于 `CanvasFrame::rebuild` 与 `render_frame`，同一变更只发布一次纪元）：
    - **Step 1**：读取完整字节并执行 §1.2 预检（若 `Apply` 校验失败则拒绝改写 `.meta` 并保留内存旧字面；若外部文件损坏则转入 `CorruptFontBinary` 降级）；
    - **Step 2**：构建新纪元 `Arc<CanvasFontCatalog>`（`registry_epoch + 1`），更新 `FontCodepointMap` 与 `canvas_font_system`；
    - **Step 3**：清空历史 `MissingGlyphDiagnostic` 与 `MissingFontAssetDiagnostic` 去重集；
@@ -279,8 +280,8 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
 
 ### 3.5 `me-cli cook` 与 `me-cli build` 双端独立分发打包契约
 
-1. **四源引用闭包扫描（`crates/me-cli/src/font_pack.rs`）**：
-   汇总（1）`ProjectSettings/FontSettings.ron`、（2）全部启用场景 `enabled == true` 内所有激活与非激活实体的 `UiText`、（3）全部 `.mprefab.ron` 内 `UiText` 的字体引用，经 `FontAssetIndex::resolve`（兼容 GUID 跨目录重定位）去重排序为 `BTreeSet<String>`；未被任何来源引用的游离大字库不打入发布包。
+1. **引用闭包扫描（`crates/me-cli/src/font_pack.rs`）**：
+   扫描工程主槽、工程回退槽、启用场景内所有 `UiText`（含非激活实体）以及所有 `.prefab.ron` 内 `UiText`。按 §1.4.1 解析后按规范化项目相对路径去重，字体与侧车一并入包。宿主系统字体和未引用字体不入包。闭包独立子夹具应包含工程设置、非激活实体、仅 Prefab 引用与游离字体的见证项，各项须能从清单追溯到引用来源。
 2. **构建期严格预检与 `OS/2.fsType` 嵌入许可门禁**：
    - 任一被引用字体命中重解析点越界、文件或 `.meta` 缺失、`GuidConflict`、`DuplicateGuid`、二进制损坏或 `face_index >= num_faces` 时，`me-cli build` 立即销毁 `StagingDir` 报错阻断；
    - **嵌入许可门禁**：解析 `OS/2.fsType`，当 `(fs_type & 0x000F) == 0x0002`（Restricted License Embedding）或 `(fs_type & 0x0200) != 0`（Bitmap-only）时，`me-cli build` 以错误码 `FontEmbeddingRestricted` 阻断独立打包，防止误分发受限商业系统字库。
@@ -297,23 +298,24 @@ $$\text{Chain}(\text{UiText}) = [\text{UiText.font}] \oplus \text{UiText.fallbac
 #### 4.1.1 版权红线与许可侧车
 
 1. 严禁拷入任何闭源系统字体或其提取子集，严禁提交 MB 级完整字库。
-2. `assets/canvas-font-assets/Fonts/` 下全部 4 个字体文件（共 5 个字面）由纯 Rust 确定性构造器 `crates/me-asset/src/font_fixture_builder.rs` 从整数矩形坐标直接合成，单文件严格 **`< 16 KB`**，`OS/2.fsType = 0x0000`（Installable），随附 `Fonts/FONTS-LICENSE.txt`（`CC0-1.0 / MIT` 双许可声明）。
+2. `assets/canvas-font-assets/assets/Fonts/` 下全部 4 个字体文件（共 5 个字面）由纯 Rust 确定性构造器 `crates/me-asset/src/font_fixture_builder.rs` 从整数矩形坐标直接合成，单文件严格 **`< 16 KB`**，`OS/2.fsType = 0x0000`（Installable），随附 `FONTS-LICENSE.txt`（`CC0-1.0 / MIT` 双许可声明）。
 
 #### 4.1.2 夹具目录树与固定 `AssetGuid` 配对表
 
 ```text
 assets/canvas-font-assets/
-├── meproject.ron                               # startup_scene: "assets/canvas-font-assets/scenes/Main.mscene.ron"
+├── meproject.ron                               # startup_scene: "assets/scenes/Main.mscene.ron"
 ├── ProjectSettings/
 │   └── FontSettings.ron                        # default_font: MeTestLatin, fallback_fonts: [MeTestCjk], allow_system_fallback: false
-├── Fonts/
-│   ├── FONTS-LICENSE.txt
-│   ├── MeTestLatin.ttf(.meta)                  # GUID 4cf7b9cc-372c-478e-8065-63210577aab0 (face_index: 0, ~5.0 KB)
-│   ├── MeTestCjk.ttf(.meta)                    # GUID 87472ece-858e-4ebb-a9c5-0906c2fd58f0 (face_index: 0, ~2.2 KB)
-│   ├── MeTestCollection.ttc(.meta)             # GUID 4d3a8322-f69b-418f-8259-d7090164f9fc (默认 face_index: 1, ~10.0 KB)
-│   └── MeTestExtra.ttf(.meta)                  # GUID 65433d87-7004-45b2-bdcc-615adbd38881 (face_index: 0, ~5.1 KB)
-├── scenes/
-│   └── Main.mscene.ron(.meta)                  # GUID fbdb669b-1b4c-475d-a450-0f5e80ee87a0
+├── assets/
+│   ├── Fonts/
+│   │   ├── FONTS-LICENSE.txt
+│   │   ├── MeTestLatin.ttf(.meta)              # GUID 4cf7b9cc-372c-478e-8065-63210577aab0 (face_index: 0, ~5.0 KB)
+│   │   ├── MeTestCjk.ttf(.meta)                # GUID 87472ece-858e-4ebb-a9c5-0906c2fd58f0 (face_index: 0, ~2.2 KB)
+│   │   ├── MeTestCollection.ttc(.meta)         # GUID 4d3a8322-f69b-418f-8259-d7090164f9fc (默认 face_index: 1, ~10.0 KB)
+│   │   └── MeTestExtra.ttf(.meta)              # GUID 65433d87-7004-45b2-bdcc-615adbd38881 (face_index: 0, ~5.1 KB)
+│   └── scenes/
+│       └── Main.mscene.ron(.meta)              # GUID fbdb669b-1b4c-475d-a450-0f5e80ee87a0
 └── scripts/
     ├── fa_truth_720p.ron(.meta)                # GUID c98cab86-9cc9-4f36-be7d-812b22f93602
     ├── fa_truth_768p.ron(.meta)                # GUID f91592ac-0250-4dfa-abed-4fd564e6eb77
@@ -385,12 +387,15 @@ pub struct Checkpoint {
 
 #### 4.3.2 后台无窗口集成验收脚本（零外部依赖 + 强制 `$stageDir` 自清理）
 
+由候选验收单执行。若已有同一候选的 Release 三程序，可复用并跳过对应构建。变异用例从基线副本派生独立工作副本后执行，保留基线供两端对账。下列脚本覆盖基线入口及像素对账，完整回执按 §4.4 补齐各用例、闭包和失败判定。
+
 ```powershell
 $ErrorActionPreference = 'Stop'
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 12)
-$artifactDir = Join-Path 'tmp/docs-artifacts/testing-batches/canvas-font-assets' $runId
-$stageDir = Join-Path ([System.IO.Path]::GetTempPath()) "mengine-fa-stage-$runId"
+$artifactDir = [IO.Path]::GetFullPath((Join-Path 'tmp/docs-artifacts/testing-batches/canvas-font-assets' $runId))
+$stageDir = Join-Path $artifactDir 'stage'
 New-Item -ItemType Directory -Force -Path $artifactDir, $stageDir | Out-Null
+$docsBefore = @(git status --porcelain -- docs) -join "`n"
 
 function Invoke-Checked {
     param([string]$Exe, [string[]]$Arguments)
@@ -408,18 +413,20 @@ try {
     $player = (Resolve-Path '.\target\release\me-player.exe').Path
     $cli    = (Resolve-Path '.\target\release\me-cli.exe').Path
 
-    Get-ChildItem 'assets/canvas-font-assets/Fonts' -Include *.ttf,*.ttc -Recurse | ForEach-Object {
+    $projectDir = Join-Path $stageDir 'canvas-font-assets'
+    Copy-Item -LiteralPath 'assets/canvas-font-assets' -Destination $projectDir -Recurse
+    Get-ChildItem (Join-Path $projectDir 'assets/Fonts') -Include *.ttf,*.ttc -Recurse | ForEach-Object {
         if ($_.Length -ge 16384) { throw "Font fixture $($_.Name) exceeds 16 KB limit: $($_.Length) bytes" }
     }
 
     $editorOut = Join-Path $stageDir 'editor'
-    Invoke-Checked $editor @('--nographics', '--verify-canvas-font-assets', $editorOut) |
+    Invoke-Checked $editor @('--project', $projectDir, '--nographics', '--verify-canvas-font-assets', $editorOut) |
         Tee-Object -FilePath (Join-Path $artifactDir 'editor-fa.log')
 
     Invoke-Checked $player @(
-        '--project', '.', '--scene', 'assets/canvas-font-assets/scenes/Main.mscene.ron',
+        '--project', $projectDir, '--scene', 'assets/scenes/Main.mscene.ron',
         '--width', '1280', '--height', '720',
-        '--canvas-event-script', 'assets/canvas-font-assets/scripts/fa_input_notdef.ron',
+        '--canvas-event-script', (Join-Path $projectDir 'scripts/fa_input_notdef.ron'),
         '--headless-capture', "$stageDir/player-input-notdef.png"
     )
 
@@ -434,11 +441,11 @@ try {
     $pkgDir = Join-Path $stageDir 'standalone-pkg'
     $isolatedWorkDir = Join-Path $stageDir 'isolated-cwd'
     New-Item -ItemType Directory -Force -Path $isolatedWorkDir | Out-Null
-    Invoke-Checked $cli @('build', 'assets/canvas-font-assets', '--target', 'windows', '--out', $pkgDir)
+    Invoke-Checked $cli @('build', $projectDir, '--target', 'windows', '--out', $pkgDir)
 
     $pkgPlayer = Join-Path $pkgDir 'me-player.exe'
-    $script720 = (Resolve-Path 'assets/canvas-font-assets/scripts/fa_truth_720p.ron').Path
-    $script768 = (Resolve-Path 'assets/canvas-font-assets/scripts/fa_truth_768p.ron').Path
+    $script720 = Join-Path $projectDir 'scripts/fa_truth_720p.ron'
+    $script768 = Join-Path $projectDir 'scripts/fa_truth_768p.ron'
     Push-Location $isolatedWorkDir
     try {
         Invoke-Checked $pkgPlayer @('--project', $pkgDir, '--width', '1280', '--height', '720', '--canvas-event-script', $script720, '--headless-capture', "$stageDir/pkg-1280x720.png")
@@ -517,11 +524,13 @@ out_json.write_text(json.dumps(summary, indent=2), encoding='utf-8')
 print('PIXEL_PARITY_OK', json.dumps(summary))
 "@)
 
-    $docsDirty = git status --porcelain -- docs
-    if ($docsDirty) { throw "docs/ was unexpectedly modified:`n$docsDirty" }
+    $docsAfter = @(git status --porcelain -- docs) -join "`n"
+    if ($docsAfter -cne $docsBefore) { throw 'docs/ status changed during verification' }
 } finally {
-    if (Test-Path $stageDir) {
-        Remove-Item -Recurse -Force $stageDir -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $stageDir) {
+        $resolvedStage = Get-Item -LiteralPath $stageDir
+        if ($resolvedStage.FullName -ne (Join-Path $artifactDir 'stage') -or ($resolvedStage.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid stage cleanup path' }
+        Remove-Item -LiteralPath $resolvedStage.FullName -Recurse -Force
     }
 }
 ```
@@ -529,3 +538,9 @@ print('PIXEL_PARITY_OK', json.dumps(summary))
 #### 4.3.3 批次测试登记规范
 
 下游程序实现任务落盘提交时，按仓库《测试批次与任务交付》规则在 `docs/testing-batches.md` 登记涉及模块与夹具路径、`FA-01 ~ FA-08` 覆盖场景、4.3.2 节后台无窗口验证脚本及回执路径 `tmp/docs-artifacts/testing-batches/canvas-font-assets/<run_id>/summary.json`，随累计 3 任务批次合并执行完整构建与双端像素对账。
+
+### 4.4 候选对账口径
+
+- `FA-01..08` 逐项记录候选 Git 提交、采样帧、字体与侧车指纹、选中字面、行文本和行宽、首选尺寸、实际矩形以及诊断。热重导入以发布帧为锚，校验发布帧前后各一次，并验证重复事件、失败 Apply 和冻结图集。
+- `FA-08` 用同一 Release Editor／Player／CLI，对照相同状态与分辨率。Windows 包从空工作目录启动，项目根指向包本身，字体全部从包内读取。两档要求行文本、度量与矩形一致，全图 RGBA `max_abs_diff == 0`。另核对 WebGPU 清单与首帧 VFS 字体可见性，单独记录 Web 启动结果。旧档记录字段、像素和写盘检查，保留历史基准。
+- 发布回执汇总 4 个主夹具字体文件（5 个字面）、配对侧车、可选配置、两档图像差值与闭包子夹具结果。诊断负例需分别验证运行时保留引用并顺延、打包阻断且无半成品。视觉使用该候选和回执执行 UE §6。

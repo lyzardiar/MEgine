@@ -71,3 +71,71 @@ Windows 桌面使用 AMD Radeon RX 6800 XT／Vulkan。双屏有效 DPI 均为 14
 | CF-UE-10 DPI／IME | 150% DPI 下操作了菜单、拾取器和预览，调整过分隔条并仍见 Inspector 控件。 | 缺少精确 200 px 栏宽测量、零横向溢出判据及 IME 组字记录，仍待原生补测。 |
 
 正式夹具与二进制未修改。原生截图仅供本轮核对，最终依据为上面的控件反馈、采样坐标和事务栈读数。剩余用例保留待测状态。
+
+### 原生余项接续（`task_9cbe46e2`）
+
+按 [UE §6](camera-follow-2d-ue.md) 接续 `task_f32fb2bd`。复用固定 Release `feb9c189184781a14c4491ae06c2b050eabc9c2b`，本机复算 `target/camera-follow-feb9c18/bin/me-editor.exe` SHA-256 为 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`，与 [相机 Release 台账](../testing-batches.md) 一致。双端结果沿用台账中的 35 项通过及 64 项 RGBA8 零差异；原生 Case02 位移引用 [task_dc26b109 复现](camera-follow-2d-native-repro.md)。原始双端 summary 与原生 DAP 样本 JSON 在本机所列路径缺件，现有文档保留结论、指纹及复现步骤。
+
+按复现文档为每组操作生成新平铺副本，以 `--project . --scene scenes/Case02_BoundsClampAndCenter.mscene.ron` 启动并查 Ready、纹理与脚本解析。作者操作使用原字节副本；需要采样位移时另开探针副本。记录窗口和 Inspector 逻辑尺寸、DPI、Scene 缩放、焦点、输入方式及脏标。
+
+| 用例 | 可引用证据与现场差额 |
+| --- | --- |
+| CF-UE-01 | 引用预设创建与非相机准入限制。补原生预设创建的一步撤销重做、已有正交相机挂载、透视置灰／切正交后撤销。 |
+| CF-UE-02 | 引用既有边界命中及菜单事务证据。Scene 明确聚焦，从同一初态分别运行实体键盘 Ctrl+Z／Ctrl+Y、WindowMcp 和 Edit 菜单，记录同一次手柄编辑的前值、提交值、撤销值、重做值及对应栈深、事务标签、脏标。验证死区耳柄、重合优先级、缩放命中、Shift 单轴、Esc／Alt+Tab 零事务回滚和 Align Now。 |
+| CF-UE-03 | 引用锁中线及 CF-02／02b。补 Alt 对称拖界、反向区间 Normalize、不同缩放命中。 |
+| CF-UE-04 | 引用 CF-01 的死区、阻尼、取整与尾段收敛。 |
+| CF-UE-05 | 引用 CF-03 的超阈值瞬移与 Smooth／Snap 切镜。 |
+| CF-UE-06 | 引用已有拾取、自绑拦截和重绑。补子孙禁选、Inactive、Locate、删目标后的 Missing(#2) 与 !Follow、一次撤销恢复绑定。运行态用 CF-04。 |
+| CF-UE-07 | 引用原生切标签和 CF-05。在资产解析正常的副本补 Scene／Game 并排，两边开 Gizmos，核对 Game 无引导线，Player 隔离引用 Release。 |
+| CF-UE-08 | 引用既有工具栏状态与 Case02 原生 Play 位移；以 Case06 补原生 Pause、Step、运行态拒拖、Stop 后作者字段、脏标及栈恢复，逐位断言可引用 CF-06。 |
+| CF-UE-09 | 引用 1280×720、1024×768 双端像素结果；原生窗口 DPI 和跨屏覆盖按实际记录。 |
+| CF-UE-10 | 引用归档重开与侧车保真；在 880×640 实测 Inspector 逻辑宽 200 px、零横向溢出及中心点击，记录 Tab／Esc、实际 IME 组字、提交／取消与不同 DPI 下的焦点反馈。 |
+
+快捷键异常仅在前轮 WindowMcp 路径有记录，菜单成功。若实体键盘在焦点明确、夹具正常的条件下稳定复现，提交可重跑步骤、复现次数和同初始条件菜单对照，再转程序修复。若只在自动输入下复现，按输入方式记录观察结果。原生结果回填原视觉单，临时证据放 `tmp/docs-artifacts/testing-batches/camera-follow-2d/task_9cbe46e2/`。
+
+大纲轮静态复验通过。原字节与位移探针两种隔离夹具均生成 17 对资产与侧车，均保持平铺挂载，探针只改副本的 `Scripts/BoundsSweeper.js`，临时副本已清理。当前桌面输入待执行。
+
+### 原视觉单复验回执（`task_4af744dd`）
+
+固定 `feb9c18` Editor 的 SHA-256 复算为 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`，Player 也与 Release 台账一致。按复现文档新建原字节作者副本，平铺根下有 `meproject.ron`、17 对资产及侧车，无嵌套 `assets/`。校验 Case02 的 `BoundsSweeper.js` 和 `FollowMarkers.png` 的 GUID／路径，以及纹理切片 1、2。Player 对该新副本无头跑 `1280×720`、F0～F50，退出 `0`。Editor 无头独立探针退出 `0`，24 条场景轨迹与 9 项 UE 检查均通过。Case02 的 51 个逐帧样本按帧号、坐标、像素网格、变换位值和可视矩形对比，双端全部一致。原 Release 的 35 项通过、2,968 个坐标样本和 64 项 RGBA8 零差异沿用台账。 [原生资产与 DAP 复现](camera-follow-2d-native-repro.md) · [Release 台账](../testing-batches.md#视觉交接)
+
+现场条件引用前序 Windows 双屏 `144 DPI（150%）`、`1280×850` 窗口、默认 Scene 缩放（无数值倍率记录）、鼠标点击／拖动、WindowMcp 快捷键和 Edit 菜单。前序记录有切回 Scene 后发送快捷键的操作，缺少三种输入的同初态焦点读数。本轮使用 RX 6800 XT／Vulkan 的无头渲染与内部输入路由，无原生窗口、DPI、焦点或 IME 新样本。原 Release 双端摘要和前序原生 DAP 样本 JSON 在登记路径缺件，前序原生结论引用上述文档。
+
+| 用例 | 实测与引用 | 原生判定 |
+| --- | --- | --- |
+| CF-UE-01 | 前序原生创建 `Follow Camera 2D` 并见正交和空目标，非相机实体显示 `Requires a Camera component`。本轮离屏验证单事务创建、撤销和重做、挂载准入、相机防误删与透视切正交。 | 创建和非相机准入已有覆盖。实体快捷键撤销／重做、已有相机挂载和透视切换待测。 |
+| CF-UE-02 | 前序默认缩放边界手柄命中，事务 `#1 Adjust Camera Follow 2D`。本轮离屏验证 12 px 耳柄、重合优先 Offset、Shift 只改 X 且 Y 保持 `0.5`、Esc／焦点回调还原字段、栈和脏标；死区拖至 `[3.0, 1.5]` 为一笔事务并可撤销／重做，Align Now 一笔到 `[1.0, -0.5, 10.0]`。 | 部分通过。三路同初态对照、实际 Shift、Esc／跨窗失焦、缩放命中及 Align Now 待测。 |
+| CF-UE-03 | 前序原生 `Center Locked Y` 与边界命中。新副本 Case02 的 F0、F10、F20、F31、F50 相机中心依次为 `(0,1)`、`(3.61777091,1)`、`(7,1)`、`(6.8464818,1)`、`(-3,1)`。离屏 Alt 保持中心 `(2,1)`，Normalize 单事务交换反向边界；CF-02b 零露底引用 Release。 | 锁中反馈已有覆盖。真实 Alt 对称、Normalize 及不同缩放命中待测。 |
+| CF-UE-04 | CF-01 的死区、阻尼与单向像素取整沿用 Release，本轮 Editor 轨迹通过。F11 从静止推进至 `0.01535`，F150 精确收敛至 `5.0`。 | 程序证据通过。 |
+| CF-UE-05 | CF-03 的阈值瞬移与 F10 切镜沿用 Release，本轮 Editor 轨迹通过。Smooth 切镜帧 X 保持 `+7`，Snap 同帧吸附 `-3`。 | 程序证据通过。 |
+| CF-UE-06 | 前序原生拾取自绑拒绝、Ruler 重绑与菜单撤销，以及删除目标实体后撤销恢复实体。本轮离屏目标选择、子孙拦截、恢复及生命周期检查通过，运行冻结和恢复引用 CF-04。 | 部分通过。子孙、Inactive、Locate、删除后的 `Missing(#2)`／`!Follow` 和一次撤销恢复绑定的原生读数待测。 |
+| CF-UE-07 | 前序原生同窗口切标签，Game 切换 Gizmos 前后采样区差 `0`。本轮离屏 Scene 导引隔离通过，旧相机与 Player 无导引沿用 CF-05。旧入口的纹理解析异常已有平铺副本修复证据。 | 原生切标签已覆盖，资产正常时双视口并排且两边开启 Gizmos 待测。 |
+| CF-UE-08 | 前序原生 Play／Pause／Step #1／Stop 有状态反馈。`task_dc26b109` 记载平铺副本启动 `Ready`、纹理告警消失、脚本断点命中，Case02 原生 Play 在脚本步 1／11／25 的相机 XYZ 为 `(0,1,10)`／`(3.61777091,1,10)`／`(7,1,10)`。本轮离屏 Case06 通过 Pause、Step、运行态拒拖与 Stop 恢复作者值、脏标和栈。 | 原生工具栏与 Case02 位移已有覆盖。Case06 原生完整往返待测。 |
+| CF-UE-09 | 正式 Release 的 `1280×720` 与 `1024×768` 双端像素验证通过。本轮 Editor 两档轨迹通过，新增 Case02 只对比 `1280×720` 的逐帧状态。 | 既有 144 DPI 下窗口、画面与一次指针拖动有记录。跨屏及其他 DPI 待测。 |
+| CF-UE-10 | 前序原生预设保存重开和 sidecar 保真通过。本轮离屏 `880×640`／200 px 设定下，五对轴字段分行、中心命中、Tab 转到下一轴、Esc 取消草稿及 RON／二进制归档通过。离屏边界探针容许右边 `0.25 px`，栏宽断言容差 `16 px`。 | 精确 200 px 原生逻辑宽度、零横向溢出、全控件点击、原生 Tab／Esc、DPI 与 IME 组字／提交／取消待测。 |
+
+#### CF-UE-02 撤销／重做输入对照
+
+| 输入方式 | 已有字段或画面读数 | 标签、栈深与脏标 | 判定 |
+| --- | --- | --- | --- |
+| 实体键盘 | 编辑前、提交、Undo、Redo 四阶段均未测。 | 未测。 | 待测。 |
+| WindowMcp 快捷键 | 前序琥珀左缘 `535 → 567 px`；Ctrl+Z 后仍 `567 px`，再发 Ctrl+Z／Ctrl+Y 的选区像素数无变化。字段未取得。 | 提交显示 `Applied 'Adjust Camera Follow 2D' (tx #1)`；快捷键后的栈和脏标未取得。 | 输入路径异常有观察，同初态对照未完成。 |
+| Edit 菜单 | 前序琥珀左缘 `535 → 567 → 535 → 563 px`，第二次 Undo 回 `535 px`。字段未取得。 | `#1 Adjust Camera Follow 2D`，第二次 Undo 后 `0 undo / 1 redo`。其他阶段栈深及脏标未取得。 | 单步菜单往返已有证据，精确字段未对账。 |
+
+原生补验应使用同指纹候选、各自独立的干净平铺副本和同一 Scene 缩放，逐次记录 Scene 焦点及初态、提交、Undo、Redo 四阶段的字段、事务标签、栈深和脏标。当前证据未达到实体键盘稳定复现且同条件菜单成功的缺陷转交标准，故未转程序。
+
+证据目录为 `tmp/docs-artifacts/testing-batches/camera-follow-2d/task_9cbe46e2/`。保留 `task_4af744dd-fixture-receipt.json`、`task_4af744dd-editor-summary.json`、`task_4af744dd-player-case02.json` 及各端日志。Editor 摘要 SHA-256 为 `ade5f84d7b37f56fc7506a50aacdbdebabcc835eb60de90541a5798497aa358b`，Player Case02 为 `c87e183b9a4159c833bc542603b70b8ec1866a4e05b391c69924701ccde50296`。隔离项目和离屏抓帧已清理。
+
+### 制作人退回复验准备（`task_4af744dd`）
+
+复算固定 `feb9c18` Editor 和既有双端摘要指纹。按 [原生复现文档](camera-follow-2d-native-repro.md) 用同一生成器创建 `physical-keyboard`、`windowmcp`、`edit-menu`、`modifiers-and-layout` 四个平铺副本。每套 17 对资产及工程清单字节一致，Case02 脚本与纹理的 GUID、路径和两枚切片通过生成器验证。同一 Editor 在每个工程根执行 `--project . --scene scenes/Case02_BoundsClampAndCenter.mscene.ron --hub-result <回执> --nographics`，四次退出 `0` 并返回 Editor Ready。工程仍为平铺，文件指纹保持。 [四个工程、启动及指纹][cf-desk-preflight]
+
+| 复验范围 | 现场要求与当前判定 |
+| --- | --- |
+| CF-UE-02 三路撤销重做 | 三个输入各从对应干净副本开始，固定窗口、DPI、Scene 缩放与焦点，执行同一编辑。分别用实体键盘、WindowMcp、Edit 菜单 Undo／Redo，记录初态、提交、Undo、Redo 的字段、标签、栈深与脏标。菜单组单列结果。三路本轮均未执行，既有 WindowMcp 与菜单行为差异尚未形成同条件缺陷复现。 |
+| CF-UE-02／03 修饰键与取消 | 在 `modifiers-and-layout` 验证真实 Shift 单轴、Alt 对称，分别以 Esc 或外窗失焦取消，并核对字段、旧捕获、Undo／Redo 及脏标。保持左键按下返回后移动并松手，以验证零事务。本轮未执行。 |
+| CF-UE-10 窄栏及 IME | 实拖至 `200 px` 逻辑栏宽，记录客户区、DPI、边界和中心命中，核对 Tab／Esc 与中文 IME 预编辑、提交及取消。本轮未执行。 |
+
+当前会话只具备无头验收条件。实际窗口、DPI、Scene 缩放、焦点、输入与原生结果均待独立 Windows 桌面采证，已有逐项回执仍可复用。
+
+[cf-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/camera-follow-2d/task_9cbe46e2/task_4af744dd-recheck/desktop-preflight.json

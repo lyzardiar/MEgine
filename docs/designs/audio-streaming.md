@@ -159,7 +159,7 @@ pub struct AudioImportSettings {
 
 ### 2.4 `MECOOK02` 烘焙布局、`AudioClipHeader` 与定位表
 
-音频烘焙文件沿用 `.mengine/cache/<hex[0..2]>/<hex>.mcook` 的 `MECOOK02` 外层信封（`[0..8] b"MECOOK02"`、`[8..40] body_blake3`、`[40..44] hdr_len: u32 LE`、`[44..44+hdr_len] rkyv_header`、`[44+hdr_len..EOF] payload_section`）：
+音频烘焙沿用 `CookCache` 的分片布局和 `MECOOK02` 外层信封。当前桌面 `me-cli cook` 的缓存根是 `Library/Cache`，发布包的长流载荷由 §4.2 按 GUID 放入 `Library/AudioStreams`。信封为 `[0..8] b"MECOOK02"`、`[8..40] body_blake3`、`[40..44] hdr_len: u32 LE`、`[44..44+hdr_len] rkyv_header`、`[44+hdr_len..EOF] payload_section`。
 
 1. **对齐与 `O(1)` 流式打开契约**：
    - 因偏移 `44` 仅 4 字节对齐，读取 `rkyv_header` 时必须仅将该 `hdr_len` 字节（通常 `< 4 KiB`）拷入 `rkyv::util::AlignedVec` 后执行 `rkyv::access` 校验与反序列化。
@@ -284,7 +284,7 @@ pub enum AudioBus {
 2. **多 `AudioListener` 确定性仲裁**：
    - 收集满足 `SceneHierarchy::is_active(e)` 的全部 `AudioListener` 实体：`0` 个时静默回退 `(Vec3::ZERO, Vec3::X)`；`> 1` 个时按 `(HierarchyOrder(e), record_id_or_bits(e))` 严格升序取首位生效，并以冲突实体集合去重打印 **1 次**告警。
 3. **场景 Schema 顺序升版与旧档零差异兼容**：
-   - 当前仓库基线为 `SCENE_SCHEMA_VERSION = 12`（二进制魔数 `b"MSCENE12"`，含 `legacy/v3.rs`..`v11.rs`）。实现合入时读取当时主线最新 `N = SCENE_SCHEMA_VERSION`（当前 `N = 12`），将 `v{N}` 冻结至 `crates/me-scene/src/format/legacy/v{N}.rs` 并递增至 `N + 1`（基准 `13` / `b"MSCENE13"`）。
+   - 校准基线 `746624d` 写 `MSCENE24`，尚无音频作者字段。实现合入时以当时主线的 `N = SCENE_SCHEMA_VERSION` 为准，冻结实际二进制布局并递增到 `N + 1`。保留无前缀 v2 和历代解码，核对 `MSCENE22` Canvas、`MSCENE23` 粒子序列帧和 `MSCENE24` 相机字段。历史音频夹具 RON 的作者字段迁移到合入后的实际版本。
    - 旧版 `.mscene.ron`（`v2..=N`）与二进制 `.mscene.bin`（`v2` 及 `MSCENE03..MSCENE{N}`）加载时 `audio_source` 与 `audio_listener` 均无损升级为 `None`，未保存前磁盘字节零改动。
 
 ### 4.2 Editor／Player 会话生命周期与场景切换同帧清理
@@ -377,4 +377,19 @@ stateDiagram-v2
 
 1. **资产准入与烘焙（`me-asset`）**：覆盖 4 种合法 WAV 位深与单流 Vorbis OGG 往返（`AI-01/02`）、`.mp3`/`>2ch`/超采样率/ADPCM/`RF64`/Opus/Chained Ogg/截断/CRC 失败/`NaN`/空文件精确错误码与零残留侧车（`AI-03..07`）、首次默认 `load_type` 边界与既有 `.meta` 保留（`AI-08/09`）、`force_to_mono` 峰值计算与偏移 `44` 对齐读取（`AI-10/11`）。
 2. **流式混音与状态机（`me-audio`）**：覆盖两套原创夹具采样／峰值／时长／`<= 512 KiB` 内存红线与 `S0..S5` 逐步真值、四总线独立增益与 `editor_mute_gate` 非破坏恢复、LRU 淘汰不断在播 `Arc`、`32` 路并发与 `8` 路流池 4 键抢占、中途损坏 Ogg 页安全停止不崩溃。
-3. **场景兼容与双端会话（`me-scene` / `me-editor` / `me-player`）**：覆盖 `MSCENE12 -> MSCENE{N+1}` 升版与 `v2..v12` 旧档无损加载、多 `AudioListener` 确定性仲裁与单次告警、Inspector 预览零脏标、Play/Pause/Step/Stop 与场景切换同帧释放 Windows 文件锁，以及 `--nographics` 双端零报错退出 `0`。
+3. **场景兼容与双端会话（`me-scene` / `me-editor` / `me-player`）**：覆盖 §4.1 归档升版和历史读档见证、多 `AudioListener` 确定性仲裁、Inspector 预览零脏标、Play／Pause／Step／Stop、场景切换同帧释放 Windows 文件锁，以及 `--nographics` 双端零报错退出 `0`。
+
+### 5.4 当前接线与固定候选判据（`task_d29aeba1`）
+
+基线 `rewrite/v2@746624d`。现有 `crates/me-audio/src/lib.rs` 提供 Kira 静态语音、AudioSource／AudioListener、自动与 Mock 后端。Editor 通过 `AudioPlugin` 注册内置音效并在 `PlayModeRuntimeBackup` 旁路备份组件；Player 主会话尚无对应音频接线。以下提交均可读且尚未进入 HEAD。
+
+| 范围 | 可复用产物与集成差额 |
+| --- | --- |
+| 导入与播放 | `cd22abe` 的有界解码、共享工作线程、混音、句柄和驻留统计可复用。先齐备 §2 所需 `me-asset` 导入、侧车、音频头及 Cook，再接运行时。历史补丁包含基于 Symphonia 的有界解码派生模块，移植时保留许可并用实际分块和驻留测量验收。保留现有内置音效、`clip_id` 和运行请求兼容。 |
+| Editor 与场景 | `124c7ef` 的 Importer、波形、Inspector、混音与输入使用测试宿主。接通真实导入、共享引擎和场景事务，按 §4.1 顺延归档并以正式快照替换旁路备份。Player 复用同一场景音频会话，自然退出、Stop 或换场景均走共享同步清理。 |
+| 夹具与验证 | `a7b97d2` 的两个音频、Main／Switch 场景、四对侧车和 `scripts/verify-audio-streaming.py` 可复用。拆分并迁移历史 Editor 驱动至实际实现及行数门禁。历史 Player 报告只覆盖 S0／S1，固定候选须用真实宿主补齐 S0～S5，并分别登记开发项目和 Windows 发布包的证据。 |
+
+- **分块和内存。** S0～S5 的精确缓存断言使用只保留 Horizon 的隔离场景副本，避免带 Preload 的 Pulse 改变静态缓存基线。记录活跃槽的实际保留容量、峰值与 backing 文件的载荷字节数、实际读取区间及 PCM 来源。资源挂载只有头部，开始播放的有界预读量须小于完整长 OGG 载荷。单流 ≤512 KiB、八路流池 ≤4 MiB，长流从未记入静态 PCM 缓存。短 WAV 单独验证静态缓存净增 192,000 B、推进 76,800 帧后回绕 3 次且游标 4,800 帧。
+- **固定步、暂停和清理。** 双端 Mock 以 48 kHz 推进同一脚本化步骤。无额外 Step 的 S3 为 576,000 帧；采用 AUD-07 的一次 Step 时，从 S2 的 480,000 到 480,800，接着 Resume 两秒到 576,800。Seek 独立定位，S4 均回到 144,000 帧、回绕计数 1。暂停稳定后新增读量为零。Stop、销毁和切场景返回时，旧语音、旧流槽及实际 backing 句柄归零，旧工作请求不得重开句柄。用无音源的 Switch 验证零残留。Windows 在隔离副本上对实际 backing 和源文件验证即时覆盖／删除，并对账已归零的打开句柄数。
+- **无设备与原生听测。** 强制 Mock 路径核对双端固定步、真实 PCM 与无图形／无设备退出。另向实际自动后端初始化注入设备打开失败，验证一次告警及 48 kHz 降级，运行期模拟设备丢失再独立验证游标与循环次数连续。Mock PCM 只支持量化接缝／声像核对。物理声卡听感、热拔插和窗口交互分别按 UE §5.3 的 DESK-AUD-01～04 现场登记。
+- **共同候选。** 实现完成后一次构建固定 Release Editor／Player／CLI。按 §2～5、[UE §5](audio-streaming-ue.md) 与 `scripts/verify-audio-streaming.py --candidate <SHA> --bin-dir <候选目录>` 跑 AUD-01～12、相关跨包回归和 Windows 发布包流式加载。台账登记候选、三程序 SHA-256、命令、逐项通过／失败／未执行及回执路径。原生听测复用同一候选与夹具。
