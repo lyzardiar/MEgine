@@ -6939,6 +6939,19 @@ APK SHA-256 为 `8a01056c8e956915072f8dc4965f073091713c216046775d33abcde47291de4
 
 **Android 设备运行未通过首帧 Ready。** 对同一 APK 在独立无头 x86_64 AVD 上分别使用 SwiftShader 与宿主 GPU。两轮 `adb -s emulator-5578 install -r <APK>` 和 `adb -s emulator-5578 shell am start -W -n com.mengine.prefab_variant_replay/com.mengine.player.MEngineActivity` 均退出 0。日志均到达 `scene_restore`，SwiftShader 最后停在 Vulkan `surface_acquire`，宿主 GPU 达到 `frame_submit`。两轮 30 秒观察窗内均无 `MENGINE_LAUNCH_REPORT Ready` 或已呈现首帧，专用 AVD 随后正常关闭。设备回执保留实际命令、日志和 APK 指纹，允许程序在同一 APK 上定向复现。Windows 验收和 APK 打包可复用，整单签收及 `task_c0658a1a` 的 Editor 交接待设备首帧门禁复审。[SwiftShader 设备回执](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/release-9ee3cdd/android-device-run/receipt.json) · [宿主 GPU 设备回执](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/release-9ee3cdd/android-device-run-host/receipt.json)
 
+### Android GLES 首帧复验 · `1b0374c`
+
+**正式双 ABI APK 构建与宿主 GLES 设备门禁通过，放行 `task_c0658a1a`。** 当前分支已同步 `rewrite/v2@599c628`，包含 GLES 修正 `0683f8d`，试合并和差异检查均退出 0。**Windows PV-01～08 与 PF-AP-01～06** 沿用 `9ee3cdd`，复核 18 条回放证据、6 个发布文件及两档原始全帧。两档 RGBA 最大差为 0，B／V1／V2 源及侧车缺席。**Android 测试载荷**沿用旧候选 2／2 通过的独立回执。[原通过项复核](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/reuse-audit.json)
+
+| 复验层 | 实测 |
+| --- | --- |
+| 正式 APK | 在受管队列内，用冻结 CLI 对 PV-06 恢复态副本执行 `build <副本> --target android-apk --release --abi arm64-v8a,x86_64 --out <包目录>`，使用 `1b0374c` 的原生源码，退出 0。作者输入前后哈希一致，APK 内启动 BIN 与旧 APK 逐字节一致，两套原生库均重编并满足 16 KB 对齐，`zipalign` 和 V2 签名校验退出 0。 |
+| 首次设备采集 | 同一 API 36 x86_64 AVD 宿主 GLES，`Ready`、`rendered_frames=1`。截图仍有系统 Splash 图层，颜色判定退出 1，保留该次记录。 |
+| 设备补证 | 同一 APK 和 AVD 配置，安装、启动和截图均退出 0，启动目标 `assets/prefab-variants/scenes/SixInstances.mscene.bin`，837 ms 报 `Ready`、`rendered_frames=1`。640×320 画面六点 `R/Y/Y/C/R/M`，设备门禁退出 0。 |
+
+APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e1730`。同一无头 AVD 使用 `-gpu host -feature -Vulkan`，附完整启动、ADB 命令、退出码及截图指纹。宿主 Vulkan 的旧驱动崩溃证据保留，复核覆盖由 arm64 真机或更新驱动后的 AVD 承接。[正式 APK 清单](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/candidate.json) · [首轮记录](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/receipt.json) · [设备通过回执](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/after-splash/receipt.json) · [原冻结 Editor 交接](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/editor-handoff-task_c0658a1a.json)
+
+
 ## D12 TCP 传输就绪唤醒（`subtask_a6ce0372`）
 
 - `crates/me-script-dap/src/server.rs` 复用锁定的 `polling 3.11.0`，按监听与连接就绪推进，Engine 输出、停服、主动断开和端点释放通过 poller 通知唤醒。新增 `DapServer::start_with_wake`，在 Engine 入队成功后调用桥接回调。保留回环、TCP_NODELAY、单客户端、队列容量及 10 s 握手、2 s 写入停滞、250 ms 断开刷出期限。
