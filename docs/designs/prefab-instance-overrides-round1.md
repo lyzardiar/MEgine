@@ -30,6 +30,21 @@
 
 本轮核对了提交父链、主线与支线归档版本及 §4.1.1 的 GUID 真值。集成联编、候选打包和原生走查待派单执行。
 
+### 制作人退回复验（`task_409695d1`）
+
+复算 `f41de27` Release Editor 的 SHA-256 为 `4943d91e63f1599979329e02dacda7cb7f2980da22fca254ac9aebe79479bba1`，核对原四对资产及三份 QA 回执。用冻结 Editor 执行 `--nographics --verify-prefab-overrides` 生成专用 Canvas 夹具，退出 `0`，50/50 通过。复制生成的 CanvasFillInstances、CanvasFillUnit 和源侧车至独立工程，并把验收过程中演变的源填充值恢复至初始 `Radial360 / origin 0 / 0.875 / clockwise true`，与两实例场景初态一致。未改动 DualInstances 原版。以同候选分别无窗口打开两套场景，均返回 Editor Ready，源文件和侧车指纹保持。 [复验工程、命令与启动回执][pf-desktop-recheck] · [原四键回执][pf-desktop-cifu]
+
+| 门禁 | 隔离工程与原生采证 | 本轮判定 |
+| --- | --- | --- |
+| PF-DESK-01 分栏、命中与返焦 | `projects/pf-desk`，启动 DualInstances。在 `880×640` 目标窗口拖分栏至 Inspector 逻辑宽 `200 px`，登记物理客户区及 DPI。以左根 `#100`／Banner `#101` 验证 Overrides、行尾还原和字段菜单中心。用 Tab／Enter／Esc 记录打开、取消及还原后焦点去向。 | 原生未执行。冻结入口的逻辑尺寸、中心命中及键盘路由仍通过。 |
+| PF-DESK-01 Project 交互 | 同一隔离工程，验证 Select 定位源后实例 Inspector 仍保留；分别记录 BannerUnit 双击实际打开或聚焦的对象、拖入 Scene 的落点、新实例及覆盖计数。 | 原生未执行。离屏 Select 与模拟拖入分别沿用 PF-06／08。 |
+| CIFU-11 四键标记与单项还原 | `projects/cifu11`，启动 CanvasFillInstances。编辑左 ActionBtn `#104` 为 `Radial180 / origin 2 / 35% / 逆时针`，右 `#204` 留在源值。截图确认 Method、Origin、Amount、Clockwise 四个独立标记。逐键右击字段菜单执行一次还原，记录该字段及标记恢复、另外三键和右实例保持。每轮 Undo 回到四标记初态后再测下一键。 | 原生未执行。本轮同候选四键及菜单路由离屏通过。 |
+
+当前会话的运行验收限于后台无头／离屏。PF-DESK-01 与 CIFU-11 的实体鼠键、实际窗口、DPI、栏宽和可见标记留待交互式 Windows 桌面采证。 [复验证据目录][pf-desktop-recheck]
+
+[pf-desktop-recheck]: ../../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_409695d1/producer-recheck/evidence-index.json
+[pf-desktop-cifu]: ../../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/cifu11-four-keys.json
+
 ## 原接续轮自测
 
 系统规格 §4.1.1 的四组 UUIDv5 路径、GUID 文本和 16 字节元组一致。`python -B scripts/generate-canvas-image-fill-fixture.py --check` 检查 12 个文件，`python -B scripts/verify-canvas-image-fill.py --self-test` 通过，两项均退出 `0`。历史 Canvas 回执 SHA-256 为 `02ad6e85f4f3fd48dbad399d04c72f113ab21af687fed56df20c75f3bf70cc61`，与台账一致。本轮完成接续大纲与静态核对，Prefab 集成、候选、打包 Player 实测和原生走查待执行。
