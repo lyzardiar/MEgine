@@ -146,7 +146,7 @@ fn snapshot_font(root: &Path, source: &FontAssetSource, for_distribution: bool) 
     Ok(PackedFont { bytes: Arc::clone(&source.bytes), sidecar, sources: BTreeSet::new() })
 }
 
-fn prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+pub(crate) fn prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),

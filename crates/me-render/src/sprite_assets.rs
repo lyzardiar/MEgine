@@ -4,6 +4,8 @@
 pub mod sprite_normal_assets;
 pub mod vfs;
 pub use vfs::VfsSpriteAssets;
+mod world_mask;
+pub use world_mask::{SpriteMaskAssets, SpriteMaskSample};
 
 #[cfg(test)]
 mod tests;

@@ -6452,3 +6452,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 320×180 和 1280×720 各自记录 `ZeroFill=0`、`EmptyText=0`、`ZeroGroupImage=0`、`ZeroParameters=1`。混合画面每档都是 1 层，原汇总误将两档混合值的合计 2 写入三个空覆盖计数。修正索引只更新 `zero_fill_layers`、`empty_text_layers`、`alpha_zero_layers`，零偏移 Shadow 单独留在主体证据。
 - `scripts/verify-canvas-empty-coverage.py` 复核随后调用未改动的原版 `--compare`。定向驱动退出 0，`CGE-UE-06` 所有原断言通过。原版整组退出 1，其余用例缺少该输入范围之外的观测或抓帧。旧 `zero_fill_layers=2` 失败回执和原抓帧均保留，单独篡改生产计数的负例退出 1。
 - 复跑用 `python -B scripts/verify-canvas-empty-coverage.py --candidate <candidate.json> --producer <producer receipt.json> --captures <原 captures.json> --previous-compare <task_18023c95 原版失败 receipt.json> --out <CGE 证据根下的新目录>`。实际命令和证据位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_b6c4a67f/final/receipt.json`，修正输入为同目录 `captures.json`。正式 IM／CGE 联验由 `task_3f81d152` 复用该取证，合入 `task_caf3f237` 的修正后继续。
+
+## Sprite Mask 稳定切片与 Cook（`subtask_2f9c9186`）
+
+- `crates/me-cli/src/sprite_normals/authored/sprite_masks.rs` 从选中场景和可解析的 Prefab 模板收集 Sprite Mask 切片，复用图集清单、页、源图及侧车的打包流程。已引用的无效切片按 Cook 依赖错误报告。
+- `crates/me-render/src/sprite_assets/world_mask.rs`、`crates/me-editor/src/canvas_preview.rs`、`crates/me-player/src/presentation.rs` 接入原生实时和离屏帧。定向命令 `cargo test -q -p me-render --lib world_mask_stable_slice_republishes_and_recovers` 通过 1 项，覆盖稳定 GUID／切片从第 0 页移至第 1 页、缺页 Alpha 回退、缺片撤销与去重、资源放回后恢复。
+- **待合入验证。** 本隔离分支的 Cook、Editor 和 Player 入口依赖并行的 `subtask_f9b63819` 归档字段与 `subtask_be75a010` 世界绑定接口。合入后执行 `cargo test -q -p me-cli world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices`，分别快检 `cargo check -p me-editor --message-format=short` 和 `cargo check -p me-player --message-format=short`。由 `task_310a3af8` 复验 SM-05 的固定双端探针、Cook 独立包和冻结回放。风险覆盖共享图集换页时的旧捕获、同 GUID 放回和 Prefab 专用图集。实采产物写入 `tmp/docs-artifacts/sprite-mask-2d/`。
