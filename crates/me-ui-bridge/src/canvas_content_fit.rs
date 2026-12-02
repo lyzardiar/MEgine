@@ -11,6 +11,7 @@ use me_ui::{CanvasTextLayout, TextAlignV};
 use std::collections::{HashMap, HashSet};
 
 mod aspect;
+mod aspect_math;
 use aspect::{AspectSolve, PreparedHeight};
 pub use aspect::{CanvasAspectFitIssue, CanvasAspectFitStatus};
 
