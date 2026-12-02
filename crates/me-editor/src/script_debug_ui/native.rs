@@ -77,7 +77,14 @@ impl NativePauseFrame<'_> {
     pub(crate) fn advance(&mut self, state: &mut EditorState, app: &mut App, now: Instant) -> bool {
         if let Some(request) = state.script_debug.take_play_request() {
             if !state.is_playing {
-                state.enter_play_mode_with(app, |state, app, scripts| self.run(state, || me_script::begin_play_session(&mut app.world, scripts)));
+                use crate::scene_ops::PlayStartup;
+                state.enter_play_mode_dispatching(app, |state, app, stage| self.run(state, || match stage {
+                    PlayStartup::Scripts(scripts) => me_script::begin_play_session(&mut app.world, scripts),
+                    PlayStartup::AnimationEvents => {
+                        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+                        Ok(())
+                    }
+                }));
             }
             if request == PlayRequest::Step && state.script_debug.action != Some(DebugAction::Stop) {
                 state.step_play_frame_with(app, |state, app| self.run(state, || app.tick_fixed_once()));

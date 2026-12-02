@@ -115,13 +115,19 @@ impl ScenePlan {
         fs::write(stage.join(PROJECT_FILE), text).map_err(WebBuildError::io)
     }
 
-    pub(crate) fn manifest(&self, stage: &Path, fonts: &FontPack, sprite_payload: BTreeMap<String, String>, profile: Profile) -> Result<PathBuf, WebBuildError> {
+    pub(crate) fn manifest(&self, stage: &Path, fonts: &FontPack, sprite_payload: BTreeMap<String, String>, animation_sources: &BTreeSet<String>, profile: Profile) -> Result<PathBuf, WebBuildError> {
         let required_scene = bundle_path(&self.startup);
         let deferred: BTreeSet<_> = self.scenes.iter().filter(|scene| scene.path != self.startup)
             .flat_map(|scene| { let path = bundle_path(&scene.path); [slash(&path), slash(&AssetMeta::sidecar_path(&path))] }).collect();
         let mut files = BTreeMap::new();
         collect_files(stage, stage, fonts, &deferred, &mut files).map_err(WebBuildError::io)?;
         let file = |path: &str| files.get(path).ok_or_else(|| WebBuildError::io(format!("missing staged manifest file {path}")));
+        for source in animation_sources {
+            for path in [source.clone(), slash(&AssetMeta::sidecar_path(Path::new(source)))] {
+                let entry = file(&path)?;
+                if !entry.required || !entry.vfs { return Err(WebBuildError::io(format!("animation dependency is not mounted: {path}"))); }
+            }
+        }
         let mut scenes = Vec::new();
         for scene in self.scenes.iter().filter(|scene| scene.build_index.is_some()) {
             let source_path = slash(&scene.path);
