@@ -89,6 +89,7 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::canvas_layout_actions::aspect::key(code, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key {
             let handled = match code {
                 Some(KeyCode::Escape) => !repeat && crate::polygon_vertices::cancel(state),
@@ -495,6 +496,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }
     if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }

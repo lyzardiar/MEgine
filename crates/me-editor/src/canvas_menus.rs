@@ -109,6 +109,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
             item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
                 enabled && fitter_reason.is_empty(), false),
+            crate::canvas_layout_actions::aspect::add_entry(app, state, entity, enabled),
         ]),
     ]
 }

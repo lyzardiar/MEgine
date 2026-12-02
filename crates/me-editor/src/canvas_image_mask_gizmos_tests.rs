@@ -92,9 +92,9 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     state.set_rect_tool(true);
     state.show_gizmos = true;
     let before = *app.world.get::<RectTransform>(hidden).unwrap();
-    let drag = crate::rect_tool::begin(&mut app, &state, position, VIEW).expect("hidden mask author drag");
-    crate::rect_tool::update(&drag, [580.0, 182.0], false, false, &mut app);
-    crate::rect_tool::finish(drag, &mut state, &mut app);
+    let mut drag = crate::rect_tool::begin(&mut app, &state, position, VIEW).expect("hidden mask author drag");
+    assert!(crate::rect_tool::update(&mut drag, [580.0, 182.0], false, false, &state, &mut app, Some(VIEW)));
+    crate::rect_tool::finish(drag, &mut state, &mut app, Some(VIEW));
     assert_ne!(*app.world.get::<RectTransform>(hidden).unwrap(), before);
     assert!(state.undo(&mut app).is_some());
     assert_eq!(*app.world.get::<RectTransform>(hidden).unwrap(), before);

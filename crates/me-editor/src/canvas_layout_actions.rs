@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub(crate) mod content_fit;
+pub(crate) mod aspect;
 mod commands;
 pub(crate) use commands::{allows_rect_field, handle_command};
 
@@ -46,6 +47,8 @@ struct KindDraft {
 pub(crate) struct LayoutInspector {
     drafts: HashMap<Entity, KindDraft>,
     clamp: Option<(Entity, bool, &'static str, Instant)>,
+    aspect_picker_owner: Option<Entity>,
+    aspect_ratio_owner: Option<Entity>,
 }
 
 impl LayoutInspector {
@@ -96,6 +99,7 @@ pub(crate) fn picker_entries(picker: &str) -> Option<&'static [&'static str]> {
 }
 
 pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<MenuEntry>> {
+    if state.context_anchor_id == aspect::MENU { return Some(aspect::context_entries(state)); }
     use me_ui::icons::lucide as ic;
     Some(match state.context_anchor_id.as_str() {
         GROUP_MENU => vec![
