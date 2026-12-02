@@ -1,5 +1,6 @@
 //! Replay a scene through the Editor Game routing and offscreen presentation.
 
+mod mixed_mask;
 mod aspect_ratio;
 mod text_links;
 
@@ -26,23 +27,25 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
         let replay_step = args.iter().position(|arg| arg == "--replay-step").map(|index| -> Result<usize> {
             Ok(args.get(index + 1).ok_or("expected --replay-step <index>")?.parse()?)
         }).transpose()?;
-        let debug = args.iter().any(|arg| arg == "--frame-debug-capture") || replay_step.is_some();
+        let mixed_mask = args.iter().any(|arg| arg == "--verify-mixed-canvas-mask");
+        let debug = args.iter().any(|arg| arg == "--frame-debug-capture") || replay_step.is_some() || mixed_mask;
         let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps"),
             ..Default::default() })?;
         let mut editor = Editor::new(gpu, std::path::absolute(project)?);
         editor.load(scene)?;
-        run(&mut editor, [width.parse()?, height.parse()?], Path::new(script), Path::new(output), debug, replay_step)
+        run(&mut editor, [width.parse()?, height.parse()?], Path::new(script), Path::new(output), debug, replay_step, mixed_mask)
     })())
 }
 
-fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug: bool, replay_step: Option<usize>) -> Result {
+fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug: bool, replay_step: Option<usize>, mixed_mask: bool) -> Result {
     let source = fs::read_to_string(script)?;
     let probe: CameraStackProbe = ron::from_str(source.trim_start_matches('\u{feff}'))?;
     let (mut slot, mut tree) = start_game(editor, size)?;
     for (index, frame) in probe.frames.into_iter().enumerate() {
         let events = frame.events(script)?;
-        if !frame.before.is_empty() {
+        if index != 0 || !frame.before.is_empty() {
             for edit in frame.before { edit.apply(&mut editor.app.world)?; }
+            editor.compositor.canvas.sync_mask_assets(&mut editor.app, &mut editor.state, &mut editor.compositor.scene_renderer);
             editor.state.sync_game_slot(&mut editor.app, slot);
         }
         let input = replay_inputs(editor, &mut slot, &mut tree, events)?;
@@ -61,7 +64,8 @@ fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug:
     }
     if slot.width == 0.0 || slot.height == 0.0 { return Ok(()); }
     fs::create_dir_all(output)?;
-    editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?.save(output.join("game.png"))?;
+    let game = editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
+    game.save(output.join("game.png"))?;
     if debug {
         let mut capture = editor.compositor.freeze_game_capture(&mut editor.app, &mut editor.state, slot)?;
         let last = capture.report().events.len().checked_sub(1).ok_or("frame debugger reported no events")?;
@@ -71,6 +75,7 @@ fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug:
         let rgba = capture.preview().read_rgba8(&editor.gpu)?;
         image::save_buffer(output.join("preview.png"), &rgba, view.texture().width(), view.texture().height(), image::ColorType::Rgba8)?;
         write_ron(&output.join("report.ron"), capture.report())?;
+        if mixed_mask { mixed_mask::verify(editor, slot, &mut tree, &mut capture, &game, output)?; }
     }
     Ok(())
 }
@@ -82,6 +87,7 @@ fn start_game(editor: &mut Editor, size: [u32; 2]) -> Result<(UiRect, UiTree)> {
     editor.state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
     editor.state.dock.maximized = None;
     editor.state.game_window_focus(&mut editor.app, true);
+    editor.compositor.canvas.sync_mask_assets(&mut editor.app, &mut editor.state, &mut editor.compositor.scene_renderer);
     Ok(game_slot(editor, size))
 }
 

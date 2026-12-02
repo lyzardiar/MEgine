@@ -1,5 +1,8 @@
 //! Shared offscreen Sprite Mask assertions for the native Editor and Player.
 
+#[path = "mixed.rs"]
+mod mixed;
+
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, bake_sprite_atlases};
 use me_base::Vec2;
@@ -15,6 +18,7 @@ const FIXTURE: &str = "assets/sprite-mask-2d";
 const ATLAS: &str = "assets/Atlases/World.spriteatlas.ron";
 const SHEET: &str = "assets/Textures/MaskSheet.png";
 const NORMAL: &str = "assets/Textures/FlatNormal.png";
+const REPLAY_TILE: &str = "assets/Tiles/Replay.tile.ron";
 const FILLER: &str = "assets/Textures/RepackPage.png";
 const SOURCE_GUID: &str = "398417ba-5867-5304-9d7d-4254a7d51f6c";
 const K: [u8; 4] = [0, 0, 0, 255];
@@ -26,47 +30,81 @@ const OVERLAP_POINTS: [[u32; 2]; 6] = [[40, 40], [46, 48], [50, 48], [58, 48], [
 
 pub type Result<T = ()> = std::result::Result<T, String>;
 
+#[derive(Clone, Copy)]
+pub enum Case { Ties, Repack, Mixed }
+
+impl Case {
+    fn id(self) -> &'static str {
+        match self { Self::Ties => "SM-02", Self::Repack => "SM-05", Self::Mixed => "SM-06" }
+    }
+}
+
 pub trait Host {
     fn load(&mut self, project: &Path, scene: &Path, size: [u32; 2]) -> Result;
     fn frame_resources(&mut self) -> (&mut App, &mut SceneRenderer);
     fn refresh(&mut self);
+    fn tick_fixed(&mut self) -> Result;
     fn capture(&mut self) -> Result<Vec<u8>>;
     fn freeze(&mut self) -> Result<FrozenFrameSession>;
     fn replay_last(&mut self, frame: &mut FrozenFrameSession) -> Result<Vec<u8>>;
 }
 
-pub fn options(args: &[OsString]) -> Option<Result<(PathBuf, bool)>> {
+pub fn options(args: &[OsString]) -> Option<Result<(PathBuf, bool, Option<Case>)>> {
     let index = args.iter().position(|arg| arg == FLAG)?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.to_string_lossy().starts_with("--"))
             .ok_or_else(|| format!("{FLAG} requires an output directory"))?;
+        let selector = args.iter().position(|arg| arg == "--case");
         require(args.iter().enumerate().all(|(i, arg)| matches!(arg.to_str(), Some("--nographics" | "--no-gpu-timestamps"))
-            || i == index || i == index + 1), format!("unexpected option for {FLAG}"))?;
-        Ok((PathBuf::from(output), args.iter().any(|arg| arg == "--no-gpu-timestamps")))
+            || i == index || i == index + 1 || selector.is_some_and(|at| i == at || i == at + 1)), format!("unexpected option for {FLAG}"))?;
+        let case = match selector {
+            Some(at) => Some(match args.get(at + 1).and_then(|arg| arg.to_str()) {
+                Some("SM-02") => Case::Ties,
+                Some("SM-05") => Case::Repack,
+                Some("SM-06") => Case::Mixed,
+                _ => return Err("--case requires SM-02, SM-05 or SM-06".into()),
+            }),
+            None => None,
+        };
+        Ok((PathBuf::from(output), args.iter().any(|arg| arg == "--no-gpu-timestamps"), case))
     })())
 }
 
-pub fn run(host: &mut impl Host, role: &str, adapter: &str, root: &Path, output: &Path) -> Result {
+pub fn run(host: &mut impl Host, role: &str, adapter: &str, root: &Path, output: &Path, case: Option<Case>) -> Result {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(display)?.as_nanos();
     let pid = std::process::id();
     let run_dir = output.join(format!("{role}-{pid}-{nonce}"));
     fs::create_dir(&run_dir).map_err(display)?;
     let mut cases = Vec::new();
+    let selection = case.as_slice();
+    let selection = if selection.is_empty() { &[Case::Ties, Case::Repack] } else { selection };
+    let fixture = root.join(FIXTURE);
     for size in SIZES {
-        for (case, scene) in [("SM-02", "Ties"), ("SM-05", "Overlap")] {
-            let project = run_dir.join(format!("{case}-{}x{}", size[0], size[1]));
+        for &case in selection {
+            let id = case.id();
+            let project = run_dir.join(format!("{id}-{}x{}", size[0], size[1]));
             let mut steps = Vec::new();
             let result = (|| {
-                let scene_path = copy_fixture(&root.join(FIXTURE), &project, scene)?;
-                if case == "SM-02" {
-                    host.load(&project, &scene_path, size)?;
-                    ties(host, size, &mut steps)
-                } else {
-                    repack(host, &project, &scene_path, size, &mut steps)
+                match case {
+                    Case::Ties => {
+                        let scene = copy_fixture(&fixture, &project, "Ties", &[])?;
+                        host.load(&project, &scene, size)?;
+                        ties(host, size, &mut steps)
+                    }
+                    Case::Repack => {
+                        let scene = copy_fixture(&fixture, &project, "Overlap", &[])?;
+                        repack(host, &project, &scene, size, &mut steps)
+                    }
+                    Case::Mixed => {
+                        let truth = mixed::load_truth(&fixture)?;
+                        let scene = copy_fixture(&fixture, &project, "Mixed", &[Path::new(REPLAY_TILE)])?;
+                        host.load(&project, &scene, size)?;
+                        mixed::verify(host, &project, size, &truth, &mut steps)
+                    }
                 }
             })();
-            cases.push(json!({ "case": case, "size": size, "project": project, "passed": result.is_ok(), "error": result.err(), "steps": steps }));
+            cases.push(json!({ "case": id, "size": size, "project": project, "passed": result.is_ok(), "error": result.err(), "steps": steps }));
         }
     }
     let failed = cases.iter().filter(|case| case["passed"] != true).count();
@@ -78,9 +116,9 @@ pub fn run(host: &mut impl Host, role: &str, adapter: &str, root: &Path, output:
     require(failed == 0, format!("{failed} Sprite Mask checks failed; see {}", report.display()))
 }
 
-fn copy_fixture(fixture: &Path, project: &Path, scene: &str) -> Result<PathBuf> {
+fn copy_fixture(fixture: &Path, project: &Path, scene: &str, extras: &[&Path]) -> Result<PathBuf> {
     let scene = PathBuf::from(format!("assets/scenes/{scene}.mscene.ron"));
-    for relative in [Path::new(ATLAS), Path::new(SHEET), Path::new(NORMAL), scene.as_path()] {
+    for relative in [Path::new(ATLAS), Path::new(SHEET), Path::new(NORMAL), scene.as_path()].into_iter().chain(extras.iter().copied()) {
         let destination = project.join(relative);
         fs::create_dir_all(destination.parent().ok_or("missing fixture directory")?).map_err(display)?;
         let source = fixture.join(relative);

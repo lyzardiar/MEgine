@@ -14,13 +14,13 @@ use std::{ffi::OsString, path::Path, sync::Arc};
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     let options = shared::options(args)?;
     Some((|| {
-        let (output, no_timestamps) = options?;
+        let (output, no_timestamps, case) = options?;
         let output = crate::physics_3d_capture::evidence::output_directory_under(&output, EVIDENCE)?;
         let root = std::env::current_dir().map_err(display)?;
         std::thread::Builder::new().name("sprite-mask-player-evidence".into()).stack_size(8 * 1024 * 1024).spawn(move || {
             let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: no_timestamps, ..Default::default() }).map_err(display)?;
             let adapter = format!("{} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
-            shared::run(&mut PlayerHost { gpu, session: None }, "player", &adapter, &root, &output)
+            shared::run(&mut PlayerHost { gpu, session: None }, "player", &adapter, &root, &output, case)
         }).map_err(display)?.join().map_err(|_| "Player Sprite Mask evidence thread panicked")?
     })())
 }
@@ -61,6 +61,14 @@ impl Host for PlayerHost {
     fn refresh(&mut self) {
         let (app, canvas, _) = self.session.as_mut().expect("loaded Player fixture");
         canvas.refresh(app);
+    }
+
+    fn tick_fixed(&mut self) -> Result {
+        let (app, canvas, presentation) = self.session.as_mut().expect("loaded Player fixture");
+        if !canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }) {
+            return Err("Player could not advance the Mixed fixed tick".into());
+        }
+        Ok(())
     }
 
     fn capture(&mut self) -> Result<Vec<u8>> {
