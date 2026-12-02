@@ -6,7 +6,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## Canvas 内联精灵｜Release 双端与 Windows 独立包（`task_57e18577`）
 
-- 冻结 Windows x64 Release Editor／Player／CLI 源码 `3e7508a`。已合入的候选和补验记录为 `task_b2d047ea`／`1471586`、`task_e2e29152`／`e30740f`、`task_c7c42c8f`／`02b5355` 和 `task_a4087fad`／`a8ea443`。总验收记录由任务提交 `45d6b27` 交付。三程序、夹具及编译配置见 [冻结候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_b2d047ea/release-3e7508a/candidate.json)。
+- 冻结 Windows x64 Release Editor／Player／CLI 源码 `3e7508a`。已合入的候选和补验记录为 `task_b2d047ea`／`1471586`、`task_e2e29152`／`e30740f`、`task_c7c42c8f`／`02b5355` 和 `task_a4087fad`／`a8ea443`。总验收记录 `45d6b27` 已由 `73d0eca` 合入。三程序、夹具及编译配置见 [冻结候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_b2d047ea/release-3e7508a/candidate.json)。
 - **IS-01～06 通过。** 320×180、640×360 两档，Editor Game 与普通 Player 各 50 项通过，50 对全帧最大差 0 LSB，度量、事件和语义一致。IS-05 的两条同会话资源链均为代际 1→6，覆盖重打包、源回退、占位及恢复。三方对账使用 `python -B scripts/verify-canvas-inline-sprites.py verify --profile IS --editor <绝对回执路径> --player <绝对回执路径> --standalone <绝对回执路径>`，交付运行及制作人复算均退出 0。独立包 24 个实际 BIN 检查点及两档严格 Cook 判定通过，20 个 Atlas 采样页与发布页指纹一致。正例 Cook／Build／包内 Player 均退出 0，两个坏切片副本的 Cook／Build 均退出 1，定位 `InlineMixed` 实体 21、`coin`、切片 1。 [双端对账](../tmp/docs-artifacts/canvas-text-inline-sprites/task_c7c42c8f/cross-3e7508a.json) · [独立包回执](../tmp/docs-artifacts/canvas-text-inline-sprites/a4087fad-r1/acceptance.json)
 - **LK-01～10 通过。** 同一冻结双端各用 `--nographics --verify-canvas-text-links <RON>` 执行 1280×720 与 960×540，每端 20 项通过，退出 0。26 条事件顺序和 RON 字节一致。另复用并复核 LK-01／05 固定字体的两档离屏采样，20 对帧最大差 0 LSB，半裁命中为 1／0／0，缺 CJK 负控退出 1。总汇总脚本首轮误读计数字段退出 1，修正后退出 0。 [总回执及实际命令](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/aggregate-3e7508a-final/acceptance.json) · [定向审计](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_e2e29152/audit-3e7508a.json)
 - 保留 `72995a9` 的 IS-03 原失败和覆盖缺口，以及 `083da9a` 的 Editor Game 50 项原回执、LK 原 20 通过／4 失败和旧整帧 127／154 LSB 回执。作者操作及 200 px Inspector 走查待 `task_a708c34d` 使用同一冻结 Editor 执行。 [旧 IS 回执](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/acceptance.json) · [旧 LK 日志](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-083da9a/lk/editor-font-verify.log) · [视觉交接](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/aggregate-3e7508a-final/handoff-a708c34d.json)
@@ -7048,7 +7048,7 @@ APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e173
 - 本次提交受管队列运行 Lethal 第二轮、SameTick、Capacity、Recovery、LocalPose、Boundaries 两端各两轮的连续帧；队列未启动并在等待后中止，未产生运行结果，不能记录通过或失败退出码。完整真值对账与负例、预算变体、同身份恢复、Stop／停用、旧 RON／BIN 双端各两轮及 Editor F2／F3／Scrub 会话均待补验。原 `se01-05/summary.md` 与预期清单保留。
 
 
-## Canvas 内联精灵固定双端与独立包验收（`task_57e18577`）
+## Canvas 内联精灵｜72995a9 首轮验收（`task_57e18577`）
 
 **候选 `72995a9` 验收未通过，`task_a708c34d` 暂不放行。** 固定 Windows x64 MSVC Release 三端已复算。Editor 复用 `559eb68` 的产物，两棵树只差验收台账。Player／CLI 由受管队列执行 `cargo build --locked --offline --release -p me-player -p me-cli --message-format=json-render-diagnostics`，退出 0。相对本次工作树 `599c628` 的唯一程序差异位于 GLES 专用分支和定向测试，本轮复跑实测为 Vulkan，沿用冻结候选。[三端候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/candidate.json)
 
