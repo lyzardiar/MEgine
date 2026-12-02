@@ -6724,6 +6724,12 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - `inspector/project/assets/scenes/` 内的 `cs02-ab.mscene.ron`、`cs02-ba.mscene.ron`、`cs07-author.mscene.{ron,bin}` 与 `cs07-missing.mscene.{ron,bin}` 由 Editor 的 Ctrl＋S 保存。Player 对账用 `crew-build -- <Player.exe> --project tmp/docs-artifacts/camera-stack-2d/inspector/project --scene assets/scenes/cs02-ba.mscene.ron --width 320 --height 180 --frames 0 --headless-capture tmp/docs-artifacts/camera-stack-2d/inspector/player-ba.png`。报告 `scenes` 提供场景路径及 `expected_center_rgb`。Missing 样本的预期中心为 `null`，用于检查断链存档。
 - 在 `05a3a49` 基线上使用共享 `target/` 执行 `cargo check --locked --offline --message-format=short -p me-editor --bin me-editor`，退出 0。基线尚无 Inspector 控件接线，端到端输入、像素及保存产物待 `task_4667393c` 在同提交 Release 候选验证。重点复核窄栏滚动后的中心命中、弹层返焦与运行前草稿取消。
 
+## 2D 相机堆叠｜Inspector 作者入口与事务（`task_7647a467`）
+
+- 合入 `9f16107` 的 `crates/me-editor/src/inspector_camera_stack_2d{.rs,/panel.rs,/popup.rs}` 与 `edc34ae` 的 `crates/me-editor/src/headless_frame_debugger/camera_stack_inspector{.rs,/input.rs,/fixture.rs}`。输入、Inspector 布局及场景生命周期接线按 [作者规格 §4](designs/camera-stack-2d.md#4-inspector快照与归档) 和 [交互规格](designs/camera-stack-2d-ue.md) 复核。Base 状态复用 Game 呈现计划，拖拽和掩码草稿留在 Editor，提交经场景事务保存整条稳定引用和掩码。
+- 合流后使用共享 `target/` 定向运行 `cargo run --locked --offline --message-format=short -p me-editor --bin me-editor --config profile.dev.package.me-ui-bridge.debug=1 -- --nographics --verify-camera-stack-2d-inspector <输出目录>`。关注两档布局命中、拖拽及掩码草稿零写入、单笔 Undo／Redo、RON／BIN 重开、断链 ID 和 Play／Pause／Stop 快照。正式同源 Release 与 Player 场景对账由 `task_4667393c` 执行。
+- 首轮 `cargo build --locked --offline --message-format=short -p me-editor --bin me-editor` 读取到缺少当前 API 的共享 Bridge 缓存，退出 101。指定单包 Debug 配置后构建成功，`7e27d1c` 上的无头回放走完 CS-02，并在 CS-07 命中 Layer 31 时退出 1。已让 `popup.rs` 的列表行距与固定行高、裁剪和滚动预算一致。原始证据位于 `tmp/docs-artifacts/camera-stack-2d/task_7647a467/debug-20261202T142242276Z/receipt.json`。
+
 ## Canvas 遮罩 MaskShown 投影真值校准（`task_18023c95`）
 
 - 按 `canvas-graphic-effects.md` §2～3 与 `canvas-image-mask.md` §2.1，只校准 `assets/canvas-graphic-effects/manifest.json` 的 `mask_shown` 探针及对应生成器 `scripts/canvas-graphic-effects-fixture.py`，容差为 0。下表 Alpha 使用 0～255，局部整数坐标为实际 Nearest 纹素，偏移为局部 8 px。切片为 `Coverage.png` ID 3，源区 `[64,0,32,32]`。两档像素中心均在祖先 Rect／Scroll 交集 `[28,88) × [26,80)` 内，遮罩源效果绘于父深度 0，模板写掩码为 0。宽 2 px 的 Outline 在这些探针的覆盖增量均为 0。

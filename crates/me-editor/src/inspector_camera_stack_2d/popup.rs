@@ -281,7 +281,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
 
 fn list(tree: &mut UiTree, panel: UiNodeId, rows: usize, row_height: f32) -> UiNodeId {
     let list = tree.spawn(LIST, WidgetKind::Panel, UiStyle {
-        height: Some(rows as f32 * row_height), flex_shrink: 0.0, clip_children: true, corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default()
+        height: Some(rows as f32 * row_height), gap: 0.0, flex_shrink: 0.0, clip_children: true, corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default()
     });
     tree.add_child(panel, list);
     list
