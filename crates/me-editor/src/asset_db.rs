@@ -10,13 +10,28 @@ use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode,
 use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{PrefabAsset, PrefabInstanceNode, PrefabSourceRef, SceneName};
+use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, prefab_instance::RegisteredPrefabSource};
+use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
+use std::cell::Ref;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct ProjectSpriteSource {
     pub index: usize,
     pub guid: AssetGuid,
     pub slices: Vec<SpriteSlice>,
+}
+
+pub(crate) struct PrefabAssetInspection {
+    project: PathBuf,
+    path: PathBuf,
+    revision: u64,
+    pub(crate) entry: Option<RegisteredPrefabSource>,
+    pub(crate) stored_patches: Option<usize>,
+    pub(crate) recovery_base: Option<PathBuf>,
+}
+
+pub(crate) fn is_prefab_asset(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".prefab.ron"))
 }
 
 impl ProjectSpriteSource {
@@ -52,6 +67,71 @@ struct MaterialRonAsset {
 }
 
 impl EditorState {
+    pub(crate) fn inspect_prefab_asset(&self, path: &Path) -> Ref<'_, PrefabAssetInspection> {
+        if !self.prefab_asset_inspection.borrow().as_ref().is_some_and(|cached| cached.path == path
+            && cached.project == self.project_root && cached.revision == self.asset_index_revision)
+        {
+            let source = PrefabSourceRef { guid: None, path: self.rel_path(path) };
+            let entry = PrefabSourceRegistry::scan(&self.project_root).ok().map(|mut registry| registry.register(&source).clone());
+            let recovery_base = entry.as_ref().and_then(|entry| entry.variant_issue.as_ref()).and_then(|issue| {
+                let index = PrefabAssetIndex::scan(&self.project_root).ok()?;
+                let base = index.resolve_strict(issue.base.guid, &issue.base.path).ok()?;
+                (base.relative != source.path).then(|| base.path.clone())
+            });
+            let stored_patches = entry.as_ref().filter(|entry| entry.variant_issue.is_some())
+                .and_then(|_| std::fs::read_to_string(path).ok()).and_then(|text| PrefabVariantDocument::from_ron(&text).ok())
+                .map(|document| document.patches.iter().map(|patch| patch.fields.len()).sum());
+            self.prefab_asset_inspection.replace(Some(PrefabAssetInspection {
+                project: self.project_root.clone(), path: path.to_owned(), revision: self.asset_index_revision, entry, stored_patches, recovery_base,
+            }));
+        }
+        Ref::map(self.prefab_asset_inspection.borrow(), |cached| cached.as_ref().expect("selected Prefab was inspected"))
+    }
+
+    pub(crate) fn prefab_variant_creation_reason(&self, path: &Path) -> Option<&'static str> {
+        if self.is_playing { return Some("Read-only while playing"); }
+        let inspected = self.inspect_prefab_asset(path);
+        let Some(entry) = &inspected.entry else { return Some("Prefab source unavailable"); };
+        if entry.variant.is_some() { return Some("A Prefab Variant cannot be a parent"); }
+        if entry.template.is_none() { return Some("Prefab source unavailable"); }
+        if entry.state.resolved_source().and_then(|source| source.guid).is_none() { return Some("Base needs a Prefab asset GUID"); }
+        None
+    }
+
+    pub(crate) fn create_prefab_variant(&mut self) -> Result<(), String> {
+        let path = self.selected_asset.clone().filter(|path| is_prefab_asset(path)).ok_or("Select a Base Prefab")?;
+        if let Some(reason) = self.prefab_variant_creation_reason(&path) { return Err(reason.into()); }
+        let expected = self.inspect_prefab_asset(&path).entry.as_ref().and_then(|entry| entry.state.resolved_source()).ok_or("Prefab source unavailable")?;
+        let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
+        let base = index.resolve_strict(expected.guid, &expected.path).map_err(|error| error.to_string())?;
+        let identity = PrefabSourceRef::from(base);
+        let revision = base.read_revision().map_err(|error| error.to_string())?;
+        let mut registry = PrefabSourceRegistry::scan(&self.project_root).map_err(|error| error.to_string())?;
+        let entry = registry.register(&identity);
+        if entry.variant.is_some() { return Err("A Prefab Variant cannot be a parent".into()); }
+        if entry.template.is_none() || entry.state.resolved_source() != Some(identity.clone()) {
+            return Err(entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", identity.path, entry.state), ToString::to_string));
+        }
+        let folder = base.path.parent().ok_or("Base Prefab has no project folder")?;
+        let stem = base.relative.rsplit('/').next().and_then(|name| name.strip_suffix(".prefab.ron")).ok_or("Base Prefab path is invalid")?;
+        let (name, destination) = (1..).find_map(|index| {
+            let name = if index == 1 { format!("{stem} Variant") } else { format!("{stem} Variant {index}") };
+            let path = folder.join(format!("{name}.prefab.ron"));
+            (!path.exists() && !AssetMeta::sidecar_path(&path).exists()).then_some((name, path))
+        }).expect("Prefab variant name");
+        let document = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name, base: identity, patches: Vec::new() };
+        let text = document.to_ron().map_err(|error| error.to_string())?;
+        if base.read_revision().map_err(|error| error.to_string())? != revision { return Err("Base Prefab or sidecar changed. Re-scan the Project.".into()); }
+        let created = me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&destination), text.as_bytes()).map_err(|error| error.to_string())?;
+        self.refresh_assets();
+        self.open_folder(folder.to_owned());
+        self.project_search.clear();
+        self.focus_panel = FocusPanel::Project;
+        crate::control_actions::inspect_asset(self, destination);
+        self.log("INFO", format!("Created Prefab Variant '{}'", created.relative));
+        Ok(())
+    }
+
     pub fn rel_path(&self, p: &Path) -> String {
         p.strip_prefix(&self.project_root).unwrap_or(p).to_string_lossy().replace('\\', "/")
     }
@@ -681,11 +761,15 @@ impl EditorState {
     pub(crate) fn open_prefab_asset(&mut self, path: &Path, app: &mut App, root_offset: Vec3) -> Result<(), String> {
         let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
         let source = index.resolve(None, &self.rel_path(path)).map_err(|error| error.to_string())?.source;
-        let text = std::fs::read_to_string(&source.path).map_err(|error| error.to_string())?;
-        let prefab = ron::from_str::<PrefabAsset>(text.trim_start_matches('\u{feff}')).map_err(|error| error.to_string())?;
+        let reference = PrefabSourceRef::from(source);
+        let mut registry = app.world.get_resource::<PrefabSourceRegistry>().cloned().unwrap_or_default();
+        registry.reload_preserving(&self.project_root, |requested, _| requested != &reference).map_err(|error| error.to_string())?;
+        let entry = registry.register(&reference);
+        let prefab = entry.template.clone().ok_or_else(|| entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", reference.path, entry.state), ToString::to_string))?;
+        app.world.insert_resource(registry);
         let source_path = source.path.clone();
         let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
-            prefab: Box::new(prefab.clone()), source: PrefabSourceRef::from(source), root_offset: root_offset.to_array(),
+            prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(),
         }] };
         let spawned = self.commit_tx(app, batch).ok_or("Prefab instance transaction failed")?;
         let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();

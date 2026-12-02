@@ -17,7 +17,11 @@ pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, Pro
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
 #[cfg(any(windows, unix))]
 pub use paths::same_directory;
-pub use publish::{StagingDir, atomic_ron, unique_id};
+pub use publish::{StagingDir, atomic_ron, atomic_ron_in, rename_exclusive, unique_id};
+#[cfg(any(windows, unix))]
+pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+#[cfg(any(windows, unix))]
+pub use paths::same_absolute_path;
 pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, print_engine_info};
 #[cfg(not(target_arch = "wasm32"))]
 pub use startup::StartupReporter;
@@ -26,15 +30,17 @@ pub use startup::StartupReporter;
 pub struct ProjectError {
     pub code: String,
     pub message: String,
+    #[serde(skip)]
+    pub path: Option<std::path::PathBuf>,
 }
 
 impl ProjectError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into() }
+        Self { code: code.into(), message: message.into(), path: None }
     }
 
     pub fn at(code: &str, path: &std::path::Path, message: impl std::fmt::Display) -> Self {
-        Self::new(code, format!("{}: {message}", cache_paths::display(path)))
+        Self { path: Some(cache_paths::to_display_path(path)), ..Self::new(code, format!("{}: {message}", cache_paths::display(path))) }
     }
     pub fn is_activity_conflict(&self) -> bool {
         matches!(self.code.as_str(), "CacheInUse" | "CacheMaintenanceInProgress")

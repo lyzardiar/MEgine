@@ -1,37 +1,47 @@
-use crate::{install::ROLES, path_fmt::{clean_error_text, middle_elide_path}, shell::*, state::Page};
+mod offline;
+
+use crate::{diagnostics_view::WrappedLabel, install::ROLES, path_fmt::{clean_error_text, display_path, middle_elide_path}, shell::*, state::Page};
 use me_ui::{UiNodeId, UiStyle};
 
 pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32) {
     let body = ui.panel(parent, "HubSettings", UiStyle { padding: 12.0, gap: 5.0, clip_children: true, flex_grow: 1.0, ..Default::default() });
-    let toolbar = ui.row(body, "HubSettingsToolbar", Some(42.0), CLEAR);
     if ui.state.page == Page::Installs {
-        ui.button(toolbar, "HubAddEngineBtn", "+ Locate Engine Installation…", (Some(194.0), 30.0), PINK, ui.state.state_error.is_none());
-        ui.button(toolbar, "HubReverifyEnginesBtn", "Re-verify All", (Some(102.0), 30.0), CARD, true);
+        let width = (width - 24.0).max(0.0);
+        let wide = width >= 526.0;
+        let toolbar = if wide { ui.row(body, "HubSettingsToolbar", Some(42.0), CLEAR) }
+            else { ui.panel(body, "HubSettingsToolbar", UiStyle { gap: 4.0, flex_shrink: 0.0, ..Default::default() }) };
+        let choose = ui.state.state_error.is_none() && ui.state.offline.may_choose();
+        ui.button(toolbar, "HubImportOfflinePackage", "Import Offline Package…", (wide.then_some(184.0), 30.0), PINK, choose);
+        ui.button(toolbar, "HubAddEngineBtn", if width < 194.0 { "+ Locate Engine…" } else { "+ Locate Engine Installation…" }, (wide.then_some(194.0), 30.0), CARD,
+            ui.state.state_error.is_none() && !ui.state.offline.working());
+        ui.button(toolbar, "HubReverifyEnginesBtn", "Re-verify All", (wide.then_some(102.0), 30.0), CARD, true);
+        offline::build(ui, body, width);
         for (index, item) in ui.state.snapshot.installs.iter().enumerate().skip(ui.state.offset) {
             let id = format!("HubInstall_{index}");
             let card = ui.panel(body, &id, UiStyle { padding: 7.0, fill_color: CARD, ..Default::default() });
             if let Ok(install) = &item.install {
                 let manifest = &install.manifest;
-                ui.label(card, &format!("{id}::build"), &format!("MEngine {} · {} · {}-{}", manifest.engine_version, manifest.build_id, manifest.host_os, manifest.host_arch), TEXT, 14.0, 23.0);
-                let roles = ui.row(card, &format!("{id}::roles"), Some(24.0), CLEAR);
+                let title = format!("MEngine {} · {} · {}-{}", manifest.engine_version, manifest.build_id, manifest.host_os, manifest.host_arch);
+                ui.wrapped_label(card, &format!("{id}::build"), &WrappedLabel::new(&title, width - 14.0, 14.0, 4), TEXT);
+                let horizontal = width >= 420.0;
+                let roles = if horizontal { ui.row(card, &format!("{id}::roles"), Some(24.0), CLEAR) } else { card };
                 for (role, check) in ROLES.iter().zip(&item.roles) {
                     let result = check.as_ref().map_or_else(|err| err.code.as_str(), |_| "Verified");
                     ui.label_box(roles, &format!("{id}::role_{}", role.flag()), &format!("{} · {result}", role.flag()), UiStyle {
-                        width: Some(128.0), height: Some(22.0), text_color: if check.is_ok() { GREEN } else if result == "EngineIdentityMismatch" { RED } else { AMBER },
+                        width: horizontal.then_some(128.0), height: Some(22.0), text_color: if check.is_ok() { GREEN } else if result == "EngineIdentityMismatch" { RED } else { AMBER },
                         ..Default::default() }, 11.0);
                 }
             } else if let Err(err) = &item.install {
                 ui.label(card, &format!("{id}::error"), &clean_error_text(&err.to_string()), RED, 11.0, 23.0);
             }
-            let path = ui.row(card, &format!("{id}::location"), Some(26.0), CLEAR);
             let registered = ui.state.snapshot.catalog.engines.contains(&item.root);
-            let shown = middle_elide_path(&item.root, width - 46.0 - if registered { 136.0 } else { 0.0 }, 11.0);
-            ui.label_box(path, &format!("{id}::path"), &shown, UiStyle { flex_grow: 1.0, height: Some(26.0), text_color: MUTED, ..Default::default() }, 11.0);
+            ui.wrapped_label(card, &format!("{id}::path"), &WrappedLabel::new(&display_path(&item.root), width - 14.0, 11.0, 4), MUTED);
             if registered {
-                ui.button(path, &format!("HubRemoveEngine_{index}"), "Remove Installation", (Some(130.0), 24.0), DETAIL, true);
+                ui.button(card, &format!("HubRemoveEngine_{index}"), "Remove Installation", (Some(130.0), 24.0), DETAIL, !ui.state.offline.working());
             }
         }
     } else {
+        let toolbar = ui.row(body, "HubSettingsToolbar", Some(42.0), CLEAR);
         ui.button(toolbar, "HubAddScanDir", "+ Add Scan Folder…", (Some(145.0), 30.0), PINK, ui.state.state_error.is_none());
         ui.button(toolbar, "HubScanRefresh", "Refresh", (Some(74.0), 30.0), CARD, true);
         for (index, path) in ui.state.snapshot.catalog.scan_dirs.iter().enumerate().skip(ui.state.offset) {
