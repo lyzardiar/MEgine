@@ -9,7 +9,7 @@
 
 ## 定向验证
 
-单包验证使用共享 `target/`。隔离工作树在验证期间采用组合候选 `0d31a31183dd490280ce62af92391510359bd2a9` 的 Editor 源码，包含创建单 `79b914c`、本单 `7ffb10e` 和布局单 `0d31a31`。合入后的父分支可直接复跑。
+单包验证使用共享 `target/`。组合候选包含创建单 `79b914c`、本单 `7ffb10e` 和布局单 `0d31a31183dd490280ce62af92391510359bd2a9`。定向测试源码与布局修复提交 `07316242e5367a54c0435a89e18c1e090891eba3` 一致，合入后的父分支可直接复跑。
 
 | 命令或操作 | 实际结果 |
 | --- | --- |
@@ -18,10 +18,14 @@
 | 提交门禁 `scripts/check-arch.py` | 退出 0，25 个 crate，24 条文件长度软警告。首次触发 `controls.rs` 1000 行硬上限，合并到原输入分派行后通过。 |
 | `git merge-tree --write-tree 7ffb10e 79b914c` 与 `git merge-tree --write-tree 7ffb10e 0d31a31` | 均退出 0。 |
 | `cargo check -p me-editor --tests --message-format=short` @ `0d31a31` | 退出 1。9 条诊断均来自布局文件 `crates/me-editor/src/inspector_standard_controls/scrollbar.rs`。第 56 行调用 `kit::text` 时缺少 `FontKind` 参数，第 163 行测宽闭包缺少 `&str` 标注导致后续可变借用编译失败。 |
+| `cargo test -q -p me-editor --bin me-editor standard_inspector_scrollbar` | 退出 0，3 通过、0 失败，270 过滤。 |
+| `git merge-tree --write-tree 438498d 0731624` | 退出 0，树对象 `751c73df21df4ea28187ada6977eb4594ac312ee`。 |
 
 相关回归用例覆盖轴切换、矩形 Undo／Redo、重复选择、过期的拾取项、重绑、清空、Missing 稳定 ID、存活失效目标 Locate、Play 写入拦截、实际点击和键盘取消。
 
-为隔离布局编译故障，定向测试工作副本补入 `FontKind::Sans` 并将测宽闭包参数标注为 `&str`。该布局文件的 SHA-256 为 `67edcd8b007851578eccc9eac293d1227b1a6a1bb9387736bdbdf628339665af`。正式组合候选需要布局单提交这两处修复。
+定向测试前在工作副本补入 `FontKind::Sans` 并将测宽闭包参数标注为 `&str`。与布局单后续提交 `0731624` 对账，该文件 SHA-256 均为 `67edcd8b007851578eccc9eac293d1227b1a6a1bb9387736bdbdf628339665af`。临时工作副本已清理。
+
+原始定向日志位于 `tmp/docs-artifacts/subtask_94cc6e0d/me-editor-scrollbar-tests.log`，SHA-256 为 `c9902bb58f9beddc25720e8803640686ac311899ed5ae75c8d74da1ad01e7eaf`。
 
 ## 待批次验证
 
