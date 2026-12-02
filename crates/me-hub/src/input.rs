@@ -10,6 +10,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     let row_menu = state.row_menu.take();
     state.set_focus(id);
     if id.starts_with("HubCache") { return state.cache_action(id); }
+    if id.starts_with("HubOffline") { return state.offline_action(id); }
     if let Some(Modal::New(draft)) = &mut state.modal && let Some(card) = CARDS.iter().find(|card| card.id == id) {
         draft.template = card.template;
         state.modal_error = None;
@@ -30,6 +31,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubEmptyScanBtn" => page(state, Page::Scans),
         "HubAddScanDir" => state.open_prompt(Prompt::Scan),
         "HubAddEngineBtn" | "HubLocateMatching" => state.open_prompt(Prompt::Engine),
+        "HubImportOfflinePackage" if state.page == Page::Installs && state.modal.is_none() && state.state_error.is_none() => state.open_prompt(Prompt::OfflinePackage),
         "HubRelocateBtn" => state.open_prompt(Prompt::Relocate),
         "HubSceneOverridePickBtn" | "HubPickCompatibleScene" => state.open_prompt(Prompt::Scene),
         "HubRemoveRecordBtn" => state.open_prompt(Prompt::Remove),
@@ -44,6 +46,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubClearSearch" => { state.query.clear(); state.offset = 0; }
         "HubModalCancel" => {
             if matches!(&state.modal, Some(Modal::New(_))) { state.set_focus("HubNewProjectBtn"); }
+            if matches!(&state.modal, Some(Modal::Path { kind: Prompt::OfflinePackage, .. })) { state.set_focus("HubImportOfflinePackage"); }
             state.modal = None;
             state.modal_error = None;
         }
@@ -61,7 +64,9 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "NewProjCreateOpenBtn" => state.create(true),
         "NewProjBrowseBtn" => return Some(Effect::Browse(true)),
         "HubPathBrowse" => {
-            if let Some(Modal::Path { kind, .. }) = state.modal.as_ref() { return Some(Effect::Browse(kind.picks_folder())); }
+            if let Some(Modal::Path { kind, .. }) = state.modal.as_ref() {
+                return Some(if *kind == Prompt::OfflinePackage { Effect::BrowseOfflinePackage } else { Effect::Browse(kind.picks_folder()) });
+            }
         }
         "NewProjEngineNext" => {
             let count = state.snapshot.engines(Role::Cli).len().max(1);
@@ -212,7 +217,7 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
             } else if let Some(root) = state.row_menu.take() {
                 let index = state.visible_rows().position(|(_, row)| row.entry.root == root);
                 if let Some(index) = index { state.set_focus(&format!("ProjMenu_{index}")); }
-            } else if state.cache_escape() {}
+            } else if state.offline_escape() || state.cache_escape() {}
             else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
             else if state.engine_menu {
                 state.engine_menu = false;

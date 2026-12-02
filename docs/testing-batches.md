@@ -6363,3 +6363,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - HI-05／06 每次使用新的控制目录，保留其父目录和隔离状态目录。运行 `me-hub --state-dir <state> engine import <package> --phase-control <control> --pause-at <phase>`。省略 `--pause-at` 可只记录阶段。等 `<control>/<phase>.ron` 出现后核对其中的 `pid`、`cancellable` 和读字节数。创建同目录下的 `<phase>.continue` 可放行，创建 `<phase>.cancel` 可设置取消标志并放行。连接控制台的 Windows 实例也接收 Ctrl+C 或 Ctrl+Break。stdout 用于最终回执，阶段控制 I/O 诊断写入 stderr。
 - HI-05 在 `Extracting`、`Verified` 暂停时发取消，核对 `Cancelled`、退出 `6`，并比对操作前后的注册和旧安装指纹。在 `Registered` 发迟到取消，核对 `Installed`、退出 `0`，且登记存在。HI-06 分别等 `Extracting`、`Renamed`、`Registered` 标记后按 `pid` 终止原进程，两次执行 `me-hub --state-dir <state> engine recover`。核对前两处注册原字节保持且孤立目录被清理，`Registered` 保留一次合法登记，随后重试导入并验证匹配 Ready。
 - HI-07 运行 `me-hub --state-dir <state> --verify-hub-offline-ui <package> <output-dir>`，将控制目录、标准输出、退出码、离屏回执和指纹放在 `tmp/docs-artifacts/testing-batches/hub-offline-install/`。
+
+## Hub 离线安装界面与离屏入口（`subtask_9af8b646`）
+
+- `crates/me-hub/src/{installs_view.rs,installs_view/,state.rs,state/offline.rs,state/offline_tx.rs,input.rs,new_project_modal.rs,window.rs,headless_ui.rs,headless_offline.rs}` 接入文件预览、显式确认、字节进度、角色核验、提交区取消门禁、错误定位和恢复重试。State 直接绑定包与事务模块，并把 `Event`、`Report` 和恢复回执送回 Hub 线程。CLI 已接线 `headless_ui::verify_offline(store, package, output)`。
+- `cargo test --locked --offline -q -p me-hub --message-format=short offline_installs_ui_routes_and_headless_states` 定向通过 1/1。联合候选对真实 ZIP 元数据执行 `--verify-hub-offline-ui`，离屏 10/10，200 px 下目标路径分为 4 行。短相位、取消、恢复和双构建卡片由受控事务事件驱动。联合回执 `tmp/docs-artifacts/subtask_9af8b646/combined/hub-offline-ui.ron` 的 SHA-256 为 `80b9ae07931b1e91bf592791d6e9a8804cbdb9f9b5a4cce4919da52f06a4b8ce`。
+- 固定候选从已登记 A／B 的隔离 `state-dir` 运行 `me-hub --state-dir <dir> --verify-hub-offline-ui <package> <output>`。回执需满足 `registered_cards: true`、`real_preview: true`，并保留 200 px 路径换行。真实双包安装、中断恢复及 Ready 字段由 `task_43064184` 随 HI-01～07 验证。联调主要关注已登记卡片在发布短提交区的可浏览性，以及界面与 CLI 的诊断路径一致性。

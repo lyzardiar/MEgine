@@ -152,7 +152,8 @@ fn path_prompt(ui: &mut Ui<'_>, pane: UiNodeId, kind: Prompt, value: &str, dupli
         ui.label(pane, "HubRemoveRecord::confirm", "Remove the selected project from your Hub list?", TEXT, 12.0, 26.0);
     } else {
         let row = ui.row(pane, "HubPathField", Some(32.0), CLEAR);
-        ui.input(row, "HubPathInput", &clean_error_text(value), if kind == Prompt::Scene { "Project-relative scene path" } else { "Enter path" }, FieldStyle { grow: true, invalid: ui.state.modal_error.is_some(), enabled: true });
+        let placeholder = match kind { Prompt::Scene => "Project-relative scene path", Prompt::OfflinePackage => "Path to a .me-engine.zip package", _ => "Enter path" };
+        ui.input(row, "HubPathInput", &clean_error_text(value), placeholder, FieldStyle { grow: true, invalid: ui.state.modal_error.is_some(), enabled: true });
         ui.button(row, "HubPathBrowse", "Browse…", (Some(85.0), 28.0), CARD, true);
     }
     let mut detected = None;
@@ -165,7 +166,10 @@ fn path_prompt(ui: &mut Ui<'_>, pane: UiNodeId, kind: Prompt, value: &str, dupli
     let buttons = ui.row(pane, "HubPathModal::actions", Some(30.0), CLEAR);
     ui.button(buttons, "HubModalCancel", "Cancel", (Some(72.0), 28.0), CARD, true);
     if duplicate { ui.button(buttons, "HubRelocateMerge", "Focus Existing & Remove Old Missing Row", (Some(253.0), 28.0), PINK, true); }
-    else { ui.button(buttons, "ConfirmPath", if kind == Prompt::Remove { "Remove Record" } else { "Confirm" }, (Some(115.0), 28.0), PINK, kind == Prompt::Remove || !value.trim().is_empty()); }
+    else {
+        let label = match kind { Prompt::Remove => "Remove Record", Prompt::OfflinePackage => "Preview", _ => "Confirm" };
+        ui.button(buttons, "ConfirmPath", label, (Some(115.0), 28.0), PINK, kind == Prompt::Remove || !value.trim().is_empty());
+    }
     if detected.is_some() {
         ui.button(buttons, "HubImportDetected", "Import Detected Root", (Some(150.0), 28.0), CARD, true);
     }
