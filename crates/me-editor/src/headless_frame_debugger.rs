@@ -8,6 +8,7 @@ mod graph_checks;
 mod image_mask;
 mod stencil_checks;
 mod sprite_mask_authoring;
+mod sprite_mask_evidence;
 mod workspace_checks;
 
 use crate::compositor::{EditorCompositor, GameFrameStats};
@@ -31,6 +32,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = camera_stack_probe::run_if_requested(args) { return Some(result); }
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
     if let Some(result) = sprite_mask_authoring::run_if_requested(args) { return Some(result); }
+    if let Some(result) = sprite_mask_evidence::run_if_requested(args) { return Some(result); }
     let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil"))?;
     Some((|| {
         let flag = &args[index];
