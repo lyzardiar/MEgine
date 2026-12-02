@@ -5561,3 +5561,12 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## Canvas 图像遮罩夹具与事件真值联合审查 · task_1b5490a4
+
+**夹具验收未通过，P1 交付阻塞。** 在 `rewrite/v2` 的 `59977baa058c9918dde313e803645d9159733ed0`、可见提交历史、现有工作树和相关远端分支中未找到 `assets/canvas-image-mask/` 交付。两份子 QA 结果合并为同一缺件项，影响纹理及生成脚本、`MaskUiAtlas`、`Main`、`WorldTilt`、`repros/mask_flow.ron`、两档真值文件和配对侧车。审批的规格 §6 在主工作区含未提交修改，本次审查使用其 SHA-256 `d1d95c79cc222fbcb5c64547bacf5febf9a4a6b214c9006b2d4a4723823c8179`。
+
+- **静态合同**。UUIDv5 URL 结果 `64381239-5983-52ec-aef0-f8ee9d203d89`。21 步静态核算为 17 Click、2 Cancel，泄漏和被取消目标的点击均为 0。960×540 的四个点击坐标与 1280×720 的 `0.75×` 缩放一致。`ReceiverInvalid` 及 IME 清理是独立 Editor 专项。
+- **CGE 复用范围**。`42cfd2c96475304dc9519c8c04193e6c8ace776a` 的独立工作树干净，`python -B scripts/verify-canvas-graphic-effects.py --help` 退出 `0`，已核对原 `--compare` 入口并登记脚本与清单指纹。遮罩双端／CGE 实跑、资产配对、纹理复生成及逐像素验收缺少输入。待夹具提交通过复审后，交 `task_3f81d152` 固定同源 Release 双端。
+
+实际命令、退出码与证据见主仓 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/review.json`，回执 SHA-256 `2a0fec7c1b8d14aebef753786b3fa0627f65c0756c8f4c293014ade8466ad623`。复核脚本退出 `0`，缺件判定仍为 P1。
