@@ -6879,6 +6879,21 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 
 当前环境未达到旧基线门禁。两版传输轮询代码一致，短路径实测 p95 差 0.470 ms，VM 直接探针分别为 0.171 和 0.120 ms。测量前后独立 Win32 `Sleep(1)` 探针多落在约 15–16 ms，共享 DAP 服务采用 1 ms 定时轮询。证据指向共同的等待与往返路径，尚未单独定位每个等待阶段。D12 归程序侧继续定位，同一冻结 Editor 的 `task_7b760de8` 放行保留至 D12 复审通过。[旧基线原始样本](../tmp/docs-artifacts/d12-135208504515/a/latency-report.ron) · [冻结候选原始样本](../tmp/docs-artifacts/d12-135208504515/b/latency-report.ron)
 
+### D12 修复候选复验 · `559eb68`
+
+**Windows x64 Release 复审通过，放行 `task_7b760de8`。** 当前分支包含 `rewrite/v2@72995a9` 和 D12 修复 `9ff9106`，保留 `8eab950` 及上方首轮、短路径失败记录。试合并与差异检查均退出 0。用共享缓存运行 `cargo build --locked --offline --release -p me-editor --message-format=json-render-diagnostics`，构建和 Editor 角色核验均退出 0。冻结 Editor SHA-256 为 `633eff0e4370e1d22eaf268d8b3bf624c74d49fa8863bd64ad8d5ff4a81cb414`。[候选清单](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/release-559eb68/candidate.json) · [同一 Editor 交接](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/release-559eb68/editor-handoff-task_7b760de8.json)
+
+| 串行短路径对照 | 首帧 | 暖采样 | p95 | 退出码 |
+| --- | ---: | ---: | ---: | ---: |
+| 环境对照 `2b0d06e` | 106.322 ms | 20 | 109.454 ms | 101 |
+| 原冻结 Editor `fce6b82` | 81.828 ms | 20 | 109.305 ms | 101 |
+| 修复候选 `559eb68` | 0.400 ms | 20 | **0.450 ms** | **0** |
+
+- 同一短路径 `tmp/docs-artifacts/d12r-151708692787/` 下依次执行三个冻结 Editor 的 `--nographics --verify-script-debugger anchor|before|fixed`。旧版均命中原延迟门禁。修复版 20 个暖样本最大 0.456 ms，`DebugMover.ts:21` 的 Locals `rawDelta=0.5` 断言通过，DAP S1–S9 通过，挂栈时 Stop 为 1.731 ms。三组逐次记录、实际 argv／退出码及原始报告 SHA-256 均收入回执。[Release 回执](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/release-559eb68/receipt.json)
+- 同一 Editor 执行 `--nographics --verify-script-hot-reload hr` 退出 0。既有入口随 HR-06 运行整套夹具。HR-06 的 Editor 手动 Step、DAP 恢复／重绑及挂栈 Stop 三项通过。DAP 暂停与 F2 保持旧代、零提交，F3 一次发布，A／B／U 为 Rev2／Rev2／Rev1，A 的 X=12，重绑后的 `sharedDelta=10`，F2／F3 各派发一次。Pending Stop 零提交，恢复作者坐标、速度、选中项、脏标与 Undo／Redo，重开再从 F1 启动。退休回调的写入与日志禁用诊断随回执保留。
+- 复核原候选及 73 个夹具／驱动文件的指纹后，沿用原 HR-01～05、生命周期、Player F2／F3 和 42 项动画证据。D12 唤醒路径由 Editor DAP 桥接启用，Player 会话保留空调试钩子。[复用核对](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/release-559eb68/reuse-audit.json)
+
+
 ## 2D 相机堆叠主屏计划、世界合成与帧调试（`subtask_85f507a2`）
 
 - `crates/me-render/src/camera_stack_2d.rs` 和 `camera_stack_2d/` 提供运行时组件、主屏计划、诊断及提交接口。调用方提供候选实体的文档稳定 ID、层级顺序、活动状态和目标分类，提供世界及光照实体的场景层，并按计划顺序准备各相机的 WorldSpace／ScreenSpaceCamera 画布包及一个全局 Overlay 包。由 `plan_camera_stack_2d` 使用设备限制构建计划，常规渲染和 `capture_camera_stack_2d` 共用 `CameraStackDrawInput2D`。
