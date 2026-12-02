@@ -104,6 +104,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod polygon_collider_tests;
+#[cfg(test)]
 mod physics_3d_tests;
 #[cfg(test)]
 mod script_tests;
@@ -125,7 +127,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 33;
+pub const SCENE_SCHEMA_VERSION: u32 = 34;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -524,7 +526,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
-        collider_2d: world.get::<Collider2D>(e).copied(),
+        collider_2d: world.get::<Collider2D>(e).cloned(),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),
