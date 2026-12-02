@@ -1,0 +1,25 @@
+(
+    schema_version: 30,
+    name: "OverlayDouble",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 0.9, fov_y_degrees: 60.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), near: 0.01, far: 100.0, active: true)),
+        ),
+        (
+            stable_id: 2, name: "Canvas", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ConstantPixelSize, scale_factor: 2.0)),
+        ),
+        (
+            stable_id: 10, name: "ProjectionHost", tag: "", parent_id: Some(2), sibling_index: 10,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40, -40), size_delta: (40, 24), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), draw_mode: Simple, raycast_target: false)),
+            ui_shadow: Some((enabled: true, color: (1.0, 0.0, 0.0, 1.0), offset: (8.0, 8.0))),
+            ui_outline: Some((enabled: true, color: (0.0, 1.0, 1.0, 1.0), width: 2.0)),
+        ),
+    ],
+)
