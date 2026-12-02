@@ -42,7 +42,7 @@
         (
             stable_id: 24, name: "Txt_Clipped", tag: "", parent_id: Some(23), sibling_index: 24,
             translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
-            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, -15.0), size_delta: (200.0, 100.0))),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, -8.0), size_delta: (200.0, 100.0))),
             ui_text: Some((text: "第一行纯文字\n<link=\"clip_half\">半裁边链</link>\n<link=\"clip_out\">全裁外链</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
             ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
         ),

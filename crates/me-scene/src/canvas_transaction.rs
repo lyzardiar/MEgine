@@ -199,7 +199,11 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
-    component.validate_author_value()?;
+    // A mode edit may retain an invalid ratio already loaded from an archive.
+    if !matches!(component.as_ref(), CanvasComponentEdit::AspectRatioFitter(Some(value))
+        if live.get::<AspectRatioFitter>().is_some_and(|old| old.aspect_ratio.to_bits() == value.aspect_ratio.to_bits())) {
+        component.validate_author_value()?;
+    }
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),

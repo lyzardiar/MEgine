@@ -1,5 +1,7 @@
 //! Replay a scene through the Editor Game routing and offscreen presentation.
 
+mod text_links;
+
 use super::{Editor, Result, require, write_ron};
 use crate::{game_input::{GameViewportMetrics, game_viewport_metrics}, keyboard::EditorKeyInput};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
@@ -11,6 +13,7 @@ use std::{fs, path::Path};
 use winit::keyboard::KeyCode as NativeKey;
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = text_links::run_if_requested(args) { return Some(result); }
     let index = args.iter().position(|arg| arg == "--canvas-stack-probe")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--canvas-stack-probe requires --nographics")?;
@@ -25,7 +28,6 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
             ..Default::default() })?;
         let mut editor = Editor::new(gpu, std::path::absolute(project)?);
         editor.load(scene)?;
-        editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         run(&mut editor, [width.parse()?, height.parse()?], Path::new(script), Path::new(output), debug, replay_step)
     })())
 }
@@ -33,47 +35,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
 fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug: bool, replay_step: Option<usize>) -> Result {
     let source = fs::read_to_string(script)?;
     let probe: CameraStackProbe = ron::from_str(source.trim_start_matches('\u{feff}'))?;
-    editor.state.enter_play_mode(&mut editor.app);
-    editor.state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
-    editor.state.dock.maximized = None;
-    editor.state.game_window_focus(&mut editor.app, true);
-    let (mut slot, mut tree) = game_slot(editor, size);
+    let (mut slot, mut tree) = start_game(editor, size)?;
     for (index, frame) in probe.frames.into_iter().enumerate() {
         let events = frame.events(script)?;
         if !frame.before.is_empty() {
             for edit in frame.before { edit.apply(&mut editor.app.world)?; }
             editor.state.sync_game_slot(&mut editor.app, slot);
         }
-        let mut dt = 0.0;
-        for event in events {
-            match event {
-                CanvasEvent::Resize(w, h) => { (slot, tree) = game_slot(editor, [w, h]); }
-                CanvasEvent::Dpi(dpi_scale) => {
-                    let metrics = game_viewport_metrics(&editor.app.world);
-                    editor.app.world.insert_resource(GameViewportMetrics { dpi_scale, ..metrics });
-                    editor.state.sync_game_slot(&mut editor.app, slot);
-                }
-                CanvasEvent::Pointer(action, Some(position)) => {
-                    editor.state.game_pointer(&tree, position, action);
-                    editor.state.flush_game_pointer(&mut editor.app);
-                }
-                CanvasEvent::Key { key, phase, modifiers } => {
-                    let code = Some(native_key(key)?);
-                    let mut edge = |pressed, repeat| editor.controls.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text: None },
-                        modifiers, &mut editor.state, &mut editor.app);
-                    match phase {
-                        KeyPhase::Tap => { edge(true, false); edge(false, false); }
-                        KeyPhase::Down => { edge(true, false); }
-                        KeyPhase::Repeat => { edge(true, true); }
-                        KeyPhase::Up => { edge(false, false); }
-                    }
-                }
-                CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
-                CanvasEvent::FocusLost => editor.state.game_window_focus(&mut editor.app, false),
-                _ => return Err("unsupported Editor camera stack probe event".into()),
-            }
-        }
-        editor.state.flush_game_input_frame(&mut editor.app, dt, &[], None);
+        replay_inputs(editor, &mut slot, &mut tree, events)?;
         for entry in editor.state.console_logs.drain(..) {
             if let Some(reason) = entry.message.strip_prefix("Canvas pointer canceled in Game: Some(").and_then(|reason| reason.strip_suffix(')')) {
                 println!("Canvas cancel: reason={}", if reason == "ViewUnavailable" { "ZeroViewport" } else { reason });
@@ -96,6 +65,50 @@ fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug:
         image::save_buffer(output.join("preview.png"), &rgba, view.texture().width(), view.texture().height(), image::ColorType::Rgba8)?;
         write_ron(&output.join("report.ron"), capture.report())?;
     }
+    Ok(())
+}
+
+fn start_game(editor: &mut Editor, size: [u32; 2]) -> Result<(UiRect, UiTree)> {
+    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.state.enter_play_mode(&mut editor.app);
+    require(editor.state.is_playing, "Editor Game replay could not enter Play")?;
+    editor.state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
+    editor.state.dock.maximized = None;
+    editor.state.game_window_focus(&mut editor.app, true);
+    Ok(game_slot(editor, size))
+}
+
+fn replay_inputs(editor: &mut Editor, slot: &mut UiRect, tree: &mut UiTree, events: Vec<CanvasEvent>) -> Result {
+    let mut dt = 0.0;
+    for event in events {
+        match event {
+            CanvasEvent::Resize(w, h) => { (*slot, *tree) = game_slot(editor, [w, h]); }
+            CanvasEvent::Dpi(dpi_scale) => {
+                let metrics = game_viewport_metrics(&editor.app.world);
+                editor.app.world.insert_resource(GameViewportMetrics { dpi_scale, ..metrics });
+                editor.state.sync_game_slot(&mut editor.app, *slot);
+            }
+            CanvasEvent::Pointer(action, Some(position)) => {
+                editor.state.game_pointer(tree, position, action);
+                editor.state.flush_game_pointer(&mut editor.app);
+            }
+            CanvasEvent::Key { key, phase, modifiers } => {
+                let code = Some(native_key(key)?);
+                let mut edge = |pressed, repeat| editor.controls.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text: None },
+                    modifiers, &mut editor.state, &mut editor.app);
+                match phase {
+                    KeyPhase::Tap => { edge(true, false); edge(false, false); }
+                    KeyPhase::Down => { edge(true, false); }
+                    KeyPhase::Repeat => { edge(true, true); }
+                    KeyPhase::Up => { edge(false, false); }
+                }
+            }
+            CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
+            CanvasEvent::FocusLost => editor.state.game_window_focus(&mut editor.app, false),
+            _ => return Err("unsupported Editor Game replay event".into()),
+        }
+    }
+    editor.state.flush_game_input_frame(&mut editor.app, dt, &[], None);
     Ok(())
 }
 

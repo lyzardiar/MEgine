@@ -12,7 +12,9 @@ pub(crate) fn allows_rect_field(app: &App, entity: Entity, field: &str) -> bool 
         "RectHeight" | "RectTop" | "RectBottom" => Some(1),
         _ => None,
     };
-    if size_axis.is_some_and(|axis| content_fit::source(app, entity, axis) == Source::SelfFitter) { return false; }
+    if size_axis.is_some_and(|axis| matches!(content_fit::source(app, entity, axis), Source::SelfFitter | Source::AspectRatioFitter)) { return false; }
+    if let Some(axis) = match field { "RectPosX" => Some(0), "RectPosY" => Some(1), _ => None }
+        && frame(&app.world).and_then(|frame| frame.aspect_fit_status(entity)).is_some_and(|status| status.position_sources[axis] == Source::AspectRatioFitter) { return false; }
     let Some((_, group)) = driven_parent(app, entity) else { return true };
     let rect = app.world.get::<RectTransform>(entity).unwrap();
     match field {
@@ -90,7 +92,7 @@ fn move_slot(state: &mut EditorState, app: &mut App, entity: Entity, after: bool
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
-    if content_fit::handle(name, state, app, entity) { return true; }
+    if aspect::handle(name, state, app, entity) || content_fit::handle(name, state, app, entity) { return true; }
     match name {
         GROUP_FOLD | ELEMENT_FOLD => {
             let fold = if name == GROUP_FOLD { GROUP_FOLD } else { ELEMENT_FOLD };
