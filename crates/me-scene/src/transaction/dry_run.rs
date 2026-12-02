@@ -161,6 +161,9 @@ impl TransactionLog {
                     mutations += 1;
                     let entity = Entity::from_bits(*entity_bits);
                     if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    if let CanvasComponentEdit::Text(Some(text)) = component.as_ref() && let Err(err) = text.validate_inline_sprite_bindings() {
+                        errors.push(err.to_string());
+                    }
                     lighting.canvas_edit(entity, component);
                 }
                 SceneOp::SetName { entity_bits, .. }

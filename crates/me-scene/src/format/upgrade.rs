@@ -35,6 +35,7 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
 
 pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
+    let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
     let legacy_audio = scene.schema_version < AUDIO_SCHEMA_VERSION;
     match scene.schema_version {
@@ -75,7 +76,9 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             record.audio_source = None;
             record.audio_listener = None;
         }
-        if legacy_text {
+        // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
+        let transitional_inline_text = shared_inline_fixture_version && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
+        if legacy_text && !transitional_inline_text {
             if let Some(text) = &mut record.ui_text { text.rich_text = false; }
             record.ui_text_links = None;
         }
