@@ -93,7 +93,7 @@ impl DapServer {
     }
 
     /// Calls `wake` on the I/O thread after successfully enqueueing an engine
-    /// message. Use a nonblocking signal to schedule the engine's queue drain.
+    /// message and after closing the engine input channel. Use a nonblocking signal.
     pub fn start_with_wake(port: u16, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(Self, EngineEndpoint), DapError> {
         Self::bind_with_wake(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), wake)
     }
@@ -117,9 +117,13 @@ impl DapServer {
             detach: AtomicU64::default(), overflow: AtomicU64::default() });
         let listener = Registered::new(listener, &control, Event::readable(LISTENER))?;
         let worker_control = Arc::clone(&control);
+        let wake_on_exit = Arc::clone(&wake);
         let inbox = Inbox { tx: in_tx, count: Arc::default(), wake };
         let worker = thread::Builder::new().name("me-script-dap".into())
-            .spawn(move || serve(listener, &worker_control, inbox, out_rx))?;
+            .spawn(move || {
+                serve(listener, &worker_control, inbox, out_rx);
+                wake_on_exit();
+            })?;
         let endpoint = EngineEndpoint { rx: in_rx, tx: Some(out_tx), control: Arc::clone(&control) };
         Ok((Self { address, control, worker: Some(worker) }, endpoint))
     }

@@ -319,15 +319,15 @@ impl DebugRuntime {
         let (top, _) = inspector.stack_trace(0, Some(1));
         let Some(frame) = top.first() else { return false; };
         let pause_id = allocate(&self.next_handle);
-        let stop = DebugStop { pause_id, reason, location: frame.location.clone(), hit_at, function: frame.name.clone(), entity: self.entity.get(), site_id: frames.last().and_then(|frame| frame.site), exception, uncaught };
         self.hook.borrow_mut().on_paused();
-        let transport = {
+        let (stop, transport) = {
             let mut control = self.shared_control().borrow_mut();
             control.pause = false;
             control.step = None;
             control.refresh_flag();
+            let stop = DebugStop { pause_id, reason, location: frame.location.clone(), hit_at, emitted_at: Instant::now(), function: frame.name.clone(), entity: self.entity.get(), site_id: frames.last().and_then(|frame| frame.site), exception, uncaught };
             control.send(ScriptDebugEvent::Stopped(stop.clone()));
-            control.transport.clone()
+            (stop, control.transport.clone())
         };
         let action = if let Some(transport) = transport {
             let mut heartbeat = Instant::now() + KEEP_ALIVE;
