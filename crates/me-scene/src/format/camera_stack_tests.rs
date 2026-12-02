@@ -61,7 +61,8 @@ fn camera_stack_ron_bin_and_play_snapshot_preserve_order_and_missing() {
         shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]] }, ..Collider2D::default()
     });
     authored.entities[1].rect_transform = Some(SerializedRectTransform::default());
-    authored.entities[1].ui_text = Some(UiText { text: "<link=open>Open</link>".into(), rich_text: true, ..Default::default() });
+    authored.entities[1].ui_text = Some(UiText { text: "<link=open>Open <sprite=coin></link>".into(), rich_text: true, inline_sprites_enabled: true,
+        inline_sprite_bindings: vec![crate::InlineSpriteBinding { key: "coin".into(), alt: "Coin".into(), ..Default::default() }], ..Default::default() });
     authored.entities[1].ui_text_links = Some(UiTextLinks { interactable: false, ..Default::default() });
     let text = ron::to_string(scene_for_save(&authored).unwrap().as_ref()).unwrap();
     assert!(text.contains("camera_stack_2d"));

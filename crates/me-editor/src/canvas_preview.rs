@@ -17,7 +17,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
+use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,7 @@ pub(crate) struct CanvasPreview {
     pub(crate) tiles: TileAssets,
     pub(crate) tile_brush_active: bool,
     asset_index_revision: u64,
+    sprite_assets_epoch: u64,
     catalog_stamp: Option<SystemTime>,
     refresh_check: Option<Instant>,
     preview_cache: Option<CookCache>,
@@ -101,6 +102,7 @@ impl CanvasPreview {
 
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         self.refresh_assets_if_changed(state, renderer);
+        CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
     }
 
@@ -272,6 +274,7 @@ impl CanvasPreview {
 
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {
         if self.project_root != state.project_root {
+            self.sprite_assets_epoch += 1;
             if !self.project_root.as_os_str().is_empty() {
                 if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Project assets changed")); }
                 renderer.reset_sprite_assets();
@@ -300,6 +303,7 @@ impl CanvasPreview {
         let sprite_assets_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok())
             .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed() || assets.normal_files_changed());
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
+            self.sprite_assets_epoch += 1;
             if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
