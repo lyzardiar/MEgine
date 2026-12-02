@@ -1,4 +1,4 @@
-//! Frozen Canvas effects, image mask and particle collision layouts (MSCENE31–33).
+//! Frozen Canvas effects, image mask, particle collision and sub-emitter layouts (MSCENE31–34).
 
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 
@@ -6,7 +6,8 @@ use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
-struct EntityV31<M, C> {
+#[cfg_attr(test, derive(Default))]
+struct EntityV31<M, P> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -49,7 +50,7 @@ struct EntityV31<M, C> {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<ParticleV23<C>>,
+    particle_system_2d: Option<P>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -77,12 +78,12 @@ struct EntityV31<M, C> {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
-struct SceneV31<M, C = ()> {
+struct SceneV31<M, P = ParticleV23> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV31<M, C>>,
+    entities: Vec<EntityV31<M, P>>,
 }
 
 pub(in crate::format) fn decode_bin_v31_canvas(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -100,14 +101,20 @@ pub(in crate::format) fn decode_bin_v32(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v33(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, ParticleCollisionV31>, Error>(payload)
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, ParticleV23<ParticleCollisionV31>>, Error>(payload)
         .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if scene.schema_version != 33 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(into_current(scene, |mask| mask))
 }
 
-fn into_current<M, C>(scene: SceneV31<M, C>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset
-where ParticleV23<C>: Into<SerializedParticleSystem2D> {
+pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, SerializedParticleSystem2D>, Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 34 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |mask| mask))
+}
+
+fn into_current<M, P: Into<SerializedParticleSystem2D>>(scene: SceneV31<M, P>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
@@ -175,4 +182,26 @@ where ParticleV23<C>: Into<SerializedParticleSystem2D> {
             sprite_mask_2d: None,
         }).collect(),
     }
+}
+
+#[test]
+fn mscene34_preserves_particle_subemitters_when_upgraded() {
+    use me_vfx::{ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
+    let mut particle = SerializedParticleSystem2D::default();
+    particle.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D { target: ParticleSubEmitterTarget2D::Entity(2), count: 3 });
+    let legacy = SceneV31::<Option<SerializedUiMask>, SerializedParticleSystem2D> {
+        schema_version: 34, name: "Legacy sub emitters".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![
+            EntityV31 { stable_id: 1, particle_system_2d: Some(particle.clone()), ..Default::default() },
+            EntityV31 { stable_id: 2, particle_system_2d: Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), ..Default::default() },
+        ],
+    };
+    let payload = rkyv::to_bytes::<Error>(&legacy).unwrap();
+    let mut bytes = b"MSCENE34".to_vec();
+    bytes.extend_from_slice(&payload);
+    let scene = binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities[0].particle_system_2d.as_ref(), Some(&particle));
+    assert!(scene.entities[1].particle_system_2d.as_ref().unwrap().trigger_only);
+    assert!(scene.entities.iter().all(|record| record.sprite_mask_2d.is_none()));
 }

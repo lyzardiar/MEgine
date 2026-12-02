@@ -1,5 +1,6 @@
 use crate::physics_3d_joints_replay::ReplayCase;
 use me_base::Vec2;
+use me_scene::particle_subemitter_evidence::{Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -7,6 +8,9 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--frames N] [--particle-2d-collision-report JSON]
+                 [--particle-2d-subemitters-report JSON --scene PATH]
+                 [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
+                 [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
@@ -52,6 +56,8 @@ pub struct Options {
     pub platformer_state_report: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
+    pub particle_2d_subemitters_report: Option<PathBuf>,
+    pub particle_2d_budgets: Budgets,
     pub audio_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
@@ -91,6 +97,8 @@ impl Options {
             platformer_state_report: None,
             camera_follow_report: None,
             particle_2d_collision_report: None,
+            particle_2d_subemitters_report: None,
+            particle_2d_budgets: Budgets::default(),
             audio_report,
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
@@ -133,6 +141,8 @@ impl Options {
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
+                "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
+                STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
@@ -172,7 +182,7 @@ impl Options {
                 }
                 if options.capture.is_some() || output_dir.is_some() || options.frame_debug_capture.is_some()
                     || options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.audio_report.is_some()
-                    || options.particle_2d_collision_report.is_some() || options.physics_2d_joints_state.is_some()
+                    || options.particle_2d_collision_report.is_some() || options.particle_2d_subemitters_report.is_some() || options.physics_2d_joints_state.is_some()
                     || options.platformer_state_report.is_some() || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some()
                     || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some()
                 {
@@ -205,7 +215,8 @@ impl Options {
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
-            (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none() && options.screen_reader_replay.is_none() => return Err("--nographics requires --out DIR".into()),
+            (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
+                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -301,11 +312,26 @@ impl Options {
                 return Err("--particle-2d-collision-report requires a distinct output path".into());
             }
         }
+        if let Some(report) = &options.particle_2d_subemitters_report {
+            if options.scene.is_none() || !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+                return Err("--particle-2d-subemitters-report requires --scene and a JSON output file".into());
+            }
+            if options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
+                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--particle-2d-subemitters-report requires a continuous fixed-step replay without input".into());
+            }
+            if [&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report,
+                &options.sprite_skin_report, &options.particle_2d_collision_report].into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--particle-2d-subemitters-report requires a distinct output path".into());
+            }
+        } else if !options.particle_2d_budgets.is_default() {
+            return Err("particle budget flags require --particle-2d-subemitters-report".into());
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -451,6 +477,30 @@ mod tests {
         assert_eq!(options.capture, Some(PathBuf::from("tmp/docs-artifacts/M1/player_pbr.png")));
         assert_eq!(options.frames, 7);
         assert_eq!(options.clicks, [Vec2::new(1.0, 2.0)]);
+    }
+
+    #[test]
+    fn subemitter_report_accepts_zero_step_and_rejects_other_replay_modes() {
+        let base = ["--particle-2d-subemitters-report", "proof.json", "--scene", "case.mscene.ron"];
+        let options = parse(&[&base[..], &["--nographics", "--frames", "0", STEP_BUDGET, "2", SESSION_CAPACITY, "0", COLLISION_QUERY_BUDGET, "0"]].concat())
+            .unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.frames, 0);
+        assert!(options.capture.is_none());
+        assert!(!options.particle_2d_budgets.is_default());
+        for extra in [
+            &["--canvas-event-script", "events.ron"][..], &["--simulate-click", "1,1"], &["--particle-2d-collision-report", "proof.json"],
+            &["--canvas-screen-reader-script", "events.ron", "--canvas-screen-reader-report", "reader.json"],
+            &[STEP_BUDGET, "4097"], &[STEP_BUDGET, "1", STEP_BUDGET, "2"],
+        ] {
+            assert!(parse(&[&base[..], extra].concat()).is_err(), "{extra:?}");
+        }
+        assert!(parse(&base[..2]).is_err());
+        assert!(parse(&[STEP_BUDGET, "2"]).is_err());
+        assert!(parse(&[&base[..], &["--particle-2d-collision-report", "old.json"]].concat()).is_ok());
+        let legacy = parse(&["--particle-2d-collision-report", "old.json", "--frames", "0"]).unwrap().unwrap();
+        assert!(legacy.is_headless());
+        assert!(legacy.particle_2d_subemitters_report.is_none());
     }
 }
 

@@ -165,6 +165,11 @@ impl ScriptHost {
         self.debugger_stopped()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn debugger_reload_gate(&self) -> Option<ScriptReloadGate> {
+        self.vm.script.debug.as_ref()?.reload_gate()
+    }
+
     /// Consume a runtime-slot fault signal for the Editor's Error Pause toggle.
     pub fn take_error_pause_request(&mut self) -> bool { std::mem::take(&mut self.diagnostics.pause_requested) }
 }

@@ -23,6 +23,21 @@ fn assert_components(world: &World, mask_entity: Entity, receiver: Entity, autho
 }
 
 #[test]
+fn sprite_mask_acceptance_fixtures_load_through_scene_reader() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sprite-mask-2d/assets/scenes");
+    for name in ["Range", "Ties", "Overlap", "Mirror", "Threshold", "Mixed", "Legacy"] {
+        let path = fixtures.join(format!("{name}.mscene.ron"));
+        let scene = load_scene_ron(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let masks = scene.entities.iter().filter_map(|entity| entity.sprite_mask_2d.as_ref()).collect::<Vec<_>>();
+        assert_eq!(masks.is_empty(), name == "Legacy", "{name}");
+        for mask in masks {
+            assert!(mask.range_enabled, "{name}");
+            assert_eq!((mask.lower.order_in_layer, mask.upper.order_in_layer), (-2, 2), "{name}");
+        }
+    }
+}
+
+#[test]
 fn sprite_mask_reads_original_mscene33_and_omits_default_ron_fields() {
     let legacy = include_bytes!("fixtures/sprite_mask_v33.bin");
     let ron = include_str!("fixtures/sprite_mask_v33.ron");

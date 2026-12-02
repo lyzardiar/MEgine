@@ -92,8 +92,8 @@ impl CanvasPreview {
     }
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
-        let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
-        ParticleDrawFrame2D::prepare_preview(preview.order, preview.config, preview.quads, renderer, &mut self.assets, &state.project_root)
+        let batches = crate::particle_preview::scene_batches(state, app, 0).map(|batch| (batch.order, batch.config, batch.quads));
+        ParticleDrawFrame2D::prepare_preview_emitters(batches, renderer, &mut self.assets, &state.project_root)
             .expect("Editor particle assets use the missing Sprite fallback")
     }
 
@@ -298,6 +298,9 @@ impl CanvasPreview {
         let sprite_assets_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok())
             .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed() || assets.normal_files_changed());
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
+            if state.tools.frame_dbg.session.as_ref().is_some_and(|session| !session.retains_sprite_bindings()) {
+                state.close_frame_debugger(Some("Render assets reloaded"));
+            }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();

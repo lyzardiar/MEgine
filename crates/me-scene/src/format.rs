@@ -96,6 +96,8 @@ mod lighting_2d_tests;
 #[cfg(test)]
 mod particle_2d_tests;
 #[cfg(test)]
+mod particle_subemitter_tests;
+#[cfg(test)]
 mod prefab_instance_tests;
 #[cfg(test)]
 mod layout_tests;
@@ -127,7 +129,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 34;
+pub const SCENE_SCHEMA_VERSION: u32 = 35;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -439,7 +441,8 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some()
+        || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -628,14 +631,21 @@ pub fn instantiate_prefab(
 
 /// Instantiate a Prefab and retain the source stable ID for each spawned entity.
 pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
-    let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None) {
+    let map = match crate::particle_references::validate_prefab_closure(&prefab.entities)
+        .and_then(|()| spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None))
+    {
         Ok(map) => map,
         Err(err) => {
             tracing::warn!(%err, "prefab instantiation rejected");
             return HashMap::new();
         }
     };
-    if prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings {
+        let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
+        crate::particle_references::remap_live(world, map.values().copied(), &ids);
+    }
     for ov in overrides {
         for &e in map.values() {
             let matches = world

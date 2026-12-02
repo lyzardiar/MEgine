@@ -31,6 +31,7 @@ pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
 mod prefab_particle_fields;
+mod particle_references;
 pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 pub mod camera_follow_2d;
@@ -101,4 +102,5 @@ impl Plugin for SceneParticlePlugin2D {
 }
 
 pub mod particle_collision_evidence;
+pub mod particle_subemitter_evidence;
 pub mod toggle_group;

@@ -21,9 +21,8 @@ fn frames(origin: &ScriptLogOrigin) -> Vec<Frame> {
     let source = origin.source_location.clone().or_else(|| Some(SourceLocation {
         script_path: origin.script_path.clone(), line: origin.line?, col: origin.col.unwrap_or(0),
     }));
-    if let Some(source) = source.filter(|source| source.line > 0)
-        && frames.is_empty()
-    {
+    if let Some(source) = source.filter(|source| source.line > 0) && (frames.is_empty() || origin.hook.starts_with("hotReload/")) {
+        frames.retain(|frame| frame.source != source);
         frames.insert(0, Frame { function: origin.hook.clone(), source });
     }
     frames
