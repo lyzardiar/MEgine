@@ -137,7 +137,8 @@ fn archive(project: &Path, out: &Path) -> Result<Value> {
         let joints = |scene: &me_scene::SceneAsset| scene.entities.iter().map(|record| (record.stable_id, record.fixed_joint_3d, record.hinge_joint_3d)).collect::<Vec<_>>();
         require(joints(&before) == joints(&after), "serialized joint content changed")?;
     }
-    require(fs::read(&bin).map_err(io)?.starts_with(b"MSCENE28"), "current binary should use MSCENE28")?;
+    let magic = format!("MSCENE{:02}", me_scene::SCENE_SCHEMA_VERSION);
+    require(fs::read(&bin).map_err(io)?.starts_with(magic.as_bytes()), format!("current binary should use {magic}"))?;
     require(fs::read(project.join(BROKEN)).map_err(io)? == original_source && fs::read(project.join(format!("{BROKEN}.meta"))).map_err(io)? == original_meta, "roundtrip modified staged source or sidecar")?;
     Ok(json!({"schema": before.schema_version, "sidecar_unchanged": true}))
 }

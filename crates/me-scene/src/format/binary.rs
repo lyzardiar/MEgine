@@ -73,14 +73,16 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         return upgrade_scene(legacy::decode_bin_v26(payload)?);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V25) {
-        let original = legacy::decode_bin_v25(payload);
-        let audio = legacy::decode_bin_v25_audio(payload).ok();
-        let fonts = legacy::decode_bin_v25_font(payload).ok();
-        let mut variants = audio.into_iter().chain(fonts).chain(original.as_ref().ok().cloned());
-        let Some(scene) = variants.next() else { return upgrade_scene(original?); };
-        if variants.any(|other| other != scene) {
-            return Err(SceneFormatError::Binary("ambiguous MSCENE25 scene layout".into()));
-        }
+        // The audio and Canvas font branches shared this magic with Sprite normal.
+        // Their readers require a byte-for-byte re-encode before claiming the payload.
+        let audio = legacy::decode_bin_v25_audio(payload);
+        let fonts = legacy::decode_bin_v25_font(payload);
+        let scene = match (audio, fonts) {
+            (Ok(audio), Ok(fonts)) if audio != fonts => return Err(SceneFormatError::Binary("ambiguous MSCENE25 scene layout".into())),
+            (Ok(scene), _) | (_, Ok(scene)) => scene,
+            (Err(audio), Err(fonts)) => legacy::decode_bin_v25(payload)
+                .map_err(|sprite| SceneFormatError::Binary(format!("invalid MSCENE25 scene (Sprite: {sprite}; Audio: {audio}; Canvas font: {fonts})")))?,
+        };
         return upgrade_scene(scene);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V24) {

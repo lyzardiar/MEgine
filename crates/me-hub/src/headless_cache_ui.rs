@@ -97,7 +97,7 @@ impl<'a> Replay<'a> {
             engine_build: self.engine.map(|install| install.manifest.build_id.clone()), template: Some(ProjectTemplate::Canvas2D),
             startup_scene: "Main.mscene.ron".into(), script_entry: String::new() };
         atomic_ron(&path.join(PROJECT_FILE), &manifest, false)?;
-        fs::write(path.join("Main.mscene.ron"), b"()")?;
+        fs::write(path.join("Main.mscene.ron"), br#"(schema_version: 24, name: "Hub Cache Fixture", entities: [])"#)?;
         let project = Project::open(&path)?;
         let root = project.root.clone();
         self.state.store.update(|catalog| {

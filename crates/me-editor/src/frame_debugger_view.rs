@@ -122,7 +122,7 @@ impl EditorCompositor {
             match (self.frame_debug_capture)(FrameCaptureInput {
                 gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
                 target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
-                size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.glyph_atlas) },
+                size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
             }).and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
                 Err(err) => { state.frame_debug_unavailable(Some(err)); return; }

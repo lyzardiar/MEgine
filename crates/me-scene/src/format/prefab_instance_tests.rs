@@ -273,7 +273,7 @@ fn prefab_reads_frozen_v26_and_saves_joint_v27_document() {
     let dir = TestDir::new("v26-migration");
     let output = dir.0.join("upgrade.mscene.bin");
     save_scene_bin(&output, &scene).unwrap();
-    assert!(fs::read(&output).unwrap().starts_with(b"MSCENE28"));
+    assert!(fs::read(&output).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&output).unwrap(), scene);
 }
 

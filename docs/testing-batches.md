@@ -5559,3 +5559,5 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 复验使用同一干净源码和共享 `target/`。设置 `MENGINE_BUILD_ID` 为完整候选 SHA，执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli -p me-hub --message-format=short`、`python -B scripts/check-arch.py`、`npm run check:asset-meta` 和定向无头回归。验证重点为旧归档、Editor／Player 固定步与抓帧、缓存锁、项目音频与 Canvas 字体首帧。Web 包使用同源 CLI 的 `build --target web-wasm --release` 生成，并执行 `scripts/verify-webgpu-font-first-frame.py`。
 - GP-07 子修正已签收，GPU Profiler 同源 Release 双端与 Frame Debugger 交替的正式门禁仍在 `task_35205c5e` 执行。动画片段事件、Canvas 投影描边及粒子碰撞继续跟踪各自实现和验收。原生走查余项沿用各自冻结候选。
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
+
+- 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。

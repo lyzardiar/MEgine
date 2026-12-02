@@ -198,7 +198,7 @@ fn joints_3d_and_prefab_v27_migrate_to_joint_prefab_v28() {
     let ron = save.0.join("combined.mscene.ron");
     save_scene_bin(&bin, &combined).unwrap();
     save_scene_ron(&ron, &combined).unwrap();
-    assert!(std::fs::read(&bin).unwrap().starts_with(b"MSCENE28"));
+    assert!(std::fs::read(&bin).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&bin).unwrap(), combined);
     assert_eq!(load_scene_ron(&ron).unwrap(), combined);
 }

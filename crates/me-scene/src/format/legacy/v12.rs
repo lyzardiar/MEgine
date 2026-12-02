@@ -15,7 +15,7 @@ use me_physics::PhysicsSettings2D;
 use me_render::{Light2D, Light2DKind, LightMode2D, ShadowCaster2D, ShadowShape2D, SortingLayerMask2D, SpriteRenderer};
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum LightModeV12 {
     Lit,
     Unlit,
@@ -95,7 +95,7 @@ impl From<TilemapV12> for SerializedTilemap {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum LayerMaskV12 {
     All,
     Layers(Vec<String>),
@@ -107,13 +107,13 @@ impl From<LayerMaskV12> for SortingLayerMask2D {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum LightKindV12 {
     Global,
     Point,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) struct LightV12 {
     enabled: bool,
     kind: LightKindV12,

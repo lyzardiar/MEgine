@@ -158,7 +158,7 @@ impl Options {
             if output_dir.as_ref().is_some_and(|out| out != report) {
                 return Err("--out must match --animated-tiles-report when both are given".into());
             }
-            if options.capture.is_some() || options.frame_debug_capture.is_some()
+            if options.capture.is_some() || options.frame_debug_capture.is_some() || options.audio_report.is_some() || options.physics_3d_joints_replay.is_some()
                 || options.sprite_skin_report.is_some() || options.physics_2d_joints_state.is_some()
                 || options.platformer_state_report.is_some() || options.camera_follow_report.is_some()
                 || warmup.is_some() || samples.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
@@ -238,7 +238,7 @@ impl Options {
             if options.capture.as_ref() == Some(report) { return Err("3D joint replay requires distinct JSON and PNG paths".into()); }
             if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.frame_debug_capture.is_some()
                 || options.physics_2d_joints_state.is_some() || options.platformer_state_report.is_some()
-                || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some()
+                || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some() || options.audio_report.is_some()
             {
                 return Err("3D joint replay conflicts with other reports, benchmarks and external input".into());
             }

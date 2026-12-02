@@ -23,7 +23,7 @@ use me_physics::PhysicsSettings2D;
 use me_render::SpriteRenderer;
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum DrawModeV22 { Simple, Sliced, Tiled, Filled }
 
 impl From<DrawModeV22> for SpriteDrawMode {
@@ -75,7 +75,7 @@ impl From<ImageV22> for UiImage {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) struct SpriteV22 {
     enabled: bool,
     sprite_guid: Option<AssetGuid>,

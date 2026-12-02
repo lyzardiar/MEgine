@@ -1,6 +1,7 @@
 //! Frozen MSCENE25 layout from 31ee149.
 
 use super::common::TextV4;
+use super::{v12::LightV12, v22::SpriteV22};
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
@@ -21,7 +22,7 @@ struct EntityAudioV25 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<SpriteV22>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
@@ -44,7 +45,7 @@ struct EntityAudioV25 {
     scripts: Vec<ScriptSlot>,
     /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
-    light_2d: Option<SerializedLight2D>,
+    light_2d: Option<LightV12>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
     particle_system_2d: Option<SerializedParticleSystem2D>,
     content_size_fitter: Option<ContentSizeFitter>,
@@ -97,7 +98,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -118,7 +119,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,
             scripts_next_slot_id: row.scripts_next_slot_id,
-            light_2d: row.light_2d,
+            light_2d: row.light_2d.map(Into::into),
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d,
             content_size_fitter: row.content_size_fitter,

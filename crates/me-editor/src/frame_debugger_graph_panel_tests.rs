@@ -47,7 +47,7 @@ pub(super) fn captured() -> FrameCaptureReport {
         let key = (i < 2).then_some(0);
         PassGroupRecord { pass_index: id, submit_index: u32::from(i == 2), graph_node: key.map(|_| "bloom".into()),
             graph_submit_index: key, graph_node_id: key, graph_exec_step: key, pass_label: label.into(),
-            color_target: None, depth_target: None, stencil_target: None, event_range: (id, id + 1),
+            color_target: None, depth_target: None, stencil_target: None, directional_targets: None, event_range: (id, id + 1),
             gpu_time_ms: key.map(|_| 0.125), cpu_encode_us: 0.0, reads: vec![], writes: vec![] }
     }).collect();
     let events = passes.iter().map(|p| FrameDebugEvent { event_id: p.pass_index, pass_index: p.pass_index, submit_index: p.submit_index,
