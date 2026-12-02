@@ -292,7 +292,11 @@ fn canvas_inline_sprites_input_value_preedit_mirror_and_password_are_literal() {
     let draws = runtime.draw_commands(&world, |_, _, _| None);
     assert!(draws.iter().any(|draw| draw.entity == ids[&21] && matches!(draw.primitive, CanvasPrimitive::Text { text, rich: None, .. } if text.contains("<sprite=coin>"))));
     assert!(draws.iter().any(|draw| draw.entity == mirror && matches!(draw.primitive, CanvasPrimitive::Text { text: "<sprite=coin>", rich: None, .. })));
-    assert!(draws.iter().any(|draw| draw.entity == ids[&31] && matches!(draw.primitive, CanvasPrimitive::Text { text, rich: None, .. } if text.chars().all(|ch| ch == '*'))));
+    let password_state = runtime.input_state(&world, ids[&30]).unwrap();
+    let mask = password_state.mask.unwrap();
+    assert!(password_state.committed_text.is_none());
+    assert!(draws.iter().any(|draw| draw.entity == ids[&31] && matches!(draw.primitive, CanvasPrimitive::Text { text, rich: None, .. }
+        if text.chars().count() == "<sprite=coin>".len() && text.chars().all(|ch| ch == mask))));
     let mut a11y = CanvasA11y::default();
     let snapshot = a11y.sync(&runtime, &world, CanvasA11yHostState::OPERABLE);
     assert!(snapshot.nodes.iter().all(|(_, node)| node.label().is_none_or(|label| !label.contains("coin") && !label.contains("金币"))));
