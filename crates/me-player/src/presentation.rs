@@ -5,12 +5,12 @@ use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrame
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
-use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference};
+use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteMaskAssets, SpriteReference};
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{UiImage, UiMask};
-use me_ui_bridge::{CanvasFontAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
+use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use crate::canvas::{PlayerScreenPlan, layout_canvas};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,7 @@ pub struct Presentation {
     screen: Option<Arc<CanvasScreenPresentation>>,
     spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
+    sprite_masks: SpriteMaskAssets,
     project: PathBuf,
 }
 
@@ -96,6 +97,7 @@ impl Presentation {
                 }
             }
         }
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
@@ -108,7 +110,7 @@ impl Presentation {
         });
         let mut text = GlyphAtlas::new(&gpu, 2048);
         app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
-        Ok(Self { renderer, sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, project: project.to_path_buf() })
+        Ok(Self { renderer, sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf() })
     }
 
     /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
@@ -149,6 +151,9 @@ impl Presentation {
         self.prepare_canvas(app, gpu);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;
+        let references = app.world.resource::<ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
+        self.sprite_masks.sync(&self.project, &mut self.renderer, &mut self.assets, references, SceneRenderer::bind_sprite_mask_sample,
+            |warning| tracing::debug!("{warning}"));
         let clock = tile_animation_clock(&app.world);
         let mut scene = app.world.resource_mut::<ExtractedScene>();
         scene.particle_draws_2d = particles;
@@ -157,6 +162,8 @@ impl Presentation {
     }
 
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
+        // Inline republishing changes paint only. The return value requests a mask layout rebuild.
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
     }
 

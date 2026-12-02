@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Editor-only loopback Debug Adapter Protocol transport"
 
 [dependencies]
+polling = "3.11.0"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

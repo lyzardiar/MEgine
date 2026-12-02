@@ -52,6 +52,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     state.script_ui.focus_order.borrow_mut().clear();
     crate::inspector_camera_follow_2d::clear_layout(state);
+    crate::inspector_camera_stack_2d::clear_layout(state);
     state.audio.focus_order.borrow_mut().clear();
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
@@ -303,6 +304,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
     }
 
+    crate::inspector_camera_stack_2d::build(tree, app, state, content, e, w);
     crate::inspector_camera_follow_2d::build(tree, app, state, content, e, w);
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);

@@ -368,6 +368,8 @@ pub struct ExtractedScene {
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub sprites: Vec<ExtractedSprite>,
+    pub sprite_masks: Vec<crate::ExtractedSpriteMask2D>,
+    pub sprite_mask_receivers: std::collections::HashMap<Entity, crate::SpriteMaskInteraction>,
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
@@ -380,7 +382,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
         }
@@ -474,6 +476,8 @@ impl ExtractedScene {
                 },
             ],
             sprites: Vec::new(),
+            sprite_masks: Vec::new(),
+            sprite_mask_receivers: Default::default(),
             particle_draws_2d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
@@ -522,6 +526,7 @@ pub fn extract_scene_system(
     q_pts: Query<(&PointLight, &WorldTransform)>,
     q_meshes: MeshQuery,
     q_sprites: SpriteQuery,
+    q_masks: crate::sprite_mask::SpriteMaskQuery,
     q_skins: Query<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>,
     mut rigs: Option<ResMut<SpriteRigAssets2D>>,
     visuals: Option<Res<QuadVisualOverrides2D>>,
@@ -605,7 +610,9 @@ pub fn extract_scene_system(
         });
     }
     if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&q_skins, true); }
-    extract_sprites(&mut out.sprites, &q_sprites, &hierarchy, visuals.as_deref(), rigs.as_deref());
+    let scene = &mut *out;
+    extract_sprites(&mut scene.sprites, &mut scene.sprite_mask_receivers, &q_sprites, &hierarchy, visuals.as_deref(), rigs.as_deref());
+    crate::sprite_mask::extract_masks(&mut out.sprite_masks, &q_masks, &hierarchy);
     out.particle_draws_2d = Default::default();
     tilemaps.extract(&mut out.tilemaps, &hierarchy);
     lighting.extract(&mut out.lighting_2d, &hierarchy);

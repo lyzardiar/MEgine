@@ -2,7 +2,7 @@
 
 use me_asset::{AssetMeta, FontAssetIndex, FontAssetSource, FontImportSettings, FontSummary, ImporterKind, is_font_asset};
 use me_base::FontAssetRef;
-use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, asset_entry_visible, asset_mount, relative_path};
+use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, asset_mount, relative_path};
 use me_scene::{EntityRecord, SceneAsset};
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}, sync::Arc};
@@ -54,9 +54,7 @@ impl FontPack {
         for (relative, scene) in scenes {
             text_refs("scene", relative, &scene.entities, &mut references);
         }
-        let mut prefabs = BTreeSet::new();
-        prefab_files(&assets, &mut prefabs)?;
-        for prefab in prefabs {
+        for prefab in crate::package_scenes::prefab_files(&assets)? {
             // Loose ordinary Prefabs contribute fonts as before. Variant source validation
             // belongs to the selected scene's resolver, even when the document is corrupt.
             let Ok(text) = fs::read_to_string(&prefab) else { continue; };
@@ -144,23 +142,6 @@ fn snapshot_font(root: &Path, source: &FontAssetSource, for_distribution: bool) 
         }
     }
     Ok(PackedFont { bytes: Arc::clone(&source.bytes), sidecar, sources: BTreeSet::new() })
-}
-
-fn prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("{}: {error}", dir.display())),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
-        if !asset_entry_visible(&entry) { continue; }
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
-        if kind.is_dir() { prefab_files(&path, out)?; }
-        else if kind.is_file() && entry.file_name().to_str().is_some_and(|name| name.ends_with(".prefab.ron")) { out.insert(path); }
-    }
-    Ok(())
 }
 
 fn text_refs(kind: &str, path: &Path, entities: &[EntityRecord], out: &mut Vec<(String, FontAssetRef)>) {

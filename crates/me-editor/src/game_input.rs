@@ -12,7 +12,7 @@ use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, Mouse
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
 use me_ui::{PaintOutput, UiRect, UiTree};
-use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID};
+use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID};
 use std::sync::Arc;
 use winit::event::MouseScrollDelta;
 
@@ -33,6 +33,10 @@ pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetric
 /// Last measured live Game slot. Canvas authoring retains its separate last valid reference.
 #[derive(Clone, Copy, Default, me_ecs::Resource)]
 pub(crate) struct GameContentSlot(pub Option<UiRect>);
+
+/// Populated only when the headless replay requests input evidence.
+#[derive(me_ecs::Resource, Default)]
+pub(crate) struct GameWheelTrace(pub Vec<serde_json::Value>);
 
 #[derive(me_ecs::Resource, Default)]
 pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
@@ -344,9 +348,27 @@ impl EditorState {
     }
 
     pub(crate) fn game_wheel(&mut self, tree: &UiTree, position: [f32; 2], delta: MouseScrollDelta, shift: bool, app: &mut App) -> bool {
-        if !game_view_hit(tree, position) { return false; }
-        if !self.game_live() || !self.game_input.window_accepts_input() { return self.is_playing; }
-        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else { return false; };
+        let hit = game_view_hit(tree, position);
+        let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { find_named_rect(tree, "game_view").and_then(physical_game_slot) } else { None };
+        let available = self.game_live() && self.game_input.window_accepts_input();
+        let canvas = slot.filter(|_| hit && available).map(|slot| self.route_game_wheel(app, slot, position, delta, shift));
+        let handled = canvas.is_some() || hit && self.is_playing;
+        if let Some(mut trace) = app.world.get_resource_mut::<GameWheelTrace>() {
+            let rect = |slot: UiRect| [slot.x, slot.y, slot.width, slot.height];
+            trace.0.push(serde_json::json!({
+                "position_px": position, "hover": hover_name(tree, position[0], position[1]), "slot_px": slot.map(rect),
+                "stage_px": find_named_rect(tree, "GameViewportStage").map(rect),
+                "inside_slot": slot.is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, position)),
+                "game_hit": hit, "game_available": available, "game_handled": handled,
+                "canvas_consumed": canvas.map(|result| result.consumed),
+                "layout_changed": canvas.map(|result| result.layout_changed),
+                "scroll_offset": canvas.and_then(|result| result.scroll).map(|scroll| scroll.offset),
+            }));
+        }
+        handled
+    }
+
+    fn route_game_wheel(&mut self, app: &mut App, slot: UiRect, position: [f32; 2], delta: MouseScrollDelta, shift: bool) -> CanvasWheelResult {
         self.flush_game_pointer(app);
         let view = sync_game_view(app, self, slot).1;
         let (delta, raw) = match delta {
@@ -363,7 +385,7 @@ impl EditorState {
         });
         self.log_canvas_diagnostics(app);
         if !result.consumed && self.game_captured() { self.game_input.platform.scroll_delta += Vec2::from_array(raw); }
-        true
+        result
     }
 }
 
@@ -375,6 +397,9 @@ impl crate::NativeEditorRunner {
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
                 if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
                     return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
+                }
+                if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
+                    return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);

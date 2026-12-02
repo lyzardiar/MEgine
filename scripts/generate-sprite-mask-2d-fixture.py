@@ -104,8 +104,8 @@ def source(slice_id):
 
 
 def mask(eid, name, x, slice_id, low=-2, high=2, y=48):
-    # The candidate's scene schema and serialized names must be checked at integration.
-    fields = f"{source(slice_id)}, range_enabled: true, lower_layer: \"Default\", lower_order: {low}, upper_layer: \"Default\", upper_order: {high}"
+    fields = (f'{source(slice_id)}, range_enabled: true, lower: (sorting_layer: "Default", order_in_layer: {low}), '
+              f'upper: (sorting_layer: "Default", order_in_layer: {high})')
     return entity(eid, name, [f"sprite_mask_2d: Some(({fields}))"], (x, y))
 
 

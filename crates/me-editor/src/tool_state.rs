@@ -326,6 +326,7 @@ pub enum FocusedInput {
     InspectorScript,
     ScriptMenuSearch,
     CameraFollowTargetSearch,
+    CameraStackSearch,
     PhysicsBodySearch,
     AssetSearch,
     ProjectSearch,

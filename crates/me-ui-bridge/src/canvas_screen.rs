@@ -63,6 +63,8 @@ impl CanvasScreenPlan {
 pub struct ScreenCameraTargets2D(HashMap<Entity, ScreenCameraTarget2D>);
 
 impl ScreenCameraTargets2D {
+    pub fn target(&self, entity: Entity) -> ScreenCameraTarget2D { self.0.get(&entity).copied().unwrap_or_default() }
+
     pub fn set(&mut self, entity: Entity, target: ScreenCameraTarget2D) {
         if target == ScreenCameraTarget2D::Screen { self.0.remove(&entity); } else { self.0.insert(entity, target); }
     }
@@ -101,7 +103,7 @@ impl CanvasScreenPresentation {
         let candidate = |entity| ScreenCameraCandidate2D {
             entity, stable_id: me_scene::scene_record_id(world, entity),
             hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), hierarchy_active: hierarchy.is_active(entity),
-            target: targets.and_then(|targets| targets.0.get(&entity)).copied().unwrap_or_default(), camera: world.get::<Camera3D>(entity),
+            target: targets.map_or(ScreenCameraTarget2D::Screen, |targets| targets.target(entity)), camera: world.get::<Camera3D>(entity),
             transform: world.get::<WorldTransform>(entity), follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
         };
         let mut seen = HashSet::new();

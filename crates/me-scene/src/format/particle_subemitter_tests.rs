@@ -44,7 +44,7 @@ fn archive_and_play_stop_keep_authored_ids_instead_of_session_handles() {
     let ron = ron::to_string(&scene).unwrap();
     assert!(ron.contains("Entity(220)") && ron.contains("trigger_only:true"));
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(SCENE_BIN_MAGIC));
+    assert!(bin.starts_with(binary::SCENE_BIN_MAGIC));
     for decoded in [decode_scene_ron(&ron).unwrap(), binary::decode_scene_bin(&bin).unwrap()] {
         assert_eq!(decoded, scene);
         let mut reopened = World::new();

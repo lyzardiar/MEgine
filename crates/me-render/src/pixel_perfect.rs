@@ -189,7 +189,7 @@ impl PixelPerfectRenderer {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("world sRGB composition"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: srgb,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[format],
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC, view_formats: &[format],
             });
             let view = texture.create_view(&Default::default());
             self.srgb_world = Some(ReferenceTarget { _texture: texture, view, size, format: srgb });

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Shutdown, TcpStream},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -343,6 +344,42 @@ fn busy_conflict_editor_detach_and_stale_replies_after_reconnect() {
     detached(&engine, fourth_id, DisconnectReason::ServerStopped);
     assert!(server.connected_client().is_none());
     assert!(TcpStream::connect(address).is_err());
+}
+
+#[test]
+fn bridge_wake_observes_enqueued_messages_and_endpoint_drop_closes_idle_transport() {
+    let (wake, signals) = mpsc::channel();
+    let (mut server, engine) = DapServer::start_with_wake(0, Arc::new(move || { let _ = wake.send(()); })).unwrap();
+    let mut client = Client::connect(&server);
+    let session = attach(&mut client, &engine);
+    signals.recv_timeout(WAIT).unwrap();
+    configure(&mut client, &engine, session);
+    signals.recv_timeout(WAIT).unwrap();
+    let seq = client.request("scopes", json!({ "frameId": 23 }));
+    signals.recv_timeout(WAIT).unwrap();
+    let EngineMessage::Request { id, command: Request::Scopes { .. } } = engine.try_recv().unwrap() else {
+        panic!("bridge wake did not publish the scopes request");
+    };
+    assert_eq!(id.session(), session);
+    engine.respond(id, Ok(Response::Scopes(Vec::new()))).unwrap();
+    client.reply(seq, "scopes", true);
+    engine.emit(session, stopped(StopReason::Breakpoint)).unwrap();
+    client.event("stopped");
+    assert!(signals.try_recv().is_err());
+
+    assert!(server.disconnect_client());
+    signals.recv_timeout(WAIT).unwrap();
+    assert!(matches!(engine.try_recv(), Ok(EngineMessage::ClientDisconnected { session: id, reason: DisconnectReason::Editor }) if id == session));
+    client.closed();
+    let mut idle = Client::connect(&server);
+    let session = attach(&mut idle, &engine);
+    signals.recv_timeout(WAIT).unwrap();
+    configure(&mut idle, &engine, session);
+    signals.recv_timeout(WAIT).unwrap();
+    drop(engine);
+    idle.closed();
+    server.stop();
+    assert!(TcpStream::connect(server.local_addr()).is_err());
 }
 
 #[test]

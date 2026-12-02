@@ -1,6 +1,6 @@
 //! Translate Canvas nodes to one back-to-front stream consumed by the GPU quad batch.
 
-use crate::{CanvasFrame, CanvasNode, CanvasRuntime};
+use crate::{CanvasFrame, CanvasInlineSpriteAssets, CanvasNode, CanvasRuntime};
 use crate::canvas_font::CanvasTextGeometry;
 use crate::canvas_input_field::{InputVisual, input_text_opacity};
 use crate::canvas_image_fill::filled_image;
@@ -11,10 +11,11 @@ use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, TextQuadInstance};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
+use me_render::sprite_assets::InlineSpriteState;
 use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText};
 use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
-use me_ui::{CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
+use me_ui::{CanvasRichTextItem, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 
 mod effects;
 mod stream;
@@ -252,7 +253,7 @@ impl CanvasRuntime {
                 if display.is_empty() { continue; }
                 let horizontal = crate::canvas_text_links::text_align(text.h_align);
                 let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
-                let rich = if text.rich_text && display == text.text {
+                let rich = if display == text.text {
                     let (hover, press) = self.text_link_visual(node.entity);
                     self.frame().rich_paint(world, node.entity, hover, press)
                 } else { None };
@@ -269,10 +270,10 @@ impl CanvasRuntime {
     /// Legacy adapter for the pixel-aligned Overlay path.
     pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
         let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity).is_some_and(|node| node.stencil_depth == 0));
-        self.frame().fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut Vec::new(), |_, quad| out.push(quad)));
+        self.frame().fonts.with_draw_text(text_engine, |engine| self.emit_quads(world, commands, gpu, atlas, engine, &mut Vec::new(), |_, quad| out.push(quad)));
     }
 
-    fn emit_quads<'a>(&self, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
+    fn emit_quads<'a>(&self, world: &World, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
         for command in commands {
             let rect = xywh(command.rect);
             let clip = Some(xywh(command.clip));
@@ -292,10 +293,7 @@ impl CanvasRuntime {
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { rich, .. } => {
-                    self.frame().emit_command_text_with_engine(gpu, atlas, text_engine, &command, glyphs);
-                    for glyph in glyphs.drain(..) {
-                        emit(command, OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(command.debug_source()));
-                    }
+                    self.frame().emit_text_quads(world, gpu, atlas, text_engine, &command, glyphs, |quad| emit(command, quad));
                     if let Some(rich) = rich.filter(|rich| rich.underline()) {
                         for segment in &rich.layout.segments {
                             let bounds = [segment.rect.x, segment.underline_y, segment.rect.width, rich.layout.thickness];
@@ -317,6 +315,58 @@ impl CanvasFrame {
         self.with_layout_text(|engine| self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs));
     }
 
+    /// Emit glyph and inline Sprite quads in production paint order for a host-owned projection.
+    pub fn emit_command_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>, emit: impl FnMut(OrderedQuad)) {
+        self.with_layout_text(|engine| self.emit_text_quads(world, gpu, atlas, engine, command, glyphs, emit));
+    }
+
+    fn emit_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>,
+        glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(OrderedQuad),
+    ) {
+        let clip = Some(xywh(command.clip));
+        let source = command.debug_source();
+        if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
+            && !rich.layout.inline_boxes.is_empty()
+            && let Some((run, layout, _, geometry)) = self.command_text_run(command)
+        {
+            let mut shaping_layout = layout;
+            if geometry.is_some_and(|geometry| geometry.logical) { shaping_layout.pixel_perfect = false; }
+            let style = CanvasTextStyle { layout: shaping_layout, fonts: self.font_query(command.font_entity()) };
+            let assets = world.get_resource::<CanvasInlineSpriteAssets>();
+            engine.emit_shaped_canvas_rich_items(gpu, atlas, &rich.layout.parsed, run, style, &rich.layout.shaped, |item| {
+                match item {
+                    CanvasRichTextItem::Glyph(mut glyph) => {
+                        map_glyph_to_paint(&mut glyph, layout, geometry);
+                        emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(source));
+                    }
+                    CanvasRichTextItem::InlineSprite(item) => {
+                        let Some(reference) = rich.layout.sprites.get(item.key) else { return; };
+                        let source = OrderedQuadSource { sprite_guid: reference.guid, sprite_slice_id: reference.slice_id, ..source };
+                        let to_paint = |rect| geometry.map_or(rect, |geometry| geometry.to_paint(rect));
+                        let color = [1.0, 1.0, 1.0, run.color[3]];
+                        let sample = assets.and_then(|assets| assets.sample(reference));
+                        if let (Some(assets), Some(sample)) = (assets, sample) { assets.report(command.entity, item.key, sample); }
+                        if let Some(InlineSpriteState::Ready { sprite, .. }) = sample.map(|sample| &sample.state) {
+                            let sprite = sprite.texture;
+                            let region = sprite.source_rect();
+                            let quad = OrderedQuad::sprite(xywh(to_paint(item.rect)), sprite.uv_rect(), color, sprite.texture, sprite.filter, clip);
+                            emit(sprite.isolate_sampling(quad, region, region).with_debug_source(source));
+                        } else {
+                            for_each_outline(item.rect, 1.0, false, |edge| {
+                                emit(OrderedQuad::solid(xywh(to_paint(edge)), color, 0.0, clip).with_debug_source(source));
+                            });
+                        }
+                    }
+                }
+            }, |glyph, color| rich.glyph_color(glyph, color, run.color[3]));
+        } else {
+            self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs);
+            for glyph in glyphs.drain(..) {
+                emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(source));
+            }
+        }
+    }
+
     fn emit_command_text_with_engine(&self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>) {
         let Some((run, layout, edit, geometry)) = self.command_text_run(command) else { return; };
         let start = glyphs.len();
@@ -326,14 +376,7 @@ impl CanvasFrame {
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive {
             engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, |glyph, color| rich.glyph_color(glyph, color, run.color[3]));
         } else { engine.emit_canvas_text_with_fonts(gpu, atlas, run, style, edit, glyphs); }
-        if let Some(geometry) = geometry.filter(|geometry| geometry.logical) {
-            for glyph in &mut glyphs[start..] {
-                let [x, y, width, height] = glyph.bounds;
-                let paint = geometry.to_paint(UiRect { x, y, width, height });
-                let [x, y] = if layout.pixel_perfect { [paint.x.round(), paint.y.round()] } else { [paint.x, paint.y] };
-                glyph.bounds = [x, y, paint.width, paint.height];
-            }
-        }
+        for glyph in &mut glyphs[start..] { map_glyph_to_paint(glyph, layout, geometry); }
     }
 
     pub(crate) fn command_text_run<'a>(&self, command: &CanvasDrawCommand<'a>) -> Option<(TextRun<'a>, CanvasTextLayout, bool, Option<CanvasTextGeometry>)> {
@@ -354,6 +397,14 @@ impl CanvasFrame {
         let (run, layout, edit, _) = self.command_text_run(command)?;
         Some(self.fonts.shape(command.font_entity(), run.text, run.font_size, layout, Some(run.rect.width), edit))
     }
+}
+
+fn map_glyph_to_paint(glyph: &mut TextQuadInstance, layout: CanvasTextLayout, geometry: Option<CanvasTextGeometry>) {
+    let Some(geometry) = geometry.filter(|geometry| geometry.logical) else { return; };
+    let [x, y, width, height] = glyph.bounds;
+    let paint = geometry.to_paint(UiRect { x, y, width, height });
+    let [x, y] = if layout.pixel_perfect { [paint.x.round(), paint.y.round()] } else { [paint.x, paint.y] };
+    glyph.bounds = [x, y, paint.width, paint.height];
 }
 
 fn append_ancestor_clips(frame: &CanvasFrame, node: &CanvasNode, clips: &mut Vec<OrientedClip>) -> bool {
