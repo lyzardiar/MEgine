@@ -1,0 +1,89 @@
+//! Windowless replay of the production Scene vertex editor (PC-03/06/07).
+
+mod replay;
+
+use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, write_json};
+use me_scene::format::SCENE_SCHEMA_VERSION;
+use serde_json::json;
+use std::{fs, path::Path};
+
+const FLAG: &str = "--verify-polygon-collider-2d";
+const EVIDENCE: &str = "tmp/docs-artifacts/polygon-collider-2d";
+const MAIN: [u32; 2] = [1280, 720];
+const NARROW: [u32; 2] = [880, 640];
+const U: [[f32; 2]; 8] = [[0., 0.], [4., 0.], [4., 4.], [3., 4.], [3., 1.], [1., 1.], [1., 4.], [0., 4.]];
+const CROSSING: [[f32; 2]; 4] = [[0., 0.], [2., 2.], [0., 2.], [2., 0.]];
+const POLYGON_ID: u64 = 1;
+const OTHER_ID: u64 = 2;
+
+fn io(error: std::io::Error) -> String { error.to_string() }
+
+pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    let index = args.iter().position(|arg| arg == FLAG)?;
+    Some((|| {
+        require(args.iter().any(|arg| arg == "--nographics"), || format!("{FLAG} requires --nographics"))?;
+        let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("missing polygon proof directory")?.clone();
+        let capture = args.iter().any(|arg| arg == "--polygon-collider-capture");
+        let narrow = args.iter().any(|arg| arg == "--polygon-collider-narrow");
+        std::thread::Builder::new().name("polygon-collider-2d-verify".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify(Path::new(&output), capture, narrow)).map_err(io)?
+            .join().map_err(|_| "polygon Scene verification thread panicked".to_owned())?
+    })())
+}
+
+fn verify(requested: &Path, capture: bool, narrow: bool) -> Result {
+    let output = output_directory_under(requested, EVIDENCE)?;
+    // Reserve a fresh directory before opening a project, saving a scene or writing a frame.
+    let project = output.join("project");
+    fs::create_dir(&project).map_err(|error| format!("create fresh isolated project {}: {error}", project.display()))?;
+    let size = if narrow { NARROW } else { MAIN };
+    let mut cases = Vec::new();
+    let mut fixture_hashes = json!({});
+    let setup = (|| -> Result {
+        require(replay::TOOL_PRESENT, || "production polygon_vertices module is missing from this Editor build".into())?;
+        let assets = project.join("assets");
+        fs::create_dir(&assets).map_err(io)?;
+        let max: Vec<_> = (0..64).map(|i| {
+            let angle = i as f32 * std::f32::consts::TAU / 64.;
+            [2. + 2. * angle.cos(), 2. + 2. * angle.sin()]
+        }).collect();
+        for (name, points) in [("crossing", CROSSING.as_slice()), ("u", U.as_slice()), ("restore", U.as_slice()),
+            ("triangle", &[[0., 0.], [4., 0.], [0., 4.]]), ("max", max.as_slice()), ("flat", U.as_slice())] {
+            let bytes = fixture_ron(name, points, if name == "flat" { 0. } else { 1. });
+            fs::write(assets.join(format!("{name}.mscene.ron")), &bytes).map_err(io)?;
+            fixture_hashes[name] = json!(blake3::hash(bytes.as_bytes()).to_hex().as_str());
+        }
+        let mut editor = replay::Editor::new(&project, &output, size, capture)?;
+        for (id, run) in replay::CASES {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut editor)))
+                .unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).into())).unwrap_or_else(|| "replay panicked".into())));
+            let steps = std::mem::take(&mut editor.steps);
+            let status = if result.is_ok() { "passed" } else { "failed" };
+            cases.push(json!({"id": id, "status": status, "error": result.err(), "steps": steps}));
+        }
+        Ok(())
+    })();
+    let passed = cases.iter().filter(|case| case["status"] == "passed").count();
+    let failed = cases.len() - passed + usize::from(setup.is_err());
+    let executable = std::env::current_exe().map_err(io)?;
+    let mut rerun = vec!["--nographics", FLAG, "<fresh-output-dir-under-tmp/docs-artifacts/polygon-collider-2d>"];
+    if capture { rerun.push("--polygon-collider-capture"); }
+    if narrow { rerun.push("--polygon-collider-narrow"); }
+    let report = output.join("editor-scene-receipt.json");
+    write_json(&report, &json!({"schema_version": 1, "dimensions": {"logical": size, "output": size}, "capture": capture,
+        "passed": passed, "failed": failed, "setup_error": setup.err(), "cases": cases, "fixture_blake3": fixture_hashes,
+        "repro": {"executable": executable, "args": rerun}, "project": project}))?;
+    println!("Polygon Scene Editor: {passed} passed, {failed} failed; {}", report.display());
+    require(failed == 0, || format!("see {}", report.display()))
+}
+
+fn fixture_ron(name: &str, points: &[[f32; 2]], scale_x: f32) -> String {
+    let points = points.iter().map(|[x, y]| format!("({x:?}, {y:?})")).collect::<Vec<_>>().join(", ");
+    format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "{name}", entities: [
+        (stable_id: {POLYGON_ID}, name: "Polygon probe", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0),
+         scale: ({scale_x:?}, 1.0, 1.0), collider_2d: Some((shape: Polygon(vertices: [{points}]),
+             offset: (0.0, 0.0), friction: 0.375, restitution: 0.125, density: 0.75, collision_mask: 5))),
+        (stable_id: {OTHER_ID}, name: "Other entity", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+    ])"#)
+}

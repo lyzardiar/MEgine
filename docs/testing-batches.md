@@ -57,6 +57,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 局部复现命令为 `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- polygon --nocapture`、`cargo test --locked --offline -q -p me-scene --lib --message-format=short -- format::` 和 `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short`。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/integrated/`。固定 Release 双端 PC-01～08 及离屏走查仍由对应验收任务执行。
 - 三项最终均退出 0。物理 12 通过，覆盖 PC-01～05。PC-04 的 F210 为 `x=3.749986`，最低支撑法线 Y 分量为 `1.000000`，接触只在 F1 发出一次 Enter。场景归档 156 通过，PC-08 的 F0 TOI 为 `[2.5, 2.5, 2.5, 2.0]`，四种形状全字段等值。Editor 首轮命中旧 ECS／VFX 元数据，刷新当前工作树的包入口时间戳后复检通过。物理与场景日志 SHA-256 分别为 `4afe428ee706c8a7477fecc352e568bb38e327ed06ef1de2db09b7f4f15666fd`、`83be3afd7bffb4a2d1460d713a9fa9de86a6efc00276fe9b41d0c5e04464c2a4`。
 
+## 2D 多边形碰撞体｜正式 Scene 输入探针（`subtask_6520d5b3`）
+
+- `crates/me-editor/build.rs`、`crates/me-editor/src/main.rs` 和 `crates/me-editor/src/headless_polygon_collider_2d{.rs,/}` 注册正式工具和 PC-03／06／07。隔离工程以手写 RON 打开，指针、键盘和失焦事件走 `EditorInputController`；报告采集生产快照、作者点序、脏标、Undo／Redo、命中、首错和 F0 物理。PC-07 仅在 Play 世界注入规格要求的运行时变化，检查 Stop 恢复及磁盘字节等值。
+- 联编首轮 `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short` 在 Scene 接线 `keyboard.rs:91` 命中 `E0599`。验证副本改用 `Modifiers.super_key` 字段后，`cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-polygon-collider-2d tmp/docs-artifacts/polygon-collider-2d/replay-main --polygon-collider-capture` 退出 0。用同一 Debug 二进制追加 `--polygon-collider-narrow` 复跑也退出 0。两档各 6 组通过、58 个检查点、21 帧，文件均齐全。该字段访问已在 Scene 子单工作树中修正，待合流复核。
+- `tmp/docs-artifacts/polygon-collider-2d/{replay-main,replay-narrow}/editor-scene-receipt.json` 记录逐步作者数据和产物路径。主档 SHA-256 为 `1570cd5119dad58af4b1cb3c58e3671bc45a3c12515e07b866e48c81339c504a`，补档为 `21e4ad49897fa27150ccc68a650c598b6c620b91b17fe14b47873fb24e9f063e`。E0/E2 修复一笔，V5 合法释放一笔，E1/E4 非法释放零笔。重开、Play F0、运行时试改及再入 Play 的 TOI 依次为 `3.75 / 3.75 / 4 / 3.75`，Stop 恢复作者轮廓及入场的 Redo 记录。
+- **待固定候选验收。** `task_5c14ac13` 用同一固定候选的 `me-editor.exe --nographics --verify-polygon-collider-2d <新证据子目录> --polygon-collider-capture` 留取 1280×720 整窗，另用新目录追加 `--polygon-collider-narrow` 留取 880×640 整窗。复核 PC-03 首错与修复、PC-06 零笔回滚和输入排序、PC-07 只读与重开后的材质／过滤字段。按系统 §6 对账同候选 Player 的 F0 射线与归档。
+
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
 - 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。
