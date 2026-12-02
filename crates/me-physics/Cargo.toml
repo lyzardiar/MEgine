@@ -13,3 +13,7 @@ rapier2d = { workspace = true }
 tracing  = { workspace = true }
 rkyv     = { workspace = true }
 serde    = { workspace = true }
+num-rational = "0.4.2"
+num-traits = "0.2.19"
+robust = "1.2.0"
+spade = "2.15.1"
