@@ -2124,10 +2124,14 @@ dependencies = [
  "me-app",
  "me-base",
  "me-ecs",
+ "num-rational",
+ "num-traits",
  "rapier2d",
  "rapier3d",
+ "robust",
  "rkyv",
  "serde",
+ "spade",
  "tracing",
 ]
 
