@@ -2,7 +2,8 @@
 
 use me_base::{Mat3, Vec2};
 use me_ecs::{Entity, ParentEntity, World};
-use me_scene::UiMask;
+use crate::state::EditorState;
+use me_scene::{CanvasRenderMode, UiCanvas, UiMask};
 use me_ui::{UiRect, rect_layout::intersect_rect};
 use me_ui_bridge::{CanvasFrame, CanvasMaskSampler, CanvasNode};
 use std::collections::HashMap;
@@ -17,6 +18,23 @@ pub(super) fn target_bounds(points: impl IntoIterator<Item = Vec2>) -> Option<Ui
 pub(super) fn rect_points(rect: UiRect) -> [[f32; 2]; 4] {
     let UiRect { x, y, width, height } = rect;
     [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
+}
+
+pub(crate) fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: Entity, root: Entity) -> bool {
+    if !state.scene_is_2d || state.scene_mask_clip { return false; }
+    if world.get::<UiCanvas>(root).is_none_or(|canvas| canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay) { return true; }
+    while entity != root {
+        let Some(parent) = world.get::<ParentEntity>(entity) else { break; };
+        entity = parent.0;
+        if world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children) { return false; }
+    }
+    true
+}
+
+pub(crate) fn author_mask_pick(state: &EditorState, world: &me_ecs::World, frame: &CanvasFrame, node: &me_ui_bridge::CanvasNode) -> bool {
+    state.scene_is_2d && frame.view().is_some_and(|view| view.id == 0) && (world.get::<me_scene::UiMask>(node.entity).is_some()
+        || state.selected == Some(node.entity) && frame.clipped_out(node.entity)
+            && has_image_mask_parent(world, node.entity, node.canvas))
 }
 
 pub(crate) fn has_image_mask_parent(world: &World, mut entity: Entity, root: Entity) -> bool {

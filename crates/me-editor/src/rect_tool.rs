@@ -6,6 +6,7 @@ use crate::rect_tool_layout::{self, GuideProjection, guide_label, outline, segme
 use crate::rect_tool_projection::{corners, node_point, rotation_handle, scene_view, window_point, plane_point, scene_camera_plane, scene_cursor};
 use crate::state::EditorState;
 use crate::theme_ext::pk;
+use crate::viewport_tabs::canvas_image_mask_gizmos::raster::{author_mask_pick, mask_preview_allows};
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
@@ -96,17 +97,6 @@ pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiR
     }).map(|sprite| sprite.entity)
 }
 
-fn mask_preview_allows(state: &EditorState, world: &me_ecs::World, mut entity: Entity, root: Entity) -> bool {
-    if !state.scene_is_2d || state.scene_mask_clip { return false; }
-    if world.get::<UiCanvas>(root).is_none_or(|canvas| canvas.render_mode != CanvasRenderMode::ScreenSpaceOverlay) { return true; }
-    while entity != root {
-        let Some(parent) = world.get::<ParentEntity>(entity) else { break; };
-        entity = parent.0;
-        if world.get::<me_scene::UiImage>(entity).is_some_and(|image| image.clip_children) { return false; }
-    }
-    true
-}
-
 pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &CanvasFrame, cursor: [f32; 2], accepts: impl Fn(Entity) -> bool) -> Option<Entity> {
     // Scene authoring picks geometry even when a CanvasGroup disables runtime input or alpha.
     frame.nodes.iter().rev().find(|node| {
@@ -117,12 +107,6 @@ pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &
                     && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas) || author_mask_pick(state, world, frame, node)))
             })
     }).map(|node| node.entity)
-}
-
-fn author_mask_pick(state: &EditorState, world: &me_ecs::World, frame: &CanvasFrame, node: &me_ui_bridge::CanvasNode) -> bool {
-    state.scene_is_2d && frame.view().is_some_and(|view| view.id == 0) && (world.get::<me_scene::UiMask>(node.entity).is_some()
-        || state.selected == Some(node.entity) && frame.clipped_out(node.entity)
-            && crate::viewport_tabs::canvas_image_mask_gizmos::raster::has_image_mask_parent(world, node.entity, node.canvas))
 }
 
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {

@@ -28640,5 +28640,5 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `crates/me-editor/src/{rect_tool,canvas_preview,canvas_clip_ghost}.rs` 接作者矩形拾取与拖动，并把 25% 虚影限制在拒绝域。旁路布局保留作者 `UiMask` 字段。重点复验同实体多遮罩、可见域像素保真、Scene 输入热区及 Game 零叠层。
 - 本单复现命令为 `cargo test --locked -q -p me-editor image_mask_scene_ -- --nocapture`。用例位于 `crates/me-editor/src/canvas_image_mask_gizmos_tests.rs`，临时工程位于 `tmp/docs-artifacts/canvas-image-mask/`，像素在内存中对账。
 - Editor Debug 定向 3 通过、0 失败。五个正式坐标的 Scene 探针与真实 Canvas Press／Release 赢家一致。隐藏与断链宿主可直接拾取，隐藏宿主可拖动并单步撤销。四个放行区域共 115,636 像素零通道差，三个拒绝点可见虚影，Game 全帧最大通道差 0 LSB。另核对三档工具栏命中、Alt+M 处理器、双区 UI 命名与矩形 Mask Clip 回归。
-- 共享 Alpha 采样 `cargo test --locked -q -p me-ui --lib image_mask::tests` 4 通过、0 失败。
+- 共享 Alpha 采样 `cargo test --locked -q -p me-ui --lib image_mask::tests` 4 通过、0 失败。`cargo check --locked -p me-editor --message-format=short` 和架构检查通过。Scene 遮罩主模块为 261 行，`rect_tool.rs` 为 586 行。
 - **待集成批次验证。** 主程序汇总键盘入口后，在同源 Release 候选复验 Alt+M 完整按键分发、IM-03／11 及 Player 对照，沿 `task_3f81d152` 矩阵执行。
