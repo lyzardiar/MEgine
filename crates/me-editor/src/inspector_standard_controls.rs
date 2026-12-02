@@ -13,6 +13,7 @@ use me_scene::{BoolValueBinding as Bool, CanvasBindingError, CanvasBindingSlot a
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 mod dropdown;
+pub(crate) mod scrollbar;
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     let width = widgets::inspector_available_width(tree, parent);
@@ -21,15 +22,22 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let Some(enabled) = kind.enabled(&app.world, e) else { continue; };
         let (fold, check, title, menu) = kind.header();
         let open = !state.canvas_fields_folded.contains(fold);
-        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, menu);
-        crate::inspector_canvas_controls::highlight_check(tree, state, check);
+        let editable = kind != Kind::Scrollbar || scrollbar::editable(state, e);
+        let checkbox = component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, if editable { menu } else { "" });
+        if editable { crate::inspector_canvas_controls::highlight_check(tree, state, check); } else {
+            scrollbar::disable(tree, checkbox);
+            // The disabled checkbox still shields its parent fold button from clicks.
+            tree.get_mut(checkbox).unwrap().style.hit_test_transparent = false;
+        }
         if !open { continue; }
         let body = section_body(tree, &format!("{fold}::Body"));
         tree.add_child(parent, body);
+        let width = if kind == Kind::Scrollbar && !width.is_finite() { 200.0 } else { width };
         widgets::compact_inspector_section(tree, body, width);
         let mut form = Form { tree, app, state, e, body, width };
         match kind {
             Kind::Slider => form.standard_slider(app.world.get::<UiSlider>(e).unwrap()),
+            Kind::Scrollbar => form.standard_scrollbar(app.world.get::<me_scene::UiScrollbar>(e).unwrap(), editable),
             Kind::Toggle => form.standard_toggle(app.world.get::<UiToggle>(e).unwrap()),
             Kind::ToggleGroup => form.standard_group(app.world.get::<UiToggleGroup>(e).unwrap()),
             Kind::Dropdown => form.standard_dropdown(app.world.get::<UiDropdown>(e).unwrap()),

@@ -381,7 +381,7 @@ impl Form<'_> {
     }
 }
 
-fn middle_ellipsis(text: &str, width: f32) -> String {
+pub(crate) fn middle_ellipsis(text: &str, width: f32) -> String {
     let measure = |value: &str| kit::measure(value, 11.0, FontKind::Sans);
     if measure(text) <= width { return text.into(); }
     let chars: Vec<_> = text.chars().collect();

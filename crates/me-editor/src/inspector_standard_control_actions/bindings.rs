@@ -14,6 +14,10 @@ fn bind_op(owner: Entity, slot: Slot, target: Option<CanvasEntityTarget>) -> Sce
 }
 
 pub(super) fn bind(state: &mut EditorState, app: &mut App, owner: Entity, slot: Slot, target: Option<Entity>) {
+    if scrollbar::slot_index(slot).is_some() {
+        bind_scrollbar(state, app, owner, slot, target);
+        return;
+    }
     let world = &app.world;
     if let Some(entity) = target && let Err(reason) = shared::validate(world, owner, slot, entity) {
         state.status_message = reason.into();
@@ -39,6 +43,27 @@ pub(super) fn bind(state: &mut EditorState, app: &mut App, owner: Entity, slot: 
     commit(state, app, "Edit Standard Control Binding", ops);
 }
 
+fn bind_scrollbar(state: &mut EditorState, app: &mut App, owner: Entity, slot: Slot, target: Option<Entity>) {
+    if !scrollbar::editable(state, owner) { return; }
+    let world = &app.world;
+    let Some(previous) = slot.binding(world, owner) else { return; };
+    if let Some(target) = target {
+        let reason = if world.get_entity(target).is_err() {
+            Some("Target is no longer available. Pick another target.".into())
+        } else { slot.validate_target(world, owner, target).err().map(|error| scrollbar::diagnostic(world, slot, error)) };
+        if let Some(reason) = reason {
+            scrollbar::binding_feedback(state, owner, slot, reason);
+            return;
+        }
+    }
+    scrollbar::clear_feedback(state, slot);
+    if target.map_or(previous == Binding::Unassigned, |target| previous.resolve(world) == Some(target)) { return; }
+    let label = if target.is_some() { "Bind Scrollbar Reference" } else { "Clear Scrollbar Reference" };
+    let ops = vec![bind_op(owner, slot, target.map(CanvasEntityTarget::Existing))];
+    if state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() { state.status_message = label.into(); }
+    else { scrollbar::binding_feedback(state, owner, slot, "The reference could not be changed. Pick a target again or Clear.".into()); }
+}
+
 pub(crate) fn group_repair_target(world: &World, owner: Entity) -> Option<Entity> {
     let target = Slot::ToggleGroup.binding(world, owner)?.resolve(world)?;
     let canvas = canvas_ancestor(world, owner)?;
@@ -56,10 +81,13 @@ fn ping(state: &mut EditorState, app: &mut App, target: Entity) {
 
 pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
     let world = &app.world;
-    if let Some(&(slot, _, ping_id, _)) = SLOTS.iter().find(|(_, _, ping_id, clear)| *ping_id == name || *clear == name) {
+    if let Some(&(slot, field, ping_id, _)) = SLOTS.iter().find(|(_, _, ping_id, clear)| *ping_id == name || *clear == name) {
         if name == ping_id {
             if let Some(target) = slot.binding(world, owner).and_then(|binding| binding.resolve(world)) { ping(state, app, target); }
-        } else { bind(state, app, owner, slot, None); }
+        } else {
+            bind(state, app, owner, slot, None);
+            if scrollbar::slot_index(slot).is_some() { scrollbar::focus(state, field); }
+        }
         return true;
     }
     if let Some(index) = name.strip_prefix("Btn_GroupPing_").and_then(|i| i.parse::<usize>().ok()) {

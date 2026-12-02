@@ -149,7 +149,7 @@ fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, te
     node
 }
 
-pub(super) fn focus(state: &mut EditorState, id: String) {
+pub(crate) fn focus(state: &mut EditorState, id: String) {
     state.prefab_ui.focus_fallbacks.clear();
     state.prefab_ui.keyboard = Some(id);
     state.prefab_ui.reveal.set(true);
@@ -397,6 +397,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
                 && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
             nodes.extend(node.children.iter().rev());
         }
+        crate::inspector_standard_control_actions::order_scrollbar_header(&mut order, String::as_str);
         if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
             let id = order.remove(index);
             if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }

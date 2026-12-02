@@ -28,7 +28,7 @@ impl StandardColor {
     }
 
     pub fn trigger(self) -> &'static str {
-        IDS[match self.kind { Kind::Slider => 0, Kind::Toggle => 1, Kind::Dropdown => 2, Kind::ToggleGroup => unreachable!() }][self.channel]
+        IDS[match self.kind { Kind::Slider => 0, Kind::Toggle => 1, Kind::Dropdown => 2, Kind::ToggleGroup | Kind::Scrollbar => unreachable!() }][self.channel]
     }
 
     fn visit<T>(self, world: &World, e: Entity, color: impl FnOnce([f32; 4]) -> T) -> Option<T> {
@@ -40,7 +40,7 @@ impl StandardColor {
         }
         Some(match self.kind {
             Kind::Slider => get!(UiSlider), Kind::Toggle => get!(UiToggle), Kind::Dropdown => get!(UiDropdown),
-            Kind::ToggleGroup => return None,
+            Kind::ToggleGroup | Kind::Scrollbar => return None,
         })
     }
 
@@ -52,7 +52,7 @@ impl StandardColor {
         }
         match self.kind {
             Kind::Slider => set!(UiSlider), Kind::Toggle => set!(UiToggle), Kind::Dropdown => set!(UiDropdown),
-            Kind::ToggleGroup => {}
+            Kind::ToggleGroup | Kind::Scrollbar => {}
         }
     }
 
@@ -65,7 +65,7 @@ impl StandardColor {
         if self.get(&app.world, e) == color { return; }
         let edit = match self.kind {
             Kind::Slider => edit!(UiSlider, Slider), Kind::Toggle => edit!(UiToggle, Toggle), Kind::Dropdown => edit!(UiDropdown, Dropdown),
-            Kind::ToggleGroup => None,
+            Kind::ToggleGroup | Kind::Scrollbar => None,
         };
         if let Some(edit) = edit { commit(state, app, "Change Control State Color", vec![edit_op(e, edit)]); }
     }
