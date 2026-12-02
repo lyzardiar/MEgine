@@ -16,6 +16,7 @@ pub(crate) struct FittedBinding {
     pub viewport: Entity,
     pub content: Entity,
     scroll: ScrollRect,
+    preserve_progress: [bool; 2],
 }
 
 #[derive(Default)]
@@ -25,7 +26,7 @@ pub(crate) struct ScrollBindings {
 }
 
 impl ScrollBindings {
-    pub fn collect(world: &mut World, hierarchy: &CanvasHierarchy) -> Self {
+    pub fn collect(world: &mut World, hierarchy: &CanvasHierarchy, scrollbar_axes: &HashMap<Entity, [bool; 2]>) -> Self {
         let mut bindings = Self::default();
         let mut query = world.query::<(Entity, &ScrollRect)>();
         for (owner, &scroll) in query.iter(world) {
@@ -33,8 +34,10 @@ impl ScrollBindings {
             let Ok((viewport, content)) = scroll_binding(world, owner) else { continue; };
             if !hierarchy.is_active(viewport) || !hierarchy.is_active(content) { continue; }
             if is_fitted_content(world, content) {
-                let entry = bindings.fitted.entry(content).or_insert(FittedBinding { owner, viewport, content, scroll });
-                if owner < entry.owner { *entry = FittedBinding { owner, viewport, content, scroll }; }
+                let preserve_progress = scrollbar_axes.get(&owner).copied().unwrap_or_default();
+                let binding = FittedBinding { owner, viewport, content, scroll, preserve_progress };
+                let entry = bindings.fitted.entry(content).or_insert(binding);
+                if owner < entry.owner { *entry = binding; }
             } else {
                 bindings.legacy_contents.insert(content);
             }
@@ -53,6 +56,7 @@ pub(crate) struct FittedScroll {
     viewport: Entity,
     content: Entity,
     authored: [f32; 2],
+    preserve_progress: [bool; 2],
     pub offset: [f32; 2],
     pub overflow: [f32; 2],
 }
@@ -91,7 +95,13 @@ impl FittedScrolls {
         });
         let previous = self.get(binding.owner, binding.viewport, binding.content).map(|entry| {
             let initial = fit_scroll_offset(None, authored, overflow, false);
-            std::array::from_fn(|axis| if entry.authored[axis] == authored[axis] { entry.offset[axis] } else { initial[axis] })
+            std::array::from_fn(|axis| {
+                if entry.authored[axis] != authored[axis] { return initial[axis]; }
+                if binding.preserve_progress[axis] && entry.preserve_progress[axis] && entry.overflow[axis] != overflow[axis] {
+                    return if entry.overflow[axis] > 0.0 { entry.offset[axis] / entry.overflow[axis] * overflow[axis] } else { 0.0 };
+                }
+                entry.offset[axis]
+            })
         });
         let clamped = binding.scroll.movement_type == ScrollMovementType::Clamped;
         let offset = fit_scroll_offset(previous, authored, overflow, clamped);
@@ -103,7 +113,7 @@ impl FittedScrolls {
         let delta = parent_from_viewport.transform_vector2(delta);
         if !delta.is_finite() { return Vec2::ZERO; }
         self.seen.insert(binding.owner);
-        self.entries.insert(binding.owner, FittedScroll { viewport: binding.viewport, content: binding.content, authored, offset, overflow });
+        self.entries.insert(binding.owner, FittedScroll { viewport: binding.viewport, content: binding.content, authored, preserve_progress: binding.preserve_progress, offset, overflow });
         delta
     }
 
@@ -112,6 +122,13 @@ impl FittedScrolls {
         let offset = [state.offset[0] - applied.x, state.offset[1] + applied.y];
         if offset == state.offset || !offset.into_iter().all(f32::is_finite) { return false; }
         state.offset = offset;
+        true
+    }
+
+    pub fn set_axis_offset(&mut self, owner: Entity, axis: usize, offset: f32) -> bool {
+        let Some(state) = self.entries.get_mut(&owner) else { return false; };
+        if !offset.is_finite() || offset == state.offset[axis] { return false; }
+        state.offset[axis] = offset;
         true
     }
 }
@@ -130,6 +147,7 @@ impl CanvasRuntime {
     /// Auxiliary draws inherit the primary view's scroll offsets and leave fit warnings to that view.
     pub fn prepare_visual_subpass(&mut self, primary: &CanvasFrame) {
         self.visual_subpass = true;
+        self.frame.scrollbar_visual_subpass = true;
         self.frame.fitted_scrolls.clone_from(&primary.fitted_scrolls);
     }
 }
