@@ -73,6 +73,7 @@ impl QuadMaterial {
     const NEAREST_TEXEL: u32 = 2;
     const FILTER_MASK: u32 = 0xff;
     const LIGHT_ENABLED: u32 = 1 << 8;
+    const LIGHT_SLICE_SHIFT: u32 = 16;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
@@ -88,7 +89,12 @@ impl QuadMaterial {
 
     fn set_light_slice(&mut self, slice: u8) {
         let filter = &mut self.kind_texture_filter[2];
-        *filter = (*filter & (Self::FILTER_MASK | 0xff00_0000)) | Self::LIGHT_ENABLED | (u32::from(slice) << 16);
+        *filter = (*filter & (Self::FILTER_MASK | 0xff00_0000)) | Self::LIGHT_ENABLED | (u32::from(slice) << Self::LIGHT_SLICE_SHIFT);
+    }
+
+    fn lightmap_slice(&self) -> Option<u8> {
+        let flags = self.kind_texture_filter[2];
+        (flags & Self::LIGHT_ENABLED != 0).then_some((flags >> Self::LIGHT_SLICE_SHIFT) as u8)
     }
 
     fn texture(&self) -> Option<u16> {
