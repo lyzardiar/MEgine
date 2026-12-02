@@ -82,6 +82,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             external_targets.insert(id, target);
             external_binding_ids.insert(id, record_id(world, target));
         }
+        for row in record.camera_stack_2d.iter().flat_map(|stack| &stack.overlays) {
+            if let SceneEntityBinding::Entity(id) = row.camera && !ids.contains(&id) {
+                let target = Entity::from_bits(id);
+                external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
+            }
+        }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)

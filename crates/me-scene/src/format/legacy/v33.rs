@@ -248,6 +248,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>>(scene: SceneV34<T, P
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
             ui_text_links: links(row.ui_text_links),
+            camera_stack_2d: None,
         }).collect(),
     }
 }
@@ -316,7 +317,7 @@ mod tests {
         assert_eq!(row.collider_2d.as_ref(), Some(&collider));
         assert_eq!(row.particle_system_2d.as_ref(), Some(&particles));
         assert!(!row.ui_text.as_ref().unwrap().rich_text && row.ui_text_links.is_none());
-        assert_eq!(upgraded.schema_version, 36);
+        assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
         assert_eq!(super::super::super::binary::decode_scene_bin(&encode_scene_bin(&upgraded).unwrap()).unwrap(), upgraded);
     }
 }

@@ -18,6 +18,7 @@ pub fn scene_record_id(world: &World, entity: Entity) -> Option<u64> {
 pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
     crate::format::camera_follow::reserve_missing_ids(world, &mut occupied);
+    crate::format::camera_stack::reserve_missing_ids(world, &mut occupied);
     let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
         CanvasEntityBinding::Missing(id) => Some(id),
         _ => None,
@@ -45,9 +46,9 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     occupied
 }
 
-pub(crate) fn assign_document_ids(world: &mut World) {
+pub(crate) fn assign_document_ids(world: &mut World) -> HashMap<Entity, (u64, u64)> {
     let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>)>().iter(world).collect();
-    if unassigned.is_empty() { return; }
+    if unassigned.is_empty() { return HashMap::new(); }
     let mut occupied = occupied_document_ids(world);
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
@@ -77,6 +78,8 @@ pub(crate) fn assign_document_ids(world: &mut World) {
     }
     crate::joint_bindings::reassign_target_ids(world, &reassigned);
     crate::format::camera_follow::sync_document_ids(world);
+    let stack_ids = reassigned.iter().map(|(&entity, &id)| (entity, (entity.to_bits(), id))).collect();
+    crate::format::camera_stack::reassign_world(world, &stack_ids);
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
             for (owner, _) in slot.matching(world, entity) {
@@ -87,6 +90,7 @@ pub(crate) fn assign_document_ids(world: &mut World) {
             }
         }
     }
+    stack_ids
 }
 
 /// Reapply authored identity after a replay allocated new ECS handles.
@@ -95,14 +99,18 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
     let mut restored = HashMap::new();
     let mut particle_ids = HashMap::new();
+    let mut stack_ids = HashMap::new();
     for (&entity, id) in entities.iter().zip(ids) {
         if let Some(id) = id && let Ok(mut live) = world.get_entity_mut(entity) && occupied.insert(id.0) {
             if let Some(current) = live.get::<SceneRecordId>() { particle_ids.insert(current.0, id.0); }
+            let previous = live.get::<SceneRecordId>().map_or(entity.to_bits(), |id| id.0);
             live.insert(*id);
             restored.insert(entity, id.0);
+            stack_ids.insert(entity, (previous, id.0));
         }
     }
     crate::particle_references::remap_live(world, entities.iter().copied(), &particle_ids);
     crate::joint_bindings::reassign_target_ids(world, &restored);
     crate::format::camera_follow::sync_document_ids(world);
+    crate::format::camera_stack::reassign_world(world, &stack_ids);
 }

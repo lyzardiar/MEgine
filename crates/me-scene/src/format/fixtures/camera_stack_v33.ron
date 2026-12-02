@@ -1,0 +1,30 @@
+(
+    schema_version: 33,
+    name: "CS-08 Legacy Single Camera",
+    entities: [
+        (
+            stable_id: 101, name: "Main Camera", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 2.8125, fov_y_degrees: 60.0,
+                near: 0.1, far: 100.0, active: true, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0),
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)))),
+        ),
+        (
+            stable_id: 102, name: "Blue Center", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((color: (0.0, 0.0, 1.0, 1.0), size: Some((1.0, 1.0)), light_mode: Unlit)),
+        ),
+        (
+            stable_id: 103, name: "Canvas", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: true)),
+        ),
+        (
+            stable_id: 104, name: "Legacy Pointer Probe", tag: "", parent_id: Some(103),
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (48.0, 32.0))),
+            ui_image: Some((color: (0.0, 0.0, 0.0, 0.0), raycast_target: true)),
+            ui_button: Some(()),
+        ),
+    ],
+)
