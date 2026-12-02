@@ -110,9 +110,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         .map_err(|error| WebBuildError::new(if error.is_activity_conflict() { 5 } else { 1 }, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
     let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
     let scripts = scripts(&root, plan.script_entry())?;
-    let source_paths = plan.source_paths();
-    let fonts = FontPack::collect_for_web(&root, &source_paths).map_err(asset_error)?;
-    let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), &source_paths).map_err(asset_error)?;
+    let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
+    let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     let bindings = compile(options.profile)?;

@@ -1,10 +1,9 @@
 //! Resolve authored project fonts once before cooking or publishing a package.
 
-use crate::sprite_normals::scene_paths;
 use me_asset::{AssetMeta, FontAssetIndex, FontAssetSource, FontImportSettings, FontSummary, ImporterKind, is_font_asset};
 use me_base::FontAssetRef;
-use me_project::{PROJECT_FILE, PROJECT_FONT_SETTINGS_REL_PATH, Project, ProjectFontSettings, Role, asset_entry_visible, asset_mount, relative_path};
-use me_scene::{EntityRecord, PrefabAsset, load_scene_bin, load_scene_ron};
+use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, asset_entry_visible, asset_mount, relative_path};
+use me_scene::{EntityRecord, PrefabAsset, SceneAsset};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}, sync::Arc};
 
 #[derive(Default)]
@@ -20,15 +19,7 @@ struct PackedFont {
 }
 
 impl FontPack {
-    pub(crate) fn collect(project: &Path, for_distribution: bool) -> Result<Self, String> {
-        Self::collect_from(project, for_distribution, None)
-    }
-
-    pub(crate) fn collect_for_web(project: &Path, scenes: &[PathBuf]) -> Result<Self, String> {
-        Self::collect_from(project, true, Some(scenes))
-    }
-
-    fn collect_from(project: &Path, for_distribution: bool, selected: Option<&[PathBuf]>) -> Result<Self, String> {
+    pub(crate) fn collect<'a>(project: &Path, for_distribution: bool, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let root = project.canonicalize().map_err(|error| format!("{}: {error}", project.display()))?;
         let settings_path = Path::new(PROJECT_FONT_SETTINGS_REL_PATH);
         let mut pack = Self::default();
@@ -44,20 +35,18 @@ impl FontPack {
         if fs::symlink_metadata(&assets).is_ok_and(|metadata| reparse(&metadata)) {
             return Err(format!("InvalidPath: project assets cross a reparse point at {}", assets.display()));
         }
-        let scenes = match selected { Some(paths) => paths.iter().cloned().collect(), None => build_scenes(&root, &assets)? };
-        for relative in scenes {
-            let path = root.join(&relative);
-            let scene = if relative.extension().is_some_and(|ext| ext == "bin") { load_scene_bin(&path) } else { load_scene_ron(&path) }
-                .map_err(|error| format!("{}: {error}", relative.display()))?;
-            text_refs("scene", &relative, scene.entities, &mut references);
+        for (relative, scene) in scenes {
+            text_refs("scene", relative, &scene.entities, &mut references);
         }
         let mut prefabs = BTreeSet::new();
         prefab_files(&assets, &mut prefabs)?;
         for prefab in prefabs {
-            let text = fs::read_to_string(&prefab).map_err(|error| format!("{}: {error}", prefab.display()))?;
-            let prefab_asset: PrefabAsset = ron::from_str(&text).map_err(|error| format!("{}: {error}", prefab.display()))?;
+            // Loose ordinary Prefabs contribute fonts as before. Variant source validation
+            // belongs to the selected scene's resolver, even when the document is corrupt.
+            let Ok(text) = fs::read_to_string(&prefab) else { continue; };
+            let Ok(prefab_asset) = ron::from_str::<PrefabAsset>(&text) else { continue; };
             let relative = prefab.strip_prefix(&root).expect("prefab is inside project");
-            text_refs("prefab", relative, prefab_asset.entities, &mut references);
+            text_refs("prefab", relative, &prefab_asset.entities, &mut references);
         }
         references.retain(|(_, reference)| reference.guid.is_some_and(|guid| !guid.is_zero()) || !reference.path.is_empty());
         if references.is_empty() { return Ok(pack); }
@@ -140,28 +129,6 @@ fn snapshot_font(root: &Path, source: &FontAssetSource, for_distribution: bool) 
     Ok(PackedFont { bytes: Arc::clone(&source.bytes), sidecar, sources: BTreeSet::new() })
 }
 
-fn build_scenes(root: &Path, assets: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    let scene_dir = assets.strip_prefix(root).expect("asset mount is inside project").join("scenes");
-    if fs::symlink_metadata(root.join(&scene_dir)).is_ok_and(|metadata| reparse(&metadata)) {
-        return Err(format!("InvalidPath: project scenes cross a reparse point at {}", scene_dir.display()));
-    }
-    let mut paths = BTreeSet::new();
-    scene_paths(root, &scene_dir, &mut paths)?;
-    if root.join(PROJECT_FILE).is_file() {
-        let project = Project::open(root).map_err(|error| error.to_string())?;
-        let role = if project.manifest.startup_scene.ends_with(".mscene") { Role::Editor } else { Role::Player };
-        match project.scene(None, role, false) {
-            Ok(scene) if scene.relative.to_str().is_some_and(|path| path.ends_with(".mscene.ron") || path.ends_with(".mscene.bin")) => {
-                if !scene.relative.starts_with(&scene_dir) { paths.insert(scene.relative); }
-            }
-            Ok(_) => {}
-            Err(error) if error.code == "StartupSceneMissing" => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Ok(paths)
-}
-
 fn prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -179,11 +146,11 @@ fn prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-fn text_refs(kind: &str, path: &Path, entities: Vec<EntityRecord>, out: &mut Vec<(String, FontAssetRef)>) {
+fn text_refs(kind: &str, path: &Path, entities: &[EntityRecord], out: &mut Vec<(String, FontAssetRef)>) {
     let relative = path.to_string_lossy().replace('\\', "/");
     for record in entities {
-        if let Some(text) = record.ui_text {
-            push_refs(&format!("{kind}:{relative}#{}:UiText", record.stable_id), text.font, text.fallback_fonts, "font", out);
+        if let Some(text) = &record.ui_text {
+            push_refs(&format!("{kind}:{relative}#{}:UiText", record.stable_id), text.font.clone(), text.fallback_fonts.clone(), "font", out);
         }
     }
 }
