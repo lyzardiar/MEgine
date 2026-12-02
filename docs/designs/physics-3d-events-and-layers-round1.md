@@ -44,3 +44,23 @@
 ## 原接续轮自测
 
 `python scripts/check-arch.py` 通过，覆盖 23 个 crate，17 项文件尺寸软告警。从 `775fa7d` 临时提取夹具执行 `python -B assets/physics-3d-events-layers/verify.py --self-test`，退出 `0`，覆盖位姿、等价四元数、射线格式、事件顺序与重复检测；临时夹具已清理。运行时编译、双端真实物理及原生走查待接续执行。
+
+### 制作人退回复验（`task_31bc1357`）
+
+**正式像素门禁已通过。** `task_c63bbb57` 后续用 `f3be914` Editor 与 `88c35fd` Player，在 RX 6800 XT／Vulkan 对账 F0、F30、F60、F46、F90。五组均为 `1280×720 RGBA`，最大通道差与变化像素均为 `0`。本轮独立解码十张 PNG 并逐通道复算一致。前序尺寸失败留作历史证据。P3D-10／11 采用这份 Game／Player 对照，Scene 3D 选中态和鼠标拾取仍属现场条件。 [正式像素与运行回执][p3d-recheck-qa] · [QA 台账提交][p3d-recheck-ledger]
+
+原生候选按制作人指定保持 `88c35fd` Editor，SHA-256 为 `9d82cbb257787cd5dd344715de2fbf40f4e9f925042883d9d78e86db496d44b5`。从 QA 的 `runtime-passed/project` 逐字节复制三个已签收文件到 `runtime-passed-clean`。同一 Editor 无窗口打开 `Main.mscene.ron`，退出 `0` 并返回 Ready，场景、侧车和工程清单指纹保持。 [隔离副本、命令与证据索引][p3d-recheck-index]
+
+| 范围 | 原生补验入口与采证 | 本轮判定 |
+| --- | --- | --- |
+| P3D-01～09 层配置与反馈 | 每组用清洁副本开场。核对三类预设和单笔创建、刚体与形状字段、传感器、Layer 31 及掩码 Cancel／Esc／Apply。对单向过滤执行互认与一次撤销，记录运行事件。另在隔离副本注入 Layer 40、负半径及退化缩放，记录诊断、去重与修复后的句柄和线框。核对重力预设、键盘编辑和保存重开。 | 原生未执行。四轨运行、归档和内部控件结论沿用前序回执。 |
+| P3D-10 线框、拾取与 Gizmo | 在 Scene 3D 开关线框，对照同坐标拾取及同轨迹 Gizmo，切 Scene 2D／Game 核对线框隔离。记录焦点、命中对象、位移和对应画面。 | 原生未执行。正式五组 Game／Player 零差异已补齐。 |
+| P3D-11 预脏播放恢复 | 制造一笔可撤销编辑后执行 Play／Pause／Step／Stop，记录运行前后的字段、视口、历史、脏标和一次撤销的效果。 | 原生未执行。正式四轨及前序 Stop 回执通过。 |
+| P3D-12 单屏布局与混合 DPI | 单屏先量 `1600×900`、`1024×720`、`880×640`，在最窄档实拖 Inspector 至 `200 px`，核对三轴换行、掩码中心和 Tab 返焦。混合 DPI 另记跨屏前后的 DPI、物理客户区、逻辑栏宽及重复命中。 | 单屏、混合 DPI 均未执行。分别需要原生停靠与实体键鼠、两种实际显示缩放。 |
+| P3D-12 旧 PBR 画面与性能 | 同配置记录 `pbr-showcase`、`orca-bistro` 的原生画面和帧时间。 | QA 的 `pbr-showcase` 离屏出图通过，抽取 1 个 draw；与 `03a1698` 探针图最大差 `15 LSB`。原生旧 PBR 对照、`orca-bistro` 和性能采样未执行。 |
+
+当前会话的运行验收限于后台无头／离屏，实际窗口、DPI、栏宽及原生结果留空。现场证据存入 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_31bc1357/producer-recheck/`。 [证据索引][p3d-recheck-index]
+
+[p3d-recheck-qa]: ../../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/retest-f3be914/receipt.json
+[p3d-recheck-index]: ../../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_31bc1357/producer-recheck/evidence-index.json
+[p3d-recheck-ledger]: https://github.com/lyzardiar/MEgine/commit/697b7ee02621347e47019c34615158871688e0c1
