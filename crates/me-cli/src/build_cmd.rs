@@ -111,13 +111,26 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
     Ok(())
 }
 
+#[derive(Debug)]
+pub(crate) enum BuildError { AnimationPreflight(String), Other(String) }
+
+impl From<String> for BuildError {
+    fn from(message: String) -> Self { Self::Other(message) }
+}
+
+impl From<BuildError> for String {
+    fn from(error: BuildError) -> Self {
+        match error { BuildError::AnimationPreflight(message) | BuildError::Other(message) => message }
+    }
+}
+
 /// Cook a project and assemble a standalone runnable Player directory.
-pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
+pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
     let fonts = FontPack::collect(project_dir, true)?;
-    let (mut summary, payload) = SpritePayload::cook(project_dir)?;
+    let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts))
+    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts))?)
 }
 
 fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack) -> Result<(CookSummary, PathBuf), String> {
@@ -147,13 +160,13 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
 
     let mut archive = SceneArchive { project: project_dir, output: out_dir, sprites: None, copied_sprites: HashSet::new() };
     archive.archive_dir(scene_dir)?;
+    for scene in &payload.authored.extra_scenes {
+        copy_asset_with_meta(&project_dir.join(scene), &out_dir.join(scene))?;
+        archive.archive_scene(scene)?;
+    }
     let mut startup = payload.authored.startup.clone();
     if project_dir.join(me_project::PROJECT_FILE).is_file() {
         let project = me_project::Project::open(project_dir).map_err(|err| err.to_string())?;
-        if !startup.starts_with(scene_dir) {
-            copy_asset_with_meta(&project_dir.join(&startup), &out_dir.join(&startup))?;
-            archive.archive_scene(&startup)?;
-        }
         let mut manifest = project.manifest;
         let entry = Path::new(&manifest.script_entry);
         if is_script_asset(entry) {
