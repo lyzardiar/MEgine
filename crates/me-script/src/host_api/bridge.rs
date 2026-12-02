@@ -1,15 +1,21 @@
-use super::{HostBridge, ScriptHostAdapter, ScriptTime, dispatch::{dispatch, valid_invocation}, entity_object};
-use crate::{camera_follow::CameraFollowApi, image_fill::ImageFillApi};
+use super::{HostBridge, ScriptHostAdapter, ScriptTime, dispatch::{dispatch, is_write, valid_invocation}, entity_object};
 use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value, function::Opt, object::Property};
 
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
         let current = self.current.clone();
+        let async_current = current.clone();
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
         let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
-            if read_only.get() && (b.0.is_some() || ImageFillApi::setter(&op).is_some() || CameraFollowApi::setter(&op).is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
+            let write = is_write(&op, b.0.is_some());
+            if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
+                && let Some(access) = &invocation.reload && let Err(reason) = access.check(&op, write) {
+                invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
+                return Err(Exception::throw_type(&ctx, reason));
+            }
+            if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
             }
             if op == "raycast3D" {
@@ -19,8 +25,16 @@ impl HostBridge {
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
+        let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
+            if let Some(invocation) = async_current.borrow_mut().as_mut() && invocation.reload.is_some() {
+                let message = format!("{api}: asynchronous work is forbidden during hot reload");
+                invocation.invalid.get_or_insert_with(|| message.clone());
+                return Err(Exception::throw_type(&ctx, &message));
+            }
+            Ok(())
+        })?;
         let factory: Function = ctx.eval(include_str!("../host_api.js"))?;
-        let bridge: Object = factory.call((call,))?;
+        let bridge: Object = factory.call((call, check_async))?;
         ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
         Ok(Persistent::save(ctx, bridge))
     }

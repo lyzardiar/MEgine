@@ -1,6 +1,20 @@
-(call => {
+((call, checkAsync) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
+    if (checkAsync) {
+        const apply = Reflect.apply;
+        const guard = (owner, key) => {
+            if (!owner || typeof owner[key] !== "function") return;
+            Object.defineProperty(owner, key, { value: new Proxy(owner[key], {
+                apply(fn, receiver, args) {
+                    checkAsync(key);
+                    return apply(fn, receiver, args);
+                },
+            }) });
+        };
+        guard(globalThis, "queueMicrotask");
+        guard(globalThis.FinalizationRegistry?.prototype, "register");
+    }
     const methods = (token, entity) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -41,6 +55,7 @@
             getTransform: read("getTransform"),
             getText: read("getText"),
             getSpriteOrder: read("getSpriteOrder"),
+            getSpriteColor: read("getSpriteColor"),
             getSliderValue: read("getSliderValue"),
             getToggleOn: read("getToggleOn"),
             getDropdownValue: read("getDropdownValue"),
