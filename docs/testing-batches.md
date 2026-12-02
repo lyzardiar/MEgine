@@ -6353,6 +6353,13 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo check --locked --offline -p me-editor --tests --message-format=short` 通过。`cargo test --locked --offline -q -p me-editor --bin me-editor -- prefab_variant_inspector_sources_and_recovery` 通过 1/1，验证六实例夹具的同值覆盖、组件存在、实例还原及 Undo／Redo、同名异 GUID 拒绝、同 GUID 恢复，以及 200 px 下路径换行和 24 px 重扫热区中心命中。
 - 待固定候选复验 PV-01～03、PV-06 与 PF-AP-06 的 Inspector 显示、Apply 浮层接线和 200 px 窄栏。重点核对来源与实例值同步、失效时本地编辑、长路径下重扫热区和焦点，以及恢复后基础定位。原始产物统一写入 `tmp/docs-artifacts/testing-batches/prefab-variants/`。
 
+## Prefab 变体编辑器合流（`task_95606711`）
+
+- 父分支已包含签收的解析、传播与 Cook 前置 `cc08943` 及三个编辑器子候选 `24caa9e`、`6881f61`、`b917d9e`。`crates/me-editor/src/{inspector_prefab.rs,inspector_prefab_popup.rs,prefab_ops.rs,inspector_prefab_apply_tests.rs}` 对齐差异浮层与场景 Inspector 的来源判定和基础定位，定位动作执行时按 GUID 重验。
+- 共享增量缓存上的无头定向命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor --config profile.test.package.me-editor.debug=0 -- prefab_apply_ prefab_variant_asset_ prefab_variant_inspector_`。首轮 11 通过、1 失败。失败用例在浮层还显示根名覆盖时点击了可视区外的颜色控件。夹具以 Esc 关闭浮层后重跑 `prefab_apply_variant_revert_write_and_history_conflicts`，退出 0，1/1 通过。合计 12 项通过，覆盖单笔实例还原、变体写回和资产还原的跨文件 Undo／Redo、源变化重审、失效重扫及 200 px 控件命中。
+- 两轮日志与退出码保存在主工作区 `tmp/docs-artifacts/testing-batches/prefab-variants/task_95606711/`。SHA-256 分别为 `me-editor-integrated.log` 的 `b00e88539c9038b067e6ae38450e4b1aa6bc3d4d729d8793313338a06539f192` 和 `me-editor-retest.log` 的 `9617899526fa6ce90b04d755bbf03852b7fbd4e4bbeb6ba02812411f101e9be1`。
+- 固定候选由 `task_1437de99` 运行 PV-01～08、原 PF-AP-01～06、同源 Release Editor／Player／CLI 与两档无源包验收，分别登记 Android 测试载荷和实际 APK 的覆盖。重点复验外部文件观察与手动重扫交错、失效期本地编辑重放、200 px 长路径和键盘返焦。
+
 ## 组件脚本热重载固定夹具（`task_702393c1`）
 
 - `assets/script-play-hot-reload/` 提供共享 TS 依赖的 JS 槽 A、TS 槽 B、独立槽 U、F2/F3 动画事件和七组资产侧车。固定热重载真值为 F2/F3/F4/F5 的 X `2/12/22/122`、三槽连续计数 `2/3/4/5` 和作者 `speed=7`。[HR-01～06 真值](../assets/script-play-hot-reload/hr-truth.json)

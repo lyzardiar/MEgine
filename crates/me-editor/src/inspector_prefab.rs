@@ -67,10 +67,14 @@ pub(super) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str
     if field.is_root_placement(entity == node.instance_root) { return "Instance"; }
     let component = field.component_key();
     if node.overridden_fields.contains(key) || component.is_some_and(|key| node.overridden_fields.contains(key)) { return "Instance"; }
+    template_origin_label(app, node, &field)
+}
+
+fn template_origin_label(app: &App, node: &PrefabInstanceNode, field: &PrefabFieldId) -> &'static str {
     if !resolved(node) { return "Stored"; }
     let effective = registered_source(app, node).and_then(|source| source.variant.as_ref())
         .and_then(|variant| variant.effective_keys.get(&node.source_entity_id));
-    if effective.is_some_and(|keys| keys.contains(&field) || component.and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" }
+    if effective.is_some_and(|keys| keys.contains(field) || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" }
 }
 
 pub(super) fn base_path(app: &App, state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {

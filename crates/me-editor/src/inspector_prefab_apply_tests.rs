@@ -14,7 +14,13 @@ fn click(editor: &mut Inspector, id: &str) {
 }
 
 fn field(editor: &mut Inspector, control: &str) {
-    let inspector = editor.tree(WIDTH);
+    let mut inspector = editor.tree(WIDTH);
+    let target = rect(&inspector, control);
+    let body = rect(&inspector, "InspectorBody");
+    if target.y < body.y || target.y + target.height > body.y + body.height {
+        crate::inspector_panel::prefab::focus(&mut editor.state, control.into());
+        inspector = editor.tree(WIDTH);
+    }
     editor.click(&inspector, control, MouseButton::Right);
     assert_eq!(editor.state.open_menu, OpenMenu::PrefabFieldContext);
     click(editor, "FieldCtx_ApplyField");
@@ -296,6 +302,9 @@ fn prefab_apply_variant_revert_write_and_history_conflicts() {
     let meta_before = fs::read(&meta).unwrap();
     editor.field(101, "sprite.color", &RED);
 
+    click(&mut editor, "PrefabSelectBaseBtn");
+    assert_eq!(editor.state.selected_asset.as_ref(), Some(&base));
+    editor.state.selected_asset = None;
     click(&mut editor, "PrefabOverridesBtn");
     let popup = editor.tree(WIDTH);
     assert!(text(&popup, "PrefabOvrItem_101_sprite.color::origin").contains("Variant → Instance"));
@@ -313,6 +322,7 @@ fn prefab_apply_variant_revert_write_and_history_conflicts() {
     assert!(editor.state.undo(&mut editor.app).is_some());
     assert!(editor.node(101).overridden_fields.contains("sprite.color"));
 
+    if editor.state.open_menu == OpenMenu::PrefabOverrides { editor.press(KeyCode::Escape); }
     field(&mut editor, "OpenColor_Sprite");
     let confirmation = editor.tree(WIDTH);
     narrow_actions(&confirmation, &[apply::CANCEL, apply::CONFIRM]);
@@ -421,6 +431,11 @@ fn prefab_apply_variant_rescan_recovers_same_base_and_keeps_local_override() {
     assert!(apply::scope_reason(&editor.app, &editor.state, editor.entity(101), &PrefabApplyScope::Instance).is_some());
     editor.field(101, "sprite.color", &RED);
     assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+    click(&mut editor, "PrefabOverridesBtn");
+    let stored = editor.tree(WIDTH);
+    assert!(text(&stored, "PrefabOvrItem_101_sprite.color::origin").contains("Stored → Instance"));
+    assert!(find_rect(&stored, "PrefabPopupSelectBaseBtn").is_none());
+    editor.press(KeyCode::Escape);
 
     let mut changed: me_scene::PrefabAsset = ron::from_str(std::str::from_utf8(&base_bytes).unwrap()).unwrap();
     changed.entities.iter_mut().find(|row| row.stable_id == 11).unwrap().sprite.as_mut().unwrap().order_in_layer = 9;

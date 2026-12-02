@@ -104,7 +104,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     };
     let max_height = (win[1] - 12.0).clamp(100.0, 280.0);
     let reason = apply::disabled(state, link, rows.iter().any(|row| row.key != "name" || row.entity != link.instance_root));
-    let locate_base = base.is_some();
+    let locate_base = super::base_path(app, state, link).is_some();
     *state.prefab_ui.apply.actions.borrow_mut() = [(reason.is_none(), apply::ALL), (locate_base, "PrefabPopupSelectBaseBtn")]
         .into_iter().filter_map(|(enabled, id)| enabled.then_some(id)).collect();
     let reason_lines = reason.map(|reason| confirm::wrap(reason, width - 12.0)).unwrap_or_default();
@@ -236,9 +236,10 @@ fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &Edit
     button(tree, state, heading, &super::prefab_ops::revert_id(&diff.id).unwrap(), if wide { "Revert" } else { "" },
         (!wide).then_some(ic::ROTATE_CCW), [if wide { 47.0 } else { 18.0 }, 18.0], diff.enabled, false);
     if !wide {
-        if let Some(origin) = linked(app, diff.entity).and_then(|node| super::prefab_ops::override_origin(app, node, &field)) {
-            let text = if origin == "Stored" { origin.into() } else { format!("{origin} → Instance") };
-            note(tree, row, &format!("{}::origin", diff.id), &text);
+        if let Some(node) = linked(app, diff.entity).filter(|node| super::registered_source(app, node).is_some_and(|entry| entry.variant.is_some() || entry.variant_issue.is_some())) {
+            let source = super::template_origin_label(app, node, &field);
+            let current = super::origin_label(app, diff.entity, &diff.key);
+            note(tree, row, &format!("{}::origin", diff.id), &format!("{source} → {current}"));
         }
         note(tree, row, &format!("{}::value", diff.id), &value);
     }

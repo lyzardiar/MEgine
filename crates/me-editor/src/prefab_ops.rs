@@ -64,15 +64,6 @@ pub(super) fn variant_base(app: &App, node: &PrefabInstanceNode) -> Option<Prefa
     variant_base_ref(app, &node.source)
 }
 
-pub(super) fn override_origin(app: &App, node: &PrefabInstanceNode, field: &PrefabFieldId) -> Option<&'static str> {
-    let entry = app.world.get_resource::<PrefabSourceRegistry>()?.get(&node.source)?;
-    if entry.variant_issue.is_some() { return Some("Stored"); }
-    let variant = entry.variant.as_ref()?;
-    let overridden = variant.effective_keys.get(&node.source_entity_id).is_some_and(|keys| keys.contains(field)
-        || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key)));
-    Some(if overridden { "Variant" } else { "Base" })
-}
-
 pub(crate) fn child_locked(app: &App, entity: Entity) -> bool {
     linked(app, entity).is_some_and(|node| node.instance_root != entity)
 }
