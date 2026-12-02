@@ -6,9 +6,9 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_scene::{PrefabInstanceNode, PrefabSourceRef};
-use me_scene::transaction::{PrefabApplyError, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply};
+use me_scene::transaction::{PrefabApplyError, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 use me_ui::UiTree;
-use std::{cell::{Cell, RefCell}, collections::HashMap};
+use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf};
 use winit::keyboard::KeyCode;
 
 pub(super) const CONFIRM: &str = "PrefabApplyConfirmBtn";
@@ -19,6 +19,7 @@ pub(super) const RETRY: &str = "PrefabApplyRetryBtn";
 pub(super) const RESCAN: &str = "PrefabRescanSourceBtn";
 pub(super) const ALL: &str = "PrefabPopupApplyAllBtn";
 pub(super) const COMPONENT: &str = "CompCtx_ApplyPrefab";
+pub(crate) const VARIANT_ASSET: &str = "InspPrefabVariantAsset";
 pub(super) const GHOST_MENU: &str = "PrefabRemovedCompMenu_";
 
 pub(super) fn ghost_menu(key: &str) -> String {
@@ -44,11 +45,27 @@ impl ApplyUi {
     pub(crate) fn close(&mut self) { self.session = None; self.actions.borrow_mut().clear(); }
 }
 
+pub(crate) fn reset_scene(state: &mut EditorState) {
+    state.prefab_ui.apply = ApplyUi::default();
+}
+
+pub(crate) fn history_published(state: &mut EditorState, label: &str) {
+    if matches!(label, "Apply Prefab Variant Overrides" | "Revert Prefab Variant Overrides") {
+        state.prefab_ui.apply.success = None;
+        state.refresh_assets();
+    }
+}
+
+enum Target {
+    Instance { owner: Entity, root: Entity },
+    Variant { asset: PathBuf, member: Option<u64>, return_focus: String },
+}
+
 pub(super) struct Session {
-    pub owner: Entity,
-    root: Entity,
+    target: Target,
     scope: PrefabApplyScope,
     pub source: PrefabSourceRef,
+    pub base: Option<PrefabSourceRef>,
     pub preview: Option<PrefabApplyPreview>,
     pub phase: Phase,
     blurred: bool,
@@ -59,11 +76,33 @@ pub(super) enum Phase { Ready, Writing, WriteFailed(String), Review(String), Ref
 struct PendingRefresh { confirmed: PrefabApplyPreview, count: usize, reason: String }
 
 impl Session {
+    pub(super) fn is_variant_revert(&self) -> bool { matches!(self.target, Target::Variant { .. }) }
+
     pub(super) fn title(&self) -> &'static str {
-        match self.scope {
-            PrefabApplyScope::Field(_) => "Apply Field",
-            PrefabApplyScope::Component(_) => "Apply Component",
-            PrefabApplyScope::Instance => "Apply All",
+        match (self.is_variant_revert(), &self.scope) {
+            (false, PrefabApplyScope::Field(_)) => "Apply Field",
+            (false, PrefabApplyScope::Component(_)) => "Apply Component",
+            (false, PrefabApplyScope::Instance) => "Apply All",
+            (true, PrefabApplyScope::Field(_)) => "Revert Variant Field",
+            (true, PrefabApplyScope::Component(_)) => "Revert Variant Component",
+            (true, PrefabApplyScope::Instance) => "Revert Variant Overrides",
+        }
+    }
+
+    pub(super) fn target_name(&self, app: &App) -> String {
+        if let Some(preview) = &self.preview { return preview.instance_name().into(); }
+        match &self.target {
+            Target::Instance { owner, .. } => super::hierarchy_label(app, *owner),
+            Target::Variant { .. } => self.source.path.rsplit('/').next().unwrap_or(&self.source.path).into(),
+        }
+    }
+
+    pub(super) fn visible(&self, state: &EditorState, app: &App) -> bool {
+        match &self.target {
+            Target::Instance { owner, root } => state.inspected_entity() == Some(*owner)
+                && linked(app, *owner).is_some_and(|node| node.instance_root == *root),
+            Target::Variant { asset, .. } => !state.inspector_locked && state.selected_asset.as_ref() == Some(asset)
+                && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Inspector),
         }
     }
 }
@@ -72,17 +111,33 @@ fn guid(node: &PrefabInstanceNode) -> Option<AssetGuid> {
     node.source_state.resolved_source().and_then(|source| source.guid).or(node.source.guid)
 }
 
+fn pending_key(state: &EditorState, guid: AssetGuid) -> Option<AssetGuid> {
+    if state.prefab_ui.apply.pending.contains_key(&guid) { return Some(guid); }
+    state.prefab_ui.apply.pending.iter().filter_map(|(&key, pending)| {
+        (pending.confirmed.base_source().guid == Some(guid)
+            || pending.confirmed.affected_sources().iter().any(|source| source.guid == Some(guid))).then_some(key)
+    }).min()
+}
+
+pub(crate) fn source_pending_reason<'a>(state: &'a EditorState, source: &PrefabSourceRef) -> Option<&'a str> {
+    pending_key(state, source.guid?).and_then(|key| state.prefab_ui.apply.pending.get(&key)).map(|pending| pending.reason.as_str())
+}
+
 pub(super) fn pending_reason<'a>(state: &'a EditorState, node: &PrefabInstanceNode) -> Option<&'a str> {
-    state.prefab_ui.apply.pending.get(&guid(node)?).map(|pending| pending.reason.as_str())
+    pending_key(state, guid(node)?).and_then(|key| state.prefab_ui.apply.pending.get(&key)).map(|pending| pending.reason.as_str())
+}
+
+pub(crate) fn source_success<'a>(state: &'a EditorState, source: &PrefabSourceRef) -> Option<&'a str> {
+    state.prefab_ui.apply.success.as_ref().filter(|(guid, _)| Some(*guid) == source.guid).map(|(_, message)| message.as_str())
 }
 
 pub(super) fn success<'a>(state: &'a EditorState, node: &PrefabInstanceNode) -> Option<&'a str> {
-    state.prefab_ui.apply.success.as_ref().filter(|(source, _)| Some(*source) == guid(node)).map(|(_, message)| message.as_str())
+    source_success(state, &node.source_state.resolved_source().unwrap_or_else(|| node.source.clone()))
 }
 
 pub(crate) fn preserve_source(state: &EditorState, source: &PrefabSourceRef, resolved: &me_scene::PrefabSourceState, expected: Option<&PrefabSourceRef>) -> bool {
     let guid = resolved.resolved_source().and_then(|source| source.guid).or(source.guid);
-    guid.is_some_and(|guid| state.prefab_ui.apply.pending.contains_key(&guid) && expected.and_then(|source| source.guid) != Some(guid))
+    guid.and_then(|guid| pending_key(state, guid)).is_some_and(|key| expected.and_then(|source| source.guid) != Some(key))
 }
 
 #[cfg(test)]
@@ -127,8 +182,13 @@ pub(super) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope
 
 fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<(), PrefabApplyError> {
     session.preview = None;
-    let next = preview_prefab_apply(&mut app.world, &state.project_root, session.owner, session.scope.clone())?;
+    let next = match &session.target {
+        Target::Instance { owner, .. } => preview_prefab_apply(&mut app.world, &state.project_root, *owner, session.scope.clone()),
+        Target::Variant { member, .. } => preview_prefab_variant_revert(&mut app.world, &state.project_root, &session.source, *member, session.scope.clone()),
+    }?;
+    let next = if next.is_variant() && let Some(path) = &state.active_scene_path { next.with_scene_file(path)? } else { next };
     session.source = next.source().clone();
+    session.base = next.is_variant().then(|| next.base_source().clone());
     session.preview = Some(next);
     Ok(())
 }
@@ -137,24 +197,51 @@ pub(super) fn open(state: &mut EditorState, app: &mut App, owner: Entity, scope:
     let Some(node) = linked(app, owner) else { return };
     if let Some(reason) = scope_reason(app, state, owner, &scope) { state.status_message = reason.into(); return; }
     let source = node.source_state.resolved_source().unwrap_or_else(|| node.source.clone());
-    let mut session = Session { owner, root: node.instance_root, scope, source, preview: None, phase: Phase::Ready, blurred: false };
+    let base = prefab_ops::variant_base(app, node);
+    let session = Session { target: Target::Instance { owner, root: node.instance_root }, scope, source, base, preview: None, phase: Phase::Ready, blurred: false };
+    open_session(state, app, session);
+}
+
+/// Open the same confirmation card from the variant asset Inspector.
+pub(crate) fn open_variant_revert(state: &mut EditorState, app: &mut App, source: PrefabSourceRef, member: Option<u64>, scope: PrefabApplyScope) {
+    if state.is_playing || state.inspector_locked || writing(state) { return; }
+    let Some(asset) = state.selected_asset.clone() else { return; };
+    if state.rel_path(&asset) != source.path { return; }
+    if let Some(reason) = source_pending_reason(state, &source) {
+        state.status_message = format!("Prefab saved. Re-scan before reverting. {reason}");
+        return;
+    }
+    let base = prefab_ops::variant_base_ref(app, &source);
+    let return_focus = state.prefab_ui.keyboard.clone().filter(|id| id.starts_with("PrefabVariantAsset")).unwrap_or_else(|| state.hovered.clone());
+    let session = Session { target: Target::Variant { asset, member, return_focus }, scope, source, base, preview: None, phase: Phase::Ready, blurred: false };
+    open_session(state, app, session);
+}
+
+fn open_session(state: &mut EditorState, app: &mut App, mut session: Session) {
     if let Err(error) = preview(state, app, &mut session) { session.phase = Phase::Review(error.to_string()); }
     state.close_menus();
-    state.prefab_ui.owner = Some(owner);
+    state.prefab_ui.owner = match &session.target { Target::Instance { owner, .. } => Some(*owner), Target::Variant { .. } => None };
     state.prefab_ui.target = None;
+    if !session.is_variant_revert() { state.focus_panel = FocusPanel::Inspector; }
     state.prefab_ui.apply.session = Some(session);
     state.prefab_ui.apply.success = None;
     state.prefab_ui.apply.scroll.set(0);
     state.open_menu = OpenMenu::PrefabOverrides;
-    state.focus_panel = FocusPanel::Inspector;
     focus(state, CANCEL.into());
 }
 
 fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_rows: bool) {
-    if session.blurred || state.inspected_entity() != Some(session.owner)
-        || !linked(app, session.owner).is_some_and(|node| node.instance_root == session.root) { return; }
+    if session.blurred || !session.visible(state, app) { return; }
+    let root = match &session.target {
+        Target::Instance { root, .. } => *root,
+        Target::Variant { return_focus, .. } => {
+            focus(state, "PrefabVariantAssetLocateBase".into());
+            state.prefab_ui.focus_fallbacks = [return_focus.clone(), "PrefabVariantAssetRevertAll".into(), "PrefabVariantAssetLocateBase".into()].into();
+            return;
+        }
+    };
     if keep_rows && matches!(session.scope, PrefabApplyScope::Instance)
-        && let Some((entity, key)) = super::members(app, session.root).into_iter().find_map(|entity| super::overrides(app, entity).into_iter().next().map(|key| (entity, key))) {
+        && let Some((entity, key)) = super::members(app, root).into_iter().find_map(|entity| super::overrides(app, entity).into_iter().next().map(|key| (entity, key))) {
         state.open_menu = OpenMenu::PrefabOverrides;
         focus(state, super::inspector_prefab_popup::item_id(app, entity, key));
         return;
@@ -234,28 +321,37 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 pub(crate) fn finish_write(state: &mut EditorState, app: &mut App) {
     if !writing(state) { return; }
     let mut session = state.prefab_ui.apply.session.take().unwrap();
-    if state.is_playing || state.inspected_entity() != Some(session.owner) || state.open_menu != OpenMenu::PrefabOverrides {
+    if state.is_playing || !session.visible(state, app) || state.open_menu != OpenMenu::PrefabOverrides {
         state.close_menus();
         return;
     }
     let Some(confirmed) = session.preview.as_ref() else { return };
     let injected = &mut state.prefab_ui.apply.fail_next_refresh;
-    let result = if injected.is_some() {
-        commit_prefab_apply_with_refresh(&mut app.world, &state.project_root, confirmed, || Err(injected.take().unwrap()))
-            .map(|result| (result.applied_overrides, result.refresh_error))
-    } else {
-        commit_prefab_apply(&mut app.world, &state.project_root, confirmed).map(|count| (count, None))
-    };
+    let result = commit_prefab_apply_with_refresh(&mut app.world, &state.project_root, confirmed, || match injected.take() {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    });
     let focus_id = match result {
-        Ok((count, None)) => { publish(state, app, &session.source, count); state.close_menus(); restore_focus(state, app, &session, true); return; }
-        Ok((count, Some(reason))) => {
+        Ok(result) if result.refresh_error.is_none() => {
+            publish(state, app, confirmed, result.applied_overrides);
+            state.close_menus();
+            restore_focus(state, app, &session, true);
+            return;
+        }
+        Ok(result) => {
+            let reason = result.refresh_error.expect("failed refresh");
             state.prefab_ui.apply.pending.insert(session.source.guid.expect("confirmed source has a GUID"),
-                PendingRefresh { confirmed: confirmed.clone(), count, reason: reason.clone() });
+                PendingRefresh { confirmed: confirmed.clone(), count: result.applied_overrides, reason: reason.clone() });
             session.phase = Phase::RefreshFailed(reason);
             FEEDBACK
         }
-        Err(PrefabApplyError::File { source, .. }) if !matches!(source.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => {
-            session.phase = Phase::WriteFailed(source.to_string());
+        Err(PrefabApplyError::PendingRefresh) => {
+            let reason = source_pending_reason(state, &session.source).unwrap_or("Re-scan the saved Prefab source").to_owned();
+            session.phase = Phase::RefreshFailed(reason);
+            FEEDBACK
+        }
+        Err(PrefabApplyError::File { path, source }) if !matches!(source.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => {
+            session.phase = Phase::WriteFailed(format!("{path}: {source}"));
             FEEDBACK
         }
         Err(_) => { review(state, app, &mut session); CANCEL }
@@ -266,31 +362,52 @@ pub(crate) fn finish_write(state: &mut EditorState, app: &mut App) {
     focus(state, focus_id.into());
 }
 
-fn publish(state: &mut EditorState, app: &mut App, source: &PrefabSourceRef, count: usize) {
+fn publish(state: &mut EditorState, app: &mut App, confirmed: &PrefabApplyPreview, count: usize) {
+    let source = confirmed.source();
     let file = source.path.rsplit('/').next().unwrap_or(&source.path);
-    let message = format!("Applied {count} overrides to {file}");
+    let message = if confirmed.is_variant_revert() { format!("Reverted {count} overrides in {file} to Base") }
+        else { format!("Applied {count} overrides to {file}") };
     if let Some(guid) = source.guid { state.prefab_ui.apply.success = Some((guid, message.clone())); }
-    state.scene_dirty = true;
+    state.scene_dirty |= !confirmed.is_variant_revert() || confirmed.impact().updated_siblings != 0;
     state.sync_after_scene_edit(app);
     state.refresh_assets();
     state.log("INFO", message);
 }
 
+pub(crate) fn rescan_variant_source(state: &mut EditorState, app: &mut App, source: &PrefabSourceRef) {
+    if state.is_playing || writing(state) { return; }
+    rescan_for(state, app, source.guid);
+}
+
 pub(super) fn rescan(state: &mut EditorState, app: &mut App) {
-    let key = state.inspected_entity().and_then(|entity| linked(app, entity)).and_then(guid);
-    let pending = key.and_then(|key| state.prefab_ui.apply.pending.get(&key).map(|pending| (key, pending.confirmed.clone(), pending.count)));
+    let key = state.prefab_ui.apply.session.as_ref().and_then(|session| session.source.guid)
+        .or_else(|| state.inspected_entity().and_then(|entity| linked(app, entity)).and_then(guid));
+    rescan_for(state, app, key);
+}
+
+fn rescan_for(state: &mut EditorState, app: &mut App, key: Option<AssetGuid>) {
+    let pending = key.and_then(|key| pending_key(state, key)).and_then(|key| {
+        state.prefab_ui.apply.pending.get(&key).map(|pending| (key, pending.confirmed.clone(), pending.count))
+    });
     if let Some((key, confirmed, count)) = pending {
-        match state.try_reload_prefab_sources(app, Some(&confirmed)) {
-            Ok(()) => {
+        match recover_prefab_source_edit(&mut app.world, &confirmed) {
+            Ok(Some(_)) => {
                 state.prefab_ui.apply.pending.remove(&key);
                 let session = state.prefab_ui.apply.session.take();
-                publish(state, app, confirmed.source(), count);
+                publish(state, app, &confirmed, count);
                 if let Some(session) = session {
                     state.close_menus();
                     restore_focus(state, app, &session, true);
-                } else { focus(state, "PrefabOverridesBtn".into()); }
+                } else if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some() {
+                    focus(state, "PrefabOverridesBtn".into());
+                }
             }
-            Err(reason) => {
+            result => {
+                let reason = match result {
+                    Err(error) => error.to_string(),
+                    Ok(None) => "The saved Prefab has no pending edit in this scene session".into(),
+                    Ok(Some(_)) => unreachable!(),
+                };
                 if let Some(pending) = state.prefab_ui.apply.pending.get_mut(&key) { pending.reason.clone_from(&reason); }
                 if let Some(session) = state.prefab_ui.apply.session.as_mut() { session.phase = Phase::RefreshFailed(reason.clone()); }
                 state.log("WARN", format!("Prefab saved. Scene refresh failed. {reason}"));
@@ -313,8 +430,9 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], left: bool, state: &mut Ed
         if left { command(&crate::controls_ctx::hover_name(tree, point[0], point[1]), state, app); }
         return true;
     }
+    let asset = state.prefab_ui.apply.session.as_ref().is_some_and(Session::is_variant_revert);
     dismiss(state, app);
-    if state.open_menu == OpenMenu::PrefabOverrides {
+    if !asset && state.open_menu == OpenMenu::PrefabOverrides {
         state.close_menus();
         focus(state, "PrefabOverridesBtn".into());
     }
