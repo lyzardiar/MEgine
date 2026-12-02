@@ -2,7 +2,7 @@ use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, C
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontQuery, CanvasFontRegistry, MissingGlyphDiagnostic, ResolvedStack};
 use crate::font_fallback;
 use crate::text_edit::TextEditLayout;
-use cosmic_text::{fontdb, Hinting, LayoutRun, LineIter, Wrap};
+use cosmic_text::{fontdb, Hinting, LayoutRun, LineIter};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -61,6 +61,7 @@ impl TextEngine {
         self.registry_epoch += 1;
         self.canvas_registry = registry;
         self.layout_cache.retain(|key, _| key.canvas_stack.is_none());
+        self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();
         atlas.reset(gpu);
@@ -122,7 +123,7 @@ impl TextEngine {
             text: text.to_owned(), font_size_q: font_size.to_bits(),
             max_width_q: max_width.unwrap_or_default().to_bits(), max_height_q: 0,
             font: if legacy { font } else { FontKind::Sans }, mode, canvas_stack: Some((stack.id, self.registry_epoch)),
-            rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.key())),
+            rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.explicit_visible, rich.key())),
             inline: inline.map_or_else(Vec::new, |parsed| parsed.inline_sprites().iter()
                 .map(|sprite| (sprite.logical_index, sprite.width_em.to_bits(), sprite.height_em.to_bits())).collect()),
         };
@@ -132,21 +133,27 @@ impl TextEngine {
             return cached;
         }
         self.make_layout_cache_room(true);
-        let LayoutMode::Canvas { line_height_bits, .. } = mode else { unreachable!() };
-        let layout = Arc::new(if let Some(parsed) = inline {
-            self.shape_canvas_inline(parsed, font_size, font, &stack, legacy, f32::from_bits(line_height_bits), max_width, rich.unwrap())
-        } else if legacy {
-            self.shape_raw_with_styles(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode, rich)
-        } else {
-            shape_registered(&mut self.canvas_registry, self.editor_font_system.db(), &stack, text, font_size, f32::from_bits(line_height_bits), max_width, edit, rich)
-        });
+        let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
         if !legacy { self.canvas_registry.report(&stack, fonts, &layout.missing); }
         self.layout_cache.insert(key, layout.clone());
         layout
     }
 
-    fn uses_legacy_canvas_fonts(&self, stack: &ResolvedStack) -> bool {
+    pub(super) fn uses_legacy_canvas_fonts(&self, stack: &ResolvedStack) -> bool {
         stack.indices.is_empty() && self.canvas_registry.has_system_fonts()
+    }
+
+    pub(super) fn shape_resolved_canvas(&mut self, text: &str, font_size: f32, font: FontKind, stack: &ResolvedStack, legacy: bool, mode: LayoutMode,
+        max_width: Option<f32>, rich: Option<RichShape<'_>>, inline: Option<&crate::ParsedRichText>,
+    ) -> CachedLayout {
+        let LayoutMode::Canvas { line_height_bits, edit, .. } = mode else { unreachable!() };
+        if let Some(parsed) = inline {
+            self.shape_canvas_inline(parsed, font_size, font, stack, legacy, f32::from_bits(line_height_bits), max_width, rich.unwrap())
+        } else if legacy {
+            self.shape_raw_with_styles(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode, rich)
+        } else {
+            shape_registered(&mut self.canvas_registry, self.editor_font_system.db(), stack, text, font_size, f32::from_bits(line_height_bits), max_width, edit, rich)
+        }
     }
 
     pub(super) fn make_layout_cache_room(&mut self, canvas: bool) {
@@ -211,7 +218,7 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
                 scalar_offset += 1;
             }
             let shaped = font_fallback::shape_line(registry, host, stack, part, &mut missing, rich.map(|rich| (rich, byte_offset)));
-            let wrap = if width.is_some() { Wrap::WordOrGlyph } else { Wrap::None };
+            let wrap = super::rich::canvas_wrap(width.is_some(), rich);
             let maps = (edit || rich.is_some()).then(|| (scalar_offset, part.char_indices().map(|(i, _)| i).chain([part.len()]).collect()));
             for line in shaped.layout(font_size, width, wrap, None, None, Hinting::Disabled) {
                 let line_top = if rich.is_some() { metrics.height } else { runs.len() as f32 * line_height };
@@ -233,7 +240,7 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
                 metrics.glyph_count += glyphs.len();
                 runs.push(CachedRun {
                     line_y: run.line_y, line_w: line.w, source_bytes: source_bytes(&run, byte_offset),
-                    glyphs, edit_line: maps.as_ref().map(|maps| edit_line(&run, maps)), rich_glyphs, inline: Vec::new(),
+                    rtl: run.rtl, glyphs, edit_line: maps.as_ref().map(|maps| edit_line(&run, maps)), rich_glyphs, inline: Vec::new(),
                 });
             }
             byte_offset += part.len();

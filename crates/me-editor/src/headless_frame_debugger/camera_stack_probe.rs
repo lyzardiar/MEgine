@@ -29,6 +29,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
         }).transpose()?;
         let mixed_mask = args.iter().any(|arg| arg == "--verify-mixed-canvas-mask");
         let debug = args.iter().any(|arg| arg == "--frame-debug-capture") || replay_step.is_some() || mixed_mask;
+        me_base::init_telemetry(false);
         let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps"),
             ..Default::default() })?;
         let mut editor = Editor::new(gpu, std::path::absolute(project)?);
