@@ -27,6 +27,14 @@ pub fn build_editor_ui_tree(
     width: f32,
     height: f32,
 ) -> UiTree {
+    build_workspace(app, state, width, height, false)
+}
+
+pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
+    build_workspace(app, state, width, height, true)
+}
+
+fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool) -> UiTree {
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession::cancel_if_stale(state, app);
@@ -165,7 +173,9 @@ pub fn build_editor_ui_tree(
     {
         tree.compute_layout(width, height);
     }
-    if crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let canvas_mask = crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state);
+    let sprite_mask = live && crate::scene_sprite_mask_overlay::attach(&mut tree, app, state);
+    if canvas_mask || sprite_mask { tree.compute_layout(width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);

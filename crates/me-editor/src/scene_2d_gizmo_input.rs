@@ -73,9 +73,14 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::Rect(drag));
         } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
             self.active_drag = Some(ActiveDrag::Gizmo(g));
-        } else if let Some(hit) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
-            crate::state::audio::actions::select(state, app, Some(hit), FocusPanel::Scene);
         } else {
+            let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
+            let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)
+                .or_else(|| crate::rect_tool::pick(app, state, self.cursor_px, rect));
+            if let Some(entity) = picked {
+                crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
+                return;
+            }
             let ray = scene_ray(state, self.cursor_px, rect);
             let hidden = &state.hidden_entities;
             let locked = &state.locked_entities;
@@ -88,7 +93,7 @@ impl EditorInputController {
                 None => pick_entity_ray_filtered(&mut app.world, ray, allow),
             }
             .map(|h| h.entity)
-            .filter(|&e| EditorState::is_entity_active(app, e));
+            .filter(|&e| EditorState::is_entity_active(app, e)).or_else(|| mask.map(|pick| pick.entity));
             crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
         }
     }

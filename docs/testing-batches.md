@@ -4,6 +4,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## Sprite Mask Scene 选取、孔径和范围预览（`subtask_321bc1d6`）
+
+- `crates/me-editor/src/scene_sprite_mask_overlay.rs` 和 `scene_2d_gizmo_input.rs` 接入定位标记、投影几何选取和选中预览。透明孔保留 Scene 底图，标签显示有效闭区间、全范围或失效原因。Scene 隐藏来源时仍可用定位标记选中，锁定条目沿用 Scene 的选取限制。
+- `crates/me-editor/src/canvas_preview.rs` 为 Inspector 提供 `state.sprite_mask_samples.feedback(&mask.reference())`。返回 `Resolved` 中的 `SpriteSampling`（Atlas、SourceFallback 或直接源图），或 `Missing`、`Unresolved`。`crates/me-render/src/sprite_mask.rs` 复用运行时几何和 Alpha 判定，Scene 叠层只由实时编辑器工作区构建。
+- 共享 `target/` 的单包无头测试 1/1 通过，退出 0。复现 `cargo test -q -p me-editor --bin me-editor --message-format=short -- scene_sprite_mask_overlay::tests::sprite_mask_scene_authoring_samples_picks_and_stays_out_of_capture --exact`。覆盖无 SpriteRenderer 选取、孔径、127／128 阈值、负缩放叠加翻转、Atlas／源回退／缺片、无效范围与变换、父节点失活和隐藏来源定位。选取前后 Game 与 Frame Debugger 末步的 RGBA 字节分别一致。正式编辑器抓帧工作区与冻结 Scene 的 UI 树中无辅助层。常规投影按屏幕像素采样，超大投影或高频图形的孔径预览受采样和节点预算约束。
+- 集成批次由 `task_b41334c7` 在 `task_18df3e53` 合流后走查 Scene 与 Inspector 的联动、缩放下孔径辨识和缺片诊断。`task_310a3af8` 复验正式双端抓帧与 Frame Debugger 成品。批次证据写入 `tmp/docs-artifacts/sprite-mask-2d/`。
+
 ## Sprite Mask 共享世界裁剪集成候选（`task_3820c1dd`）
 
 - 合流世界渲染／冻结回放、场景归档、资源／Cook 三线。前一候选 `ebcceb8` 的 `MSCENE37` 同时保存世界遮罩与 Canvas 文本链接。当前接续主线相机堆叠与内联精灵的 `MSCENE38`，写入 `MSCENE39`。兼容入口为 `crates/me-scene/src/format/{binary.rs,legacy/v31.rs,legacy/v33.rs}`，保留 `MSCENE33` 固定见证、`MSCENE35` 和主线 `MSCENE38`，通过逐字节复编码区分 `MSCENE34`、`MSCENE36` 各两种布局及 `MSCENE37` 三种布局。
