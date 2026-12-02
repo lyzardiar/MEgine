@@ -1,0 +1,40 @@
+(
+    schema_version: 25,
+    name: "Frozen Sprite Normal Scale and Point Height v25",
+    physics_2d: (gravity: (0.25, -9.5)),
+    entities: [
+        (
+            stable_id: 10, name: "Follow Camera", tag: "", parent_id: None,
+            translation: (2.0, 3.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 7.25, clear_flags: SolidColor,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)),
+                fov_y_degrees: 55.0, near: 0.125, far: 250.0, clear_color: (0.125, 0.25, 0.5, 1.0), active: true,
+            )),
+            camera_follow_2d: Some((
+                enabled: true, target: Entity(23), offset: (1.25, -2.5), dead_zone: (3.0, 4.0),
+                damping: (0.25, 0.5), snap_on_start: false, on_target_changed: Snap, teleport_distance: 8.0,
+                bounds_enabled: true, bounds_min: (-10.0, -6.0), bounds_max: (20.0, 12.0),
+            )),
+        ),
+        (
+            stable_id: 11, name: "Missing Target", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera_follow_2d: Some((enabled: false, target: Missing(97), on_target_changed: Smooth)),
+        ),
+        (
+            stable_id: 12, name: "Unassigned Target", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera_follow_2d: Some((target: Unassigned)),
+        ),
+        (
+            stable_id: 23, name: "Target Sprite and Point Light", tag: "", parent_id: None,
+            translation: (3.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((draw_mode: Tiled, size: Some((4.0, 6.0)), color: (0.25, 0.5, 0.75, 1.0), flip_x: true, order_in_layer: -7, light_mode: Unlit, normal_scale: 1.75)),
+            light_2d: Some((
+                enabled: true, kind: Point, color: (0.25, 0.5, 0.75), intensity: 2.5, target_sorting_layers: All,
+                inner_radius: 0.625, outer_radius: 6.5, falloff_exponent: 2.0, shadows_enabled: false, shadow_strength: 0.5, height: 2.5,
+            )),
+        ),
+    ],
+)

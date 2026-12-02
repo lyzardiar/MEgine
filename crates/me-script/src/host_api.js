@@ -17,6 +17,9 @@
             if (joint === null) return null;
             freeze(joint.localAnchorA);
             freeze(joint.localAnchorB);
+            if (joint.referenceRotation !== undefined) freeze(joint.referenceRotation);
+            if (joint.localAxisA !== undefined) freeze(joint.localAxisA);
+            if (joint.localAxisB !== undefined) freeze(joint.localAxisB);
             if (joint.connectedEntity !== null) freeze(joint.connectedEntity);
             return freeze(joint);
         };
@@ -55,8 +58,28 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getCollisionMask3D: read("getCollisionMask3D"),
+            setCollisionMask3D: write("setCollisionMask3D"),
+            raycast3D(origin, direction, maxDistance, options) {
+                const hit = call(token, "raycast3D", { origin, direction, maxDistance, options });
+                if (hit === null) return null;
+                freeze(hit.entity);
+                freeze(hit.point);
+                freeze(hit.normal);
+                return freeze(hit);
+            },
             getFixedJoint2D: jointRead("getFixedJoint2D"),
             getHingeJoint2D: jointRead("getHingeJoint2D"),
+            getFixedJoint3D: jointRead("getFixedJoint3D"),
+            getHingeJoint3D: jointRead("getHingeJoint3D"),
+            setFixedJoint3DEnabled: write("setFixedJoint3DEnabled"),
+            setFixedJoint3DConnectedBody: write("setFixedJoint3DConnectedBody"),
+            setFixedJoint3DCollideConnected: write("setFixedJoint3DCollideConnected"),
+            setHingeJoint3DEnabled: write("setHingeJoint3DEnabled"),
+            setHingeJoint3DConnectedBody: write("setHingeJoint3DConnectedBody"),
+            setHingeJoint3DCollideConnected: write("setHingeJoint3DCollideConnected"),
+            setHingeJoint3DLimits: write("setHingeJoint3DLimits"),
+            setHingeJoint3DMotor: write("setHingeJoint3DMotor"),
             setFixedJointEnabled: write("setFixedJointEnabled"),
             setFixedJointConnectedBody: write("setFixedJointConnectedBody"),
             setHingeJointEnabled: write("setHingeJointEnabled"),

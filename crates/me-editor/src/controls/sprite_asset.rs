@@ -12,6 +12,14 @@ pub(super) fn completed_drag(state: &mut EditorState, moved: bool, start: [f32; 
     completed
 }
 
+pub(super) fn drop_prefab(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], hit: &str, path: &Path) -> bool {
+    if hit != "scene_view" || state.is_playing || !path.to_string_lossy().ends_with(".prefab.ron") { return false; }
+    let Some(rect) = find_named_rect(tree, "scene_view") else { return false; };
+    let point = if state.scene_is_2d { crate::rect_tool::world_at(state, cursor, rect) } else { state.cam_target };
+    if let Err(error) = state.open_prefab_asset(path, app, point) { state.log("ERR", format!("Instantiate Prefab failed: {error}")); }
+    true
+}
+
 pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>) {
     let place = |state: &mut EditorState, app: &mut App, position, parent| {
         if let Some(key) = key {
@@ -26,6 +34,8 @@ pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App,
     } else if region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_some() {
         let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).map(Entity::from_bits);
         place(state, app, Vec3::ZERO, parent);
+    } else if region_at(tree, x, y, &[crate::sprite_importer::normal_map::PICK]).is_some() {
+        crate::sprite_importer::normal_map::drop_texture(state, path);
     } else if hit == "Slot_RigSourceSprite" {
         if let Some(guid) = key.map(|key| key.guid).or_else(|| crate::canvas_preview::asset_meta(path).filter(|m| m.importer == me_asset::ImporterKind::Sprite).map(|m| m.guid)) {
             crate::inspector_skin2d::bind_source(state, guid, key.map_or(0, |key| key.slice_id));

@@ -134,7 +134,7 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
             .ok_or_else(|| Exception::throw_type(ctx, "behavior fields must be an object"))?;
         for field in declarations.props::<String, Object>() {
             let (name, definition) = field?;
-            if !valid_field_name(&name) { return Err(Exception::throw_type(ctx, &format!("invalid script field name {name:?}"))); }
+            if !is_valid_script_field_name(&name) { return Err(Exception::throw_type(ctx, &format!("invalid script field name {name:?}"))); }
             let field_type_name: String = definition.get("type")?;
             let value: Value = definition.get("default")?;
             let (field_type, default) = parse_default(ctx, &field_type_name, value)?;
@@ -144,7 +144,8 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
     Ok(ScriptSchema { module_specifier: source.module_specifier.clone(), content_blake3: source.content_blake3, fields })
 }
 
-fn valid_field_name(name: &str) -> bool {
+/// Whether a name can identify an exported script field.
+pub fn is_valid_script_field_name(name: &str) -> bool {
     let mut chars = name.bytes();
     let identifier = |value: u8| value.is_ascii_alphabetic() || value == b'_' || value == b'$';
     name.len() <= 64 && chars.next().is_some_and(identifier) && chars.all(|value| identifier(value) || value.is_ascii_digit())

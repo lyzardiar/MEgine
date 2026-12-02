@@ -10,11 +10,11 @@ pub(crate) const ROW: f32 = 24.0;
 pub(crate) const LIST_ROW: f32 = 22.0;
 pub(crate) const HEADER: f32 = 28.0;
 
-pub(crate) const ASSET_SCROLL: [&str; 2] = ["SpriteAtlasInspector", "SpriteImporter"];
+pub(crate) const ASSET_SCROLL: [&str; 3] = ["SpriteAtlasInspector", "SpriteImporter", "TileAssetInspector"];
 pub(crate) const SLICE_LIST: &str = "SpriteSliceList";
 pub(crate) const SLICE_PROPERTIES: &str = "SpriteSliceProperties";
-pub(crate) const SCROLLS: [(&str, &str); 4] = [
-    (ASSET_SCROLL[0], "SpriteAtlasBody"), (ASSET_SCROLL[1], "SpriteImporterBody"),
+pub(crate) const SCROLLS: [(&str, &str); 5] = [
+    (ASSET_SCROLL[0], "SpriteAtlasBody"), (ASSET_SCROLL[1], "SpriteImporterBody"), (ASSET_SCROLL[2], "TileAssetInspectorBody"),
     (SLICE_LIST, "SpriteSliceListContent"), (SLICE_PROPERTIES, "SpriteSlicePropertyContent"),
 ];
 

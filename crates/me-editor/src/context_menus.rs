@@ -16,8 +16,8 @@ use me_render::{DebugViewMode, ExtractedScene};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 
-pub fn create_3d_object_entries() -> Vec<MenuEntry> {
-    vec![
+pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
+    let mut entries = vec![
         item("CreateCubeBtn", Some(ic::BOX), "Cube", ""),
         item("CreateSphereBtn", Some(ic::CIRCLE), "Sphere", ""),
         item("CreateCapsuleBtn", Some(ic::SHAPES), "Capsule", ""),
@@ -25,8 +25,9 @@ pub fn create_3d_object_entries() -> Vec<MenuEntry> {
         item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
         item("CreateQuadBtn", Some(ic::MAXIMIZE_2), "Quad", ""),
         MenuEntry::Separator,
-        item("CreatePhysicsBoxBtn", Some(ic::PACKAGE), "Physics Cube", ""),
-    ]
+    ];
+    entries.extend(crate::inspector_components::physics_3d::creation_entries(playing));
+    entries
 }
 
 pub fn create_light_entries() -> Vec<MenuEntry> {
@@ -91,28 +92,30 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
             .any(|er| app.world.get::<ParentEntity>(er.id()).is_some_and(|p| p.0 == sel))
     });
 
-    vec![
-        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
+    use crate::inspector_panel::prefab::prefab_ops;
+    let child_locked = state.selected.is_some_and(|entity| prefab_ops::child_locked(app, entity));
+    let mut entries = vec![
+        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel && !child_locked, false),
         item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
         item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
         item_ex("HierPasteChildBtn", Some(ic::CORNER_DOWN_RIGHT), "Paste As Child", "Ctrl+Shift+V", has_clip && has_sel, false),
         MenuEntry::Separator,
         item_ex("HierRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_sel, false),
         item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
-        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active", "Alt+Shift+A", has_sel, false),
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
         item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
-        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
-        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel, false),
-        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel, false),
+        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !child_locked, false),
+        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !child_locked, false),
+        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
         item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
-        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
         crate::canvas_menus::sprite_menu(state.is_playing),
         crate::canvas_menus::ui_menu(state.is_playing),
         submenu("light", Some(ic::SUN), "Light", create_light_entries()),
@@ -120,9 +123,24 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
         crate::canvas_menus::camera_menu(state.is_playing),
         MenuEntry::Separator,
-        item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel, false),
+        item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel && !state.is_playing && !child_locked, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
-    ]
+    ];
+    if let Some(node) = state.selected.and_then(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity)) {
+        let resolve = matches!(node.source_state, me_scene::PrefabSourceState::Resolved { .. });
+        let locate = !matches!(node.source_state, me_scene::PrefabSourceState::MissingAsset | me_scene::PrefabSourceState::UnsupportedVersion { .. });
+        let children = vec![
+            item_ex("HierPrefabSelectAsset", Some(ic::PACKAGE), "Select Prefab Asset", "", locate, false),
+            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", resolve && !state.is_playing, false),
+            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", !state.is_playing, false),
+        ];
+        entries.insert(0, MenuEntry::Separator);
+        if child_locked {
+            entries.insert(0, item_ex("HierPrefabTopologyNotice", None, "Child structure locked by Prefab", "", false, false));
+        }
+        entries.insert(0, submenu("prefab", Some(ic::PACKAGE), "Prefab", children));
+    }
+    entries
 }
 
 pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
@@ -154,7 +172,8 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider);
+    let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);
     let can_paste = match kind {
@@ -163,7 +182,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         _ => false,
     };
     vec![
-        item("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), ""),
+        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), "", editable, false),
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),

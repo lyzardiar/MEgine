@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[path = "sprite_normal.rs"]
 mod normal;
-pub use normal::{ResolvedSpriteNormal, SpriteNormalIssue, SpriteNormalMissingReason};
+pub use normal::{ResolvedSpriteNormal, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct SpriteKey {

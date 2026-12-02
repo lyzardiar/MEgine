@@ -78,7 +78,7 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     let model = crate::lighting_2d_actions::transform(world, entity)?;
     let texture = wire.then(|| lookup_texture(state, &reference)).flatten();
     let extracted = ExtractedSprite { entity, sort_key: Default::default(), sprite_guid: reference.guid, sprite_path: reference.path,
-        sprite_slice_id: reference.slice_id, draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: false, light_mode: sprite.light_mode,
+        sprite_slice_id: reference.slice_id, draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: false, light_mode: sprite.light_mode, normal_scale: 0.0,
         model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin: Some(ExtractedSpriteSkin2D { rig, pose }) };
     Some((extracted.evaluate_skin(texture.unwrap_or_default())?, texture.is_some()))
 }

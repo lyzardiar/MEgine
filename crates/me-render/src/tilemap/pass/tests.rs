@@ -43,7 +43,7 @@ fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() 
     renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path.clone()), Some(Arc::new(ReadyTile {
         tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "assets/red.png".into() },
         texture: SpriteTexture { texture: page.texture, texture_size: [1, 1], rect_px: [0, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
-        tint: [1.0; 4], gpu: TileGpuBinding { slot: page.texture, binding_page: renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture), generation: 1 },
+        tint: [1.0; 4], normal: None, gpu: TileGpuBinding { slot: page.texture, binding_page: renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture), generation: 1 },
         sprite: SpriteKey { guid: AssetGuid::from_hash(b"particle lighting red tile"), slice_id: 7 },
     })));
 
@@ -178,7 +178,7 @@ fn tilemap_world_stream_reuses_visible_chunks_and_preserves_sampling_order() {
             tile_path: reference.1.clone(),
             sampling: SpriteSampling::Source { path: "assets/swatch.png".into() },
             texture: SpriteTexture { texture: source.texture, texture_size: [2, 1], rect_px: [index as u32, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
-            tint: [1.0; 4], gpu: TileGpuBinding { slot: source.texture, binding_page, generation: 1 },
+            tint: [1.0; 4], normal: None, gpu: TileGpuBinding { slot: source.texture, binding_page, generation: 1 },
             sprite: SpriteKey { guid: AssetGuid::from_hash(b"swatch"), slice_id: [3, 7][index] },
         });
         renderer.frame_2d.tilemaps.set_sample(&reference, Some(Arc::clone(&sample)));
@@ -304,7 +304,7 @@ fn tile_world_stream_keeps_three_binding_runs_and_exposes_surfaces() {
         let reference = (tile.tile_guid, tile.tile_path.clone());
         let sample = Arc::new(ReadyTile { tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 0 },
             texture: SpriteTexture { texture: uploaded.texture, texture_size: [1, 1], rect_px: [0, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
-            tint: [1.0; 4], sampling: SpriteSampling::Source { path: format!("{}.png", tile.tile_path) },
+            tint: [1.0; 4], normal: None, sampling: SpriteSampling::Source { path: format!("{}.png", tile.tile_path) },
             gpu: TileGpuBinding { slot: uploaded.texture, binding_page: table.binding_page(uploaded.texture),
                 generation: renderer.frame_2d.sprite_slot_generations[&uploaded.texture] },
         });

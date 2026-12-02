@@ -3,8 +3,12 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE24";
-const SCENE_BIN_MAGIC_V23: &[u8; 8] = b"MSCENE23";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE28";
+const SCENE_BIN_MAGIC_V27: &[u8; 8] = b"MSCENE27";
+pub(super) const SCENE_BIN_MAGIC_V26: &[u8; 8] = b"MSCENE26";
+pub(super) const SCENE_BIN_MAGIC_V25: &[u8; 8] = b"MSCENE25";
+pub(super) const SCENE_BIN_MAGIC_V24: &[u8; 8] = b"MSCENE24";
+pub(super) const SCENE_BIN_MAGIC_V23: &[u8; 8] = b"MSCENE23";
 const SCENE_BIN_MAGIC_V22: &[u8; 8] = b"MSCENE22";
 const SCENE_BIN_MAGIC_V21: &[u8; 8] = b"MSCENE21";
 const SCENE_BIN_MAGIC_V20: &[u8; 8] = b"MSCENE20";
@@ -44,6 +48,18 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V27) {
+        return upgrade_scene(legacy::decode_bin_v27(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V26) {
+        return upgrade_scene(legacy::decode_bin_v26(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V25) {
+        return upgrade_scene(legacy::decode_bin_v25(payload)?);
+    }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V24) {
+        return upgrade_scene(legacy::decode_bin_v24(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V23) {
         return upgrade_scene(legacy::decode_bin_v23(payload)?);
     }

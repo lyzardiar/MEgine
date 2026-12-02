@@ -303,6 +303,7 @@ pub(super) fn handle_command(name: &str, state: &mut EditorState) -> bool {
     } else if let Some(row) = name.strip_prefix("SpriteAtlasRemove_").and_then(|id| id.parse::<usize>().ok()) {
         let draft = state.sprite_atlas.as_mut().unwrap();
         if row < draft.author.entries.len() {
+            draft.checkpoint();
             draft.author.entries.remove(row);
             draft.members.expanded = draft.members.expanded.iter().filter(|&&other| other != row).map(|&other| other - usize::from(other > row)).collect();
             draft.members.snapshot.take();
@@ -389,7 +390,7 @@ fn validate_and_add(state: &mut EditorState, path: &str, slice: Option<u32>, gui
         (SpriteAtlasEntry::Sprite { guid, slice_id, .. }, SpriteAtlasEntry::Sprite { guid: other, slice_id: id, .. }) => (guid, slice_id) == (other, id),
         _ => &entry == existing,
     });
-    if !duplicate { draft.author.entries.push(entry); }
+    if !duplicate { draft.checkpoint(); draft.author.entries.push(entry); }
     draft.members.update(&state.project_root, state.asset_index_revision, &draft.author.entries, Ok(index));
     draft.members.error = None;
     draft.error = None;

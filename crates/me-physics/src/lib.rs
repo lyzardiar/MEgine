@@ -1,14 +1,23 @@
 //! MEngine v2 Layer-4 Physics crate (`me-physics`), wrapping Rapier 3D & 2D.
 
 mod colliders2d;
+mod colliders3d;
 mod components2d;
+mod components3d;
 mod events2d;
+mod events3d;
+pub mod joint_binding;
 pub mod joints2d;
 pub mod joints2d_math;
+pub mod joints3d;
+pub mod joints3d_math;
+mod joints3d_sync;
 pub mod one_way2d;
 mod queries2d;
+mod queries3d;
 pub mod tilemap_contract;
 mod transforms2d;
+mod transforms3d;
 pub mod world2d;
 pub mod world3d;
 #[cfg(test)]
@@ -16,28 +25,41 @@ mod world2d_tests;
 #[cfg(test)]
 mod joints2d_tests;
 #[cfg(test)]
+mod joints3d_tests;
+#[cfg(test)]
 mod one_way2d_tests;
+#[cfg(test)]
+mod physics_3d_tests;
 
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, SceneLayer};
+pub use components3d::{BodyKind, Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
-pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D, RuntimeBodyBinding, SerializedBodyBinding};
+pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
+pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
+pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
+pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub use joints3d_math::{EffectiveJointGizmo3D, MIN_JOINT_SCALE_3D, compute_hinge_angle_rad_3d, effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
+    joint_anchor_local_to_world_3d, joint_anchor_world_to_local_3d, wrap_joint_angle_3d};
 pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
+pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
+pub use transforms3d::{EffectiveCollider3D, effective_collider_3d};
 pub use world2d::{PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
-pub use world3d::{
-    BodyKind, Collider3D, ColliderShape3D, PhysicsHandle3D, PhysicsRayHit3D, PhysicsWorld3D,
-    RigidBody3D,
-};
+pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
 use me_ecs::{IntoScheduleConfigs, ResMut};
 
 fn clear_physics_events_2d(mut events: ResMut<PhysicsEvents2D>) {
+    events.clear();
+}
+
+fn clear_physics_events_3d(mut events: ResMut<PhysicsEvents3D>) {
     events.clear();
 }
 
@@ -50,16 +72,20 @@ impl Plugin for PhysicsPlugin {
 
     fn build(&self, app: &mut App) {
         app.insert_resource(PhysicsWorld3D::default())
+            .insert_resource(PhysicsSettings3D::default())
+            .insert_resource(PhysicsEvents3D::default())
             .insert_resource(PhysicsWorld2D::default())
             .insert_resource(PhysicsSettings2D::default())
             .insert_resource(PhysicsEvents2D::default())
-            .add_systems(Stage::First, clear_physics_events_2d)
+            .add_systems(Stage::First, (clear_physics_events_2d, clear_physics_events_3d))
             .register_type::<RigidBody3D>()
+            .register_type::<FixedJoint3D>()
+            .register_type::<HingeJoint3D>()
+            .register_type::<JointAngleLimits3D>()
+            .register_type::<JointMotor3D>()
             .add_systems(
                 Stage::FixedUpdate,
                 (
-                    world3d::sync_spawned_bodies_3d,
-                    world3d::push_kinematic_transforms_3d,
                     world3d::step_physics_3d_system,
                     world2d::step_physics_2d_system,
                 )

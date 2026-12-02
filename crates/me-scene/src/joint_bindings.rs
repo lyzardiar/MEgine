@@ -3,7 +3,7 @@
 use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
-use me_physics::{FixedJoint2D, HingeJoint2D, RuntimeBodyBinding};
+use me_physics::{FixedJoint2D, FixedJoint3D, HingeJoint2D, HingeJoint3D, PhysicsWorld3D, RuntimeBodyBinding};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn resolve_live_binding(world: &mut World, binding: RuntimeBodyBinding) -> RuntimeBodyBinding {
@@ -21,12 +21,15 @@ pub(crate) fn resolve_live_binding(world: &mut World, binding: RuntimeBodyBindin
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {
     let mut fixed = world.query::<&FixedJoint2D>();
     let mut hinge = world.query::<&HingeJoint2D>();
+    let mut fixed_3d = world.query::<&FixedJoint3D>();
+    let mut hinge_3d = world.query::<&HingeJoint3D>();
     let missing = |binding| match binding {
         RuntimeBodyBinding::Missing(id) => Some(id),
         RuntimeBodyBinding::Entity { entity, stable_id } if world.get::<LocalTransform>(entity).is_none() => Some(stable_id),
         _ => None,
     };
-    occupied.extend(fixed.iter(world).map(|joint| joint.connected_body).chain(hinge.iter(world).map(|joint| joint.connected_body)).filter_map(missing));
+    occupied.extend(fixed.iter(world).map(|joint| joint.connected_body).chain(hinge.iter(world).map(|joint| joint.connected_body))
+        .chain(fixed_3d.iter(world).map(|joint| joint.connected_body)).chain(hinge_3d.iter(world).map(|joint| joint.connected_body)).filter_map(missing));
 }
 
 pub(crate) fn reassign_target_ids(world: &mut World, ids: &HashMap<Entity, u64>) {
@@ -41,23 +44,29 @@ pub(crate) fn assign_joint_target_ids(world: &mut World, targets: &[Entity]) {
     if targets.is_empty() { return; }
     let mut fixed = world.query::<(Entity, &FixedJoint2D)>();
     let mut hinge = world.query::<(Entity, &HingeJoint2D)>();
+    let mut fixed_3d = world.query::<(Entity, &FixedJoint3D)>();
+    let mut hinge_3d = world.query::<(Entity, &HingeJoint3D)>();
     let needs_id = |(owner, binding)| matches!(binding, RuntimeBodyBinding::Entity { entity, .. }
         if world.get::<LocalTransform>(entity).is_some() && world.get::<SceneRecordId>(entity).is_none()
             && (targets.contains(&entity) || targets.contains(&owner)));
     if fixed.iter(world).map(|(owner, joint)| (owner, joint.connected_body))
-        .chain(hinge.iter(world).map(|(owner, joint)| (owner, joint.connected_body))).any(needs_id)
+        .chain(hinge.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(fixed_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(hinge_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body))).any(needs_id)
     {
         assign_document_ids(world);
     }
 }
 
-pub(crate) fn mark_targets_removed(world: &mut World, removed: &[Entity]) {
-    if removed.is_empty() { return; }
+pub(crate) fn mark_targets_removed(world: &mut World, removed: &[Entity]) -> bool {
+    if removed.is_empty() { return false; }
+    let was_joint_owner = removed.iter().any(|&entity| world.get::<FixedJoint3D>(entity).is_some() || world.get::<HingeJoint3D>(entity).is_some());
     let ids: HashMap<_, _> = removed.iter().map(|&entity| (entity, record_id(world, entity))).collect();
-    update_bindings(world, |binding| match binding {
+    let changed = update_bindings(world, |binding| match binding {
         RuntimeBodyBinding::Entity { entity, .. } if let Some(&id) = ids.get(&entity) => RuntimeBodyBinding::Missing(id),
         _ => binding,
     });
+    changed || was_joint_owner
 }
 
 pub(crate) fn rebind(
@@ -76,13 +85,20 @@ pub(crate) fn rebind(
 
 pub(crate) fn rebind_world(world: &mut World, handles: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
     if handles.is_empty() { return; }
-    update_bindings(world, |mut binding| {
+    let changed = update_bindings(world, |mut binding| {
         rebind(&mut binding, handles, stable_ids);
         binding
     });
+    if changed { sync_runtime_3d(world); }
 }
 
-fn update_bindings(world: &mut World, update: impl Fn(RuntimeBodyBinding) -> RuntimeBodyBinding) {
+pub(crate) fn sync_runtime_3d(world: &mut World) {
+    if world.contains_resource::<PhysicsWorld3D>() {
+        me_physics::sync_bodies_and_colliders_3d(world);
+    }
+}
+
+fn update_bindings(world: &mut World, update: impl Fn(RuntimeBodyBinding) -> RuntimeBodyBinding) -> bool {
     for mut joint in world.query::<&mut FixedJoint2D>().iter_mut(world) {
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; }
@@ -91,4 +107,14 @@ fn update_bindings(world: &mut World, update: impl Fn(RuntimeBodyBinding) -> Run
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; }
     }
+    let mut changed = false;
+    for mut joint in world.query::<&mut FixedJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    for mut joint in world.query::<&mut HingeJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    changed
 }

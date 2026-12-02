@@ -4466,3 +4466,179 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## 3D 物理核心、场景归档与 QuickJS 集成（`task_9cac5b95`）
+
+- 以 `rewrite/v2@746624d` 的 `MSCENE24` 为基线。合入 `0a06faa` 的 3D 固定步、查询、归档与事务，以及 `625e86c` 的 QuickJS 补丁。两个子任务的 `me-physics` 前置内容相同，沿用一份 `9fb7909` 内核。`crates/me-physics/src/{world3d,components3d,events3d,queries3d}.rs` 提供 F0 注册、双向句柄、32 层过滤、去重事件和过滤查询。
+- `crates/me-scene/src/format/` 冻结 v24，写 `MSCENE25`。`camera_follow_v22.bin`、`camera_follow_v23.bin` 和 `physics_3d_v24.bin` 分别锚定 Canvas 填充、粒子翻页和正交相机／跟随字段。`physics_3d_transaction.rs` 支持三轴重力、刚体、碰撞体及掩码的事务往返。合入其他已升版候选时按实际落地布局继续递增。
+- `crates/me-scene/src/script_host.rs` 在 `onAwake` 前注册查询几何，按固定子步消费有序事件。`crates/me-script/physics-3d.md` 记录 `raycast3D`、读写掩码和四类回调契约。Editor Stop 通过 `scene_ops.rs` 恢复作者快照和撤销历史，`scene_physics_3d_tests.rs` 走实际 Play／Step／Stop 入口。
+- 按包定向通过 35 项，失败 0 项。`me-physics` 11 项覆盖 F0、固定子步、Layer 31、热改和删除唯一退出、重分类和查询。`me-scene` 15 项覆盖归档与相机见证、事务和真实脚本宿主。`me-script` 8 项覆盖 QuickJS 查询、掩码和去重，`me-editor` 1 项经实际 Play／Step／Stop 核对作者值、事件清空及撤销／重做。Editor 类型检查和架构门禁通过，架构报告 18 项长度软警告。[命令、退出码与见证指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95/receipt.json)，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
+- `task_7f0a1bf2` 使用 `sync_bodies_and_colliders_3d`、`PhysicsEvents3D`、`QueryFilter3D` 和 `reset_physics_3d` 完成宿主 UI 与回放。固定 Release 双端四轨及 F45 热改对账进入 `task_c63bbb57`。风险为两端固定步边界、脚本启动前注册以及回放与生产宿主的一致性。依据 [3D 物理系统规格](designs/physics-3d-events-and-layers.md)。
+
+## Sprite 法线与 Light2D 方向光场集成（`task_49e1fe62`）
+
+- 基线 `f48984e`，复用 `696b9e0` 的法线配对、线性图集、散图回退和 Cook。合入 `548e686`、`1eb86d2`、`0bac623`、`a74ca1f` 与 `487effb` 的实现及用例。归档冻结 `MSCENE24`，新写 `MSCENE25`，保留 v24 相机、v23 粒子翻页及历史读档。法线强度和点光高度默认 `1.0`。v24 固定见证 SHA-256 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。
+- `crates/me-{gpu,render}/` 接入四切片方向 LightMap、独立 UV 和双页相邻合批。`World2dDraw` 保持 Sprite、瓦片及粒子的画家序，Canvas Overlay 独立合成。`crates/me-{editor,player}/` 共用绘制路径，编辑器接通侧车、图集、Scene 预览、Inspector 事务和 Frame Debugger。`assets/sprite-normal-lighting-2d/` 提供四场景和十对资产及侧车。
+- 静态检查通过 `git diff --cached --check`、`npm.cmd run check:asset-meta`、`python -B scripts/check-arch.py` 和 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures`。39 个闭式像素真值与规格一致，架构门禁报告 17 项既有文件长度软警告。
+- 集成提交 `d9391c0` 的按包定向检查通过 53 项、失败 0 项。`me-gpu` 8 项覆盖 MRT 与双页有序流，`me-asset` 15 项覆盖法线解析与存量侧车，`me-scene` 17 项覆盖归档、相机与光照事务，`me-render` 8 项覆盖共享世界绘制、镜像／旋转／负缩放、独立 UV、硬阴影、Overlay 及冻结图，`me-editor` 4 项覆盖实际控件和编辑历史，`me-player` 1 项覆盖预检。命令、退出码和原始日志指纹见 [定向回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_49e1fe62/receipt.json)，SHA-256 `f7c1db0d56bd2bd1aa8052002159e1f29a208b49682a03ba0ee1afe55e2d6c05`。
+- 固定 Release 双端像素、pad 2／8 与缺页回退、旧光照零退化及原生操作进入 `task_da4d63c0`／`task_8aa1b31f`。风险集中在双端 GPU 后端一致性、重新导入和 200 px 原生交互。候选入口见下方。依据 [系统规格](designs/sprite-normal-lighting-2d.md) 与 [编辑器规格](designs/sprite-normal-lighting-2d-ue.md)。
+
+```powershell
+crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate (git rev-parse HEAD) --binary-dir $bin --baseline-editor $baselineEditor --baseline-player $baselinePlayer
+```
+
+## 3D 物理与 Sprite 法线联合归档 v26（`task_9cac5b95` 返工）
+
+- 联合候选以 `07c9db0` 为首父，合入 `8d68261` 的 3D 原生物理、场景事务和 QuickJS。`me-physics` 与 `me-script` 源码与 `8d68261` 一致。原有 35 项定向回执保留，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
+- `crates/me-scene/src/format/legacy/v25.rs` 冻结 `07c9db0` 的 Sprite 法线归档，保留 Normal Scale、Point Height 和相机跟随。联合写出 `MSCENE26`，迁入旧档时 3D 重力使用默认值，刚体与碰撞体保持缺省。继续读取旧 RON、无前缀 v2 和原有冻结二进制。v22 Canvas、v23 粒子翻页与 v24 相机的固定见证沿用原样。
+- 固定样本 `crates/me-scene/src/format/fixtures/sprite-normal-v25.{ron,bin}` 由 `07c9db0` 的 `me_scene::save_scene_bin` 写出，原写入器读回 Normal Scale `1.75`、Height `2.5`。BIN 的 SHA-256 为 `4d662816626cde84dc8600b58f44b68a6818474df91641106b71b3a7ef52d783`。写入器日志与薄入口源文件位于 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95-v26/`。
+- 联合树定向通过 123 项，失败 0 项。`me-scene` 118 项覆盖历史迁移、非默认 Normal Scale／Height、3D 缺省、v26 RON 与 BIN 保存重开及 QuickJS 宿主。`me-editor` 5 项覆盖 Sprite 法线控件与实际 Play／Step／Stop，恢复法线强度、点光高度、3D 组件、重力和撤销历史。架构门禁通过，报告 18 项长度软警告。[定向命令、退出码和样本指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95-v26/receipt.json)，SHA-256 `5cf666e32a3da6e5d9fc482e765bb2664a5d171245f672c21c2871b7136aaca2`。
+- 后续由 `task_7f0a1bf2` 将该联合归档候选与 Editor／Player 四轨接线汇合，再交 `task_c63bbb57` 固定 Release 双端候选。主要回归点为联合档中的材质与物理字段、Stop 快照，以及两端生产宿主的固定步和回放。
+
+## 3D 物理 Editor／Player 接线与四轨回放（`task_7f0a1bf2`）
+
+- 以 `task_9cac5b95@8d68261` 为基线，合入 `60fc359` 的 Editor 作者态、项目设置与 Scene 3D 线框，以及 `829938a` 的四轨资产和双端入口。`crates/me-editor/src/physics_3d/` 提供三轴重力、层掩码与诊断修复。`crates/me-render/src/overlay_physics_3d.rs` 复用有效几何，在 Scene 3D 区分实心和传感器，保留拾取、Gizmo 与冻结 Pass 映射。
+- `crates/me-editor/src/headless_physics_3d{.rs,/}` 与 `crates/me-player/src/physics_3d_capture.rs` 使用 `1/60 s` 固定步和同一份回放。无变更检查 F0／F30／F60。变更分支在 F45 末清零 `Gate_Platform` 的掩码并销毁 `Blocker_Wall`。F46／F90 各自输出位姿、累计有序事件、射线和句柄计数。F0 的断言为 9／11，删除后为 8／10。Editor 无窗口入口另执行真实 Inspector、项目设置、Layer 31 和 200 px 布局探针。
+- 首轮 Editor 实跑发现，3D 物理实体没有继承场景 `HierarchyOrder`，同子步退出顺序和碰撞端点会随 ECS 句柄变化。在 `crates/me-scene/src/hierarchy.rs` 接入实际 3D 刚体和碰撞体层级排序，保留原事件及接触数据断言。复跑 Editor 无窗口验收 8 项通过、0 项失败。F0／F30／F60 为 9 刚体和 11 碰撞体，F46／F90 为 8／10。F46 按顺序各发一次平台 `CollisionExit` 和墙体 `TriggerExit`，射线命中 `Back_Target`、TOI `6.60`，F90 累计 8 条有序事件。
+- 定向单测 12 项通过、0 项失败，含 Editor 7 项、渲染 3 项、场景层级 2 项。Player 类型检查、对账器错例、资产侧车与架构门禁通过，架构报告 18 项文件长度软警告。[回执、退出码与帧报告指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_7f0a1bf2/receipt.json)，SHA-256 `3e1b9922077523f3fc71947b1295027dc68b907b5f9e16e0950fb592497ec867`。
+- 固定 Release 双端位姿、事件及图像对账和旧 PBR 场景进入 `task_c63bbb57`，原生走查交 `task_31bc1357`。双端事件顺序须相同，位姿误差上限为 `1e-5`。风险集中于不同宿主的固定步边界与图形后端。依据 [系统规格](designs/physics-3d-events-and-layers.md) 和 [编辑器 UE](designs/physics-3d-events-and-layers-ue.md)。
+
+```powershell
+crew-build -- python -B assets/physics-3d-events-layers/verify.py --editor <候选Editor> --player <候选Player> --capture
+```
+
+## 3D 物理 MSCENE26 与四轨接线汇合（task_a005105b）
+
+- 以 `a580d1a` 与 `60edd82` 为双亲合并。`crates/me-editor/src/main.rs` 同时保留 Sprite 法线和 3D 物理模块及命令分发。`docs/testing-batches.md` 保留两侧历史记录。已核对 `8d68261` 原核心、`a580d1a` 联合归档与 `60edd82` 宿主接线的三份回执 SHA-256。
+- `crates/me-scene/src/format.rs` 与 `format/` 中的归档源码及固定样本与 `a580d1a` 一致。31 项归档和组件测试通过，覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机和 MSCENE25 法线及点光高度。Editor 实际保存二进制文件头为 MSCENE26，RON／BIN 重开通过。
+- Editor Debug 构建与 Player 类型检查均退出 `0`。同一 Editor 的 `--verify-physics-3d` 通过 8 项并写出 F0／F30／F60／F46／F90，`--verify-sprite-normal-2d` 的 `scatter` 验证通过 4 项。两入口均退出 `0`。对账器自测和架构门禁通过，架构检查报告 18 条文件尺寸软告警。
+- 回执位于 `tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_a005105b/`，汇合回执 SHA-256 为 `9961efb4f3d618b73d1f99fafa3963247c2624ff4efb641802ed3b616bab0208`。固定 Release Editor／Player 双端事件、位姿及帧对账交 `task_c63bbb57`。入口 `assets/physics-3d-events-layers/verify.py --editor <候选Editor> --player <候选Player> --capture`。
+
+```powershell
+cargo build --locked -q -p me-editor --bin me-editor --message-format=short
+cargo check --locked -q -p me-player --message-format=short
+cargo test --locked -q -p me-scene --lib --message-format=short -- format::camera_follow_tests format::particle_2d_tests format::lighting_2d_tests format::physics_3d_tests
+python -B assets/physics-3d-events-layers/verify.py --self-test
+python -B scripts/check-arch.py
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_a005105b-repro
+$sprite = 'tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_a005105b-repro'
+$assets = New-Item -ItemType Directory -Force (Join-Path $sprite 'scatter/project/assets')
+Copy-Item -LiteralPath 'assets/sprite-normal-lighting-2d' -Destination $assets.FullName -Recurse
+& $editor --nographics --verify-sprite-normal-2d $sprite --sprite-normal-2d-probe scatter
+```
+
+
+## 3D 关节固定步、归档与 Editor 接线（task_909ec6eb）
+
+- 候选分支 `codex/task-909ec6eb-physics3d-joints` 基于 `88c35fd`，包含求解器 `e96807b`、归档与 QuickJS `28c6c29`、四工位夹具 `425e17c`。`crates/me-physics/src/{joints3d,joints3d_sync,joints3d_math}.rs` 提供 F0 注册、工具与求解共用的带符号锚点、马达、限位及同子步清理。`crates/me-scene/src/{format,joint_3d_transaction.rs}` 写 MSCENE27，并用原布局读取 MSCENE26。v26 固定 BIN SHA-256 为 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`。QuickJS 通过 `crates/me-script/src/joints_3d_host.rs` 读写关节，沿用现有固定步宿主。
+- `crates/me-editor/src/{inspector_joints_3d,inspector_joints_3d_popup,gizmo_joints_3d}.rs` 接通组件挂载、按名称／稳定 ID 搜索、Hierarchy 绑定、锚点与角限编辑。Scene 3D 绘制使用共享有效帧。摆锤预设同笔创建支点及摆臂，重做时同步恢复已归档的目标 ID。`controls.rs` 净行数变化为 0。`assets/physics-3d-joints/` 收录 Main、BrokenRef、成对侧车及复现矩阵。
+- Debug Editor 构建和 Player 类型检查均退出 0。定向单测共 24 项通过，包含求解综合用例 1 项、场景事务和 2D／3D 归档 21 项、QuickJS 2 项。规范门禁、资产侧车、夹具静态检查及 11 条离屏命令计划通过。架构门禁报告 18 条既有长度软告警。
+- Editor 无抓帧验证退出 0，8 组通过。覆盖组件挂载、锚点拖拽取消与单步撤销重做、目标删除后重连、200 px 拾取中心命中及取消返焦、RON／BIN 往返、`collide_connected` 同步发一次 Exit、主线与 BrokenRef、动态失效和 Stop。F31 句柄由 5 降至 3，两箱体同拍唤醒，竖直速度均为 `-0.16350 m/s`。F51 各进入传感器一次，F90 均为 `0.39993 m`。工位 B 稳态约 `179.98°/s`，工位 C 下限 `-30°`、上限 `+45°`。Stop 恢复作者快照、选择、脏标和事务历史。同一 Debug Editor 的旧 `--verify-physics-3d` 通过 8 项，退出 0。[定向回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-nocapture-final/editor-receipt.json)
+- 双分辨率抓帧产生 10 张完整 Game RGBA PNG，J3D-08 有 52/138 条色度探针失败，整体退出 1，其余 8 组通过。48 条目标色探针命中为 0，另有 4 条背景探针命中。例：F0 的红箱中心为 RGBA `(212,145,146,255)`，规格要求 G/B 均 ≤95。静态复算亦记录 A 工位 8 个背景条件与理想网格覆盖相交，以及 D 工位箱体在落稳后与传感器仍重叠 `0.10 m`。素材与阈值沿用原规格。[离屏回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-20261202-020535/editor-receipt.json) · [逐点证据](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb/editor-20261202-020535/editor-pixel-probes.json)
+- 固定 Release 双端位姿、色度和原生走查仍待候选批次。抓帧脚本在 Editor 已产出回执时继续采集 Player 证据，最后保留 Editor 门禁失败。原生重点包括轴向及角限拖柄、各窗口尺寸的键盘环、视口隔离和旧 PBR 场景。正式候选需先解决 J3D-08 的色度与背景条件。候选只在 `88c35fd` 的后继历史中占用 MSCENE27，后续如与独立升版布局汇合，按实际合入顺序冻结对应的历史布局。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --message-format=short
+cargo check --locked --offline -q -p me-player --message-format=short
+cargo test --locked --offline -q -p me-physics --lib joints3d --message-format=short
+cargo test --locked --offline -q -p me-scene --lib --message-format=short -- joints_3d joints_2d physics_3d
+cargo test --locked --offline -q -p me-script --lib joints_3d --message-format=short
+python -B scripts/check-arch.py
+npm.cmd run check:asset-meta
+python -B assets/physics-3d-joints/verify_static.py
+pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Plan
+$editor = '<共享 target>/debug/me-editor.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints'
+& $editor --nographics --verify-physics-3d-joints "$proof/joints-repro"
+& $editor --nographics --verify-physics-3d-joints "$proof/joints-pixels-repro" --physics-3d-joints-capture
+& $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-regression-repro
+crew-build -- pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Editor <候选Editor> -Player <候选Player>
+## Prefab 源链接、事务与 Editor 还原集成（task_57dd82a9）
+
+- 集成基线为 Sprite 法线与 3D 物理联合候选 `a580d1a`。保留 `cc52826` 的源链接、拓扑和事务移植，以及 Editor 候选 `7dfee0c` 和事件接线。夹具来自 `5830f9f`，T0～T9 无窗口驱动来自 `8862fc8`。主入口为 `crates/me-editor/src/main.rs` 的 `--nographics --verify-prefab-overrides <空输出目录>`。
+- `crates/me-scene/src/{prefab_instance*,prefab_diff*,prefab_transaction*,transaction/dry_run.rs}` 实现实例隔离、源恢复与撤销重做，`crates/me-editor/src/{inspector_prefab*,prefab_ops.rs,headless_prefab_overrides*}` 提供还原及验收入口。Canvas 四键采用同一覆盖集和还原事务。Project 拖入 Scene 后按单笔事务创建可撤销的关联实例。源失效日志在 Console 按源和状态去重。
+- `crates/me-scene/src/format/legacy/v26.rs` 读取原 MSCENE26。新存档写 MSCENE27 并同时保存链接、覆盖集和物化值。历史 RON、无前缀 v2 与 v22～v25 读取见证同批验证。由 `a580d1a` 的写入器生成 `crates/me-scene/src/format/fixtures/prefab-legacy-v26.bin`，SHA-256 为 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`。样本保留 Layer 31 掩码、3D 重力和碰撞体、Sprite Normal Scale 1.75、点光 Height 2.5 及正交相机跟随。
+- 定向场景回归 `cargo test --locked -q -p me-scene --lib --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests`，124 项通过，退出 `0`。四组资产、侧车、引用、旧版及双档探针通过 `cargo test --locked -q -p me-scene --test prefab_override_fixtures --message-format=short`，4 项通过，退出 `0`。`npm.cmd run check:asset-meta` 和 `python -B scripts/check-arch.py` 均退出 `0`，架构门禁有 19 条文件软上限告警。
+- Editor 定向无窗口命令 `cargo run --locked -q -p me-editor --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/task_57dd82a9/r2`，50 项通过，0 失败及跳过，退出 `0`。覆盖 T0～T9、PF-00～PF-10、CIFU-11。T7 重开为 0 撤销、0 重做、未置脏，导出含两个实例的 `summary.json`、物化 BIN 及 1280×720、1024×768 两档 Editor RGBA8，各档通过 10 个像素探针。回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_57dd82a9/t7-editor/`，`summary.json` 的 SHA-256 为 `466fda5fe7b6f8989cdef9e66142f3d6f511d37cc9955c17b175fdb68a025d93`，BIN 的 SHA-256 为 `5cbabb9d4dbb172ee2816f983df95bb58c7935d4fd07bc3b3d0dbc0c996dc3e3`。
+- 风险集中在多种历史归档、共享输入路由和打包后的物化数据。固定 Release、无源独立 Player 的双档全帧核对由 `task_78bfcbd2` 执行。原生窗口 `PF-DESK-01` 由 `task_409695d1` 复核。源资产 Apply 写回入口待单独交付。
+
+## Prefab Apply 源写回与实例同步（task_4c513352）
+
+- 基于 `f41de27` 和 `prefab-instance-overrides-ue.md` §4。`crates/me-scene/src/prefab_transaction/apply.rs` 提供 `preview_prefab_apply`、`commit_prefab_apply`，覆盖字段、组件与整实例。按源 GUID 和稳定成员 ID 定位。整实例保留根名、根放置与场景附加对象。内部引用按源 ID 写回，再映射到各实例自身；外部引用在预检中按键报错。
+- `crates/me-asset/src/{prefab_index,file,meta}.rs` 用同目录临时文件发布现有 `.prefab.ron`，发布前核对确认时的源与侧车字节。先在内存验证源和同场实例的补丁，再写当前 schema 并同步现有实体句柄。侧车字节及 GUID 保真，场景文件仍由显式保存写入。源版本或选区变化需重新审阅，跨文件历史保持原栈。
+- `crates/me-scene/tests/prefab_apply.rs` 以隔离 BannerUnit 双实例实测字段与组件按键传播、组件新增和移除、整实例与内部引用、外部改写和异实例引用、Windows 文件占用及重试、同 GUID 移动并重新确认。源 schema 从 17 写到 27。六项通过，退出 `0`。原始回执位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352/`。
+- 现有 `me-scene` Prefab 对账和事务 33 项、`me-asset` Prefab 索引 1 项通过，均退出 `0`。架构门禁退出 `0`，有 19 条文件长度软告警。`prefab-apply.log` SHA-256 为 `c3c01818b2eaec7617dfa49290bdcdf770950008bf376c57f321f0e779a4acce`。
+- Editor 接线按 `task_f27e287d` 的 `docs/designs/prefab-apply-ue.md` 执行。属性、组件和 `Apply All…` 复用确认区，调用预检显示范围和兄弟实例影响。确认成功后由 Editor 置脏并同步视图，冲突和文件错误交由确认区审阅或重试。待界面批次验证 `PF-AP-01～06` 的实际控件、Play 门控、确认键盘、返焦和 200 px 命中。
+
+```powershell
+cargo test --locked -p me-scene --test prefab_apply --message-format=short
+cargo test --locked -q -p me-scene --lib prefab --message-format=short
+cargo test --locked -q -p me-asset --lib prefab_index --message-format=short
+python -B scripts/check-arch.py
+```
+
+## Prefab Apply 三入口共用确认区（subtask_53a97af1）
+
+- 以 `9c7e97a` 为基础，按 `docs/designs/prefab-apply-ue.md` §1～4 串接字段菜单、组件菜单和幽灵行、Apply All。Editor 在 `crates/me-editor/src/{prefab_apply.rs,prefab_ops.rs,inspector_prefab.rs,inspector_prefab_confirm.rs,inspector_prefab_popup.rs,inspector_prefab_fields.rs,scene_document.rs}` 组织确认、写回及返焦。确认快照由共享预检建立，源发生变化时先显示当前明细和影响，再等待用户重新审阅。
+- `crates/me-scene/src/prefab_transaction/apply.rs` 提供原子替换后、发布场景补丁前的刷新故障注入。离屏驱动调用 `prefab::apply::fail_next_refresh_after_write` 后走正常确认，再用 `prefab::apply::finish_write` 推进一帧。已写入状态按源 GUID 冻结 Apply。Re-scan 只重读源与对账，只有刷新完成才发布成功反馈。
+- 后台定向 `cargo test --locked --offline -q -p me-editor --message-format=short prefab_apply` 退出 0，5 通过、0 失败。验证三入口、192 px 浮层／180 px 内容、长路径与按钮命中、默认 Cancel、Play 门控、冲突重审和写盘重试。注入刷新故障后验证兄弟实例维持旧值、同源 Apply 禁用、损坏源重扫保留待刷新状态、重扫成功时源字节／修改时间及 sidecar 保持一致。
+- `cargo check --locked --offline -p me-editor --message-format=short` 退出 0。架构检查覆盖 23 个 crate，提交钩子的资产配对检查为 0 错误。
+- 后续按 PF-AP-01～06 汇总原生视觉与长路径、高 DPI、各类源故障的集成验证。风险集中在操作期间源再次变动及刷新错误后的同源状态。验证产物使用 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/`。
+
+## Prefab Apply 确认与恢复集成（task_4c513352 返工）
+
+- 本节所在候选在 `9c7e97a` 上合入确认区 `94b0b50` 和离屏驱动 `e21cea0`。确认区代码与驱动原联跑使用的 `5096621` 一致。保留 `9c7e97a` 的 40 项回执与 SHA-256。
+- `crates/me-editor/src/{prefab_apply.rs,inspector_prefab_confirm.rs,prefab_ops.rs,scene_document.rs}` 接通字段、组件／幽灵行、整实例三入口。按 GUID 冻结待刷新的源，Re-scan 只重读并对账。`crates/me-scene/src/prefab_transaction/apply.rs` 恢复时只消解原实例中与确认内容及重扫源一致的新增脚本槽，保留兄弟实例的独立槽。回归位于 `crates/me-scene/tests/prefab_apply.rs`。
+- 场景 Apply 测试 7 项通过。Editor Prefab 定向测试 7 项通过，4 项沿用已有忽略标记，两组退出码均为 `0`。`crates/me-editor/src/prefab_input/tests.rs` 以两次可撤销的实例创建为历史起点，校验同值零增量、离线覆盖与 Stop 恢复。架构检查退出 `0`，有 19 条既有文件长度软告警。共享缓存首次联编出现跨树导出不匹配，受管队列中刷新本候选编译输入时间戳后复跑通过。
+- AMD Radeon RX 6800 XT／Vulkan 上，PF-AP-01～06 与 24 个子项全部通过，退出 `0`。覆盖三类写回、取消返焦、Play 门控、冲突重审、写盘失败重试及写后刷新失败。两次重扫前后源文件、侧车 SHA-256 和源修改时间一致。880×640 下 8 组几何采样验证 200 px Inspector、192 px 浮层、180 px 净宽、最小热区高度 24 px、横溢出 0 px、中心误命中 0。`summary.json` SHA-256 为 `7782c3586a7a1b6c9e7b5fd638ecbbe30ecc0f5f81410417aa90848186fb024e`。
+- 离屏证据位于 `tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352/ue-integration/`。待原生批次复核真实窗口 DPI、Inspector 停靠与长路径可读性、键盘焦点环和操作期间失焦。使用同一固定候选复核，并记录实际逻辑尺寸和命中。
+
+```powershell
+cargo test --locked --offline -q -p me-scene --test prefab_apply --message-format=short
+cargo test --locked --offline -q -p me-editor --message-format=short prefab
+cargo run --locked --offline -p me-editor --bin me-editor --message-format=short -- --nographics --verify-prefab-overrides tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_4c513352-repro --prefab-apply-only
+python -B scripts/check-arch.py
+```
+
+
+## 3D 关节 J3D-08 与 Prefab 联合归档返工（task_909ec6eb）
+
+- 候选以 `f11af8c` 与 `4eff489` 汇合，保留原定向通过回执。原无抓帧与抓帧回执 SHA-256 分别为 `51033beacf83c7c0f8dbeb6da6b8658756dcfecfd58c32b0eafd80853fdd77a9` 与 `59873722f003138d8003c79544c2c5b3f09aa3641fad8ca5dc99c96deee39059`。
+- `assets/physics-3d-joints/scenes/` 的五个目标网格改用纯色 Unlit，仍走正常 Game／Player 后处理。原 PBR 红箱中心 G/B 为 145/146，超出 IsRed 的 95 上限。`replay.json` 与系统规格表 4-2 同步工位 A 的实占投影。F0 和 F120 各采外缘，F30 与 F60 中段投影重叠，改按实占命中。工位 B 前向点沿 X 左移 0.06 m，前一尝试在 F60 和 BrokenRef F60 的两个邻域各擦到转子 10 像素。静态射线复算 A 和 B 在两档的命中与空置，保持 5×5 邻域、原五类色度谓词、正点至少 15、背景 0。
+- Editor 实际抓帧退出 0，J3D 验证 9 组通过。1280×720 和 1024×768 各 69 点通过，每档 27 个正点均为 25/25，42 个背景点均为 0/25。共生成 10 张完整 Game RGBA PNG。每个点记录帧号、坐标、中心 RGBA、命中数和判定。[逐点回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb-v28/final/editor-pixel-probes.json)
+- `crates/me-scene/src/format/{binary.rs,legacy/v27.rs}` 写 MSCENE28，保留 MSCENE26 及 Prefab／关节两种 MSCENE27 读档。MSCENE27 做结构校验，两个布局均能解释时用写入布局回编码消歧。合并后的事务重绑同时保留关节稳定 ID 和 Prefab 来源。
+- 固定见证包含 `joints_3d_v26.bin`（原写入器 `a580d1a`，SHA-256 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`）、`prefab_apply_v27.bin`（`4eff489` 原写入器写出的双实例干净场景，10 条链接，SHA-256 `f0628cab722e5889439c45b1979601ece03d250b5ffb40cb00d8b43cee26d574`）和 `joints_3d_v27.bin`（`f11af8c` 的 BrokenRef 往返，SHA-256 `d1793db84bd622034c7d44fc6f0f74d2eb1bd8415a45b9fd345c50dbae786533`）。联合样本在同一实体保存 Prefab 链接与铰链，BIN／RON 重开与作者数据全等。联合 BIN SHA-256 为 `a61f3fc4558f725106baaf464d629588fd9e3530e28637d678c2a7a35f9e54e9`。[联合样本](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb-v28/combined_v28.mscene.bin)
+- 归档定向 12 项通过。Editor Debug 构建、Player 检查、原写入器和联合写入器、夹具静态校验及架构检查均退出 0。Prefab Apply 离屏回归 24 子项通过，旧 3D 物理离屏回归 8 项通过，两项均退出 0。完整命令日志、退出码、原始回执指纹和新旧样本见 [返工回执](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_909ec6eb-v28/receipt.json)。固定 Release 双端逐像素及原生走查进入下游批次。
+
+```powershell
+cargo test --locked --offline -q -p me-scene --lib --message-format=short -- joints_3d prefab_instance_tests
+cargo build --locked --offline -q -p me-editor --message-format=short
+cargo check --locked --offline -q -p me-player --message-format=short
+python -B assets/physics-3d-joints/verify_static.py
+python -B scripts/check-arch.py
+$editor = '<共享 target>/debug/me-editor.exe'
+$proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
+& $editor --nographics --verify-physics-3d-joints $proof --physics-3d-joints-capture
+& $editor --nographics --verify-prefab-overrides "$proof/prefab-apply" --prefab-apply-only
+& $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-v28-regression
+```
+
+## 3D 关节双档离屏抓帧色差校准（`subtask_ea8df009`）
+
+- 基线为 `9f01a7b`。Editor 工具初始化与后处理重置从共享 `SceneEnvironment` 取默认值。Game 离屏抓帧沿用生产视图准备和原接口，接入 Player 使用的共享颜色、深度和读回路径。
+- `cargo test --locked -q -p me-editor --bin me-editor physics_3d_capture_color_receipt -- --ignored --exact --nocapture` 通过验证补丁调用原有无头探针，退出 `0`。1280×720、1024×768 各五组与冻结 Player 原图的全帧 RGBA 最大通道差均为 `0` LSB，原 `≤2` 门槛及 138 个色度探针全部通过。相同共享路径只把 IBL 从 `0.45` 恢复到 `1.0`，十帧均逐字节复现冻结 Editor 的 RGBA。
+- 原图与配置取自 `task_38dad766`。本次只补抓 Editor；固定 Release 双端回归保留在 QA 批次。[命令、抓帧配置和逐帧指纹](../tmp/docs-artifacts/testing-batches/physics-3d-capture-parity/subtask_ea8df009/commands.json)
+
+## Physics 2D 窄栏键盘焦点门禁（`task_429800da`）
+
+- 在冻结 `9f01a7b` Release Editor 复现 1024×720 的旧 `--verify-physics-2d` 门禁，退出 101。Gravity Y 后的 Tab 由共用 Physics 设置导航处理，旧断言查看了 2D Inspector 的焦点槽。
+- `crates/me-editor/src/headless_canvas/physics/author.rs` 验证共用设置焦点、可见粉色描边和按钮中心命中。按 Shift+Tab 回到 Gravity Y，再按 Tab 回到 Reset Earth。用 1024×720 的 Enter、880×640 的 Space 从零重力恢复默认重力，各提交一笔场景事务。
+- 共享 Debug 构建在受管队列内刷新本工作树的资产、物理、场景和渲染源码时间戳，并用 `cargo rustc --locked --offline -p me-editor --bin me-editor -- -C link-arg=/STACK:8388608` 为验证程序预留 8 MiB Windows 主栈。随后同一二进制运行 `--nographics --verify-physics-2d <out>` 与 `--nographics --verify-physics-3d <out>`，均退出 0。2D 两档焦点和键盘激活通过，3D 8 项全过，含 200 px 设置页与正反向 Tab。架构和差异检查通过。[命令、退出码及指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_429800da/receipt.json)
+
+## 3D 关节与四轨抓帧、固定步取证交接（`task_37ca2b76`）
+
+- 关节基线 `9f01a7b` 合入 `3fd00c6` 的抓帧校准、`92720ec` 的 Player 固定步回放和 `4c8fd27` 的旧 2D 窄栏探针修正。四轨从 `03a1698` 使用 `origin/codex/subtask-ea8df009-tracks` 的 `f3be914`。两线的 `crates/me-editor/src/{compositor,tool_state,tool_actions}.rs` 将 Game 离屏抓帧接到共享渲染器，并从 `SceneEnvironment::default()` 读取效果默认值。Editor IBL 从 1.0 对齐为 0.45。共享抓帧上的 IBL 1.0 对照逐帧重现旧 Editor 像素。
+- `python -B <回执目录>/verify-evidence.py` 退出 0。修正后的 Debug Editor 对留存 Release Player，关节 1280×720／1024×768 共 10 组和四轨 F0／F30／F60／F46／F90 共 5 组的全帧 RGBA 最大通道差均为 0 LSB。J3D-08 在 Editor 与 Player 各通过 138 个原色度探针。保留 `retest-03a1698` 五组原始帧的独立哈希、原失败退出码和实测配置。
+- `crates/me-player/src/{args,main,physics_3d_joints_replay}.rs` 提供 `--physics-3d-joints-replay` 与 `--physics-3d-joints-report`。复用指纹已核对的 Debug Player 在集成工作树运行生产入口，正例六次退出 0，错误步号和夹具各退出 1。与冻结 Editor 的五个定位检查点最大位置差为 0 m，F31 余 3 个关节，稳定 ID 41、43 按序进入传感器。新抓的两档 F30 也与校准 Editor 均为 0 LSB。回执保留原冻结 Release 位姿、句柄和事件证据及新的有序回放 JSON。
+- `task_38dad766` 从关节候选固定同源 Release 双端，复跑 J3D-01～08、生产回放、旧 2D 两档正反向 Tab 和受影响的 3D 回归。四轨分支沿用 `assets/physics-3d-events-layers/verify.py --capture --pixel-threshold 2`。共同风险为 Editor 环境默认值和共享离屏路径对旧场景的影响。[配置、命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_37ca2b76/receipt.json)

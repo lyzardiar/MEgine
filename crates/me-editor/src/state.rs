@@ -69,11 +69,14 @@ pub struct EditorState {
     pub dock_leaf_rects: RefCell<Vec<(String, UiRect)>>,
     pub dock_split_rects: RefCell<Vec<(String, SplitAxis, UiRect)>>,
     pub(crate) tile_brush: crate::controls::tile_brush::TileBrush,
+    pub(crate) physics_3d_ui: crate::inspector_components::physics_3d::Physics3dUi,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
+    pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
+    pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -98,6 +101,7 @@ pub struct EditorState {
     pub(crate) edit_snapshot: Option<(SceneAsset, HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<me_scene::TransactionLog>,
     pub(crate) pre_play_dirty: bool,
+    pub(crate) pending_prefab_reload: bool,
     pub(crate) pre_play_insp_scroll: f32,
     pub(crate) game_input: crate::game_input::GameInput,
     pub(crate) last_valid_game_slot: Option<crate::game_input::GameSlot>,
@@ -122,6 +126,11 @@ pub struct EditorState {
     pub(crate) sprite_ui: crate::sprite_authoring_ui::State,
     pub(crate) sprite_import: Option<crate::sprite_importer::SpriteImportDraft>,
     pub(crate) skin2d: crate::inspector_skin2d::State,
+    pub(crate) sprite_normal_preview: crate::sprite_importer::normal_map::Preview,
+    pub(crate) sprite_normal_search: String,
+    pub(crate) tile_normal_draft: Option<crate::sprite_importer::tile_normal::Draft>,
+    pub(crate) sprite_normal_runtime: std::collections::HashMap<me_asset::SpriteKey, me_render::sprite_normal_assets::SpriteNormalStatus>,
+    pub(crate) sprite_normal_status: std::cell::RefCell<crate::sprite_importer::normal_map::Catalog>,
     pub(crate) sprite_atlas: Option<crate::sprite_atlas_ui::AtlasDraft>,
     pub(crate) pending_sprite_leave: Option<crate::sprite_draft_leave::PendingLeave>,
     pub(crate) project_sprite_slice: u32,
@@ -133,7 +142,7 @@ pub struct EditorState {
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
-    pub(crate) lighting_slider: Option<(me_ecs::Entity, me_render::Light2D)>,
+    pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
     pub(crate) lighting_gizmo_cursor: [f32; 2],
@@ -299,11 +308,14 @@ impl EditorState {
             dock_leaf_rects: RefCell::new(Vec::new()),
             dock_split_rects: RefCell::new(Vec::new()),
             tile_brush: Default::default(),
+            physics_3d_ui: Default::default(),
             physics_ui: Default::default(),
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
             canvas_controls: Default::default(),
+            prefab_ui: Default::default(),
+            prefab_drag: None,
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
@@ -327,6 +339,7 @@ impl EditorState {
             edit_snapshot: None,
             edit_transactions: None,
             pre_play_dirty: false,
+            pending_prefab_reload: false,
             pre_play_insp_scroll: 0.0,
             game_input: Default::default(),
             last_valid_game_slot: None,
@@ -350,6 +363,11 @@ impl EditorState {
             sprite_ui: Default::default(),
             sprite_import: None,
             skin2d: Default::default(),
+            sprite_normal_preview: Default::default(),
+            sprite_normal_search: String::new(),
+            tile_normal_draft: None,
+            sprite_normal_runtime: Default::default(),
+            sprite_normal_status: Default::default(),
             sprite_atlas: None,
             pending_sprite_leave: None,
             project_sprite_slice: 0,
@@ -575,9 +593,12 @@ impl EditorState {
     }
 
     pub fn close_menus(&mut self) {
+        if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        self.prefab_ui.apply.close();
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;

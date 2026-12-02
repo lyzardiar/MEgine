@@ -1,6 +1,7 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
 use crate::sprite_skin::{ExtractedSpriteSkin2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
+use crate::frame_2d::sprite_normals;
 use crate::lighting_frame_2d::{LitQuadRange, quad_visible};
 use crate::{LightMode2D, QuadChannel2D, QuadVisualOverrides2D, sorting_layer_rank};
 use me_asset::SpriteFilterMode;
@@ -28,12 +29,24 @@ pub struct SpriteRenderer {
     pub order_in_layer: i32,
     #[serde(default, skip_serializing_if = "LightMode2D::is_lit")]
     pub light_mode: LightMode2D,
+    #[serde(default = "default_normal_scale", skip_serializing_if = "is_default_normal_scale")]
+    pub normal_scale: f32,
 }
+
+fn default_normal_scale() -> f32 { 1.0 }
+fn is_default_normal_scale(value: &f32) -> bool { *value == default_normal_scale() }
 
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self { enabled: true, sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: SpriteDrawMode::Simple, size: None, color: [1.0; 4],
-            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit }
+            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit, normal_scale: default_normal_scale() }
+    }
+}
+
+impl SpriteRenderer {
+    /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
+    pub fn effective_normal_scale(&self) -> (f32, Option<me_asset::SpriteNormalScaleIssue>) {
+        me_asset::effective_sprite_normal_scale(self.normal_scale)
     }
 }
 
@@ -74,6 +87,7 @@ pub struct ExtractedSprite {
     /// The host tried to resolve the source and could not use it, even if an old GPU slot is still cached.
     pub missing_texture: bool,
     pub light_mode: LightMode2D,
+    pub normal_scale: f32,
     pub model: Mat4,
     pub color: [f32; 4],
     pub flip_x: bool,
@@ -104,7 +118,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
         let skin = skin.filter(|binding| binding.enabled).and_then(|binding| rigs?.resolve(binding).ok())
             .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default() });
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
-            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(), light_mode: sprite.light_mode,
+            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
     }
     out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
@@ -172,7 +186,7 @@ impl SpriteTexture {
     }
 }
 
-fn texel_center_bounds([x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+pub(crate) fn texel_center_bounds([x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
     let dx = ((x1 - x0) * 0.5).min(0.5);
     let dy = ((y1 - y0) * 0.5).min(0.5);
     [x0 + dx, y0 + dy, x1 - dx, y1 - dy]
@@ -193,21 +207,18 @@ pub(crate) struct PixelGrid2D {
     pub(crate) ppu: u32,
 }
 
-pub(crate) fn build_sprite_quads(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool, lighting: Option<(Mat4, &mut Vec<LitQuadRange>)>) {
-    quads.clear();
-    append_extracted_sprites(sprites, textures, quads, pixel_grid, capture_sources, lighting);
-}
-
-pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool, mut lighting: Option<(Mat4, &mut Vec<LitQuadRange>)>) {
+pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &HashMap<(AssetGuid, u32), SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, capture_sources: bool, mut lighting: Option<SpriteQuadLighting<'_>>) {
     for sprite in sprites {
         let texture = sprite.texture(textures);
+        let receives_light = sprite.light_mode.is_lit() && !sprite.is_missing(texture) && sprite.color[3] > 0.0;
+        let normal = lighting.as_ref().filter(|_| receives_light && sprite.normal_scale > 0.0)
+            .and_then(|lighting| sprite.texture(lighting.normals)).filter(|normal| texture.is_some_and(|albedo| albedo.size() == normal.size()));
         let start = quads.len();
-        let bounds = append_sprite_quads(sprite, texture, quads, pixel_grid);
-        if sprite.light_mode.is_lit() && !sprite.is_missing(texture) && sprite.color[3] > 0.0 && quads.len() > start
-            && let Some((matrix, ranges)) = &mut lighting
-            && bounds.is_some_and(|(origin, axes)| quad_visible(*matrix, origin, axes))
+        let bounds = append_sprite_quads(sprite, texture, quads, pixel_grid, normal);
+        if receives_light && quads.len() > start && let Some(lighting) = &mut lighting
+            && bounds.is_some_and(|(origin, axes)| quad_visible(lighting.view_proj, origin, axes))
         {
-            ranges.push(LitQuadRange { rank: sprite.sort_key.0, quads: start..quads.len() });
+            lighting.ranges.push(LitQuadRange { rank: sprite.sort_key.0, quads: start..quads.len() });
         }
         if capture_sources {
             let source = sprite.debug_source();
@@ -218,6 +229,12 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
                 slot = texture.map_or(0, |texture| texture.texture), draw_mode = ?sprite.draw_mode, quad_count = quads.len() - start, "Submit world sprite");
         }
     }
+}
+
+pub(crate) struct SpriteQuadLighting<'a> {
+    pub(crate) view_proj: Mat4,
+    pub(crate) ranges: &'a mut Vec<LitQuadRange>,
+    pub(crate) normals: &'a HashMap<(AssetGuid, u32), SpriteTexture>,
 }
 
 impl ExtractedSprite {
@@ -281,7 +298,7 @@ fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteTexture>, pi
     (origin, x_axis, down_axis)
 }
 
-fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>) -> Option<(Vec3, [Vec3; 2])> {
+fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>, quads: &mut Vec<OrderedQuad>, pixel_grid: Option<PixelGrid2D>, normal: Option<SpriteTexture>) -> Option<(Vec3, [Vec3; 2])> {
     let warn = |issue| warn_sprite_geometry(sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, issue);
     let mode = if sprite.draw_mode == SpriteDrawMode::Filled { SpriteDrawMode::Simple } else { sprite.draw_mode };
     if mode != SpriteDrawMode::Simple && sprite.size.is_some_and(|size| size.into_iter().any(|v| !v.is_finite() || v < 0.0)) {
@@ -304,13 +321,18 @@ fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>,
         });
         return bounds;
     };
+    let flip = [sprite.flip_x, sprite.flip_y];
+    let make_quad = |origin, axes, source, sample| {
+        let quad = OrderedQuad::world_sprite(origin, axes, texture.uv_for_source(source), sprite.color, texture.texture, texture.filter);
+        let quad = texture.isolate_sampling(quad, source, sample);
+        normal.map_or(quad, |normal| sprite_normals::apply(quad, normal, sprite.normal_scale, flip, source, sample))
+    };
     if mode == SpriteDrawMode::Simple {
         let sample = texture.source_rect();
         let mut source = sample;
         if sprite.flip_x { source.swap(0, 2); }
         if sprite.flip_y { source.swap(1, 3); }
-        let quad = OrderedQuad::world_sprite(origin.to_array(), edge_vectors(w, h), texture.uv_for_source(source), sprite.color, texture.texture, texture.filter);
-        quads.push(texture.isolate_sampling(quad, source, sample));
+        quads.push(make_quad(origin.to_array(), edge_vectors(w, h), source, sample));
         return bounds;
     }
     let geometry = SpriteGeometry::build(mode, [w, h], texture.size(), texture.border, [1.0 / texture.pixels_per_unit.max(1.0); 2], [sprite.flip_x, sprite.flip_y]);
@@ -322,8 +344,7 @@ fn append_sprite_quads(sprite: &ExtractedSprite, texture: Option<SpriteTexture>,
         let uv = texture.uv_for_source(region.source);
         let uv_clamp = texture.uv_clamp(region.sample);
         tracing::trace!(target: "me_render::sprite_geometry", entity = ?sprite.entity, target_rect = ?region.target, source_rect = ?region.source, ?uv, ?uv_clamp, "Submit world sprite region");
-        let quad = OrderedQuad::world_sprite(top_left.to_array(), edge_vectors(x1 - x0, y1 - y0), uv, sprite.color, texture.texture, texture.filter);
-        quads.push(texture.isolate_sampling(quad, region.source, region.sample));
+        quads.push(make_quad(top_left.to_array(), edge_vectors(x1 - x0, y1 - y0), region.source, region.sample));
     }
     bounds
 }

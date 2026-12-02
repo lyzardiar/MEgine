@@ -142,13 +142,8 @@ impl EditorCompositor {
         paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
         let (_, _, game) = self.prepare_views(app, state, &paint);
         let (scene, w, h) = game.ok_or("Game viewport unavailable")?;
-        let target = me_gpu::OffscreenCaptureTarget::new(&self.gpu, w, h);
-        self.ensure_viewport_size(2, w, h);
-        let depth = &self.viewports.iter().find(|vp| vp.view_id == 2).unwrap().depth_view;
-        let primitives = self.canvas.primitives(2);
-        self.scene_renderer.render_frame_with_draws(&scene, me_render::FrameTarget { color: &target.view, depth: Some(depth), size: [w, h], format: target.format },
-            me_render::CanvasDraw { primitives, glyph_atlas: Some(&self.glyph_atlas) });
-        let pixels = target.readback_rgba8(&self.gpu)?;
+        let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.glyph_atlas) };
+        let (pixels, _) = self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)?;
         let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
         Ok((image, scene.particle_draws_2d.stats().to_vec()))
     }
@@ -264,7 +259,7 @@ impl EditorCompositor {
                 }
                 crate::lighting_2d_panel::report_stats(&mut self.lighting_stats, view_id, scene, stats.lighting);
                 if view_id == 2 { game_stats = Some(stats); }
-                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay, game_gizmos) {
+                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [w, h], texture_limit, overlay.clone(), game_gizmos) {
                     self.overlay_renderer.render_desc_with_depth(&self.gpu, &rt.view, depth.then_some(&rt.depth_view), projection, overlay);
                 }
             }
@@ -281,7 +276,8 @@ impl EditorCompositor {
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
             scene.camera.clear_color = [0.16, 0.17, 0.19, 1.0];
             let target = me_render::FrameTarget { color: &rt.view, depth: None, size, format: self.output_format };
-            self.scene_renderer.render_frame(&scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
+            let scene = if id == crate::sprite_importer::VIEW_ID { self.canvas.importer_lit_scene().unwrap_or(&scene) } else { &scene };
+            self.scene_renderer.render_frame(scene, target, me_render::CanvasOverlay { quads: self.canvas.quads(id), glyph_atlas: None });
         }
         for slot in &paint.viewports {
             if slot.view_id != PREVIEW_VIEW_ID && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }

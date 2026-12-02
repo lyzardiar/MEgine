@@ -268,7 +268,7 @@ fn sprite_recovery_bad_page_is_isolated_in_preview_and_runtime() -> VerifyResult
     let (_, good_sampling) = runtime.resolve_with_sampling(&mut editor.compositor.scene_renderer, &reference("linear", &good_meta))?;
     assert!(matches!(good_sampling, SpriteSampling::Atlas(sample) if sample.page == 1));
 
-    editor.click("SpriteAtlasNextPageBtn");
+    editor.click(crate::sprite_atlas_ui::PAGE_NEXT);
     let tree = editor.tree();
     let paint = editor.compositor.collect_ui_paint(&tree);
     editor.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);

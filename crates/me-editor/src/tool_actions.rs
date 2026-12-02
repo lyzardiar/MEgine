@@ -19,7 +19,6 @@ use me_anim::{
 };
 use me_app::{App, Time};
 use me_ecs::LocalTransform;
-use me_physics::PhysicsWorld3D;
 use me_render::DirectionalLight;
 
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
@@ -98,12 +97,6 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         }
         "Slider_SsaoRadius" => {
             state.tools.ssao_radius = 0.05 + t * 1.15;
-            true
-        }
-        "Slider_PhysGravity" => {
-            if let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>() {
-                phys.gravity.y = -25.0 + t * 25.0;
-            }
             true
         }
         "Slider_TimeScale" => {
@@ -321,13 +314,14 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,
         "ResetPostFxBtn" => {
             app.world.insert_resource(me_render::RenderPipelineAsset::default());
-            state.tools.ibl_intensity = 1.0;
-            state.tools.exposure_ev = 0.0;
-            state.tools.bloom_enabled = true;
-            state.tools.bloom_intensity = 0.18;
-            state.tools.bloom_threshold = 1.45;
-            state.tools.ssao_enabled = true;
-            state.tools.ssao_radius = 0.38;
+            let env = me_render::SceneEnvironment::default();
+            state.tools.ibl_intensity = env.ibl_intensity;
+            state.tools.exposure_ev = env.exposure_ev;
+            state.tools.bloom_enabled = env.bloom_enabled;
+            state.tools.bloom_intensity = env.bloom_intensity;
+            state.tools.bloom_threshold = env.bloom_threshold;
+            state.tools.ssao_enabled = env.ssao_enabled;
+            state.tools.ssao_radius = env.ssao_radius;
         }
         "OpenColor_Sun" => { state.color_target = Some(ColorTarget::SunColor); state.open_menu = OpenMenu::ColorPicker; }
         "OpenColor_Sky" => { state.color_target = Some(ColorTarget::SkyColor); state.open_menu = OpenMenu::ColorPicker; }
@@ -347,12 +341,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "SettingsCat_Time" | "SetCat_Time" => state.settings_category = SettingsCategory::Time,
         "SettingsCat_Editor" | "SetCat_Editor" => state.settings_category = SettingsCategory::Editor,
         "SettingsCat_Tags" | "SetCat_TagsLayers" => state.settings_category = SettingsCategory::TagsLayers,
-        "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => {
-            let gy = match name { "MoonGravityBtn" => -1.62, "ZeroGravityBtn" => 0.0, _ => -9.81 };
-            if let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>() {
-                phys.gravity = me_base::Vec3::new(0.0, gy, 0.0);
-            }
-        }
+        "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => return crate::inspector_components::physics_3d::command(name, state, app),
         "FixedHz_30" | "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {
             let dt = match name {
                 "FixedHz_30" => 1.0 / 30.0,

@@ -67,7 +67,7 @@ fn verify_cold_preview(editor: &mut Verification, project: &Path, output: &Path)
     let first = editor.capture(&output.join("atlas-cold-page-1.png"))?;
     let view = find_named_rect(&tree, "SpriteAtlasPagePreview").expect("cold atlas preview slot");
     assert!(preview_pixels(&first, view, |[r, g, b, _]| r.abs_diff(g).max(g.abs_diff(b)) > 35) > 100, "cold atlas page must contain texture pixels");
-    for _ in 0..entry.page_index { editor.click("SpriteAtlasNextPageBtn"); }
+    for _ in 0..entry.page_index { editor.click(crate::sprite_atlas_ui::PAGE_NEXT); }
     let before = editor.capture(&output.join("atlas-small-entry-unselected.png"))?;
     editor.click("SpriteAtlasInspectEntryBtn");
     editor.click(&format!("SpriteAtlasEntry_{index}"));

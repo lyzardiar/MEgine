@@ -1,0 +1,445 @@
+//! Prefab Inspector action routing and transaction gates.
+
+use super::{apply, component_fold, field_controls, focus, hierarchy_label, source_record, TOP_LOCK};
+use me_scene::transaction::PrefabApplyScope;
+use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
+use me_app::App;
+use me_ecs::{Entity, ParentEntity};
+use me_scene::{PrefabInstanceNode, PrefabSourceState, SceneOp, TransactionBatch};
+use me_scene::prefab_diff::{PrefabFieldId, read_prefab_field};
+use me_ui::UiTree;
+use std::{cell::{Cell, RefCell}, path::{Component, Path, PathBuf}, time::Instant};
+use winit::keyboard::KeyCode;
+
+#[derive(Default)]
+pub(crate) struct PrefabUi {
+    pub apply: super::apply::ApplyUi,
+    pub focus_fallbacks: Vec<String>,
+    pub owner: Option<Entity>,
+    pub target: Option<String>,
+    pub anchor: [f32; 2],
+    pub keyboard: Option<String>,
+    pub tab_order: RefCell<Vec<String>>,
+    pub field_hits: RefCell<Vec<(String, String)>>,
+    pub menu_hits: RefCell<Vec<(String, String)>>,
+    pub popup_rows: RefCell<Vec<(String, bool)>>,
+    pub list_scroll: Cell<usize>,
+    pub reveal: Cell<bool>,
+    pub reveal_scroll: Cell<Option<f32>>,
+    pub ping: Option<(PathBuf, Instant)>,
+    pub lock_notice: Option<(Entity, Instant)>,
+}
+
+pub(super) fn linked(app: &App, entity: Entity) -> Option<&PrefabInstanceNode> {
+    app.world.get::<PrefabInstanceNode>(entity)
+}
+
+pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
+    matches!(node.source_state, PrefabSourceState::Resolved { .. })
+}
+
+pub(super) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
+    !state.is_playing && resolved(node)
+}
+
+pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
+    let rel = match &node.source_state {
+        PrefabSourceState::Resolved { resolved_path, .. } => resolved_path,
+        PrefabSourceState::InvalidAsset { .. } => &node.source.path,
+        _ => return None,
+    };
+    let path = Path::new(rel);
+    if !path.components().all(|part| matches!(part, Component::Normal(_))) || !rel.ends_with(".prefab.ron") { return None; }
+    let path = state.project_root.join(path);
+    path.starts_with(&state.assets_root).then_some(path)
+}
+
+pub(crate) fn child_locked(app: &App, entity: Entity) -> bool {
+    linked(app, entity).is_some_and(|node| node.instance_root != entity)
+}
+
+pub(crate) fn topology_feedback(state: &mut EditorState, entity: Entity) {
+    state.prefab_ui.lock_notice = Some((entity, Instant::now()));
+    state.status_message = TOP_LOCK.into();
+}
+
+pub(crate) fn is_menu(menu: OpenMenu) -> bool {
+    matches!(menu, OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext)
+}
+
+pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
+    if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some() {
+        state.numeric_field = None;
+        state.numeric_draft.clear();
+        if matches!(state.focused_input, FocusedInput::InspectorName | FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas) {
+            state.focused_input = FocusedInput::None;
+            state.ime_preedit.clear();
+        }
+    }
+    if is_menu(state.open_menu) { state.close_menus(); }
+    state.prefab_ui.owner = None;
+    state.prefab_ui.target = None;
+    state.prefab_ui.keyboard = None;
+    state.prefab_ui.focus_fallbacks.clear();
+    state.prefab_ui.list_scroll.set(0);
+    state.prefab_ui.reveal_scroll.set(None);
+}
+
+fn menu(state: &mut EditorState, entity: Entity, kind: OpenMenu, target: Option<String>, anchor: [f32; 2]) {
+    let same_owner = state.prefab_ui.owner == Some(entity);
+    state.close_menus();
+    state.prefab_ui.owner = Some(entity);
+    state.prefab_ui.target = target;
+    state.prefab_ui.anchor = anchor;
+    if !same_owner { state.prefab_ui.list_scroll.set(0); }
+    state.prefab_ui.popup_rows.borrow_mut().clear();
+    state.open_menu = kind;
+}
+
+pub(crate) fn dismiss(state: &mut EditorState) -> bool {
+    if !is_menu(state.open_menu) { return false; }
+    let fallback = match state.open_menu {
+        OpenMenu::PrefabOverrides => Some("PrefabOverridesBtn".into()),
+        OpenMenu::PrefabRevertAll => Some("PrefabRevertMenuBtn".into()),
+        OpenMenu::PrefabFieldContext => state.prefab_ui.target.as_deref().and_then(|key| field_controls(key).first().cloned()),
+        OpenMenu::PrefabComponentContext => state.prefab_ui.target.as_deref().and_then(component_fold),
+        _ => None,
+    };
+    state.close_menus();
+    state.prefab_ui.owner = None;
+    state.prefab_ui.target = None;
+    if let Some(id) = fallback { focus(state, id); }
+    true
+}
+
+pub(crate) fn right_click(name: &str, state: &mut EditorState, app: &mut App, point: [f32; 2]) -> bool {
+    let Some(entity) = state.inspected_entity().filter(|entity| linked(app, *entity).is_some()) else { return false };
+    let key = state.prefab_ui.field_hits.borrow().iter().find(|(id, _)| id == name).map(|(_, key)| key.clone());
+    let Some(key) = key else { return false };
+    crate::keyboard::finish_text_focus(state, app);
+    state.focus_panel = FocusPanel::Inspector;
+    menu(state, entity, OpenMenu::PrefabFieldContext, Some(key), point);
+    true
+}
+
+fn transact(state: &mut EditorState, app: &mut App, label: &str, op: SceneOp) -> bool {
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).is_some()
+}
+
+fn select_asset(state: &mut EditorState, node: &PrefabInstanceNode) {
+    let Some(path) = source_path(state, node).filter(|path| path.is_file()) else { return };
+    let Some(parent) = path.parent() else { return };
+    state.open_folder(parent.to_owned());
+    state.project_search.clear();
+    state.project_type_filter = Default::default();
+    state.project_sprite_slice = 0;
+    state.script_ui.project_reveal.set(true);
+    state.prefab_ui.ping = Some((path.clone(), Instant::now()));
+    state.selected_asset = Some(path);
+    state.fold_assets = false;
+    if state.dock.maximized.is_none() && !state.dock.is_tab_active("project") {
+        let active = if state.focus_panel == FocusPanel::Hierarchy { "hierarchy" } else { "inspector" };
+        let dock = state.dock.clone();
+        state.open_dock_panel("project", "Project", &["console"]);
+        if dock.is_tab_active(active) && !state.dock.is_tab_active(active) { state.dock = dock; }
+    }
+}
+
+/// Re-read and reconcile sources using the Editor's reload path.
+pub(crate) fn rescan_sources(state: &mut EditorState, app: &mut App) {
+    if state.is_playing { return; }
+    if let Err(error) = state.try_reload_prefab_sources(app, None) { state.log("WARN", error); }
+    state.refresh_assets();
+}
+
+fn fallback(state: &mut EditorState, key: &str, component: bool) {
+    let target = if component { component_fold(key) }
+        else { field_controls(key).into_iter().next().or_else(|| key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)) };
+    if let Some(target) = target { focus(state, target); }
+}
+
+fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
+    if state.inspector_locked && state.inspected_entity() != Some(entity) {
+        state.status_message = format!("Unlock the Inspector to inspect '{}'", hierarchy_label(app, entity));
+        return;
+    }
+    crate::keyboard::finish_text_focus(state, app);
+    let mut ancestor = app.world.get::<ParentEntity>(entity).map(|parent| parent.0);
+    let mut seen = std::collections::HashSet::new();
+    while let Some(parent) = ancestor.filter(|parent| seen.insert(*parent)) {
+        state.collapsed_nodes.remove(&parent.to_bits());
+        ancestor = app.world.get::<ParentEntity>(parent).map(|parent| parent.0);
+    }
+    state.hierarchy_search.clear();
+    state.select_entity(Some(entity), app);
+    let fold = key.parse::<PrefabFieldId>().ok().and_then(|key| key.component_key().and_then(component_fold));
+    if let Some(fold) = fold {
+        if fold == "Fold_Transform" { state.fold_transform = false; }
+        else if let Some(slot) = fold.strip_prefix("Fold_Script_").and_then(|slot| slot.parse::<u32>().ok()) {
+            state.script_ui.folded_slots.remove(&(entity, slot));
+        } else { state.canvas_fields_folded.remove(fold.as_str()); }
+    }
+    state.focus_panel = FocusPanel::Inspector;
+    if key.is_empty() { focus(state, "PrefabSelectAssetBtn".into()); } else { fallback(state, key, false); }
+}
+
+fn revert_item(state: &mut EditorState, app: &mut App, entity: Entity, key: &str, component: bool, keep_popup: bool) {
+    let op = if component { SceneOp::RevertPrefabComponent { entity_bits: entity.to_bits(), component_key: key.into() } }
+        else { SceneOp::RevertPrefabField { entity_bits: entity.to_bits(), field_key: key.into() } };
+    if !transact(state, app, "Revert Prefab Override", op) { return; }
+    if !keep_popup { fallback(state, key, component); return; }
+    let item = super::inspector_prefab_popup::item_id(app, entity, key);
+    let rows = state.prefab_ui.popup_rows.borrow();
+    let next = rows.iter().position(|(id, _)| id == &item).and_then(|index| rows.get(index + 1).or_else(|| index.checked_sub(1).and_then(|prev| rows.get(prev)))).map(|(id, _)| id.clone());
+    drop(rows);
+    if let Some(next) = next { focus(state, next); }
+    else { dismiss(state); }
+}
+
+/// Called before generic menu closing and command dispatch, with the current hit tree.
+pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if apply::command(name, state, app) { return true; }
+    let hier = name.starts_with("HierPrefab");
+    let row = name.starts_with("PrefabOvrItem_") || name.starts_with("PrefabOvrRevert_");
+    let control = hier || row || name.starts_with("Prefab") || name.starts_with("RevertField_")
+        || name.starts_with("RevertRemovedComp_") || name.starts_with("FieldCtx_")
+        || matches!(name, "CompCtx_RevertComp" | "CompCtx_RemoveAddedComp" | "CompCtx_ApplyPrefab");
+    let component_menu = state.prefab_ui.menu_hits.borrow().iter().find(|(id, _)| id == name).map(|(_, key)| key.clone());
+    if !control && component_menu.is_none() { return false; }
+    let entity = if hier { state.selected } else { state.inspected_entity() };
+    let Some(entity) = entity else { return control };
+    let Some(node) = linked(app, entity).cloned() else { return control };
+    if !hier && is_menu(state.open_menu) && state.prefab_ui.owner != Some(entity) { dismiss(state); return true; }
+    let can_revert = revertible(state, &node);
+    if !hier && name != "PrefabSelectAssetBtn" { state.focus_panel = FocusPanel::Inspector; }
+    crate::keyboard::finish_text_focus(state, app);
+    if let Some(key) = component_menu {
+        // Preserve the existing component menu for components with other editor actions.
+        if name.starts_with("CompMenu_") || name.starts_with(apply::GHOST_MENU) {
+            menu(state, entity, OpenMenu::PrefabComponentContext, Some(key), [0.0; 2]);
+            return true;
+        }
+        return false;
+    }
+    match name {
+        "PrefabSelectAssetBtn" | "HierPrefabSelectAsset" => {
+            if hier { state.close_menus(); }
+            select_asset(state, &node);
+        }
+        "PrefabSelectRootBtn" => { dismiss(state); jump(state, app, node.instance_root, ""); }
+        "PrefabOverridesPopup" => {}
+        "PrefabOverridesBtn" => {
+            if state.open_menu == OpenMenu::PrefabOverrides { dismiss(state); }
+            else {
+                menu(state, entity, OpenMenu::PrefabOverrides, None, [0.0; 2]);
+                focus(state, "PrefabOverridesPopup".into());
+            }
+        }
+        "PrefabRevertMenuBtn" if can_revert => {
+            if state.open_menu == OpenMenu::PrefabRevertAll { dismiss(state); }
+            else { menu(state, entity, OpenMenu::PrefabRevertAll, None, [0.0; 2]); focus(state, "PrefabRevertWithOriginItem".into()); }
+        }
+        "PrefabPopupCloseBtn" => { dismiss(state); }
+        "PrefabRescanSourceBtn" if !state.is_playing => apply::rescan(state, app),
+        apply::ALL if state.open_menu == OpenMenu::PrefabOverrides => apply::open(state, app, entity, PrefabApplyScope::Instance),
+        "FieldCtx_ApplyField" if state.open_menu == OpenMenu::PrefabFieldContext => {
+            if let Some(field) = state.prefab_ui.target.as_deref().and_then(|key| key.parse().ok()) {
+                apply::open(state, app, entity, PrefabApplyScope::Field(field));
+            }
+        }
+        apply::COMPONENT if matches!(state.open_menu, OpenMenu::PrefabComponentContext | OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) => {
+            if let Some(key) = super::component_context_key(state).and_then(|key| key.parse().ok()) {
+                apply::open(state, app, entity, PrefabApplyScope::Component(key));
+            }
+        }
+        "PrefabUnpackBtn" | "HierPrefabUnpack" if !state.is_playing => {
+            state.close_menus();
+            state.prefab_ui.keyboard = None;
+            transact(state, app, "Unpack Prefab", SceneOp::UnpackPrefabInstance { instance_root_bits: node.instance_root.to_bits() });
+        }
+        "PrefabRevertAllBtn" | "PrefabPopupRevertAllBtn" | "HierPrefabRevertAll" | "PrefabRevertWithOriginItem" if can_revert => {
+            state.close_menus();
+            focus(state, "PrefabRevertAllBtn".into());
+            let bits = node.instance_root.to_bits();
+            let op = if name == "PrefabRevertWithOriginItem" { SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits: bits } }
+                else { SceneOp::RevertPrefabInstance { instance_root_bits: bits } };
+            transact(state, app, "Revert Prefab Instance", op);
+        }
+        "FieldCtx_RevertField" | "FieldCtx_RevertRootOrigin" if can_revert && state.open_menu == OpenMenu::PrefabFieldContext => {
+            let key = state.prefab_ui.target.clone();
+            dismiss(state);
+            if let Some(key) = key {
+                let placement = key.parse::<PrefabFieldId>().is_ok_and(|key| key.is_root_placement(entity == node.instance_root));
+                if placement == (name == "FieldCtx_RevertRootOrigin") && (placement || node.overridden_fields.contains(&key)) {
+                    revert_item(state, app, entity, &key, false, false);
+                }
+            }
+        }
+        "CompCtx_RevertComp" | "CompCtx_RemoveAddedComp" if can_revert && matches!(state.open_menu, OpenMenu::PrefabComponentContext | OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) => {
+            let key = super::component_context_key(state);
+            state.close_menus();
+            if let Some(key) = key.filter(|key| super::fields::marked_component(app, &node, key).is_some()) { revert_item(state, app, entity, &key, true, false); }
+        }
+        _ => {
+            if let Some(key) = name.strip_prefix("RevertField_").filter(|key| can_revert && node.overridden_fields.contains(*key)) {
+                if key.parse::<PrefabFieldId>().is_ok_and(|key| !key.is_root_placement(entity == node.instance_root)) {
+                    revert_item(state, app, entity, key, false, false);
+                }
+            } else if let Some(key) = name.strip_prefix("RevertRemovedComp_").filter(|key| can_revert && node.overridden_fields.contains(*key)) {
+                revert_item(state, app, entity, key, true, false);
+            } else if row && state.open_menu == OpenMenu::PrefabOverrides {
+                let selecting = name.starts_with("PrefabOvrItem_");
+                let id = name.splitn(3, '_').nth(1).and_then(|id| id.parse::<u64>().ok());
+                let key = name.splitn(3, '_').nth(2);
+                if let (Some(id), Some(key)) = (id, key)
+                    && let Some(target) = super::members(app, node.instance_root).into_iter().find(|target| super::stable_id(app, *target) == id)
+                    && let Some(target_node) = linked(app, target).filter(|target_node| target_node.overridden_fields.contains(key))
+                {
+                    if selecting { dismiss(state); jump(state, app, target, key); }
+                    else if revertible(state, target_node) {
+                        let component = key.parse::<PrefabFieldId>().is_ok_and(|field| field.component_key() == Some(key));
+                        revert_item(state, app, target, key, component, true);
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if apply::key(Some(code), true, false, [false, shift, false], state, app) { return true; }
+    if code == KeyCode::Escape && dismiss(state) { return true; }
+    if state.focus_panel != FocusPanel::Inspector { return false; }
+    if state.focused_input != FocusedInput::None {
+        if code != KeyCode::Tab || state.open_menu != OpenMenu::None
+            || state.inspected_entity().and_then(|entity| linked(app, entity)).is_none() { return false; }
+        let from = match state.focused_input {
+            FocusedInput::InspectorName => Some("InspEntityName".into()),
+            FocusedInput::InspectorNumber => state.numeric_field.as_ref().map(|field| format!("Scrub_{field}")),
+            FocusedInput::InspectorCanvas => state.numeric_field.as_ref().map(|field| {
+                let control = format!("CanvasEdit_{field}");
+                if state.prefab_ui.tab_order.borrow().contains(&control) { control } else { field.clone() }
+            }),
+            _ => return false,
+        };
+        crate::keyboard::finish_text_focus(state, app);
+        if let Some(from) = from { focus(state, from); }
+    }
+    if state.open_menu == OpenMenu::PrefabOverrides {
+        let rows = state.prefab_ui.popup_rows.borrow();
+        let selected = state.prefab_ui.keyboard.as_deref().unwrap_or("");
+        let index = rows.iter().position(|(id, _)| id == selected || revert_id(id).as_deref() == Some(selected)).unwrap_or(0);
+        let mut order = vec!["PrefabPopupCloseBtn".to_owned()];
+        for (id, enabled) in rows.iter() {
+            order.push(id.clone());
+            if *enabled && let Some(id) = revert_id(id) { order.push(id); }
+        }
+        if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some_and(|node| revertible(state, node)) {
+            order.push("PrefabPopupRevertAllBtn".into());
+        }
+        order.extend(state.prefab_ui.apply.actions.borrow().iter().map(|id| (*id).to_owned()));
+        let action = if code == KeyCode::Tab {
+            let current = order.iter().position(|id| id == selected).unwrap_or(usize::from(rows.first().is_some()));
+            let next = if shift { current.checked_sub(1).unwrap_or(order.len() - 1) } else { (current + 1) % order.len() };
+            Some((order[next].clone(), false))
+        } else if matches!(code, KeyCode::Enter | KeyCode::Space) && selected.starts_with("PrefabPopup") && selected != "PrefabOverridesPopup" {
+            Some((selected.into(), true))
+        } else { rows.get(index).and_then(|(id, can_revert)| match code {
+            KeyCode::ArrowUp => rows.get(index.saturating_sub(1)).map(|(id, _)| (id.clone(), false)),
+            KeyCode::ArrowDown => rows.get((index + 1).min(rows.len() - 1)).map(|(id, _)| (id.clone(), false)),
+            KeyCode::Delete | KeyCode::Backspace if *can_revert && (selected == id || selected == "PrefabOverridesPopup") => revert_id(id).map(|id| (id, true)),
+            KeyCode::Enter | KeyCode::Space => Some((if selected.starts_with("PrefabOvrRevert_") { selected } else { id }.into(), true)),
+            _ => None,
+        }) };
+        drop(rows);
+        if let Some((id, activate)) = action {
+            if activate { click(&id, state, app); } else { focus(state, id); }
+        }
+        return matches!(code, KeyCode::Tab | KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Delete | KeyCode::Backspace | KeyCode::Enter | KeyCode::Space);
+    }
+    if state.open_menu == OpenMenu::PrefabRevertAll && matches!(code, KeyCode::Enter | KeyCode::Space) {
+        return click("PrefabRevertWithOriginItem", state, app);
+    }
+    if state.open_menu != OpenMenu::None || state.inspected_entity().and_then(|e| linked(app, e)).is_none() { return false; }
+    if matches!(code, KeyCode::Enter | KeyCode::Space) && let Some(id) = keyboard_target(state) {
+        if click(&id, state, app) { return true; }
+        if let Some(menu) = match id.as_str() {
+            "OpenAddCompBtn" => Some(OpenMenu::AddComponent),
+            "InspTagPick" => Some(OpenMenu::TagPick),
+            "InspLayerPick" => Some(OpenMenu::LayerPick),
+            _ => None,
+        } { state.open_menu = menu; return true; }
+        if let Some(field) = id.strip_prefix("Scrub_") {
+            begin_transform_edit(state, app, field);
+            return true;
+        }
+        if crate::inspector_panel::script_input::press(state, app, &id, [0.0; 2], true) { return true; }
+        return crate::control_actions::handle_unity_command(&id, state, app, None);
+    }
+    if code == KeyCode::Tab {
+        let ids = state.prefab_ui.tab_order.borrow();
+        let count = ids.len();
+        if count == 0 { return false; }
+        let current = focus_target(state, &ids).and_then(|target| ids.iter().position(|id| id == target));
+        let next = match current {
+            Some(index) if shift => index.checked_sub(1).unwrap_or(count - 1),
+            Some(index) => (index + 1) % count,
+            None if shift => count - 1,
+            None => 0,
+        };
+        let next = ids[next].clone();
+        drop(ids);
+        focus(state, next); return true;
+    }
+    false
+}
+
+fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
+    let Some(transform) = state.inspected_entity().and_then(|entity| app.world.get::<me_ecs::LocalTransform>(entity)) else { return; };
+    let Some((kind, axis)) = field.split_once('_') else { return; };
+    let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return };
+    let value = match kind {
+        "Pos" => transform.translation[axis],
+        "Rot" => crate::theme_ext::quat_to_euler_deg(transform.rotation)[axis],
+        "Scale" => transform.scale[axis],
+        _ => return,
+    };
+    state.numeric_field = Some(field.into());
+    state.numeric_draft = crate::insp_widgets::fmt_num(value);
+    state.focused_input = FocusedInput::InspectorNumber;
+}
+
+pub(super) fn focus_target<'a>(state: &'a EditorState, order: &[String]) -> Option<&'a String> {
+    state.prefab_ui.focus_fallbacks.iter().chain(state.prefab_ui.keyboard.as_ref()).find(|id| order.contains(id))
+}
+
+pub(crate) fn keyboard_target(state: &EditorState) -> Option<String> {
+    focus_target(state, &state.prefab_ui.tab_order.borrow()).cloned()
+}
+
+pub(crate) fn wheel(tree: &UiTree, state: &mut EditorState, point: [f32; 2], lines: f32) -> bool {
+    if state.open_menu != OpenMenu::PrefabOverrides || !crate::workspace::find_rect(tree, "PrefabOverridesPopup").is_some_and(|r| r.contains(point[0], point[1])) { return false; }
+    if state.prefab_ui.apply.session.is_some() {
+        apply::scroll(state, (-lines).signum() as isize);
+        return true;
+    }
+    let last = state.prefab_ui.popup_rows.borrow().len().saturating_sub(1);
+    state.prefab_ui.list_scroll.set(state.prefab_ui.list_scroll.get().saturating_add_signed((-lines).signum() as isize).min(last));
+    true
+}
+
+pub(super) fn revert_id(item: &str) -> Option<String> {
+    Some(format!("PrefabOvrRevert_{}", item.strip_prefix("PrefabOvrItem_")?))
+}
+
+pub(super) fn origin_preview(app: &App, entity: Entity, node: &PrefabInstanceNode, key: &str) -> Option<String> {
+    let field = key.parse::<PrefabFieldId>().ok()?;
+    let source = read_prefab_field(source_record(app, node)?, &field).ok()??;
+    let current = match key {
+        "transform.translation" => me_scene::prefab_diff::PrefabFieldValue::new(&app.world.get::<me_ecs::LocalTransform>(entity)?.translation).ok()?,
+        "rect_transform.anchored_position" => me_scene::prefab_diff::PrefabFieldValue::new(&app.world.get::<me_scene::RectTransform>(entity)?.anchored_position).ok()?,
+        _ => return None,
+    };
+    (source != current).then(|| source.as_ron().to_owned())
+}

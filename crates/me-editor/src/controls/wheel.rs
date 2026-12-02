@@ -20,10 +20,16 @@ impl EditorInputController {
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         if crate::particle_preview::input::blocks_wheel(&state.particle_preview, tree, self.cursor_px) { return; }
         if let Some(tree) = tree {
-            if crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
+            if crate::inspector_components::physics_3d::scroll(state, tree, self.cursor_px, scroll) || crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
             if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
                 crate::tile_palette::scroll(state, scroll);
+                return;
+            }
+            if self.modifiers.control_key() && hover_name(tree, x, y) == "SpritePreviewBox"
+                && state.sprite_normal_preview.mode == crate::sprite_importer::normal_map::PreviewMode::Albedo
+            {
+                state.sprite_normal_preview.zoom = (state.sprite_normal_preview.zoom * (scroll * 0.12).exp()).clamp(0.5, 8.0);
                 return;
             }
             if crate::sprite_authoring_ui::scroll(state, tree, self.cursor_px, scroll) { return; }

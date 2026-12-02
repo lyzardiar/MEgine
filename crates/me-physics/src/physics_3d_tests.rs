@@ -1,0 +1,286 @@
+use super::*;
+use me_app::{PhysicsFixedUpdate, Time};
+use me_base::{Quat, Vec3};
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, ParentEntity, Resource, SceneActive, World, bevy_ecs};
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugin(PhysicsPlugin);
+    app
+}
+
+fn physics(app: &App) -> &PhysicsWorld3D { app.world.resource() }
+fn events(app: &App) -> &PhysicsEvents3D { app.world.resource() }
+fn position(app: &App, entity: Entity) -> Vec3 { app.world.get::<LocalTransform>(entity).unwrap().translation_vec() }
+
+fn solid_pair(app: &mut App, floor_mask: u32) -> (Entity, Entity) {
+    let floor = app.world.spawn((LocalTransform::from_translation(Vec3::NEG_Y * 0.5), HierarchyOrder(1), SceneLayer(31),
+        Collider3D { collision_mask: floor_mask, shape: ColliderShape3D::Cuboid { half_extents: Vec3::new(3.0, 0.5, 3.0) }, ..Default::default() })).id();
+    let actor = app.world.spawn((LocalTransform::from_translation(Vec3::Y * 0.7), HierarchyOrder(2), SceneLayer(1),
+        RigidBody3D::default(), Collider3D { collision_mask: 1 << 31, ..Default::default() })).id();
+    (floor, actor)
+}
+
+#[test]
+fn physics_3d_layer_31_requires_both_masks_for_solver_and_events() {
+    for floor_mask in [1 << 1, 0] {
+        let mut app = app();
+        let (floor, actor) = solid_pair(&mut app, floor_mask);
+        let mut collisions = Vec::new();
+        for _ in 0..35 {
+            app.tick_fixed_once();
+            assert!(events(&app).triggers.is_empty());
+            collisions.extend_from_slice(&events(&app).collisions);
+        }
+        if floor_mask == 0 {
+            assert!(position(&app, actor).y < -0.9);
+            assert!(collisions.is_empty());
+        } else {
+            assert!((position(&app, actor).y - 0.5).abs() < 0.08);
+            let [contact] = collisions.as_slice() else { panic!("expected one Enter, got {collisions:?}"); };
+            assert_eq!((contact.kind, contact.entity_a, contact.entity_b), (PhysicsEventKind::Enter, floor, actor));
+            assert!(contact.point.is_finite() && contact.normal_a_to_b.dot(Vec3::Y) > 0.99, "{contact:?}");
+        }
+        let filter = QueryFilter3D { layer_mask: 1 << 31, ..Default::default() };
+        assert_eq!(physics(&app).raycast_filtered(Vec3::Y * 2.0, Vec3::NEG_Y, 5.0, true, filter).unwrap().entity, Some(floor));
+    }
+}
+
+#[test]
+fn physics_3d_mask_and_layer_edits_wake_sleeping_neighbor_and_exit_once() {
+    for edit_layer in [false, true] {
+        let mut app = app();
+        let (floor, actor) = solid_pair(&mut app, 1 << 1);
+        for _ in 0..45 { app.tick_fixed_once(); }
+        let handle = physics(&app).body_handle(actor).unwrap();
+        app.world.resource_mut::<PhysicsWorld3D>().rigid_body_set[handle].sleep();
+        let initial_y = position(&app, actor).y;
+        if edit_layer { app.world.entity_mut(floor).insert(SceneLayer(30)); }
+        else { app.world.get_mut::<Collider3D>(floor).unwrap().collision_mask = 0; }
+        app.tick_fixed_once();
+        assert!(!physics(&app).rigid_body_set[handle].is_sleeping());
+        assert!(position(&app, actor).y < initial_y);
+        assert_eq!(events(&app).collisions, [CollisionEvent3D { kind: PhysicsEventKind::Exit, entity_a: floor, entity_b: actor, point: Vec3::ZERO, normal_a_to_b: Vec3::ZERO }]);
+        app.tick_fixed_once();
+        assert!(events(&app).ordered.is_empty());
+    }
+}
+
+#[test]
+fn physics_3d_reclassification_publishes_old_exit_before_new_enter() {
+    let mut app = app();
+    let obstacle = app.world.spawn((Collider3D::default(), HierarchyOrder(2))).id();
+    let actor = app.world.spawn((RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() }, Collider3D::default(), HierarchyOrder(1))).id();
+    app.tick_fixed_once();
+    assert!(matches!(events(&app).ordered.as_slice(), [PhysicsEvent3D::Collision(e)] if e.kind == PhysicsEventKind::Enter && e.entity_a == actor));
+    let obstacle_handle = physics(&app).collider_handle(obstacle);
+    app.world.get_mut::<Collider3D>(obstacle).unwrap().is_sensor = true;
+    app.tick_fixed_once();
+    assert!(matches!(events(&app).ordered.as_slice(), [PhysicsEvent3D::Collision(old), PhysicsEvent3D::Trigger(new)]
+        if old.kind == PhysicsEventKind::Exit && new.kind == PhysicsEventKind::Enter && new.sensor == obstacle && new.other == actor), "{:?}", events(&app).ordered);
+    app.world.get_mut::<Collider3D>(obstacle).unwrap().is_sensor = false;
+    app.tick_fixed_once();
+    assert!(matches!(events(&app).ordered.as_slice(), [PhysicsEvent3D::Trigger(old), PhysicsEvent3D::Collision(new)]
+        if old.kind == PhysicsEventKind::Exit && new.kind == PhysicsEventKind::Enter && old.sensor == obstacle && new.entity_a == actor), "{:?}", events(&app).ordered);
+    assert_eq!(physics(&app).collider_handle(obstacle), obstacle_handle);
+}
+
+#[test]
+fn physics_3d_shape_and_body_swap_preserve_overlap_and_collider_handle() {
+    let mut app = app();
+    let sensor = app.world.spawn(Collider3D { is_sensor: true, ..Default::default() }).id();
+    let actor = app.world.spawn((RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() }, Collider3D::default())).id();
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers, [TriggerEvent3D { kind: PhysicsEventKind::Enter, sensor, other: actor }]);
+    let old_body = physics(&app).body_handle(actor).unwrap();
+    let collider = physics(&app).collider_handle(actor).unwrap();
+    app.world.get_mut::<LocalTransform>(actor).unwrap().scale = [1.1, 1.0, 1.0];
+    app.world.get_mut::<RigidBody3D>(actor).unwrap().kind = BodyKind::Fixed;
+    app.tick_fixed_once();
+    let new_body = physics(&app).body_handle(actor).unwrap();
+    assert_ne!(new_body, old_body);
+    assert_eq!(physics(&app).body_entity(old_body), None);
+    assert_eq!(physics(&app).body_entity(new_body), Some(actor));
+    assert_eq!(physics(&app).collider_handle(actor), Some(collider));
+    assert_eq!(physics(&app).collider_set[collider].parent(), Some(new_body));
+    assert!(events(&app).ordered.is_empty());
+    app.world.entity_mut(actor).remove::<RigidBody3D>();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).body_handle(actor), None);
+    assert_eq!(physics(&app).body_entity(new_body), None);
+    assert_eq!(physics(&app).collider_set[collider].parent(), None);
+    assert_eq!(physics(&app).collider_entity(collider), Some(actor));
+    assert!(events(&app).ordered.is_empty());
+    app.world.entity_mut(actor).remove::<Collider3D>();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_entity(collider), None);
+    assert!(physics(&app).collider_set.get(collider).is_none());
+    assert_eq!(events(&app).triggers, [TriggerEvent3D { kind: PhysicsEventKind::Exit, sensor, other: actor }]);
+}
+
+#[test]
+fn physics_3d_inactive_parent_and_despawn_retire_bindings() {
+    let mut app = app();
+    let sensor = app.world.spawn(Collider3D { is_sensor: true, ..Default::default() }).id();
+    let parent = app.world.spawn((SceneActive(true), LocalTransform::IDENTITY)).id();
+    let actor = app.world.spawn((ParentEntity(parent), RigidBody3D::default(), Collider3D::default())).id();
+    app.tick_fixed_once();
+    let body = physics(&app).body_handle(actor).unwrap();
+    let collider = physics(&app).collider_handle(actor).unwrap();
+    app.world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers, [TriggerEvent3D { kind: PhysicsEventKind::Exit, sensor, other: actor }]);
+    assert_eq!((physics(&app).body_entity(body), physics(&app).collider_entity(collider)), (None, None));
+    assert!(physics(&app).raycast(Vec3::Y, Vec3::NEG_Y, 2.0).is_none());
+    app.world.get_mut::<SceneActive>(parent).unwrap().0 = true;
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers.len(), 1);
+    app.world.despawn(actor);
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers, [TriggerEvent3D { kind: PhysicsEventKind::Exit, sensor, other: actor }]);
+    let actor = app.world.spawn(Collider3D::default()).id();
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers.len(), 1);
+    app.world.despawn(actor);
+    app.world.despawn(sensor);
+    app.tick_fixed_once();
+    assert!(events(&app).ordered.is_empty());
+    assert_eq!(physics(&app).collider_count(), 0);
+}
+
+#[derive(Resource)]
+struct Pulse(Entity, u32);
+
+fn pulse(world: &mut World) {
+    let (entity, step) = {
+        let mut pulse = world.resource_mut::<Pulse>();
+        pulse.1 += 1;
+        (pulse.0, pulse.1)
+    };
+    world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = if step == 2 { 4.0 } else { 0.0 };
+}
+
+#[test]
+fn physics_3d_three_substeps_preserve_causality_and_zero_step_clears_frame() {
+    let mut app = app();
+    let sensor = app.world.spawn(Collider3D { is_sensor: true, ..Default::default() }).id();
+    let actor = app.world.spawn((LocalTransform::from_translation(Vec3::X * 4.0), RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }, Collider3D::default())).id();
+    app.insert_resource(Pulse(actor, 0));
+    app.add_systems(Stage::FixedUpdate, pulse.before(PhysicsFixedUpdate));
+    sync_bodies_and_colliders_3d(&mut app.world);
+    let old_handles = (physics(&app).body_handle(actor), physics(&app).collider_handle(actor));
+    let dt = app.world.resource::<Time>().fixed_dt;
+    app.tick((3.0 * dt).next_up());
+    assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 3);
+    assert_eq!((physics(&app).rigid_body_count(), physics(&app).collider_count()), (1, 2));
+    assert_eq!((physics(&app).body_handle(actor), physics(&app).collider_handle(actor)), old_handles);
+    assert_eq!(events(&app).triggers, [PhysicsEventKind::Enter, PhysicsEventKind::Exit, PhysicsEventKind::Enter].map(|kind| TriggerEvent3D { kind, sensor, other: actor }));
+    assert_eq!(events(&app).ordered, events(&app).triggers.iter().copied().map(PhysicsEvent3D::Trigger).collect::<Vec<_>>());
+    app.tick(0.0);
+    assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 0);
+    assert!(events(&app).ordered.is_empty());
+}
+
+#[test]
+fn physics_3d_f0_ray_filters_point_query_and_stable_ties() {
+    let mut app = app();
+    let sensor = app.world.spawn((Collider3D { is_sensor: true, collision_mask: 0, ..Default::default() }, HierarchyOrder(0), SceneLayer(40))).id();
+    let first = app.world.spawn((Collider3D::default(), HierarchyOrder(3))).id();
+    let second = app.world.spawn((Collider3D::default(), HierarchyOrder(2), LocalTransform::from_translation(Vec3::X * 0.0000005))).id();
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert_eq!(app.world.resource::<Time>().frame_count, 0);
+    assert!(events(&app).ordered.is_empty());
+    let phys = physics(&app);
+    let inside = phys.raycast(Vec3::ZERO, Vec3::X, 5.0).unwrap();
+    assert_eq!((inside.entity, inside.toi, inside.point, inside.normal), (Some(second), 0.0, Vec3::ZERO, Vec3::NEG_X));
+    let all = QueryFilter3D { include_sensors: true, ..Default::default() };
+    assert_eq!(phys.intersect_point(Vec3::ZERO, all), [sensor, second, first]);
+    let exits = phys.raycast_all(Vec3::ZERO, Vec3::X, 5.0, false, all);
+    assert_eq!(exits.iter().map(|hit| hit.entity.unwrap()).collect::<Vec<_>>(), [sensor, second, first]);
+    assert!(exits.iter().all(|hit| (hit.toi - 0.5).abs() < 1e-6 && hit.normal.x > 0.99));
+    assert_eq!(app.world.get::<SceneLayer>(sensor).unwrap().0, 40);
+    let filter = QueryFilter3D { layer_mask: 1 << 31, include_sensors: true, include_solids: false, exclude_entity: None };
+    assert_eq!(phys.raycast_filtered(Vec3::NEG_X * 2.0, Vec3::X, 3.0, true, filter).unwrap().entity, Some(sensor));
+    assert!(phys.raycast_filtered(Vec3::NEG_X * 2.0, Vec3::X, 3.0, true, QueryFilter3D { exclude_entity: Some(sensor), ..filter }).is_none());
+    assert!(phys.raycast(Vec3::ZERO, Vec3::ZERO, 1.0).is_none());
+    assert!(phys.intersect_point(Vec3::NAN, all).is_empty());
+    app.world.despawn(second);
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert_eq!(physics(&app).intersect_point(Vec3::ZERO, all), [sensor, first]);
+}
+
+#[test]
+fn physics_3d_hierarchy_scale_offset_and_degenerate_recovery() {
+    let mut app = app();
+    let parent = app.world.spawn(LocalTransform::from_trs(Vec3::Y, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-2.0, 3.0, 4.0))).id();
+    let collider = Collider3D { shape: ColliderShape3D::CapsuleX { half_height: 0.5, radius: 0.25 }, offset: [1.0, 0.0, 0.0], ..Default::default() };
+    let child = app.world.spawn((ParentEntity(parent), collider)).id();
+    sync_bodies_and_colliders_3d(&mut app.world);
+    let geom = effective_collider_3d(&app.world, child, &collider).unwrap();
+    let ColliderShape3D::CapsuleX { half_height, radius } = geom.shape else { panic!("expected an X-axis capsule"); };
+    assert!((half_height - 1.0).abs() < 1e-6 && (radius - 1.0).abs() < 1e-6);
+    assert!(geom.center.distance(Vec3::NEG_Y) < 1e-6);
+    assert_eq!(physics(&app).intersect_point(geom.center, QueryFilter3D::default()), [child]);
+    let old = physics(&app).collider_handle(child).unwrap();
+    app.world.get_mut::<LocalTransform>(parent).unwrap().scale[1] = 0.0;
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert!(effective_collider_3d(&app.world, child, &collider).is_none());
+    assert_eq!(physics(&app).collider_entity(old), None);
+    assert!(physics(&app).intersect_point(geom.center, QueryFilter3D::default()).is_empty());
+    app.world.get_mut::<LocalTransform>(parent).unwrap().scale[1] = 3.0;
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert_ne!(physics(&app).collider_handle(child), Some(old));
+    assert_eq!(physics(&app).intersect_point(geom.center, QueryFilter3D::default()), [child]);
+}
+
+#[test]
+fn physics_3d_kinematic_velocity_and_external_pose_precedence() {
+    let mut app = app();
+    let body = RigidBody3D { kind: BodyKind::KinematicPosition, linear_velocity: [6.0, 0.0, 0.0], angular_velocity: [0.0, 0.0, 3.0], ..Default::default() };
+    let actor = app.world.spawn((body, Collider3D::default())).id();
+    app.tick_fixed_once();
+    assert!((position(&app, actor).x - 0.1).abs() < 1e-5);
+    assert!(app.world.get::<LocalTransform>(actor).unwrap().rotation_quat().angle_between(Quat::from_rotation_z(0.05)) < 0.001);
+    app.world.get_mut::<LocalTransform>(actor).unwrap().translation[0] = 5.0;
+    app.tick_fixed_once();
+    assert!((position(&app, actor).x - 5.0).abs() < 1e-6);
+    app.tick_fixed_once();
+    assert!((position(&app, actor).x - 5.1).abs() < 1e-5);
+}
+
+#[test]
+fn physics_3d_nested_dynamic_writeback_uses_updated_parent_and_keeps_scale() {
+    let mut app = app();
+    set_physics_settings_3d(&mut app.world, PhysicsSettings3D { gravity: [0.0; 3] });
+    let moving = RigidBody3D { linear_velocity: [6.0, 0.0, 0.0], ..Default::default() };
+    let parent = app.world.spawn((moving, LocalTransform::from_trs(Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(2.0, 3.0, 4.0)))).id();
+    let child_local = LocalTransform::from_trs(Vec3::X * 2.0, Quat::IDENTITY, Vec3::new(1.5, 2.0, 0.5));
+    let child = app.world.spawn((moving, ParentEntity(parent), child_local)).id();
+    app.tick_fixed_once();
+    assert!((position(&app, parent).x - 0.1).abs() < 1e-6);
+    assert!(position(&app, child).distance(child_local.translation_vec()) < 1e-6);
+    assert_eq!(app.world.get::<LocalTransform>(child).unwrap().scale, child_local.scale);
+}
+
+#[test]
+fn physics_3d_reset_keeps_scene_settings_and_drops_runtime_state() {
+    let mut app = app();
+    let settings = PhysicsSettings3D { gravity: [2.0, f32::NAN, 4.0] };
+    set_physics_settings_3d(&mut app.world, settings);
+    let sensor = app.world.spawn(Collider3D { is_sensor: true, ..Default::default() }).id();
+    let _actor = app.world.spawn(Collider3D::default()).id();
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers.len(), 1);
+    assert_eq!(physics(&app).gravity, Vec3::new(2.0, -9.81, 4.0));
+    reset_physics_3d(&mut app.world, settings);
+    assert!(app.world.resource::<PhysicsSettings3D>().gravity[1].is_nan());
+    assert_eq!(physics(&app).gravity, Vec3::new(2.0, -9.81, 4.0));
+    assert_eq!(physics(&app).collider_handle(sensor), None);
+    assert_eq!((physics(&app).rigid_body_count(), physics(&app).collider_count()), (0, 0));
+    assert!(events(&app).ordered.is_empty());
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert_eq!(physics(&app).collider_count(), 2);
+    assert!(events(&app).ordered.is_empty());
+    app.tick_fixed_once();
+    assert_eq!(events(&app).triggers.len(), 1);
+}

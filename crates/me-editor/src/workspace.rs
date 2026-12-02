@@ -40,6 +40,7 @@ pub fn build_editor_ui_tree(
         .map(|_| crate::inspector_canvas_control_actions::frame(app));
     *state.canvas_controls.frame.borrow_mut() = control_frame;
     crate::sprite_authoring_ui::begin_frame(state);
+    crate::inspector_panel::prefab::clear_frame(state);
     let mut tree = UiTree::new();
     let root = tree.spawn(
         "EditorRoot",
@@ -104,8 +105,10 @@ pub fn build_editor_ui_tree(
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
+    crate::inspector_components::physics_3d::register_focus(&mut tree, state);
     crate::physics_2d::register_focus(&mut tree, app, state);
     crate::inspector_skin2d::register_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
@@ -462,7 +465,8 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
 
     let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.tile_brush.status(app, state));
     let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
-    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).unwrap_or(&state.status_message), 11.5, pk::TEXT, FontKind::Sans);
+    let prefab = crate::inspector_panel::prefab::hover_status(app, state);
+    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).or(prefab.as_deref()).unwrap_or(&state.status_message), 11.5, if state.status_message == crate::inspector_panel::prefab::TOP_LOCK { pk::WARN } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(bar, msg);
 
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);

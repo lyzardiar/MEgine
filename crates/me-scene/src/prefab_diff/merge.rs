@@ -1,0 +1,99 @@
+use super::{PrefabDiffError as Error, PrefabFieldId, clear_component_fields, fields, is_root, normalize, read_raw, slots, write_raw};
+use crate::{EntityRecord, prefab_image_fill::{PrefabImageFillField, merge_prefab_image_fill}};
+use std::collections::BTreeSet;
+
+pub(super) fn inherit(instance: &mut EntityRecord, source: &EntityRecord) -> Result<(), Error> {
+    let root = is_root(instance);
+    let mut keys = instance.prefab_link.as_mut().map(|link| std::mem::take(&mut link.overridden_fields)).unwrap_or_default();
+    if root {
+        for key in super::ROOT_PLACEMENT_KEYS { keys.remove(*key); }
+    }
+    for field in fields::HEADER {
+        merge_field(instance, source, field.key, root, &mut keys)?;
+    }
+    for component in fields::components() {
+        let key = component.whole.key;
+        let (local, inherited) = ((component.present)(instance), (component.present)(source));
+        if component.optional && keys.contains(key) {
+            if local != inherited { continue; }
+            let matches = !local || component_matches(instance, source, key, root)?;
+            if matches { keys.remove(key); }
+            else { continue; }
+        }
+        if component.optional && local != inherited {
+            let root_anchor = root.then(|| instance.rect_transform.map(|rect| rect.anchored_position)).flatten();
+            let value = (component.whole.read)(source)?;
+            (component.whole.write)(instance, value.as_ref())?;
+            if key == "rect_transform" && root && let Some(rect) = &mut instance.rect_transform {
+                rect.anchored_position = root_anchor.unwrap_or([0.0; 2]);
+            }
+            if !inherited { clear_component_fields(&mut keys, key); }
+            continue;
+        }
+        if !local {
+            clear_component_fields(&mut keys, key);
+            continue;
+        }
+        for field in component.fields {
+            if PrefabImageFillField::from_key(field.key).is_none() { merge_field(instance, source, field.key, root, &mut keys)?; }
+        }
+        if let ("ui_image", Some(local), Some(inherited)) = (key, &mut instance.ui_image, &source.ui_image) {
+            local.fill = merge_prefab_image_fill(inherited.fill, local.fill, &mut keys);
+        }
+        if key == "animation_player_2d" {
+            let mut bindings = slots::binding_slots(instance, source);
+            bindings.extend(keys.iter().filter_map(|key| super::animation_slot(key)));
+            for slot in bindings { merge_field(instance, source, &format!("{}{slot}", slots::ANIMATION_BINDING), root, &mut keys)?; }
+        }
+    }
+    merge_scripts(instance, source, &mut keys)?;
+    normalize(instance);
+    let coupled_keys: Vec<_> = keys.iter().filter(|key| key.starts_with("ui_slider.") || key.starts_with("ui_dropdown."))
+        .filter(|key| fields::field(key).is_some()).cloned().collect();
+    for key in coupled_keys {
+        if read_raw(instance, &key)? == read_raw(source, &key)? { keys.remove(&key); }
+    }
+    if let Some(link) = &mut instance.prefab_link { link.overridden_fields = keys; }
+    Ok(())
+}
+
+fn component_matches(instance: &EntityRecord, source: &EntityRecord, component: &str, root: bool) -> Result<bool, Error> {
+    Ok(super::compare_fields(source, instance, root)?.iter().all(|change| {
+        change.is_root_placement || change.field.component_key() != Some(component)
+    }))
+}
+
+fn merge_field(instance: &mut EntityRecord, source: &EntityRecord, key: &str, root: bool, overrides: &mut BTreeSet<String>) -> Result<(), Error> {
+    if PrefabFieldId(key.to_owned()).is_root_placement(root) { return Ok(()); }
+    let (local, upstream) = (read_raw(instance, key)?, read_raw(source, key)?);
+    if local == upstream {
+        overrides.remove(key);
+    } else if !overrides.contains(key) {
+        write_raw(instance, key, upstream.as_ref())?;
+    }
+    Ok(())
+}
+
+fn merge_scripts(instance: &mut EntityRecord, source: &EntityRecord, keys: &mut BTreeSet<String>) -> Result<(), Error> {
+    slots::relocate_colliding_slots(instance, source, keys)?;
+    let mut script_ids = slots::script_slots(instance, source);
+    script_ids.extend(keys.iter().filter_map(|key| slots::script_path(key).map(|path| path.0)));
+    for slot in script_ids {
+        let key = format!("scripts.{slot}");
+        let (local, upstream) = (read_raw(instance, &key)?, read_raw(source, &key)?);
+        if local.is_some() != upstream.is_some() {
+            if !keys.contains(&key) {
+                write_raw(instance, &key, upstream.as_ref())?;
+                if upstream.is_none() { clear_component_fields(keys, &key); }
+            }
+        } else if local.is_some() {
+            let mut fields = slots::script_fields(instance, source, slot);
+            fields.extend(keys.iter().filter(|field| field.strip_prefix(&key).is_some_and(|suffix| suffix.starts_with('.')) && slots::script_path(field).is_some()).cloned());
+            for field in fields { merge_field(instance, source, &field, false, keys)?; }
+        } else {
+            keys.remove(&key);
+            clear_component_fields(keys, &key);
+        }
+    }
+    Ok(())
+}

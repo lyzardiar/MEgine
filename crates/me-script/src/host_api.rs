@@ -1,20 +1,23 @@
 use crate::{CanvasControlCommand, CanvasValueChange, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch};
 use crate::runtime_api::{ScriptBodyMotion2D, ScriptCanvasInputClaim, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
+use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, physics_3d::RaycastScope};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, World, bevy_ecs::system::SystemState};
-use rquickjs::{Array, Ctx, Error, Exception, Function, Object, Persistent, Value, function::Opt, object::Property};
+use rquickjs::{Array, Ctx, Error, Exception, Object, object::Property};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 use crate::{CanvasGroupState, CanvasGroupWrite, canvas_group::CanvasGroupLayoutChanged};
 
-use crate::camera_follow::CameraFollowApi;
-use crate::image_fill::{ImageFillApi, ScriptImageFillPatch, ScriptImageFillState};
+use crate::image_fill::{ScriptImageFillPatch, ScriptImageFillState};
+use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
 
 mod dispatch;
-use dispatch::dispatch;
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub(crate) const LOGS_PER_FRAME: usize = 64;
+
+mod bridge;
+pub(crate) use bridge::context_object;
 
 /// Implemented by the scene/render integration. Reads must be side-effect free.
 /// Setters are infallible and ignore a missing component.
@@ -43,7 +46,15 @@ pub trait ScriptHostAdapter {
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
+    fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
+    fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
+    /// Refresh registrations for F0 queries before initial script callbacks.
+    fn prepare_physics_3d(&self, _world: &mut World) {}
+    fn raycast_3d(&self, _world: &World, _query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> { None }
+    fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
+    /// Advance the frame-local cursor and return newly appended events in dispatch order.
+    fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
     fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
     /// Normalize and commit the control value and any group peers atomically. Return only
@@ -92,8 +103,11 @@ struct EntitySnapshot {
     toggle_on: Option<bool>,
     dropdown_value: Option<i32>,
     body_motion: Option<ScriptBodyMotion2D>,
+    collision_mask_3d: Option<u32>,
     fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     hinge_joint: Option<Box<ScriptHingeJoint2D>>,
+    fixed_joint_3d: Option<Box<ScriptFixedJoint3D>>,
+    hinge_joint_3d: Option<Box<ScriptHingeJoint3D>>,
     canvas_size: Option<[f32; 2]>,
 }
 
@@ -121,8 +135,11 @@ impl Snapshot {
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
                 body_motion: adapter.get_body_motion_2d(world, entity),
+                collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
                 fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
                 hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
+                fixed_joint_3d: adapter.get_fixed_joint_3d(world, entity).map(Box::new),
+                hinge_joint_3d: adapter.get_hinge_joint_3d(world, entity).map(Box::new),
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
             });
         }
@@ -186,13 +203,22 @@ impl StagedOp {
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
                 }
+                command @ ScriptRuntimeCommand::Joint3D(joint) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        if joint.is_fixed() { snapshot.fixed_joint_3d = adapter.get_fixed_joint_3d(world, entity).map(Box::new); }
+                        else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
+                    }
+                }
                 command => {
                     use ScriptRuntimeCommand::*;
                     let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
+                    let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
+                        if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
                         if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
                         if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }
@@ -271,6 +297,7 @@ fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate
 pub(crate) struct HostBridge {
     current: Rc<RefCell<Option<Invocation>>>,
     read_only: Rc<Cell<bool>>,
+    raycast_scope: Rc<RaycastScope>,
     snapshot: Option<Rc<Snapshot>>,
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
@@ -286,21 +313,6 @@ pub(crate) struct CommitOutcome {
 }
 
 impl HostBridge {
-    pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
-        let current = self.current.clone();
-        let read_only = self.read_only.clone();
-        let call = Function::new(ctx.clone(), move |ctx: Ctx<'js>, token: u32, op: String, a: Opt<Value<'js>>, b: Opt<Value<'js>>, notify: Opt<Value<'js>>| {
-            if read_only.get() && (b.0.is_some() || ImageFillApi::setter(&op).is_some() || CameraFollowApi::setter(&op).is_some() || matches!(op.as_str(), "info" | "warn" | "error")) {
-                return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
-            }
-            dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
-        })?;
-        let factory: Function = ctx.eval(include_str!("host_api.js"))?;
-        let bridge: Object = factory.call((call,))?;
-        ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
-        Ok(Persistent::save(ctx, bridge))
-    }
-
     pub(crate) fn read_only_flag(&self) -> Rc<Cell<bool>> { self.read_only.clone() }
 
     pub fn invalidate_snapshot(&mut self) { self.snapshot = None; }
@@ -369,16 +381,6 @@ impl HostBridge {
     pub fn finish(&self) -> Invocation {
         self.current.borrow_mut().take().expect("script invocation was started")
     }
-}
-
-pub(crate) fn context_object<'js>(ctx: &Ctx<'js>, bridge: Object<'js>, token: u32, entity: Entity, slot_id: u32, time: ScriptTime) -> rquickjs::Result<Object<'js>> {
-    let script_time = Object::new(ctx.clone())?;
-    script_time.set("dt", time.dt)?;
-    script_time.set("fixedDt", time.fixed_dt)?;
-    script_time.set("elapsed", time.elapsed)?;
-    script_time.set("frame", time.frame as f64)?;
-    let make: Function = bridge.get("context")?;
-    make.call((token, entity_object(ctx, entity)?, slot_id, script_time))
 }
 
 pub(crate) fn entity_object<'js>(ctx: &Ctx<'js>, entity: Entity) -> rquickjs::Result<Object<'js>> {

@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "scene_schema_version": 28,
+  "fixed_hz": 60,
+  "gravity": [0.0, -9.81, 0.0],
+  "cross_host_position_tolerance_m": 0.00001,
+  "scenes": {
+    "Main": "assets/physics-3d-joints/scenes/Main.mscene.ron",
+    "BrokenRef": "assets/physics-3d-joints/scenes/BrokenRef.mscene.ron"
+  },
+  "main": {
+    "scene": "Main",
+    "samples": [
+      {
+        "frame": 0,
+        "joint_count": 5,
+        "11": {"center_xyz_m": [-8.1, 1.9, 0.0], "yaw_deg": 45.0, "anchor_gap_max_m": 0.0},
+        "22": {"center_xyz_m": [-3.0, 3.5, 0.0], "unwrapped_x_deg": [0.0, 0.0], "out_of_plane_max_deg": 0.0},
+        "31": {"center_xy_m": [2.3, 3.0], "angle_z_deg": [0.0, 0.0]},
+        "crate_y_m": {"ids": [41, 43], "bounds": [2.0, 2.0]},
+        "cross_host_position_tolerance_m": 0.0
+      },
+      {
+        "frame": 30,
+        "joint_count": 5,
+        "11": {"center_xyz_m": [-7.754, 1.9, -0.2], "center_xyz_abs_tol_m": [0.03, 0.02, 0.025], "yaw_deg": 75.0, "yaw_abs_tol_deg": 1.0, "anchor_gap_max_m": 0.01},
+        "22": {"center_xyz_bounds_m": [[-3.005, -2.995], [2.88, 2.99], [0.58, 0.61]], "unwrapped_x_deg": [80.0, 92.0], "angular_speed_x_deg_s": [178.0, 182.0]},
+        "31": {"center_y_bounds_m": [2.57, 2.75], "angle_z_deg": [-32.0, -20.0], "anchor_gap_max_m": 0.005},
+        "crate_y_m": {"ids": [41, 43], "bounds": [1.98, 2.02]}
+      },
+      {
+        "frame": 60,
+        "joint_count": 5,
+        "11": {"center_xyz_m": [-7.5, 1.9, -0.346], "center_xyz_abs_tol_m": [0.03, 0.02, 0.025], "yaw_deg": 105.0, "yaw_abs_tol_deg": 1.0, "anchor_gap_max_m": 0.01},
+        "22": {"center_xyz_m": [-3.0, 2.305, 0.035], "center_xyz_abs_tol_m": [0.005, 0.02, 0.045], "unwrapped_x_deg": [170.0, 182.0], "delta_x_deg": {"from_frame": 30, "bounds": [89.0, 91.0]}},
+        "31": {"center_xy_m": [2.193, 2.6], "center_xy_abs_tol_m": [0.04, 0.04], "angle_z_deg": [-32.0, -29.0], "abs_angular_speed_z_max_deg_s": 2.0},
+        "crate_y_m": {"ids": [41, 43], "bounds": [1.98, 2.02]}
+      },
+      {
+        "frame": 120,
+        "joint_count": 5,
+        "11": {"center_xyz_m": [-7.1, 1.9, -0.346], "center_xyz_abs_tol_m": [0.03, 0.02, 0.025], "yaw_deg": 165.0, "yaw_abs_tol_deg": 1.0, "quaternion_drift_max_deg": 0.5},
+        "22": {"center_xyz_m": [-3.0, 3.495, -0.035], "center_xyz_abs_tol_m": [0.005, 0.02, 0.045], "unwrapped_x_deg": [350.0, 362.0], "delta_x_deg": {"from_frame": 60, "bounds": [179.0, 181.0]}},
+        "31": {"center_xy_m": [2.193, 2.6], "center_xy_abs_tol_m": [0.04, 0.04], "angle_z_deg": [-32.0, -29.0], "abs_angular_speed_z_max_deg_s": 0.5},
+        "crate_y_m": {"ids": [41, 43], "bounds": [1.98, 2.02]}
+      }
+    ]
+  },
+  "broken_ref": {
+    "scene": "BrokenRef",
+    "operations": [],
+    "samples": [{
+      "frame": 60,
+      "joint_count": 3,
+      "same_as": {"branch": "main", "frame": 60, "ids": [11, 22, 31]},
+      "crate_y_m": {"ids": [41, 43], "bounds": [0.38, 0.42], "resting_on": 45},
+      "warnings": [{"code": "JointConnectedBodyMissing3D", "owner": 43, "missing_id": 42, "cumulative_count": 1}],
+      "host_exit_code": 0
+    }]
+  },
+  "invalidate_f30": {
+    "scene": "Main",
+    "after_step": 30,
+    "operations": [
+      {"op": "sleep_rigid_bodies", "ids": [41, 43]},
+      {"op": "set_joint_enabled", "owner": 41, "kind": "Fixed", "enabled": false},
+      {"op": "despawn", "id": 42}
+    ],
+    "samples": [
+      {
+        "frame": 31,
+        "joint_count": 3,
+        "absent_joint_handles": [{"owner": 41, "kind": "Fixed"}, {"owner": 43, "kind": "Hinge"}],
+        "absent_body_handles": [42],
+        "missing_binding": {"owner": 43, "kind": "Hinge", "stable_id": 42},
+        "awake": [41, 43],
+        "velocity_y_strictly_below_m_s": {"ids": [41, 43], "limit": -0.15}
+      },
+      {
+        "frame": 60,
+        "events": [{"kind": "TriggerEnter3D", "sensor": 44, "other_ids": [41, 43], "count_each": 1, "inclusive_frames": [31, 60]}]
+      },
+      {
+        "frame": 90,
+        "crate_y_m": {"ids": [41, 43], "bounds": [0.38, 0.42], "resting_on": 45},
+        "geometry_review": "sensor_overlap_at_rest"
+      }
+    ],
+    "stop_restores": {"entities": [42], "enabled_joints": [{"owner": 41, "kind": "Fixed"}], "connected_bodies": [{"owner": 43, "kind": "Hinge", "target": 42}], "authored_poses": true, "scene_dirty": false}
+  },
+  "upper_limit": {
+    "scene": "Main",
+    "after_step": 0,
+    "operations": [{"op": "set_hinge_motor", "owner": 31, "enabled": true, "target_speed_deg_s": 120.0}],
+    "samples": [{"frame": 60, "31": {"angle_z_deg": [44.0, 47.0]}}]
+  },
+  "capture": {
+    "sizes": [[1280, 720], [1024, 768]],
+    "states": [
+      {"scene": "Main", "frame": 0, "tag": "main-f0"},
+      {"scene": "Main", "frame": 30, "tag": "main-f30"},
+      {"scene": "Main", "frame": 60, "tag": "main-f60"},
+      {"scene": "Main", "frame": 120, "tag": "main-f120"},
+      {"scene": "BrokenRef", "frame": 60, "tag": "broken-f60"}
+    ],
+    "max_channel_diff": 2,
+    "neighborhood_size": 5,
+    "minimum_hit_pixels": 15,
+    "maximum_background_hits": 0,
+    "predicates": {
+      "IsOrange": "R>=155 && R>=G+35 && G>=B+35",
+      "IsGreen": "G>=145 && G>=R+55 && G>=B+45",
+      "IsGold": "R>=155 && G>=125 && B<=95",
+      "IsMagenta": "R>=145 && B>=125 && G<=95",
+      "IsRed": "R>=155 && G<=95 && B<=95"
+    },
+    "probes": [
+      {"id": "P_A_Start", "world": [-8.32, 1.9, 0], "pixels": [[254, 355], [101, 379]], "predicate": "IsOrange", "expect": ["hit", "background", "background", "background", "background"]},
+      {"id": "P_A_F30", "world": [-7.65, 2.07, -0.2], "pixels": [[289, 346], [138, 370]], "predicate": "IsOrange", "expect": ["background", "hit", "hit", "background", "hit"]},
+      {"id": "P_A_F60", "world": [-7.7, 1.9, -0.35], "pixels": [[290, 353], [139, 377]], "predicate": "IsOrange", "expect": ["background", "hit", "hit", "background", "hit"]},
+      {"id": "P_A_F120", "world": [-7.0, 1.9, -0.35], "pixels": [[322, 353], [173, 377]], "predicate": "IsOrange", "expect": ["background", "background", "background", "hit", "background"]},
+      {"id": "P_B_Top", "world": [-3.0, 3.8, 0.0], "pixels": [[499, 267], [361, 285]], "predicate": "IsGreen", "expect": ["hit", "background", "background", "hit", "background"]},
+      {"id": "P_B_FrontZ", "world": [-3.06, 2.9, 0.9], "pixels": [[489, 313], [351, 333]], "predicate": "IsGreen", "expect": ["background", "hit", "background", "background", "background"]},
+      {"id": "P_B_Bottom", "world": [-3.0, 2.0, 0.0], "pixels": [[501, 351], [364, 374]], "predicate": "IsGreen", "expect": ["background", "background", "hit", "background", "hit"]},
+      {"id": "P_C_Horiz", "world": [2.75, 3.0, 0.0], "pixels": [[769, 304], [649, 325]], "predicate": "IsGold", "expect": ["hit", "background", "background", "background", "background"]},
+      {"id": "P_C_Stop30", "world": [2.58, 2.38, 0.0], "pixels": [[760, 333], [640, 356]], "predicate": "IsGold", "expect": ["background", "skip", "hit", "hit", "hit"]},
+      {"id": "P_C_Unlim90", "world": [1.5, 1.75, 0.0], "pixels": [[709, 362], [586, 386]], "predicate": "IsGold", "expect": ["background", "background", "background", "background", "background"]},
+      {"id": "P_D1_Air", "world": [5.8, 2.0, 0.0], "pixels": [[909, 351], [799, 374]], "predicate": "IsMagenta", "expect": ["hit", "hit", "hit", "hit", "background"]},
+      {"id": "P_D1_Floor", "world": [5.8, 0.4, 0.0], "pixels": [[905, 423], [795, 452]], "predicate": "IsMagenta", "expect": ["background", "background", "background", "background", "hit"]},
+      {"id": "P_D2_Air", "world": [8.2, 2.0, 0.0], "pixels": [[1020, 351], [918, 374]], "predicate": "IsRed", "expect": ["hit", "hit", "hit", "hit", "background"]},
+      {"id": "P_D2_Floor", "world": [8.2, 0.4, 0.0], "pixels": [[1015, 423], [912, 452]], "predicate": "IsRed", "expect": ["background", "background", "background", "background", "hit"]}
+    ]
+  }
+}

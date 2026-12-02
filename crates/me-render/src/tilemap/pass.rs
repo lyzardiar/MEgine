@@ -1,8 +1,8 @@
 //! Persistent chunk geometry and per-camera world-stream selection.
 
 use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
-use crate::sprite_pass::{ExtractedSprite, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
-use crate::frame_2d::World2dDraw;
+use crate::sprite_pass::{ExtractedSprite, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
+use crate::frame_2d::{World2dDraw, sprite_normals};
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
 use crate::sprite_assets::SpriteSampling;
 use crate::frame_camera::FrameProjection;
@@ -105,7 +105,7 @@ struct CellSample {
 impl CellSample {
     fn same_geometry(&self, other: &Self) -> bool {
         self.transform == other.transform && match (&self.sample, &other.sample) {
-            (Some(a), Some(b)) => a.sprite == b.sprite && a.tint == b.tint && a.texture == b.texture && a.gpu == b.gpu,
+            (Some(a), Some(b)) => a.sprite == b.sprite && a.tint == b.tint && a.texture == b.texture && a.normal == b.normal && a.gpu == b.gpu,
             (None, None) => true,
             _ => false,
         }
@@ -145,6 +145,7 @@ pub(crate) struct TilemapCache {
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
     primitives: Vec<OrderedPrimitive>,
+    lit_normal_layers: u8,
 }
 
 struct CachedBlock {
@@ -157,6 +158,7 @@ struct CachedBlock {
     buffer: Option<OrderedQuadBuffer>,
     lit_buffer: Option<(u8, OrderedQuadBuffer)>,
     sampling: TileSamplingStats,
+    has_normal: bool,
 }
 
 enum WorldItem<'a> {
@@ -177,6 +179,7 @@ pub(crate) struct WorldStream<'a> {
     pub(crate) layers: &'a ExtractedTilemaps,
     pub(crate) sprites: &'a [ExtractedSprite],
     pub(crate) sprite_textures: &'a HashMap<(AssetGuid, u32), SpriteTexture>,
+    pub(crate) sprite_normals: &'a HashMap<(AssetGuid, u32), SpriteTexture>,
     pub(crate) projection: &'a FrameProjection,
     pub(crate) external: &'a [World2dDraw<'a>],
     pub(crate) capture_sources: bool,
@@ -248,6 +251,7 @@ impl TilemapCache {
     pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>) -> TilemapStats {
         self.batches.clear();
         self.primitives.clear();
+        self.lit_normal_layers = 0;
         self.rule_issues.prune(&self.samples.rules);
         quads.clear();
         let mut stats = TilemapStats::default();
@@ -320,7 +324,7 @@ impl TilemapCache {
                 }
                 let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
                     source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
-                    sample_revision: self.sample_revision, buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(),
+                    sample_revision: self.sample_revision, buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false,
                 });
                 if block.sample_revision != self.sample_revision || block.samples.is_empty() {
                     let current: Vec<_> = chunk.cells.iter().map(|(index, tile)| self.samples.resolve(layer, key.coord, *index, tile, Some(&mut self.rule_issues))).collect();
@@ -330,6 +334,7 @@ impl TilemapCache {
                     }
                     block.sampling = TileSamplingStats::default();
                     for cell in &current { block.sampling.count(cell.sample.as_deref()); }
+                    block.has_normal = current.iter().any(|cell| cell.sample.as_ref().is_some_and(|sample| sample.normal.is_some()));
                     block.samples = current;
                     block.sample_revision = self.sample_revision;
                 }
@@ -358,6 +363,17 @@ impl TilemapCache {
                 stats.batches += buffer.batches();
                 stats.sampling.add(block.sampling);
                 let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && block.sampling.missing < buffer.len()).then_some(layer.sort_key.0);
+                if let Some(rank) = rank && block.has_normal && self.lit_normal_layers & rank_bit(rank) == 0
+                    && block.source.cells.iter().zip(&block.samples).any(|((index, _), cell)| {
+                        let Some(sample) = cell.sample.as_deref().filter(|sample| sample.normal.is_some()) else { return false; };
+                        let coord = CellCoord::from_chunk_index(key.coord, *index).expect("validated Tilemap coordinate");
+                        tile_quad(grid, coord, layer.color, Some(sample), cell.transform)
+                            .map(|quad| apply_cell_normal(quad, Some(sample)))
+                            .is_some_and(|quad| sprite_normals::visible(&quad, stream.textures, view_proj))
+                    })
+                {
+                    self.lit_normal_layers |= rank_bit(rank);
+                }
                 self.batches.push(WorldBatch::TileBlock(key, rank));
             }
         }
@@ -386,7 +402,8 @@ impl TilemapCache {
 
     fn append_sprite_quads(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, sprites: &[ExtractedSprite], lighting: Option<&mut Vec<LitQuadRange>>) {
         let start = quads.len();
-        append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources, lighting.map(|ranges| (stream.projection.view_proj(), ranges)));
+        append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources,
+            lighting.map(|ranges| SpriteQuadLighting { view_proj: stream.projection.view_proj(), ranges, normals: stream.sprite_normals }));
         if quads.len() > start { self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha)); }
     }
 
@@ -397,6 +414,8 @@ impl TilemapCache {
         })
     }
 
+    pub(crate) fn lit_normal_layers(&self) -> u8 { self.lit_normal_layers }
+
     /// Keep the original persistent geometry for unlit viewports. A visible block caches
     /// at most one additional GPU buffer, keyed by the physical slice selected this frame.
     pub(crate) fn prepare_lit_blocks(&mut self, gpu: &GpuDevice, textures: &BindlessTextureTable, plan: &LightingPlan2D) -> usize {
@@ -405,7 +424,7 @@ impl TilemapCache {
             let WorldBatch::TileBlock(key, Some(rank)) = batch else { continue; };
             let Some(slice) = plan.slice(*rank) else { continue; };
             let block = self.blocks.get_mut(key).expect("prepared Tilemap block");
-            if block.lit_buffer.as_ref().is_some_and(|(previous, _)| *previous == slice) { continue; }
+            if block.lit_buffer.as_ref().is_some_and(|(previous, buffer)| *previous == slice && buffer.is_compatible(textures)) { continue; }
             let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &block.samples).unwrap_or_default();
             tag_cell_quads(&mut geometry, &block.samples, key.layer, Some(slice));
             block.lit_buffer = Some((slice, OrderedQuadBuffer::upload(gpu, textures, &geometry)));
@@ -539,9 +558,15 @@ fn cell_quads<'a>(coord: [i32; 2], cells: impl Iterator<Item = (u8, &'a CellSamp
     let quads = cells.map(|(index, cell)| {
         let sample = cell.sample.as_deref();
         stats.count(sample);
-        tile_quad(grid, CellCoord::from_chunk_index(coord, index)?, color, sample, cell.transform)
+        tile_quad(grid, CellCoord::from_chunk_index(coord, index)?, color, sample, cell.transform).map(|quad| apply_cell_normal(quad, sample))
     }).collect::<Option<_>>()?;
     Some((quads, stats))
+}
+
+fn apply_cell_normal(quad: OrderedQuad, sample: Option<&ReadyTile>) -> OrderedQuad {
+    let Some((texture, scale)) = sample.and_then(|sample| sample.normal) else { return quad; };
+    let region = texture.source_rect();
+    sprite_normals::apply(quad, texture, scale, [false; 2], region, region)
 }
 
 fn surface_signature(surface: &TileSurface<'_>, grid: Option<Entity>) -> u64 {

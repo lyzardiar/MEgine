@@ -12,75 +12,15 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
+#[path = "physics_3d.rs"]
+pub(crate) mod physics_3d;
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
-    if let Some(rb) = app.world.get::<RigidBody3D>(e) {
-        let open = !state.fold_rigidbody;
-        component_header(
-            tree,
-            state,
-            content,
-            "Fold_RigidBody",
-            Some((ic::PACKAGE, pk::IC_PHYSICS)),
-            "Rigidbody 3D",
-            open,
-            Some(("CompMenu_RigidBody", ic::MORE_VERTICAL)),
-        );
-        if open {
-            let sec = section_body(tree, "InspRbBody");
-            let kind_lbl = match rb.kind {
-                BodyKind::Dynamic => "Dynamic",
-                BodyKind::Fixed => "Static (Fixed)",
-                BodyKind::KinematicPosition => "Kinematic",
-            };
-            let r = prop_row(tree, sec, "RbKindRow", "Body Type");
-            let f = picker_field(tree, state, "RbKindPickBtn", None, kind_lbl, state.open_menu == OpenMenu::BodyKindPick);
-            tree.add_child(r, f);
-            slider_row(tree, sec, "Slider_RbLinDamp", "Linear Damp", rb.linear_damping, 0.0, 10.0);
-            slider_row(tree, sec, "Slider_RbAngDamp", "Angular Damp", rb.angular_damping, 0.0, 10.0);
-            slider_row(tree, sec, "Slider_RbGravity", "Gravity Scale", rb.gravity_scale, -2.0, 4.0);
-            tree.add_child(content, sec);
-        }
-    }
-
-    if let Some(col) = app.world.get::<Collider3D>(e) {
-        let open = !state.fold_collider;
-        let shape_name = match col.shape {
-            ColliderShape3D::Cuboid { .. } => "Box Collider",
-            ColliderShape3D::Ball { .. } => "Sphere Collider",
-            ColliderShape3D::CapsuleY { .. } => "Capsule Collider",
-        };
-        component_header(
-            tree,
-            state,
-            content,
-            "Fold_Collider",
-            Some((ic::BOX, pk::IC_PHYSICS)),
-            shape_name,
-            open,
-            Some(("CompMenu_Collider", ic::MORE_VERTICAL)),
-        );
-        if open {
-            let sec = section_body(tree, "InspColBody");
-            let r = prop_row(tree, sec, "ColShapeRow", "Shape");
-            let f = picker_field(tree, state, "ColShapePickBtn", None, shape_name, state.open_menu == OpenMenu::ColliderShapePick);
-            tree.add_child(r, f);
-            let sz = match col.shape {
-                ColliderShape3D::Cuboid { half_extents } => half_extents.x,
-                ColliderShape3D::Ball { radius } => radius,
-                ColliderShape3D::CapsuleY { radius, .. } => radius,
-            };
-            slider_row(tree, sec, "Slider_ColSize", "Size / Radius", sz, 0.05, 5.0);
-            slider_row(tree, sec, "Slider_ColFriction", "Friction", col.friction, 0.0, 2.0);
-            slider_row(tree, sec, "Slider_ColBounce", "Bounciness", col.restitution, 0.0, 1.0);
-            checkbox_row(tree, sec, "ColTriggerToggle", "Is Trigger", col.is_sensor);
-            tree.add_child(content, sec);
-        }
-    }
+    let width = crate::insp_widgets::inspector_available_width(tree, content);
+    physics_3d::build_inspector(tree, app, state, content, e, width);
 
     if let Some(src) = app.world.get::<AudioSource>(e) {
         let open = !state.fold_audio;

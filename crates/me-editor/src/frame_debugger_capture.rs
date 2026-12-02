@@ -26,7 +26,10 @@ impl FrozenCapture for EditorCapture {
         step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String> {
         let PreviewOptions { attachment, channel, exposure, depth_linear, depth_range: [min, max], .. } = options;
         self.session.replay(gpu, renderer, Some(overlay), step, shared::PreviewOptions {
-            attachment: match attachment { Attachment::Color => InspectAttachmentKind::Color0, Attachment::Depth => InspectAttachmentKind::Depth },
+            attachment: match attachment {
+                Attachment::Color => InspectAttachmentKind::Color0, Attachment::Depth => InspectAttachmentKind::Depth,
+                Attachment::Basis0 => InspectAttachmentKind::Color1, Attachment::Basis1 => InspectAttachmentKind::Color2, Attachment::Basis2 => InspectAttachmentKind::Color3,
+            },
             channel: match channel {
                 Channel::Rgba => FrameDebugChannel::Rgba, Channel::Rgb => FrameDebugChannel::Rgb,
                 Channel::R => FrameDebugChannel::R, Channel::G => FrameDebugChannel::G, Channel::B => FrameDebugChannel::B, Channel::A => FrameDebugChannel::A,
@@ -46,7 +49,11 @@ fn editor_report(report: &FrameCaptureReport, renderer: &SceneRenderer) -> Repor
     let passes = report.passes.iter().map(|pass| Pass {
         submit: pass.submit_index as usize, label: pass.pass_label.clone(), graph: pass.graph_node.clone(),
         range: pass.event_range.0 as usize..pass.event_range.1 as usize, gpu_ms: pass.gpu_time_ms,
-        attachments: [attachment_info(&pass.color_target), attachment_info(&pass.depth_target)],
+        attachments: std::array::from_fn(|i| attachment_info(match Attachment::ALL[i] {
+            Attachment::Color => pass.color_target.as_ref(),
+            Attachment::Depth => pass.depth_target.as_ref(),
+            kind => pass.directional_targets.as_ref().map(|targets| &targets[kind as usize - Attachment::Basis0 as usize]),
+        })),
         reads: pass.reads.clone(), writes: pass.writes.clone(),
     }).collect();
     let events = report.events.iter().map(|event| editor_event(event, report, renderer)).collect();
@@ -55,12 +62,13 @@ fn editor_report(report: &FrameCaptureReport, renderer: &SceneRenderer) -> Repor
         submits: report.submits.clone(), passes, events }
 }
 
-fn attachment_info(target: &Option<AttachmentMeta>) -> Option<AttachmentInfo> {
-    let meta = target.as_ref().filter(|meta| meta.inspectable)?;
+fn attachment_info(target: Option<&AttachmentMeta>) -> Option<AttachmentInfo> {
+    let meta = target.filter(|meta| meta.inspectable)?;
     let color_note = if meta.format.starts_with("Depth") { "Depth" }
         else if meta.format.ends_with("Srgb") || matches!(meta.format.as_str(), "Rgba8Unorm" | "Bgra8Unorm") { "sRGB" }
         else { "Linear → sRGB" };
-    Some(AttachmentInfo { name: meta.name.clone(), size: meta.size, format: meta.format.clone(), color_note })
+    let name = meta.array_layer.map_or_else(|| meta.name.clone(), |layer| format!("{} [{layer}]", meta.name));
+    Some(AttachmentInfo { name, size: meta.size, format: meta.format.clone(), color_note })
 }
 
 fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: &SceneRenderer) -> Event {
@@ -77,14 +85,16 @@ fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: 
                 format!("Material layers (Albedo / Normal / ORM / Emissive): {texture_layers:?}"),
             ])
         }
-        EventSourceSummary::QuadBatch { space, texture_page, instance_count, solid_quads, sprite_quads, glyph_quads, missing_quads } => {
+        EventSourceSummary::QuadBatch { space, texture_page, normal_texture_page, instance_count, solid_quads, sprite_quads, glyph_quads, missing_quads } => {
             let name = format!("{space} batch · {instance_count} instances");
             let binding = if report.bindless_slots_per_page > 1 { "Bindless page" } else { "Single-slot batch" };
             let entity = event.quad_sources.first().filter(|first| first.entity_bits != 0
                 && event.quad_sources.iter().all(|span| span.entity_bits == first.entity_bits))
                 .and_then(|span| Entity::try_from_bits(span.entity_bits));
-            (name.clone(), entity, vec![name, format!("{binding} {texture_page} · {} slots/page", report.bindless_slots_per_page),
-                format!("Solid {solid_quads} · Sprite {sprite_quads} · Glyph {glyph_quads} · Missing {missing_quads}")])
+            let mut details = vec![name.clone(), format!("{binding} {texture_page} · {} slots/page", report.bindless_slots_per_page),
+                format!("Solid {solid_quads} · Sprite {sprite_quads} · Glyph {glyph_quads} · Missing {missing_quads}")];
+            if let Some(page) = normal_texture_page { details.push(format!("Normal texture page {page}")); }
+            (name, entity, details)
         }
         EventSourceSummary::FullscreenOrClear { label } => {
             let name = match (pass.color_target.as_ref(), pass.depth_target.as_ref(), event.kind) {

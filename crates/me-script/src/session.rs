@@ -125,7 +125,8 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
         Some(runtime) => Rc::new(crate::debug_hook::InstrumentedStackMapper::new(runtime, mapper)) as Rc<dyn StackFrameMapper>,
         None => mapper,
     });
-    let mut session = PlaySession::new(options.adapter, loader);
+    options.adapter.prepare_physics_3d(world);
+    let mut session = PlaySession::new(options.adapter, loader, world);
     next.mode = options.mode;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
     if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty()) {
@@ -276,7 +277,7 @@ fn invoke_canvas_global(
     let path = host.session.as_ref().map_or(LEGACY_PATH, |session| session.global_path.as_str());
     let origin = origin(world, adapter, path, Some(entity), None, fn_name);
     host.vm.script.host.begin(world, adapter, Some(entity));
-    let result = call(&host.vm, path);
+    let result = host.vm.script.host.with_raycast(world, adapter, || call(&host.vm, path));
     let invocation = host.vm.script.host.finish();
     let changed_active = finish_callback(world, &mut host.vm, &mut host.diagnostics, adapter, origin, invocation, result, false)?;
     if changed_active { synchronize(host, world); }

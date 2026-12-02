@@ -1,0 +1,245 @@
+//! Prefab difference list and local restore menus.
+
+use super::{button, hierarchy_label, label, linked, members, overrides, revertible, source_record, stable_id};
+use super::fields::{is_whole, marked_component, title};
+use super::{apply, confirm};
+use me_scene::transaction::PrefabApplyScope;
+use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
+use me_app::App;
+use me_ecs::Entity;
+use me_scene::{PrefabInstanceNode, PrefabSourceState, RectTransform, prefab_diff::{PrefabFieldId, read_prefab_field}};
+use me_ui::{Align, FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::icons::lucide as ic;
+
+const POPUP: &str = "PrefabOverridesPopup";
+
+pub(super) fn item_id(app: &App, entity: Entity, key: &str) -> String {
+    format!("PrefabOvrItem_{}_{key}", stable_id(app, entity))
+}
+
+pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, key: &str) -> Vec<MenuEntry> {
+    let Some(node) = linked(app, entity) else { return Vec::new(); };
+    let Some(added) = marked_component(app, node, key) else { return Vec::new(); };
+    let (id, text) = if added { ("CompCtx_RemoveAddedComp", "Revert Added Component") }
+        else { ("CompCtx_RevertComp", "Revert Component to Prefab") };
+    let reason = key.parse().ok().map_or(Some("Unsupported Prefab component"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Component(key)));
+    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false),
+        item_ex(apply::COMPONENT, None, "Apply Component to Prefab…", reason.unwrap_or_default(), reason.is_none(), false)]
+}
+
+pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, win: [f32; 2]) {
+    let Some(entity) = state.inspected_entity().filter(|entity| state.prefab_ui.owner == Some(*entity)) else { return; };
+    let Some(node) = linked(app, entity).cloned() else { return; };
+    let can_revert = revertible(state, &node);
+    let target = state.prefab_ui.target.as_deref().unwrap_or_default();
+    let (anchor, entries) = match state.open_menu {
+        OpenMenu::PrefabOverrides => return differences(tree, root, app, state, &node, win),
+        OpenMenu::PrefabRevertAll => {
+            let Some(rect) = find_rect(tree, "PrefabRevertMenuBtn") else { return; };
+            ([rect.x, rect.y, rect.width, rect.height],
+                vec![item_ex("PrefabRevertWithOriginItem", Some(ic::ROTATE_CCW), "Revert All + Reset Root Name & Origin", "", can_revert, false)])
+        }
+        OpenMenu::PrefabFieldContext => {
+            let [x, y] = state.prefab_ui.anchor;
+            let placement = target.parse::<PrefabFieldId>().is_ok_and(|field| field.is_root_placement(entity == node.instance_root));
+            let entries = if placement {
+                let value = super::prefab_ops::origin_preview(app, entity, &node, target);
+                let text = value.as_ref().map_or_else(|| "Revert Position to Prefab Origin".into(), |src| format!("Revert Position to Prefab Origin ({src})"));
+                vec![item_ex("FieldCtx_RevertRootOrigin", Some(ic::MAP_PIN), text, "", can_revert && value.is_some(), false)]
+            } else {
+                let text = title(target);
+                vec![
+                    item_ex("FieldCtx_RevertField", Some(ic::ROTATE_CCW), format!("Revert '{text}' to Prefab"), "", can_revert && node.overridden_fields.contains(target), false),
+                    {
+                        let reason = target.parse().ok().map_or(Some("Unsupported Prefab field"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Field(key)));
+                        item_ex("FieldCtx_ApplyField", None, format!("Apply '{text}' to Prefab…"), reason.unwrap_or_default(), reason.is_none(), false)
+                    },
+                ]
+            };
+            ([x, y, 0.0, 0.0], entries)
+        }
+        OpenMenu::PrefabComponentContext => {
+            let Some(rect) = find_rect(tree, &apply::ghost_menu(target)) else { return; };
+            ([rect.x, rect.y, rect.width, rect.height], component_entries(app, state, entity, target))
+        }
+        _ => return,
+    };
+    if !entries.is_empty() { menu_popover(tree, state, root, anchor, win, &entries); }
+}
+
+struct Difference {
+    entity: Entity,
+    key: String,
+    id: String,
+    enabled: bool,
+}
+
+fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, link: &PrefabInstanceNode, win: [f32; 2]) {
+    let Some(body) = find_rect(tree, "InspectorBody") else { return; };
+    let Some(banner) = find_rect(tree, "InspPrefabBanner") else { return; };
+    let narrow = body.width < 230.0;
+    let wide = body.width >= 280.0;
+    let width = if narrow { body.width - 8.0 } else if wide { (body.width - 16.0).min(300.0) } else { body.width - 12.0 };
+    let width = width.min(win[0] - 8.0).max(1.0);
+    let x = (body.x + (body.width - width) * 0.5).clamp(4.0, (win[0] - width - 4.0).max(4.0));
+    if let Some(session) = &state.prefab_ui.apply.session {
+        return confirm::attach(tree, root, app, state, session, width, x, banner, win[1]);
+    }
+    let mut rows = Vec::new();
+    for entity in members(app, link.instance_root) {
+        let enabled = linked(app, entity).is_some_and(|node| revertible(state, node));
+        rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key), enabled }));
+    }
+    *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
+    let step = if wide { 24.0 } else { 38.0 };
+    let placement = root_placement(app, link.instance_root);
+    let upgraded = match link.source_state {
+        PrefabSourceState::Resolved { source_schema_version, .. } if source_schema_version < me_scene::format::SCENE_SCHEMA_VERSION => Some(source_schema_version),
+        _ => None,
+    };
+    let max_height = (win[1] - 12.0).clamp(100.0, 280.0);
+    let reason = apply::disabled(state, link, rows.iter().any(|row| row.key != "name" || row.entity != link.instance_root));
+    *state.prefab_ui.apply.actions.borrow_mut() = if reason.is_none() { vec![apply::ALL] } else { Vec::new() };
+    let reason_lines = reason.map(|reason| confirm::wrap(reason, width - 12.0)).unwrap_or_default();
+    let fixed = 66.0 + if placement.is_some() { 19.0 } else { 0.0 } + 19.0 * reason_lines.len() as f32;
+    let room = max_height - fixed;
+    let capacity = |start: usize| {
+        let mut previous = None;
+        let mut remaining = room;
+        rows[start..].iter().take_while(|row| {
+            remaining -= step + if previous == Some(row.entity) { 2.0 } else { 22.0 };
+            previous = Some(row.entity);
+            remaining >= 0.0
+        }).count().max(1)
+    };
+    let mut offset = state.prefab_ui.list_scroll.get().min(rows.len().saturating_sub(1));
+    if let Some(index) = state.prefab_ui.reveal.get().then(|| {
+        state.prefab_ui.keyboard.as_deref().and_then(|id| rows.iter().position(|row| row.id == id || super::prefab_ops::revert_id(&row.id).as_deref() == Some(id)))
+    }).flatten() {
+        if index < offset { offset = index; }
+        while index >= offset + capacity(offset) { offset += 1; }
+    }
+    while offset > 0 && offset - 1 + capacity(offset - 1) >= rows.len() { offset -= 1; }
+    state.prefab_ui.list_scroll.set(offset);
+    state.prefab_ui.reveal.set(false);
+    let shown = &rows[offset..(offset + capacity(offset)).min(rows.len())];
+    let groups = shown.iter().enumerate().filter(|(index, row)| *index == 0 || shown[index - 1].entity != row.entity).count();
+    let height = if rows.is_empty() { fixed + if upgraded.is_some() { 42.0 } else { 23.0 } }
+        else { (fixed + shown.len() as f32 * (step + 2.0) + groups as f32 * 20.0).min(max_height) };
+    let y = (banner.y + banner.height).clamp(4.0, (win[1] - height - 4.0).max(4.0));
+    let card = tree.spawn(POPUP, WidgetKind::Panel, UiStyle {
+        width: Some(width), height: Some(height), absolute_pos: Some([x, y]),
+        fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 0.0,
+        popup: true, clip_children: true, pad: Some([5.0, 4.0, 5.0, 4.0]), gap: 2.0, ..Default::default()
+    });
+    tree.add_child(root, card);
+    let header = kit::row(tree, "PrefabOverridesPopup::header", 22.0, 4.0, [0.0; 2]);
+    tree.add_child(card, header);
+    let caption = if super::resolved(link) { "Overrides" } else { "Stored" };
+    label(tree, header, "PrefabOverridesPopup::lbl", &format!("{caption} in '{}' ({})", hierarchy_label(app, link.instance_root), rows.len()), pk::HI);
+    button(tree, state, header, "PrefabPopupCloseBtn", "", Some(ic::X), [18.0, 18.0], true, false);
+    let divider = kit::hline(tree, "PrefabOverridesPopup::divider");
+    tree.add_child(card, divider);
+    if rows.is_empty() {
+        note(tree, card, "PrefabOverridesPopup::empty", if super::resolved(link) { "No property overrides — Instance matches Prefab" } else { "No stored overrides" });
+        if let Some(version) = upgraded {
+            note(tree, card, "PrefabOverridesPopup::upgraded", &format!("Upgraded in memory: schema v{version} → v{} (disk file unchanged)", me_scene::format::SCENE_SCHEMA_VERSION));
+        }
+    }
+    let mut previous = None;
+    for diff in shown {
+        if previous != Some(diff.entity) {
+            let id = format!("PrefabOvrNode_{}", stable_id(app, diff.entity));
+            let member = linked(app, diff.entity).unwrap();
+            let kind = if member.instance_root == diff.entity { "Root" } else { "Child" };
+            let row = kit::row(tree, &id, 18.0, 4.0, [1.0, 5.0]);
+            let icon = kit::icon(tree, format!("{id}::ic"), if kind == "Root" { ic::PACKAGE } else { ic::CORNER_DOWN_RIGHT }, 11.0, pk::PREFAB_BLUE);
+            tree.add_child(row, icon);
+            label(tree, row, &format!("{id}::lbl"), &format!("{} ({kind} · src #{})", hierarchy_label(app, diff.entity), member.source_entity_id), pk::HI);
+            tree.add_child(card, row);
+            previous = Some(diff.entity);
+        }
+        let first = rows.first().is_some_and(|row| row.id == diff.id) && state.prefab_ui.keyboard.as_deref() == Some(POPUP);
+        difference_row(tree, card, app, state, diff, step, wide, first);
+    }
+    if rows.len() > shown.len() {
+        let track = (height - fixed).max(1.0);
+        let thumb = (track * shown.len() as f32 / rows.len() as f32).max(8.0).min(track);
+        let y = 31.0 + (track - thumb) * offset as f32 / (rows.len() - shown.len()).max(1) as f32;
+        let scrollbar = tree.spawn("PrefabOverridesPopup::scrollbar", WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([width - 4.0, y]), width: Some(3.0), height: Some(thumb), fill_color: pk::MUTED,
+            corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(card, scrollbar);
+    }
+    if let Some(placement) = placement { note(tree, card, "PrefabOvrPlacementNote", &format!("Root Placement {placement} preserved")); }
+    let footer = kit::row(tree, "PrefabOverridesPopup::footer", 24.0, 6.0, [0.0; 2]);
+    tree.add_child(card, footer);
+    let size = [((width - 18.0) * 0.5).min(86.0), 20.0];
+    button(tree, state, footer, "PrefabPopupRevertAllBtn", "Revert All", None, size, revertible(state, link), false);
+    button(tree, state, footer, apply::ALL, "Apply All…", None, size, reason.is_none(), false);
+    for (index, line) in reason_lines.iter().enumerate() {
+        confirm::text(tree, card, &format!("PrefabOverridesPopup::apply_reason{index}"), line, pk::MUTED, width - 12.0);
+    }
+}
+
+fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &EditorState, diff: &Difference, height: f32, wide: bool, first: bool) {
+    let Some(field) = diff.key.parse::<PrefabFieldId>().ok() else { return; };
+    let value = if diff.key == "tilemap.cells" { "Painted cells changed".into() } else {
+        let member = linked(app, diff.entity);
+        let source = member.and_then(|node| source_record(app, node)).and_then(|record| read_prefab_field(record, &field).ok()).flatten();
+        let resolved = member.is_some_and(super::resolved);
+        let live = me_scene::transaction::read_live_prefab_field(&mut app.world, diff.entity, &field).ok().flatten();
+        let preview = |value: Option<&me_scene::prefab_diff::PrefabFieldValue>| {
+            let Some(value) = value else { return "—".into(); };
+            if (diff.key.ends_with(".color") || diff.key.ends_with("_color")) && let Ok(rgba) = value.decode::<[f32; 4]>() {
+                let [r, g, b, a] = rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+                return if a == 255 { format!("#{r:02X}{g:02X}{b:02X}") } else { format!("#{r:02X}{g:02X}{b:02X}{a:02X}") };
+            }
+            value.as_ron().chars().take(45).collect::<String>()
+        };
+        if is_whole(&diff.key) && resolved && source.is_none() { "+ Added Component".into() }
+        else if is_whole(&diff.key) && source.is_some() && live.is_none() { "− Removed Component".into() }
+        else { format!("{} → {}", preview(source.as_ref()), preview(live.as_ref())) }
+    };
+    let focused = first || state.prefab_ui.keyboard.as_deref() == Some(diff.id.as_str());
+    let row = tree.spawn(&diff.id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        height: Some(height), direction: if wide { FlexDir::Row } else { FlexDir::Column },
+        gap: if wide { 4.0 } else { 0.0 }, pad: Some([4.0, 0.0, 5.0, 0.0]), align_items: wide.then_some(Align::Center),
+        fill_color: if state.hovered == diff.id { pk::HOVER } else { pk::ZEBRA },
+        border_width: f32::from(focused), border_color: pk::PINK, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default()
+    });
+    let heading = if wide { row } else {
+        let heading = kit::row(tree, format!("{}::heading", diff.id), 20.0, 4.0, [0.0; 2]);
+        tree.add_child(row, heading);
+        heading
+    };
+    label(tree, heading, &format!("{}::lbl", diff.id), &title(&diff.key), pk::HI);
+    if wide { label(tree, heading, &format!("{}::value", diff.id), &value, pk::MUTED); }
+    button(tree, state, heading, &super::prefab_ops::revert_id(&diff.id).unwrap(), if wide { "Revert" } else { "" },
+        (!wide).then_some(ic::ROTATE_CCW), [if wide { 47.0 } else { 18.0 }, 18.0], diff.enabled, false);
+    if !wide { note(tree, row, &format!("{}::value", diff.id), &value); }
+    tree.add_child(card, row);
+}
+
+fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str) {
+    let node = kit::text(tree, id, text, 10.5, pk::MUTED, me_ui::FontKind::Sans, Some(0.0));
+    tree.set_style(node, UiStyle { width: None, height: Some(17.0), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
+    tree.add_child(parent, node);
+}
+
+fn root_placement(app: &App, root: Entity) -> Option<String> {
+    let node = linked(app, root)?;
+    let resolved = super::resolved(node);
+    let differs = |key, nonzero| {
+        if resolved { super::prefab_ops::origin_preview(app, root, node, key).is_some() } else { nonzero }
+    };
+    if let Some(rect) = app.world.get::<RectTransform>(root) {
+        let [x, y] = rect.anchored_position;
+        if differs("rect_transform.anchored_position", [x, y] != [0.0; 2]) {
+            return Some(format!("({}, {})", crate::insp_widgets::fmt_num(x), crate::insp_widgets::fmt_num(y)));
+        }
+    }
+    let pos = app.world.get::<me_ecs::LocalTransform>(root)?.translation;
+    differs("transform.translation", pos != [0.0; 3]).then(|| format!("({}, {}, {})", pos[0], pos[1], pos[2]))
+}

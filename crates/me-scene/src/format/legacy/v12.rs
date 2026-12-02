@@ -48,7 +48,7 @@ impl From<SpriteV12> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(),
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0,
         }
     }
 }
@@ -96,7 +96,7 @@ impl From<TilemapV12> for SerializedTilemap {
 }
 
 #[derive(Archive, Deserialize)]
-enum LayerMaskV12 {
+pub(super) enum LayerMaskV12 {
     All,
     Layers(Vec<String>),
 }
@@ -108,7 +108,7 @@ impl From<LayerMaskV12> for SortingLayerMask2D {
 }
 
 #[derive(Archive, Deserialize)]
-enum LightKindV12 {
+pub(super) enum LightKindV12 {
     Global,
     Point,
 }
@@ -133,7 +133,7 @@ impl From<LightV12> for Light2D {
         Self {
             enabled: light.enabled, kind, color: light.color, intensity: light.intensity, target_sorting_layers: light.target_sorting_layers.into(),
             inner_radius: light.inner_radius, outer_radius: light.outer_radius, falloff_exponent: light.falloff_exponent,
-            shadows_enabled: light.shadows_enabled, shadow_strength: light.shadow_strength,
+            shadows_enabled: light.shadows_enabled, shadow_strength: light.shadow_strength, height: 1.0,
         }
     }
 }
@@ -231,7 +231,7 @@ impl From<EntityV12> for EntityRecord {
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
             camera_follow_2d: None,
-            snapshot_record_id: None,
+            rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
         }
     }
 }
@@ -249,6 +249,7 @@ pub(in crate::format) fn decode_bin_v12(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 12 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 12, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }

@@ -107,6 +107,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
             ("PasteNew", "Paste as New Slot", copied),
             ("Remove", "Remove Script Slot (Del)", edit),
         ].map(|(key, label, enabled)| item_ex(format!("ScriptCtx_{key}"), None, label, "", enabled, false));
+        let entries = crate::inspector_panel::prefab::augment_component_entries(app, state, entries.into());
         let rect = crate::workspace::find_rect(tree, &format!("ScriptMenu_{id}")).unwrap_or_default();
         menu_popover(tree, state, root, [rect.x, rect.y, rect.width, rect.height], win, &entries);
         return;

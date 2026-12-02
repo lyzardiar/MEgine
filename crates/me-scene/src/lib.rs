@@ -14,6 +14,12 @@ mod canvas_navigation;
 mod control_bindings;
 pub mod format;
 pub mod prefab_image_fill;
+pub mod prefab_diff;
+pub mod prefab_instance;
+pub use prefab_instance::{
+    PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
+    capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
+};
 pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
@@ -43,15 +49,17 @@ pub use format::{
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
+    SerializedFixedJoint3D, SerializedHingeJoint3D,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
+pub use transaction::Joint3DEdit;
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
-    CommittedTransaction, DryRunReport, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, is_camera_follow_target_allowed,
+    CommittedTransaction, DryRunReport, Physics3DPreset, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, reciprocate_collision_mask_3d, is_camera_follow_target_allowed,
 };
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};

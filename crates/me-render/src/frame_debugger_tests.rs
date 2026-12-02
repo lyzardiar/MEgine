@@ -42,7 +42,7 @@ fn assert_contiguous(report: &FrameCaptureReport) {
 fn sprite(world: &mut me_ecs::World, translation: Vec3, guid: Option<AssetGuid>, slice: u32, order: i32) -> ExtractedSprite {
     ExtractedSprite {
         entity: world.spawn_empty().id(), model: Mat4::from_translation(translation), sprite_guid: guid,
-        sprite_slice_id: slice, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit, size: None,
+        sprite_slice_id: slice, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit, normal_scale: 1.0, size: None,
         color: [1.0; 4], flip_x: false, flip_y: false, draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (100, order, 0, 0), skin: None,
     }
 }
@@ -281,7 +281,7 @@ fn frame_debug_core_keeps_glyphs_frozen_and_replays_2d_steps() {
     scene.camera.view = Mat4::from_translation(me_base::Vec3::new(0.0, 0.0, -10.0));
     let mut world = me_ecs::World::new();
     scene.sprites.push(ExtractedSprite { entity: world.spawn_empty().id(), model: Mat4::IDENTITY, sprite_guid: None,
-        sprite_slice_id: 0, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit,
+        sprite_slice_id: 0, sprite_path: String::new(), missing_texture: false, light_mode: crate::LightMode2D::Lit, normal_scale: 1.0,
         size: Some([1.0, 1.0]), color: [1.0, 1.0, 1.0, 1.0], flip_x: false, flip_y: false,
         draw_mode: me_base::SpriteDrawMode::Simple, sort_key: (0, 0, 0, 0), skin: None });
     let mut atlas = GlyphAtlas::new(&gpu, 512);
@@ -408,6 +408,41 @@ fn frame_debug_core_replays_pixel_camera_and_optional_overlay_submits() {
         assert!(frozen.report().passes.iter().all(|pass| pass.gpu_time_ms.is_some()));
     }
     eprintln!("pixel camera reference 30x20, integer resolve 64x48, overlay in submit 1");
+}
+
+#[test]
+fn physics_3d_frozen_outlines_preserve_pass_mapping() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
+    let overlay_renderer = EditorOverlayRenderer::new(&gpu, FORMAT);
+    let scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    let desc = OverlayDrawDesc {
+        show_grid: false, show_gizmos: false,
+        physics_outlines: std::sync::Arc::new([crate::ColliderOutline3D {
+            shape: crate::ColliderOutlineShape3D::Box(Vec3::splat(0.75)), center: Vec3::ZERO,
+            rotation: me_base::Quat::IDENTITY, sensor: true, selected: true,
+        }]),
+        ..Default::default()
+    };
+    let overlay = FrameDebugOverlay { desc, projection: scene.camera.proj * scene.camera.view, depth: true };
+    let mut session = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::SceneView,
+        overlay: Some(overlay), ..capture_input(&scene, CanvasDraw::default()) }, Some(&overlay_renderer)).unwrap();
+    let report = session.report();
+    assert_graph_partition(report);
+    let find = |name| report.events.iter().find(|event| matches!(&event.source, EventSourceSummary::FullscreenOrClear { label } if label == name)).unwrap();
+    let visible = find("3D collider outlines");
+    let ghost = find("occluded 3D collider outlines");
+    assert_eq!(visible.pass_index, ghost.pass_index);
+    assert!(report.unmapped_pass_indices.contains(&visible.pass_index));
+    let snapshot = report.render_graph.clone();
+    let unmapped = report.unmapped_pass_indices.clone();
+    let before = session.preview().read_rgba8(&gpu).unwrap();
+    renderer.replay_frame_debug(&mut session, Some(&overlay_renderer), 0, Default::default()).unwrap();
+    let last = session.last_step();
+    let after = renderer.replay_frame_debug(&mut session, Some(&overlay_renderer), last, Default::default()).unwrap().read_rgba8(&gpu).unwrap();
+    assert_eq!(max_diff(&before, &after), 0);
+    assert_eq!(session.report().render_graph, snapshot);
+    assert_eq!(session.report().unmapped_pass_indices, unmapped);
 }
 
 #[test]

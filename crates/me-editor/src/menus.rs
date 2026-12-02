@@ -40,6 +40,8 @@ pub fn attach_active_popover(
         crate::inspector_panel::script_input::attach_popup(tree, root, state, app, [win_w, win_h]);
         return;
     }
+    use crate::inspector_panel::prefab;
+    if prefab::prefab_ops::is_menu(state.open_menu) { return prefab::inspector_prefab_popup::attach(tree, root, app, state, [win_w, win_h]); }
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
@@ -52,7 +54,9 @@ pub fn attach_active_popover(
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
+        OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
@@ -74,7 +78,7 @@ pub fn attach_active_popover(
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else { picker };
-            (anchor, crate::inspector_2d_actions::picker_entries(state, app))
+            (anchor, prefab::augment_component_entries(app, state, crate::inspector_2d_actions::picker_entries(state, app)))
         },
         OpenMenu::Skin3dPicker => {
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
@@ -160,7 +164,7 @@ pub fn attach_active_popover(
                 item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
-                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("go-light", Some(ic::SUN), "Light", create_light_entries()),
@@ -265,7 +269,7 @@ pub fn attach_active_popover(
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel, false),
                 MenuEntry::Separator,
-                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries()),
+                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
                 crate::canvas_menus::sprite_menu(state.is_playing),
                 crate::canvas_menus::ui_menu(state.is_playing),
                 submenu("create-light", Some(ic::SUN), "Light", create_light_entries()),
@@ -275,7 +279,10 @@ pub fn attach_active_popover(
         ),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
-        OpenMenu::CompContext => ("__ANCHOR__", crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app))),
+        OpenMenu::CompContext => {
+            let existing = crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app));
+            ("__ANCHOR__", prefab::augment_component_entries(app, state, existing))
+        }
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
@@ -382,7 +389,7 @@ pub fn attach_active_popover(
                 vec![
                     item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
                     item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleY { .. }))),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
                 ],
             )
         }
@@ -450,7 +457,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
     if !enabled {
         let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
-        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
+        return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
     }
     let mut entries = vec![
         scripts,
@@ -471,17 +478,7 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
             ],
         ),
-        submenu(
-            "comp-physics",
-            Some(ic::PACKAGE),
-            "Physics 3D",
-            vec![
-                item("AddComp_RigidBody", Some(ic::PACKAGE), "Rigidbody 3D", ""),
-                item("AddComp_BoxCol", Some(ic::BOX), "Box Collider", ""),
-                item("AddComp_SphereCol", Some(ic::CIRCLE), "Sphere Collider", ""),
-                item("AddComp_CapsuleCol", Some(ic::SHAPES), "Capsule Collider", ""),
-            ],
-        ),
+        crate::inspector_components::physics_3d::component_menu(state, app, target),
         submenu(
             "comp-audio",
             Some(ic::MUSIC),

@@ -1,302 +1,461 @@
-//! Rapier 3D physics world resource, ECS components, fixed-step integration, and raycast.
+//! Rapier 3D bindings and fixed-substep lifecycle.
 
-use me_base::{
-    FieldConstraints, FieldKind, FieldMeta, Quat, ReflectedType, SchemaVersion, TypeMeta,
-    TypeUuid, Vec3,
+pub use crate::components3d::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
+pub use crate::queries3d::PhysicsRayHit3D;
+
+use crate::{
+    PhysicsEvents3D, PhysicsSettings3D, SceneLayer,
+    colliders3d::{collision_groups, collision_types},
+    events2d::order_key,
+    events3d::{EventCollector3D, Overlaps3D, Transition},
+    joints3d_sync::JointState3D,
+    transforms3d::{TransformFrame3D, hierarchy_transform, local_from_pose, pose_changed},
 };
-use me_ecs::{
-    bevy_ecs, Changed, Component, Entity, LocalTransform, Query, Res, ResMut, Resource, With,
-    Without,
-};
+use me_app::Time;
+use me_base::{Quat, Vec3};
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, QueryState, Resource, With, World, bevy_ecs};
 use rapier3d::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub enum BodyKind {
-    Fixed,
-    #[default]
-    Dynamic,
-    KinematicPosition,
+struct BodyBinding3D {
+    handle: RigidBodyHandle,
+    config: RigidBody3D,
+    observed_pose: Pose,
 }
 
-#[derive(Component, Clone, Copy, Debug)]
-pub struct RigidBody3D {
-    pub kind: BodyKind,
-    pub linear_damping: f32,
-    pub angular_damping: f32,
-    pub gravity_scale: f32,
+#[derive(Clone, Copy, PartialEq)]
+struct ColliderSpec {
+    shape: ColliderShape3D,
+    offset: Vec3,
+    groups: InteractionGroups,
+    friction: f32,
+    restitution: f32,
+    density: f32,
+    is_sensor: bool,
 }
 
-impl Default for RigidBody3D {
-    fn default() -> Self {
-        Self {
-            kind: BodyKind::Dynamic,
-            linear_damping: 0.0,
-            angular_damping: 0.05,
-            gravity_scale: 1.0,
-        }
-    }
+struct ColliderBinding3D {
+    handle: ColliderHandle,
+    spec: ColliderSpec,
 }
 
-impl ReflectedType for RigidBody3D {
-    fn type_meta() -> TypeMeta {
-        static FIELDS: [FieldMeta; 3] = [
-            FieldMeta {
-                name: "linear_damping",
-                kind: FieldKind::F32,
-                offset: 4,
-                size: 4,
-                constraints: FieldConstraints {
-                    range: Some((0.0, 100.0)),
-                    step: Some(0.05),
-                    read_only: false,
-                },
-            },
-            FieldMeta {
-                name: "angular_damping",
-                kind: FieldKind::F32,
-                offset: 8,
-                size: 4,
-                constraints: FieldConstraints {
-                    range: Some((0.0, 100.0)),
-                    step: Some(0.05),
-                    read_only: false,
-                },
-            },
-            FieldMeta {
-                name: "gravity_scale",
-                kind: FieldKind::F32,
-                offset: 12,
-                size: 4,
-                constraints: FieldConstraints {
-                    range: Some((-10.0, 10.0)),
-                    step: Some(0.1),
-                    read_only: false,
-                },
-            },
-        ];
-        TypeMeta {
-            uuid: TypeUuid::from_name("me.physics.RigidBody3D"),
-            name: "me.physics.RigidBody3D",
-            version: SchemaVersion(1),
-            size: std::mem::size_of::<Self>(),
-            align: std::mem::align_of::<Self>(),
-            is_pod: false,
-            fields: &FIELDS,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum ColliderShape3D {
-    Cuboid { half_extents: Vec3 },
-    Ball { radius: f32 },
-    CapsuleY { half_height: f32, radius: f32 },
-}
-
-#[derive(Component, Clone, Copy, Debug)]
-pub struct Collider3D {
-    pub shape: ColliderShape3D,
-    pub friction: f32,
-    pub restitution: f32,
+#[derive(Clone, Copy)]
+pub(crate) struct ColliderOwner3D {
+    pub entity: Entity,
+    pub groups: InteractionGroups,
     pub is_sensor: bool,
 }
 
-impl Default for Collider3D {
-    fn default() -> Self {
-        Self {
-            shape: ColliderShape3D::Cuboid {
-                half_extents: Vec3::splat(0.5),
-            },
-            friction: 0.6,
-            restitution: 0.1,
-            is_sensor: false,
-        }
-    }
+type PhysicsEntities = Or<(With<RigidBody3D>, With<Collider3D>)>;
+type PhysicsQuery3D = QueryState<(Entity, Option<&'static HierarchyOrder>), PhysicsEntities>;
+
+struct EntityState {
+    frame: TransformFrame3D,
+    body: Option<RigidBody3D>,
+    collider: Option<ColliderSpec>,
 }
 
-#[derive(Component, Clone, Copy, Debug)]
-pub struct PhysicsHandle3D(pub RigidBodyHandle);
-
-#[derive(Clone, Copy, Debug)]
-pub struct PhysicsRayHit3D {
-    pub entity: Option<Entity>,
-    pub toi: f32,
-    pub point: Vec3,
-    pub normal: Vec3,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Diagnostic {
+    GravityScale,
+    Shape,
+    Scale,
+    Layer,
+    Pose,
 }
 
 #[derive(Resource)]
 pub struct PhysicsWorld3D {
     pub gravity: Vec3,
     pub integration_parameters: IntegrationParameters,
-    pub physics_pipeline: PhysicsPipeline,
-    pub island_manager: IslandManager,
-    pub broad_phase: DefaultBroadPhase,
-    pub narrow_phase: NarrowPhase,
     pub rigid_body_set: RigidBodySet,
     pub collider_set: ColliderSet,
-    pub impulse_joint_set: ImpulseJointSet,
-    pub multibody_joint_set: MultibodyJointSet,
-    pub soft_body_set: SoftBodySet,
-    pub ccd_solver: CCDSolver,
-    pub collider_to_entity: HashMap<ColliderHandle, Entity>,
+    pub(crate) broad_phase: DefaultBroadPhase,
+    pub(crate) narrow_phase: NarrowPhase,
+    physics_pipeline: PhysicsPipeline,
+    island_manager: IslandManager,
+    pub(crate) impulse_joint_set: ImpulseJointSet,
+    multibody_joint_set: MultibodyJointSet,
+    soft_body_set: SoftBodySet,
+    ccd_solver: CCDSolver,
+    entity_to_body: HashMap<Entity, BodyBinding3D>,
+    body_to_entity: HashMap<RigidBodyHandle, Entity>,
+    entity_to_collider: HashMap<Entity, ColliderBinding3D>,
+    pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner3D>,
+    pub(crate) orders: HashMap<Entity, u32>,
+    pub(crate) overlaps: Overlaps3D,
+    pub(crate) joints: JointState3D,
+    removed_colliders: bool,
+    diagnostics: HashSet<(Entity, Diagnostic)>,
+    warned_gravity: bool,
 }
 
 impl Default for PhysicsWorld3D {
     fn default() -> Self {
         Self {
-            gravity: Vec3::new(0.0, -9.81, 0.0),
+            gravity: PhysicsSettings3D::default().effective_gravity(),
             integration_parameters: IntegrationParameters::default(),
-            physics_pipeline: PhysicsPipeline::new(),
-            island_manager: IslandManager::new(),
-            broad_phase: DefaultBroadPhase::new(),
-            narrow_phase: NarrowPhase::new(),
             rigid_body_set: RigidBodySet::new(),
             collider_set: ColliderSet::new(),
+            broad_phase: DefaultBroadPhase::new(),
+            narrow_phase: NarrowPhase::new(),
+            physics_pipeline: PhysicsPipeline::new(),
+            island_manager: IslandManager::new(),
             impulse_joint_set: ImpulseJointSet::new(),
             multibody_joint_set: MultibodyJointSet::new(),
             soft_body_set: SoftBodySet::new(),
             ccd_solver: CCDSolver::new(),
+            entity_to_body: HashMap::new(),
+            body_to_entity: HashMap::new(),
+            entity_to_collider: HashMap::new(),
             collider_to_entity: HashMap::new(),
+            orders: HashMap::new(),
+            overlaps: Overlaps3D::default(),
+            joints: JointState3D::default(),
+            removed_colliders: false,
+            diagnostics: HashSet::new(),
+            warned_gravity: false,
         }
     }
 }
 
 impl PhysicsWorld3D {
-    pub fn step(&mut self, dt: f32) {
-        self.integration_parameters.dt = dt.max(1e-4);
-        let gravity = Vector::new(self.gravity.x, self.gravity.y, self.gravity.z);
-        self.physics_pipeline.step(
-            gravity,
-            &self.integration_parameters,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.rigid_body_set,
-            &mut self.collider_set,
-            &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set,
-            &mut self.soft_body_set,
-            &mut self.ccd_solver,
-            &(),
-            &(),
-        );
+    /// Active solid contacts and sensor overlaps for the entity's registered collider.
+    pub fn interaction_counts(&self, entity: Entity) -> (usize, usize) {
+        let Some(handle) = self.collider_handle(entity) else { return (0, 0); };
+        let contacts = self.narrow_phase.contact_pairs_with(handle).filter(|pair| {
+            let other = if pair.collider1 == handle { pair.collider2 } else { pair.collider1 };
+            pair.has_any_active_contact() && self.collider_entity(other).is_none_or(|other| !self.blocks_solid_contact_3d(entity, other))
+        }).count();
+        let overlaps = self.narrow_phase.intersection_pairs_with(handle).filter(|(_, _, intersects)| *intersects).count();
+        (contacts, overlaps)
     }
 
-    pub fn raycast(&self, origin: Vec3, dir: Vec3, max_toi: f32) -> Option<PhysicsRayHit3D> {
-        let dir = dir.normalize_or_zero();
-        if dir.length_squared() < 1e-8 {
-            return None;
+    pub fn rigid_body_count(&self) -> usize { self.rigid_body_set.len() }
+    pub fn collider_count(&self) -> usize { self.collider_set.len() }
+    pub fn body_handle(&self, entity: Entity) -> Option<RigidBodyHandle> { self.entity_to_body.get(&entity).map(|binding| binding.handle) }
+    pub fn collider_handle(&self, entity: Entity) -> Option<ColliderHandle> { self.entity_to_collider.get(&entity).map(|binding| binding.handle) }
+    pub fn body_entity(&self, handle: RigidBodyHandle) -> Option<Entity> { self.body_to_entity.get(&handle).copied() }
+    pub fn collider_entity(&self, handle: ColliderHandle) -> Option<Entity> { self.collider_to_entity.get(&handle).map(|owner| owner.entity) }
+
+    fn wake_body(&mut self, entity: Entity) {
+        if let Some(handle) = self.body_handle(entity) {
+            self.rigid_body_set[handle].wake_up(true);
         }
-        let ray = Ray::new(
-            Vector::new(origin.x, origin.y, origin.z),
-            Vector::new(dir.x, dir.y, dir.z),
-        );
-        let query = self.broad_phase.as_query_pipeline(
-            self.narrow_phase.query_dispatcher(),
-            &self.rigid_body_set,
-            &self.collider_set,
-            QueryFilter::default(),
-        );
-        let (handle, inter) = query.cast_ray_and_get_normal(&ray, max_toi, true)?;
-        let hit_p = ray.point_at(inter.time_of_impact);
-        Some(PhysicsRayHit3D {
-            entity: self.collider_to_entity.get(&handle).copied(),
-            toi: inter.time_of_impact,
-            point: Vec3::new(hit_p.x, hit_p.y, hit_p.z),
-            normal: Vec3::new(inter.normal.x, inter.normal.y, inter.normal.z),
-        })
     }
-}
 
-pub fn sync_spawned_bodies_3d(
-    mut commands: me_ecs::Commands,
-    mut phys: ResMut<PhysicsWorld3D>,
-    q_new: Query<(Entity, &LocalTransform, &RigidBody3D, Option<&Collider3D>), Without<PhysicsHandle3D>>,
-) {
-    let phys = &mut *phys;
-    for (entity, tr, rb, col) in &q_new {
-        let builder = match rb.kind {
+    fn apply_settings(&mut self, settings: PhysicsSettings3D) {
+        if !self.warned_gravity && settings.gravity.iter().any(|value| !value.is_finite()) {
+            tracing::warn!("InvalidGravity3D: using default gravity for non-finite axes");
+            self.warned_gravity = true;
+        }
+        let gravity = settings.effective_gravity();
+        if self.gravity != gravity {
+            self.gravity = gravity;
+            for (_, body) in self.rigid_body_set.iter_mut() {
+                if body.is_dynamic() { body.wake_up(true); }
+            }
+        }
+    }
+
+    fn warn_once(&mut self, entity: Entity, code: Diagnostic, message: &'static str) {
+        if self.diagnostics.insert((entity, code)) { tracing::warn!(?entity, "{message}"); }
+    }
+
+    fn read_states(&mut self, world: &World, query: &mut PhysicsQuery3D, frames: &mut HashMap<Entity, TransformFrame3D>) -> (Vec<Entity>, HashMap<Entity, EntityState>) {
+        let mut entities: Vec<_> = query.iter(world).map(|(entity, order)| {
+            self.orders.insert(entity, order.map_or(u32::MAX, |order| order.0));
+            entity
+        }).collect();
+        entities.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        let mut states = HashMap::with_capacity(entities.len());
+        for &entity in &entities {
+            let frame = hierarchy_transform(world, entity, frames);
+            if !frame.active { continue; }
+            let body = world.get::<RigidBody3D>(entity).copied().filter(|body| body.enabled);
+            let collider = world.get::<Collider3D>(entity).copied().filter(|collider| collider.enabled);
+            if body.is_none() && collider.is_none() { continue; }
+            if body.is_some_and(|body| !body.gravity_scale.is_finite()) {
+                self.warn_once(entity, Diagnostic::GravityScale, "InvalidGravityScale3D: using 1.0");
+            }
+            if !frame.valid_pose() {
+                self.warn_once(entity, Diagnostic::Pose, "InvalidPhysicsPose3D");
+                continue;
+            }
+            if !frame.valid_scale() {
+                if collider.is_some() { self.warn_once(entity, Diagnostic::Scale, "DegenerateColliderScale3D"); }
+                continue;
+            }
+            let collider = collider.and_then(|collider| {
+                let collider = collider.sanitized();
+                let Some((shape, offset)) = frame.geometry(collider) else {
+                    self.warn_once(entity, Diagnostic::Shape, "InvalidColliderShape3D");
+                    return None;
+                };
+                let layer = world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0);
+                if layer > 31 { self.warn_once(entity, Diagnostic::Layer, "InvalidPhysicsLayer3D: clamping runtime layer to 31"); }
+                Some(ColliderSpec { shape, offset, groups: collision_groups(layer, collider.collision_mask), friction: collider.friction,
+                    restitution: collider.restitution, density: collider.density, is_sensor: collider.is_sensor })
+            });
+            states.insert(entity, EntityState { frame, body: body.map(RigidBody3D::sanitized), collider });
+        }
+        (entities, states)
+    }
+
+    fn cleanup_removed_or_inactive_3d(&mut self, states: &HashMap<Entity, EntityState>, changed: &mut HashSet<Entity>) {
+        let mut colliders: Vec<_> = self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider).is_none()).collect();
+        colliders.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        for entity in colliders {
+            let binding = self.entity_to_collider.remove(&entity).unwrap();
+            self.collider_to_entity.remove(&binding.handle);
+            self.collider_set.remove(binding.handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
+            self.removed_colliders = true;
+            changed.insert(entity);
+        }
+
+        let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+            let next_body = states.get(&entity).and_then(|state| state.body);
+            next_body.is_none_or(|body| body.kind != binding.config.kind).then_some(entity)
+        }).collect();
+        bodies.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        for entity in bodies {
+            if let Some(collider) = self.collider_handle(entity) {
+                self.collider_set.set_parent(collider, None, &mut self.rigid_body_set);
+            }
+            let binding = self.entity_to_body.remove(&entity).unwrap();
+            self.body_to_entity.remove(&binding.handle);
+            if let Some(state) = states.get(&entity) && let Some(config) = state.body {
+                self.sync_body(entity, config, state.frame.pose());
+                self.rebind_body_joints_3d(binding.handle, self.body_handle(entity).expect("rebuilt rigid body"));
+            }
+            self.rigid_body_set.remove(binding.handle, &mut self.island_manager, &mut self.collider_set, &mut self.impulse_joint_set,
+                &mut self.multibody_joint_set, &mut self.soft_body_set, true);
+            changed.insert(entity);
+        }
+    }
+
+    fn sync_body(&mut self, entity: Entity, config: RigidBody3D, pose: Pose) -> bool {
+        if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+            if binding.config == config { return false; }
+            let body = &mut self.rigid_body_set[binding.handle];
+            configure_body(body, config, Some(binding.config));
+            binding.config = config;
+            return true;
+        }
+        let builder = match config.kind {
             BodyKind::Fixed => RigidBodyBuilder::fixed(),
             BodyKind::Dynamic => RigidBodyBuilder::dynamic(),
             BodyKind::KinematicPosition => RigidBodyBuilder::kinematic_position_based(),
         };
-        let q = tr.rotation_quat();
-        let body = builder
-            .translation(Vector::new(
-                tr.translation[0],
-                tr.translation[1],
-                tr.translation[2],
-            ))
-            .rotation(Rotation::from_xyzw(q.x, q.y, q.z, q.w).to_scaled_axis())
-            .linear_damping(rb.linear_damping)
-            .angular_damping(rb.angular_damping)
-            .gravity_scale(rb.gravity_scale)
-            .build();
-        let rb_handle = phys.rigid_body_set.insert(body);
+        let mut body = builder.pose(pose).build();
+        configure_body(&mut body, config, None);
+        let handle = self.rigid_body_set.insert(body);
+        self.entity_to_body.insert(entity, BodyBinding3D { handle, config, observed_pose: pose });
+        self.body_to_entity.insert(handle, entity);
+        true
+    }
 
-        if let Some(c) = col {
-            let cb = match c.shape {
-                ColliderShape3D::Cuboid { half_extents: h } => {
-                    ColliderBuilder::cuboid(h.x, h.y, h.z)
-                }
-                ColliderShape3D::Ball { radius } => ColliderBuilder::ball(radius),
-                ColliderShape3D::CapsuleY {
-                    half_height,
-                    radius,
-                } => ColliderBuilder::capsule_y(half_height, radius),
+    fn sync_collider(&mut self, entity: Entity, spec: ColliderSpec, frame: TransformFrame3D) -> bool {
+        let parent = self.body_handle(entity);
+        let relative = Pose::from_translation(spec.offset);
+        if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
+            let handle = binding.handle;
+            let previous = binding.spec;
+            let reparent = self.collider_set[handle].parent() != parent;
+            if reparent { self.collider_set.set_parent(handle, parent, &mut self.rigid_body_set); }
+            if previous == spec && !reparent { return false; }
+            let collider = &mut self.collider_set[handle];
+            if spec.shape != previous.shape { collider.set_shape(spec.shape.rapier_shape()); }
+            if spec.groups != previous.groups { collider.set_collision_groups(spec.groups); }
+            if spec.is_sensor != previous.is_sensor {
+                collider.set_sensor(spec.is_sensor);
+                collider.set_active_collision_types(collision_types(spec.is_sensor));
+            }
+            if spec.friction != previous.friction { collider.set_friction(spec.friction); }
+            if spec.restitution != previous.restitution { collider.set_restitution(spec.restitution); }
+            if spec.density != previous.density { collider.set_density(spec.density); }
+            if reparent || spec.offset != previous.offset { collider.set_position_wrt_parent(relative); }
+            binding.spec = spec;
+        } else {
+            let pose = if parent.is_some() { relative } else { frame.with_offset(spec.offset) };
+            let collider = ColliderBuilder::new(spec.shape.rapier_shape()).position(pose).sensor(spec.is_sensor).density(spec.density)
+                .friction(spec.friction).restitution(spec.restitution).collision_groups(spec.groups)
+                .active_collision_types(collision_types(spec.is_sensor)).active_events(ActiveEvents::COLLISION_EVENTS).build();
+            let handle = match parent {
+                Some(parent) => self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set),
+                None => self.collider_set.insert(collider),
             };
-            let collider = cb
-                .friction(c.friction)
-                .restitution(c.restitution)
-                .sensor(c.is_sensor)
-                .build();
-            let c_handle =
-                phys.collider_set
-                    .insert_with_parent(collider, rb_handle, &mut phys.rigid_body_set);
-            phys.collider_to_entity.insert(c_handle, entity);
+            self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec });
         }
-        commands.entity(entity).insert(PhysicsHandle3D(rb_handle));
+        let handle = self.entity_to_collider[&entity].handle;
+        self.collider_to_entity.insert(handle, ColliderOwner3D { entity, groups: spec.groups, is_sensor: spec.is_sensor });
+        true
+    }
+
+    fn synchronize(&mut self, world: &mut World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
+        self.apply_settings(*world.resource::<PhysicsSettings3D>());
+        let mut frames = HashMap::new();
+        let (entities, states) = self.read_states(world, query, &mut frames);
+        let joints = self.cleanup_invalid_joints_3d(world, &mut frames);
+        let mut changed = HashSet::new();
+        self.cleanup_removed_or_inactive_3d(&states, &mut changed);
+        for &entity in &entities {
+            let Some(state) = states.get(&entity) else { continue; };
+            if let Some(config) = state.body && self.sync_body(entity, config, state.frame.pose()) { changed.insert(entity); }
+            if let Some(spec) = state.collider && self.sync_collider(entity, spec, state.frame) { changed.insert(entity); }
+        }
+        let mut wake = self.overlaps.neighbors_to_wake(&changed);
+        if dt.is_some() {
+            self.overlaps.close_invalid(world, &self.orders,
+                |entity| self.entity_to_collider.get(&entity).and_then(|binding| self.collider_to_entity.get(&binding.handle)).copied(), transitions);
+        }
+        let mut moved = HashSet::new();
+        for entity in &entities {
+            if let Some(state) = states.get(entity) && self.push_transform(*entity, state.frame, dt) { moved.insert(*entity); }
+        }
+        wake.extend(self.overlaps.neighbors_to_wake(&moved));
+        wake.extend(changed);
+        wake.extend(moved);
+        wake.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        wake.dedup();
+        for entity in wake { self.wake_body(entity); }
+        self.sync_joints_3d(joints, dt.is_some(), transitions);
+        self.diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
+    }
+
+    fn push_transform(&mut self, entity: Entity, frame: TransformFrame3D, dt: Option<f32>) -> bool {
+        let pose = frame.pose();
+        if let Some(binding) = self.entity_to_body.get_mut(&entity) {
+            let externally_moved = pose_changed(binding.observed_pose, pose);
+            if let Some(dt) = dt && binding.config.kind == BodyKind::KinematicPosition {
+                let body = &self.rigid_body_set[binding.handle];
+                let target = if externally_moved { pose } else { kinematic_target(*body.position(), binding.config, dt) };
+                if target.translation.is_finite() && target.rotation.is_finite() && pose_changed(*body.next_position(), target) {
+                    self.rigid_body_set[binding.handle].set_next_kinematic_position(target);
+                }
+            } else if externally_moved {
+                self.rigid_body_set[binding.handle].set_position(pose, true);
+            }
+            binding.observed_pose = pose;
+            return externally_moved;
+        }
+        if let Some(binding) = self.entity_to_collider.get(&entity) {
+            let pose = frame.with_offset(binding.spec.offset);
+            if pose_changed(*self.collider_set[binding.handle].position(), pose) {
+                self.collider_set[binding.handle].set_position(pose);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn refresh_queries(&mut self) {
+        let mut handles: Vec<_> = self.collider_to_entity.keys().copied().collect();
+        handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        for handle in handles {
+            let collider = &self.collider_set[handle];
+            if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
+                let pose = *self.rigid_body_set[parent].position() * *relative;
+                if pose_changed(*collider.position(), pose) { self.collider_set[handle].set_position(pose); }
+            }
+            let aabb = self.collider_set[handle].compute_aabb();
+            if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+            }
+        }
+    }
+
+    fn step_rapier_3d(&mut self, dt: f32, collector: &EventCollector3D) {
+        if self.rigid_body_set.is_empty() && self.collider_set.is_empty() && !self.removed_colliders { return; }
+        self.integration_parameters.dt = dt;
+        self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
+            &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &(), collector);
+        self.removed_colliders = false;
+    }
+
+    fn writeback(&mut self, world: &mut World) {
+        let mut hierarchy = HashMap::new();
+        let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+            let body = &self.rigid_body_set[binding.handle];
+            (!body.is_fixed() && !body.is_sleeping()).then(|| (hierarchy_transform(world, entity, &mut hierarchy).depth, entity, *body.position()))
+        }).collect();
+        bodies.sort_unstable_by_key(|&(depth, entity, _)| (depth, order_key(&self.orders, entity)));
+        hierarchy.clear();
+        for (_, entity, pose) in bodies {
+            let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue; };
+            let frame = hierarchy_transform(world, entity, &mut hierarchy);
+            let parent = world.get::<ParentEntity>(entity).map_or_else(TransformFrame3D::default, |link| hierarchy_transform(world, link.0, &mut hierarchy));
+            let mut observed = frame.pose();
+            if let Some(local) = local_from_pose(local, pose, frame, parent) {
+                *world.get_mut::<LocalTransform>(entity).unwrap() = local;
+                hierarchy.remove(&entity);
+                observed = hierarchy_transform(world, entity, &mut hierarchy).pose();
+            }
+            self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed;
+        }
     }
 }
 
-pub fn push_kinematic_transforms_3d(
-    mut phys: ResMut<PhysicsWorld3D>,
-    q_changed: Query<(&LocalTransform, &RigidBody3D, &PhysicsHandle3D), Changed<LocalTransform>>,
-) {
-    for (tr, rb, handle) in &q_changed {
-        if rb.kind != BodyKind::KinematicPosition {
-            continue;
-        }
-        if let Some(body) = phys.rigid_body_set.get_mut(handle.0) {
-            let q = tr.rotation_quat();
-            body.set_next_kinematic_position(Pose::from_parts(
-                Vector::new(tr.translation[0], tr.translation[1], tr.translation[2]),
-                Rotation::from_xyzw(q.x, q.y, q.z, q.w),
-            ));
-        }
+fn configure_body(body: &mut RigidBody, config: RigidBody3D, previous: Option<RigidBody3D>) {
+    body.set_gravity_scale(config.gravity_scale, true);
+    body.set_linear_damping(config.linear_damping);
+    body.set_angular_damping(config.angular_damping);
+    let mut locks = LockedAxes::empty();
+    for (axis, locked) in [LockedAxes::ROTATION_LOCKED_X, LockedAxes::ROTATION_LOCKED_Y, LockedAxes::ROTATION_LOCKED_Z].into_iter().zip(config.lock_rotation) {
+        if locked { locks.insert(axis); }
     }
+    body.set_locked_axes(locks, true);
+    body.enable_ccd(config.kind == BodyKind::Dynamic && config.ccd_enabled);
+    if previous.is_none_or(|previous| config.can_sleep != previous.can_sleep) {
+        *body.activation_mut() = if config.can_sleep { RigidBodyActivation::default() } else { RigidBodyActivation::cannot_sleep() };
+    }
+    if config.kind == BodyKind::Dynamic {
+        if previous.is_none_or(|previous| config.linear_velocity != previous.linear_velocity) { body.set_linvel(Vec3::from_array(config.linear_velocity), true); }
+        if previous.is_none_or(|previous| config.angular_velocity != previous.angular_velocity) { body.set_angvel(Vec3::from_array(config.angular_velocity), true); }
+    }
+    body.wake_up(true);
 }
 
-pub fn step_physics_3d_system(
-    time: Res<me_app::Time>,
-    mut phys: ResMut<PhysicsWorld3D>,
-    mut q_dyn: Query<(&mut LocalTransform, &RigidBody3D, &PhysicsHandle3D), With<PhysicsHandle3D>>,
-) {
-    if phys.rigid_body_set.is_empty() {
-        return;
-    }
-    phys.step(time.fixed_dt);
-    for (mut tr, rb, handle) in &mut q_dyn {
-        if rb.kind != BodyKind::Dynamic {
-            continue;
-        }
-        if let Some(body) = phys.rigid_body_set.get(handle.0) {
-            let p = body.translation();
-            let r = body.rotation();
-            tr.translation = [p.x, p.y, p.z];
-            tr.rotation = Quat::from_xyzw(r.x, r.y, r.z, r.w).to_array();
-        }
-    }
+fn kinematic_target(pose: Pose, config: RigidBody3D, dt: f32) -> Pose {
+    let angular = Vec3::from_array(std::array::from_fn(|i| if config.lock_rotation[i] { 0.0 } else { config.angular_velocity[i] }));
+    Pose::from_parts(pose.translation + Vec3::from_array(config.linear_velocity) * dt,
+        (Quat::from_scaled_axis(angular * dt) * pose.rotation).normalize())
+}
+
+/// Store authoring settings and immediately apply their sanitized gravity.
+pub fn set_physics_settings_3d(world: &mut World, settings: PhysicsSettings3D) {
+    world.insert_resource(settings);
+    if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld3D>() { physics.apply_settings(settings); }
+}
+
+/// Clear the simulation and event stream while applying the supplied scene settings.
+/// The host owns the shared fixed-step clock and can synchronize the restored scene afterward.
+pub fn reset_physics_3d(world: &mut World, settings: PhysicsSettings3D) {
+    world.insert_resource(PhysicsWorld3D::default());
+    world.insert_resource(PhysicsEvents3D::default());
+    set_physics_settings_3d(world, settings);
+}
+
+/// Register or refresh bodies, colliders and joints at F0 without stepping or publishing events.
+pub fn sync_bodies_and_colliders_3d(world: &mut World) {
+    let mut query = world.query_filtered::<_, PhysicsEntities>();
+    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| {
+        physics.synchronize(world, &mut query, None, &mut Vec::new());
+        physics.refresh_queries();
+    });
+}
+
+pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery3D) {
+    let dt = world.resource::<Time>().fixed_dt.max(1e-4);
+    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| {
+        let mut transitions = Vec::new();
+        physics.synchronize(world, query, Some(dt), &mut transitions);
+        let collector = EventCollector3D::default();
+        physics.step_rapier_3d(dt, &collector);
+        physics.collect_events(collector, &mut transitions);
+        world.resource_mut::<PhysicsEvents3D>().append_step(transitions, &physics.orders);
+        physics.writeback(world);
+        physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+    });
 }

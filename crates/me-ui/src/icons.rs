@@ -42,6 +42,7 @@ pub mod lucide {
     pub const SQUARE_DASHED: char = '\u{e1ca}';
     pub const LOCATE_FIXED: char = '\u{e1da}';
     pub const GLOBE: char = '\u{e0eb}';
+    pub const MAP_PIN: char = '\u{e114}';
     pub const MAGNET: char = '\u{e2b4}';
     pub const GRID_3X3: char = '\u{e0ec}';
     pub const MAXIMIZE_2: char = '\u{e116}';

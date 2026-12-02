@@ -1,8 +1,9 @@
 //! Decode typed host requests and append writes to the active invocation.
 
 use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
-use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi};
+use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
 use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
+use crate::joints_3d_host;
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
@@ -47,7 +48,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let group_field = GroupField::setter(op);
     let image_field = ImageFillApi::setter(op);
     let camera_field = CameraFollowApi::setter(op);
-    if b.is_some() || group_field.is_some() || image_field.is_some() || camera_field.is_some() {
+    if b.is_some() || group_field.is_some() || image_field.is_some() || camera_field.is_some() || joints_3d_host::is_write(op) {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
         let parsed = if let Some(field) = group_field {
             canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
@@ -66,6 +67,11 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 let command = field.parse(ctx, value, notify, camera, |target| snapshot.entities.get(&target)?.stable_id)?;
                 Ok(camera.filter(|entity| snapshot.entities.contains_key(entity))
                     .zip(command).map(|(entity, command)| StagedOp::Runtime(entity, ScriptRuntimeCommand::CameraFollow(command))))
+            })
+        } else if joints_3d_host::is_write(op) {
+            (if a.is_null() { Ok(None) } else if a.is_undefined() { Ok(entity) } else { joints_3d_host::entity_ref(ctx, a).map(Some) }).and_then(|owner| {
+                let command = joints_3d_host::parse_write(ctx, op, value, owner, |body| snapshot.entities.get(&body)?.stable_id)?;
+                Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::Joint3D(command))))
             })
         } else {
             parse_target(ctx, a, entity).and_then(|target| {
@@ -94,6 +100,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         },
         "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
         "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
@@ -102,6 +109,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         "getFixedJoint2D" => state.and_then(|entry| entry.fixed_joint.as_deref())
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
         "getHingeJoint2D" => state.and_then(|entry| entry.hinge_joint.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
+        "getFixedJoint3D" => state.and_then(|entry| entry.fixed_joint_3d.as_deref())
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
+        "getHingeJoint3D" => state.and_then(|entry| entry.hinge_joint_3d.as_deref())
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |joint| joint.to_js(ctx).map(Object::into_value)),
         "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into_js(ctx),
         "getCanvasSize" => state.and_then(|entry| entry.canvas_size)
@@ -114,7 +125,7 @@ fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Re
     value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| value.into_js(ctx))
 }
 
-fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
+pub(super) fn valid_invocation(invocation: Option<&Invocation>, token: u32) -> Option<&Invocation> {
     invocation.filter(|invocation| token == 0 || invocation.token == token)
 }
 
@@ -154,6 +165,10 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
         let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
         return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
+    }
+    if op == "setCollisionMask3D" {
+        let mask = unsigned_mask(ctx, value)?;
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::CollisionMask3D(mask))));
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {

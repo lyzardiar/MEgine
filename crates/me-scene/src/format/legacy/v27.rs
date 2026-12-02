@@ -1,0 +1,186 @@
+//! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
+
+use crate::format::*;
+use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
+
+macro_rules! entity_v27 {
+    ($name:ident { $($(#[$attr:meta])* $extra:ident: $type:ty,)* }) => {
+        #[derive(Archive, Deserialize, Serialize)]
+        struct $name {
+            stable_id: u64,
+            name: String,
+            tag: String,
+            active: bool,
+            layer: u8,
+            is_static: bool,
+            parent_id: Option<u64>,
+            sibling_index: u32,
+            translation: [f32; 3],
+            rotation: [f32; 4],
+            scale: [f32; 3],
+            mesh: Option<SerializedMeshRenderer>,
+            camera: Option<SerializedCamera3D>,
+            dir_light: Option<SerializedDirLight>,
+            point_light: Option<SerializedPointLight>,
+            sprite: Option<SerializedSpriteRenderer>,
+            rect_transform: Option<SerializedRectTransform>,
+            ui_canvas: Option<SerializedUiCanvas>,
+            canvas_scaler: Option<CanvasScaler>,
+            ui_image: Option<SerializedUiImage>,
+            ui_text: Option<SerializedUiText>,
+            ui_button: Option<SerializedUiButton>,
+            rigid_body_2d: Option<RigidBody2D>,
+            collider_2d: Option<Collider2D>,
+            tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
+            animation_player_2d: Option<SerializedAnimationPlayer2D>,
+            layout_group: Option<UiLayoutGroup>,
+            layout_element: Option<UiLayoutElement>,
+            grid_2d: Option<SerializedGrid2D>,
+            tilemap: Option<SerializedTilemap>,
+            ui_rect_mask_2d: Option<SerializedRectMask2D>,
+            ui_scroll_rect: Option<SerializedScrollRect>,
+            ui_input_field: Option<SerializedUiInputField>,
+            ui_navigation: Option<SerializedUiNavigation>,
+            scripts: Vec<ScriptSlot>,
+            scripts_next_slot_id: Option<u32>,
+            light_2d: Option<SerializedLight2D>,
+            shadow_caster_2d: Option<SerializedShadowCaster2D>,
+            particle_system_2d: Option<SerializedParticleSystem2D>,
+            content_size_fitter: Option<ContentSizeFitter>,
+            ui_slider: Option<SerializedUiSlider>,
+            ui_toggle: Option<SerializedUiToggle>,
+            ui_toggle_group: Option<UiToggleGroup>,
+            ui_dropdown: Option<SerializedUiDropdown>,
+            ui_canvas_group: Option<SerializedCanvasGroup>,
+            fixed_joint_2d: Option<SerializedFixedJoint2D>,
+            hinge_joint_2d: Option<SerializedHingeJoint2D>,
+            skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
+            sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+            camera_follow_2d: Option<SerializedCameraFollow2D>,
+            rigid_body_3d: Option<RigidBody3D>,
+            collider_3d: Option<Collider3D>,
+            $($(#[$attr])* $extra: $type,)*
+        }
+
+        impl $name {
+            fn into_current(self, prefab_link: Option<crate::SerializedPrefabLink>,
+                fixed_joint_3d: Option<SerializedFixedJoint3D>, hinge_joint_3d: Option<SerializedHingeJoint3D>) -> EntityRecord {
+                EntityRecord {
+                    stable_id: self.stable_id,
+                    name: self.name,
+                    tag: self.tag,
+                    active: self.active,
+                    layer: self.layer,
+                    is_static: self.is_static,
+                    parent_id: self.parent_id,
+                    sibling_index: self.sibling_index,
+                    translation: self.translation,
+                    rotation: self.rotation,
+                    scale: self.scale,
+                    mesh: self.mesh,
+                    camera: self.camera,
+                    dir_light: self.dir_light,
+                    point_light: self.point_light,
+                    sprite: self.sprite,
+                    rect_transform: self.rect_transform,
+                    ui_canvas: self.ui_canvas,
+                    canvas_scaler: self.canvas_scaler,
+                    ui_image: self.ui_image,
+                    ui_text: self.ui_text,
+                    ui_button: self.ui_button,
+                    rigid_body_2d: self.rigid_body_2d,
+                    collider_2d: self.collider_2d,
+                    tilemap_collider_2d: self.tilemap_collider_2d,
+                    animation_player_2d: self.animation_player_2d,
+                    layout_group: self.layout_group,
+                    layout_element: self.layout_element,
+                    grid_2d: self.grid_2d,
+                    tilemap: self.tilemap,
+                    ui_rect_mask_2d: self.ui_rect_mask_2d,
+                    ui_scroll_rect: self.ui_scroll_rect,
+                    ui_input_field: self.ui_input_field,
+                    ui_navigation: self.ui_navigation,
+                    scripts: self.scripts,
+                    scripts_next_slot_id: self.scripts_next_slot_id,
+                    light_2d: self.light_2d,
+                    shadow_caster_2d: self.shadow_caster_2d,
+                    particle_system_2d: self.particle_system_2d,
+                    content_size_fitter: self.content_size_fitter,
+                    ui_slider: self.ui_slider,
+                    ui_toggle: self.ui_toggle,
+                    ui_toggle_group: self.ui_toggle_group,
+                    ui_dropdown: self.ui_dropdown,
+                    ui_canvas_group: self.ui_canvas_group,
+                    fixed_joint_2d: self.fixed_joint_2d,
+                    hinge_joint_2d: self.hinge_joint_2d,
+                    skinned_mesh_3d: self.skinned_mesh_3d,
+                    sprite_skin_2d: self.sprite_skin_2d,
+                    camera_follow_2d: self.camera_follow_2d,
+                    rigid_body_3d: self.rigid_body_3d,
+                    collider_3d: self.collider_3d,
+                    snapshot_record_id: None, prefab_link, fixed_joint_3d, hinge_joint_3d,
+                }
+            }
+        }
+    };
+}
+
+entity_v27!(PrefabEntityV27 {
+    #[rkyv(with = rkyv::with::Skip)] snapshot_record_id: Option<u64>,
+    prefab_link: Option<crate::SerializedPrefabLink>,
+});
+
+entity_v27!(JointEntityV27 {
+    fixed_joint_3d: Option<SerializedFixedJoint3D>,
+    hinge_joint_3d: Option<SerializedHingeJoint3D>,
+    #[rkyv(with = rkyv::with::Skip)] snapshot_record_id: Option<u64>,
+});
+
+#[derive(Archive, Deserialize, Serialize)]
+struct PrefabSceneV27 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettings2D,
+    physics_3d: PhysicsSettings3D,
+    entities: Vec<PrefabEntityV27>,
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+struct JointSceneV27 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettings2D,
+    physics_3d: PhysicsSettings3D,
+    entities: Vec<JointEntityV27>,
+}
+
+pub(in crate::format) fn decode_bin_v27(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    // Both candidates used this header. Resolve an overlapping structural decode by
+    // checking the original payload against each writer's exact archived layout.
+    let prefab = rkyv::from_bytes::<PrefabSceneV27, Error>(payload);
+    let joints = rkyv::from_bytes::<JointSceneV27, Error>(payload);
+    let (prefab, joints) = match (prefab, joints) {
+        (Ok(prefab), Ok(joints)) if !prefab.entities.is_empty() => {
+            let matches_prefab = rkyv::to_bytes::<Error>(&prefab).is_ok_and(|bytes| bytes.as_slice() == payload);
+            let matches_joints = rkyv::to_bytes::<Error>(&joints).is_ok_and(|bytes| bytes.as_slice() == payload);
+            match (matches_prefab, matches_joints) {
+                (true, false) => (Some(prefab), None),
+                (false, true) => (None, Some(joints)),
+                _ => return Err(SceneFormatError::Binary("ambiguous MSCENE27 scene layout".into())),
+            }
+        }
+        (Ok(prefab), _) => (Some(prefab), None),
+        (_, Ok(joints)) => (None, Some(joints)),
+        (Err(prefab), Err(joints)) => return Err(SceneFormatError::Binary(format!("invalid MSCENE27 scene (Prefab: {prefab}; joints: {joints})"))),
+    };
+    let scene = if let Some(scene) = prefab {
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+            entities: scene.entities.into_iter().map(|row| { let link = row.prefab_link.clone(); row.into_current(link, None, None) }).collect() }
+    } else {
+        let scene = joints.expect("one v27 layout decoded");
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+            entities: scene.entities.into_iter().map(|row| { let (fixed, hinge) = (row.fixed_joint_3d, row.hinge_joint_3d); row.into_current(None, fixed, hinge) }).collect() }
+    };
+    if scene.schema_version != 27 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(scene)
+}

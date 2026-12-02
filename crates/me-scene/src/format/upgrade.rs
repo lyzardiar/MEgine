@@ -1,6 +1,6 @@
 //! Convert older scene versions and prepare canonical archive values.
 
-use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, lighting_2d, particle_record_error, tilemap};
+use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, joints_3d, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage};
 use std::borrow::Cow;
@@ -54,11 +54,12 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
     canvas_group::normalize_records(&mut scene.entities);
     scene.normalize_script_records();
     canvas_bindings::normalize_standard_controls(&mut scene.entities);
+    joints_3d::normalize_bindings(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
     Ok(scene)
 }
 
-pub(super) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
+pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.ui_image.as_ref().is_some_and(|image| {
@@ -67,7 +68,7 @@ pub(super) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         }));
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
-            && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record))
+            && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record) && !joints_3d::has_joint(record))
     {
         tilemap::validate_records(&scene.entities)?;
         if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {

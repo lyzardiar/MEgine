@@ -87,11 +87,15 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
     if state.selected_asset.as_ref() != Some(&path) && crate::inspector_skinned_3d::is_model(&path) { state.insp_scroll = 0.0; }
+    if state.selected_asset.as_ref() != Some(&path) { state.sprite_normal_preview = Default::default(); }
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
+    use crate::sprite_importer::normal_map as normal;
+    if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
+    if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
     if crate::skinning_3d::edit_slider(state, app, id, t) || crate::lighting_2d_actions::slider(id, t, state, app) || crate::tool_state::frame_debugger_actions::slider(id, t, &mut state.tools.frame_dbg) || apply_inspector_slider(id, t, state, app) || apply_tool_slider(id, t, state, app) {
         return;
     }
@@ -110,10 +114,12 @@ pub fn handle_unity_command(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
-    if crate::script_debug_ui::command(state, name) { return true; }
+    if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
+    if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
     if crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
+        || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
         || handle_dock_widget_command(name, state)
@@ -340,7 +346,6 @@ pub fn handle_unity_command(
         "CreateCylinderBtn" => state.spawn_gameobject("cylinder", None, app),
         "CreatePlaneBtn" => state.spawn_gameobject("plane", None, app),
         "CreateQuadBtn" => state.spawn_gameobject("quad", None, app),
-        "CreatePhysicsBoxBtn" => state.spawn_gameobject("physics_box", None, app),
         "CreateDirLightBtn" => state.spawn_gameobject("dir_light", None, app),
         "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
         "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
@@ -359,10 +364,6 @@ pub fn handle_unity_command(
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),
-        "AddComp_RigidBody" => state.add_component_selected(app, "rigidbody"),
-        "AddComp_BoxCol" => state.add_component_selected(app, "collider_box"),
-        "AddComp_SphereCol" => state.add_component_selected(app, "collider_sphere"),
-        "AddComp_CapsuleCol" => state.add_component_selected(app, "collider_capsule"),
         "AddComp_AudioSrc" => state.add_component_selected(app, "audio_source"),
         "AddComp_AudioLst" => state.add_component_selected(app, "audio_listener"),
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
@@ -500,6 +501,7 @@ pub fn route_dynamic_click(
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
         "AssetRefreshBtn" => {
             state.refresh_assets();
+            state.reload_prefab_sources(app);
             state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
             return;
         }

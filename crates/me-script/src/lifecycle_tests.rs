@@ -18,6 +18,11 @@ mod image_fill_tests;
 
 #[path = "joints_2d_tests.rs"]
 mod joints_2d_tests;
+#[path = "joints_3d_tests.rs"]
+mod joints_3d_tests;
+
+#[path = "physics_3d_tests.rs"]
+mod physics_3d_tests;
 
 struct Project(PathBuf);
 

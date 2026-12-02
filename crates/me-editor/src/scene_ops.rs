@@ -10,11 +10,11 @@ use me_app::{App, Time};
 use me_audio::{AudioListener, AudioSource};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsWorld3D, RigidBody3D, reset_physics_2d, sync_bodies_and_colliders_2d};
+use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, scene_record_id, PrefabAsset, SceneActive,
-    SceneName, SceneOp, TransactionBatch, TransactionLog, SCENE_SCHEMA_VERSION,
+    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive,
+    SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use me_ui::DockTab;
 
@@ -59,10 +59,16 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
-        if self.is_playing { return 0.0; }
+        crate::prefab_input::finish(app, self, false);
+        crate::color_picker::cancel_linked_color_drag(app, self);
+        if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
+        crate::inspector_panel::prefab::apply::blur(self);
+        crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         crate::controls::scene_2d_gizmo_input::cancel_camera(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
+        crate::lighting_2d_input::finish(self, app, false);
+        self.sprite_normal_preview.drag = None;
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
@@ -80,13 +86,16 @@ impl EditorState {
         if self.console_clear_on_play {
             self.clear_console();
         }
+        crate::inspector_components::physics_3d::commit_field(self, app, false);
         crate::physics_2d::commit_field(self, app, false);
         crate::inspector_panel::script_actions::prepare_play(self, app);
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
+        reset_physics_3d(&mut app.world, snapshot.physics_3d);
         sync_bodies_and_colliders_2d(&mut app.world);
+        sync_bodies_and_colliders_3d(&mut app.world);
         self.edit_snapshot = Some((snapshot, authored_ids));
         self.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
@@ -123,6 +132,7 @@ impl EditorState {
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
+        sync_bodies_and_colliders_3d(&mut app.world);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();
@@ -167,6 +177,8 @@ impl EditorState {
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
+        crate::lighting_2d_input::finish(self, app, false);
+        self.sprite_normal_preview.drag = None;
         self.tile_brush.deactivate("Stop");
         if !self.is_playing {
             return 0.0;
@@ -182,7 +194,6 @@ impl EditorState {
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::script_ui::end_session(self, app);
-        reset_physics_worlds(app);
         let id_map = self
             .edit_snapshot
             .take()
@@ -190,7 +201,7 @@ impl EditorState {
                 let restored = restore_scene_snapshot(&mut app.world, &snapshot);
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
         if let Some(mut transactions) = self.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);
             app.world.insert_resource(transactions);
@@ -227,6 +238,7 @@ impl EditorState {
         self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
+        if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
         app.tick_edit_only();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
@@ -234,12 +246,15 @@ impl EditorState {
     }
 
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
+            | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         let label = batch.label.clone();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let res = log.apply(&mut app.world, batch);
         app.world.insert_resource(log);
         match res {
+            Ok((tx_id, spawned)) if tx_id == me_scene::transaction::NOOP_TRANSACTION_ID => Some(spawned),
             Ok((tx_id, spawned)) => {
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
@@ -247,6 +262,11 @@ impl EditorState {
                 Some(spawned)
             }
             Err(err) => {
+                if let me_scene::transaction::TxError::CannotDeletePrefabChildMember(bits) | me_scene::transaction::TxError::PrefabTopologyLocked(bits) = &err
+                    && let Some(entity) = Entity::try_from_bits(*bits) {
+                    crate::inspector_panel::prefab::prefab_ops::topology_feedback(self, entity);
+                    return None;
+                }
                 self.log("ERR", format!("Tx `{label}` failed: {err}"));
                 None
             }
@@ -254,6 +274,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         if self.tile_brush.cancel("Undo") { return None; }
@@ -277,6 +298,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
         self.tile_brush.clear_feedback();
@@ -430,6 +452,10 @@ impl EditorState {
     }
 
     pub fn cut_selected_entity(&mut self, app: &mut App) {
+        if let Some(entity) = self.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
+            crate::inspector_panel::prefab::prefab_ops::topology_feedback(self, entity);
+            return;
+        }
         self.copy_selected_entity(app);
         self.delete_selected(app);
     }
@@ -464,21 +490,20 @@ impl EditorState {
 
     pub fn save_selected_as_prefab(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
-        let snap = capture_scene_snapshot(&mut app.world, "PrefabCapture");
-        let Some(mut rec) = snap.entities.into_iter().find(|r| r.stable_id == e.to_bits()) else { return };
-        rec.parent_id = None;
-        let name = rec.name.clone();
-        let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.clone(), entities: vec![rec] };
-        let dir = self.assets_root.join("Prefabs");
-        let _ = std::fs::create_dir_all(&dir);
-        let out = dir.join(format!("{name}.prefab.ron"));
-        if let Ok(txt) = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())
-            && std::fs::write(&out, txt).is_ok()
-        {
-            self.refresh_assets();
-            self.selected_asset = Some(out.clone());
-            self.log("INFO", format!("Saved Prefab -> '{}'", self.asset_rel(&out)));
-        }
+        if self.is_playing || !app.world.contains_resource::<TransactionLog>() { return; }
+        let name = app.world.get::<SceneName>(e).map_or("Entity", |name| name.0.as_str());
+        if name.contains(['/', '\\']) { self.log("ERR", "Prefab name must be a file name"); return; }
+        let out = self.assets_root.join("Prefabs").join(format!("{name}.prefab.ron"));
+        let relative = self.rel_path(&out);
+        let saved = match save_prefab_subtree(&mut app.world, e, &self.project_root, &relative) {
+            Ok(saved) => saved,
+            Err(error) => { self.log("ERR", format!("Save Prefab {relative} failed: {error}")); return; }
+        };
+        let batch = TransactionBatch { label: "Save As Prefab".into(), ops: vec![SceneOp::SetPrefabLinks(saved.links)] };
+        if self.commit_tx(app, batch).is_none() { return; }
+        self.refresh_assets();
+        self.selected_asset = Some(saved.asset.path);
+        self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 
     pub fn unparent_selected(&mut self, app: &mut App) {
@@ -692,7 +717,7 @@ impl EditorState {
 
     pub(crate) fn apply_loaded_orca_scene(&mut self, app: &mut App, loaded: asset_import::LoadedOrcaScene) {
         self.warn_scene_replacement(app);
-        reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
+        reset_physics_worlds(app);
         self.reset_scene_editor_state(app);
         me_scene::skinning_3d::clear_skinning_document(&mut app.world);
         self.active_scene_name = loaded.title.clone();
@@ -820,8 +845,11 @@ impl EditorState {
     }
 }
 
+#[cfg(test)]
+#[path = "scene_physics_3d_tests.rs"]
+mod physics_3d_tests;
+
 pub(crate) fn reset_physics_worlds(app: &mut App) {
-    let gravity = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.gravity).unwrap_or(Vec3::new(0.0, -9.81, 0.0));
-    app.world.insert_resource(PhysicsWorld3D { gravity, ..Default::default() });
+    reset_physics_3d(&mut app.world, PhysicsSettings3D::default());
     reset_physics_2d(&mut app.world, PhysicsSettings2D::default());
 }

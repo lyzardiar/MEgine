@@ -8,7 +8,6 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
-use me_physics::{Collider3D, RigidBody3D};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -269,8 +268,6 @@ pub enum LightingTab {
 #[derive(Default)]
 pub struct PlayModeRuntimeBackup {
     pub selected_stable_id: Option<u64>,
-    pub rigid_bodies: Vec<(u64, RigidBody3D)>,
-    pub colliders: Vec<(u64, Collider3D)>,
     pub audio_sources: Vec<(u64, AudioSource)>,
     pub audio_listeners: Vec<u64>,
     pub timelines: Vec<(u64, TimelinePlayer)>,
@@ -288,12 +285,6 @@ impl PlayModeRuntimeBackup {
             for ent in arch.entities() {
                 let e = ent.id();
                 let bits = e.to_bits();
-                if let Some(&rb) = app.world.get::<RigidBody3D>(e) {
-                    out.rigid_bodies.push((bits, rb));
-                }
-                if let Some(&col) = app.world.get::<Collider3D>(e) {
-                    out.colliders.push((bits, col));
-                }
                 if let Some(src) = app.world.get::<AudioSource>(e) {
                     out.audio_sources.push((bits, src.clone()));
                 }
@@ -313,16 +304,6 @@ impl PlayModeRuntimeBackup {
     }
 
     pub fn restore(self, app: &mut App, id_map: &HashMap<u64, Entity>) -> Option<Entity> {
-        for (bits, rb) in self.rigid_bodies {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(rb);
-            }
-        }
-        for (bits, col) in self.colliders {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(col);
-            }
-        }
         for (bits, src) in self.audio_sources {
             if let Some(&e) = id_map.get(&bits) {
                 app.world.entity_mut(e).insert(src);
@@ -451,6 +432,7 @@ pub struct ToolWindowState {
 
 impl Default for ToolWindowState {
     fn default() -> Self {
+        let env = me_render::SceneEnvironment::default();
         Self {
             frame_dbg: Default::default(),
             prof_frame_counter: 1,
@@ -478,17 +460,17 @@ impl Default for ToolWindowState {
             light_scroll: 0.0,
             light_scroll_max: Cell::new(0.0),
             light_folded: HashSet::new(),
-            ambient_intensity: 1.0,
-            fog_enabled: false,
-            fog_color: [0.42, 0.48, 0.58, 1.0],
-            fog_density: 0.015,
-            ibl_intensity: 1.0,
-            bloom_enabled: true,
-            bloom_intensity: 0.18,
-            bloom_threshold: 1.45,
-            ssao_enabled: true,
-            ssao_radius: 0.38,
-            exposure_ev: 0.0,
+            ambient_intensity: env.ambient_intensity,
+            fog_enabled: env.fog_enabled,
+            fog_color: [env.fog_color[0], env.fog_color[1], env.fog_color[2], 1.0],
+            fog_density: env.fog_density,
+            ibl_intensity: env.ibl_intensity,
+            bloom_enabled: env.bloom_enabled,
+            bloom_intensity: env.bloom_intensity,
+            bloom_threshold: env.bloom_threshold,
+            ssao_enabled: env.ssao_enabled,
+            ssao_radius: env.ssao_radius,
+            exposure_ev: env.exposure_ev,
             play_backup: None,
         }
     }

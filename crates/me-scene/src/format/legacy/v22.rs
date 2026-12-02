@@ -24,7 +24,7 @@ use me_render::SpriteRenderer;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
-enum DrawModeV22 { Simple, Sliced, Tiled, Filled }
+pub(super) enum DrawModeV22 { Simple, Sliced, Tiled, Filled }
 
 impl From<DrawModeV22> for SpriteDrawMode {
     fn from(mode: DrawModeV22) -> Self {
@@ -96,7 +96,7 @@ impl From<SpriteV22> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(),
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0,
         }
     }
 }
@@ -175,7 +175,7 @@ impl From<EntityV22> for EntityRecord {
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: None, snapshot_record_id: None,
+            camera_follow_2d: None, rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
         }
     }
 }
@@ -193,6 +193,7 @@ pub(in crate::format) fn decode_bin_v22(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 22 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: 22, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
+        physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }

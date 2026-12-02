@@ -84,17 +84,17 @@ fn verify(output: &Path) -> Result {
     require(failed == 0, format!("{failed} checks failed; see summary.json"))
 }
 
-struct Editor {
-    app: App,
-    state: EditorState,
-    controls: EditorInputController,
-    compositor: EditorCompositor,
-    gpu: Arc<GpuDevice>,
+pub(super) struct Editor {
+    pub(super) app: App,
+    pub(super) state: EditorState,
+    pub(super) controls: EditorInputController,
+    pub(super) compositor: EditorCompositor,
+    pub(super) gpu: Arc<GpuDevice>,
     size: [u32; 2],
 }
 
 impl Editor {
-    fn new(project: &Path, gpu: Arc<GpuDevice>) -> Self {
+    pub(super) fn new(project: &Path, gpu: Arc<GpuDevice>) -> Self {
         let target = OffscreenCaptureTarget::new(&gpu, 1, 1);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::for_project(project.to_owned(), project.join("assets"));
@@ -107,7 +107,7 @@ impl Editor {
         editor
     }
 
-    fn layout(&mut self, [w, h]: [u32; 2], inspector: f32) {
+    pub(super) fn layout(&mut self, [w, h]: [u32; 2], inspector: f32) {
         let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
         let left = 120.0_f32.max((w as f32 - 3.0) * 0.10);
         let available = w as f32 - left - 6.0;
@@ -127,23 +127,23 @@ impl Editor {
         Ok(())
     }
 
-    fn entity(&mut self, name: &str) -> Result<Entity> {
+    pub(super) fn entity(&mut self, name: &str) -> Result<Entity> {
         self.app.world.query::<(Entity, &SceneName)>().iter(&self.app.world)
             .find_map(|(entity, value)| (value.0 == name).then_some(entity)).ok_or_else(|| format!("missing scene entity {name}").into())
     }
 
-    fn select(&mut self, name: &str) -> Result<Entity> {
+    pub(super) fn select(&mut self, name: &str) -> Result<Entity> {
         let entity = self.entity(name)?;
         self.state.focus_panel = FocusPanel::Hierarchy;
         self.state.select_entity(Some(entity), &self.app);
         Ok(entity)
     }
 
-    fn tree(&mut self) -> UiTree {
+    pub(super) fn tree(&mut self) -> UiTree {
         crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0] as f32, self.size[1] as f32)
     }
 
-    fn click(&mut self, id: &str) -> Result {
+    pub(super) fn click(&mut self, id: &str) -> Result {
         let tree = self.reveal_control(id)?;
         let at = checked_hit(&tree, id, id)?;
         self.click_at(at);
@@ -170,7 +170,7 @@ impl Editor {
         Ok(tree)
     }
 
-    fn click_at(&mut self, [x, y]: [f32; 2]) {
+    pub(super) fn click_at(&mut self, [x, y]: [f32; 2]) {
         for edge in [ElementState::Pressed, ElementState::Released] {
             let tree = self.tree();
             self.controls.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
@@ -181,7 +181,7 @@ impl Editor {
         self.app.tick_edit_only();
     }
 
-    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+    pub(super) fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
         self.controls.modifiers = modifiers;
         for pressed in [true, false] {
             self.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut self.state, &mut self.app, None);
@@ -198,9 +198,9 @@ impl Editor {
         Ok(())
     }
 
-    fn snapshot(&mut self) -> SceneAsset { capture_scene_document(&mut self.app.world, "Lighting2D Verification") }
+    pub(super) fn snapshot(&mut self) -> SceneAsset { capture_scene_document(&mut self.app.world, "Lighting2D Verification") }
 
-    fn history(&self) -> (usize, usize) {
+    pub(super) fn history(&self) -> (usize, usize) {
         let log = self.app.world.resource::<TransactionLog>();
         (log.undo_len(), log.redo_len())
     }
@@ -209,7 +209,7 @@ impl Editor {
         self.compositor.capture_game(&mut self.app, &mut self.state, UiRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 })
     }
 
-    fn render(&mut self, tree: &UiTree, size: [u32; 2]) -> Result<image::RgbaImage> {
+    pub(super) fn render(&mut self, tree: &UiTree, size: [u32; 2]) -> Result<image::RgbaImage> {
         let target = OffscreenCaptureTarget::new(&self.gpu, size[0], size[1]);
         let paint = self.compositor.collect_ui_paint(tree);
         let (scene, preview, game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
