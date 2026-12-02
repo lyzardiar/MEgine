@@ -17,6 +17,7 @@ mod canvas_input;
 mod native_canvas;
 #[cfg(windows)]
 mod native_screen_reader;
+mod screen_reader_tree;
 mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;

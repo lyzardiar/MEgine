@@ -53,4 +53,4 @@ New-Item -ItemType Directory -Force $proof | Out-Null
 
 `$editor` 和 `$player` 为同源候选程序的路径。示例预期四帧累计点击为 `0 → 1 → 2 → 2`，初始昵称裁剪后高 `24 px`，末帧音量钳位到 `10`。完整 SR-01～06 使用共享夹具真值和对应宿主驱动。
 
-Editor 命令加 `--canvas-screen-reader-evidence` 后，每帧额外记录 `evidence`。`tree_update` 是原生宿主交给 AccessKit 的完整 `TreeUpdate`，保留原始 ID、焦点和客户区物理矩形。`tree_diff` 按原始 ID 记录相邻两帧新增或变化的节点、撤销的 ID 以及前后焦点，首帧为 `null`。`viewport` 记录物理 Game 内容槽、渲染目标尺寸和 DPI。`callbacks` 按派发顺序记录实际触发的按钮、滑条、开关及输入框绑定事件与载荷。密码事件只有实体、类别和事件次数，树、差分和请求回执也省略密码载荷。既有报告字段和无证据参数的调用兼容原对账器。
+Editor 和 Player 命令均可加 `--canvas-screen-reader-evidence`，每帧额外记录 `evidence`。`tree_update` 是原生宿主交给 AccessKit 的完整 `TreeUpdate`，保留原始 ID、焦点和客户区物理矩形。Editor 使用 Game 分支，Player 使用原生窗口根。`tree_diff` 按原始 ID 记录相邻两帧新增或变化的节点、撤销的 ID 以及前后焦点，首帧为 `null`。`viewport` 记录客户区内容槽、渲染目标尺寸和 DPI。`client_origin_px` 记录回放的屏幕原点，原始树使用客户区坐标。`callbacks` 按派发顺序记录实际触发的按钮、滑条、开关及输入框绑定事件与载荷。密码事件只有实体、类别和事件次数，树、差分和请求回执也省略密码载荷。默认版本 1 报告可直接交给原对账器。
