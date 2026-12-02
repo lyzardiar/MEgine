@@ -48,9 +48,13 @@ impl Editor {
     pub fn path(&self, relative: &str) -> PathBuf { self.state.project_root.join(FIXTURE).join(relative) }
 
     pub fn open(&mut self, relative: &str) -> Result {
+        self.open_path(&self.path(relative))
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> Result {
         if self.state.is_playing { self.state.exit_play_mode(&mut self.app); }
         self.state.close_menus();
-        self.state.open_scene_document(&self.path(relative), &mut self.app)?;
+        self.state.open_scene_document(path, &mut self.app)?;
         self.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         self.app.tick_edit_only();
         Ok(())
@@ -179,8 +183,12 @@ impl Editor {
     }
 
     pub fn color(&mut self, value: [f32; 4]) -> Result {
-        self.field("Fold_Sprite", "OpenColor_Sprite")?;
-        self.click("OpenColor_Sprite")?;
+        self.color_field("Fold_Sprite", "OpenColor_Sprite", value)
+    }
+
+    pub fn color_field(&mut self, fold: &str, control: &str, value: [f32; 4]) -> Result {
+        self.field(fold, control)?;
+        self.click(control)?;
         node(&self.tree(), "ColorPickerPopover")?;
         // The picker submits individual channels. Feed a single exact RGBA sample to the same authoring callback.
         crate::color_picker::apply_color(&mut self.app, &mut self.state, value);
