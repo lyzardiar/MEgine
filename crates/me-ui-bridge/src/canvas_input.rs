@@ -23,8 +23,9 @@ use me_ui::pointer::{ButtonPointer, ButtonState, PointerAction, SelectableVisual
 use std::collections::{HashMap, HashSet};
 
 pub const MOUSE_POINTER_ID: u64 = 0;
+static NEXT_PLAY_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CanvasReceiver {
     pub entity: Entity,
     pub canvas: Entity,
@@ -144,6 +145,11 @@ pub struct CanvasRuntime {
     new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
     pub(crate) visual_subpass: bool,
     pub(crate) standard: StandardControls,
+    pub(crate) a11y_session: u64,
+    pub(crate) a11y_input_epoch: u64,
+    pub(crate) confirmed_this_tick: HashSet<Entity>,
+    pub(crate) semantic_confirmed_this_tick: HashSet<Entity>,
+    pub(crate) semantic_clicks: Vec<CanvasClick>,
 }
 
 impl CanvasRuntime {
@@ -168,6 +174,7 @@ impl CanvasRuntime {
         let view = view.into();
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
+            self.a11y_input_epoch += 1;
             self.cancel_all(CanvasCancelReason::ViewChanged);
             self.reset_dropdown(world);
             self.clear_focus();
@@ -337,6 +344,7 @@ impl CanvasRuntime {
 
     /// Cancel pointer capture and preedit without reverting committed values.
     pub fn focus_lost(&mut self, world: &World) {
+        self.a11y_input_epoch += 1;
         self.cancel_all(CanvasCancelReason::Host);
         self.reset_dropdown(world);
         self.clear_focus();
@@ -366,6 +374,8 @@ impl CanvasRuntime {
     pub fn input_history(&self, world: &World, entity: Entity) -> CanvasInputHistory { self.inputs.history(world, entity) }
     pub fn ime_cursor_area(&self, world: &World) -> Option<UiRect> { self.inputs.ime_cursor_area(&self.frame, world) }
     pub fn click_count(&self, button: Entity) -> u32 { self.history.get(&button).map_or(0, ButtonHistory::count) }
+
+    pub(crate) fn total_clicks(&self) -> u64 { self.history.values().map(|history| u64::from(history.count())).sum() }
 
     pub fn hovered_input(&self, world: &World) -> Option<Entity> {
         let pointer = self.pointers.get(&MOUSE_POINTER_ID)?;
@@ -419,6 +429,11 @@ impl CanvasRuntime {
     }
 
     pub fn reset_interaction(&mut self) {
+        self.a11y_session = NEXT_PLAY_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.a11y_input_epoch += 1;
+        self.confirmed_this_tick.clear();
+        self.semantic_confirmed_this_tick.clear();
+        self.semantic_clicks.clear();
         self.standard = StandardControls::default();
         self.cancel_pointer();
         self.history.clear();
@@ -447,8 +462,14 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn dispatch_button_click(&mut self, world: &mut World, entity: Entity) -> (CanvasClick, bool) {
+        self.record_confirmation(entity);
         let canvas = self.frame.node(entity).map(|node| node.canvas);
         self.history.entry(entity).or_default().dispatch(world, entity, canvas)
+    }
+
+    pub(crate) fn record_confirmation(&mut self, entity: Entity) {
+        self.confirmed_this_tick.insert(entity);
+        if self.nav.submit.is_some_and(|latch| latch.entity == entity) { self.nav.submit = None; }
     }
 
     pub(crate) fn pointer_press_active(&self) -> bool { self.pointers.values().any(|pointer| pointer.left_down) }

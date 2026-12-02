@@ -164,22 +164,44 @@ impl CanvasFrame {
     }
 
     fn mask_has_pixel(&self, node: &CanvasNode, rect: UiRect) -> Option<bool> {
+        let (_, [left, top, right, bottom]) = self.mask_pixel_region(node, rect)?;
+        if left < right && top < bottom && self.mask_pixel_passes(node, left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
+        Some((top..bottom).any(|y| (left..right).any(|x| self.mask_pixel_passes(node, x, y))))
+    }
+
+    /// Bounds of the effective sampled mask coverage, including nested masks and rect clips.
+    pub(crate) fn mask_screen_bounds(&self, node: &CanvasNode, rect: UiRect) -> Option<UiRect> {
+        if node.hit_mask.is_none() { return Some(rect); }
+        if !self.mask_visible(node, rect) { return None; }
+        let (rect, [left, top, right, bottom]) = self.mask_pixel_region(node, rect)?;
+        let rows = |y| (left..right).any(|x| self.mask_pixel_passes(node, x, y));
+        let first_y = (top..bottom).find(|&y| rows(y))?;
+        let last_y = (first_y..bottom).rfind(|&y| rows(y))?;
+        let cols = |x| (first_y..=last_y).any(|y| self.mask_pixel_passes(node, x, y));
+        let first_x = (left..right).find(|&x| cols(x))?;
+        let last_x = (first_x..right).rfind(|&x| cols(x))?;
+        let viewport = self.view()?.viewport;
+        let [x, y] = viewport.target_to_window([first_x as f32, first_y as f32])?;
+        let [right, bottom] = viewport.target_to_window([last_x as f32 + 1.0, last_y as f32 + 1.0])?;
+        intersect_rect(rect, UiRect { x, y, width: right - x, height: bottom - y })
+    }
+
+    fn mask_pixel_region(&self, node: &CanvasNode, rect: UiRect) -> Option<(UiRect, [u32; 4])> {
         let rect = self.masks.chain(node.hit_mask).try_fold(rect, |rect, mask| {
             mask.has_alpha.then(|| intersect_rect(rect, mask.window_bounds)).flatten()
         })?;
         let viewport = self.view()?.viewport;
         let min = viewport.window_to_target_unbounded([rect.x, rect.y])?;
         let max = viewport.window_to_target_unbounded([rect.x + rect.width, rect.y + rect.height])?;
-        let [left, top] = min.map(|v| (v - 0.5).ceil().max(0.0) as u32);
-        let [right, bottom] = max.map(|v| (v - 0.5).ceil().max(0.0) as u32);
+        let pixel = |v: f32| (v - 0.5).ceil().max(0.0) as u32;
+        Some((rect, [pixel(min[0]), pixel(min[1]), pixel(max[0]), pixel(max[1])]))
+    }
+
+    fn mask_pixel_passes(&self, node: &CanvasNode, x: u32, y: u32) -> bool {
         let projection = self.roots[node.root_index].projection;
-        let passes = |x, y| {
-            let pixel = [x as f32 + 0.5, y as f32 + 0.5];
-            projection.unproject(pixel.into()).and_then(|sample| self.local_at(node, pixel, Some(pixel), sample))
-                .is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
-        };
-        if left < right && top < bottom && passes(left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
-        Some((top..bottom).any(|y| (left..right).any(|x| passes(x, y))))
+        let pixel = [x as f32 + 0.5, y as f32 + 0.5];
+        projection.unproject(pixel.into()).and_then(|sample| self.local_at(node, pixel, Some(pixel), sample))
+            .is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
     }
 }
 

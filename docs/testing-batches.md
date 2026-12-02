@@ -6141,3 +6141,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
+
+## Canvas 读屏共享语义与回放（`subtask_ebe0fbc4`）
+
+- `crates/me-ui-bridge/src/canvas_a11y.rs`、`canvas_a11y/`、`canvas_replay.rs` 与共享 Canvas 输入、焦点、遮罩及控件通道提供 Overlay AccessKit 树、线程安全门禁、无载荷回执和兼容输入脚本的跨帧回放。[Editor 与 Player 接线和 RON 协议](designs/canvas-screen-reader-bridge.md)
+- 单包无头验证 `cargo test -p me-ui-bridge --lib --message-format=short -q -- canvas_a11y:: canvas_focus_tests:: canvas_mask::tests:: canvas_controls_tests:: canvas_slider::tests:: canvas_toggle::tests::` 退出 0，38 项通过，其中新增读屏用例 7 项。覆盖四类控件和密码、阅读序、客户端偏移及 DPI、Alpha 裁剪和失效闭锁、焦点恢复、确认去重、滑条合并及 IME。夹具边界断言容差为 0.0001 物理像素。
+- 合流待测为 Windows Editor／Player 同源离屏 SR-01～06，核对 Game 捕获、UIA 客户区换算和撤树、双端请求回执及真实事件计数。原生属性映射与 Narrator 双端由对应宿主及验收单核对。风险集中在宿主门控切换时序、坐标系转换和动作派发阶段。主程序在合流更新 `Cargo.lock`。

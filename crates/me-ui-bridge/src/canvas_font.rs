@@ -9,7 +9,7 @@ use me_asset::{FontAssetIndex, FontAssetIssue};
 use me_base::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 use me_gpu::{GlyphAtlas, GpuDevice};
 use me_project::ProjectFontSettings;
-use me_scene::{CanvasBindingSlot, SceneName, UiDropdown, UiInputField, UiText};
+use me_scene::{CanvasBindingSlot, InputContentType, SceneName, UiDropdown, UiInputField, UiText};
 use me_ui::{CachedLayout, CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, MissingGlyphDiagnostic, ShapedTextMetrics, TextEngine, UiRect};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -303,10 +303,11 @@ pub(crate) fn layout_text_overrides<'a>(world: &'a World, entities: &[Entity], i
         if let Some(field) = world.get::<UiInputField>(owner) && let Ok(entity) = CanvasBindingSlot::InputText.resolve(world, owner)
             && let Some(text) = world.get::<UiText>(entity)
         {
-            let display = fonts.with_text(|engine| {
+            // Intrinsic layout can affect public bounds. Keep password geometry independent of its value and preedit.
+            let display = if field.content_type == InputContentType::Password { "M".into() } else { fonts.with_text(|engine| {
                 if let Some(inputs) = inputs { inputs.layout_display(owner, field, engine, fonts.query(Some(entity))) }
                 else { crate::canvas_input_field::input_display(field, None, engine, fonts.query(Some(entity))).0.text }
-            });
+            }) };
             overrides.insert(entity, LayoutTextOverride { display: display.into(), layout: input_text_layout(text, field, false), edit: true });
         }
     }

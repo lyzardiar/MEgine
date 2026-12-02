@@ -164,9 +164,11 @@ impl CanvasRuntime {
         if let Some(receiver) = clicked.filter(|_| button_capture && !consumed_scroll && !consumed_input) {
             self.pointer_focus(world, receiver.entity, false);
             self.pointer_clicked = true;
-            let (click, layout_changed) = self.dispatch_button_click(world, receiver.entity);
-            event.click = Some(click);
-            event.layout_changed |= layout_changed;
+            if !self.semantic_confirmed_this_tick.contains(&receiver.entity) {
+                let (click, layout_changed) = self.dispatch_button_click(world, receiver.entity);
+                event.click = Some(click);
+                event.layout_changed |= layout_changed;
+            }
         }
         if event.layout_changed && let Some(view) = view { self.layout_frame(world, view); }
         if let Some(target) = scroll_target { event.scroll = self.store_scroll_position(world, target.receiver.entity); }
