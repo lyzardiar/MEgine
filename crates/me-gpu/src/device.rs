@@ -59,7 +59,10 @@ impl GpuDevice {
     #[cfg(target_os = "android")]
     pub fn new_for_android_surface(config: GpuDeviceConfig, window: Arc<winit::window::Window>) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
         let open = |backend, window| pollster::block_on(async {
-            let instance = instance_for_backends(backend);
+            let mut descriptor = wgpu::InstanceDescriptor { backends: backend, ..wgpu::InstanceDescriptor::new_without_display_handle() };
+            // Android emulator Vulkan drivers can crash while applying debug names during device creation.
+            descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+            let instance = wgpu::Instance::new(descriptor);
             let surface = instance.create_surface(window).map_err(|error| GpuError::Surface(error.to_string()))?;
             let gpu = Self::init_with_instance(instance, config, Some(&surface)).await?;
             Ok((gpu, surface))
