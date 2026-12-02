@@ -10,6 +10,7 @@ use crate::canvas_scroll::{self, CanvasScrollStatus, CanvasWheelResult, CanvasWh
 use crate::CanvasControlDiagnostic;
 use crate::canvas_slider::SliderPointer;
 use crate::canvas_standard_controls::{self, StandardControls};
+use crate::canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, LinkPointer};
 use me_scene::UiSlider;
 
 #[path = "canvas_pointer.rs"]
@@ -52,7 +53,7 @@ pub enum CanvasCancelReason {
     Wheel,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CanvasPointerEvent {
     pub view_id: u64,
     pub sample: CanvasPointerSample,
@@ -63,6 +64,8 @@ pub struct CanvasPointerEvent {
     pub point: Option<CanvasLocalPoint>,
     pub previous_point: Option<CanvasLocalPoint>,
     pub click: Option<CanvasClick>,
+    pub link_click: Option<CanvasLinkClick>,
+    pub link_cancel: Option<CanvasLinkCancel>,
     pub scroll: Option<CanvasScrollStatus>,
     pub consumed: bool,
     /// A click or scroll changed layout. Refresh extraction before presentation.
@@ -86,10 +89,11 @@ struct RoutedPointer {
     left_down: bool,
     slider: SliderPointer,
     standard_press: Option<(CanvasReceiver, [f32; 2])>,
+    link: LinkPointer,
 }
 
 impl RoutedPointer {
-    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.slider.captured_receiver()).or(self.standard_press.map(|press| press.0)).or(self.input_press).or_else(|| self.button.captured()) }
+    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.link.capture().map(|target| target.receiver)).or(self.slider.captured_receiver()).or(self.standard_press.map(|press| press.0)).or(self.input_press).or_else(|| self.button.captured()) }
 
     fn cancel_child(&mut self, view_id: u64, sample: CanvasPointerSample, reason: CanvasCancelReason) -> Option<CanvasPointerEvent> {
         let capture = self.input_press.take().or_else(|| self.standard_press.take().map(|press| press.0)).or_else(|| self.slider.cancel()).or_else(|| self.button.captured())?;
@@ -100,9 +104,16 @@ impl RoutedPointer {
     }
 
     fn cancel(&mut self, view_id: u64, sample: CanvasPointerSample, reason: CanvasCancelReason) -> CanvasPointerEvent {
-        let event = self.cancel_event(view_id, sample, self.capture(), reason);
+        let mut event = self.cancel_event(view_id, sample, self.capture(), reason);
+        event.link_cancel = self.link.cancel(CanvasLinkCancelReason::Host);
         *self = Self::default();
         event
+    }
+
+    fn link_cancel_event(&self, view_id: u64, sample: CanvasPointerSample, cancel: CanvasLinkCancel) -> CanvasPointerEvent {
+        let receiver = CanvasReceiver { entity: cancel.entity, canvas: cancel.canvas };
+        let reason = if cancel.reason == CanvasLinkCancelReason::ScrollCapture { CanvasCancelReason::ScrollCapture } else { CanvasCancelReason::ReceiverInvalid };
+        CanvasPointerEvent { link_cancel: Some(cancel), ..self.cancel_event(view_id, sample, Some(receiver), reason) }
     }
 
     fn suppressed_event(view_id: u64, sample: CanvasPointerSample) -> CanvasPointerEvent {
@@ -116,7 +127,7 @@ impl RoutedPointer {
     fn cancel_event(&self, view_id: u64, sample: CanvasPointerSample, capture: Option<CanvasReceiver>, reason: CanvasCancelReason) -> CanvasPointerEvent {
         CanvasPointerEvent {
             view_id, sample: CanvasPointerSample { action: PointerAction::Cancel, ..sample }, hit: None, capture, receiver: capture,
-            previous_position: self.position, point: None, previous_point: self.local, click: None, scroll: None, consumed: capture.is_some(),
+            previous_position: self.position, point: None, previous_point: self.local, click: None, link_click: None, link_cancel: None, scroll: None, consumed: capture.is_some(),
             layout_changed: false, cancel_reason: capture.map(|_| reason),
         }
     }
@@ -150,6 +161,8 @@ pub struct CanvasRuntime {
     pub(crate) confirmed_this_tick: HashSet<Entity>,
     pub(crate) semantic_confirmed_this_tick: HashSet<Entity>,
     pub(crate) semantic_clicks: Vec<CanvasClick>,
+    link_counts: HashMap<(Entity, u32, String), u32>,
+    link_diagnostics: HashSet<(Entity, u64)>,
 }
 
 impl CanvasRuntime {
@@ -208,6 +221,7 @@ impl CanvasRuntime {
             }
         }
         self.refresh_pointers(world, view.id);
+        self.record_link_diagnostics(world);
         if self.nav.submit.is_some_and(|latch| !crate::canvas_focus::focusable(&self.frame, world, latch.entity)) {
             self.nav.submit = None;
         }
@@ -236,10 +250,38 @@ impl CanvasRuntime {
         }
         for (&id, pointer) in &mut self.pointers {
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+            if let Some(cancel) = pointer.link.refresh(frame, world, pointer.position, self.standard.dropdown.opened().is_some()) {
+                self.cancels.push(pointer.link_cancel_event(view_id, sample, cancel));
+            }
             self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
             let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
-            pointer.button.update((!pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
+            let over_link = hit.is_some_and(|hit| frame.raycast_text_link(hit.entity, hit.point).is_some());
+            pointer.button.update((!over_link && pointer.link.capture().is_none() && !pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
         }
+    }
+
+    fn record_link_diagnostics(&mut self, world: &World) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        self.link_diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
+        self.link_counts.retain(|(entity, _, _), _| world.get_entity(*entity).is_ok());
+        for node in &self.frame.nodes {
+            let Some(layout) = self.frame.text_links.get(&node.entity) else { continue; };
+            let diagnostics = layout.parsed.diagnostics();
+            if diagnostics.is_empty() { continue; }
+            let mut hasher = DefaultHasher::new();
+            layout.source.hash(&mut hasher);
+            if self.link_diagnostics.insert((node.entity, hasher.finish())) {
+                let name = world.get::<me_scene::SceneName>(node.entity).map_or("", |name| name.0.as_str());
+                tracing::warn!(entity = ?node.entity, name, count = diagnostics.len(), first = ?diagnostics[0], "Canvas rich text literal fallback");
+            }
+        }
+    }
+
+    pub(crate) fn text_link_visual(&self, entity: Entity) -> (Option<u32>, Option<u32>) {
+        let span = |target: crate::canvas_text_links::LinkTarget| (target.receiver.entity == entity).then_some(target.span_index);
+        let hover = self.pointers.values().filter_map(|pointer| pointer.link.hover.and_then(&span)).min();
+        let press = self.pointers.values().filter_map(|pointer| pointer.link.capture().and_then(&span)).min();
+        (hover, press)
     }
 
     fn record_diagnostics(&mut self, view_id: u64) {
@@ -444,6 +486,8 @@ impl CanvasRuntime {
         self.standard = StandardControls::default();
         self.cancel_pointer();
         self.history.clear();
+        self.link_counts.clear();
+        self.link_diagnostics.clear();
         self.pointer_clicked = false;
         self.pointer_ended_edit = false;
         self.focus = CanvasFocus::default();
@@ -464,8 +508,9 @@ impl CanvasRuntime {
     /// Compatibility adapter for the single mouse pointer.
     pub fn handle_pointer(&mut self, world: &mut World, position: Option<[f32; 2]>, action: PointerAction) -> Option<CanvasClick> {
         let event = self.route_pointer(world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: 0 });
+        let click = event.click;
         if action.cancels_capture() && event.capture.is_some() { self.cancels.push(event); }
-        event.click
+        click
     }
 
     pub(crate) fn dispatch_button_click(&mut self, world: &mut World, entity: Entity) -> (CanvasClick, bool) {

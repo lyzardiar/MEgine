@@ -182,7 +182,9 @@ impl CanvasAutoLayout {
             let intrinsic = self.text.entry(node.entity).or_default();
             let (display, layout, edit) = overrides.get(&node.entity).map_or_else(|| (&*label.text, canvas_text_layout(label, false), false), |value| value.parts());
             let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
-            let metrics = fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics();
+            let metrics = if label.rich_text && !overrides.contains_key(&node.entity) {
+                fonts.measure_rich(node.entity, label, layout, width)
+            } else { fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics() };
             if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
             else {
                 intrinsic.line_count = metrics.line_count;

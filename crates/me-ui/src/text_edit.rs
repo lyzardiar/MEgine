@@ -230,7 +230,7 @@ fn byte_range(text: &str, chars: Range<usize>) -> Range<usize> {
 
 /// A scalar's leading and trailing edges in one shaped visual line.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CharSpan {
+pub struct CharSpan {
     pub index: usize,
     pub leading: f32,
     pub trailing: f32,
@@ -242,7 +242,7 @@ pub struct TextEditLayout {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct TextEditLine {
+pub struct TextEditLine {
     pub x: f32,
     pub top: f32,
     pub height: f32,
@@ -258,6 +258,8 @@ fn nearest_caret(line: &TextEditLine, x: f32) -> usize {
 }
 
 impl TextEditLayout {
+    pub fn lines(&self) -> &[TextEditLine] { &self.lines }
+
     /// Rectangles and points use the same top-down coordinates as the glyph draw call.
     pub fn caret_rect(&self, index: usize) -> Option<UiRect> {
         let line = self.lines.iter().rev().find(|line| (line.start..=line.end).contains(&index))?;

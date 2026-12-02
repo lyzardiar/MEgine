@@ -433,7 +433,7 @@ impl CanvasDropdown {
             }
             let font = row.height.min(32.0) * 0.5;
             let text = |text, horizontal| CanvasPrimitive::Text { text, font_size: font, horizontal,
-                layout: CanvasTextLayout { line_height_scale: 1.0, vertical: TextAlignV::Middle, wrap: false, pixel_perfect: false } };
+                layout: CanvasTextLayout { line_height_scale: 1.0, vertical: TextAlignV::Middle, wrap: false, pixel_perfect: false }, rich: None };
             if index == selected {
                 let mark = UiRect { x: row.x + 4.0, width: font, ..row };
                 draw(mark, list, CHECK, text("✓", TextAlign::Center), None, 0, None);

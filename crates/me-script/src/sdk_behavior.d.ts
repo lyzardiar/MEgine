@@ -318,6 +318,7 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onFixedUpdate?(ctx: ScriptContext, fixedDt: number): void;
   onUpdate?(ctx: ScriptContext, dt: number): void;
   onCanvasClick?(ctx: ScriptContext, count: number): void;
+  onCanvasLinkClick?(ctx: ScriptContext, linkId: string, spanIndex: number, count: number): void;
   onTriggerEnter2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;
   /** 3D hooks run after each fixed physics substep, in runtime pair order. Both live endpoints receive the same frame-local sequence number. */
   onCollisionEnter3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;

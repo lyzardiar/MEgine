@@ -112,6 +112,9 @@ pub struct ScriptCanvasState {
 #[derive(Resource, Default)]
 pub struct ScriptCanvasInputClaim(pub(crate) bool);
 
+#[derive(Resource, Default)]
+pub(crate) struct CanvasLinkLayoutChanged(pub bool);
+
 #[derive(Clone, Default, PartialEq)]
 pub struct ScriptInputSample {
     pub keys_down: Vec<KeyCode>,

@@ -25,6 +25,8 @@ mod canvas_image_fill;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
+mod canvas_text_links;
+mod canvas_text_links_verify;
 pub mod canvas_toggle;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
@@ -61,6 +63,8 @@ pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, Canv
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 pub use canvas_actions::CanvasClick;
+pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
@@ -97,6 +101,7 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::RectTransform>();
         app.world.register_component::<me_scene::UiImage>();
         app.world.register_component::<me_scene::UiText>();
+        app.world.register_component::<me_scene::UiTextLinks>();
         app.world.register_component::<me_scene::UiButton>();
         app.world.register_component::<me_scene::UiNavigation>();
         app.world.register_component::<me_scene::UiLayoutGroup>();
