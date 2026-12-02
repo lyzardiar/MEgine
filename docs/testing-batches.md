@@ -31,8 +31,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `crates/me-editor/src/{canvas_preview.rs,canvas_clip_ghost.rs}` 与 `crates/me-player/src/presentation.rs` 发布实际采样。Editor 随现有 Sprite 资产代际换代，Player 轮询切片、源和图集页。沿 Canvas 实际绘制流复用裁剪、遮罩和采样器，精灵继承文字与组 Alpha，缺片为透明中心和白色边框。
 - `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short` 和同参数的 `-p me-player --bin me-player` 均退出 0。夹具静态检查覆盖 16 个用例、54 个检查点和 10 个侧车。类型检查与夹具回执的 SHA-256 为 `d6b90515b41fc1e0aead4e6517b4949fc7ce15a677dd4404fc4e9f40060fd991`。
 - 共用夹具 `assets/canvas-text-inline-sprites/assets/Sprites/Inline.spriteatlas.ron` 改用打包器支持的 2048 px 上限，沿用原切片、像素和侧车 GUID。
-- 修正图集后直接复跑定向无头测试程序，6 项通过，其中包含两档 IS-01～05、LK-01～10、富文本开关及既有读屏和密码回归。两档拟合结果为 `61×24`、`61×48`，Alpha 合成像素为 `[16,122,140,255]`。实际掉页、占位、错误 GUID、恢复、遮罩与单次链接派发均通过。日志 SHA-256 为 `d5f84882ae340ccbb74ac0167a6a7ae5511dda5db1ec88b0576c057d9351d9d4`。
-- 定向复跑命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- canvas_inline_sprites canvas_text_links a11y_tree_order_names_roles_bounds_and_host_composition a11y_text_uses_editor_state_machine_and_never_publishes_password_data --nocapture`。输入隔离新增断言按运行时实际密码掩码验证。临时证据存 `tmp/docs-artifacts/canvas-inline-bridge/`。
+- `b98d529` 定向无头复跑 7 项通过、0 失败，覆盖两档 IS-01～05、LK-01～10、富文本开关和输入／读屏隔离。两档拟合结果为 `61×24`、`61×48`，基线偏移为 `18／42／25 px`，Alpha 合成像素为 `[16,122,140,255]`。掉页、源回退、缺片、错误 GUID、恢复、遮罩和单次链接派发均通过。临时日志 `tmp/docs-artifacts/canvas-inline-bridge/bridge-final.log` 的 SHA-256 为 `6d2c05dab8fd198409d1521afa4ec97aab8fb30bd813bac6bee993c244f395e2`。
+- 复跑命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- canvas_inline_sprites canvas_text_links a11y_tree_order_names_roles_bounds_and_host_composition a11y_text_uses_editor_state_machine_and_never_publishes_password_data --nocapture`。共享 Debug 缓存出现跨工作树旧依赖时，在同一受管作业内刷新 `me-ui`、`me-render`、`me-scene` 和 `me-ui-bridge` 的 `src/lib.rs` 修改时间后复跑。
 - **待固定候选验证。** `task_57e18577` 在同源 Release Editor Game、Player、隔离发布包上对账两个分辨率。重点复跑图集重打包、增量资源观察、独立包及 IS-06／LK-01～10 的宿主行为。规格见 [Canvas 内联精灵 §2～5](designs/canvas-text-inline-sprites.md)。
 
 ## Canvas 内联精灵｜共用夹具与逐项真值（`task_74912547`）
