@@ -5482,3 +5482,9 @@ FA-08 Web 首帧门禁结案，`task_fdf19896` 复用原签收桌面 Editor `tar
 复核 `0a0a2c7` 固定状态及 Windows 包、`ef9ce8a` 桌面动态与旧像素修正、`85ae498` 生产 Web 首帧。核对三条源码树、构建配置、冻结产物和留存证据。原八组旧 Editor 超差及退出 `1` 证据保留。整单复审退出 `0`，逐项行文本、度量、矩形、诊断、动态发布帧和浏览器两档帧 0／四项故障收录于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json`，SHA-256 `6503f2b0008a39ff146d5523301e0a5ee9dba01efa542cc38186958735369400`。
 
 FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`，本轮复算一致，`--engine-info` 退出 `0`。
+### WebGPU Player Canvas 字体首帧驱动（task_142115e6）
+
+- `scripts/verify-webgpu-font-first-frame.py` 复用 `0a0a2c7` 的 `assets/canvas-font-assets/scripts/fa_truth.json`，锁定其 SHA-256 `1c6e1dc9bbe0c93dcd05e5f23a3132ee8ed2a01cebe47732a7cf404b85048193`。从本地 HTTP 启动无头 Chromium，采集 `frames=0`、DPR=1 的 1280×720 和 1024×768 PNG 和回执。两档各对账八个首帧节点，包括行文本、行宽、行高、首选尺寸、实际矩形、字面顺序、逐点 RGBA 和缺字诊断。生产端在同一 `Ready` 回执的 `canvas_font_first_frame` 提供挂载、快照、帧顺序和实际字体 epoch，具体字段见脚本文件头。
+- 每个用例运行于独立包副本和浏览器配置。缺失字体、侧车、清单列出的工程设置文件，以及等长篡改分别核对失败代码、路径、阶段和零已渲染帧。验证启动属性、事件、控制台和覆盖层的一致性，保留包、WASM、脚本、PNG 和回执指纹。超时、缺项或真值不符均退出非零。
+- 复现命令示例为 `python -B scripts/verify-webgpu-font-first-frame.py --bundle <导出目录> --candidate <候选提交> --build-receipt <构建回执> --out tmp/docs-artifacts/testing-batches/webgpu-player-build/<独立运行目录>`。Python 3.13、无头 Edge 158.0.4370.45 的合成包自测退出 `0`，两档首帧和四个故障注入均符合预期。行宽、首选尺寸、矩形、像素、缺项、次序、超时及缺 WASM 八个外层反例均退出 `1`。源包指纹一致且隔离目录自动清理。
+- 自测回执 `tmp/docs-artifacts/testing-batches/webgpu-player-build/task_142115e6/final/selftest-receipt.json`，SHA-256 `8193b6945bbd376cb9009e234ab44bf49d26ea5cb5f6e2290830cd1be0d492d8`。早期 CDP 事件监听及证据路径自测失败日志均保留。合成包验证驱动门禁，实际 WebGPU 渲染、BLAKE3 校验与 VFS 首帧由 `task_8c24640e` 在生产候选上执行。
