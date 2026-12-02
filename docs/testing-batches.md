@@ -9,7 +9,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `crates/me-script/src/host_api/reload.rs` 向 hr-swap 提供 `ReloadHostBatch::new → run_module / run_callback → prepare → publish`，以及提交后使用的 `retire_read_only`。`prepare` 复查世界身份、脚本时间和宿主可见基线，`publish` 在同一独占世界借用下先应用宿主补丁，再通过调用方闭包发布槽表，随后按原回调来源释放日志。调用方在 `prepare` 前复核会话、修订与槽成员，在发布槽表时失效相关 VM 的宿主快照缓存。
 - `crates/me-script/src/host_api.rs`、`host_api/`、`host_api.js` 和 `sdk_behavior.d.ts` 接入覆盖层、只读守卫及 `getSpriteColor`，`runtime_api.rs` 与 `session.rs` 分别复用快照比较和日志限流，`crates/me-scene/src/script_host.rs` 读取真实 Sprite 色值。每组至多暂存 4096 条操作与日志，文本及日志共 1 MiB，每条文本或日志至多 16 KiB。
 - `cargo check --locked --offline -q -p me-scene --message-format=short` 和 `node --check crates/me-script/src/host_api.js` 均退出 0。
-- `cargo test --locked -q -p me-script --lib reload_host_` 的复测已进入受管队列。覆盖变换、文本和 Sprite 的顺序读回、后槽抛错、基线失效、无效写入、容量、异步与只读守卫。
+- `cargo test --locked -q -p me-script --lib reload_host_` 通过 8 项，退出 0。覆盖变换、文本和 Sprite 的顺序读回、后槽抛错和基线失效时整组零写入／零日志、无效写入、容量、Promise 与微任务拒绝、模块和退休只读，以及既有 Canvas 通知和动画队列保留。
 - **待合入批次。** 用固定 Release 候选验证 HR-01、HR-02 和 HR-05，包含后槽初始化抛错、世界基线变化、只读退休、动画与 Canvas 队列连续。通过生产固定步入口同时复核会话与源码修订检查、相关 VM 快照失效和旧代继续运行。既有 Canvas 回调、动画事件、调试器和 Player 共用宿主路径按影响去重回归。规格见 [脚本热重载 §2.3～2.4](designs/script-play-hot-reload.md)。
 
 ## 2D CPU 粒子碰撞 Inspector 与轨迹走查（`task_7609bf88`）
