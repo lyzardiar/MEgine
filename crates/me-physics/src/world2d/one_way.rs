@@ -66,13 +66,16 @@ impl PhysicsWorld2D {
         for binding in self.entity_to_colliders.get(&entity).into_iter().flat_map(|bindings| bindings.values()) {
             let handle = binding.handle;
             if self.one_way.colliders.get(&handle).copied() == resolved { continue; }
-            let hooks = if let Some(resolved) = resolved {
+            let mut hooks = if let Some(resolved) = resolved {
                 self.one_way.colliders.insert(handle, resolved);
                 ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS
             } else {
                 self.one_way.colliders.remove(&handle);
                 ActiveHooks::empty()
             };
+            if self.polygon_colliders.get(&handle).is_some_and(|polygon| polygon.needs_contact_filter()) {
+                hooks |= ActiveHooks::MODIFY_SOLVER_CONTACTS;
+            }
             let collider = &mut self.collider_set[handle];
             collider.set_active_hooks(hooks);
             // Flags alone neither refresh sleeping pairs nor invalidate recycled contacts.
@@ -155,6 +158,6 @@ fn has_solid(world: &World, entity: Entity) -> bool {
     if !node.active { return false; }
     let frame = TransformFrame::new(node.matrix, local);
     frame.valid_pose() && frame.valid_scale()
-        && (world.get::<Collider2D>(entity).is_some_and(|c| !c.is_sensor && frame.geometry(c).is_some())
+        && (world.get::<Collider2D>(entity).is_some_and(|c| !c.is_sensor && frame.geometry(c, node.matrix).is_some())
             || world.get::<TilemapCollider2D>(entity).is_some_and(|c| c.enabled && !c.is_sensor))
 }

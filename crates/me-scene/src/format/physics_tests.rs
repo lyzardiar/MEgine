@@ -64,11 +64,11 @@ fn current_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     };
     let gravity = PhysicsSettings2D { gravity: [0.5, -5.0] };
     set_physics_settings_2d(&mut world, gravity);
-    world.entity_mut(entity).insert((layer, body, collider, tilemap, chunks));
+    world.entity_mut(entity).insert((layer, body, collider.clone(), tilemap, chunks));
     let expected = capture_scene_snapshot(&mut world, &fixture.name);
     assert_eq!(expected.physics_2d, gravity);
     let record = expected.entities.iter().find(|record| record.stable_id == entity.to_bits()).unwrap();
-    assert_eq!((record.layer, record.rigid_body_2d, record.collider_2d, record.tilemap_collider_2d), (31, Some(body), Some(collider), Some(tilemap)));
+    assert_eq!((record.layer, record.rigid_body_2d, record.collider_2d.as_ref(), record.tilemap_collider_2d), (31, Some(body), Some(&collider), Some(tilemap)));
     save_scene_ron(&ron_path, &expected).unwrap();
     save_scene_bin(&bin_path, &load_scene_ron(&ron_path).unwrap()).unwrap();
     assert!(std::fs::read(&bin_path).unwrap().starts_with(SCENE_BIN_MAGIC));
@@ -95,7 +95,7 @@ fn frozen_v6_archive_keeps_authored_physics_canvas_and_absent_layout() {
     assert_eq!(binary.physics_2d.gravity, [0.5, -5.0]);
     assert!(binary.entities.iter().all(|entity| entity.layout_group.is_none() && entity.layout_element.is_none()));
     let body = binary.entities[2].rigid_body_2d.unwrap();
-    let collider = binary.entities[2].collider_2d.unwrap();
+    let collider = binary.entities[2].collider_2d.as_ref().unwrap();
     let tilemap = binary.entities[2].tilemap_collider_2d.unwrap();
     assert_eq!((body.kind, body.gravity_scale, body.ccd_enabled), (BodyKind::KinematicPosition, -2.0, true));
     assert_eq!(collider.shape, ColliderShape2D::CapsuleX { half_height: 0.75, radius: 0.3 });
@@ -106,7 +106,7 @@ fn frozen_v6_archive_keeps_authored_physics_canvas_and_absent_layout() {
     let entities = restore_scene_snapshot(&mut world, &binary);
     assert_eq!(world.get::<UiCanvas>(entities[&2]).unwrap().camera_binding.target(), Some(entities[&1]));
     assert_eq!(world.get::<RigidBody2D>(entities[&3]), Some(&body));
-    assert_eq!(world.get::<Collider2D>(entities[&3]), Some(&collider));
+    assert_eq!(world.get::<Collider2D>(entities[&3]), Some(collider));
     assert_eq!(world.get::<TilemapCollider2D>(entities[&3]), Some(&tilemap));
     assert_eq!(world.get::<SceneLayer>(entities[&3]), Some(&SceneLayer(31)));
     assert_eq!(world.get::<RectTransform>(entities[&3]).unwrap().rotation_degrees, 45.0);
@@ -135,7 +135,7 @@ fn physics_transactions_undo_redo_and_rebind_after_restore() {
     let tilemap = TilemapCollider2D::default();
     apply(&mut log, world, vec![
         SceneOp::SetPhysicsSettings2D(gravity), physics_edit(entity, CanvasComponentEdit::RigidBody2D(Some(body))),
-        physics_edit(entity, CanvasComponentEdit::Collider2D(Some(collider))), physics_edit(entity, CanvasComponentEdit::Layer(Some(31))),
+        physics_edit(entity, CanvasComponentEdit::Collider2D(Some(collider.clone()))), physics_edit(entity, CanvasComponentEdit::Layer(Some(31))),
         physics_edit(entity, CanvasComponentEdit::TilemapCollider2D(Some(tilemap))),
     ]);
     assert_eq!(log.undo_len(), 1);
@@ -186,7 +186,7 @@ fn copied_and_restored_deleted_entities_keep_authored_physics_only() {
     }]).try_into().unwrap();
     let assert_authored_fields = |world: &World, entity: Entity| {
         assert_eq!(world.get::<RigidBody2D>(entity).copied(), sample.entities[3].rigid_body_2d);
-        assert_eq!(world.get::<Collider2D>(entity).copied(), sample.entities[3].collider_2d);
+        assert_eq!(world.get::<Collider2D>(entity), sample.entities[3].collider_2d.as_ref());
         assert_eq!(world.get::<TilemapCollider2D>(entity), Some(&tilemap));
         assert_eq!(world.get::<SceneLayer>(entity), Some(&layer));
         assert_eq!(world.get::<SceneActive>(entity), Some(&SceneActive(false)));

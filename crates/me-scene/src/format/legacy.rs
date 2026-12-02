@@ -35,7 +35,7 @@ mod v25_font;
 mod v29;
 mod v30;
 mod v31;
-mod v34;
+mod v35;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
@@ -67,8 +67,8 @@ pub(super) use v25_audio::decode_bin_v25_audio;
 pub(super) use v25_font::decode_bin_v25_font;
 pub(super) use v29::decode_bin_v29;
 pub(super) use v30::{decode_bin_v30, decode_bin_v31_particles};
-pub(super) use v31::{decode_bin_v31_canvas, decode_bin_v32, decode_bin_v33};
-pub(super) use v34::decode_bin_v34;
+pub(super) use v31::{decode_bin_v31_canvas, decode_bin_v32, decode_bin_v33, decode_bin_v34};
+pub(super) use v35::decode_bin_v35;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {

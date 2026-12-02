@@ -56,12 +56,13 @@ impl RigidBody2D {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ColliderShape2D {
     Cuboid { half_extents: [f32; 2] },
     Ball { radius: f32 },
     CapsuleY { half_height: f32, radius: f32 },
     CapsuleX { half_height: f32, radius: f32 },
+    Polygon { vertices: Vec<[f32; 2]> },
 }
 
 impl Default for ColliderShape2D {
@@ -71,46 +72,50 @@ impl Default for ColliderShape2D {
 }
 
 impl ColliderShape2D {
-    pub fn is_valid(self) -> bool {
+    pub fn is_valid(&self) -> bool {
         let size = |value: f32| value.is_finite() && value >= MIN_COLLIDER_SIZE_2D;
-        match self {
+        match *self {
             Self::Cuboid { half_extents } => half_extents.into_iter().all(size),
             Self::Ball { radius } => size(radius),
             Self::CapsuleY { half_height, radius } | Self::CapsuleX { half_height, radius } => half_height.is_finite() && half_height >= 0.0 && size(radius),
+            Self::Polygon { ref vertices } => crate::polygon2d::validate_polygon(vertices).is_ok(),
         }
     }
 
-    pub(crate) fn same_size(self, other: Self) -> bool {
+    pub(crate) fn same_size(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Cuboid { half_extents: a }, Self::Cuboid { half_extents: b }) => same_dimension(a[0], b[0]) && same_dimension(a[1], b[1]),
-            (Self::Ball { radius: a }, Self::Ball { radius: b }) => same_dimension(a, b),
+            (Self::Ball { radius: a }, Self::Ball { radius: b }) => same_dimension(*a, *b),
             (Self::CapsuleY { half_height: ah, radius: ar }, Self::CapsuleY { half_height: bh, radius: br })
-            | (Self::CapsuleX { half_height: ah, radius: ar }, Self::CapsuleX { half_height: bh, radius: br }) => same_dimension(ah, bh) && same_dimension(ar, br),
+            | (Self::CapsuleX { half_height: ah, radius: ar }, Self::CapsuleX { half_height: bh, radius: br }) => same_dimension(*ah, *bh) && same_dimension(*ar, *br),
+            (Self::Polygon { vertices: a }, Self::Polygon { vertices: b }) => a == b,
             _ => false,
         }
     }
 
-    pub(crate) fn scaled(self, scale: Vec2) -> Option<Self> {
-        if !self.is_valid() {
+    pub(crate) fn scaled(&self, scale: Vec2) -> Option<Self> {
+        if matches!(self, Self::Polygon { .. }) || !self.is_valid() {
             return None;
         }
-        let result = match self {
+        let result = match *self {
             Self::Cuboid { half_extents } => Self::Cuboid { half_extents: (Vec2::from_array(half_extents) * scale).to_array() },
             Self::Ball { radius } => Self::Ball { radius: radius * scale.max_element() },
             Self::CapsuleY { half_height, radius } => Self::CapsuleY { half_height: half_height * scale.y, radius: radius * scale.x },
             Self::CapsuleX { half_height, radius } => Self::CapsuleX { half_height: half_height * scale.x, radius: radius * scale.y },
+            Self::Polygon { .. } => return None,
         };
         let positive = |value: f32| value.is_finite() && value > 0.0;
         let finite = match result {
             Self::Cuboid { half_extents } => half_extents.into_iter().all(positive),
             Self::Ball { radius } => positive(radius),
             Self::CapsuleY { half_height, radius } | Self::CapsuleX { half_height, radius } => half_height.is_finite() && positive(radius),
+            Self::Polygon { .. } => return None,
         };
         finite.then_some(result)
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
 #[serde(default)]
 pub struct Collider2D {
