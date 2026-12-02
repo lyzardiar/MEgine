@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn capture_document_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row, &record_id).1)
+    Some(snapshot_record(world, row, &record_id, |parent| world.get::<LocalTransform>(parent).map(|_| record_id(world, parent))).1)
 }
 
 pub(super) fn put<T: Component>(owner: &mut EntityWorldMut<'_>, value: Option<T>) {

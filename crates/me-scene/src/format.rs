@@ -483,7 +483,8 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
 
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
-    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
+    let live_parent = |parent| world.get::<LocalTransform>(parent).map(|_| id_of(world, parent));
+    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
@@ -497,10 +498,12 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
 pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row, &|_, entity| entity.to_bits()).1)
+    // Delete transactions retain the raw parent handle so Undo can rebind a removed hierarchy.
+    Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
 }
 
-fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64) -> ((u32, usize, u32), EntityRecord) {
+fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
+    parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
     let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
@@ -517,7 +520,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         active: sact.map(|a| a.0).unwrap_or(true),
         layer: slay.map(|l| l.0).unwrap_or(0),
         is_static: sstat.map(|s| s.0).unwrap_or(false),
-        parent_id: parent.map(|p| id_of(world, p.0)),
+        parent_id: parent.and_then(|p| parent_id_of(p.0)),
         sibling_index: key.0,
         translation: local.translation,
         rotation: local.rotation,

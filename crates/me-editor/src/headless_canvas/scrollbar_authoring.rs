@@ -93,6 +93,10 @@ fn prepare_alternate(project: &Path) -> VerifyResult {
     for record in &mut alternate {
         record.stable_id += ALTERNATE - TARGET;
         if let Some(parent) = record.parent_id.as_mut().filter(|id| (TARGET..=TARGET + 3).contains(*id)) { *parent += ALTERNATE - TARGET; }
+        if record.stable_id == ALTERNATE + 2 {
+            // Edit Mode reads authored geometry. Offset 75 px along the 300 px vertical travel.
+            record.rect_transform.as_mut().ok_or("ScrollRect fixture content has no RectTransform")?.anchored_position[1] = 75.0;
+        }
         if let Some(scroll) = record.ui_scroll_rect.as_mut() {
             require(record.parent_id == Some(CANVAS), "fixture ScrollRect must be a direct child of the Canvas")?;
             record.sibling_index = 3;

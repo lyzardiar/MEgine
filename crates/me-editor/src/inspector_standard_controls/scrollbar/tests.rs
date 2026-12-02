@@ -107,7 +107,9 @@ fn frame_readouts_and_play_read_only_use_the_same_form() {
     inspector.state.is_playing = true;
     let playing = inspector.form(200.0);
     assert_eq!(hit(&playing, LOCATE), LOCATE);
-    for id in [CHECK, AXIS, TARGET, CLEAR] { assert_ne!(hit(&playing, id), id); }
+    assert_eq!(hit(&playing, CHECK), CHECK);
+    assert!(matches!(node(&playing, CHECK).kind, WidgetKind::Panel));
+    for id in [AXIS, TARGET, CLEAR] { assert_ne!(hit(&playing, id), id); }
     assert_eq!(label(&playing, "Scrollbar::Progress"), "Progress 50%");
 
     let mut content = inspector.app.world.get_mut::<RectTransform>(inspector.content).unwrap();

@@ -24,7 +24,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let open = !state.canvas_fields_folded.contains(fold);
         let editable = kind != Kind::Scrollbar || scrollbar::editable(state, e);
         let checkbox = component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, if editable { menu } else { "" });
-        if editable { crate::inspector_canvas_controls::highlight_check(tree, state, check); } else { scrollbar::disable(tree, checkbox); }
+        if editable { crate::inspector_canvas_controls::highlight_check(tree, state, check); } else {
+            scrollbar::disable(tree, checkbox);
+            // The disabled checkbox still shields its parent fold button from clicks.
+            tree.get_mut(checkbox).unwrap().style.hit_test_transparent = false;
+        }
         if !open { continue; }
         let body = section_body(tree, &format!("{fold}::Body"));
         tree.add_child(parent, body);

@@ -5,7 +5,7 @@ use me_scene::{CanvasBindingSlot, CanvasEntityBinding as Binding, EntityRecord, 
 use me_ui::{FontKind, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::CanvasRuntime;
 use serde_json::json;
-use winit::keyboard::KeyCode;
+use winit::{event::MouseScrollDelta, keyboard::KeyCode};
 
 type Check = fn(&mut Replay<'_>) -> VerifyResult;
 pub(super) const CHECKS: [(&str, Check); 5] = [
@@ -103,6 +103,7 @@ fn narrow(replay: &mut Replay<'_>) -> VerifyResult {
         require(replay.editor.state.open_menu == OpenMenu::CanvasPicker, format!("{} center did not open its picker", controls[0]))?;
         replay.key(KeyCode::Escape, false);
         require(replay.editor.state.open_menu == OpenMenu::None, format!("{} picker did not cancel", controls[0]))?;
+        require(replay.editor.state.canvas_controls.focus.as_deref() == Some(controls[0]), format!("{} did not regain focus after cancel", controls[0]))?;
         replay.assert_state("cancel bound reference picker", &original, history)?;
         replay.inspector_click(controls[1], true)?;
         let target = replay.entity(selected).ok_or_else(|| format!("missing Locate target #{selected}"))?;
@@ -127,6 +128,7 @@ fn narrow(replay: &mut Replay<'_>) -> VerifyResult {
     replay.undo_redo("rebind ScrollRect to same-named alternate", &disabled, &rebound, history)?;
     let history = replay.history();
     replay.inspector_click(TARGET_SLOT[2], true)?;
+    require(replay.editor.state.canvas_controls.focus.as_deref() == Some(TARGET_SLOT[0]), "ScrollRect slot did not regain focus after Clear")?;
     let independent = binding_edit(replay, &rebound, VERTICAL, false, Binding::Unassigned)?;
     replay.undo_redo("clear ScrollRect to Independent", &rebound, &independent, history)?;
     for (id, label) in [(VALUE, "Value"), (SIZE, "Size")] {
@@ -138,6 +140,7 @@ fn narrow(replay: &mut Replay<'_>) -> VerifyResult {
     }
     let history = replay.history();
     replay.inspector_click(HANDLE[2], true)?;
+    require(replay.editor.state.canvas_controls.focus.as_deref() == Some(HANDLE[0]), "Handle slot did not regain focus after Clear")?;
     let no_handle = binding_edit(replay, &independent, VERTICAL, true, Binding::Unassigned)?;
     replay.undo_redo("clear Handle", &independent, &no_handle, history)?;
     let history = replay.history();
@@ -191,6 +194,7 @@ fn missing(replay: &mut Replay<'_>) -> VerifyResult {
     replay.key(KeyCode::Delete, false);
     let deleted = replay.snapshot();
     require(replay.entity(TARGET).is_none() && replay.entity(ALTERNATE).is_some(), "Hierarchy Delete removed the wrong target")?;
+    require(record(&deleted, TARGET + 1)?.parent_id.is_none(), "the surviving Viewport archived a deleted parent handle")?;
     for id in [HORIZONTAL, VERTICAL] { require(binding(&deleted, id)? == Binding::Missing(TARGET), "delete rewrote a bound stable ID or rebound to the same-named target")?; }
     replay.step("deleted target", json!({"missing_id": TARGET, "still_live_same_name_id": ALTERNATE, "old_entity_bits": old.to_bits()}));
     replay.undo_redo("delete ScrollRect and retain Missing", &before, &deleted, history)?;
@@ -274,6 +278,7 @@ fn play_stop(replay: &mut Replay<'_>) -> VerifyResult {
     for id in [CHECK, AXIS, HANDLE[0], HANDLE[2], TARGET_SLOT[0], TARGET_SLOT[2]] {
         replay.inspector_click(id, false)?;
         require(replay.editor.state.open_menu == OpenMenu::None, format!("Play opened authoring picker {id}"))?;
+        require(!replay.editor.state.canvas_fields_folded.contains(FOLD), format!("Play click on {id} folded the component"))?;
         replay.assert_state("Play click leaves author values and history", &author, live_history)?;
     }
     replay.inspector_click(TARGET_SLOT[1], true)?;
@@ -285,17 +290,19 @@ fn play_stop(replay: &mut Replay<'_>) -> VerifyResult {
     editor.state.game_window_focus(&mut editor.app, true);
     let runtime = editor.app.world.resource::<CanvasRuntime>();
     let viewport = runtime.frame().view().ok_or("Game has no Canvas viewport")?.viewport;
-    let at = viewport.target_to_window([272.0, 140.0]).ok_or("vertical midpoint cannot be projected into Game")?;
-    let hit = runtime.frame().hit_test(at).and_then(|hit| me_scene::scene_record_id(&editor.app.world, hit.entity));
-    replay.step("Play track midpoint", json!({"target_px": [272, 140], "window_point": at, "hit_id": hit}));
-    require(hit == Some(VERTICAL), format!("vertical track midpoint hit {hit:?}"))?;
-    replay.editor.click_position(at);
+    let target_px = [80.0, 80.0];
+    let at = viewport.target_to_window(target_px).ok_or("ScrollRect viewport point cannot be projected into Game")?;
+    editor.move_cursor(at);
+    let tree = editor.tree();
+    editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -2.0), Some(&tree), &mut editor.state, &mut editor.app);
     let after = game_status(replay, TARGET)?;
     let runtime_scene = replay.snapshot();
-    replay.step("Play runtime scroll", json!({"before": before, "after": after, "initial_values": [author_bar.value, author_bar.size]}));
-    require(before == [0.0, 1.0] && (after[1] - 0.5).abs() <= 1e-5 && after[0] == before[0]
+    replay.step("Play viewport wheel", json!({"target_px": target_px, "window_point": at, "lines": -2, "before": before, "after": after, "initial_values": [author_bar.value, author_bar.size]}));
+    require(before == [0.0, 1.0] && (after[1] - 0.84).abs() <= 1e-5 && after[0] == before[0]
         && record(&runtime_scene, VERTICAL)?.ui_scrollbar == Some(author_bar) && replay.history() == live_history,
-        format!("runtime midpoint failed or contaminated author values/history, before {before:?}, after {after:?}"))?;
+        format!("viewport wheel failed or contaminated author values/history, before {before:?}, after {after:?}"))?;
+    replay.select(VERTICAL)?;
+    bound_readouts(replay, "16%")?;
     replay.click("PlayButton")?;
     require(!replay.editor.state.is_playing, "toolbar did not Stop")?;
     replay.assert_state("Stop restores author snapshot, dirty state and history", &author, history)?;
