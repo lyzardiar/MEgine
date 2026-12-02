@@ -386,16 +386,40 @@ fn scene_anim_stacked(state: &EditorState, w: f32) -> bool { state.scene_is_2d &
 
 fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32, runtime: me_asset::TileAnimationClock) {
     let light_icon_only = w < SCENE_COMPACT_W;
-    let compact = w < SCENE_COMPACT_W || state.scene_is_2d && w < 850.0;
-    let tool_box = if compact { 22.0 } else { 26.0 };
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let space_lbl = match state.handle_space { HandleSpace::Global => "Global", HandleSpace::Local => "Local" };
     let snap_lbl = format!("{:.2}", state.snap_increment).trim_end_matches('0').trim_end_matches('.').to_owned();
     let pivot_w = 18.0 + kit::measure(pivot_lbl, 12.0, FontKind::Sans) + 21.0;
     let space_w = 18.0 + kit::measure(space_lbl, 12.0, FontKind::Sans) + 21.0;
     let snap_w = 18.0 + kit::measure(&snap_lbl, 12.0, FontKind::Sans);
-    let left_w = 6.0 * tool_box + if compact { 44.0 } else { pivot_w + space_w } + snap_w + 30.0;
-    let left = float_bar(tree, "SceneToolsOverlay", 12.0, left_w);
+    let shade = match scene.debug_mode {
+        DebugViewMode::Normal => "Normals",
+        DebugViewMode::Albedo => "Albedo",
+        DebugViewMode::Depth => "Depth",
+        DebugViewMode::Wireframe => "Wireframe",
+        DebugViewMode::ShadedWireframe => "Shaded Wire",
+        DebugViewMode::Overdraw => "Overdraw",
+        DebugViewMode::Lit => "Shaded",
+    };
+    let d2_w = 18.0 + kit::measure("2D", 12.0, FontKind::Sans);
+    let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
+    let anim_stacked = scene_anim_stacked(state, w);
+    let anim_w = if state.scene_is_2d && !anim_stacked { tile_anim::TOOL_WIDTH + 2.0 } else { 0.0 };
+    let measure = |compact| {
+        let tool_box = if compact { 22.0 } else { 26.0 };
+        let left = 6.0 * tool_box + if compact { 44.0 } else { pivot_w + space_w } + snap_w + 30.0;
+        let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
+        let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
+        let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width + nav_w + anim_w;
+        (tool_box, left, right)
+    };
+    let inset = 12.0;
+    let stack = scene_tools_stacked(state, w);
+    let full = measure(false);
+    let (_, full_left, full_right) = full;
+    let compact = light_icon_only || state.scene_is_2d && stack || !stack && full_left + full_right + 2.0 * inset + 2.0 > w;
+    let (tool_box, left_w, right_w) = if compact { measure(true) } else { full };
+    let left = float_bar(tree, "SceneToolsOverlay", inset, left_w);
     for (id, glyph, mode) in [
         ("GizmoViewBtn", ic::MOUSE_POINTER_2, GizmoMode::View),
         ("GizmoMoveBtn", ic::MOVE, GizmoMode::Translate),
@@ -427,26 +451,9 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     tree.add_child(left, step);
     tree.add_child(parent, left);
 
-    let shade = match scene.debug_mode {
-        DebugViewMode::Normal => "Normals",
-        DebugViewMode::Albedo => "Albedo",
-        DebugViewMode::Depth => "Depth",
-        DebugViewMode::Wireframe => "Wireframe",
-        DebugViewMode::ShadedWireframe => "Shaded Wire",
-        DebugViewMode::Overdraw => "Overdraw",
-        DebugViewMode::Lit => "Shaded",
-    };
-    let d2_w = 18.0 + kit::measure("2D", 12.0, FontKind::Sans);
-    let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
-    let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
-    let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
-    let anim_stacked = scene_anim_stacked(state, w);
-    let anim_w = if state.scene_is_2d && !anim_stacked { tile_anim::TOOL_WIDTH + 2.0 } else { 0.0 };
-    let right_w = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width + nav_w + anim_w;
-    let stack = scene_tools_stacked(state, w);
-    let right = float_bar(tree, "SceneViewOverlay", if stack { 12.0 } else { w - right_w - 12.0 }, right_w);
+    let right = float_bar(tree, "SceneViewOverlay", if stack { inset } else { w - right_w - inset }, right_w);
     if stack {
-        tree.set_style(right, UiStyle { absolute_pos: Some([12.0, 46.0]), ..tree.get(right).unwrap().style });
+        tree.set_style(right, UiStyle { absolute_pos: Some([inset, 46.0]), ..tree.get(right).unwrap().style });
     }
     let d2 = kit::text_btn(tree, state, "Scene2DBtn", None, "2D", false, 24.0, false, state.scene_is_2d, if state.scene_is_2d { pk::PINK } else { pk::TEXT });
     tree.add_child(right, d2);

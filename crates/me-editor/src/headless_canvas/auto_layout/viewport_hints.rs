@@ -12,6 +12,8 @@ const BAR: &str = "scene_view::layout::position_hint_bar";
 const TEXT: &str = "scene_view::layout::position_hint";
 const LINE: &str = "scene_view::layout::position_hint::line_1";
 const ANIMATION: &str = "Anim2dPreviewBanner_scene_view";
+const SCENE_TOOLBARS: [&str; 2] = ["SceneToolsOverlay", "SceneViewOverlay"];
+const TOOL_RAIL: &str = "SceneToolRail";
 const FULL: &str = "Position driven by 'HeaderRow' — Reorder in Hierarchy or enable Ignore Layout";
 const COMPACT: &str = "Position driven by 'HeaderRow' (Hierarchy / Ignore Layout)";
 const WARNING: &str = "GameNoCameraWarning";
@@ -94,6 +96,34 @@ fn check_preview_guides(tree: &UiTree, guide: &str, context: &str) {
     assert_eq!(hover_name(tree, x, y), "Btn_Tl2dExitPreview", "{context}: Exit Preview hit");
 }
 
+fn check_scene_tools(tree: &UiTree, embedded: bool, context: &str) {
+    let scene = bounds(tree, "scene_view");
+    let host = if embedded { "scene_view" } else { TOOL_RAIL };
+    let container = bounds(tree, host);
+    if embedded {
+        assert!(find_named_rect(tree, TOOL_RAIL).is_none(), "{context}: embedded Scene has an external tool rail");
+    } else {
+        assert!(bottom(container) <= scene.y + 0.5, "{context}: docked tools must sit above Scene");
+    }
+    let bars = SCENE_TOOLBARS.map(|id| {
+        let bar = node(tree, id);
+        assert_eq!(bar.parent.and_then(|parent| tree.get(parent)).map(|parent| parent.name.as_str()), Some(host), "{context}: {id} host");
+        assert!(encloses(container, bar.computed_rect), "{context}: {id} escaped {host}: {:?} outside {container:?}", bar.computed_rect);
+        bar.computed_rect
+    });
+    assert!(!overlap(bars[0], bars[1]), "{context}: Scene toolbars overlap: {bars:?}");
+    println!("L15 {context}: Scene {:.0}x{:.0}, both toolbars in {host}", scene.width, scene.height);
+}
+
+fn widen_scene(editor: &mut Verification) {
+    const EMBEDDED_SCENE_WIDTH: f32 = 900.0;
+    editor.tree();
+    let parent = editor.state.dock_split_rects.borrow().iter().find(|(path, _, _)| path == "r0").expect("TwoByThree horizontal split").2;
+    let span = parent.width - crate::dock_host::DOCK_SPLIT_PX;
+    editor.state.dock.set_split_ratio("r0", (EMBEDDED_SCENE_WIDTH + 0.25) / span);
+    near(bounds(&editor.tree(), "scene_view").width, EMBEDDED_SCENE_WIDTH, "wide Scene splitter width");
+}
+
 fn shrink_scene(editor: &mut Verification, height: f32) {
     let tree = editor.tree();
     let vp = bounds(&tree, "scene_view");
@@ -120,10 +150,12 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     key(editor, KeyCode::KeyT, ModifiersState::empty());
     assert!(editor.state.rect_tool, "T must enable RectTool");
 
+    let default_ratio = editor.state.dock.get_split_ratio("r0").expect("TwoByThree horizontal split ratio");
+    check_scene_tools(&editor.tree(), false, "default 1600x900 2D dock");
+    widen_scene(editor);
     let tree = editor.tree();
     let scene = bounds(&tree, "scene_view");
-    assert!(scene.width >= 580.0, "wide Scene needs the embedded toolbars");
-    for id in ["SceneToolsOverlay", "SceneViewOverlay"] { assert!(encloses(scene, bounds(&tree, id)), "missing embedded {id}"); }
+    check_scene_tools(&tree, true, "wide Scene");
     let wide = check_hint(&tree, 20.0, FULL, "wide Scene");
     editor.state.sprite_drop_hint = true;
     let drop = bounds(&editor.tree(), BAR);
@@ -169,8 +201,10 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     assert!(crate::timeline_2d_actions::command("Btn_Tl2dTogglePreview", &mut editor.state, &mut editor.app));
     for (window, height) in [(WINDOWS[0], 20.0), (WINDOWS[2], 34.0)] {
         editor.dimensions = window;
+        if window == WINDOWS[2] { editor.state.dock.set_split_ratio("r0", default_ratio); }
         let tree = editor.tree();
         let context = format!("{}x{} with Timeline", window[0], window[1]);
+        check_scene_tools(&tree, window == WINDOWS[0], &context);
         check_hint(&tree, height, FULL, &context);
         check_preview_guides(&tree, &canvas_label, &context);
         let row = select(editor, "HeaderRow");
@@ -183,7 +217,7 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     let tree = editor.tree();
     let scene = bounds(&tree, "scene_view");
     assert!(scene.width < 420.0 && scene.height >= 132.0, "narrow Scene did not enter the two-line range: {scene:?}");
-    assert!(bottom(bounds(&tree, "SceneToolRail")) <= scene.y + 0.5, "narrow Scene tools must dock above their viewport");
+    check_scene_tools(&tree, false, "narrow Scene");
     check_hint(&tree, 34.0, FULL, "narrow Scene");
 
     shrink_scene(editor, 110.0);
@@ -202,9 +236,10 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     editor.state.anim2d.exit_preview();
     editor.dimensions = WINDOWS[0];
     editor.state.apply_layout(EditorLayout::TwoByThree);
+    widen_scene(editor);
     shrink_scene(editor, 72.0);
     let tree = editor.tree();
-    assert!(find_named_rect(&tree, "SceneToolsOverlay").is_some(), "72px wide Scene must retain embedded tools");
+    check_scene_tools(&tree, true, "72px wide Scene");
     assert!(find_named_rect(&tree, BAR).is_none(), "72px wide Scene with embedded tools still shows the hint");
     Ok(())
 }
