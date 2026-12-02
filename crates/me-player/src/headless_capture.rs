@@ -1,6 +1,6 @@
 //! Native headless capture and fixed-step replay.
 
-use crate::{animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
+use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
@@ -34,10 +34,13 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         begin_player_session(app, project, script_entry)?;
         let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
         begin_play_camera_follow_2d(&mut app.world);
-        if options.frames == 0 || options.camera_follow_report.is_some() { canvas.refresh(app); }
+        if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let Some(output) = &options.animated_tiles_report {
+        return animated_tiles_report::capture(app, &canvas, &mut presentation, &gpu, output);
+    }
     if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     if let Some(bench) = options.benchmark {
         return platformer_benchmark::run(app, &canvas, &mut presentation, &gpu, options, bench, || {

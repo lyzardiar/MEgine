@@ -26,6 +26,11 @@ pub(super) fn publish(world: &mut World, entity: Entity) {
         entity.remove::<TilemapShadowOutlines2D>();
         return;
     }
+    {
+        let outlines = entity.get::<SolidCellOutlines2D>().expect("validated SolidCell outlines");
+        let revisions = outlines.chunks().iter().map(|(&coord, chunk)| (coord, chunk.revision));
+        if entity.get::<TilemapShadowOutlines2D>().is_some_and(|ready| ready.matches_revisions(revisions)) { return; }
+    }
     let mut ready = entity.take::<TilemapShadowOutlines2D>().unwrap_or_default();
     let outlines = entity.get::<SolidCellOutlines2D>().expect("validated SolidCell outlines");
     ready.update(outlines.chunks().iter().map(|(&coord, chunk)| (coord, chunk.revision)), || build_contours(outlines));

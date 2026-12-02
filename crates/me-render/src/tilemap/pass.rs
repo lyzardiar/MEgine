@@ -1,12 +1,15 @@
 //! Persistent chunk geometry and per-camera world-stream selection.
 
-use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAssetRef, TilemapSceneInstance};
+mod animation;
+pub use animation::TilemapChunkStats;
+use animation::{AnimatedCell, AnimationIssues, ChunkSamples};
+use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAnimationClock, TileAssetRef, TilemapSceneInstance};
 use crate::sprite_pass::{ExtractedSprite, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
 use crate::frame_2d::{World2dDraw, sprite_normals};
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
 use crate::sprite_assets::SpriteSampling;
 use crate::frame_camera::FrameProjection;
-use crate::tile_assets::{ReadyTile, RuleTileGroups, RuleTileState, TileAssetState, rule_output_diagnostic, tile_tint};
+use crate::tile_assets::{ReadyTile, ReadyTileAnimation, RuleTileGroups, RuleTileState, TileAssetState, rule_output_diagnostic, tile_tint};
 use me_asset::{QuadTransform2D, SpriteKey};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
@@ -92,6 +95,7 @@ type AssetsByGuid<T> = HashMap<AssetGuid, HashMap<String, Arc<T>>>;
 #[derive(Default)]
 struct TileSamples {
     static_tiles: AssetsByGuid<ReadyTile>,
+    animations: AssetsByGuid<ReadyTileAnimation>,
     rules: AssetsByGuid<RuleTileState>,
     groups: RuleTileGroups,
 }
@@ -140,12 +144,14 @@ pub(crate) struct TilemapCache {
     scene: Option<TilemapSceneInstance>,
     samples: TileSamples,
     rule_issues: RuleIssues,
+    animation_issues: AnimationIssues,
     sample_revision: u64,
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
     primitives: Vec<OrderedPrimitive>,
     lit_normal_layers: u8,
+    pub(crate) chunk_stats: Vec<TilemapChunkStats>,
 }
 
 struct CachedBlock {
@@ -154,6 +160,9 @@ struct CachedBlock {
     grid_entity: Option<Entity>,
     color: [f32; 4],
     samples: Vec<CellSample>,
+    animated: Vec<AnimatedCell>,
+    has_multi_frame: bool,
+    clock: Option<TileAnimationClock>,
     sample_revision: u64,
     buffer: Option<OrderedQuadBuffer>,
     lit_buffer: Option<(u8, OrderedQuadBuffer)>,
@@ -169,7 +178,7 @@ enum WorldItem<'a> {
 enum WorldBatch {
     Stream(Range<usize>, QuadBlend),
     Triangles(Range<usize>, Option<i32>),
-    TileBlock(ChunkKey, Option<i32>),
+    TileBlock(ChunkKey, Option<i32>, usize),
     External(usize),
 }
 
@@ -232,6 +241,7 @@ impl TilemapCache {
 
     pub(crate) fn take_warnings(&mut self) -> Vec<String> {
         self.new_issues.append(&mut self.rule_issues.pending);
+        self.new_issues.append(&mut self.animation_issues.pending);
         std::mem::take(&mut self.new_issues)
     }
 
@@ -291,6 +301,8 @@ impl TilemapCache {
             let instance = instance.expect("extracted Tilemap scene instance");
             for (&(y, x), chunk) in layer.chunks.iter() {
                 let key = ChunkKey { scene: instance, layer: layer.entity, coord: [x, y], revision: chunk.revision };
+                let stats_index = self.chunk_stats.len();
+                self.chunk_stats.push(TilemapChunkStats::inactive(layer.entity, key.coord));
                 let [min, max] = chunk.bounds;
                 let Some(bounds) = grid.world_rect_corners(min, max) else {
                     self.report(layer.entity, Some([x, y]), "bounds collapsed at draw precision");
@@ -300,11 +312,16 @@ impl TilemapCache {
                     stats.culled_chunks += 1;
                     continue;
                 }
+                let chunk_stats = &mut self.chunk_stats[stats_index];
+                chunk_stats.visible = true;
+                let mut samples = ChunkSamples { assets: &self.samples, clock: stream.layers.animation_clock, revision: self.sample_revision,
+                    rules: &mut self.rule_issues, animations: &mut self.animation_issues, stats: chunk_stats };
                 if let Some((entity, mask)) = &stream.layers.preview_mask
                     && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
                 {
                     let cells: Vec<_> = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index))
-                        .map(|(index, tile)| (*index, self.samples.resolve(layer, key.coord, *index, tile, Some(&mut self.rule_issues)))).collect();
+                        .map(|(index, tile)| (*index, samples.visible_cell(layer, key, *index, tile))).collect();
+                    if !cells.is_empty() { chunk_stats.geometry_builds += 1; }
                     if let Some((geometry, sampling)) = cell_quads(key.coord, cells.iter().map(|(index, sample)| (*index, sample)), grid, layer.color) && !geometry.is_empty() {
                         let start = quads.len();
                         stats.visible_chunks += 1;
@@ -324,20 +341,10 @@ impl TilemapCache {
                 }
                 let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
                     source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
-                    sample_revision: self.sample_revision, buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false,
+                    animated: Vec::new(), has_multi_frame: false, clock: None, sample_revision: self.sample_revision,
+                    buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false,
                 });
-                if block.sample_revision != self.sample_revision || block.samples.is_empty() {
-                    let current: Vec<_> = chunk.cells.iter().map(|(index, tile)| self.samples.resolve(layer, key.coord, *index, tile, Some(&mut self.rule_issues))).collect();
-                    if block.samples.len() != current.len() || block.samples.iter().zip(&current).any(|(old, next)| !old.same_geometry(next)) {
-                        block.buffer = None;
-                        block.lit_buffer = None;
-                    }
-                    block.sampling = TileSamplingStats::default();
-                    for cell in &current { block.sampling.count(cell.sample.as_deref()); }
-                    block.has_normal = current.iter().any(|cell| cell.sample.as_ref().is_some_and(|sample| sample.normal.is_some()));
-                    block.samples = current;
-                    block.sample_revision = self.sample_revision;
-                }
+                block.refresh_samples(key, layer, &mut samples);
                 let rebuilt = block.buffer.as_ref().is_none_or(|buffer| !buffer.is_compatible(stream.textures))
                     || block.grid != grid || block.grid_entity != layer.grid_entity || block.color != layer.color;
                 if rebuilt {
@@ -350,7 +357,8 @@ impl TilemapCache {
                     // An empty compatible buffer remembers a failed build.
                     block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
                     block.sampling = sampling;
-                    if !geometry.is_empty() { stats.uploaded_chunks += 1; }
+                    chunk_stats.geometry_builds += 1;
+                    stats.uploaded_chunks += usize::from(chunk_stats.uploaded(geometry.len()));
                 }
                 let buffer = block.buffer.as_ref().expect("cached Tilemap buffer initialized");
                 if buffer.is_empty() {
@@ -374,7 +382,7 @@ impl TilemapCache {
                 {
                     self.lit_normal_layers |= rank_bit(rank);
                 }
-                self.batches.push(WorldBatch::TileBlock(key, rank));
+                self.batches.push(WorldBatch::TileBlock(key, rank, stats_index));
             }
         }
         self.append_sprites(&stream, quads, sprites, lighting);
@@ -409,7 +417,7 @@ impl TilemapCache {
 
     pub(crate) fn lit_layers(&self) -> u8 {
         self.batches.iter().fold(0, |bits, batch| match batch {
-            WorldBatch::TileBlock(_, Some(rank)) | WorldBatch::Triangles(_, Some(rank)) => bits | rank_bit(*rank),
+            WorldBatch::TileBlock(_, Some(rank), _) | WorldBatch::Triangles(_, Some(rank)) => bits | rank_bit(*rank),
             _ => bits,
         })
     }
@@ -421,14 +429,16 @@ impl TilemapCache {
     pub(crate) fn prepare_lit_blocks(&mut self, gpu: &GpuDevice, textures: &BindlessTextureTable, plan: &LightingPlan2D) -> usize {
         let mut uploaded = 0;
         for batch in &self.batches {
-            let WorldBatch::TileBlock(key, Some(rank)) = batch else { continue; };
+            let WorldBatch::TileBlock(key, Some(rank), index) = batch else { continue; };
             let Some(slice) = plan.slice(*rank) else { continue; };
             let block = self.blocks.get_mut(key).expect("prepared Tilemap block");
             if block.lit_buffer.as_ref().is_some_and(|(previous, buffer)| *previous == slice && buffer.is_compatible(textures)) { continue; }
             let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &block.samples).unwrap_or_default();
             tag_cell_quads(&mut geometry, &block.samples, key.layer, Some(slice));
             block.lit_buffer = Some((slice, OrderedQuadBuffer::upload(gpu, textures, &geometry)));
-            uploaded += 1;
+            let stats = &mut self.chunk_stats[*index];
+            stats.geometry_builds += 1;
+            uploaded += usize::from(stats.uploaded(geometry.len()));
         }
         uploaded
     }
@@ -437,7 +447,7 @@ impl TilemapCache {
         self.batches.iter().map(|batch| match batch {
             WorldBatch::Stream(range, blend) => OrderedQuadDraw::stream(&quads[range.clone()], *blend),
             WorldBatch::Triangles(range, rank) => OrderedQuadDraw::Primitives { primitives: &self.primitives[range.clone()], light_slice: rank.and_then(|rank| plan.slice(rank)) },
-            WorldBatch::TileBlock(key, rank) => {
+            WorldBatch::TileBlock(key, rank, _) => {
                 let block = &self.blocks[key];
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
                 OrderedQuadDraw::Cached(lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer))

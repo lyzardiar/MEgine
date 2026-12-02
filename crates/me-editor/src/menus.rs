@@ -77,7 +77,7 @@ pub fn attach_active_popover(
                 else if picker.starts_with("RigSourceMore_") { "Slot_RigSourceSprite" }
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
-                else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else { picker };
+                else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else if picker.starts_with("TileFrameNewSourcePick_") { state.tile_asset_draft.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
             (anchor, prefab::augment_component_entries(app, state, crate::inspector_2d_actions::picker_entries(state, app)))
         },
         OpenMenu::Skin3dPicker => {
@@ -344,6 +344,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
                 Some(ColorTarget::ParticleGradient) => "Particle2DGradientColor",
                 Some(ColorTarget::RuleTileTint) => "OpenColor_RuleTileTint",
+                Some(ColorTarget::TileTint) => "OpenColor_TileTint",
                 Some(ColorTarget::SunColor) => "OpenColor_Sun",
                 Some(ColorTarget::SkyColor) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",

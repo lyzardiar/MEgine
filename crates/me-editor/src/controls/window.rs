@@ -57,6 +57,7 @@ impl EditorInputController {
         self.cancel_bone_drag(state);
         self.cancel_canvas_field_drag(state, app);
         self.cancel_prefab_transform_drag(state, app);
+        crate::inspector_panel::tile_inspector_actions::input::cancel(state);
         crate::inspector_image_fill_actions::cancel_drag(state, app);
         crate::inspector_image_fill_actions::finish_draft(state, app, false);
         state.sprite_normal_preview.drag = None;

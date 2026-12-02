@@ -10,7 +10,7 @@ use me_ecs::tilemap::{CELL_MAX, CELL_MIN, CHUNK_SIZE, CellCoord, GridGeometry2D,
 use me_gpu::{OrderedPrimitive, OrderedQuad};
 use me_render::tile_assets::{ReadyTile, TileAssets, tile_tint};
 use std::collections::HashMap;
-use me_render::{ExtractedCamera, screen_to_world_ray};
+use me_render::{ExtractedCamera, SpriteTexture, screen_to_world_ray};
 use me_ui::UiRect;
 
 const GRID: [f32; 4] = [0.61, 0.63, 0.66, 0.24];
@@ -67,7 +67,7 @@ impl Projection {
     }
 }
 
-pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2], scene: &mut me_render::ExtractedScene, assets: &TileAssets, out: &mut Vec<OrderedPrimitive>) {
+pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2], scene: &mut me_render::ExtractedScene, assets: &TileAssets, brush_texture: impl Fn(CellCoord) -> Option<SpriteTexture>, out: &mut Vec<OrderedPrimitive>) {
     if !state.scene_is_2d || state.is_playing || state.tools.frame_dbg.frozen(0) { return; }
     let brush = &state.tile_brush;
     let Ok(target) = brush.target_for(app, state) else { return; };
@@ -84,12 +84,15 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     }
     let preview = rules::preview(tilemap, assets, &edits);
     scene.tilemaps.mask_preview_cells(target.layer, preview.iter().filter(|entry| entry.mask).map(|entry| entry.cell));
-    for entry in &preview { draw_preview(&view, target, entry.cell, entry.paint, if entry.direct { PREVIEW_ALPHA } else { 1.0 }, out); }
+    for entry in &preview {
+        let texture = if entry.direct && mode == Mode::Paint { brush_texture(entry.cell) } else { None };
+        draw_preview(&view, target, entry.cell, entry.paint, texture, if entry.direct { PREVIEW_ALPHA } else { 1.0 }, out);
+    }
     for entry in preview.iter().filter(|entry| entry.direct && entry.cell != hover) { draw_hover(&view, brush, target.grid, entry.cell, mode, out); }
     draw_hover(&view, brush, target.grid, hover, mode, out);
 }
 
-fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint<'_>, alpha: f32, out: &mut Vec<OrderedPrimitive>) {
+fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint<'_>, texture: Option<SpriteTexture>, alpha: f32, out: &mut Vec<OrderedPrimitive>) {
     let Some(corners) = view.corners(target.grid, cell) else { return; };
     if !on_screen(corners, view.target) { return; }
     let transform = match &paint { Paint::Cell { sample: Some(_), transform } => *transform, _ => QuadTransform2D::Identity };
@@ -97,7 +100,8 @@ fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint
     let axes = [(tr - tl).extend(0.0).to_array(), (bl - tl).extend(0.0).to_array()];
     let origin = tl.extend(0.0).to_array();
     let quad = match paint {
-        Paint::Cell { sample: Some(ReadyTile { texture, tint, .. }), .. } => {
+        Paint::Cell { sample: Some(ReadyTile { texture: base, tint, .. }), .. } => {
+            let texture = texture.as_ref().unwrap_or(base);
             let mut tint = tile_tint(target.color, *tint);
             tint[3] *= alpha;
             let quad = OrderedQuad::world_sprite(origin, axes, texture.uv_rect(), tint, texture.texture, texture.filter);

@@ -117,6 +117,9 @@ impl SceneRenderer {
 
     pub fn take_tilemap_warnings(&mut self) -> Vec<String> { self.frame_2d.tilemaps.take_warnings() }
 
+    /// Per-chunk sampling and persistent upload measurements for the last viewport.
+    pub fn tilemap_chunk_stats(&self) -> &[crate::tilemap::TilemapChunkStats] { &self.frame_2d.tilemaps.chunk_stats }
+
     /// Resolve the camera for the same extraction and target passed to `render_frame_with_draws`.
     pub fn frame_camera(&self, scene: &ExtractedScene, target_size: [u32; 2]) -> Option<FrameCamera> {
         scene.frame_camera(target_size, self.gpu.device.limits().max_texture_dimension_2d)
@@ -184,6 +187,7 @@ impl SceneRenderer {
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
     ) -> Frame2dStats {
         self.frame_2d.tilemaps.sync_scene(&scene.tilemaps);
+        self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
         if target.size.contains(&0) { return stats; }

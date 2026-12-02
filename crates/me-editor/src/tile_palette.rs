@@ -2,6 +2,10 @@
 
 #[path = "tile_palette_assets.rs"]
 mod assets;
+#[path = "tile_inspector_create_dialog.rs"]
+mod inspector_create;
+use inspector_create::{cancel_create, confirm_create};
+pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name, set_tile_create_name, tile_sprite_details};
 #[path = "tile_palette_ui.rs"]
 mod ui;
 #[cfg(test)]
@@ -15,7 +19,7 @@ use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 use std::cell::{Cell, RefCell};
 use winit::keyboard::KeyCode;
 
-pub(crate) use assets::project_entry;
+pub(crate) use assets::{animation_sprite_frames, begin_animated_create, project_entry};
 pub(crate) use ui::{attach_create_dialog, attach_tooltip, build};
 
 pub(crate) const ID: &str = "tile_palette";
@@ -124,6 +128,7 @@ pub(crate) fn sync(state: &EditorState, app: &App) {
 }
 
 pub(crate) fn reset_scene(state: &mut EditorState) {
+    state.tile_preview_clock = Default::default();
     state.tile_palette.target.set(None);
     state.tile_palette.inactive_target.set(None);
     state.tile_palette.group.set(None);
@@ -149,7 +154,7 @@ pub(crate) fn choose_created_rule(state: &mut EditorState, reference: TileRef) {
     if !state.dock.is_tab_active(ID) { open(state); }
 }
 
-pub(crate) use assets::{ping as ping_path, reveal as reveal_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
+pub(crate) use assets::{cancel_create_for_play, ping as ping_path, reveal as reveal_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
 
 pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
     let from_scene = state.focus_panel == FocusPanel::Scene;
@@ -177,7 +182,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         return true;
     }
     if state.open_menu != OpenMenu::None { return false; }
-    if state.tile_palette.create.is_some() { assets::cancel(state); return true; }
+    if state.tile_palette.create.is_some() { cancel_create(state); return true; }
     if state.focused_input == FocusedInput::TilePaletteSearch {
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
@@ -415,16 +420,18 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.open_dock_panel("project", "Project", &[ID, "console"]);
             state.focus_panel = FocusPanel::Project;
         }
-        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" => {
+        "TileOpenAtlasBtn" if state.focus_panel != FocusPanel::TilePalette => return false,
+        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "TileOpenAtlasBtn" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" | "TilePaletteEditTileBtn" => {
             let Some(reference) = &state.tile_palette.chosen else { return true };
             let path = {
                 let mut catalog = state.tile_palette.catalog.borrow_mut();
                 catalog.update(state);
-                if matches!(name, "TilePaletteAtlas" | "RuleTileOpenAtlasBtn") { catalog.details(reference).fallback }
+                if matches!(name, "TilePaletteAtlas" | "TileOpenAtlasBtn" | "RuleTileOpenAtlasBtn") { catalog.details(reference).fallback }
                 else { catalog.ping_path(state, reference) }
             };
             if let Some(path) = path {
                 if name == "TilePaletteEditRulesBtn" { crate::rule_tile_actions::edit_rules(state, path); return true; }
+                if name == "TilePaletteEditTileBtn" { assets::edit_tile(state, path); return true; }
                 assets::ping(state, path);
                 if name == "TilePaletteReimport" && !state.is_playing {
                     state.reimport_selected_asset();
@@ -441,10 +448,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 if id != 0 { assets::begin(state, &path, id); }
             }
         }
+        "AssetCreate_AnimatedTile" | "AssetCreateAnimTileBtn" | "SpriteSliceCreateAnimTileBtn" => assets::open_animated_dialog(state, name),
         "TileCreateFolderPick" => assets::open_folder_picker(state),
         "TileCreateName" => state.focused_input = FocusedInput::TileCreateName,
-        "TileCreateConfirm" => assets::create(state),
-        "TileCreateCancel" => assets::cancel(state),
+        "TileCreateConfirm" => confirm_create(state),
+        "TileCreateCancel" => cancel_create(state),
         _ => return false,
     }
     true
@@ -526,8 +534,8 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
     if state.tile_palette.create.is_some() {
         let palette = &mut state.tile_palette;
         match code {
-            KeyCode::Escape => assets::cancel(state),
-            KeyCode::Enter | KeyCode::NumpadEnter => assets::create(state),
+            KeyCode::Escape => cancel_create(state),
+            KeyCode::Enter | KeyCode::NumpadEnter => confirm_create(state),
             KeyCode::KeyA if ctrl => palette.replace_text = true,
             KeyCode::Backspace => if let Some(draft) = &mut palette.create {
                 if std::mem::take(&mut palette.replace_text) { draft.name.clear(); } else { draft.name.pop(); }

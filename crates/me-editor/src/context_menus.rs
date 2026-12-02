@@ -59,7 +59,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
         item("AssetCreate_Scene2D", Some(ic::FLAME), "2D Scene (.mscene.ron)", ""),
-        submenu("assets-create-2d", Some(ic::IMAGE), "2D", vec![item("AssetCreate_SpriteAtlas", Some(ic::LAYOUT_GRID), "Sprite Atlas", ""), item_ex("ProjCreate_SpriteRig2D", Some(ic::SHAPES), "Sprite Rig 2D", "", !is_playing, false), item_ex("AssetCreate_RuleTile", Some(ic::LAYOUT_GRID), "Rule Tile", "", !is_playing, false)]),
+        submenu("assets-create-2d", Some(ic::IMAGE), "2D", vec![item("AssetCreate_SpriteAtlas", Some(ic::LAYOUT_GRID), "Sprite Atlas", ""), item_ex("ProjCreate_SpriteRig2D", Some(ic::SHAPES), "Sprite Rig 2D", "", !is_playing, false), item_ex("AssetCreate_RuleTile", Some(ic::LAYOUT_GRID), "Rule Tile", "", !is_playing, false), item_ex("AssetCreate_AnimatedTile", Some(ic::LAYOUT_GRID), "Animated Tile", if is_playing { crate::inspector_panel::tile_inspector_actions::PLAY_NOTICE } else { "" }, !is_playing, false)]),
         item("AssetCreate_Prefab", Some(ic::PACKAGE), "Prefab (.prefab.ron)", ""),
         item("AssetCreate_PhysMat", Some(ic::SHAPES), "Physics Material (.physmat.ron)", ""),
         item("AssetCreate_Timeline", Some(ic::HISTORY), "Timeline (.timeline.ron)", ""),
@@ -165,7 +165,8 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     ];
     if let Some(entry) = crate::tile_palette::project_entry(state) {
         entries.insert(5, entry);
-        entries.insert(6, item_ex("AssetCreateRuleTileBtn", None, "Create Rule Tile…", "", !state.is_playing, false));
+        entries.insert(6, item_ex("AssetCreateAnimTileBtn", None, "Create Animated Tile…", if state.is_playing { crate::inspector_panel::tile_inspector_actions::PLAY_NOTICE } else { "" }, !state.is_playing, false));
+        entries.insert(7, item_ex("AssetCreateRuleTileBtn", None, "Create Rule Tile…", "", !state.is_playing, false));
     }
     entries
 }

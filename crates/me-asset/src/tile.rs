@@ -1,4 +1,4 @@
-//! Static Tile authoring and identity resolution.
+//! Tile authoring and identity resolution.
 
 use crate::meta::ASSET_META_SCHEMA_VERSION;
 use crate::sprite_index::{asset_files, normalize_asset_path, regular_file};
@@ -7,6 +7,11 @@ use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+mod animation;
+mod dependencies;
+pub use dependencies::{TileAnimationFrameWarning, TileSpriteDependencies, TileSpriteDependency, TileSpriteRef};
+pub use animation::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimationLoopMode, TileAnimationSample, TileAnimationSampler, TilePhaseMode, cell_hash_phase};
 
 const VERSION: u32 = 1;
 const EXTENSION: &str = ".tile.ron";
@@ -41,6 +46,8 @@ pub struct TileAsset {
     pub collision: TileCollision,
     #[serde(default = "default_one", skip_serializing_if = "is_one")]
     pub normal_scale: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<TileAnimation>,
 }
 
 fn white() -> [f32; 4] { [1.0; 4] }
@@ -49,7 +56,7 @@ fn is_one(value: &f32) -> bool { *value == 1.0 }
 
 impl TileAsset {
     pub fn new(sprite: SpriteKey, sprite_path: impl Into<String>) -> Self {
-        Self { version: VERSION, sprite_guid: sprite.guid, sprite_slice_id: sprite.slice_id, sprite_path: sprite_path.into(), tint: white(), collision: TileCollision::None, normal_scale: default_one() }
+        Self { version: VERSION, sprite_guid: sprite.guid, sprite_slice_id: sprite.slice_id, sprite_path: sprite_path.into(), tint: white(), collision: TileCollision::None, normal_scale: default_one(), animation: None }
     }
 
     pub fn sprite_key(&self) -> SpriteKey { SpriteKey { guid: self.sprite_guid, slice_id: self.sprite_slice_id } }
@@ -57,6 +64,26 @@ impl TileAsset {
     /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
     pub fn effective_normal_scale(&self) -> (f32, Option<crate::SpriteNormalScaleIssue>) {
         crate::effective_sprite_normal_scale(self.normal_scale)
+    }
+
+    /// Resolve the authored base reference or an existing frame reference.
+    pub fn sprite_reference(&self, frame_index: Option<usize>) -> Option<TileSpriteRef<'_>> {
+        let Some(index) = frame_index else {
+            return Some(TileSpriteRef { frame_index: None, sprite: self.sprite_key(), sprite_path: &self.sprite_path });
+        };
+        let frame = self.animation.as_ref()?.frames.get(index)?;
+        Some(TileSpriteRef { frame_index, sprite: frame.sprite_key(self), sprite_path: frame.sprite_path(self) })
+    }
+
+    fn sprite_references(&self) -> impl Iterator<Item = TileSpriteRef<'_>> {
+        let frame_count = self.animation.as_ref().map_or(0, |animation| animation.frames.len());
+        std::iter::once(None).chain((0..frame_count).map(Some)).filter_map(|index| self.sprite_reference(index))
+    }
+
+    /// Base first, then frames in author order, deduplicated by (GUID, slice ID).
+    pub fn sprite_dependencies(&self) -> impl Iterator<Item = TileSpriteRef<'_>> {
+        let mut seen = BTreeSet::new();
+        self.sprite_references().filter(move |reference| seen.insert(reference.sprite))
     }
 
     /// Derive a key from the first matching rule in author order, falling back to the authored key.
@@ -72,7 +99,10 @@ impl TileAsset {
     }
 
     pub fn load(path: &Path) -> Result<Self, AssetError> {
-        let text = std::fs::read_to_string(path)?;
+        Self::parse(&std::fs::read_to_string(path)?)
+    }
+
+    fn parse(text: &str) -> Result<Self, AssetError> {
         let tile: Self = ron::from_str(text.trim_start_matches('\u{feff}'))?;
         tile.validate()?;
         Ok(tile)
@@ -83,6 +113,7 @@ impl TileAsset {
         if self.sprite_guid.is_zero() { return Err(invalid("Sprite GUID must be nonzero")); }
         if !self.tint.into_iter().all(|value| (0.0..=1.0).contains(&value)) { return Err(invalid("tint must contain finite RGBA components in [0, 1]")); }
         path_hint(&self.sprite_path)?;
+        if let Some(animation) = &self.animation { animation.validate_for_tile(self)?; }
         Ok(())
     }
 
@@ -94,6 +125,24 @@ impl TileAsset {
 
     fn resolve_sprite_with_dimensions<'a>(&self, sprites: &'a SpriteAssetIndex, dimensions: impl FnOnce(&SpriteAssetSource) -> Result<[u32; 2], AssetError>) -> Result<ResolvedTileSprite<'a>, AssetError> {
         resolve_sprite(sprites, self.sprite_key(), &self.sprite_path, dimensions)
+    }
+
+    /// Atomically write edited authoring data without touching the existing sidecar.
+    /// Keep the original file bytes when the authored value is unchanged.
+    pub fn save(&self, path: &Path) -> Result<(), AssetError> {
+        self.validate()?;
+        check_edit_path(path)?;
+        if Self::load(path).is_ok_and(|current| current == *self) { return Ok(()); }
+        let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
+        crate::file::atomic_write(path, text.as_bytes())
+    }
+
+    /// Restore validated authoring bytes captured by a draft or undo action.
+    pub fn restore_bytes(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
+        check_edit_path(path)?;
+        let text = std::str::from_utf8(bytes).map_err(|err| invalid(err.to_string()))?;
+        Self::parse(text)?;
+        crate::file::atomic_write(path, bytes)
     }
 
     /// Creates an authored file and its sidecar in an existing project asset directory.
@@ -108,6 +157,11 @@ impl TileAsset {
         let sprite = self.resolve_sprite(&sprites)?;
         let mut asset = self.clone();
         asset.sprite_path = sprite.source.relative.clone();
+        if let Some(animation) = &mut asset.animation {
+            for frame in &mut animation.frames {
+                if frame.sprite_guid.is_none() && !frame.sprite_path.is_empty() { frame.sprite_path.clone_from(&asset.sprite_path); }
+            }
+        }
         let mut meta = AssetMeta::for_path(&relative, ImporterKind::Tile);
         // A new file at a moved Tile's former path needs a new identity.
         meta.guid = AssetGuid::from_hash(crate::file::unique_name().as_bytes());
@@ -116,6 +170,11 @@ impl TileAsset {
         publish_pair(&path, asset_text.as_bytes(), &sidecar, sidecar_text.as_bytes())?;
         Ok(TileAssetSource { path, relative, meta, asset })
     }
+}
+
+fn check_edit_path(path: &Path) -> Result<(), AssetError> {
+    if !TileAsset::is_asset_path(path) || !regular_file(path) { return Err(invalid(format!("expected an existing regular Tile file: {}", path.display()))); }
+    Ok(())
 }
 
 pub(crate) fn resolve_sprite<'a>(sprites: &'a SpriteAssetIndex, key: SpriteKey, path: &str, dimensions: impl FnOnce(&SpriteAssetSource) -> Result<[u32; 2], AssetError>) -> Result<ResolvedTileSprite<'a>, AssetError> {
@@ -161,15 +220,6 @@ pub struct ResolvedTileSprite<'a> {
     pub source: &'a SpriteAssetSource,
     pub region: SpriteRegion,
     pub stale_path_hint: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct TileSpriteDependency {
-    pub tile_guid: AssetGuid,
-    pub tile_path: String,
-    pub sprite: SpriteKey,
-    pub sprite_path: String,
-    pub stale_sprite_path_hint: bool,
 }
 
 #[derive(Debug)]
@@ -313,26 +363,6 @@ impl TileAssetIndex {
     }
 
     /// Project-wide cook preflight. Reports every invalid pair and Tile-to-Sprite edge in path order.
-    pub fn validate_sprite_dependencies(&self, sprites: &SpriteAssetIndex) -> Result<Vec<TileSpriteDependency>, AssetError> {
-        let mut dependencies = Vec::new();
-        let mut errors = Vec::new();
-        let mut sizes = BTreeMap::new();
-        for (relative, entry) in &self.entries {
-            if entry.importer != ImporterKind::Tile { continue; }
-            let result = self.entry_source(relative, entry).and_then(|tile| {
-                let TileSource::Static(tile) = tile else { unreachable!("static Tile entry"); };
-                let sprite = tile.asset.resolve_sprite_with_dimensions(sprites, |source| cached_dimensions(&mut sizes, source))
-                    .map_err(|error| invalid(format!("Tile {relative} (GUID {}) -> {}", tile.meta.guid, diagnostic(&error))))?;
-                Ok(TileSpriteDependency { tile_guid: tile.meta.guid, tile_path: relative.clone(), sprite: sprite.key, sprite_path: sprite.source.relative.clone(), stale_sprite_path_hint: sprite.stale_path_hint })
-            });
-            match result {
-                Ok(dependency) => dependencies.push(dependency),
-                Err(error) => errors.push(diagnostic(&error)),
-            }
-        }
-        if errors.is_empty() { Ok(dependencies) } else { Err(invalid(errors.join("; "))) }
-    }
-
     /// Check every RuleTile pair and its default and enabled Sprite dependencies in path order.
     pub fn validate_rule_tile_sprite_dependencies(&self, sprites: &SpriteAssetIndex) -> Result<Vec<RuleTileSpriteDependency>, AssetError> {
         let mut dependencies = Vec::new();

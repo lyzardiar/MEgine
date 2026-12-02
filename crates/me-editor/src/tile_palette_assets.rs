@@ -1,11 +1,11 @@
 //! Tile authoring, identity resolution and Project integration for Tile Palette.
 
 use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
-use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteKey, TileAsset, TileAssetIndex};
+use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteKey, SpriteMode, TileAnimation, TileAnimationFrame, TileAnimationLoopMode, TileAsset, TileAssetIndex, TilePhaseMode};
 use me_asset::{ResolvedTileAsset, RuleTileAsset, RuleTileSpriteRef};
 use me_base::AssetGuid;
 use me_ecs::tilemap::TileRef;
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Catalog {
@@ -26,7 +26,18 @@ pub(super) struct TileDetails {
     pub error: Option<String>,
     pub fallback: Option<PathBuf>,
     pub rule: Option<(usize, usize, String)>,
+    pub animation: Option<AnimationDetails>,
     pub source_error: Option<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct AnimationDetails {
+    pub enabled: bool,
+    pub frames: usize,
+    pub loop_mode: TileAnimationLoopMode,
+    pub phase_mode: TilePhaseMode,
+    pub missing_frame: Option<usize>,
+    available_sprites: Arc<[SpriteKey]>,
 }
 
 impl Catalog {
@@ -82,6 +93,9 @@ impl Catalog {
         if let Some((key, _, _)) = &details.source {
             details.fallback = self.atlas_fallback(*key);
         }
+        if details.fallback.is_none() && let Some(animation) = &details.animation && animation.enabled {
+            details.fallback = animation.available_sprites.iter().find_map(|&key| self.atlas_fallback(key));
+        }
         if details.fallback.is_none() && details.rule.is_some() {
             let outputs: Vec<_> = self.rule(reference.tile_guid, &reference.tile_path).into_iter()
                 .flat_map(|asset| asset.sprite_dependencies().map(|output| (output.sprite, output.sprite_path.to_owned()))).collect();
@@ -91,7 +105,7 @@ impl Catalog {
     }
 
     fn source_details(&self, reference: &TileRef) -> TileDetails {
-        let mut details = TileDetails { source: None, error: None, fallback: None, rule: None, source_error: None };
+        let mut details = TileDetails { source: None, error: None, fallback: None, rule: None, animation: None, source_error: None };
         if RuleTileAsset::is_asset_path(Path::new(&reference.tile_path)) || self.rule(reference.tile_guid, &reference.tile_path).is_ok() {
             let asset = match self.rule(reference.tile_guid, &reference.tile_path) {
                 Ok(asset) => asset,
@@ -119,7 +133,19 @@ impl Catalog {
                     sprite.source.meta.sprite.slices.iter().find(|slice| slice.id == sprite.key.slice_id).map_or("Slice", |slice| &slice.name)
                 };
                 details.source = Some((sprite.key, sprite.source.relative.clone(), name.into()));
-
+                details.animation = tile.animation.as_ref().map(|animation| {
+                    let mut missing_frame = None;
+                    let mut available_sprites = Vec::new();
+                    for index in 0..animation.frames.len() {
+                        let Some(frame) = tile.sprite_reference(Some(index)) else { continue };
+                        if frame.sprite == sprite.key && frame.sprite_path == tile.sprite_path { continue; }
+                        if self.read_sprite_details(frame.sprite, frame.sprite_path).is_some() {
+                            if !available_sprites.contains(&frame.sprite) { available_sprites.push(frame.sprite); }
+                        } else if missing_frame.is_none() { missing_frame = Some(index); }
+                    }
+                    AnimationDetails { enabled: animation.enabled, frames: animation.frames.len(), loop_mode: animation.loop_mode,
+                        phase_mode: animation.phase_mode, missing_frame, available_sprites: available_sprites.into() }
+                });
             }
             Err(error) => details.error = Some(format!("Sprite {} #{} · {} · {error}", tile.sprite_guid, tile.sprite_slice_id, tile.sprite_path)),
         }
@@ -191,6 +217,7 @@ pub(super) struct CreateTile {
     pub folder: PathBuf,
     pub name: String,
     pub error: Option<String>,
+    pub animation: Option<TileAnimation>,
 }
 
 pub(crate) fn project_entry(state: &EditorState) -> Option<MenuEntry> {
@@ -201,8 +228,27 @@ pub(crate) fn project_entry(state: &EditorState) -> Option<MenuEntry> {
 }
 
 pub(super) fn begin(state: &mut EditorState, path: &Path, slice_id: u32) {
+    begin_with_frames(state, path, slice_id, None);
+}
+
+pub(crate) fn begin_animated_create(state: &mut EditorState, path: &Path, slice_ids: &[u32]) {
+    begin_with_frames(state, path, 0, Some(slice_ids));
+}
+
+fn begin_with_frames(state: &mut EditorState, path: &Path, mut slice_id: u32, frames: Option<&[u32]>) {
     if state.is_playing || !path.starts_with(&state.assets_root) { return; }
     let Some(meta) = crate::canvas_preview::asset_meta(path).filter(|meta| meta.importer == ImporterKind::Sprite) else { return };
+    let animation = if let Some(ids) = frames {
+        if ids.iter().any(|id| *id != 0 && !meta.sprite.slices.iter().any(|slice| slice.id == *id)) {
+            state.log("WARN", "Apply the Sprite slices before creating an Animated Tile");
+            return;
+        }
+        let ids = if ids.is_empty() { &[0][..] } else { ids };
+        slice_id = ids[0];
+        let mut animation = TileAnimation::from_base_slice(slice_id);
+        animation.frames = ids.iter().take(TileAnimation::MAX_FRAMES).map(|&sprite_slice_id| TileAnimationFrame { sprite_slice_id, ..Default::default() }).collect();
+        Some(animation)
+    } else { None };
     let (slice_name, stem) = if slice_id == 0 {
         ("Whole Sprite".into(), path.file_stem().unwrap_or_default().to_string_lossy().into_owned())
     } else {
@@ -215,8 +261,63 @@ pub(super) fn begin(state: &mut EditorState, path: &Path, slice_id: u32) {
     let folder = if state.current_dir.starts_with(&state.assets_root) && state.current_dir.is_dir() { state.current_dir.clone() } else { state.assets_root.clone() };
     state.close_menus();
     state.tile_palette.replace_text = true;
-    state.tile_palette.create = Some(CreateTile { key: SpriteKey { guid: meta.guid, slice_id }, source_path: state.rel_path(path), slice_name, folder, name: stem, error: None });
+    state.tile_palette.create = Some(CreateTile { key: SpriteKey { guid: meta.guid, slice_id }, source_path: state.rel_path(path), slice_name, folder, name: stem, error: None, animation });
     state.focused_input = FocusedInput::TileCreateName;
+}
+
+/// Resolve a Project image or an applied slice into frames for authoring and Inspector drop.
+pub(crate) fn animation_sprite_frames(state: &EditorState, path: &Path, key: Option<SpriteKey>) -> Option<Vec<TileAnimationFrame>> {
+    if !path.starts_with(&state.assets_root) { return None; }
+    let meta = crate::canvas_preview::asset_meta(path).filter(|meta| meta.importer == ImporterKind::Sprite)?;
+    let mut ids = if let Some(key) = key {
+        if key.guid != meta.guid || key.slice_id != 0 && !meta.sprite.slices.iter().any(|slice| slice.id == key.slice_id) { return None; }
+        vec![key.slice_id]
+    } else if meta.sprite.mode == SpriteMode::Multiple {
+        meta.sprite.slices.iter().map(|slice| slice.id).collect()
+    } else { vec![0] };
+    if ids.is_empty() { ids.push(0); }
+    ids.sort_unstable();
+    let sprite_path = state.rel_path(path);
+    Some(ids.into_iter().take(TileAnimation::MAX_FRAMES).map(|sprite_slice_id| TileAnimationFrame {
+        sprite_guid: Some(meta.guid), sprite_path: sprite_path.clone(), sprite_slice_id, ..Default::default()
+    }).collect())
+}
+
+pub(super) fn open_animated_dialog(state: &mut EditorState, name: &str) {
+    if state.is_playing { return; }
+    if name == "SpriteSliceCreateAnimTileBtn" {
+        if let Some(draft) = &state.sprite_import {
+            let (path, id) = (draft.path().to_owned(), draft.selected_slice);
+            if id != 0 { super::begin_animated_create(state, &path, &[id]); }
+        }
+        return;
+    }
+    let first_only = name == "AssetCreate_AnimatedTile";
+    let frames = |path: &PathBuf| Some((path.clone(), super::animation_sprite_frames(state, path, None)?));
+    let sprite = state.selected_asset.as_ref().and_then(&frames).or_else(|| {
+        if !first_only { return None; }
+        state.asset_index.iter().filter(|entry| !entry.is_dir && entry.path.parent() == Some(state.current_dir.as_path()))
+            .find_map(|entry| frames(&entry.path))
+    });
+    let Some((path, frames)) = sprite else {
+        state.status_message = "Select a Sprite to create an Animated Tile".into();
+        return;
+    };
+    let count = if first_only { 1 } else { frames.len() };
+    let ids: Vec<_> = frames.into_iter().take(count).map(|frame| frame.sprite_slice_id).collect();
+    super::begin_animated_create(state, &path, &ids);
+}
+
+pub(crate) fn cancel_create_for_play(state: &mut EditorState) {
+    if state.tile_palette.create.is_some() { cancel(state); }
+}
+
+pub(super) fn edit_tile(state: &mut EditorState, path: PathBuf) {
+    state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
+    crate::control_actions::inspect_asset(state, path);
+    state.inspector_locked = false;
+    state.focus_panel = FocusPanel::Inspector;
+    state.insp_scroll = 0.0;
 }
 
 pub(super) fn cancel(state: &mut EditorState) {
@@ -234,15 +335,19 @@ pub(super) fn create(state: &mut EditorState) {
         Err("Enter a valid Tile file name".to_owned())
     } else {
         let path = state.rel_path(&draft.folder.join(format!("{name}.tile.ron")));
-        TileAsset::new(draft.key, &draft.source_path).create(&state.project_root, &path).map_err(|error| error.to_string())
+        let mut tile = TileAsset::new(draft.key, &draft.source_path);
+        tile.animation = draft.animation.clone();
+        tile.create(&state.project_root, &path).map_err(|error| error.to_string())
     };
     match result {
         Ok(source) => {
+            let animated = draft.animation.is_some();
             cancel(state);
             state.refresh_assets();
-            state.tile_palette.chosen = Some(TileRef { tile_guid: source.meta.guid, tile_path: source.relative });
-            state.tile_palette.deactivate();
+            super::deactivate_tool(state, "Tile created");
+            super::pick_tile(state, Some(TileRef { tile_guid: source.meta.guid, tile_path: source.relative }));
             super::open(state);
+            if animated { edit_tile(state, source.path); }
         }
         Err(error) => {
             if let Some(draft) = &mut state.tile_palette.create { draft.error = Some(error); }

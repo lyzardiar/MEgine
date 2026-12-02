@@ -121,6 +121,7 @@ mod theme_ext;
 mod rule_tile_actions;
 mod rule_tile_diagnostics;
 mod rule_tile_ui;
+mod tile_anim_scene_preview;
 mod tile_brush_rule_preview;
 mod tile_palette;
 mod timeline_curves;
@@ -180,6 +181,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_vfx::ParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
+    tile_anim_scene_preview::register_runtime(&mut app);
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
         audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
         audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
@@ -451,6 +453,7 @@ impl NativeEditorRunner {
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
                     crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
+                    self.editor_state.tile_preview_clock.hold();
                     return;
                 }
                 let now = Instant::now();
@@ -482,6 +485,7 @@ impl NativeEditorRunner {
                     timeline_2d_actions::sync(&mut self.editor_state, &self.app);
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
+                    tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     let (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);

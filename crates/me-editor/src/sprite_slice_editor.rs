@@ -74,6 +74,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         used_h += grid_options(tree, state, panel, w, draft, [cw, ch]);
     }
 
+    let selected_for_animation = animation_selection(state, draft);
     let side = if wide { 240.0 } else { w };
     let list = if wide { 160.0 } else { 0.0 };
     let view_w = if wide { w - side - list } else { w };
@@ -90,7 +91,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         for slice in &settings.slices {
             let id = format!("SpriteSliceSelect_{}", slice.id);
             let label = format!("{} #{}", slice.name, slice.id);
-            let button = kit::text_btn(tree, state, &id, None, &label, false, layout::LIST_ROW, false, slice.id == draft.selected_slice, pk::HI);
+            let button = kit::text_btn(tree, state, &id, None, &label, false, layout::LIST_ROW, false, selected_for_animation.contains(&slice.id), pk::HI);
             let style = tree.get(button).unwrap().style;
             tree.set_style(button, UiStyle { width: Some(list - 10.0), ..style });
             tree.add_child(list_content, button);
@@ -109,7 +110,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         for slice in settings.slices.iter().take(4096) {
             let bounds = transform.rect(slice.rect_px.map(|side| side as f32));
             let chosen = slice.id == draft.selected_slice;
-            overlay(tree, view, "Rect", bounds, if chosen { pk::WARN } else { pk::RECT_OUTLINE }, true);
+            overlay(tree, view, "Rect", bounds, if chosen { pk::WARN } else if selected_for_animation.contains(&slice.id) { pk::PINK } else { pk::RECT_OUTLINE }, true);
             if chosen { draw_handles(tree, view, canvas, bounds, slice, settings, draft.show_border, dpi); }
         }
     }
@@ -204,6 +205,7 @@ fn properties(tree: &mut UiTree, state: &EditorState, props: UiNodeId, slice: &S
     let saved = crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.sprite.slices.iter().any(|saved| saved.id == slice.id));
     if !state.is_playing && saved {
         layout::buttons(tree, state, props, "SpriteSliceCreation", width, &[("SpriteSliceCreateTileBtn", "Create Tile…"), ("SpriteSliceCreateRuleTileBtn", "Create Rule Tile…")]);
+        layout::buttons(tree, state, props, "SpriteSliceAnimatedTileCreation", width, &[("SpriteSliceCreateAnimTileBtn", "Create Animated Tile…")]);
     } else {
         let row = kit::row(tree, "SpriteSliceCreation", 24.0, 3.0, [0.0; 2]);
         tree.add_child(props, row);
@@ -292,6 +294,17 @@ fn grid_rects([w, h]: [u32; 2], [cw, ch]: [u32; 2]) -> impl Iterator<Item = [u32
     (0..h / ch).flat_map(move |y| (0..w / cw).map(move |x| [x * cw, y * ch, cw, ch]))
 }
 
+pub(crate) fn applied(draft: &SpriteImportDraft) -> bool {
+    crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.importer == me_asset::ImporterKind::Sprite && meta.sprite == draft.settings)
+}
+
+pub(crate) fn animation_selection(state: &EditorState, draft: &SpriteImportDraft) -> Vec<u32> {
+    if let Some((path, ids)) = &state.tile_asset_draft.sprite_selection && path == draft.path() && ids.contains(&draft.selected_slice) {
+        return ids.iter().copied().filter(|id| draft.settings.slices.iter().any(|slice| slice.id == *id)).collect();
+    }
+    vec![draft.selected_slice]
+}
+
 pub(crate) fn picker_entries(state: &EditorState, picker: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
     use crate::menu_engine::item;
     let draft = state.sprite_import.as_ref()?;
@@ -325,7 +338,18 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(draft) = state.sprite_import.as_mut() else { return false };
     if let Some(raw_id) = name.strip_prefix("SpriteSliceSelect_") && let Ok(id) = raw_id.parse() {
-        draft.selected_slice = id;
+        if draft.settings.slices.iter().any(|slice| slice.id == id) {
+            let path = draft.path().to_owned();
+            let previous = draft.selected_slice;
+            draft.selected_slice = id;
+            if state.canvas_pick_modifiers[0] {
+                let (source, ids) = state.tile_asset_draft.sprite_selection.get_or_insert_with(|| (path.clone(), vec![previous]));
+                if source != &path || !ids.contains(&previous) { *source = path; *ids = vec![previous]; }
+                if let Some(i) = ids.iter().position(|&slice| slice == id) {
+                    if ids.len() > 1 { ids.remove(i); draft.selected_slice = *ids.last().unwrap(); }
+                } else { ids.push(id); }
+            } else { state.tile_asset_draft.sprite_selection = None; }
+        }
         state.sprite_ui.properties_scroll = 0.0;
         return true;
     }

@@ -1,0 +1,81 @@
+(
+    schema_version: 6,
+    name: "Main",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 11.25,
+                clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0),
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 8)),
+            )),
+        ),
+        (
+            stable_id: 2, name: "Grid", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 3, name: "AnimLayer", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: 0,
+                color: (1.0, 1.0, 1.0, 1.0),
+                tiles: [
+                    (tile_guid: ((37, 179, 215, 76, 152, 132, 86, 140, 133, 134, 125, 237, 19, 102, 154, 173)), tile_path: "assets/tilemap-animated-tiles/Tiles/WaveLoop.tile.ron"),
+                    (tile_guid: ((7, 243, 233, 233, 228, 142, 82, 232, 178, 30, 189, 233, 26, 61, 216, 96)), tile_path: "assets/tilemap-animated-tiles/Tiles/SparkHash.tile.ron"),
+                    (tile_guid: ((131, 178, 23, 59, 151, 237, 92, 33, 130, 165, 132, 199, 177, 152, 131, 101)), tile_path: "assets/tilemap-animated-tiles/Tiles/GateOnce.tile.ron"),
+                    (tile_guid: ((183, 73, 67, 66, 164, 91, 88, 22, 133, 21, 44, 82, 114, 253, 202, 156)), tile_path: "assets/tilemap-animated-tiles/Tiles/BeaconPingPong.tile.ron"),
+                    (tile_guid: ((76, 191, 84, 47, 66, 205, 88, 99, 185, 68, 102, 194, 55, 26, 30, 80)), tile_path: "assets/tilemap-animated-tiles/Tiles/LegacyStone.tile.ron"),
+                ],
+                chunks: [
+                    (coord: (-2, -1), cells: [(index: 255, tile_index: 0)]),
+                    (coord: (-1, -1), cells: [(index: 240, tile_index: 0), (index: 255, tile_index: 0)]),
+                    (coord: (0, -1), cells: [(index: 240, tile_index: 0), (index: 255, tile_index: 0)]),
+                    (coord: (1, -1), cells: [(index: 240, tile_index: 0)]),
+                    (coord: (-2, 0), cells: [(index: 78, tile_index: 1), (index: 79, tile_index: 1)]),
+                    (coord: (-1, 0), cells: [(index: 44, tile_index: 2)]),
+                    (coord: (0, 0), cells: [(index: 32, tile_index: 3)]),
+                    (coord: (1, 0), cells: [(index: 34, tile_index: 4)]),
+                    (coord: (20, 0), cells: [(index: 0, tile_index: 0)]),
+                ],
+            )),
+        ),
+        (
+            stable_id: 4, name: "ConveyorLayer", tag: "", parent_id: Some(2), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: 1,
+                color: (1.0, 1.0, 1.0, 1.0),
+                tiles: [
+                    (tile_guid: ((86, 76, 1, 6, 204, 92, 82, 85, 190, 57, 183, 140, 192, 121, 94, 181)), tile_path: "assets/tilemap-animated-tiles/Tiles/ConveyorSolid.tile.ron"),
+                ],
+                chunks: [
+                    (coord: (-1, -1), cells: [(index: 174, tile_index: 0), (index: 175, tile_index: 0)]),
+                    (coord: (0, -1), cells: [(index: 160, tile_index: 0), (index: 161, tile_index: 0)]),
+                ],
+            )),
+            rigid_body_2d: Some((kind: Fixed)),
+            tilemap_collider_2d: Some((geometry_mode: MergedRects, restitution: 0.0)),
+            shadow_caster_2d: Some((enabled: true, shape: TilemapSolidCells, self_shadows: false)),
+        ),
+        (
+            stable_id: 5, name: "CrateBox", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, -4.6, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Dynamic)),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.4, 0.4)), restitution: 0.0)),
+        ),
+    ],
+)

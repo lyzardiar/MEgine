@@ -20,9 +20,14 @@ pub struct TilemapShadowOutlines2D {
 }
 
 impl TilemapShadowOutlines2D {
-    /// Rebuild the solid region when any owner-chunk revision changes. Revisions are in stable chunk order.
+    /// Revisions are in stable chunk order.
+    pub fn matches_revisions(&self, revisions: impl Iterator<Item = ([i32; 2], u64)>) -> bool {
+        revisions.eq(self.revisions.iter().copied())
+    }
+
+    /// Rebuild the solid region when any owner-chunk revision changes.
     pub fn update(&mut self, revisions: impl Iterator<Item = ([i32; 2], u64)> + Clone, build: impl FnOnce() -> ShadowContours2D) {
-        if revisions.clone().eq(self.revisions.iter().copied()) { return; }
+        if self.matches_revisions(revisions.clone()) { return; }
         self.revisions = revisions.collect();
         self.contours = (!self.revisions.is_empty()).then(|| Arc::new(build()));
     }
