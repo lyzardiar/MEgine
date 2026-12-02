@@ -78,6 +78,8 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::canvas_layout_actions::aspect::cancel_ratio(self);
+        if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
@@ -226,6 +228,8 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::canvas_layout_actions::aspect::cancel_ratio(self);
+        if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         self.script_reload.stop();
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);

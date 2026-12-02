@@ -40,6 +40,7 @@ pub(super) fn verify(editor: &mut Verification, output: &Path) -> VerifyResult {
 }
 
 fn round_trip(editor: &mut Verification, output: &Path, relative: &str, path: &Path, tag: &str, meta: &[u8]) -> VerifyResult {
+    let name = load_scene_ron(path)?.name;
     open(editor, relative)?;
     let owner = select(editor, "Limited_Arm");
     let orphan = editor.entity("Orphaned_Crate");
@@ -52,8 +53,7 @@ fn round_trip(editor: &mut Verification, output: &Path, relative: &str, path: &P
         RuntimeBodyBinding::Entity { entity: editor.entity("Removable_Anchor"), stable_id: 40 }
     };
     assert_eq!(editor.app.world.get::<HingeJoint2D>(orphan).unwrap().connected_body, expected_orphan);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap().trim_end_matches(".mscene.ron");
-    let expected = capture_scene_document(&mut editor.app.world, name);
+    let expected = capture_scene_document(&mut editor.app.world, &name);
     editor.click("Menu_File");
     editor.click("SaveSceneBtn");
     assert!(!editor.state.scene_dirty, "scene save failed");
@@ -63,7 +63,7 @@ fn round_trip(editor: &mut Verification, output: &Path, relative: &str, path: &P
     save_scene_bin(&bin, &expected)?;
     assert_eq!(load_scene_bin(&bin)?, expected, "binary round-trip");
     open(editor, relative)?;
-    assert_eq!(capture_scene_document(&mut editor.app.world, name), expected, "Editor document reopen");
+    assert_eq!(capture_scene_document(&mut editor.app.world, &name), expected, "Editor document reopen");
     Ok(())
 }
 

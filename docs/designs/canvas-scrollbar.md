@@ -52,4 +52,6 @@
 
 ## 6. 候选与证据
 
-同一集成提交构建一套原生 Release Editor／Player。Editor 通过 `--nographics --verify-canvas-scrollbar <输出目录>` 走 Game 和真实作者输入，Player 通过 `--canvas-event-script` 与 `--headless-capture` 或等价后台报告入口复跑同一场景内容与样本。驱动约定为 `crew-build -- python scripts/verify-canvas-scrollbar.py --editor <Editor.exe> --player <Player.exe> --output tmp/docs-artifacts/canvas-scrollbar`。复用标准控件的分进程模式，逐样本报告进度、滚动量、手柄矩形、捕获与变更计数，附候选及夹具哈希、旧档生成提交、退出码及失败复现命令。失败返回非零，视觉走查直接引用候选的 `200 px` 离屏抓帧与命中表。编译用 PATH 中的 `cargo` 和共享缓存，编译、测试与抓帧遵循后台无头要求。
+同一集成提交构建一套原生 Release Editor／Player。SB-01～07 的驱动命令为 `crew-build -- python scripts/verify-canvas-scrollbar.py --candidate <candidate.json> --output tmp/docs-artifacts/canvas-scrollbar/<候选目录>`，也可用 `--editor <Editor.exe> --player <Player.exe> --commit <完整提交哈希>` 指定同一候选。用 `--case SB-03` 等前缀定向重跑。
+
+两端用 `--nographics --canvas-screen-reader-script` 和 `--canvas-screen-reader-evidence` 逐样本报告轨道、手柄、双轴滚动量、捕获取消与变更账本。SB-05／07 同时调用 Editor 的 `--verify-canvas-scrollbar-authoring`，取真实作者输入、`200 px` 离屏抓帧与命中表。回执附候选及夹具哈希、旧档生成提交、退出码与原生复现命令，缺证或断言失败返回非零。SB-08 的旧档及 Play／Stop 回归按表中范围登记。编译用 PATH 中的 `cargo` 和共享缓存，编译、测试与抓帧遵循后台无头要求。

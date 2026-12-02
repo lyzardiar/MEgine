@@ -117,6 +117,8 @@ pub enum TxError {
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
     #[error("invalid Canvas {0} settings")]
     InvalidCanvasGraphicEffect(&'static str),
+    #[error("Canvas aspect ratio must be finite and greater than zero")]
+    InvalidAspectRatio,
     #[error(transparent)]
     InvalidInlineSpriteBinding(#[from] crate::InlineSpriteBindingError),
     #[error("script slots must have unique nonzero IDs")]
@@ -541,6 +543,7 @@ impl TransactionLog {
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
             camera_stack::rebind_world(world, &remapped);
+            crate::format::lod_group::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
@@ -834,6 +837,7 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
     script_transaction::rebind_world_scripts(world, &remapped);
     camera_follow::rebind_world(world, &remapped);
     camera_stack::rebind_world(world, &remapped);
+    crate::format::lod_group::rebind_world(world, &remapped);
     remapped
 }
 

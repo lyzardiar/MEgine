@@ -156,7 +156,7 @@ fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &m
         let mut instance = quad.instance;
         let material = &mut instance.material;
         let index = instances.len() as u32;
-        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source });
+        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source, lightmap_slice: material.lightmap_slice() });
         push_pages(&mut runs, material, textures, true, index);
         instances.push(instance);
     }
@@ -180,7 +180,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
         for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
             if observer.is_some() && (starts_quad || instances.is_empty()) {
-                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
+                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source, lightmap_slice: material.lightmap_slice() });
             }
             push_pages(&mut runs, material, textures, normals.directional, instances.len() as u32);
             instances.push(instance);
@@ -219,6 +219,7 @@ struct QuadContribution {
     starts_quad: bool,
     kind: OrderedQuadKind,
     source: Option<OrderedQuadSource>,
+    lightmap_slice: Option<u8>,
 }
 
 impl QuadContribution {
@@ -226,11 +227,11 @@ impl QuadContribution {
         draw.quads_by_kind[self.kind as usize] += 1;
         if let Some(source) = self.source {
             if let Some(last) = draw.sources.last_mut()
-                && last.source == source && last.kind == self.kind && last.instances.end == self.start
+                && last.source == source && last.kind == self.kind && last.instances.end == self.start && last.lightmap_slice == self.lightmap_slice
             {
                 last.instances.end = end;
             } else {
-                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source });
+                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source, lightmap_slice: self.lightmap_slice });
             }
         }
     }

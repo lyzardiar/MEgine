@@ -21,12 +21,12 @@ pub enum CanvasRichTextItem<'a> {
     InlineSprite(CanvasInlineSprite<'a>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct CachedSprite {
     pub(super) glyph_offset: usize,
-    index: usize,
+    pub(super) index: usize,
     font_size: f32,
-    rect: UiRect,
+    pub(super) rect: UiRect,
 }
 
 impl CachedSprite {
@@ -97,7 +97,7 @@ impl TextEngine {
             preferred_width = preferred_width.max(preferred);
             let scalar = parsed.scalar_byte_offsets().partition_point(|&byte| byte < bytes.start);
             let maps = (scalar, parsed.text()[bytes.clone()].char_indices().map(|(byte, _)| byte).chain([part.len()]).collect());
-            let wrap = if width.is_some() { Wrap::WordOrGlyph } else { Wrap::None };
+            let wrap = super::rich::canvas_wrap(width.is_some(), Some(rich));
             for mut line in shaped.layout(font_size, width, wrap, None, None, Hinting::Disabled) {
                 let wide = line.glyphs.iter().filter_map(|glyph| sprite_metrics(&sprites, glyph.metadata))
                     .find(|sprite| width.is_some_and(|limit| sprite.width > limit));
@@ -135,7 +135,7 @@ impl TextEngine {
                 metrics.width = metrics.width.max(run.line_w);
                 metrics.glyph_count += glyphs.len();
                 runs.push(CachedRun { line_y: baseline, line_w: run.line_w, source_bytes: super::canvas::source_bytes(&run, bytes.start),
-                    glyphs, edit_line: Some(edit_line(&run, &maps)), rich_glyphs, inline });
+                    rtl: run.rtl, glyphs, edit_line: Some(edit_line(&run, &maps)), rich_glyphs, inline });
             }
         }
         metrics.line_count = runs.len();

@@ -10,6 +10,7 @@ use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpaw
 use me_scene::{RectTransform, SceneOp, SiblingIndex, SiblingOrdinal, TransactionBatch, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, sibling_sort_key};
 use std::path::Path;
 
+pub(crate) mod scrollbar;
 pub(crate) mod standard_controls;
 
 pub(crate) const SORTING_LAYERS: [&str; 5] = ["Background", "Default", "Gameplay", "Foreground", "Overlay2D"];
@@ -250,6 +251,7 @@ impl EditorState {
     }
 
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
+        if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
             "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {

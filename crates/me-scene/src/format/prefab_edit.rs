@@ -1,6 +1,6 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
-use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, snapshot_record, spawn::materialize_mesh};
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, lod_group, snapshot_record, spawn::materialize_mesh};
 use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn capture_document_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row, &record_id).1)
+    Some(snapshot_record(world, row, &record_id, |parent| world.get::<LocalTransform>(parent).map(|_| record_id(world, parent))).1)
 }
 
 pub(super) fn put<T: Component>(owner: &mut EntityWorldMut<'_>, value: Option<T>) {
@@ -100,6 +100,9 @@ pub(crate) fn apply_record_patch(
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
     }
+    if before.lod_group != after.lod_group {
+        put(&mut owner, after.lod_group.as_ref().map(|group| lod_group::resolve(group, stable, |id| id)));
+    }
     if before.dir_light != after.dir_light {
         put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));
     }
@@ -130,6 +133,7 @@ pub(crate) fn apply_record_patch(
     component!(layout_group);
     component!(layout_element);
     component!(content_size_fitter);
+    component!(aspect_ratio_fitter);
     if before.grid_2d != after.grid_2d { put(&mut owner, after.grid_2d.map(Grid2D::from)); }
     if let Some(tilemap) = tilemap {
         put(&mut owner, tilemap);

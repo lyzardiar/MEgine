@@ -194,7 +194,7 @@ impl EditorInputController {
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
-            ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
+            ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
             ActiveDrag::AudioAsset { path, start, .. } => {
                 if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
                     crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
@@ -521,7 +521,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
-                Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
+                Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }
@@ -673,7 +673,7 @@ impl EditorInputController {
             return;
         }
         if button == MouseButton::Right {
-            crate::inspector_panel::script_input::blur(state, app);
+            crate::canvas_layout_actions::aspect::cancel_ratio(state); crate::inspector_panel::script_input::blur(state, app);
             if !crate::timeline_2d_actions::events::right_click(&name, state) { dispatch_right_click(self.cursor_px, &name, tree, state, app); }
             return;
         }
@@ -698,7 +698,7 @@ impl EditorInputController {
         }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
-        state.canvas_controls.focus = (crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name)).then(|| name.clone());
+        state.canvas_controls.focus = (crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name)).then(|| name.clone());
         state.physics_ui.keyboard_target = None;
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
@@ -922,7 +922,7 @@ impl EditorInputController {
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon");
-        if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) { state.close_menus(); }
+        if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

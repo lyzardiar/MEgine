@@ -1,6 +1,6 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
-use crate::canvas_ops::standard_controls::StandardControl;
+use crate::canvas_ops::{scrollbar, standard_controls::StandardControl};
 use crate::state::{EditorState, OpenMenu};
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::canvas_layout_actions::content_fit as fit;
@@ -31,7 +31,8 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item_ex(fit::CREATE, Some(ic::MAXIMIZE_2), "Auto-Fit Scroll View", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
     ];
-    entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id| item(id, Some(kind.icon()), kind.title(), ""))));
+    entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id|
+        item_ex(id, Some(kind.icon()), kind.title(), "", !playing || kind != StandardControl::Scrollbar, false))));
     entries.extend([
         MenuEntry::Separator,
         item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
@@ -64,9 +65,14 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
+    let input_entry = |id: &str, icon, title: &str, added: bool| {
+        let blocker = entity.and_then(|e| scrollbar::mount_blocker(state, &app.world, e, id));
+        let hint = if added { "Already added" } else { blocker.unwrap_or("") };
+        item_ex(id, Some(icon), title, hint, enabled && !added && blocker.is_none(), false)
+    };
     let control = |kind: crate::inspector_canvas_control_actions::Control| {
         let added = entity.is_some_and(|e| kind.present(&app.world, e));
-        item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)
+        input_entry(kind.add_id(), kind.icon(), kind.title(), added)
     };
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
@@ -81,7 +87,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             let mut entries = vec![
                 entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
-                entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
+                entry("Text", "Add2D_Text", ic::FILE_TEXT), input_entry("Add2D_Button", ic::MOUSE_POINTER_2, "Button", false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
@@ -90,7 +96,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
             entries.extend(StandardControl::ALL.into_iter().map(|kind| {
                 let added = entity.is_some_and(|e| kind.present(&app.world, e));
-                item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)
+                input_entry(kind.add_id(), kind.icon(), kind.title(), added)
             }));
             entries.push(item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false));
             entries
@@ -103,6 +109,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
             item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
                 enabled && fitter_reason.is_empty(), false),
+            crate::canvas_layout_actions::aspect::add_entry(app, state, entity, enabled),
         ]),
     ]
 }

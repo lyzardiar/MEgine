@@ -81,7 +81,7 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
         state.numeric_draft.push('\n');
         return true;
     }
-    if !shift && matches!(key, KeyCode::Space | KeyCode::Enter) && state.focused_input == FocusedInput::None
+    if !shift && matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) && state.focused_input == FocusedInput::None
         && let Some(id) = state.canvas_controls.focus.clone() {
         return handle(&id, state, app, owner);
     }

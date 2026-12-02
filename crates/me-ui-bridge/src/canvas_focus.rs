@@ -6,7 +6,7 @@ use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_platform::NavDirection;
 use me_script::ScriptCanvasState;
-use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiCanvas, UiNavigation};
+use me_scene::{NavigationMode, RuntimeCanvasEntityBinding as Binding, UiCanvas, UiNavigation, UiScrollbar};
 use me_ui::{UiRect, focus_nav::{self, DirectionalNavigation, FocusCandidate}};
 use std::collections::HashSet;
 
@@ -139,6 +139,9 @@ impl CanvasRuntime {
             self.refresh_pointers(world, view.id);
             if let Some(updated) = candidate(self.frame(), world, entity, true) {
                 self.focus.snapshot = Some(snapshot(self.frame(), world, updated));
+            } else if world.get::<UiScrollbar>(entity).is_some() {
+                self.clear_focus();
+                return;
             }
         }
         if editing { self.inputs.focus(&self.frame, world, receiver); }
@@ -216,7 +219,7 @@ pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool {
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
     let interactable = node.effective_group.effective_interactable && node.effective_group.effective_alpha > 0.0
-        && crate::canvas_group::own_interactable(world, entity) == Some(true);
+        && frame.control_interactable(world, entity) && !frame.is_scrollbar_part(world, entity);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
     if let Some(panel) = modal_panel(frame, world)
         && !within_panel(world, entity, panel) { return None; }

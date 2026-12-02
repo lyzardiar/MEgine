@@ -241,7 +241,12 @@ impl SceneRenderer {
         let pure_ortho = stack_load.is_some() || bypasses_3d_graph(scene);
         if !pure_ortho {
             if let Some(debug) = debug.as_deref_mut() {
-                self.render_urp_with_debug(scene, FrameTarget { color: world_color, format: world_format, ..target }, Some(debug));
+                let target = FrameTarget { color: world_color, format: world_format, ..target };
+                if let Some(plan) = debug.frozen_lod_plan() {
+                    if !self.render_urp_with_lod_plan(scene, target, &plan, Some(debug)) { return stats; }
+                } else {
+                    self.render_urp_with_debug(scene, target, Some(debug));
+                }
             } else {
                 self.render_urp(scene, world_color, target.depth, target.size[0], target.size[1], world_format);
             }

@@ -178,7 +178,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
-            ui_scrollbar: None,
+            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,

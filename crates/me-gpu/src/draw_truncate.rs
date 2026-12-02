@@ -38,6 +38,8 @@ pub struct OrderedDrawSource {
     pub instances: std::ops::Range<u32>,
     pub kind: OrderedQuadKind,
     pub source: OrderedQuadSource,
+    /// Lightmap slice encoded in the submitted instances, when lighting is enabled.
+    pub lightmap_slice: Option<u8>,
 }
 
 /// Debug information for an ordered draw or an atomic Canvas mask boundary.

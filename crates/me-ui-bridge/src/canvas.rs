@@ -1,9 +1,10 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
 use crate::canvas_input_field::CanvasInputFields;
-use crate::canvas_content_fit::{CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
+use crate::canvas_content_fit::{CanvasAspectFitStatus, CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 use crate::canvas_fit_scroll::{FittedScrolls, ScrollBindings};
+use crate::canvas_scrollbar::{CanvasScrollbarStatus, ScrollbarBindings, ScrollbarLegacyLayout, sync_scrollbar_sizes};
 use crate::canvas_projection::{CanvasProjection, ScreenMap};
 use crate::CanvasControlDiagnostic;
 use bevy_ecs::prelude::*;
@@ -117,6 +118,8 @@ pub struct CanvasNode {
     pub canvas: Entity,
     /// The solved rect in parent space, in root coordinates along the legacy path.
     pub logical_rect: CanvasRect,
+    /// Placement in the direct parent's Y-up space after ScrollRect translation and before rotation or snapping.
+    pub effective_parent_rect: CanvasRect,
     pub parent_rect: CanvasRect,
     pub parent_local_rect: CanvasRect,
     pub target_rect: UiRect,
@@ -141,6 +144,7 @@ pub struct CanvasNode {
     pub(crate) pixel_perfect: bool,
     authored_preferred: [f32; 2],
     pub(crate) raycast_target: bool,
+    scrollbar_ancestor: Option<Entity>,
     pub effective_group: me_ui::EffectiveCanvasGroup,
     button: Option<Entity>,
     receiver_interactable: Option<bool>,
@@ -203,6 +207,10 @@ pub struct CanvasFrame {
     auto_layout: CanvasAutoLayout,
     pub(crate) fonts: CanvasFrameFonts,
     pub(crate) fitted_scrolls: FittedScrolls,
+    pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
+    pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
+    pub(crate) scrollbar_visual_subpass: bool,
+    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
 }
 
@@ -226,10 +234,21 @@ impl CanvasFrame {
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     /// Per-axis logical layout values for this frame. X is 0 and Y is 1.
     pub fn layout_axis(&self, entity: Entity, axis: usize) -> Option<CanvasLayoutAxis> { self.auto_layout.axes.get(&entity)?.get(axis).copied() }
+    /// Effective ownership and pre-scroll geometry for an entity with an AspectRatioFitter.
+    pub fn aspect_fit_status(&self, entity: Entity) -> Option<CanvasAspectFitStatus> { self.auto_layout.aspect.get(&entity).copied() }
     /// Pass 2/4 placement in parent-local coordinates, before ScrollRect translation.
     pub fn unscrolled_layout_rect(&self, entity: Entity) -> Option<CanvasRect> {
         self.node(entity)?;
         self.auto_layout.placements.get(&entity).copied()
+    }
+    /// Final placement in the same coordinate space as `unscrolled_layout_rect`.
+    pub fn effective_layout_rect(&self, entity: Entity) -> Option<CanvasRect> { Some(self.node(entity)?.effective_parent_rect) }
+    /// Solved Aspect ownership and fallback in draw order. Status rectangles are before scrolling.
+    pub fn aspect_fit_statuses(&self) -> impl Iterator<Item = CanvasAspectFitStatus> + '_ {
+        self.nodes.iter().filter_map(|node| self.aspect_fit_status(node.entity))
+    }
+    pub(crate) fn aspect_fit_active(&self, entity: Entity) -> bool {
+        self.aspect_fit_status(entity).is_some_and(|status| status.size_sources.contains(&crate::CanvasLayoutAxisSource::AspectRatioFitter))
     }
     /// Natural width and line metrics after horizontal arrangement, before element overrides.
     pub fn text_intrinsic(&self, entity: Entity) -> Option<CanvasTextIntrinsic> { self.auto_layout.text.get(&entity).copied() }
@@ -306,7 +325,9 @@ impl CanvasFrame {
         let mut current_root = None;
         let mut sample = None;
         self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
-            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out).find_map(|node| {
+            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
+            if let Some(status) = node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
+                && self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -320,6 +341,7 @@ impl CanvasFrame {
                 }
                 self.local_at(node, target, old_target, sample?)?
             };
+            if let Some(status) = self.scrollbar_status(node.entity).filter(|status| status.adjustable) && !self.scrollbar_contains(status, point) { return None; }
             (point.in_view && point.in_frustum && point.in_rect && point.in_clip
                 && (node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some())).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button, input: node.input,
@@ -337,7 +359,40 @@ impl CanvasFrame {
     }
 
     pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>) {
-        if self.view.is_some_and(|previous| previous.id != view.id) { self.fitted_scrolls.clear(); }
+        if self.view.is_some_and(|previous| previous.id != view.id) {
+            self.fitted_scrolls.clear();
+            self.scrollbar_legacy_layouts.clear();
+        }
+        let bindings = ScrollbarBindings::collect(world);
+        let mut legacy = self.rebuild_geometry(world, view, inputs, &bindings);
+        if !self.scrollbar_visual_subpass && view.world_preview.is_none() && view.overlay_preview.is_none() {
+            let mut layouts = std::mem::take(&mut self.scrollbar_legacy_layouts);
+            if sync_scrollbar_sizes(self, world, &bindings, &mut layouts) {
+                legacy = self.rebuild_geometry(world, view, inputs, &bindings);
+                // Measure the applied geometry for the next resize, after clamping and projection.
+                layouts.clear();
+                sync_scrollbar_sizes(self, world, &bindings, &mut layouts);
+            }
+            self.scrollbar_legacy_layouts = layouts;
+        } else {
+            self.scrollbar_legacy_layouts.clear();
+        }
+        if view.viewport.is_valid() {
+            let legacy = legacy.into_iter().filter_map(|owner| crate::canvas_scroll::legacy_scroll_snapshot(self, world, owner).map(|entry| (owner, entry))).collect();
+            self.fitted_scrolls.update_legacy(legacy);
+        }
+        self.rebuild_scrollbars(world, bindings);
+        for status in self.scrollbars.values().filter(|status| status.adjustable) {
+            let node = &mut self.nodes[self.node_indices[&status.receiver.entity]];
+            node.raycast_target = true;
+            node.receiver_interactable = Some(true);
+            node.receiver_accepts_pointer = node.effective_group.effective_blocks_raycasts;
+            node.button = None;
+            node.input = None;
+        }
+    }
+
+    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
@@ -350,11 +405,11 @@ impl CanvasFrame {
         self.control_diagnostics.clear();
         self.input_text_owners.clear();
         self.view = Some(view);
-        if !view.viewport.is_valid() { self.text_links.clear(); return; }
+        if !view.viewport.is_valid() { self.text_links.clear(); return Vec::new(); }
         if world.query::<&UiCanvas>().iter(world).next().is_none() {
             self.fitted_scrolls.clear();
             self.text_links.clear();
-            return;
+            return Vec::new();
         }
         let hierarchy = CanvasHierarchy::extract(world);
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
@@ -372,19 +427,22 @@ impl CanvasFrame {
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
-        let scrolls = ScrollBindings::collect(world, &hierarchy);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
         self.fonts.resolve_nodes(world, &entities);
         let text_inputs = crate::canvas_font::layout_text_inputs(world, &entities, inputs, &self.fonts);
-        self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
             self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_inputs, &slider_rects);
-            self.append_root(world, &hierarchy, view, index, &scrolls, &slider_rects);
+        }
+        let scrolls = ScrollBindings::collect(world, &hierarchy, self, &scrollbars.axes);
+        self.fitted_scrolls.begin_frame(scrolls.fitted.keys().copied());
+        for index in 0..self.roots.len() {
+            self.append_root(world, &hierarchy, view, index, &scrolls, scrollbars, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
         self.rebuild_text_links(world, text_inputs.markup);
+        scrolls.legacy_owners
     }
 
     fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {
@@ -464,7 +522,13 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
         } else {
             let rect = world.get::<RectTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
             let modes = world.get::<ContentSizeFitter>(entity).map_or([ContentFitMode::Unconstrained; 2], |fit| fit.modes());
-            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| modes[axis] == ContentFitMode::Unconstrained && rect.size_delta[axis] <= 0.0) {
+            let allows_zero = world.get::<me_scene::AspectRatioFitter>(entity).is_some_and(|fit| {
+                matches!(fit.mode, me_scene::AspectRatioFitMode::WidthControlsHeight | me_scene::AspectRatioFitMode::HeightControlsWidth)
+            });
+            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| {
+                let size = rect.size_delta[axis];
+                modes[axis] == ContentFitMode::Unconstrained && (size < 0.0 || (size == 0.0 && !allows_zero))
+            }) {
                 return Err(CanvasIssue::InvalidCanvasTransform);
             }
             let size = Vec2::from_array(rect.size_delta).max(Vec2::ZERO);

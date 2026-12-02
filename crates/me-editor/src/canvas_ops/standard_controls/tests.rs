@@ -210,3 +210,98 @@ fn standard_control_creation_add_component_duplicate_and_roundtrip() {
         assert_eq!(editor.app.world.get::<RectTransform>(owner).is_some(), needs_rect);
     }
 }
+
+#[test]
+fn standard_control_creation_scrollbar_menu_roundtrip() {
+    let mut editor = Editor::new();
+    let (tx, count) = (editor.undo_len(), editor.object_count());
+    editor.click("Menu_GameObject");
+    editor.click("MenuSub_go-ui");
+    editor.click(scrollbar::CREATE);
+    let root = editor.selected();
+    let assert_template = |world: &World, root| {
+        let bar = world.get::<UiScrollbar>(root).unwrap();
+        assert_eq!(*bar, UiScrollbar { axis: ScrollbarAxis::Horizontal, handle_rect: bar.handle_rect, ..Default::default() });
+        let handle = child(world, root, "Handle", 0);
+        assert_eq!(Slot::ScrollbarHandle.resolve(world, root), Ok(handle));
+        assert_eq!(*world.get::<RectTransform>(root).unwrap(), RectTransform { size_delta: [200.0, 24.0], ..Default::default() });
+        let handle_rect = world.get::<RectTransform>(handle).unwrap();
+        assert_eq!((handle_rect.anchor_min, handle_rect.anchor_max, handle_rect.pivot, handle_rect.size_delta), ([0.0, 0.0], [0.0, 1.0], [0.0, 0.5], [50.0, 0.0]));
+        let track_image = world.get::<UiImage>(root).unwrap();
+        let handle_image = world.get::<UiImage>(handle).unwrap();
+        assert_eq!((track_image.color, track_image.corner_radius, track_image.raycast_target), (super::super::rgba(0x262A31FF), 3.0, true));
+        assert_eq!((handle_image.color, handle_image.corner_radius, handle_image.raycast_target), (super::super::rgba(0xB8C2D0FF), 3.0, false));
+        assert!(world.get::<me_scene::UiNavigation>(handle).is_none());
+        handle
+    };
+    let world = &editor.app.world;
+    let canvas = canvas_ancestor(world, root).unwrap();
+    let handle = assert_template(world, root);
+    assert_eq!(parent_of(world, root), Some(canvas));
+    assert_eq!(world.get::<UiCanvas>(canvas).unwrap().render_mode, CanvasRenderMode::ScreenSpaceOverlay);
+    assert_eq!((editor.undo_len(), editor.object_count()), (tx + 1, count + 3));
+
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Create Scrollbar"));
+    assert_eq!(editor.object_count(), count);
+    for e in [canvas, root, handle] { assert!(editor.app.world.get_entity(e).is_err()); }
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Create Scrollbar"));
+    let restored = editor.app.world.query_filtered::<Entity, me_ecs::With<UiScrollbar>>().single(&editor.app.world).unwrap();
+    assert_ne!(assert_template(&editor.app.world, restored), handle);
+
+    let (root, handle) = scrollbar::scrollbar_template_rects(ScrollbarAxis::Vertical);
+    assert_eq!(root.size_delta, [24.0, 200.0]);
+    assert_eq!((handle.anchor_min, handle.anchor_max, handle.pivot, handle.size_delta), ([0.0, 1.0], [1.0, 1.0], [0.5, 1.0], [0.0, 50.0]));
+}
+
+#[test]
+fn standard_control_creation_scrollbar_add_conflicts_match_menu() {
+    let mut editor = Editor::new();
+    editor.command("CreateUiCanvasBtn");
+    let canvas = editor.selected();
+    let input_commands = ["Add2D_Button", "AddComp_UiInputField", "AddComp_UiSlider", "AddComp_UiToggle", "AddComp_UiDropdown"];
+    let assert_disabled = |editor: &Editor, id, hint| {
+        let [_, ui, _] = crate::canvas_menus::component_entries(&editor.app, Some(editor.selected()), true, &editor.state);
+        let MenuEntry::Submenu { children, .. } = ui else { panic!("missing UI submenu"); };
+        assert!(children.iter().any(|entry| matches!(entry, MenuEntry::Item { id: entry_id, enabled: false, shortcut, .. } if entry_id == id && shortcut == hint)));
+    };
+    for command in input_commands {
+        editor.state.spawn_gameobject("input owner", Some(canvas), &mut editor.app);
+        editor.command(command);
+        let before = editor.undo_len();
+        assert_disabled(&editor, scrollbar::ADD, "Conflicts with an existing input control");
+        editor.command(scrollbar::ADD);
+        assert_eq!(editor.undo_len(), before);
+        assert!(editor.app.world.get::<UiScrollbar>(editor.selected()).is_none());
+    }
+
+    editor.state.spawn_gameobject("scrollbar owner", Some(canvas), &mut editor.app);
+    let owner = editor.selected();
+    let custom = RectTransform { size_delta: [42.0, 99.0], ..Default::default() };
+    editor.app.world.entity_mut(owner).insert(custom);
+    let count = editor.object_count();
+    let before = editor.undo_len();
+    editor.state.locked_entities.insert(owner.to_bits());
+    assert_disabled(&editor, scrollbar::ADD, "Entity is locked");
+    editor.command(scrollbar::ADD);
+    editor.state.locked_entities.remove(&owner.to_bits());
+    editor.state.is_playing = true;
+    assert_disabled(&editor, scrollbar::ADD, "Read-only while playing");
+    editor.command(scrollbar::ADD);
+    editor.command(scrollbar::CREATE);
+    editor.state.is_playing = false;
+    assert_eq!((editor.undo_len(), editor.object_count()), (before, count));
+
+    editor.command(scrollbar::ADD);
+    assert_eq!((editor.undo_len(), editor.object_count()), (before + 1, count));
+    assert_eq!(editor.app.world.get::<UiScrollbar>(owner), Some(&UiScrollbar::default()));
+    assert_eq!(editor.app.world.get::<RectTransform>(owner), Some(&custom));
+    assert!(editor.app.world.get::<UiImage>(owner).is_none());
+    for command in input_commands {
+        assert_disabled(&editor, command, "Conflicts with Scrollbar");
+        editor.command(command);
+    }
+    assert_eq!(editor.undo_len(), before + 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Add Scrollbar"));
+    assert!(editor.app.world.get::<UiScrollbar>(owner).is_none());
+    assert_eq!(editor.app.world.get::<RectTransform>(owner), Some(&custom));
+}

@@ -45,7 +45,7 @@ fn read(value: &impl GraphicField) -> Result<Value, Error> {
         Err(Error::NonFinite) => {
             let bits = value.bits();
             let mut field = Value::project(value, &bits)?;
-            field.graphic_bits = Some(ron::to_string(&bits).map_err(|error| Error::InvalidValue(error.to_string()))?);
+            field.historical_bits = Some(ron::to_string(&bits).map_err(|error| Error::InvalidValue(error.to_string()))?);
             Ok(field)
         }
         result => result,
@@ -53,7 +53,7 @@ fn read(value: &impl GraphicField) -> Result<Value, Error> {
 }
 
 fn decode<T: GraphicField>(field: &Value) -> Result<T, Error> {
-    if let Some(bits) = &field.graphic_bits {
+    if let Some(bits) = &field.historical_bits {
         return ron::from_str(bits).map(T::from_bits).map_err(|error| Error::InvalidValue(error.to_string()));
     }
     field.decode()
