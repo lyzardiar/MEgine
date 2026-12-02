@@ -348,3 +348,11 @@ cargo build --offline --release -p me-editor -p me-player -p me-cli
 2. `DESK-AUD-02`（物理音频设备热拔插）：播放期间拔出 USB／蓝牙耳机确认零崩溃切入 `"Mock 48kHz (Device Lost)"`，重新插入后点击 `AudioRetryDeviceBtn` 恢复物理输出。
 3. `DESK-AUD-03`（有窗口跨边界拖拽与外部热替换）：物理鼠标拖出波形条／音量滑条边界释放单事务合并，以及编辑器打开期间在资源管理器直接覆盖／重命名 `.ogg` 文件验证零文件锁冲突。
 4. `DESK-AUD-04`（`150% / 200%` 高 DPI 缩放目视检查）：核验 64 柱峰值包络、`2 px` 播放游标与 `200 px` 窄栏停靠布局在高缩放倍率下的清晰度与命中精度。
+
+#### 制作人退回复验准备（`task_b5dee2bf`）
+
+从原隔离 ZIP 各解压一份项目给 DESK-AUD-03 与 DESK-AUD-04，避免热替换和重命名改变高 DPI 走查初态。复算 `72379da` 冻结三程序、QA 回执及每份工程的 10 个文件。以固定 Editor 在无窗口模式分别打开 Main，两次退出 `0` 并返回 Editor Ready，文件散列保持。 [两套隔离项目、命令与启动回执][aud-desk-preflight]
+
+本轮会话仅具备无头验收条件。波形及音量拖出窗口后的捕获、松手与撤销，资源管理器覆盖／重命名，以及 `150%`／`200%` DPI 下 `200 px` 停靠栏的实际命中和显示均未执行。实际 DPI、窗口、栏宽与输入结果待交互式 Windows 桌面记录。
+
+[aud-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/producer-recheck/desktop-preflight.json
