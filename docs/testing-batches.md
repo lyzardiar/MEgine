@@ -5561,3 +5561,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## 动画片段事件 WebGPU 导出与浏览器验收驱动（subtask_2dbaca52）
+
+- `scripts/verify-webgpu-animation-events.py` 从 `2b0d06e` 读取原资产、侧车和事件真值。每次导出用隔离项目，启用 `ForwardOnce` 和 `AnimatorSwitch`，覆盖直接剪辑与控制器可达状态闭包。独立复算清单、WASM、绑定 JS、归档及 VFS 文件的字节数与 BLAKE3，并核对素材原样打包、启动场景和延迟场景的清单标记。
+- 预检矩阵包括正常包、缺剪辑、缺控制器、缺控制器可达剪辑、缺源 Sprite、Clip 头损坏、RON 语法损坏、单条坏事件、未绑定槽和有目标无脚本。缺损组要求退出 3、诊断包含目标资产且无发布目录。正常与容错组要求退出 0 且产出通过清单核对。
+- `scripts/verify-webgpu-font-first-frame.py` 的无头浏览器入口提供导航前和 Ready 后回调。验收在原接收模块及固定更新回调取实参和只读文本状态，通过 `__MENGINE_ADVANCE_FRAMES__` 在同一会话检查 F0、F1、F15、F30、F60 等边界。F61 读取尾点提交后的文本并检查无额外回调。正式批次重点关注 Web 脚本派发、F0 首事件和 F15 同刻度两次提交。
+- 安装 Python `blake3` 后，从已集成源码运行 `python -B scripts/verify-webgpu-animation-events.py --cli <同源冻结CLI> --engine-root <集成源码目录> --candidate <完整SHA>`。驱动在内部用 `crew-build` 调生产导出，默认 Release，按需传 `--browser` 和 `--out`。清单、命令、退出码、浏览器原始观测和摘要默认留在 `tmp/docs-artifacts/testing-batches/animation-clip-events/webgpu/<运行ID>/`。
+- 本次 Python AST 与合成驱动自测退出 0。合成清单正例通过，WASM、JS、剪辑和脚本侧车的等长改写均被拒绝。无头 Edge 执行原接收模块的合成正例通过，F15 倒序和 F60 写入未提交两例均被拒绝。复用原字体冻结包 `85ae498` 检查旧调用，Edge 到达 Ready、1 次呈现、0 固定步，退出 0。证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_2dbaca52/` 的 `selftest-confirm/receipt.json` 和 `font-helper-smoke/launch.json`。正式导出矩阵与生产 WebGPU 运行待集成候选实跑。
