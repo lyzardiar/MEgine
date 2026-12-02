@@ -3,7 +3,8 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE28";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE29";
+const SCENE_BIN_MAGIC_V28: &[u8; 8] = b"MSCENE28";
 const SCENE_BIN_MAGIC_V27: &[u8; 8] = b"MSCENE27";
 pub(super) const SCENE_BIN_MAGIC_V26: &[u8; 8] = b"MSCENE26";
 pub(super) const SCENE_BIN_MAGIC_V25: &[u8; 8] = b"MSCENE25";
@@ -48,6 +49,9 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V28) {
+        return upgrade_scene(legacy::decode_bin_v28(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V27) {
         return upgrade_scene(legacy::decode_bin_v27(payload)?);
     }
@@ -55,7 +59,13 @@ pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
         return upgrade_scene(legacy::decode_bin_v26(payload)?);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V25) {
-        return upgrade_scene(legacy::decode_bin_v25(payload)?);
+        let scene = match (legacy::decode_bin_v25(payload), legacy::decode_bin_v25_audio(payload)) {
+            (Ok(scene), Err(_)) | (Err(_), Ok(scene)) => scene,
+            (Ok(scene), Ok(audio)) if scene == audio => scene,
+            (Ok(_), Ok(_)) => return Err(SceneFormatError::Binary("ambiguous MSCENE25 scene layout".into())),
+            (Err(original), Err(_)) => return Err(original),
+        };
+        return upgrade_scene(scene);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V24) {
         return upgrade_scene(legacy::decode_bin_v24(payload)?);

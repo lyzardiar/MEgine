@@ -245,6 +245,8 @@ pub enum OpenMenu {
     BodyKindPick,
     ColliderShapePick,
     AudioClipPick,
+    AudioBusPick,
+    AudioLoadTypePick,
     ProjectCreate,
     ProjectTypeFilter,
     Shading,
@@ -371,6 +373,7 @@ pub enum AssetFavorite {
     AllScenes,
     AllMaterials,
     AllScripts,
+    AllAudio,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

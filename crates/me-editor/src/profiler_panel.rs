@@ -153,7 +153,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
 
     if show_left {
-        let mods = build_modules_sidebar(tree, state, active_sample, left_w, content_h);
+        let mods = build_modules_sidebar(tree, app, state, active_sample, left_w, content_h);
         tree.add_child(split, mods);
         let vs = tree.spawn(
             "ProfilerSplit::v",
@@ -172,9 +172,11 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     let show_table = content_h >= 190.0;
     let chart_h = if show_table { (content_h * 0.42).clamp(86.0, 165.0) } else { content_h };
-    build_stacked_chart(tree, right, state, sel_idx, budget_ms, right_w, chart_h);
+    if state.audio.profiler_open {
+        crate::state::audio::ui::profiler(tree, app, state, right, right_w);
+    } else { build_stacked_chart(tree, right, state, sel_idx, budget_ms, right_w, chart_h); }
 
-    if show_table {
+    if show_table && !state.audio.profiler_open {
         let ml = kit::hline(tree, "ProfilerRight::midline");
         tree.add_child(right, ml);
         let table_h = (content_h - chart_h - 1.0).max(76.0);
@@ -188,6 +190,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
 fn build_modules_sidebar(
     tree: &mut UiTree,
+    app: &App,
     state: &EditorState,
     s: &ProfilerFrameSample,
     w: f32,
@@ -211,13 +214,14 @@ fn build_modules_sidebar(
     let hdr = kit::text(tree, "ProfMod::hdr", "PROFILER MODULES", 10.0, pk::MUTED, FontKind::SansSemibold, None);
     tree.add_child(col, hdr);
 
+    let voices = crate::state::audio::host(app).map_or(0, |host| host.bus(app, crate::state::audio::Bus::Master).voices);
     let modules = [
         ("ProfMod_Cpu", state.tools.prof_mod_cpu, CAT_SCRIPT, "CPU Usage", format!("{:.2} ms", s.total_ms)),
         ("ProfMod_Render", state.tools.prof_mod_render, CAT_RENDER, "Rendering", format!("{} dc · {}t", s.draw_calls, s.triangles)),
         ("ProfMod_Mem", state.tools.prof_mod_mem, CAT_UI, "VRAM / Pool", format!("{:.1} MB", s.vram_kb / 1024.0 + 4.2)),
         ("ProfMod_Phys", state.tools.prof_mod_phys, CAT_PHYS, "Physics 3D", format!("{} RB · {:.2}ms", s.rb_count, s.physics_ms)),
         ("ProfMod_Anim", true, CAT_ANIM, "Animation", format!("{} Ent · {:.2}ms", s.entities, s.anim_ms)),
-        ("ProfMod_Audio", true, pk::IC_AUDIO, "Audio Mixer", if state.game_mute_audio { "Muted".into() } else { "Active (0.04ms)".into() }),
+        ("ProfMod_Audio", state.audio.profiler_open, pk::IC_AUDIO, "Audio Mixer", if state.game_mute_audio { format!("Editor Muted · {voices} voices active") } else { format!("{voices} voices active") }),
     ];
 
     for (id, enabled, dot_col, name, metric) in modules {

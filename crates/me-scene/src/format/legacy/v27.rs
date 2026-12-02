@@ -118,6 +118,7 @@ macro_rules! entity_v27 {
                     camera_follow_2d: self.camera_follow_2d,
                     rigid_body_3d: self.rigid_body_3d,
                     collider_3d: self.collider_3d,
+                    audio_source: None, audio_listener: None,
                     snapshot_record_id: None, prefab_link, fixed_joint_3d, hinge_joint_3d,
                 }
             }

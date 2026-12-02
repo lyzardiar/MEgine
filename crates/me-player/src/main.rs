@@ -4,6 +4,8 @@
 mod animation_capture;
 mod animated_tiles_report;
 mod args;
+mod audio_report;
+mod audio_session;
 mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
@@ -49,29 +51,43 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-fn load_app(project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
+fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(me_anim::AnimPlugin);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
     me_render::tilemap::register_tile_animation_clock(&mut app);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        let load = match name {
-            _ if name.ends_with(".mscene.ron") => load_scene_ron,
-            _ if name.ends_with(".mscene.bin") => load_scene_bin,
-            _ => return Err(format!("expected a .mscene, .mscene.ron or .mscene.bin scene: {}", path.display())),
-        };
-        let scene = load(&path).map_err(|err| format!("load scene {}: {err}", path.display()))?;
-        me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene).map_err(|error| error.to_string())?;
-        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
-        tilemap_capture::preflight(project, &path, &mut app.world)?;
+        let scene = read_player_scene(&path)?;
+        restore_player_scene(&mut app, project, &path, &scene)?;
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
     }
     Ok(app)
 }
 
+fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let load = match name {
+        _ if name.ends_with(".mscene.ron") => load_scene_ron,
+        _ if name.ends_with(".mscene.bin") => load_scene_bin,
+        _ => return Err(format!("expected a .mscene, .mscene.ron or .mscene.bin scene: {}", path.display())),
+    };
+    load(path).map_err(|err| format!("load scene {}: {err}", path.display()))
+}
+
+fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
+    audio_session::release_scene(&mut app.world);
+    me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
+    me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
+    tilemap_capture::preflight(project, path, &mut app.world)?;
+    Ok(())
+}
+
 fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<String>) -> Result<(), String> {
+    begin_player_session_with_audio(app, project, script_entry, None)
+}
+
+fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
@@ -82,12 +98,13 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
     }
     me_vfx::initialize_particle_simulation_2d(&mut app.world).map_err(|error| error.to_string())?;
+    audio_session::begin(app, project, audio_copy);
     Ok(())
 }
 
 #[cfg(test)]
 fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
-    let mut app = load_app(project, scene_path)?;
+    let mut app = load_app(project, scene_path, true)?;
     begin_player_session(&mut app, project, script_entry)?;
     Ok(app)
 }
@@ -371,12 +388,12 @@ fn run() -> me_project::Result<()> {
         } else {
             let scene = options.scene.clone().or_else(|| {
                 let default = PathBuf::from("scenes/Main.mscene.ron");
-                (options.nographics && project.join(&default).is_file()).then_some(default)
+                ((options.nographics || options.audio_report.is_some()) && project.join(&default).is_file()).then_some(default)
             });
             (scene, me_project::conventional_script_entry(&project))
         };
         reporter.acquire_project_activity(&project)?;
-        let app = load_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
+        let app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
         Ok((app, project, scene, legacy, script_entry))
     })();
@@ -384,13 +401,21 @@ fn run() -> me_project::Result<()> {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
+    if let Some(output) = &options.audio_report {
+        let result = audio_report::run(&mut app, &project, scene.as_deref(), script_entry, output, [options.width, options.height]);
+        end_player_session(&mut app);
+        return match result {
+            Ok(()) => reporter.ready(),
+            Err(error) => publish_failure(&mut reporter, ProjectError::new("AudioReportFailed", error)),
+        };
+    }
     if options.is_headless() {
         let result = if let Some((case, report)) = &options.physics_3d_joints_replay {
             physics_3d_joints_replay::run(&mut app, &project, legacy.as_deref(), script_entry, &options, *case, report)
         } else {
             capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
         };
-        me_script::end_play_session(&mut app.world);
+        end_player_session(&mut app);
         if let Err(err) = result {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
@@ -409,11 +434,16 @@ fn run() -> me_project::Result<()> {
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
-    me_script::end_play_session(&mut runner.app.world);
+    end_player_session(&mut runner.app);
     match result.err().or(runner.error) {
         Some(err) => publish_failure(&mut runner.reporter, ProjectError::new("GraphicsInitFailed", err)),
         None => Ok(()),
     }
+}
+
+fn end_player_session(app: &mut App) {
+    me_script::end_play_session(&mut app.world);
+    audio_session::end(&mut app.world);
 }
 
 fn publish_failure(reporter: &mut StartupReporter, error: ProjectError) -> me_project::Result<()> {

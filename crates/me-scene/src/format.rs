@@ -32,6 +32,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
+#[cfg(test)]
+mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 mod canvas_bindings;
@@ -111,7 +114,8 @@ pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 28;
+const AUDIO_SCHEMA_VERSION: u32 = 25;
+pub const SCENE_SCHEMA_VERSION: u32 = 29;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -331,6 +335,10 @@ pub struct EntityRecord {
     pub fixed_joint_3d: Option<SerializedFixedJoint3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hinge_joint_3d: Option<SerializedHingeJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_source: Option<SerializedAudioSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
     #[serde(skip)]
@@ -411,7 +419,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some())
@@ -478,6 +486,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         }),
         camera: cam.copied(),
         camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).map(|follow| camera_follow::capture(*follow, target_id)),
+        audio_source: world.get::<me_audio::AudioSource>(e).map(Into::into),
+        audio_listener: world.get::<me_audio::AudioListener>(e).map(|_| SerializedAudioListener),
         dir_light: dlight.map(|l| SerializedDirLight {
             color: l.color,
             intensity: l.intensity,
@@ -556,6 +566,7 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     for err in scene.entities.iter().filter_map(particle_record_error) {
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
+    me_audio::stop_all_scene_voices(world);
     AnimationRuntime2D::stop(world);
     reset_particle_simulation_2d(world);
     let existing: Vec<Entity> = world

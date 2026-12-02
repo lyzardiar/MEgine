@@ -69,6 +69,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
         ("Fav_Materials", "All Materials", AssetFavorite::AllMaterials),
         ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
+        ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
     ] {
         let r = kit::tree_row(
             tree,
@@ -190,6 +191,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                 AssetFavorite::AllScenes => "All Scenes",
                 AssetFavorite::AllMaterials => "All Materials",
                 AssetFavorite::AllScripts => "All Scripts",
+                AssetFavorite::AllAudio => "All Audio",
             };
             let i = kit::icon(tree, "ProjectBar::fav", ic::SEARCH, 13.0, pk::MUTED);
             let t = kit::text_grow(tree, "ProjectBar::favlbl", label, 12.5, pk::HI, FontKind::SansSemibold);

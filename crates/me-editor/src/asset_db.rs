@@ -184,6 +184,7 @@ impl EditorState {
 
     pub fn project_items(&self) -> Vec<DiskAssetEntry> {
         let q = self.project_search.trim().to_ascii_lowercase();
+        let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path) && self.audio.indexed_paths.as_ref().is_none_or(|index| index.contains(&e.path));
         let script = |e: &DiskAssetEntry| me_asset::is_script_asset(&e.path) || matches!(e.ext.as_str(), "rs" | "wgsl");
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
@@ -191,6 +192,7 @@ impl EditorState {
             Some(AssetFavorite::AllScenes) => crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene",
             Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
             Some(AssetFavorite::AllScripts) => script(e),
+            Some(AssetFavorite::AllAudio) => audio(e),
             None => true,
         };
         let type_match = |e: &DiskAssetEntry| match self.project_type_filter {
@@ -201,7 +203,7 @@ impl EditorState {
             AssetTypeFilter::Scenes => !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
-            AssetTypeFilter::Audio => !e.is_dir && matches!(e.ext.as_str(), "wav" | "ogg" | "mp3"),
+            AssetTypeFilter::Audio => !e.is_dir && audio(e),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
             let scope: Vec<&DiskAssetEntry> = if self.project_favorite.is_some() {

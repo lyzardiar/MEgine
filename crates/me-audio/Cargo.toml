@@ -11,3 +11,8 @@ me-app    = { workspace = true }
 kira      = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
+me-asset   = { workspace = true }
+symphonia  = { workspace = true }
+serde      = { workspace = true }
+rkyv       = { workspace = true }
+zstd       = { workspace = true }

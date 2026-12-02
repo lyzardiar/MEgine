@@ -29,6 +29,8 @@ mod v24;
 mod v25;
 mod v26;
 mod v27;
+mod v28;
+mod v25_audio;
 use common::{DirLightRecord, MeshRecord, PointLightRecord};
 pub(super) use v3::decode_bin_v3;
 pub(super) use v4::decode_bin_v4;
@@ -55,6 +57,8 @@ pub(super) use v24::decode_bin_v24;
 pub(super) use v25::decode_bin_v25;
 pub(super) use v26::decode_bin_v26;
 pub(super) use v27::decode_bin_v27;
+pub(super) use v28::decode_bin_v28;
+pub(super) use v25_audio::decode_bin_v25_audio;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -146,7 +150,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             hinge_joint_2d: None,
             skinned_mesh_3d: None,
             sprite_skin_2d: None,
-            rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
+            audio_source: None, audio_listener: None, rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
         }).collect(),
     })
 }

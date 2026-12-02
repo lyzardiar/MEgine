@@ -44,7 +44,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if report_platformer && options.benchmark.is_none() { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     if let Some(bench) = options.benchmark {
         return platformer_benchmark::run(app, &canvas, &mut presentation, &gpu, options, bench, || {
-            let mut replay = load_app(project, scene)?;
+            let mut replay = load_app(project, scene, true)?;
             let (canvas, presentation) = setup(&mut replay, script_entry)?;
             Ok((replay, canvas, presentation))
         });

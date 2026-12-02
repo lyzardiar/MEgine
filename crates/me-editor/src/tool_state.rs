@@ -6,7 +6,6 @@
 
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_audio::{AudioListener, AudioSource};
 use me_ecs::Entity;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -268,8 +267,6 @@ pub enum LightingTab {
 #[derive(Default)]
 pub struct PlayModeRuntimeBackup {
     pub selected_stable_id: Option<u64>,
-    pub audio_sources: Vec<(u64, AudioSource)>,
-    pub audio_listeners: Vec<u64>,
     pub timelines: Vec<(u64, TimelinePlayer)>,
     pub animators: Vec<(u64, AnimatorController)>,
     pub particles: Vec<(u64, me_vfx::ParticleSystem2D)>,
@@ -285,12 +282,6 @@ impl PlayModeRuntimeBackup {
             for ent in arch.entities() {
                 let e = ent.id();
                 let bits = e.to_bits();
-                if let Some(src) = app.world.get::<AudioSource>(e) {
-                    out.audio_sources.push((bits, src.clone()));
-                }
-                if app.world.get::<AudioListener>(e).is_some() {
-                    out.audio_listeners.push(bits);
-                }
                 if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
                     out.timelines.push((bits, tl.clone()));
                 }
@@ -304,16 +295,6 @@ impl PlayModeRuntimeBackup {
     }
 
     pub fn restore(self, app: &mut App, id_map: &HashMap<u64, Entity>) -> Option<Entity> {
-        for (bits, src) in self.audio_sources {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(src);
-            }
-        }
-        for bits in self.audio_listeners {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(AudioListener);
-            }
-        }
         for (bits, tl) in self.timelines {
             if let Some(&e) = id_map.get(&bits) {
                 app.world.entity_mut(e).insert(tl);

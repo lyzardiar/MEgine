@@ -6,8 +6,8 @@ use me_vfx::ParticleSystem2D;
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool);
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>);
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool);
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<me_audio::AudioListener>);
 type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
@@ -38,8 +38,8 @@ pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, particle, body, collider): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || particle || body || collider)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, particle, body, collider, listener): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || particle || body || collider || listener)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {

@@ -1,0 +1,10 @@
+(
+    schema_version: 19, name: "Switch", entities: [
+        (
+            stable_id: 1, name: "SwitchCamera", tag: "", parent_id: None, sibling_index: 0, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+    ],
+)

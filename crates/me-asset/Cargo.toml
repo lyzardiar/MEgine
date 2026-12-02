@@ -26,3 +26,4 @@ gltf.workspace = true
 urlencoding = "2"
 image.workspace = true
 etagere.workspace = true
+symphonia.workspace = true

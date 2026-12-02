@@ -60,7 +60,11 @@ pub struct DockDragPreview {
     pub float_drop: bool,
 }
 
+#[path = "editor_audio.rs"]
+pub(crate) mod audio;
+
 pub struct EditorState {
+    pub(crate) audio: audio::input::AudioEditorState,
     pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
@@ -371,6 +375,7 @@ impl EditorState {
             tile_normal_draft: None,
             sprite_normal_runtime: Default::default(),
             sprite_normal_status: Default::default(),
+            audio: Default::default(),
             sprite_atlas: None,
             pending_sprite_leave: None,
             project_sprite_slice: 0,
@@ -601,6 +606,7 @@ impl EditorState {
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
         self.tile_asset_draft.picker_anchor = None;
+        self.audio.search_focused = false;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;

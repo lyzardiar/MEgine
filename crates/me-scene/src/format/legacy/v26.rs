@@ -107,6 +107,7 @@ impl From<EntityV26> for EntityRecord {
             sprite_skin_2d: entity.sprite_skin_2d.map(Into::into),
             camera_follow_2d: entity.camera_follow_2d.map(Into::into),
             rigid_body_3d: entity.rigid_body_3d.map(Into::into), collider_3d: entity.collider_3d.map(Into::into),
+            audio_source: None, audio_listener: None,
             fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
         }
     }

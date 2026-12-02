@@ -2,11 +2,12 @@
 
 use crate::cooker::{cook_texture_bc7, CookCache, CookKey, CookedMesh, CookedTexture};
 use crate::material::MaterialAsset;
-use crate::AssetError;
+use crate::{AssetError, CookedAudioClip, resolve_audio_backing};
 use me_base::{AssetGuid, FlatSlotPool, Handle};
 use me_platform::Vfs;
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +22,7 @@ pub enum LoadedAsset {
     Texture(Arc<CookedTexture>),
     Mesh(Arc<CookedMesh>),
     Material(Arc<MaterialAsset>),
+    Audio(Arc<CookedAudioClip>),
     Bytes(Arc<[u8]>),
 }
 
@@ -110,6 +112,29 @@ impl AssetServer {
         })
         .detach();
 
+        handle
+    }
+
+    /// Resolve a cooked GUID on the IO pool. The returned asset carries a file region, not sample data.
+    pub fn load_audio_async(&mut self, project: &Path, guid: AssetGuid) -> Handle<AssetSlot> {
+        let project = project.to_owned();
+        let key = format!("audio:{}:{guid}", project.display());
+        let existing = self.by_path.get(&key).and_then(|&handle| self.slots.get_mut(handle).map(|slot| (handle, slot)));
+        let handle = if let Some((handle, slot)) = existing {
+            if slot.state != AssetState::Failed { return handle; }
+            slot.state = AssetState::Loading;
+            slot.error = None;
+            handle
+        } else {
+            let handle = self.slots.insert(AssetSlot { guid, path: key.clone(), state: AssetState::Loading, payload: None, error: None });
+            self.by_path.insert(key, handle);
+            handle
+        };
+        let queue = Arc::clone(&self.completed_queue);
+        me_jobs::spawn_io(async move {
+            let result = resolve_audio_backing(&project, guid).map(|clip| LoadedAsset::Audio(Arc::new(clip))).map_err(|err| err.to_string());
+            queue.lock().push((handle, result));
+        }).detach();
         handle
     }
 

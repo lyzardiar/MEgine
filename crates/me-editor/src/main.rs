@@ -45,6 +45,7 @@ mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
 mod particle_prefab;
 mod headless_platformer_sample;
+mod headless_audio_ue;
 mod headless_script_ui;
 mod headless_script_debugger;
 mod headless_skinning_3d;
@@ -140,7 +141,7 @@ use compositor::EditorCompositor;
 use controls::{hover_name, EditorInputController};
 use me_anim::AnimPlugin;
 use me_app::{App, CorePlugin, FrameExecutionMode};
-use me_audio::{generate_sine_clip, AudioEngine, AudioPlugin};
+use me_audio::AudioPlugin;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::PhysicsPlugin;
 use me_render::{ExtractedScene, RenderPlugin};
@@ -182,10 +183,9 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
-    if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
-        audio.register_clip("chime", generate_sine_clip(523.25, 0.25, 48_000));
-        audio.register_clip("beep", generate_sine_clip(440.0, 0.15, 48_000));
-    }
+    use me_ecs::IntoScheduleConfigs;
+    state::audio::production::install(&mut app, headless_audio);
+    app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
     app
 }
 
@@ -467,6 +467,7 @@ impl NativeEditorRunner {
                     let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
                     self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
+                    state::audio::production::report_listener_warning(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
@@ -475,6 +476,7 @@ impl NativeEditorRunner {
                         self.controls.active_drag = None;
                     }
                     if close { event_loop.exit(); return; }
+                    state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     particle_preview::sync(&mut self.editor_state, &self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
@@ -612,6 +614,13 @@ fn main() {
     if let Some(result) = headless_platformer_sample::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Platformer Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_audio_ue::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Audio verification failed: {error}");
             std::process::exit(1);
         }
         return;

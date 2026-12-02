@@ -11,6 +11,7 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+pub mod audio;
 mod sprite;
 pub use sprite::{cook_sprite, import_sprite, import_sprite_readonly};
 pub(crate) use sprite::{decode_sprite_rgba8, write_atlas_page};

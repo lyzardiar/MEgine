@@ -82,12 +82,14 @@ impl EditorState {
     }
 
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
+        if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
         let load = if is_binary_scene(&path) { load_scene_bin } else { load_scene_ron };
         let mut scene = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         if self.is_playing {
             self.exit_play_mode(app);
         }
+        self.close_scene_audio(app);
         self.warn_scene_replacement(app);
         let mut registry = PrefabSourceRegistry::default();
         if scene.entities.iter().any(|record| record.prefab_link.is_some()) {
@@ -115,6 +117,7 @@ impl EditorState {
             self.log("INFO", format!("Updated Prefab instances from source ({} added, {} removed, {} attachments rescued)",
                 report.added_entities, report.removed_entities, report.rescued_entities));
         }
+        crate::state::audio::input::index_project(self, app);
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
@@ -130,6 +133,15 @@ impl EditorState {
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
+    }
+
+    pub(crate) fn close_scene_audio(&mut self, app: &mut App) {
+        use crate::state::audio::{self, Lifecycle};
+        audio::input::cancel_drag(self, app);
+        self.audio.number = None;
+        audio::importer::invalidate_preview(self, app);
+        audio::lifecycle(app, Lifecycle::SceneChanging);
+        self.audio.draft = None;
     }
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
@@ -234,12 +246,14 @@ impl EditorState {
             return;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, stem);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
+        crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
         if let Some(registry) = app.world.get_resource::<PrefabSourceRegistry>() {
             registry.refresh_document_links(&mut snapshot);

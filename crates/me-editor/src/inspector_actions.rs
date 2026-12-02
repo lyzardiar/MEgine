@@ -9,7 +9,6 @@ use crate::state::{
 };
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
-use me_audio::{AudioListener, AudioSource};
 use me_ecs::LocalTransform;
 use me_render::{
     Camera3D, DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
@@ -94,16 +93,6 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         "Slider_CamFar" => {
             if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
                 cam.far = 20.0 + t * 1980.0;
-            }
-        }
-        "Slider_AudioVol" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.volume = t;
-            }
-        }
-        "Slider_AudioPitch" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.pitch = (0.25 + t * 2.75) as f64;
             }
         }
         "Slider_TlTime" => {
@@ -208,7 +197,6 @@ pub fn handle_inspector_command(
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
         "Fold_Light" => { state.fold_light = !state.fold_light; return true; }
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
-        "Fold_Audio" => { state.fold_audio = !state.fold_audio; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
         "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
@@ -244,6 +232,9 @@ pub fn handle_inspector_command(
 
     let Some(e) = state.inspected_entity() else { return false };
     if crate::prefab_input::command(state, app, e, name) { return true; }
+    if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
+        && let Some(action) = name.strip_prefix("CompCtx_")
+        && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
     match name {
         "InspActiveToggle" => {
             let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
@@ -300,17 +291,6 @@ pub fn handle_inspector_command(
                 cam.active = !cam.active;
             }
         }
-        "AudioSpatialToggle" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.spatial = !src.spatial;
-            }
-        }
-        "AudioPlayTestBtn" => {
-            if let Some(mut src) = app.world.get_mut::<AudioSource>(e) {
-                src.play_requested = true;
-            }
-            state.log("INFO", "Triggered AudioSource preview playback");
-        }
         "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
         "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
@@ -318,8 +298,6 @@ pub fn handle_inspector_command(
         "CompCtx_Copy" => copy_component(state, app, e),
         "CompCtx_Paste" => paste_component(state, app, e),
         "CompCtx_Remove" => remove_component(state, app, e),
-        "AudioClip_chime" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "chime".into(); } }
-        "AudioClip_beep" => { if let Some(mut s) = app.world.get_mut::<AudioSource>(e) { s.clip_id = "beep".into(); } }
         other => {
             if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
                 if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
@@ -357,6 +335,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_rigidbody = collapsed;
     state.fold_collider = collapsed;
     state.fold_audio = collapsed;
+    state.audio.fold_listener = collapsed;
+    state.audio.mixer_open = !collapsed;
     state.fold_timeline = collapsed;
     state.fold_animator = collapsed;
 }
@@ -380,8 +360,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::DirectionalLight => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
         CompKind::PointLight => { app.world.entity_mut(e).insert(PointLight::default()); }
         CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
-        CompKind::AudioSource => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-        CompKind::AudioListener => {}
+        CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
         CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
     }
@@ -431,8 +410,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::DirectionalLight => { app.world.entity_mut(e).remove::<DirectionalLight>(); }
         CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }
         CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
-        CompKind::AudioSource => { app.world.entity_mut(e).remove::<AudioSource>(); }
-        CompKind::AudioListener => { app.world.entity_mut(e).remove::<AudioListener>(); }
+        CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D => return,

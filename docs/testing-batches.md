@@ -5267,3 +5267,114 @@ AT-09 复核 124 份首轮原始报告和帧指纹。修正驱动直接比较留
 
 完整回执 SHA-256 `74667984f63efca299bac96a07e6576f33e822a456af46361dd07e544f095975`。首轮退出 1 的矩阵回执保留于上一节。
 `task_11c9133c` 从本单复用冻结 Editor 和 `native-fixture/meproject.ron`，执行 DESK-AT-01～04。
+## WAV／OGG 资产准入与有界 Cook（`subtask_3fdf553e`）
+
+- `crates/me-asset/src/{meta,audio_index,server}.rs` 与 `crates/me-asset/src/cooker/audio{.rs,/}` 接入版本 2 侧车、音频准入、三种驻留载荷、MECOOK02 和按 GUID 挂载。开发及短音频发布包使用 `Library/Cache/audio-index/<guid>.key` 指向内容分片，长流发布包使用 `Library/AudioStreams/<guid>.mcook`。双端可将返回的 `header`、`path` 和 `payload_offset` 传给 `AudioFileClip::new`。载荷保留原始 Ogg 字节，页长、包长和起始头范围与 `cd22abe` 播放器限额对齐。
+- 本次执行 `cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests -- --nocapture`，10 项通过、0 失败。AI-01～11 覆盖四种 WAV、单流 Vorbis、非法输入零产物、首次默认、GUID 和侧车逐字节保留、混缩、偏移 44 对齐与 GUID 挂载。原创 64 秒 Ogg 的 3,072,000 帧生成 64 个定位项，峰值为 -2.7845 dBFS。挂载读取 1,668 字节信封与音频头，读取载荷为 0 字节，载荷大小为 214,812 字节。本地回执位于 `tmp/docs-artifacts/testing-batches/audio-asset-subtask-3fdf553e/receipt.ron`。
+- 待 `task_9665605b` 接通 CLI、Editor 和 Player，随后按固定候选批次验证实际分块播放、场景切换释放句柄、Windows 发布目录和 AUD-01～12。单包定向结果覆盖资产层。
+
+## WAV／OGG 场景作者归档与换场清理（`subtask_4fa0a9fe`）
+
+- 范围为 `crates/me-scene` 的音频作者镜像、归档、事务和快照。基线 `746624d` 写 `MSCENE24`，本单冻结原布局并写 `MSCENE25`。联合合入时核对实际主线的 schema `N`，保留所有已发布读档映射，冻结当时的 `N` 布局后用 `N+1` 写入音频字段；历史音频 RON 夹具需标记最终音频版本。
+- 单包指令为 `cargo check --locked -p me-scene --message-format=short` 与 `cargo test --locked -q -p me-scene audio_scene_authoring_and_restore_contract -- --nocapture`。覆盖 MSCENE22 Canvas、MSCENE23 粒子、MSCENE24 相机旧档，RON／二进制的作者值与缺失 GUID 保留，撤销重做、Stop 快照、离屏换场同调用栈释放旧语音和文件句柄。需在音频导入及 `cd22abe` 接入后执行。Editor／Player 保存入口、Play 会话与实际平台导入矩阵由集成批次对账。
+
+- 本单离屏验证中，检查和定向测试均退出 `0`，1 通过、0 失败。真实 `cd22abe` 运行时与导入候选在验证树合跑，导入候选需 OGG 校验 trait 导入和可变切片重借用。切场景前后语音／流槽／文件句柄为 `3/2/2 → 0/0/0`，调用返回后立即删除了实际流文件。[单包回执](../tmp/docs-artifacts/testing-batches/audio-streaming/subtask_4fa0a9fe/me-scene-audio-test.log)
+
+## WAV／OGG · Player 会话与定步报告（`subtask_6287d5a2`）
+
+- Player 实现位于 `crates/me-player/src/{main.rs,args.rs,audio_session.rs,audio_report.rs,audio_report/}`，复用 `cd22abe` 的共享引擎、`a2cc083` 的 backing 定位和 `7c4baf2` 的归档。启动读取 GUID 对应的缓存分片或发布长流，开发缺缓存时复用 Cook。换场、Stop、基准重播和进程退出释放当前会话。锁文件同步实际依赖。
+- 无头入口为 `me-player --nographics --project <工程或发布目录> --audio-report <报告.json>`，兼容 `a7b97d2` 的 `ME_AUDIO_UE_REPORT`。使用 48 kHz Mock 与固定步。长流只挂 Horizon，Pulse 另用生产播放请求录制。路径、读量、容量、句柄和 RMS 取自实时引擎。覆盖与删除只在隔离副本内执行。
+- `cargo test --offline -q -p me-player --bin me-player audio_report_ -- --nocapture --test-threads=1` 退出 0，3 通过、0 失败。两种布局的 S0～S5 和 Step 实测一致。S2 游标 480,000 且读取 111,819 B 不变，Step 到 480,800，S3 到 576,800。S4 一圈后归到 144,000，单流峰值 524,288 B。Stop／Switch 返回时语音、流槽、句柄为 0／0／0，立即独占覆写并删除 backing，下一步无重开。WAV 76,800 输出帧后回环 3 次、游标 4,800，静态缓存 192,000 B。
+- 定向夹具在隔离副本把 `a7b97d2` 的 v19 场景标记改为当前音频 schema。开发版使用原 Switch，发布布局使用启动场景的二进制归档、GUID 长流和短音频缓存，缺少发布 Switch 时通过同一换场路径加载空场景文档。源文件及原夹具保留。回执位于 `tmp/docs-artifacts/testing-batches/audio-streaming/subtask-6287d5a2/`，包含定向探针和两份报告。
+- 正式候选由 `task_9665605b` 合入后交 `task_2593f37f` 固定 Release 双端和 Windows 发布包复验。集成时同步夹具场景版本，再用同一报告协议对账。本项随音频母任务汇总。
+
+## WAV／OGG 流式音频集成 · task_9665605b
+
+以 `0dbc649` 的 Player 会话为基础，保留 `493ca7c` 对 `cd22abe` 的等价移植、`a2cc083` 的导入和 `7c4baf2` 的归档。合入 CLI `a524fd6`、Editor `0413755` 和夹具／驱动 `a16a120`。MSCENE24 基线上新增 MSCENE25，夹具源保留原字节，实际挂载使用隔离副本迁移。
+
+- `crates/me-asset/src/cooker/audio/` 和 `crates/me-cli/src/audio_assets/` 接通准入、侧车、MECOOK02 和按 GUID 暂存的 Windows 载荷。开发缓存与包内共用头部及 backing 区间。
+- `crates/me-audio/src/{residency,streaming,voice}.rs` 记录实际文件读取区间与故障淡出帧。读取追踪仅在验收入口启用，生产音频继续走有界流槽。数据以读取前的位置记录并与实际字节计数互核。
+- `crates/me-scene/src/{format,hierarchy}.rs` 和 `crates/me-editor/src/{editor_audio_host,headless_audio_ue}.rs` 接通快照、撤销、监听器排序、真实控件及 48 kHz Mock 证据。数值栏提交后可继续使用场景撤销。
+- `crates/me-player/src/audio_report.rs` 和 `scripts/verify-audio-streaming.py` 共用 schema 2 报告合同。Horizon／Pulse 隔离运行，从真实 Kira 数据核对 S0～S5、短 WAV 以及 Stop／换场清理。
+- Editor 的相同目标 Seek 在一次拖拽内只提交一次。Stop 重置游标与循环计数。换场探针同时启动流式 Horizon 与静态 Pulse，独立核对语音、流槽、文件句柄和活动静态 PCM。
+
+| 定向命令 | 退出码 | 判定 |
+| --- | ---: | --- |
+| `cargo test --locked --offline -q -p me-asset cooker::audio::tests -- --test-threads=1` | 0 | 10 通过，含四种 WAV、OGG、侧车往返及非法输入零新增产物。 |
+| `cargo test --locked --offline -q -p me-audio --lib -- --test-threads=1` | 0 | 13 通过，覆盖实际有界读取、8 槽 4 MiB 池、循环、停播清理和设备降级。 |
+| `cargo test --locked --offline -q -p me-scene --lib audio -- --nocapture --test-threads=1` | 0 | 1 个定向用例通过。MSCENE22～24 见证、MSCENE25 往返、同值事务与撤销验证。换场声源／流／句柄 `3/2/2 → 0/0/0`。 |
+| `cargo check --locked --offline -q -p me-cli --message-format=short` 与 `cargo test --locked --offline -q -p me-cli --test audio_cook -- --test-threads=1` | 0 / 0 | CLI 联编与 3 个 Cook、Windows 暂存及非法输入用例通过。 |
+| `cargo check --locked --offline -q -p me-player --message-format=short` | 0 | Player 播控与报告入口联编通过。 |
+| `python -B scripts/verify-audio-streaming.py --fixture-only` 与 `--self-test` | 0 / 0 | 四对资产完整，固定样本覆盖 AUD-01～12 和 24 个拒绝分支。 |
+| `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-audio-streaming-editor "$e/editor-verified"` | 0 | 离屏控件 AUD-01～12，12 通过、0 失败。 |
+| `cargo run --locked --offline -q -p me-player --bin me-player -- --nographics --project "$e/player-projects/$profile" --scene assets/audio-streaming-mvp/scenes/Main.mscene.ron --width 320 --height 180 --audio-report "$e/player-$profile.json"` | 0 / 0 | 在两个隔离工程分别设置 `ME_AUDIO_UE_PROFILE=Horizon` 与 `Pulse`，报告均通过。 |
+| `python -B "$e/compare-debug.py" editor-verified` | 0 | 严格判据 24 通过、0 失败，含双端 WAV／OGG Kira PCM RMS 对账。 |
+| `python -B scripts/check-arch.py`；`npm run check:asset-meta`；`git diff --cached --check` | 0 / 0 / 0 | 架构门禁通过，17 条既有软告警。暂存资产检查和差异检查通过。 |
+
+`$e` 是 `tmp/docs-artifacts/testing-batches/audio-streaming/task_9665605b`。双端 Horizon 在 S0／S1 累计读取 78,145／111,819 B，S2 维持 111,819 B，Step 至 480,800 帧，S4 回绕一次至 144,000 帧，S5 语音、流槽和文件句柄同栈归零。Editor 切场景时语音／流槽／文件句柄由 2／1／1 归零，活动静态 PCM 由 192,000 B 归零，原 backing 当栈可覆写和删除。[回执与指纹](../tmp/docs-artifacts/testing-batches/audio-streaming/task_9665605b/receipt.json)
+
+候选交 `task_2593f37f` 固定 Release Editor／Player／CLI，再运行 `crew-build -- python -B scripts/verify-audio-streaming.py --candidate <完整提交> --bin-dir <固定程序目录> --legacy-bin-dir <v02～v24 原始档案目录>`。该批次需验证三程序构建身份、正式 Windows 发布包与 AUD-11 全量旧二进制矩阵。本轮 Editor 已跑旧 RON v2～24、旧二进制 v8 和当前 MSCENE25 往返，场景单测另覆盖 MSCENE22～24。原生控件走查及物理设备听测、热拔插分别交 `task_b5dee2bf` 和 `task_5f9e0128`。
+
+
+### task_2593f37f · WAV／OGG 固定 Release 双端与 Windows 发布包验收
+
+**通过。** 源码 `72379da0d700584688f285141c4794478a23fc94`，Git 树 `2b46a1c0b72392479fe1108929dc6976b9c7ab29`，隔离源码树构建前后均干净。已有 Release 清单源码均不匹配。使用 Rust／Cargo 1.100.1、Windows x64 MSVC、Release、锁定依赖和共享 `target/` 构建，`MENGINE_BUILD_ID` 为完整提交号。前一启动尝试因缺该参数已取消，留存 `superseded-build.log` 与其输入。
+
+| 程序 | 冻结路径 | SHA-256 | `--engine-info` 退出码 |
+| --- | --- | --- | ---: |
+| Editor | `target/audio-streaming-release-72379da/bin/me-editor.exe` | `9d6d94ded9944aa2db3b8b167da6ff8666f36fe833839a0223f8b5c57dc8462b` | 0 |
+| Player | `target/audio-streaming-release-72379da/bin/me-player.exe` | `0dc29af5b6879520cfe476c677ad0b016b35c3379b60e841a9c2b95b3a48329d` | 0 |
+| Cli | `target/audio-streaming-release-72379da/bin/me-cli.exe` | `45bf91cdb50749ff502efc1254e0cda785e7b42fb71df7b5658d3a07a172764a` | 0 |
+
+| 用例 | 结论 | 实测范围 |
+| --- | --- | --- |
+| AUD-01 | 通过 | 非法导入拒绝、零残留 |
+| AUD-02 | 通过 | Importer 侧车与 Force Mono |
+| AUD-03 | 通过 | 预览、拖拽定位及文件解锁 |
+| AUD-04 | 通过 | 组件事务与撤销 |
+| AUD-05 | 通过 | 作者态边界和非法区间回退 |
+| AUD-06 | 通过 | 短 WAV 解码、驻留与循环 |
+| AUD-07 | 通过 | 长 OGG 固定步、热切换及会话还原 |
+| AUD-08 | 通过 | 四总线和游戏静音 |
+| AUD-09 | 通过 | 监听器仲裁 |
+| AUD-10 | 通过 | 缺失引用、损坏淡出、场景切换及文件释放 |
+| AUD-11 | 通过 | 双端与 Windows 发布包、历史归档、无设备回退 |
+| AUD-12 | 通过 | 三档布局与窄栏几何 |
+
+历史二进制实读 23/23，缺口 0。`archive-inputs.json` 按 v02～v24 记录候选树的原件路径、历史提交、字节数与 SHA-256。`legacy-bin/` 用原始字节，无重写。当前归档见 `release/editor/` 中的 MSCENE25 实际保存文件。
+`editor` 短 WAV 缓存净增 `192,000 B`，循环 `3` 次、游标 `4,800`，PCM 帧数 `76,800`。
+`player-pulse` 短 WAV 缓存净增 `192,000 B`，循环 `3` 次、游标 `4,800`，PCM 帧数 `76,800`。
+
+| Horizon 宿主 | 挂载读取 | S0／S1／S2 读取 B | S4 游标／循环 | 峰值预留 B | S5 实际背板改写并删除 |
+| --- | ---: | --- | --- | ---: | --- |
+| editor | 0 | 78145／111819／111819 | 144000／1 | 524288 | 通过 |
+| player-horizon | 0 | 78145／111819／111819 | 144000／1 | 524288 | 通过 |
+| packaged-player | 0 | 78145／111819／111819 | 144000／1 | 524288 | 通过 |
+
+单路真实 OGG 保留内存与分块读取探针 `..ogg_actual_heap=444847 startup_reads=78145 playing_reads=111819`。
+八路真实 OGG 定向测试 `ogg_eight_heap=3553648 reserved=4194304 handles=8 start=625160 playing=894552 payload=214812`，使用隔离检出中的临时测试代码。冻结程序产自干净源码。
+场景切换前后语音、流槽、实际文件句柄、活动静态 PCM 由 `2／1／1／192000` 降至 `0／0／0／0`。同栈独占打开、覆盖和删除背板文件成功。
+Editor 对开发 Player Horizon／Windows 包 Horizon／Player Pulse 的最高声道 RMS 差 `0.0／0.0／0.0`。
+无设备打开注入回落至 `48000 Hz`，产生 `1` 条告警。运行丢失注入的游标 `576000` 切换后仍为 `576000`，下一固定步到 `576800`，循环计数不变。
+正式 Windows 包的实际流载荷 `Library/AudioStreams/a4675a86-7d3e-50d3-937d-601531010002.mcook`，`216480 B`，SHA-256 `b14d576d465e413b0e8697141545bf8f74cc80f7d211649f571733495a0a4f09`。发布包清单和 GUID 载荷副本保存在 `package-evidence/`。发布包使用同指纹 Player，清单验证源 WAV／OGG 未打入。
+
+证据根为 `tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/`。命令在隔离源码树执行。
+
+| 命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `$env:MENGINE_BUILD_ID = (git rev-parse HEAD)` 后执行 `cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` | 0 | `source-inputs.json`、`candidate.json`、`release-build.log` |
+| `crew-build -- python -B <证据根>/run-driver.py <隔离源码树> <证据根> release` | 0 | `release-command.json`、`release/report.json`（子进程 argv、退出码和环境）、`driver.log` |
+| `python -B <证据根>/index-archives.py <隔离源码树> <证据根>` | 0 | `archive-inputs.json`、`legacy-bin/` |
+| `python -B <证据根>/run-driver.py <隔离源码树> <证据根> self-test` | 0 | `self-test/report.json`，24 个反例 |
+| `python -B scripts/check-arch.py`、`npm.cmd run check:asset-meta` | 0／0 | `architecture.log`、`asset-meta.log` |
+| `cargo test --locked -q -p me-asset cooker::audio::tests -- --test-threads=1` | 0 | `test-asset.log`，10 通过、0 失败 |
+| `cargo test --locked -q -p me-audio --lib -- --nocapture --test-threads=1` | 0 | `test-audio.log`，13 通过、0 失败 |
+| `cargo test --locked -q -p me-scene --lib audio -- --nocapture --test-threads=1` | 0 | `test-scene.log`，1 通过、0 失败 |
+| `cargo test --locked -q -p me-cli --test audio_cook -- --test-threads=1` | 0 | `test-cli.log`，3 通过、0 失败 |
+| `cargo test --locked -q -p me-player audio_report -- --test-threads=1` | 0 | `test-player.log`，2 通过、0 失败 |
+| `cargo test --locked -q -p me-audio --lib qa_original_ogg_eight_live_backings_under_pool_budget -- --nocapture --test-threads=1` | 0 | `eight-ogg.log`、`eight-ogg-command.json` |
+| `<Editor> --nographics --project <证据根>/native-fixture --scene assets/audio-streaming-mvp/scenes/Main.mscene.ron` | 0 | `native-fixture-smoke.json` |
+
+
+完整回执 SHA-256 `233f3e827001c48958ad511142b153d5bc70bbc88f2cee35160cb9bfd2866dc1`。保留原始夹具的 `native-fixture/` 可作为下游工程。
+`task_b5dee2bf` 与 `task_5f9e0128` 从本单复用冻结 Editor／Player 和夹具，执行原生交互、实听与物理设备热拔插。此次为后台离屏和注入验证。

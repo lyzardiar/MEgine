@@ -70,6 +70,7 @@ pub fn build_scene_pane(
         return wrap;
     }
     crate::physics_2d::draw(tree, vp, app, state, [w, vp_h]);
+    crate::state::audio::overlay::draw(tree, vp, app, state, [w, vp_h]);
     crate::rect_tool::draw(tree, vp, app, state, [w, vp_h]);
     crate::physics_2d::joints_gizmo::draw(tree, vp, app, state, [w, vp_h]);
     crate::camera_follow_gizmos::draw(tree, vp, app, state, [w, vp_h]);
@@ -286,7 +287,7 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> Ui
     crumb
 }
 
-fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, hidden: usize, lit: bool) -> UiNodeId {
+pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = pixel != GamePixelStatus::Disabled;
     let compact = width < if has_pixel_status && hidden == 0 { 660.0 } else if has_pixel_status { 780.0 } else if hidden == 0 { 520.0 } else { 640.0 };
     let narrow = width < 360.0;
@@ -341,7 +342,6 @@ fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelSt
         ("GameStatsBtn", "Stats", icon_only.then_some(ic::ACTIVITY), state.game_show_stats),
         ("GameGizmosBtn", "Gizmos", icon_only.then_some(ic::EYE), state.game_show_gizmos),
     ] {
-        if narrow && id == "GameMuteBtn" { continue; }
         let color = if active { pk::PINK } else { pk::TEXT };
         let b = if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
             else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };

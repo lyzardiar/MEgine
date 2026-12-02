@@ -1,0 +1,253 @@
+//! Project audio identity and cooked backing for the production Editor host.
+
+use super::Runtime;
+use super::super::{AssetInfo, ClipInfo, ImportError, ImportSettings, LoadType};
+use me_app::App;
+use me_asset::{AssetMeta, AudioAssetIndex, AudioImportSettings, AudioLoadType, AudioSourceFormat, CookCache, CookedAudioClip, ImporterKind};
+use me_audio::{AudioClipRef, AudioEngine, AudioError, AudioFileClip, MOCK_SAMPLE_RATE, VoiceParams};
+use me_base::AssetGuid;
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::SystemTime};
+
+#[derive(Default)]
+pub(super) struct Index {
+    root: PathBuf,
+    entries: Vec<(PathBuf, AssetGuid)>,
+    sources: Option<AudioAssetIndex>,
+    registered: HashMap<AssetGuid, (PathBuf, SystemTime)>,
+}
+
+pub(super) fn refresh(app: &mut App, root: &Path) {
+    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+        runtime.assets.entries = scan(root);
+        runtime.assets.sources = AudioAssetIndex::scan(root).ok();
+        runtime.assets.root = root.to_owned();
+    }
+}
+
+fn scan(root: &Path) -> Vec<(PathBuf, AssetGuid)> {
+    let mount = me_project::asset_mount(root);
+    let mut entries = Vec::new();
+    let mut dirs = vec![mount];
+    while let Some(dir) = dirs.pop() {
+        let Ok(children) = fs::read_dir(dir) else { continue; };
+        for entry in children.flatten().filter(me_project::asset_entry_visible) {
+            let Ok(kind) = entry.file_type() else { continue; };
+            let path = entry.path();
+            if kind.is_dir() { dirs.push(path); }
+            else if kind.is_file() && super::super::is_audio(&path)
+                && let Ok(meta) = sidecar(root, &path) {
+                entries.push((path, meta.guid));
+            }
+        }
+    }
+    entries.sort_unstable();
+    entries
+}
+
+pub(super) fn entries(app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> {
+    app.world.get_non_send::<Runtime>().filter(|runtime| runtime.assets.root == root)
+        .map_or_else(|| scan(root), |runtime| runtime.assets.entries.clone())
+}
+
+pub(super) fn resolve(app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> {
+    let entries = entries(app, root);
+    let mut matches = entries.iter().filter(|(path, key)| *key == guid && path.is_file());
+    let (path, _) = matches.next()?;
+    if matches.next().is_some() || sidecar(root, path).ok()?.guid != guid { return None; }
+    Some(path.clone())
+}
+
+pub(super) fn canonicalize_paths(app: &App, scene: &mut me_scene::SceneAsset) {
+    if let Some(index) = app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.assets.sources.as_ref()) {
+        scene.refresh_audio_clip_paths(index);
+    }
+}
+
+fn relative(root: &Path, path: &Path) -> Result<String, String> {
+    let relative = path.strip_prefix(root).map_err(|_| "Audio source is outside the project")?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn sidecar(root: &Path, path: &Path) -> Result<AssetMeta, String> {
+    let relative = relative(root, path)?;
+    if !path.is_file() || !AssetMeta::sidecar_path(path).is_file() { return Err("Audio source or sidecar is missing".into()); }
+    let meta = AssetMeta::read(path, &relative, ImporterKind::Audio).map_err(|error| error.to_string())?;
+    if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) { return Err("Invalid audio sidecar".into()); }
+    Ok(meta)
+}
+
+fn settings(value: ImportSettings) -> AudioImportSettings {
+    AudioImportSettings {
+        load_type: match value.load_type {
+            LoadType::DecompressOnLoad => AudioLoadType::DecompressOnLoad,
+            LoadType::CompressedInMemory => AudioLoadType::CompressedInMemory,
+            LoadType::Streaming => AudioLoadType::Streaming,
+        },
+        force_to_mono: value.force_to_mono, preload_audio_data: value.preload,
+    }
+}
+
+fn read_peaks(cook: &CookedAudioClip) -> Option<[f32; 64]> {
+    use std::io::Read;
+    let mut bytes = [0; 64 * 4];
+    fs::File::open(cook.path.with_extension("audio-peaks-v1")).ok()?.read_exact(&mut bytes).ok()?;
+    let peaks = std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
+    peaks.iter().all(|peak| (0.0..=1.0).contains(peak)).then_some(peaks)
+}
+
+// Build the Editor's derived summary once per Cook key with the shared decoder.
+// Readback uses a fixed-size buffer, including for streamed Vorbis.
+fn build_peaks(cook: &CookedAudioClip) -> Result<[f32; 64], AudioError> {
+    let mut audio = AudioEngine::new_headless();
+    let header = &cook.header;
+    audio.register_file_clip(AudioFileClip::new(header.clone(), cook.path.clone(), cook.payload_offset))?;
+    let clip = AudioClipRef::Asset { guid: header.guid, path: String::new() };
+    let voice = audio.play_preview(&clip, VoiceParams::default())?;
+    let frames = (u128::from(header.total_frames) * u128::from(MOCK_SAMPLE_RATE)).div_ceil(u128::from(header.sample_rate_hz));
+    let mut peaks = [0.0f32; 64];
+    let mut buffer = [0.0f32; 512 * 2];
+    let mut cursor = 0;
+    while cursor < frames {
+        let count = (frames - cursor).min(512) as usize;
+        let output = &mut buffer[..count * 2];
+        audio.render_mock_into(output);
+        if let Some(error) = audio.preview_telemetry().filter(|current| current.id == voice).and_then(|current| current.error) { return Err(error); }
+        for (i, frame) in output.chunks_exact(2).enumerate() {
+            let bucket = ((cursor + i as u128) * 64 / frames) as usize;
+            peaks[bucket] = peaks[bucket].max(frame[0].abs()).max(frame[1].abs());
+        }
+        cursor += count as u128;
+    }
+    let peak = peaks.iter().copied().fold(0.0f32, f32::max);
+    if peak > 0.0 { for value in &mut peaks { *value = (*value / peak).clamp(0.0, 1.0); } }
+    Ok(peaks)
+}
+
+fn ensure_peaks(cook: &CookedAudioClip) -> [f32; 64] {
+    if let Some(peaks) = read_peaks(cook) { return peaks; }
+    match build_peaks(cook) {
+        Ok(peaks) => {
+            let mut bytes = [0; 64 * 4];
+            for (bytes, peak) in bytes.chunks_exact_mut(4).zip(peaks) { bytes.copy_from_slice(&peak.to_le_bytes()); }
+            if let Err(error) = fs::write(cook.path.with_extension("audio-peaks-v1"), bytes) {
+                tracing::warn!(path = %cook.path.display(), %error, "failed to cache audio waveform");
+            }
+            peaks
+        }
+        Err(error) => { tracing::warn!(path = %cook.path.display(), %error, "failed to generate audio waveform"); [0.0; 64] }
+    }
+}
+
+fn summary(meta: AssetMeta, cook: &CookedAudioClip, peaks: [f32; 64]) -> AssetInfo {
+    let header = &cook.header;
+    let codec = match header.source_format {
+        AudioSourceFormat::WavPcmU8 => "WAV PCM 8-bit", AudioSourceFormat::WavPcmS16Le => "WAV PCM 16-bit",
+        AudioSourceFormat::WavPcmS24Le => "WAV PCM 24-bit", AudioSourceFormat::WavFloatF32Le => "WAV Float 32-bit",
+        AudioSourceFormat::OggVorbisI => "OGG Vorbis I",
+    };
+    AssetInfo {
+        guid: meta.guid,
+        settings: ImportSettings {
+            load_type: match meta.audio.load_type {
+                AudioLoadType::DecompressOnLoad => LoadType::DecompressOnLoad,
+                AudioLoadType::CompressedInMemory => LoadType::CompressedInMemory,
+                AudioLoadType::Streaming => LoadType::Streaming,
+            },
+            force_to_mono: meta.audio.force_to_mono, preload: meta.audio.preload_audio_data,
+        },
+        clip: ClipInfo {
+            codec: codec.into(), channels: header.effective_channels, sample_rate: header.sample_rate_hz,
+            frames: header.total_frames, peak_dbfs: header.peak_dbfs, payload_bytes: header.payload_byte_len,
+            peaks,
+        },
+    }
+}
+
+fn matches_settings(cook: &CookedAudioClip, settings: AudioImportSettings) -> bool {
+    let header = &cook.header;
+    header.load_type == settings.load_type && header.force_to_mono == settings.force_to_mono && header.preload_audio_data == settings.preload_audio_data
+}
+
+fn error(message: impl ToString, retained_cook: bool) -> ImportError { ImportError { message: message.to_string(), retained_cook } }
+
+fn lookup(root: &Path, path: &Path) -> Result<(AssetMeta, CookedAudioClip), ImportError> {
+    let meta = sidecar(root, path).map_err(|message| error(message, false))?;
+    let cook = me_asset::resolve_audio_backing(root, meta.guid).map_err(|message| error(message, false))?;
+    if !matches_settings(&cook, meta.audio) { return Err(error("Cook settings differ from the audio sidecar. Reimport the asset.", true)); }
+    Ok((meta, cook))
+}
+
+pub(super) fn info(_app: &App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+    let (meta, cook) = lookup(root, path)?;
+    Ok(summary(meta, &cook, read_peaks(&cook).unwrap_or([0.0; 64])))
+}
+
+pub(super) fn inspect(app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
+    match lookup(root, path) {
+        Ok((meta, cook)) => Ok(summary(meta, &cook, ensure_peaks(&cook))),
+        Err(_) => import(app, root, path, None),
+    }
+}
+
+pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<ImportSettings>) -> Result<AssetInfo, ImportError> {
+    let relative = relative(root, path).map_err(|message| error(message, false))?;
+    let canonical_root = root.canonicalize().map_err(|message| error(message, false))?;
+    let path = me_project::contained_file(&canonical_root, Path::new(&relative), "AudioSourceMissing").map_err(|message| error(message, false))?;
+    let existing = sidecar(&canonical_root, &path).ok();
+    let previous = existing.as_ref().and_then(|meta| me_asset::resolve_audio_backing(root, meta.guid).ok());
+    let cache = CookCache::new(root.join("Library/Cache"), 2 << 30).map_err(|message| error(message, previous.is_some()))?;
+    let (meta, cook) = if let Some(value) = value {
+        let original = existing.ok_or_else(|| error("Audio sidecar is missing", previous.is_some()))?;
+        let mut meta = original.clone();
+        meta.audio = settings(value);
+        let cook = me_asset::cook_audio(&cache, &path, &meta).map_err(|message| error(message, previous.is_some()))?;
+        if let Err(write_error) = me_project::atomic_ron(&AssetMeta::sidecar_path(&path), &meta, true) {
+            let restored = me_asset::cook_audio(&cache, &path, &original);
+            let message = match &restored {
+                Ok(_) => write_error.to_string(),
+                Err(restore_error) => format!("{write_error}. Restoring the previous Cook failed: {restore_error}"),
+            };
+            return Err(error(message, restored.is_ok()));
+        }
+        (meta, cook)
+    } else {
+        me_asset::import_audio(&cache, &path, &relative).map_err(|message| error(message, previous.is_some()))?
+    };
+    forget(app, meta.guid);
+    refresh(app, root);
+    Ok(summary(meta, &cook, ensure_peaks(&cook)))
+}
+
+fn forget(app: &mut App, guid: AssetGuid) {
+    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() { runtime.assets.registered.remove(&guid); }
+    if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() { audio.unregister_file_clip(guid); }
+}
+
+pub(super) fn register(app: &mut App, root: &Path, guid: AssetGuid) -> Result<(), String> {
+    if app.world.get_non_send::<Runtime>().is_none_or(|runtime| runtime.assets.root != root) { refresh(app, root); }
+    let find_source = |app: &App| {
+        let runtime = app.world.get_non_send::<Runtime>()?;
+        if let Some(index) = &runtime.assets.sources { return index.resolve(guid, "").ok().cloned(); }
+        let path = resolve(app, root, guid)?;
+        let meta = sidecar(root, &path).ok()?;
+        Some(me_asset::AudioAssetSource { guid, relative: relative(root, &path).ok()?, path, settings: meta.audio })
+    };
+    let source = find_source(app).or_else(|| { refresh(app, root); find_source(app) });
+    let Some(source) = source else {
+        forget(app, guid);
+        return Err(format!("Missing Audio ({guid})"));
+    };
+    let cook = match me_asset::resolve_audio_backing(root, guid) {
+        Ok(cook) if matches_settings(&cook, source.settings) => cook,
+        _ => {
+            let cache = CookCache::new(root.join("Library/Cache"), 2 << 30).map_err(|error| error.to_string())?;
+            me_asset::import_audio(&cache, &source.path, &source.relative).map_err(|error| error.to_string())?.1
+        }
+    };
+    let stamp = (cook.path.clone(), fs::metadata(&cook.path).and_then(|metadata| metadata.modified()).map_err(|error| error.to_string())?);
+    if app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.assets.registered.get(&guid)) == Some(&stamp) { return Ok(()); }
+    app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?
+        .register_file_clip(AudioFileClip::new(cook.header, cook.path, cook.payload_offset)).map_err(|error| error.to_string())?;
+    app.world.get_non_send_mut::<Runtime>().unwrap().assets.registered.insert(guid, stamp);
+    Ok(())
+}

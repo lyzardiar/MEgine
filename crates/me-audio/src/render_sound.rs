@@ -1,0 +1,240 @@
+use crate::{PlaybackState, streaming::{StreamReader, pack}};
+use kira::{Frame, Panning, info::Info, sound::{Sound, SoundData, static_sound::StaticSoundData}};
+use std::convert::Infallible;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
+
+pub(crate) struct Shared {
+    state: AtomicU8,
+    position: AtomicU64,
+    pub loops: AtomicU64,
+    pub underruns: AtomicU64,
+    pub corrupted: AtomicBool,
+    pub fault_fade_frames: AtomicU32,
+    pub eof: AtomicBool,
+    pub finished: AtomicBool,
+    pub last: AtomicU64,
+    stop_fade: AtomicBool,
+    gain: AtomicU32,
+    pan: AtomicU32,
+    pitch: AtomicU64,
+}
+
+impl Shared {
+    pub fn new(state: PlaybackState, position: f64, gain: f32, pan: f32, pitch: f64) -> Self {
+        Self {
+            state: AtomicU8::new(state as u8), position: AtomicU64::new(position.to_bits()),
+            loops: AtomicU64::new(0), underruns: AtomicU64::new(0),
+            corrupted: AtomicBool::new(false), eof: AtomicBool::new(false), finished: AtomicBool::new(false), last: AtomicU64::new(0),
+            fault_fade_frames: AtomicU32::new(0), stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()),
+        }
+    }
+
+    pub fn state(&self) -> PlaybackState {
+        if self.finished.load(Acquire) { return PlaybackState::Stopped; }
+        match self.state.load(Acquire) { 1 => PlaybackState::Playing, 2 => PlaybackState::Paused, _ => PlaybackState::Stopped }
+    }
+
+    pub fn set_state(&self, state: PlaybackState) { self.state.store(state as u8, Release); }
+
+    pub fn stop(&self, fade: bool) {
+        self.stop_fade.store(fade, Relaxed);
+        self.set_state(PlaybackState::Stopped);
+    }
+
+    pub fn position(&self) -> f64 { f64::from_bits(self.position.load(Acquire)) }
+
+    pub fn params(&self, gain: f32, pan: f32, pitch: f64) {
+        self.gain.store(gain.to_bits(), Relaxed);
+        self.pan.store(pan.to_bits(), Relaxed);
+        self.pitch.store(pitch.to_bits(), Relaxed);
+    }
+}
+
+pub(crate) enum Input {
+    Static(StaticSoundData),
+    Stream(StreamReader),
+}
+
+pub(crate) struct VoiceSound {
+    pub shared: Arc<Shared>,
+    pub input: Input,
+    pub rate: u32,
+    pub total: u64,
+    pub region: Option<[u64; 2]>,
+    pub initial: (f32, f32, f64),
+    pub crossfade: Option<Frame>,
+}
+
+impl SoundData for VoiceSound {
+    type Error = Infallible;
+    type Handle = ();
+
+    fn into_sound(self) -> Result<(Box<dyn Sound>, ()), Infallible> {
+        let position = self.shared.position();
+        Ok((Box::new(RenderSound {
+            cursor: position.floor() as u64, fraction: position.fract(), source: self,
+            previous: None, last: Frame::ZERO, state: PlaybackState::Playing,
+            fade_left: 0, fade_total: 0, recovery: 64, failed: false,
+            params: None, param_frames: 0, target: (0.0, 0.0, 0.0),
+        }), ()))
+    }
+}
+
+struct RenderSound {
+    source: VoiceSound,
+    cursor: u64,
+    fraction: f64,
+    previous: Option<Frame>,
+    last: Frame,
+    state: PlaybackState,
+    fade_left: usize,
+    fade_total: usize,
+    recovery: u8,
+    failed: bool,
+    params: Option<(f32, f32, f64)>,
+    param_frames: usize,
+    target: (f32, f32, f64),
+}
+
+impl RenderSound {
+    fn fade(&mut self, frames: usize) {
+        self.fade_left = frames;
+        self.fade_total = frames;
+    }
+
+    fn publish(&self) {
+        self.source.shared.position.store((self.cursor as f64 + self.fraction).to_bits(), Release);
+        self.source.shared.last.store(pack(self.last), Release);
+    }
+
+    fn render(&mut self, dt: f64, step: f64) -> Frame {
+        let shared = &self.source.shared;
+        let state = shared.state();
+        if !self.failed && shared.corrupted.load(Acquire) {
+            self.failed = true;
+            self.fade(32);
+        } else if !self.failed && state != self.state {
+            self.state = state;
+            match state {
+                PlaybackState::Playing => self.fade(0),
+                PlaybackState::Paused => self.fade((0.005 / dt).round() as usize),
+                PlaybackState::Stopped => self.fade(if self.source.shared.stop_fade.load(Relaxed) { (0.005 / dt).round() as usize } else { 0 }),
+            }
+            if state == PlaybackState::Playing { self.recovery = 0; }
+        }
+        if self.failed || state != PlaybackState::Playing {
+            if self.fade_left != 0 {
+                self.fade_left -= 1;
+                if self.failed { self.source.shared.fault_fade_frames.fetch_add(1, Relaxed); }
+                return self.last * (self.fade_left as f32 / self.fade_total as f32);
+            }
+            if self.failed || state == PlaybackState::Stopped { self.source.shared.finished.store(true, Release); }
+            return Frame::ZERO;
+        }
+
+        let shared = &self.source.shared;
+        let advance = self.fraction + step;
+        let whole = (advance + 1e-12).floor() as usize;
+        let end = self.source.region.map_or(self.source.total, |r| r[1]);
+        let limited = if self.source.region.is_none() { whole.min((end - self.cursor) as usize) } else { whole };
+        // At an integral position only the current sample needs interpolation data.
+        let lookahead = if self.fraction == 0.0 { 1 } else { 3 };
+        let required = limited.max(lookahead);
+        let (current, next, after_next, previous) = match &mut self.source.input {
+            Input::Static(data) => {
+                let at = |ahead| {
+                    let (frame, _) = advance_cursor(self.cursor, ahead, self.source.total, self.source.region);
+                    data.frame_at_index(frame.min(self.source.total - 1) as usize).unwrap_or(Frame::ZERO)
+                };
+                (at(0), at(1), at(2), (limited != 0).then(|| at(limited - 1)))
+            }
+            Input::Stream(reader) => {
+                let available = reader.available();
+                let eof = shared.eof.load(Acquire);
+                if available == 0 || (available < required && !eof) || available < limited {
+                    shared.underruns.fetch_add(1, Relaxed);
+                    self.recovery = 0;
+                    self.last = Frame::ZERO;
+                    return Frame::ZERO;
+                }
+                let at = |ahead: usize| reader.peek(ahead.min(available - 1));
+                let frames = (at(0), at(1), at(2), (limited != 0).then(|| at(limited - 1)));
+                if !reader.consume(limited) { return Frame::ZERO; }
+                frames
+            }
+        };
+
+        let mut frame = if self.fraction == 0.0 { current } else { interpolate(self.previous.unwrap_or(current), current, next, after_next, self.fraction as f32) };
+        if let Some(previous) = previous { self.previous = Some(previous); }
+        let (cursor, wraps) = advance_cursor(self.cursor, limited, self.source.total, self.source.region);
+        self.cursor = cursor;
+        self.fraction = (advance - whole as f64).max(0.0);
+        if wraps != 0 { shared.loops.fetch_add(wraps, Relaxed); }
+        if self.cursor >= self.source.total {
+            self.fraction = 0.0;
+            shared.finished.store(true, Release);
+        }
+        if self.recovery < 64 {
+            self.recovery += 1;
+            frame = frame * (self.recovery as f32 / 64.0);
+        }
+        frame
+    }
+}
+
+impl Sound for RenderSound {
+    fn process(&mut self, out: &mut [Frame], dt: f64, _: &Info) {
+        let shared = &self.source.shared;
+        let target = (f32::from_bits(shared.gain.load(Relaxed)), f32::from_bits(shared.pan.load(Relaxed)), f64::from_bits(shared.pitch.load(Relaxed)));
+        if self.target != target {
+            self.target = target;
+            self.param_frames = (0.010 / dt).round().max(1.0) as usize;
+        }
+        let mut params = self.params.unwrap_or(self.source.initial);
+        for out in out {
+            if self.source.shared.finished.load(Relaxed) { *out = Frame::ZERO; continue; }
+            if self.param_frames > 0 {
+                let remain = self.param_frames as f32;
+                params.0 += (target.0 - params.0) / remain;
+                params.1 += (target.1 - params.1) / remain;
+                params.2 += (target.2 - params.2) / f64::from(remain);
+                self.param_frames -= 1;
+            }
+            let (gain, pan, pitch) = params;
+            let frame = self.render(dt, dt * f64::from(self.source.rate) * pitch);
+            if self.state == PlaybackState::Playing && !self.failed {
+                let mut frame = frame.panned(Panning(pan)) * gain;
+                if let Some(previous) = self.source.crossfade {
+                    if self.fade_total != 32 { self.fade(32); }
+                    self.fade_left -= 1;
+                    let ratio = self.fade_left as f32 / 32.0;
+                    frame = frame * (1.0 - ratio) + previous * ratio;
+                    if self.fade_left == 0 { self.source.crossfade = None; }
+                }
+                self.last = frame;
+                *out = frame;
+            } else {
+                *out = frame;
+            }
+        }
+        self.params = Some(params);
+        self.publish();
+    }
+
+    fn finished(&self) -> bool { self.source.shared.finished.load(Acquire) }
+}
+
+pub(crate) fn advance_cursor(cursor: u64, count: usize, total: u64, region: Option<[u64; 2]>) -> (u64, u64) {
+    let next = cursor.saturating_add(count as u64);
+    if let Some([start, end]) = region {
+        if next >= end {
+            let width = end - start;
+            return (start + (next - end) % width, 1 + (next - end) / width);
+        }
+    }
+    (next.min(total), 0)
+}
+
+fn interpolate(a: Frame, b: Frame, c: Frame, d: Frame, t: f32) -> Frame {
+    b + ((c - a) + ((a * 2.0 - b * 5.0 + c * 4.0 - d) + (d - a + (b - c) * 3.0) * t) * t) * (0.5 * t)
+}
