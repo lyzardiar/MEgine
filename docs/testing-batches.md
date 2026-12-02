@@ -6933,3 +6933,14 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 固定候选 `fce6b82ec71133391835b1dc43b04ca6975a8e42`；冻结清单 SHA-256 `93c5ed20102682bd3c31a331f515f47e0fd95e92c3a1641ed2b7c0c76d185128`。Editor `1b0ec052bdffadd63881006f1bae0c60bd193b5db1d8c4a2dac8dbf490746236`、Player `2eab42e444e47e95c0feb40c2e5f5e07da00bd23096e4b4bf87cf7fa5e49b10f`，本次复算均匹配。清单记录构建前后干净、Release、x86_64-pc-windows-msvc、Rust/Cargo 1.100.1 和构建退出 0；当前工作树已前进至 `bac06a2`，夹具及旧 RON 相对固定提交差异检查退出 0。
 - 原 `producer-smoke-fce6b82-20261202T121402614288Z/receipt.json` 记录 Lethal 双端首轮均退出 0、F0～F3 报告哈希一致；F2 两次 Collision 出生 ord 0、1，seed 37，坐标 `(0.5,0,0)`。这不是全量 SE-01～06 通过。原回执及 `release-fce6b82/inputs-audit.json` 保持不变。
 - 本次提交受管队列运行 Lethal 第二轮、SameTick、Capacity、Recovery、LocalPose、Boundaries 两端各两轮的连续帧；队列未启动并在等待后中止，未产生运行结果，不能记录通过或失败退出码。完整真值对账与负例、预算变体、同身份恢复、Stop／停用、旧 RON／BIN 双端各两轮及 Editor F2／F3／Scrub 会话均待补验。原 `se01-05/summary.md` 与预期清单保留。
+
+## 第 183 次调度｜受阻分支交付复核
+
+复核 `rewrite/v2@599c628` 的本地与远端 Git 祖先关系，四项候选均已纳入。沿用各任务既有回执，保留原失败和待测记录。
+
+| 任务 | 纳入的候选 | 已验证范围与结果 | 待测或后续记录 |
+| --- | --- | --- | --- |
+| `task_478eb222` | `417b4af` | 14 个生成文件两次一致，七对资产及两档事件真值静态检查通过。历史 Debug 对照 18 次点击，保留第 21 步泄漏失败。 | `task_3f81d152` 的 `f926fc8` 双端复验已补齐，双端各 17 Click／2 Cancel。 |
+| `task_1b5490a4` | `6100510` | 夹具复核 49 个样本匹配，21 步真值对账及 CGE 对账器 11 项自测通过。证据为 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/recheck-417b4af/receipt.json`。 | `task_3f81d152` 已补齐双端离屏及 CGE 联验。原生 IME、跨窗释放见 `task_0400124b` 待测记录。 |
+| `task_676ed198` | `ce8c5c3` | 0／2／8 px 三次 Cook 与三次 Player 离屏均退出 0，三档全帧逐字节一致。证据为 `tmp/docs-artifacts/canvas-image-mask/task_676ed198/receipt.json`。 | 原夹具 Main／WorldTilt 和交互由 `task_3f81d152` 的双端复验覆盖。 |
+| `task_c70de63c` | `e12af63` | WebGPU Debug 生产导出 10/10 通过，六项缺损均退出 3，Edge 启动派发通过。证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c70de63c/webgpu-r2/receipt.json`。 | Release 三端最终判定沿 `task_51e958a6`，保留已有结果与定向待测项。 |
