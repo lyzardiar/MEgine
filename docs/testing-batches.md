@@ -10,6 +10,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 历史 BIN 由 `cf3a4ca902a9881d3e0381d671e3e6c7791ff267` 的原归档入口生成，魔数为 `MSCENE41`，与历史 RON 和内建 Cube 的指纹均已复算。`cargo test --locked --offline -q -p me-scene --test lod_legacy41 --message-format=short` 退出 0，1 通过、0 失败。历史 Player 两份报告各有 2 个 Draw，PNG 指纹一致。 [旧档生成与对照](test-records/subtask_81e1a308.md) · [历史 Player 证据](../tmp/docs-artifacts/static-mesh-lod-group/subtask_81e1a308/)
 - 实际 DrawIndexed、CSM、冻结回放及旧档同宿主画面对照未执行，交 `task_8737babd` 按同提交双端候选运行 LD-01～07。 [LODGroup §4～5](designs/static-mesh-lod-group.md#4-可执行双端真值)
 
+## 静态网格 LODGroup｜共享选级、归档与 Draw 取证（`task_7e3c5f0d`）
+
+- `aefbc9d5` 随 `500e0f3` 合入。实测基线 `83f494c2` 包含 `5d6153b`、`dd20b9f` 和 `e909c4d`。`cargo test -q -p me-render --lib lod -- --test-threads=1` 退出 0，12 通过、0 失败，包含 LD-01～06 的离屏实际索引提交。LD-04 窄视口 Forward／主光为 0／48 三角，LD-06 冻结末步保留 144 个 Forward 索引，与实时帧最大通道差为 0。 [渲染日志](../tmp/docs-artifacts/task_7e3c5f0d/me-render-lod.log)
+- `cargo test -q -p me-scene --lib lod_archive_` 退出 0，4 通过、0 失败。`cargo test -q -p me-scene --test lod_legacy41` 使用已签收夹具，退出 0，1 通过、0 失败。新档写 MSCENE42，冻结 MSCENE41 和等价 RON 均可读。 [归档日志](../tmp/docs-artifacts/task_7e3c5f0d/me-scene-lod.log) · [旧档日志](../tmp/docs-artifacts/task_7e3c5f0d/lod-legacy41.log)
+- 同提交 Release Editor／Player、LD-07 作者输入、旧档画面等值和完整跨包回归待 `task_bb566e72` 合入后由 `task_8737babd` 执行。 [LODGroup §4～5](designs/static-mesh-lod-group.md#4-可执行双端真值)
+
 ## Canvas 内联精灵｜Release 双端与 Windows 独立包（`task_57e18577`）
 
 - 冻结 Windows x64 Release Editor／Player／CLI 源码 `3e7508a`。已合入的候选和补验记录为 `task_b2d047ea`／`1471586`、`task_e2e29152`／`e30740f`、`task_c7c42c8f`／`02b5355` 和 `task_a4087fad`／`a8ea443`。总验收记录 `45d6b27` 已由 `73d0eca` 合入。三程序、夹具及编译配置见 [冻结候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_b2d047ea/release-3e7508a/candidate.json)。
