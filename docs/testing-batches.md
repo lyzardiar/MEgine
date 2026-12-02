@@ -4576,3 +4576,15 @@ python -B scripts/check-arch.py
 `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-animation-events <证据目录>/edit-evidence --edit-only` 退出 0。随后 `python -B -X utf8 scripts/verify-animation-events.py --case edit --editor-log <证据目录>/edit.log` 退出 0，确认零协议行及三项零副作用。用 `python -B -X utf8 <证据目录>/driver-smoke.py <Debug Editor>` 驱动真实 Editor 与固定 Player 样本，退出 0。42 条子命令均退出 0，Editor 13 个运行点的 191 条协议记录和空 Edit 均与独立真值一致，资产指纹与隔离目录清理核对通过。
 
 `task_51e958a6` 从此候选固定同源码 Release Editor／Player／CLI，运行 `python -B -X utf8 scripts/run-animation-event-verification.py --editor <固定 Editor> --player <固定 Player>`，保留双端逐行回执并验三端载荷。真值和驱动随动画片段事件专项计数。见 [定向回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_cd735ddf/receipt.json) 与 [驱动命令记录](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_cd735ddf/driver-native-editor/verification.json)。
+
+## 动画片段事件九场景与顺序对账复审 · task_73fe7b36
+
+**夹具及对账驱动复审通过，交 `task_51e958a6` 固定 Release 双端实跑。** 候选 `2b0d06ec2019987efa74691c69a4c0ee3c5efb68` 在独立干净工作树复核。`rewrite/v2` 的两份缺件报告合并为一项 P1 集成缺口，涉及 `assets/animation-clip-events/` 和 `scripts/{animation_event_truth.py,verify-animation-events.py,run-animation-event-verification.py}`。此缺口已在候选关闭，`rewrite/v2` 仍待合入。保留 `c4d4c22` 缺件回执。另登记一项 P3 文档偏差，候选规格 §5.3 的 `AttackHit(25)` 应为 F42→T12，按批准口径及夹具实录判定。
+
+| 复审项 | 实测与判定 |
+| --- | --- |
+| 九场景、资产与侧车 | `check_fixtures.py` 退出 `0`。23 对资产、80 个 GUID／路径引用、5 个脚本及纹理四段通过。候选夹具与 `fead245` 一致。 |
+| 顺序、失效与事务隔离 | `check_ordered_traces.py` 退出 `0`。归档日志复核 10 轨、77 次派发（九场景 72 次、G1 另 5 次）。3B＝13，G2／G1＝6／5，两轨 Attack F42→T12，失效跳过 15、去重告警 5，并核对一次 `ROLLBACK ops=2`。 |
+| 真值与驱动 | `verify-animation-events.py --self-test` 退出 `0`，3 个正例退出 `0`、13 个反例按预期退出 `1`。隔离驱动冒烟退出 `0`，四个故障反例各退出 `1` 且清理通过。13 个归档 Debug Editor 运行检查点共 191 条协议记录重新逐行核对通过。Edit 归档日志复核退出 `0`，协议行、派发、Play VM 和作者写入均为零。 |
+
+固定 Release 双端、Release Editor Edit 零派发及发布载荷闭包仍待 `task_51e958a6` 执行。从 `2b0d06e` 冻结同源 Release Editor／Player／CLI，使用 `python -B -X utf8 scripts/run-animation-event-verification.py --editor <冻结 Editor> --player <冻结 Player>`，登记程序 SHA-256、命令、退出码和逐行回执。复审记录见主仓 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_73fe7b36/review-2b0d06e/receipt.json`。
