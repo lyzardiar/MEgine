@@ -15,11 +15,11 @@ fn debugger_bridge_retains_and_coalesces_wakes_before_wait() {
 
 #[test]
 fn debugger_bridge_wakes_for_idle_play_and_service_shutdown() {
-    let (started, run) = mpsc::sync_channel(0);
+    let (go, run) = mpsc::sync_channel(0);
     let (progress, done) = mpsc::channel();
     let worker = thread::spawn(move || {
         let service = bind(Path::new("."), 0).unwrap();
-        started.send(()).unwrap();
+        progress.send(()).unwrap();
         run.recv().unwrap();
         let options = service.configure(ScriptSessionOptions::editor(".", None), Rc::default());
         assert!(options.debug_hook.is_some());
@@ -30,13 +30,13 @@ fn debugger_bridge_wakes_for_idle_play_and_service_shutdown() {
         drop(service);
         progress.send(()).unwrap();
     });
-    started.recv_timeout(DEADLINE).unwrap();
+    done.recv_timeout(DEADLINE).unwrap();
     thread::sleep(Duration::from_millis(20));
     // Send separate commands after the Bridge has had a chance to return to its wait.
-    run.send(()).unwrap();
+    go.send(()).unwrap();
     done.recv_timeout(DEADLINE).expect("Play Prepare woke the Bridge");
     thread::sleep(Duration::from_millis(20));
-    run.send(()).unwrap();
+    go.send(()).unwrap();
     done.recv_timeout(DEADLINE).expect("Shutdown woke and joined the Bridge");
     worker.join().unwrap();
 }
