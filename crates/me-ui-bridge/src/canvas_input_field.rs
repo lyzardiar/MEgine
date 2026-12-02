@@ -184,6 +184,38 @@ impl CanvasInputFields {
 
     pub fn composing(&self) -> bool { self.focus.as_ref().is_some_and(|focus| focus.edit.is_composing()) }
 
+    pub(crate) fn callback_counts(&self) -> (u64, u64) {
+        self.history.values().fold((0, 0), |(changed, submitted), item| {
+            (changed + u64::from(item.value_changed), submitted + u64::from(item.submitted))
+        })
+    }
+
+    pub(crate) fn semantic_edit_blocked(&self, time: u64) -> bool {
+        self.focus.as_ref().is_some_and(|focus| focus.edit.is_composing() || focus.ime_guard_time == Some(time))
+    }
+
+    pub(crate) fn replace_committed(&mut self, frame: &CanvasFrame, world: &mut World, owner: Entity, text: &str) -> CanvasTextResult {
+        let mut field = world.get_mut::<UiInputField>(owner).unwrap();
+        let opts = options(&field);
+        let mut temporary = TextEdit::default();
+        let edit = self.focus.as_mut().filter(|focus| focus.receiver.entity == owner).map_or(&mut temporary, |focus| &mut focus.edit);
+        edit.select_all(&field.text);
+        let changed = if text.is_empty() { edit.delete(&mut field.text, false, opts) } else { edit.insert(&mut field.text, text, opts) };
+        self.finish(frame, world, owner, changed, CanvasTextResult { consumed: true, ..Default::default() })
+    }
+
+    pub(crate) fn confirm_editing(&mut self, frame: &CanvasFrame, world: &mut World) -> CanvasTextResult {
+        let Some(mut focus) = self.take_valid_focus(frame, world) else { return CanvasTextResult::default(); };
+        let owner = focus.receiver.entity;
+        let mut field = world.get_mut::<UiInputField>(owner).unwrap();
+        let (submitted, changed) = confirm_text(&mut focus, &mut field, Modifiers::default());
+        if !submitted {
+            focus.blink_start = Instant::now();
+            self.focus = Some(focus);
+        }
+        self.finish(frame, world, owner, changed, CanvasTextResult { consumed: true, submitted, ..Default::default() })
+    }
+
     pub fn history(&self, world: &World, entity: Entity) -> CanvasInputHistory {
         let mut history = self.history.get(&entity).cloned().unwrap_or_default();
         if world.get::<UiInputField>(entity).is_none_or(|field| field.content_type == InputContentType::Password) {
@@ -306,17 +338,9 @@ impl CanvasInputFields {
                 }
                 keep_focus = false;
             }
-            KeyCode::Enter if match line_type {
-                InputLineType::SingleLine => true,
-                InputLineType::MultiLineSubmit => !modifiers.shift,
-                InputLineType::MultiLineNewline => modifiers.ctrl,
-            } => {
-                result.submitted = true;
-                keep_focus = false;
-            }
             KeyCode::Enter => {
-                changed = focus.edit.insert(&mut field.text, "\n", opts);
-                if opts.read_only { focus.read_only_flash = Some(Instant::now()); }
+                (result.submitted, changed) = confirm_text(&mut focus, &mut field, modifiers);
+                keep_focus = !result.submitted;
             }
             KeyCode::Backspace | KeyCode::Delete => changed = focus.edit.delete(&mut field.text, key == KeyCode::Backspace, opts),
             KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End => {
@@ -472,6 +496,18 @@ pub(crate) fn input_display(field: &UiInputField, edit: Option<&TextEdit>, engin
     let mask = (field.content_type == InputContentType::Password).then(|| if engine.supports_canvas_password_bullet(FontKind::Sans, query) { '•' } else { '*' });
     let display = edit.unwrap_or(&TextEdit::default()).display(&field.text, options(field).content_type, mask == Some('•'));
     (display, mask)
+}
+
+fn confirm_text(focus: &mut FocusedInput, field: &mut UiInputField, modifiers: Modifiers) -> (bool, bool) {
+    let submit = match field.line_type {
+        InputLineType::SingleLine => true,
+        InputLineType::MultiLineSubmit => !modifiers.shift,
+        InputLineType::MultiLineNewline => modifiers.ctrl,
+    };
+    if submit { return (true, false); }
+    let opts = options(field);
+    if opts.read_only { focus.read_only_flash = Some(Instant::now()); }
+    (false, focus.edit.insert(&mut field.text, "\n", opts))
 }
 
 fn options(field: &UiInputField) -> TextEditOptions {

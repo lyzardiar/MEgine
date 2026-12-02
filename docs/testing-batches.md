@@ -4,6 +4,28 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
+
+- 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。
+- 合并候选执行 `cargo check --locked --offline -q -p me-script --message-format=short`，退出 `0`。`cargo test --locked --offline -q -p me-script --lib hr_fixed_boundary_transaction_and_event_dispatch` 退出 `0`，1 通过、0 失败。用例覆盖共享 JS／TS 依赖同一步换代、无关槽续跑、语法和初始化失败回滚、禁止的动画重播、失败去重与重试、修复后仅最新修订生效、标量迁移、只读退休、延迟初始化及暂停／Stop。F2／F3 动画各派发一次，命中第 0／1 代，作者字段 `speed` 保持 `7`。冻结源码、宿主事务、候选 VM 各自的 7、8、4 项定向结果复用相应子单回执。
+- `9a8214a` 同步 `rewrite/v2@8d4456f`，保留热重载记录与 Prefab 复验条目。对照 `dede3c7`，从两版 `Cargo.lock` 遍历 `me-script` 全目标传递依赖，347 条记录的包名、版本、来源、校验和与依赖边一致，归一化 SHA-256 均为 `3fd0a2bac97d428de38be5dc1df0c76565aaa9401d12ee1d7560b0d760b9ee96`。工作区依赖的唯一源码变化位于 `crates/me-asset/src/prefab_index.rs`，脚本索引、热重载源码和定向夹具一致。沿用 `dede3c7` 的综合 1/1 和子单 19 项通过回执。
+- `task_c2a3081a` 通过 `script_reload_watch` 取得会话票据，用 `observe`、`retry` 和 `set_gate` 接入文件观测及暂停／单步。`poll_script_reload` 刷新待处理状态，`script_reload_status` 读取当前状态，`drain_script_reload_receipts` 取修订指纹、固定步号、代际、槽和失败源码定位。收到 `SourceChanged` 或 `SlotsChanged` 时重新采集。Stop 使旧票据失效。
+- **待固定候选离屏验证。** `task_e5d2b23a` 在 Editor 接线与夹具合入后按工程规格 `docs/designs/script-play-hot-reload.md` §4 执行 HR-01～06，重点核对真实文件事件、DAP 恢复、动画队列扫掠及作者快照恢复，并回归 Player 启动和事件入口。原始证据写入 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/`。
+
+## 组件脚本热重载 · 宿主事务（`subtask_ea5c00f6`）
+
+- `crates/me-script/src/host_api/reload.rs` 向 hr-swap 提供 `ReloadHostBatch::new → run_module / run_callback → prepare → publish`，以及提交后使用的 `retire_read_only`。`prepare` 复查世界身份、脚本时间和宿主可见基线，`publish` 在同一独占世界借用下先应用宿主补丁，再通过调用方闭包发布槽表，随后按原回调来源释放日志。调用方在 `prepare` 前复核会话、修订与槽成员，在发布槽表时失效相关 VM 的宿主快照缓存。
+- `crates/me-script/src/host_api.rs`、`host_api/`、`host_api.js` 和 `sdk_behavior.d.ts` 接入覆盖层、只读守卫及 `getSpriteColor`，`runtime_api.rs` 与 `session.rs` 分别复用快照比较和日志限流，`crates/me-scene/src/script_host.rs` 读取真实 Sprite 色值。每组至多暂存 4096 条操作与日志，文本及日志共 1 MiB，每条文本或日志至多 16 KiB。
+- `cargo check --locked --offline -q -p me-scene --message-format=short` 和 `node --check crates/me-script/src/host_api.js` 均退出 0。
+- `cargo test --locked -q -p me-script --lib reload_host_` 通过 8 项，退出 0。覆盖变换、文本和 Sprite 的顺序读回、后槽抛错和基线失效时整组零写入／零日志、无效写入、容量、Promise 与微任务拒绝、模块和退休只读，以及既有 Canvas 通知和动画队列保留。
+- **待合入批次。** 用固定 Release 候选验证 HR-01、HR-02 和 HR-05，包含后槽初始化抛错、世界基线变化、只读退休、动画与 Canvas 队列连续。通过生产固定步入口同时复核会话与源码修订检查、相关 VM 快照失效和旧代继续运行。既有 Canvas 回调、动画事件、调试器和 Player 共用宿主路径按影响去重回归。规格见 [脚本热重载 §2.3～2.4](designs/script-play-hot-reload.md)。
+
+## 组件脚本热重载｜冻结源码与依赖组（`subtask_513d2503`）
+
+- 范围为 `crates/me-script/src/{loader.rs,loader/cache.rs,loader/revision.rs,loader/revision/,watcher.rs,vm_runtime.rs,lib.rs}`。源码工作线程用 `watcher::ScriptRevisionWatcher::poll` 合并通知与处理显式重试。Play 建立基线后，后续对照已生效的修订。每次候选编译与求值把同一 `Arc<source_revision::ScriptSourceSnapshot>` 作为 `ScriptSourceLoader`。发现依赖时复用 QuickJS 模块解析，冻结导入使用内存字节与现有 TS 转译、SourceMap。
+- hr-vm 通过 `QuickJsVm::dependency_graph()` 取实际边，使用 `ScriptDependencyGraph::extend` 汇总各活跃 VM。hr-swap 用 `affected_groups` 选出受影响入口并纳入每个入口的全部槽，按 `entry_fault` 和 `stop_then_play` 门控。用 `group_fingerprint` 与 `should_report_failure` 合并重复错误反馈。发布边界调用 `is_current` 比对最新活跃图与当前盘上观测，失效时调用 watcher 的 `invalidate` 重新排队。
+- **定向无头检查 7 项通过。** 候选 `fa257e038c129b7a94688723c47006fd4ddfb659` 执行 `cargo test --locked --offline -q -p me-script --lib source_revision` 退出 `0`。覆盖 50 ms 双读、最多 6 次重试、同内容去重、GUID 侧车移动、新 TS 依赖冻结、旧／新图分组、全局入口门控和提交前复核。隔离工程位于 `tmp/docs-artifacts/subtask_513d2503/`，单测结束后清理各自的工程子目录。待母任务验证 Editor 通知到提交队列、独立组发布、暂停与 Stop。集成风险是接线方需要保留已生效的基线并在安全步边界复核。
+
 ## 2D CPU 粒子碰撞 Inspector 与轨迹走查（`task_7609bf88`）
 
 复核 `1d6d721` 冻结双端和 T1～T6／T5b 签收回执。四次隔离启动 Ready，固定 Editor 离屏五组轨迹两轮逐字节一致。同源 Inspector 专项 2/2 通过，覆盖层 31、单笔撤销、200 px 下五个控件中心命中。签收 `a57246c` 的窄栏夹具修正，P2DC-10 单项 1/1、Scene 预览 15/15 均退出 `0`，保留原退出 `101` 证据。已复算冻结 Editor 指纹及两套隔离工程的 28 项文件指纹。原生复核待交互式 Windows 桌面，范围含实际窗口与 DPI、层与预算、F2 Scrub 往返和障碍快照换代、预脏六要素恢复。逐项判定及复现命令见原视觉单。本条随碰撞母任务登记。 [原视觉单](designs/particles-2d-collision-ue.md#54-固定候选走查回填task_7609bf88) · [隔离工程与证据索引](../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/evidence-index.json)
@@ -30,13 +52,20 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 变更范围为 `crates/me-hub/src/engine_package.rs`、`engine_package/`、`install.rs`、`install_probe*.rs`、模块接线及 Cargo 依赖。发行清单沿用 `path`、`size`、`blake3`，预览与目录复核使用发行工具的排序载荷指纹。受管暂存的路径及链接核验、流式解压、来源摘要、可取消的无窗口角色探测由本单提供。
 
-定向测试实测 13 通过、0 失败。用发行工具候选 aa12f2d 的已构建程序生成 A、B，并把 A 改为 Stored 和反序条目。三包的 Hub 预览、暂存目录和工具载荷指纹一致，全部声明角色通过无窗口探测。样本及原始回执位于 `tmp/docs-artifacts/subtask-09d46dc0/packager-dgt320ct/report.json`。以该回执设置 ME_HUB_OFFLINE_FIXTURES、ME_HUB_OFFLINE_FIXTURE_A_HASH、ME_HUB_OFFLINE_FIXTURE_B_HASH 后运行 `cargo test -q -p me-hub --bin me-hub -- engine_package install::probe::tests --include-ignored`。覆盖 HI-04 的路径冲突、重解析点、缺件与多件、等长损坏、限额、角色错配、超时、取消及重压缩。
+定向测试实测 13 通过、0 失败。用发行工具候选 aa12f2d 的已构建程序生成 A、B，并把 A 改为 Stored 和反序条目。三包的 Hub 预览、暂存目录和工具载荷指纹一致，全部声明角色通过无窗口探测。样本及原始回执位于 `tmp/docs-artifacts/testing-batches/hub-offline-package/subtask_09d46dc0/packager-dgt320ct/report.json`。以该回执设置 ME_HUB_OFFLINE_FIXTURES、ME_HUB_OFFLINE_FIXTURE_A_HASH、ME_HUB_OFFLINE_FIXTURE_B_HASH 后运行 `cargo test --locked -q -p me-hub --bin me-hub -- engine_package install::probe::tests --include-ignored`。覆盖 HI-04 的路径冲突、重解析点、缺件与多件、等长损坏、限额、角色错配、超时、取消及重压缩。
 
 **待批次验证。** 合流后使用固定 Release Hub 和两套发行包，复核错误回执、登记字节与旧安装指纹保持，以及写入失败或取消后的暂存回收。
 
 ## 矩形动画瓦片 Inspector 与 Palette 走查（`task_11c9133c`）
 
 本轮复核 `e44e3e4` 冻结 Release Editor、复用的 `aa7a412` Player／CLI 和 25 个隔离夹具文件。AT-01～12 沿用 QA 签收的后台回执，覆盖创建、帧表、逐帧预览、混排保层、跨块笔刷、缺帧恢复、三档布局与 200 px 逻辑栏命中。DESK-AT-01～04 的真实拖放和自动滚动、窗口化双预览、中文 IME、混合 DPI 迁移未执行，待独立 Windows 桌面补验并登记实际窗口与 DPI。本条随既有母任务登记。 [原视觉单](designs/tilemap-animated-tiles-ue.md#64-inspector-与-palette-走查回填task_11c9133c) · [QA 台账](https://github.com/lyzardiar/MEgine/commit/6752400efeee154f5bad0ff8bea1379c152cea82) · [证据索引](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json)
+
+## 组件脚本热重载｜槽位代际与固定步原子提交（`subtask_46e5b4cc`）
+
+- 范围为 `crates/me-script/src/{lib.rs,session.rs,lifecycle.rs,lifecycle/reload.rs,hot_reload.rs,anim_events.rs}` 及定向用例。Editor Play 以会话票据接收冻结修订。在常规固定步前复核源图、指纹、槽成员和活动状态，将可验证宿主补丁及槽 VM 代际一起发布。回调保留原调度和 Canvas 队列，动画派发回执记录槽代际。
+- `task_c2a3081a` 在文件通知、焦点复核和显式重试时取 `script_reload_watch` 票据。工作线程用 `capture` 或 `ScriptRevisionWatcher::poll` 得到冻结修订，然后调用 `observe`／`retry`。DAP 暂停期间可由当前票据调用 `next_observation` 和 `has_queued_observation`。在暂停、Frame Debugger 冻结、手动 Step、DAP Step 前设相应 `ScriptReloadGate`，恢复常规固定步时设 `Running`。通过 `poll_script_reload`、`script_reload_status`、`drain_script_reload_receipts` 更新反馈。若收到 `SourceChanged` 或 `SlotsChanged`，使 watcher 失效并刷新票据及快照。Stop 自动关闭当前会话票据。
+- 定向复现命令为 `cargo test --locked --offline -q -p me-script --lib hr_fixed_boundary_transaction_and_event_dispatch`，包级检查用 `cargo check -p me-script --message-format=short`。待批次验证涵盖真实 Editor 观测与调试门控、物理与动画队列宿主接线、玩家现有生命周期和事件入口。固定 Release 离屏验收按 `docs/designs/script-play-hot-reload.md` §4 执行 HR-01～06。
+- 本次包级检查退出 `0`。以父分支 `ac40316` 的源码、宿主和候选 VM 实现验证本单，定向单测退出 `0`，1 通过、0 失败。通过项包括事务回滚、JS／TS 依赖组同时换代、状态白名单、失败去重与重试、最新修订、只读退休、延迟初始化、暂停与 Stop、动画跨代派发和作者字段保留。
 
 ## WAV／OGG 导入与 Inspector 原生走查（`task_b5dee2bf`）
 
@@ -5985,6 +6014,16 @@ QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应�
 - 复现命令为 `cargo build -p me-cli --message-format=short`，再执行 `crew-build -- python scripts/verify-windows-animation-preflight.py --cli <共享 target>/debug/me-cli.exe --out <新证据目录>`。Web 动画闭包和 Windows TypeScript 脚本打包两项定向测试各通过 1 项。
 - 本地证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_1a8f3d2e/windows-debug/windows-repro.json`，SHA-256 `7761929b395a80369373586dc7a42230df5161dccdac2bf0610569f0d1c94c4d`。同父目录的 `baseline-e52d668/windows-repro.json` 保留原缺陷复跑。待 `task_51e958a6` 在集成 Release 候选复验 Windows 载荷及跨包回归。
 
+## 动画事件三端打包合流（`task_c7880027`）
+
+- 合流基线 `ef9d952` 同时包含 Windows 修正 `9e6ef3a`、Android 签收 `865d0db` 及 WebGPU 生产入口。`9e6ef3a` 已是 `865d0db` 的祖先，`git diff --quiet 865d0db HEAD -- crates/me-cli` 退出 `0`。`crates/me-cli/src/main.rs`、`sprite_normals/authored.rs`、`sprite_normals/authored/motions.rs` 保留 `d148b0b` 的合流及 `29f2c2d` 的诊断修正，Windows 与 Android 台账沿用已解冲突的版本。本单新增记录遵循 LF。
+- Windows 保留启动及全部启用场景预检和动画错误码 `3`。WebGPU 与 Android 保留共用可达剪辑、源 Sprite 解码、原始字节／侧车闭包。Android APK 发布仍从 `android_build.rs` 进入，先做资产预检，再探查工具、组包、签名、16 KB 校验并原子发布。
+- 从 `865d0db` 到本检出的 Rust 差异仅为两个独立夹具的测试入口。复用签收点的 `cargo check --locked --offline -p me-cli --message-format=short`（退出 `0`）和 `cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs`（退出 `0`，1/1）。Windows 脚本 `scripts/verify-windows-animation-preflight.py` 的 13 项回执、签收 Android 合流的 12 项三端负例与 3 项 Android 容错出包回执均已复算。共享缓存中签收的 Debug CLI SHA-256 `94be5ed750412d28eeafbd8b677138c590f1fc80578b1f8cf3cef00c062d63fe` 对应 `29f2c2d`，其 CLI 源码与当前检出一致。
+- WebGPU 生产矩阵 10/10 为 `task_51e958a6/recheck-e52d668-retained/receipt.json` 留存结果。当前轮确认源码和证据等价性后撤回未获执行槽的重复命令。原始 argv、退出码和取证指纹索引在 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c7880027/receipt.json`。
+- 以设备实测树 `242dcff` 为参照，`crates/{me-gpu,me-render,me-ui,me-ui-bridge}` 有 42 个文件差异，包含 CGE 投影／描边，Stencil8 遮罩图元流与截断回放，Sprite 原始 Alpha 驻留与共享输入裁剪。GPU 绑定数组预算为两个 Canvas 遮罩纹理预留槽位。Android Player 入口、GLES PBR 与光照贴图修复仍在。上述变化需要在最终同源包上复验。
+- 沿用 `task_50e56739` 的 x86_64 Debug APK 审计和宿主 GPU GLES 见证。APK SHA-256 `3c732aab8d0a5906e0a28b7bd2e61c2ea68d6a722cb70401a7149c609679a38f`，宿主 GPU GLES 首帧 1.001 秒，F0／F1 各一次，挂起恢复 PID 不变。证据根为 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/rework-x86_64/`。保留 SwiftShader Vulkan 的 `surface_acquire`、lavapipe Vulkan 的 `frame_submit` 停点，以及 SwANGLE GLES 的 Ready 后全黑采样。历史文件指纹和共享渲染路径清单见本单 `prior-device-evidence.json`。
+- 交 `task_51e958a6` 冻结同源 Release，补验双 ABI 签名与对齐、设备首帧及挂起恢复，分后端记录 Vulkan 停点和 SwANGLE 呈现。Windows 和 WebGPU 执行原生产门禁。
+
 ## 实时 GPU Profiler 帧时间线与 Pass 明细走查（`task_87127957`）
 
 复用 `0bab626` 冻结 Release Editor 和 QA 场景。后台硬件档 8 项、禁用档 1 项通过，均退出 `0`。880×640／180 px 离屏布局四处中心命中并完整显示两行 Pass。Frame Debugger 在 F453 捕获时零实时查询写入，冻结报告及 RGBA 一致，F479 恢复 Game 采样。迟到回填复用已核对的 UI 单测及 GP-UT-01。逐项判定与复现命令见原视觉单 §6.1。交互式 Windows 桌面可用时恢复原生补测，复用同指纹 Editor 和隔离夹具，按 UE §5.2／§6.1 登记实际 880×640 客户区、DPI、180 px 停靠栏、真实键鼠及同目标捕获恢复的结果和证据路径。本条随 GPU Profiler 母任务登记。[原视觉单](designs/gpu-profiler-live-ue.md#61-固定候选走查回填task_87127957) · [复验索引](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_87127957/evidence-index.json)
@@ -6234,11 +6273,30 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
 
+## 2D CPU 子发射触发夹具与逐步真值（`task_cb8ffccb`）
+
+- [夹具说明](../assets/particles-2d-subemitters/README.md)、[独立逐步真值](../assets/particles-2d-subemitters/truth.json)覆盖 SE-01～06。入库 6 个场景及 6 个固定 GUID 侧车，登记 18 条新轨迹与 1 项旧轨迹控制。固定步、目标、会话三种容量限制各自预期 F2 请求／出生／丢弃为 3／2／1，F3 无补发，F4 在 `(2,4,0)` 出生 ord 3。断链、自引用、换序、目标容量及无碰撞槽共 5 种磁盘变体写入隔离目录。运行会话中的删除、恢复、停止、停用单列逐步操作。
+- 本次快速检查通过。`python -B assets/particles-2d-subemitters/fixture.py --check`、`--stage <证据目录>/variants`、独立侧车／计数审计、`npm.cmd run check:asset-meta` 和暂存差异检查均退出 0。使用共享 Debug Player 的离屏 `--particle-2d-collision-report` 完成场景加载与 F0 空池检查 6/6。另复算 `task_a98d2be4` 冻结双端指纹，复用 `1d6d721` Player 从原始 `BudgetAndRegression.mscene.ron` 采集 F0～F5，退出 0。该次旧 RON 轨迹 SHA-256 为 `6fba3996b6b97cc8b6b0e3e22e05d9d5d2e7ca033ff6dac35884b8316426b650`。
+- 证据路径为 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/task_cb8ffccb/`，命令与退出码见 `runs.json`，清单见 `fixture-audit.json`。真值 SHA-256 为 `8a59c348bbd6df26c50b9383c7d294523661ee571ee735931beebf05c282aab1`。待 `task_d35f1849` 在包含子发射实现的同源 Release 双端各跑两轮，完成新轨迹逐步对账、旧 BIN 兼容、动态身份恢复和 Edit／Play 会话恢复。
+
+## Canvas 读屏共享语义与回放（`subtask_ebe0fbc4`）
+
+- `crates/me-ui-bridge/src/canvas_a11y.rs`、`canvas_a11y/`、`canvas_replay.rs` 与共享 Canvas 输入、焦点、遮罩及控件通道提供 Overlay AccessKit 树、线程安全门禁、无载荷回执和兼容输入脚本的跨帧回放。[Editor 与 Player 接线和 RON 协议](designs/canvas-screen-reader-bridge.md)
+- 单包无头验证 `cargo test -p me-ui-bridge --lib --message-format=short -q -- canvas_a11y:: canvas_focus_tests:: canvas_mask::tests:: canvas_controls_tests:: canvas_slider::tests:: canvas_toggle::tests::` 退出 0，38 项通过，其中新增读屏用例 7 项。覆盖四类控件和密码、阅读序、客户端偏移及 DPI、Alpha 裁剪和失效闭锁、焦点恢复、确认去重、滑条合并及 IME。夹具边界断言容差为 0.0001 物理像素。
+- 合流待测为 Windows Editor／Player 同源离屏 SR-01～06，核对 Game 捕获、UIA 客户区换算和撤树、双端请求回执及真实事件计数。原生属性映射与 Narrator 双端由对应宿主及验收单核对。风险集中在宿主门控切换时序、坐标系转换和动作派发阶段。主程序在合流更新 `Cargo.lock`。
+
 ## Canvas 读屏共享 Overlay 夹具（`task_486772b9`）
 
 - 范围为 `assets/canvas-screen-reader/` 和 `crates/me-ui-bridge/tests/canvas_screen_reader_fixture.rs`。双端共用 [SR-01～06 输入](../assets/canvas-screen-reader/repros/sr-truth.json)和[驱动约定](../assets/canvas-screen-reader/README.md)。`cargo test -q -p me-ui-bridge --test canvas_screen_reader_fixture` 无头通过 1/1，核对 RON、四组侧车、昵称从 32 px 裁到 24 px、隐藏／禁用／滚动后的焦点恢复和遮罩缺资源闭锁。`npm run check:asset-meta` 退出 0。结构检查覆盖 24 个用例、122 步及 PNG 透明孔和不透明边带。
 - 待固定候选验证（`task_9dd47f47`）。同源 Windows Release Editor／Player 各从同一 JSON 回放适用用例，比较规范化语义节点、真实回调和回显，并复用 `python scripts/check-canvas-focus.py` 回归。宿主接线后确认离屏入口及候选命令。重点核对 DPI、同帧确认仲裁、驻留 Alpha 遮罩和窗口／会话迟到请求。证据写入 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/`。Narrator 实测由 `task_2ae2afaf` 承接。
 - 合流复验基线为 `rewrite/v2@af29f1b`，实测合流提交 `1154df5`。原夹具和真值与 `7bc9a36` 字节一致，指定夹具测试再次无头通过 1/1，退出 0。日志位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_486772b9/1154df5/fixture-test.log`。
+
+## Canvas 读屏共享语义与 Windows 宿主集成（`task_06544e33`）
+
+- 合流范围为 `crates/me-ui-bridge`、`crates/me-editor`、`crates/me-player`、`Cargo.lock` 和 [Canvas 读屏规格](designs/canvas-screen-reader.md)。四类 Overlay 控件共享语义、焦点和动作通道。Windows Player 挂窗口根，Editor Game Play 挂现有 Game 分支。合流补足控件重新显现后的 ID 稳定性、旧授权失效以及 Editor 离屏回放的语义先发阶段。
+- 合流代码 `87a1d5d` 的共享定向检查 `cargo test -q -p me-ui-bridge --lib --message-format=short -- canvas_a11y:: canvas_focus_tests:: canvas_mask::tests:: canvas_controls_tests:: canvas_slider::tests:: canvas_toggle::tests::` 通过 38/38。覆盖四类属性、裁剪和失效闭锁、焦点恢复、确认仲裁、旧请求拒绝及密码负检。Windows 双端单包检查 `cargo check -p me-editor --bin me-editor --locked --message-format=short` 与 `cargo check -q -p me-player --bin me-player --locked --message-format=short` 均退出 0。
+- `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` 与 `python scripts/check-arch.py` 通过，结构检查有 20 项行数软提示。复用子单 Debug 双端执行[无窗口烟测](designs/canvas-screen-reader-bridge.md)，均退出 0，四类角色一致，昵称裁后高 `24 px`，点击 `0 → 1 → 2 → 2`，末值 `10`。历史 Debug 回执在 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_06544e33/baseline/`。
+- 待批次验证由 `task_9dd47f47` 固定同源 Windows 候选，从共享真值执行 SR-01～06 和焦点回归。使用 [双端 CLI 与 RON 协议](designs/canvas-screen-reader-bridge.md)，重点核对 UIA 客户区坐标、Game 捕获与撤树、两种确认顺序、场景模态过滤及密码原始树／差分负检。Narrator 双端语音由 `task_2ae2afaf` 复用候选取证。
 
 ## Canvas 图像遮罩 Inspector、Scene 探针与模板检视（`task_ba011f6d`）
 
@@ -6249,9 +6307,43 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-ui-bridge --lib image_mask` 首轮共享缓存引用旧粒子接口，退出 101。通过受管队列刷新当前工作树的 `me-app` 与 `me-physics` 入口时间戳后复跑，退出 0，6 通过、0 失败。日志及退出码与 Editor 回执同属本任务证据目录。
 - 同源 Release 双端与原版 CGE 对账由 `task_3f81d152` 执行 IM-01～14、CGE-03、CGE-UE-06、原确认轮 20 项失败关闭及归档回归。当前回执为 Editor Debug 与真值对照。
 
+## 组件脚本热重载候选 VM、状态与调试（`subtask_bab9b72b`）
+
+- `crates/me-script/src/{vm.rs,vm_runtime.rs,vm_runtime/,schema.rs,sdk_behavior.d.ts,debug_control.rs,debug_hook.rs}` 提供独立 QuickJS 候选、冻结源码诊断、作者字段严格验证、受限自有标量迁移及 SourceMap／断点接管。
+- hr-swap 把冻结的 `ScriptSourceSnapshot` 作为 `ScriptSourceLoader` 传给 `QuickJsVm::new_reload_candidate`，以 Play 作者快照在 `ReloadHostBatch::run_module` 中调用 `prepare_reload_slot`，在 `run_callback` 内调用 `call_reload_hook`。提交前复查 `can_publish_reload` 与宿主和槽表条件，在同一提交区调用 `publish_reload` 并传入各发布域均已卸载的模块路径。发布代的诊断用 `reload_stack_mapper` 解析对应域的冻结坐标。
+- 单包快检 `cargo check --locked -p me-script --message-format=short` 退出 0。定向测试 `cargo test --locked -q -p me-script reload_candidate_` 退出 0，4 通过、0 失败。覆盖语法、Schema、异步、超时和内存失败隔离，作者字段与迁移上限，以及失败保留 DAP 旧映射、成功重绑。内存夹具随测试销毁。
+- 待 `task_e5d2b23a` 用固定候选按规格 §3～4 复验多域调度、暂停及 Step、宿主批次失败回滚、Stop 和 Player 生命周期。跨包风险集中在提交区内的宿主补丁、槽表及调试控制交接顺序。
+
+## Prefab 变体稀疏归档、源解析与实例对账（`subtask_8721b6d7`）
+
+- `crates/me-scene/src/prefab_variant.rs`、`crates/me-scene/src/prefab_instance/`、`crates/me-scene/src/prefab_diff/` 和 `crates/me-asset/src/prefab_index.rs` 提供稀疏 RON、直接模板与基础来源、失效对账和锁内基础指纹复检。夹具、UI、事务和 CLI 接线见 [RON 与接入接口](designs/prefab-variant-interfaces.md)。
+- `cargo test --locked --offline -p me-scene --test prefab_variants --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0` 退出 0，6 通过、0 失败。共享缓存首轮命中旧工作树的包产物，复跑仅调整两个目标包的测试调试符号设置。覆盖稳定成员映射、实例引用隔离、同值覆盖、组件存在优先、孤儿与待恢复键、GUID 恢复、链错误、零写盘、锁内指纹复检、当前 BIN 往返与历史 v27 BIN 读取。
+- 待集成批次验证 PV-01～08，重点检查真实项目 Apply／撤销重做、双端 Cook 和无源包启动，以及原 PF-AP-01～06 回归。全链路风险集中在源刷新后调用方是否使用最新 Registry、写回目标和发布依赖采集顺序。
+
+## Prefab 变体单层解析、传播与 Cook 合流（`task_20c0b18a`）
+
+- 平台在 `94b2171` 集成稀疏归档 `fb76020`、Apply／跨文件历史 `cb64386` 和 CLI `b779f54`。`crates/me-asset/src/prefab_index.rs` 与 `crates/me-scene/src/{prefab_variant.rs,prefab_instance/,prefab_diff/,prefab_transaction/,transaction.rs}` 共用源身份、受控字段、引用投影和写回前态校验。基础与变体传递未覆盖值，各场景实例保有自己的 ID 和引用。失效期保留已物化值，重扫恢复后重放覆盖。
+- `crates/me-cli/src/{package_scenes.rs,cook.rs,build_cmd.rs,export.rs,web_manifest.rs,web_build.rs,font_pack.rs,sprite_normals/}` 在加载启用的作者 RON 后先物化变体，再复用记录收集依赖并编译 BIN。坏链提前终止，已发布目录保持原样。显式选中的 BIN 沿原字节发布。合流保留 Windows 启用场景预检错误码及缺失可选下拉 Sprite 的回退。
+- 集成分支运行 `cargo test --locked --offline -p me-scene --test prefab_variants --test prefab_apply --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0`，退出 0，归档与解析 6/6、Apply 与跨文件历史 14/14。覆盖稳定身份、两实例引用隔离、同值与同键优先级、变体写回范围、失效期覆盖重放、非法链、撤销重做及冲突拒绝、旧 BIN 和只读加载零写盘。
+- `cargo test --locked --offline -p me-cli --test prefab_variant_cook --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-cli.debug=0` 复跑退出 0，1/1。夹具首轮因 GUID 使用显示字符串生成非法 RON 而退出 101，改用 RON 序列化后通过。用例实测启用场景的继承 Sprite／字体与 BIN 一致，作者文件字节保持，坏链退出非零且已发布目录指纹一致，原 Windows 启用场景预检退出码为 3，直接选择的 BIN 原字节发布。
+- 原始日志和退出码见主工作区 `tmp/docs-artifacts/prefab-variants/task_20c0b18a/`。成功日志 SHA-256 为 `me-scene.log` 的 `59d558152ecfa852399e2bb45101234014306eed18bef704fafec8cfe97c3092` 和 `me-cli.log` 的 `fce6ab549dc90d49bf850830b3a4c67a308046ccff21ae3713905e204268763d`。
+- 待固定候选批次验证 PV-01～08、原 PF-AP-01～06 与两档分辨率无源 Player。重点对账启动项目、源刷新时序、Inspector 来源和写回确认，以及 Player 仅用 BIN 和运行资产的启动。全新注册表中若直接源文件已消失且没有类型历史，旧链接按通用源缺失处理。
+
+### 与 rewrite/v2 合流复验
+
+- 在 `0e9700e` 解决 `1120b5a` 的六处冲突。Windows 保留物化后归档、动画依赖清单和启用场景预检。Web 与正式 Android APK 接线共用已物化的场景记录，同时保留严格动画诊断、Android 启动场景验证和载荷索引。Android 归档对显式选中的 BIN 执行字节复制。
+- `cargo test --locked --offline -p me-cli --bin me-cli --test prefab_variant_cook --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-cli.debug=0 -- prefab_variant_cook_materializes android_payload::tests:: web_build::animation_tests::` 退出 0，4/4 通过。Windows 用例核对 Cook、坏链保持原包与原字节 BIN。Android 用例核对变体继承的动画、Sprite 和脚本进入载荷，也核对损坏依赖预检。Web 用例核对动画依赖清单、错误码和暂存发布，使用测试绑定。主工作区日志为 `tmp/docs-artifacts/prefab-variants/task_20c0b18a/merge-1120b5a/me-cli.log`，SHA-256 `eda3fe2d266499e50f8f2563feed0a733cf6259ef13094ba37c48de59920bfe8`。
+- 随后合入主线 `495c32b` 的 Canvas 读屏提交。增量涉及 Editor、Player、UI 桥接和相应锁文件条目，CLI、场景和本次测试输入一致，沿用上述定向回执。固定 Release 双端和正式 APK 验收仍按批次执行。
 ## Prefab 变体六实例夹具（`task_948f92c3`）
 
 - `assets/prefab-variants/` 固定 B、V1、V2、六实例场景和 [PV-01～08 真值](../assets/prefab-variants/repros/pv-truth.json)，共 29 个检查点。两档均取 `(60+72i,76)`。基础／变体的补丁与场景本地覆盖各自寻址，成员 12 的内部控件引用重映射到本实例成员 11。
 - 本次快速检查通过。`python -B scripts/generate-prefab-variants-fixture.py --check` 核对 10 个可再生文件，`--stage` 生成健康副本与七种故障副本，原始文件字节一致。`cargo test -q -p me-scene --test prefab_variants_fixture` 通过 1/1，校验稀疏补丁、身份和引用。`npm run check:asset-meta` 退出 0，五组侧车由定向测试逐组核对。
 - 既有 Release Player 用 `--frames 0 --headless-capture` 对物化 RON 离屏取样，1280×720 与 1024×768 共 12 点符合 `R,G,Y,G,R,M`。两次进程退出 0，命令、指纹和截图见 `tmp/docs-artifacts/testing-batches/prefab-variants/task_948f92c3/baseline-fixture/receipt.json`。
 - 待 `task_1437de99` 固定包含变体实现的同源 Release Editor／Player／CLI，从 `python -B scripts/generate-prefab-variants-fixture.py --stage healthy` 建立隔离工程，按 [回放约定](../assets/prefab-variants/README.md) 执行 PV-01～08 及 PF-AP-01～06。重点验证写回撤销冲突、无效源恢复、Cook 拒绝与无源发布包。证据写至 `tmp/docs-artifacts/testing-batches/prefab-variants/`。
+
+## Hub 离线发行包生成（`task_c9229478`）
+
+- `crates/me-project/examples/me-engine-package.rs`、`crates/me-project/Cargo.toml`、`Cargo.lock`。按 `docs/designs/native-hub-offline-engine-install.md` §1 读取已构建安装根的 `me-engine.ron`，无窗口核对 Editor、CLI 和声明的 Player。运行 `cargo run --locked -p me-project --example me-engine-package -- <安装根> <输出目录>/engine.me-engine.zip`。输出目录须存在且位于安装根之外，生成器以独占重命名发布 ZIP，成功时输出 RON 回执。
+- ZIP 依 UTF-8 路径字节序写入载荷，最后写根清单 `me-engine-package.ron`。`files` 条目字段为 `path`、`size`、`blake3`。复算 `payload_fingerprint` 时，将 ASCII `MENGINE-OFFLINE-PAYLOAD-V1` 与一个零字节、文件数（LE u32），以及按同序排列的各条目串接后求 BLAKE3。每条目的编码依次为 UTF-8 路径字节数（LE u32）、路径字节、解压字节数（LE u64）、32 字节二进制摘要。
+- `cargo build --locked --offline -p me-project --example me-engine-package --message-format=short` 退出 0。`crew-build -- python -B tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/smoke.py` 使用同版本两个无窗口角色夹具，4 个正例、12 个拒绝分支通过。独立复算 A／B 的 7／6 个文件，核对原样重打包逐字节一致、改压缩方式和条目顺序后载荷指纹一致，以及输入树保持不变。拒绝分支覆盖缺角色、构建／版本／平台／角色不符、超时、路径越界、Junction 和已有输出保护。`tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/run/report.json` SHA-256 `058576587a6644e7421facd487548fc9873cb352fab5116864936dd2ea12bd03`。
+- 待 `task_43064184` 固定同版本双 build ID 的真实 Release Editor／CLI／Player，生成 A／B 两包并以冻结 Hub 执行 HI-01～04。重点核对实际发行文件、两套角色版本报告、生成端与导入端的指纹一致性及重压缩幂等。证据目录为 `tmp/docs-artifacts/testing-batches/hub-offline-package/`。

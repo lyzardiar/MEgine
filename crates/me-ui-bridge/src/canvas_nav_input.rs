@@ -101,7 +101,7 @@ pub(crate) struct CanvasNavState {
     sticks: HashMap<GamepadId, StickCardinalState>,
     suppress_stick_edges: bool,
     owned: CanvasNavConsumption,
-    time: u64,
+    pub(crate) time: u64,
 }
 
 const SUBMIT_KEYS: [KeyCode; 3] = [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space];
@@ -158,6 +158,7 @@ impl CanvasRuntime {
     /// Freeze focus and repeat phase, cancel transient presses and discard preedit.
     /// For a host Step, resume, route one frame, then pause again.
     pub fn set_nav_paused(&mut self, world: &World, paused: bool) -> CanvasImeRequest {
+        if self.nav.paused != paused { self.a11y_input_epoch += 1; }
         if paused && !self.nav.paused {
             self.cancel_pointer();
             self.nav.submit = None;
@@ -183,6 +184,14 @@ impl CanvasRuntime {
 
     /// The host lays out first and routes queued pointer/wheel samples before calling once per input frame.
     pub fn route_nav_input(&mut self, world: &mut World, input: &CanvasNavInput) -> CanvasNavOutput {
+        self.route_nav_input_with_a11y(world, input, |_, _, _| {})
+    }
+
+    /// Drain semantic actions after physical navigation/IME and before frame-end slider coalescing.
+    /// The callback runs on blocked frames as well, so the host can reject already queued requests.
+    pub fn route_nav_input_with_a11y(&mut self, world: &mut World, input: &CanvasNavInput,
+        dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
+    ) -> CanvasNavOutput {
         let mut output = CanvasNavOutput::default();
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
@@ -190,6 +199,7 @@ impl CanvasRuntime {
             output.consumption.blocked = true;
             output.consumption.typed_chars = true;
             output.consumption.ime = true;
+            dispatch(self, world, &output);
         } else {
             let mut pads = input.gamepads.clone();
             pads.sort_unstable_by_key(|(id, _)| *id);
@@ -203,6 +213,7 @@ impl CanvasRuntime {
                 &filtered
             } else { input };
             self.route_nav_frame(world, effective, &pads, pointer_clicked, &mut output);
+            dispatch(self, world, &output);
             if self.standard.playing && self.flush_standard_values(world) {
                 self.refresh_after_nav_callback(world, true);
                 output.layout_changed = true;
@@ -214,10 +225,13 @@ impl CanvasRuntime {
             else { published.submit(script_input(input, &output.consumption)); }
         }
         output.layout_changed |= std::mem::take(&mut self.nav.layout_changed);
+        output.clicks.append(&mut self.semantic_clicks);
         output.focused_entity = self.focused_entity();
         output.focus_state = self.focus_state();
         output.ime_request = self.nav_ime_request(world);
         output.diagnostics = self.take_focus_diagnostics();
+        self.confirmed_this_tick.clear();
+        self.semantic_confirmed_this_tick.clear();
         output
     }
 
@@ -376,7 +390,7 @@ impl CanvasRuntime {
     fn route_submit(&mut self, world: &mut World, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], entity: Entity,
         pressed: Option<SubmitSource>, pointer_clicked: bool, output: &mut CanvasNavOutput)
     {
-        if pointer_clicked || self.pointer_press_active() {
+        if pointer_clicked || self.pointer_press_active() || self.semantic_confirmed_this_tick.contains(&entity) {
             self.nav.submit = None;
             return;
         }
@@ -457,7 +471,7 @@ impl CanvasRuntime {
         output.layout_changed |= changed;
     }
 
-    fn refresh_after_nav_callback(&mut self, world: &mut World, changed: bool) {
+    pub(crate) fn refresh_after_nav_callback(&mut self, world: &mut World, changed: bool) {
         let Some(view) = self.frame().view() else { return; };
         if changed { self.layout_frame(world, view); } else { self.sync_focus(world, view); }
     }

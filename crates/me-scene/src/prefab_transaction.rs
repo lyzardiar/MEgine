@@ -2,7 +2,7 @@
 
 use super::{CanvasComponentEdit, InverseOp, RemovedEntity, SceneOp, TxError, entity_from_bits};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, apply_record_patch, capture_document_record, prepare_map_patch, spawn_records};
-use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, PrefabReconcileReport, canon_eq, copy_prefab_field, read_prefab_field, reconcile_scene_prefabs, revert_prefab_records, track_prefab_edits, validate_prefab_fields, write_prefab_field};
+use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, PrefabReconcileReport, canon_eq, copy_prefab_field, read_prefab_field, reconcile_scene_prefabs, reconcile_selected_prefabs, revert_prefab_records, track_prefab_edits, validate_prefab_fields, write_prefab_field};
 use crate::record_keys::{assign_document_ids, record_id};
 use crate::{PrefabAsset, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, SceneAsset, capture_scene_document};
 use bevy_ecs::prelude::*;
@@ -325,16 +325,26 @@ pub fn reconcile_live_prefabs(world: &mut World) -> Result<PrefabReconcileReport
 
 /// Reconcile a source whose write succeeded before the Editor could publish the scene patch.
 pub fn reconcile_live_prefabs_after_apply(world: &mut World, confirmed: &apply::PrefabApplyPreview) -> Result<PrefabReconcileReport, TxError> {
+    if let Some(report) = apply::recover_prefab_source_edit(world, confirmed)? { return Ok(report); }
     reconcile_live_prefabs_with(world, |scene, registry| apply::consume_published_script_slots(scene, registry, confirmed))
 }
 
 fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut SceneAsset, &PrefabSourceRegistry) -> bool) -> Result<PrefabReconcileReport, TxError> {
     if !world.contains_resource::<PrefabSourceRegistry>() { return Ok(PrefabReconcileReport::default()); }
+    let pending = apply::pending_source_refs(world);
     let before = capture_scene_document(world, "");
     let mut after = before.clone();
     let report = world.resource_scope(|_, mut registry: Mut<PrefabSourceRegistry>| {
         let link_changed = prepare(&mut after, &registry);
-        let mut report = reconcile_scene_prefabs(&mut after, &mut registry)?;
+        let mut report = if pending.is_empty() {
+            reconcile_scene_prefabs(&mut after, &mut registry)?
+        } else {
+            let roots = after.entities.iter().filter_map(|record| {
+                let link = record.prefab_link.as_ref()?;
+                (record.stable_id == link.instance_root_id && !pending.contains(&link.source)).then_some(link.instance_root_id)
+            }).collect();
+            reconcile_selected_prefabs(&mut after, &mut registry, &roots)?
+        };
         report.has_link_change |= link_changed;
         Ok::<_, crate::prefab_diff::PrefabDiffError>(report)
     })?;
@@ -342,7 +352,16 @@ fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut Scen
         apply_instance(world, &PrefabInstancePlan::between(before, after), &mut Vec::new())?;
     }
     if report.has_effective_change { crate::hierarchy::update_hierarchy_order(world); }
-    world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| registry.refresh_live_nodes(world));
+    world.resource_scope(|world, mut registry: Mut<PrefabSourceRegistry>| {
+        if pending.is_empty() { registry.refresh_live_nodes(world); }
+        else {
+            for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
+                if pending.contains(&node.source) { continue; }
+                let state = &registry.register(&node.source).state;
+                if node.source_state != *state { node.source_state.clone_from(state); }
+            }
+        }
+    });
     Ok(report)
 }
 

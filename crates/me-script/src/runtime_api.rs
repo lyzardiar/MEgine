@@ -7,13 +7,13 @@ use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Value};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct ScriptBodyMotion2D {
     pub velocity: [f32; 2],
     pub grounded: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ScriptFixedJoint2D {
     pub enabled: bool,
     pub connected_entity: Option<Entity>,
@@ -41,7 +41,7 @@ impl ScriptFixedJoint2D {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ScriptHingeJoint2D {
     pub joint: ScriptFixedJoint2D,
     pub use_limits: bool,
@@ -112,7 +112,7 @@ pub struct ScriptCanvasState {
 #[derive(Resource, Default)]
 pub struct ScriptCanvasInputClaim(pub(crate) bool);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ScriptInputSample {
     pub keys_down: Vec<KeyCode>,
     pub keys_pressed: Vec<KeyCode>,

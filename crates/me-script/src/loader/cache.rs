@@ -32,42 +32,49 @@ impl CachedTsTranspileLoader {
     fn load_module(&self, guid: Option<AssetGuid>, rel_path: &str, rebuild: bool) -> Result<LoadedScriptModule, ScriptError> {
         let (path, module_specifier) = self.raw.resolve(guid, rel_path)?;
         let contents = read_source(&path, &module_specifier)?;
-        let content_blake3 = *blake3::hash(contents.as_bytes()).as_bytes();
-        if !super::is_ts(&path) {
-            let executable_js = contents.trim_start_matches('\u{feff}').to_owned();
-            return Ok(LoadedScriptModule { module_specifier, executable_js, source_map_v3: None, content_blake3 });
+        let (loaded, map) = compile_source(&module_specifier, &contents, Some(&self.raw.root), rebuild)?;
+        if let Some(map) = map {
+            let entry = CachedMap::new(map, &loaded.executable_js);
+            self.maps.write().unwrap().insert(module_specifier, entry);
         }
-
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(TRANSPILER_REV);
-        hasher.update(module_specifier.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(contents.as_bytes());
-        let key = hasher.finalize().to_hex().to_string();
-        let file = format!("{key}.mjs");
-        let dir = cache_dir(&self.raw.root);
-        let cached = dir.as_ref().filter(|_| !rebuild).and_then(|dir| read_pair(dir, &file, &module_specifier, &key));
-        let (executable_js, map_json, map) = match cached {
-            Some(artifact) => artifact,
-            None => {
-                let (js, map) = ts_strip::strip(&contents, &module_specifier, &file).map_err(|error| ts_fault(&module_specifier, error))?;
-                validate_js(&module_specifier, &js, &map)?;
-                let json = map.to_json();
-                if let Some(dir) = dir {
-                    let map_cache = cache_document(&json, digest(&key, &js, &json));
-                    let write = atomic_write(&dir.join(&file), js.as_bytes())
-                        .and_then(|()| atomic_write(&dir.join(format!("{file}.map")), map_cache.as_bytes()));
-                    if let Err(error) = write {
-                        tracing::debug!(%module_specifier, %error, "Cannot write TS cache");
-                    }
-                }
-                (js, json, map)
-            }
-        };
-        let entry = CachedMap::new(map, &executable_js);
-        self.maps.write().unwrap().insert(module_specifier.clone(), entry);
-        Ok(LoadedScriptModule { module_specifier, executable_js, source_map_v3: Some(map_json), content_blake3 })
+        Ok(loaded)
     }
+}
+
+pub(super) fn compile_source(module_specifier: &str, contents: &str, cache_root: Option<&Path>, rebuild: bool) -> Result<(LoadedScriptModule, Option<SourceMapV3>), ScriptError> {
+    let content_blake3 = *blake3::hash(contents.as_bytes()).as_bytes();
+    if !super::is_ts(Path::new(module_specifier)) {
+        let executable_js = contents.trim_start_matches('\u{feff}').to_owned();
+        return Ok((LoadedScriptModule { module_specifier: module_specifier.into(), executable_js, source_map_v3: None, content_blake3 }, None));
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TRANSPILER_REV);
+    hasher.update(module_specifier.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(contents.as_bytes());
+    let key = hasher.finalize().to_hex().to_string();
+    let file = format!("{key}.mjs");
+    let dir = cache_root.and_then(cache_dir);
+    let cached = dir.as_ref().filter(|_| !rebuild).and_then(|dir| read_pair(dir, &file, module_specifier, &key));
+    let (executable_js, map_json, map) = match cached {
+        Some(artifact) => artifact,
+        None => {
+            let (js, map) = ts_strip::strip(contents, module_specifier, &file).map_err(|error| ts_fault(module_specifier, error))?;
+            validate_js(module_specifier, &js, &map)?;
+            let json = map.to_json();
+            if let Some(dir) = dir {
+                let map_cache = cache_document(&json, digest(&key, &js, &json));
+                let write = atomic_write(&dir.join(&file), js.as_bytes())
+                    .and_then(|()| atomic_write(&dir.join(format!("{file}.map")), map_cache.as_bytes()));
+                if let Err(error) = write {
+                    tracing::debug!(%module_specifier, %error, "Cannot write TS cache");
+                }
+            }
+            (js, json, map)
+        }
+    };
+    Ok((LoadedScriptModule { module_specifier: module_specifier.into(), executable_js, source_map_v3: Some(map_json), content_blake3 }, Some(map)))
 }
 
 impl ScriptSourceLoader for CachedTsTranspileLoader {
