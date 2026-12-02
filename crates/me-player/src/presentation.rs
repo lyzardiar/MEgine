@@ -10,7 +10,8 @@ use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{UiImage, UiMask};
-use me_ui_bridge::{CanvasFontAssets, CanvasMaskAssets, CanvasRuntime};
+use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
+use crate::canvas::{PlayerScreenPlan, layout_canvas};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +27,8 @@ pub struct Presentation {
     sprites: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>,
     text: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
+    screen: Option<Arc<CanvasScreenPresentation>>,
+    spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
     project: PathBuf,
 }
@@ -93,6 +96,7 @@ impl Presentation {
                 }
             }
         }
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
@@ -105,7 +109,7 @@ impl Presentation {
         });
         let mut text = GlyphAtlas::new(&gpu, 2048);
         app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
-        Ok(Self { renderer, sprites, text, primitives: Vec::new(), assets, project: project.to_path_buf() })
+        Ok(Self { renderer, sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, project: project.to_path_buf() })
     }
 
     /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
@@ -121,22 +125,27 @@ impl Presentation {
     fn prepare_canvas(&mut self, app: &App, gpu: &GpuDevice) {
         let canvas = app.world.resource::<CanvasRuntime>();
         let frame = canvas.frame();
+        self.screen = app.world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.clone());
         self.primitives.clear();
+        self.spans.clear();
         if frame.nodes.is_empty() {
             return;
         }
         frame.prepare_font_atlas(gpu, &mut self.text);
         let sprites = &self.sprites;
-        frame.with_layout_text(|text| canvas.append_primitives(&app.world, gpu, &mut self.text, text, |guid, path, slice_id| {
-            sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).map(|sample| sample.sprite.texture)
-        }, &mut self.primitives));
+        let resolve = |guid, path: &str, slice_id| sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).map(|sample| sample.sprite.texture);
+        frame.with_layout_text(|text| {
+            if self.screen.is_some() {
+                canvas.append_screen_primitives(&app.world, gpu, &mut self.text, text, resolve, &mut self.primitives, &mut self.spans);
+            } else { canvas.append_primitives(&app.world, gpu, &mut self.text, text, resolve, &mut self.primitives); }
+        });
     }
 
     fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         if self.sync_canvas_mask_assets(app)
             && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view()
         {
-            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
         }
         self.prepare_canvas(app, gpu);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
@@ -149,6 +158,8 @@ impl Presentation {
     }
 
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
+        // Inline republishing changes paint only. The return value requests a mask layout rebuild.
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
     }
 
@@ -160,14 +171,24 @@ impl Presentation {
 
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
+        let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
-        Ok(self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas))
+        if let Some(screen) = &self.screen {
+            return screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.render_camera_stack_2d(input, target))
+                .map(|stats| stats.frame_2d()).map_err(|err| err.to_string());
+        }
+        Ok(self.renderer.render_frame_with_draws(scene, target, canvas))
     }
 
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
+        let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
-        self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
+        if let Some(screen) = &self.screen {
+            if screen.plan.target().size != [width, height] { return Err("Canvas screen plan size changed before capture".into()); }
+            return screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.render_headless_camera_stack_2d(input));
+        }
+        self.renderer.render_headless_capture_with_draws(scene, width, height, canvas)
             .map_err(|err| format!("capture {width}x{height}: {err}"))
     }
 
@@ -187,9 +208,15 @@ impl Presentation {
     pub fn freeze_frame(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2]) -> Result<FrozenFrameSession, String> {
         if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
         self.prepare_frame(app, gpu)?;
+        let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
+        if let Some(screen) = &self.screen {
+            if screen.plan.target().size != size { return Err("Canvas screen plan size changed before frame debug capture".into()); }
+            return screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.capture_camera_stack_2d(input, HEADLESS_FORMAT))
+                .map_err(|err| format!("capture frame debugger: {err}"));
+        }
         FrozenFrameSession::capture(FrameCaptureInput {
-            gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
+            gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene,
             canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,
         }).map_err(|err| format!("capture frame debugger: {err}"))
     }

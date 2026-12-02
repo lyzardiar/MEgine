@@ -17,9 +17,17 @@ impl TransactionLog {
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
         let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
+        let mut camera_stack = batch.ops.iter().any(|op| matches!(op, SceneOp::SetCameraStack2D { .. }))
+            .then(camera_stack_transaction::CameraStackDryRun::default);
         let mut unpacked = std::collections::HashSet::new();
         for op in &batch.ops {
             if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
+            if let Some(camera_stack) = &mut camera_stack {
+                match camera_stack.step(world, op) {
+                    Ok(changed) => mutations += usize::from(changed),
+                    Err(error) => errors.push(error.to_string()),
+                }
+            }
             if let Err(error) = prefab_transaction::validate_topology(world, op, &unpacked) { errors.push(error.to_string()); }
             if let Some(preview) = &mut preview {
                 match preview.step(op) {
@@ -29,6 +37,7 @@ impl TransactionLog {
             }
             match op {
                 SceneOp::PatchTileCells { .. } => {}
+                SceneOp::SetCameraStack2D { .. } => {}
                 SceneOp::SpawnTilemap { grid } => {
                     spawns += if grid.is_some() { 1 } else { 2 };
                     if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
@@ -161,6 +170,9 @@ impl TransactionLog {
                     mutations += 1;
                     let entity = Entity::from_bits(*entity_bits);
                     if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    if let CanvasComponentEdit::Text(Some(text)) = component.as_ref() && let Err(err) = text.validate_inline_sprite_bindings() {
+                        errors.push(err.to_string());
+                    }
                     lighting.canvas_edit(entity, component);
                 }
                 SceneOp::SetName { entity_bits, .. }

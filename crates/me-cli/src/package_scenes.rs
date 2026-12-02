@@ -153,3 +153,26 @@ fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Res
 pub(crate) fn is_scene(path: &Path, suffix: &str) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix))
 }
+
+pub(crate) fn prefab_files(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut files = BTreeSet::new();
+    collect_prefab_files(dir, &mut files)?;
+    Ok(files)
+}
+
+fn collect_prefab_files(dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+        if !asset_entry_visible(&entry) { continue; }
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
+        if kind.is_dir() { collect_prefab_files(&path, out)?; }
+        else if kind.is_file() && is_scene(&path, ".prefab.ron") { out.insert(path); }
+    }
+    Ok(())
+}

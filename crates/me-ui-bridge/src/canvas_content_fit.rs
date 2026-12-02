@@ -1,7 +1,7 @@
 //! Deterministic per-axis measurement and placement for one Canvas boundary.
 
 use crate::canvas::{CanvasHierarchy, CanvasRoot, rect_is_finite, rect_spec};
-use crate::canvas_font::{CanvasFrameFonts, LayoutTextOverrides};
+use crate::canvas_font::{CanvasFrameFonts, LayoutTextInputs};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, authored_preferred_size, enabled_group, group_flex, layout_config, layout_overrides};
 use bevy_ecs::prelude::*;
 use me_scene::{CanvasRenderMode, ContentFitMode, ContentSizeFitter, RectTransform, UiLayoutElement, UiText};
@@ -70,13 +70,13 @@ impl CanvasAutoLayout {
         self.issues.clear();
     }
 
-    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, fonts: &CanvasFrameFonts, overrides: &LayoutTextOverrides, slider_rects: &HashMap<Entity, RectTransform>) {
+    pub fn solve_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, root: &mut CanvasRoot, view_id: u64, fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs, slider_rects: &HashMap<Entity, RectTransform>) {
         let mut nodes = self.collect(world, hierarchy, *root, view_id, slider_rects);
         for axis in 0..2 {
             for index in (0..nodes.len()).rev() {
                 let node = &nodes[index];
                 if node.rect.is_none() && index != 0 { continue; }
-                let fallback = self.measure_node(world, &nodes, index, axis, fonts, overrides);
+                let fallback = self.measure_node(world, &nodes, index, axis, fonts, text_inputs);
                 let node = &mut nodes[index];
                 node.fallback.min[axis] = fallback[0];
                 node.fallback.preferred[axis] = fallback[1];
@@ -175,15 +175,15 @@ impl CanvasAutoLayout {
     }
 
     fn measure_node(&mut self, world: &World, nodes: &[SolveNode], index: usize, axis: usize,
-        fonts: &CanvasFrameFonts, overrides: &LayoutTextOverrides,
+        fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs,
     ) -> [f32; 2] {
         let node = &nodes[index];
         if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty()) {
             let intrinsic = self.text.entry(node.entity).or_default();
-            let (display, layout, edit) = overrides.get(&node.entity).map_or_else(|| (&*label.text, canvas_text_layout(label, false), false), |value| value.parts());
+            let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (&*label.text, canvas_text_layout(label, false), false), |value| value.parts());
             let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
-            let metrics = if label.rich_text && !overrides.contains_key(&node.entity) {
-                fonts.measure_rich(node.entity, label, layout, width)
+            let metrics = if let Some(parsed) = text_inputs.markup.get(&node.entity) {
+                fonts.measure_rich(node.entity, label, parsed, layout, width)
             } else { fonts.shape(Some(node.entity), display, label.font_size, layout, width, edit).metrics() };
             if axis == 0 { intrinsic.preferred_width = metrics.width.ceil(); }
             else {

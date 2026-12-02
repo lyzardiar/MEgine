@@ -104,7 +104,7 @@ pub(crate) struct Frame2d {
     lighting_diagnostics: LightingDiagnostics2D,
     game_lightmap: Option<LightMap2DRenderer>,
     scene_lightmap: Option<LightMap2DRenderer>,
-    pixel_perfect: PixelPerfectRenderer,
+    pub(crate) pixel_perfect: PixelPerfectRenderer,
     pixel_perfect_warnings: HashSet<(me_ecs::Entity, &'static str)>,
     canvas_effect_budget_warnings: HashSet<u64>,
 }
@@ -167,7 +167,7 @@ impl SceneRenderer {
 
     /// Override lighting for this viewport render only. Game and Player use the default entry.
     pub fn render_frame_with_draws_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, preview: Lighting2DPreview, observer: Option<&mut dyn LightMap2DObserver>) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, observer, None)
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, observer, None, None)
     }
 
     /// Merge additional groups into the world stream before pixel-camera and Canvas composition.
@@ -179,7 +179,7 @@ impl SceneRenderer {
     }
 
     pub fn render_frame_with_world_draws_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, draws: &[World2dDraw<'_>], preview: Lighting2DPreview) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), draws, preview, None, None)
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), draws, preview, None, None, None)
     }
 
     pub(crate) fn render_composed_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>) -> Frame2dStats {
@@ -187,18 +187,19 @@ impl SceneRenderer {
     }
 
     pub(crate) fn render_composed_frame_with_debug(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>, debug: Option<&mut dyn FrameDebug3d>) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug)
+        self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug, None)
     }
 
     pub(crate) fn render_composed_frame_with_debug_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>, preview: Lighting2DPreview, debug: &mut dyn FrameDebug3d) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, canvas, &[], preview, None, Some(debug))
+        self.render_composed_frame_with_world(scene, target, canvas, &[], preview, None, Some(debug), None)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_composed_frame_with_world(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>,
+    pub(crate) fn render_composed_frame_with_world(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>,
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
+        stack_load: Option<wgpu::LoadOp<wgpu::Color>>,
     ) -> Frame2dStats {
-        self.frame_2d.tilemaps.sync_scene(&scene.tilemaps);
+        if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
         self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
@@ -223,7 +224,7 @@ impl SceneRenderer {
                 None
             }
         };
-        let pure_ortho = bypasses_3d_graph(scene);
+        let pure_ortho = stack_load.is_some() || bypasses_3d_graph(scene);
         if !pure_ortho {
             if let Some(debug) = debug.as_deref_mut() {
                 self.render_urp_with_debug(scene, FrameTarget { color: world_color, format: world_format, ..target }, Some(debug));
@@ -233,7 +234,8 @@ impl SceneRenderer {
             if stopped(&debug) || (scene.sprites.is_empty() && !has_world_stream && canvas.is_empty()) { return stats; }
         }
 
-        let frame = scene.frame_projection(target.size, pixel_layout);
+        let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
+            else { scene.frame_projection(target.size, pixel_layout) };
         let state = &mut self.frame_2d;
         let view_proj = frame.view_proj();
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
@@ -248,6 +250,7 @@ impl SceneRenderer {
         let mut stopped_by_observer = false;
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-render-2d-frame") });
         if let Some(debug) = debug.as_deref_mut() { debug.begin_submit("me-render-2d-frame"); }
+        if let Some(load) = stack_load { stack_camera_start(gpu, &mut encoder, &mut debug, &target, load); }
         if !stopped(&debug) && (pixel_layout.is_some() || !scene.sprites.is_empty() || has_world_stream || !canvas.is_empty()) {
             let textures = state.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
             let pipeline = state.pipelines.entry(world_format).or_insert_with(|| OrderedQuadRenderer::new(gpu, world_format, textures));
@@ -298,7 +301,7 @@ impl SceneRenderer {
                     let color = || camera_clear_color(scene.camera.clear_color, world_format);
                     if let Some(reference) = &reference {
                         clear_target(gpu, &mut encoder, &mut debug, "clear_pixel_perfect_ref", reference, color(), None);
-                    } else if pure_ortho {
+                    } else if pure_ortho && stack_load.is_none() {
                         clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", world_color, color(), target.depth);
                     }
                 }
@@ -324,43 +327,12 @@ impl SceneRenderer {
                 tracing::trace!(?layout, world_quads = stats.world.quads, "pixel-perfect world composition");
             }
             if !stopped(&debug) && !stopped_by_observer && let Some((_, encoded)) = &srgb_world {
-                state.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, encoded, target.color, target.format, &mut debug);
+                state.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, encoded, target.color, target.format, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &mut debug);
             }
             if !stopped(&debug) && !stopped_by_observer && !canvas.is_empty() {
-                let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
-                let space = OrderedQuadSpace::Screen(target.size);
-                let mut info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
-                let stencil = match &canvas {
-                    CanvasPaint::Overlay(_) => None,
-                    CanvasPaint::Ordered(canvas) => CanvasMaskStencil::for_primitives(gpu, target.color, canvas.primitives, debug.is_some()),
-                };
-                if let Some(stencil) = &stencil {
-                    info.stencil = Some(DebugStencilAttachment { name: CanvasMaskStencil::NAME, size: target.size,
-                        format: CanvasMaskStencil::FORMAT, ops: stencil.ops(), view: Some(stencil.view()) });
-                }
-                let mut effects = CanvasEffectStats::default();
-                let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
-                    CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
-                        target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
-                    }, trace),
-                    CanvasPaint::Ordered(canvas) => {
-                        let (draws, result) = pipeline.render_canvas_primitives_with_stencil(gpu, encoder, textures, OrderedPrimitivePass {
-                            target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
-                        }, None, stencil.as_ref(), trace);
-                        effects = result;
-                        draws
-                    }
-                };
-                stats.overlay = ordered_pass(gpu, &mut encoder, &mut debug, &info, "canvas_quad_batch", &mut run);
-                stats.canvas_effects = effects;
-                if effects.budget_bypassed_hosts != 0
-                    && state.canvas_effect_budget_warnings.insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(target.color.texture()))
-                {
-                    tracing::warn!(target: "me_render::canvas_effects", size = ?target.size, hosts = effects.budget_bypassed_hosts,
-                        samples = effects.coverage_samples, temporary_bytes = effects.temporary_bytes, "Canvas graphic effects budget exceeded");
-                }
+                (stats.overlay, stats.canvas_effects) = state.paint_canvas(gpu, &mut encoder, &target, canvas, &mut debug);
             }
-        } else if pure_ortho && !stopped(&debug) {
+        } else if pure_ortho && stack_load.is_none() && !stopped(&debug) {
             let color = camera_clear_color(scene.camera.clear_color, target.format);
             clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color, target.depth);
         }
@@ -368,6 +340,64 @@ impl SceneRenderer {
         gpu.queue.submit(Some(encoder.finish()));
         stats
     }
+}
+
+impl Frame2d {
+    pub(crate) fn paint_canvas(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, target: &FrameTarget<'_>, canvas: CanvasPaint<'_>,
+        debug: &mut Option<&mut dyn FrameDebug3d>,
+    ) -> (OrderedQuadStats, CanvasEffectStats) {
+        let textures = self.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
+        let pipeline = self.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
+        let space = OrderedQuadSpace::Screen(target.size);
+        let mut info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
+        let stencil = match &canvas {
+            CanvasPaint::Overlay(_) => None,
+            CanvasPaint::Ordered(canvas) => CanvasMaskStencil::for_primitives(gpu, target.color, canvas.primitives, debug.is_some()),
+        };
+        if let Some(stencil) = &stencil {
+            info.stencil = Some(DebugStencilAttachment { name: CanvasMaskStencil::NAME, size: target.size,
+                format: CanvasMaskStencil::FORMAT, ops: stencil.ops(), view: Some(stencil.view()) });
+        }
+        let mut effects = CanvasEffectStats::default();
+        let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
+            CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
+                target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
+            }, trace),
+            CanvasPaint::Ordered(canvas) => {
+                let (draws, result) = pipeline.render_canvas_primitives_with_stencil(gpu, encoder, textures, OrderedPrimitivePass {
+                    target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
+                }, None, stencil.as_ref(), trace);
+                effects = result;
+                draws
+            }
+        };
+        let draws = ordered_pass(gpu, encoder, debug, &info, "canvas_quad_batch", &mut run);
+        if effects.budget_bypassed_hosts != 0
+            && self.canvas_effect_budget_warnings.insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(target.color.texture()))
+        {
+            tracing::warn!(target: "me_render::canvas_effects", size = ?target.size, hosts = effects.budget_bypassed_hosts,
+                samples = effects.coverage_samples, temporary_bytes = effects.temporary_bytes, "Canvas graphic effects budget exceeded");
+        }
+        (draws, effects)
+    }
+}
+
+fn stack_camera_start(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, target: &FrameTarget<'_>, load: wgpu::LoadOp<wgpu::Color>) {
+    let label = "camera_stack_target_2d";
+    let mut info = color_pass(label, "target_color", target.color, load);
+    let depth_ops = wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store };
+    info.depth = target.depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None, ops: depth_ops });
+    let start = me_gpu::time::Instant::now();
+    let debug_info = debug.is_some().then_some(&info);
+    let pass = crate::pbr_pipeline::frame_debug_3d::begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
+        label: Some(label), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target.color, depth_slice: None, resolve_target: None,
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+        depth_stencil_attachment: target.depth.map(|view| wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(depth_ops), stencil_ops: None }),
+        timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+    }, debug_info);
+    crate::pbr_pipeline::frame_debug_3d::close_pass(pass, debug_info);
+    if target.depth.is_some() || matches!(load, wgpu::LoadOp::Clear(_)) { record_clear(debug, label, elapsed_us(Some(start))); }
+    if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }
 }
 
 pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dDraw<'_>]) -> bool {
@@ -426,7 +456,7 @@ fn ordered_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut
     stats
 }
 
-fn camera_clear_color(color: [f32; 4], format: wgpu::TextureFormat) -> wgpu::Color {
+pub(crate) fn camera_clear_color(color: [f32; 4], format: wgpu::TextureFormat) -> wgpu::Color {
     let [r, g, b, a] = color.map(|c| f64::from(c.clamp(0.0, 1.0)));
     let [r, g, b] = if needs_srgb_encoding(format) { [r, g, b] } else {
         [r, g, b].map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) })

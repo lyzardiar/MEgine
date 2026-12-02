@@ -1,4 +1,4 @@
-use super::{CachedLayout, CanvasTextStyle, TextEngine, TextRun, canvas_mode, line_width};
+use super::{CachedLayout, CanvasRichTextItem, CanvasTextStyle, TextEngine, TextRun, canvas_mode, line_width};
 use crate::{ParsedRichText, RichTextRun};
 use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
@@ -62,7 +62,8 @@ impl TextEngine {
     pub fn shape_canvas_rich_text(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>) -> Arc<CachedLayout> {
         let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(run.font_size, style.layout, false, false) else { unreachable!() };
         let rich = RichShape { styles: parsed.styles(), canvas: style.layout, min_line_height: f32::from_bits(line_height_bits) };
-        self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich))
+        let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
+        self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich), inline)
     }
 
     /// Draw an existing rich shape with the same rect/alignment as its geometry.
@@ -74,6 +75,19 @@ impl TextEngine {
         let rect = run.rect;
         if ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite) || rect.width < 1.0 || rect.height < 1.0 { return; }
         self.emit_layout(gpu, atlas, run, Some(style.layout), layout, out_quads, |glyph| {
+            glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
+        });
+    }
+
+    /// Emit glyphs and positioned inline items in paint order. The caller owns
+    /// sprite lookup, sampling, and clipping, using the same Canvas run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_shaped_canvas_rich_items<'a>(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, parsed: &'a ParsedRichText, run: TextRun<'_>,
+        style: CanvasTextStyle<'_>, layout: &CachedLayout, emit: impl FnMut(CanvasRichTextItem<'a>), mut paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
+    ) {
+        let rect = run.rect;
+        if ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite) || rect.width < 1.0 || rect.height < 1.0 { return; }
+        self.emit_layout_items(gpu, atlas, run, Some(style.layout), layout, Some(parsed), emit, |glyph| {
             glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
         });
     }

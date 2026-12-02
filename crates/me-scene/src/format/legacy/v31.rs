@@ -200,8 +200,7 @@ fn into_current<M, P: Into<SerializedParticleSystem2D>>(scene: SceneV31<M, P>, m
             prefab_link: row.prefab_link,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_mask: mask(row.ui_mask),
-            ui_text_links: None,
+            ui_mask: mask(row.ui_mask), ui_text_links: None, camera_stack_2d: None,
         }).collect(),
     }
 }
