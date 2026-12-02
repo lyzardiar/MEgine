@@ -249,13 +249,14 @@ pub fn handle_unity_command(
         "Scene2DBtn" => {
             state.canvas_nav.pick = None;
             state.scene_is_2d = !state.scene_is_2d;
-            if !state.scene_is_2d { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
+            if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
                 state.tile_brush.deactivate("Scene 2D closed");
+                crate::polygon_vertices::close(state);
                 state.scene_is_2d = false;
             } else {
                 state.scene_is_iso = !state.scene_is_iso;

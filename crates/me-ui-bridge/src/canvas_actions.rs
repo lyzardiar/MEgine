@@ -5,6 +5,7 @@ use me_ecs::{SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_render::SpriteRenderer;
 use me_scene::{ButtonClickBinding, SceneName, UiButton, UiText};
 use me_script::{ScriptComponents, call_canvas_action, dispatch_canvas_click};
+use crate::canvas_a11y::replay::{CanvasA11yCallbackPayload, CanvasA11yCallbackTrace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanvasClick {
@@ -38,6 +39,7 @@ impl ButtonHistory {
     pub(crate) fn dispatch(&mut self, world: &mut World, button: Entity, canvas: Option<Entity>) -> (CanvasClick, bool) {
         self.count = self.count.saturating_add(1);
         let click = CanvasClick { button, count: self.count };
+        CanvasA11yCallbackTrace::record(world, button, || CanvasA11yCallbackPayload::Click { count: click.count });
         let binding = world.get::<UiButton>(button).map(|button| button.on_click.clone()).unwrap_or_default();
         let mut layout_changed = false;
         match &binding {

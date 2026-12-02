@@ -88,6 +88,14 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && !ctrl && !alt && !modifiers.super_key {
+            let handled = match code {
+                Some(KeyCode::Escape) => !repeat && crate::polygon_vertices::cancel(state),
+                Some(KeyCode::Delete) => crate::polygon_vertices::delete_selected(state, app, repeat),
+                _ => false,
+            };
+            if handled { self.editor_shortcut_keys.insert(code.unwrap()); return; }
+        }
         if pressed && let Some(code) = code && crate::viewport_tabs::canvas_image_mask_gizmos::shortcut(state, code, repeat, alt && !ctrl && !shift && !modifiers.super_key) {
             self.editor_shortcut_keys.insert(code);
             return;

@@ -10,6 +10,8 @@
 4. 在既有指针、滚轮和场景布局处理之后，将 `CanvasRuntime::route_nav_input` 替换为 `route_nav_input_with_a11y(world, input, |runtime, world, physical| { ... })`。在回调内按最新宿主门控调用 `sync` 并派发本帧队列。这个位置在键盘、手柄和 IME 之后、滑条帧末合并之前，保留同节点确认去重、IME 优先和滑条单次值变。Editor 若 `physical.canvas_cancel == Some(CanvasCancelSource::Escape)`，本帧回调按已失去 Game 操作资格处理。需要验证语义动作先成功时，可在指针或导航消费前先派发，之后仍要完成一次正常导航帧。
 5. 帧末再次同步并提交原生树。AccessKit 适配器按宿主激活、停用和窗口焦点生命周期工作。离屏宿主通过同一入口显式发布快照和动作。Debug 构建所需的 `accesskit` 依赖已沿用工作区版本，`Cargo.lock` 由主程序合流更新。
 
+Editor 的 Game 锚点使用实际内容槽的客户区物理矩形。Pixel Perfect Overlay 的裁后矩形按客户区像素边界发布，保持正面积的亚像素范围。纹理 Alpha 遮罩复用同一组驻留采样器、阈值、矩形裁剪和失效判定，以客户区像素中心测量语义边界。离屏回放的 `SetViewport.size`、`content_origin_px` 均为物理像素，`client_origin_px` 模拟客户区在屏幕上的原点，后者只加到规范化报告一次。
+
 ## RON 扩展
 
 两端使用 `canvas_replay::load_a11y_event_script` 或 `parse_a11y_event_script`。现有 `Key`、`Text`、`ImePreedit`、`Resize`、指针和手柄事件保持原语法。外层每项是一帧，`Frame([...])` 组织同帧事件。先将帧的 `input` 交给宿主本身的离屏输入路由，再在上述回调中用一个跨帧保留的 `CanvasA11yReplay` 实例调用 `apply(a11y, runtime, world, host_state, frame.accessibility)`。
@@ -50,3 +52,5 @@ New-Item -ItemType Directory -Force $proof | Out-Null
 ```
 
 `$editor` 和 `$player` 为同源候选程序的路径。示例预期四帧累计点击为 `0 → 1 → 2 → 2`，初始昵称裁剪后高 `24 px`，末帧音量钳位到 `10`。完整 SR-01～06 使用共享夹具真值和对应宿主驱动。
+
+Editor 和 Player 命令均可加 `--canvas-screen-reader-evidence`，每帧额外记录 `evidence`。`tree_update` 是原生宿主交给 AccessKit 的完整 `TreeUpdate`，保留原始 ID、焦点和客户区物理矩形。Editor 使用 Game 分支，Player 使用原生窗口根。`tree_diff` 按原始 ID 记录相邻两帧新增或变化的节点、撤销的 ID 以及前后焦点，首帧为 `null`。`viewport` 记录客户区内容槽、渲染目标尺寸和 DPI。`client_origin_px` 记录回放的屏幕原点，原始树使用客户区坐标。`callbacks` 按派发顺序记录实际触发的按钮、滑条、开关及输入框绑定事件与载荷。密码事件只有实体、类别和事件次数，树、差分和请求回执也省略密码载荷。默认版本 1 报告可直接交给原对账器。
