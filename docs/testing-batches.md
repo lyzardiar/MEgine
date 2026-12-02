@@ -3909,6 +3909,14 @@ python scripts/verify-canvas-platformer-sample.py
 - `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor debugger_bridge_` 复跑通过 3 项、失败 0 项，覆盖阻塞前通知合并、空闲时 Play／服务关闭及 Engine 输入关闭。首轮测试夹具通道端接线编译错误由 `92df59e` 修复。日志为同证据根目录下的 `wake-tests-retry.log`。
 - 待集成批次以同批 Release Editor 重跑规格 §5.2–5.3 的 S1–S9 和 20 个暖样本，使用 `--nographics --verify-script-debugger <输出目录>`，核对 `latency-report.ron` 的 p95 < 50 ms、分段报告及独立 Player 的 DAP 隔离。重点复查同批 TCP I/O 唤醒和 Bridge 关闭通知的组合。
 
+### D12 · TCP 回环检视延迟合流（`task_40a1c15f`）
+
+- 合入 TCP 就绪唤醒 `0e454ed`、Editor Bridge 和 VM 事件唤醒 `0a3bf76`、四步分段与暂停条验证 `19c8268`。主路径涉及 `crates/me-script-dap/src/{server,session}.rs`、`crates/me-script/src/{debug_hook,debug_protocol}.rs`、`crates/me-editor/src/{script_debug_ui,headless_script_debugger}/`。回环绑定、四步串行、VM 命中至变量 JSON 解析终点及默认系统计时保留。
+- 原始 `d12-135208504515/receipt.json` 的 7 个夹具指纹均匹配。使用同一 `fce6b82` Release Editor 在本任务工作树无头复现，20 个暖样本 p95 为 **108.784 ms**，退出 101。旧 Debug 分段基线 `19c8268` 的 20 个暖样本 p95 为 **106.472 ms**。停点、栈、作用域和变量的分段 p95 分别为 **13.592／31.195／31.323／31.639 ms**，JSON 解析分段 p95 均低于 0.1 ms。
+- 集成源码 `e5b01b8` 执行 `cargo run --locked --offline -q -p me-editor --message-format=short --config profile.dev.package.me-editor.debug=1 --bin me-editor -- --nographics --verify-script-debugger <输出目录>` 退出 0。20 个暖样本的四步 p95 为 **0.162／0.210／0.225／0.642 ms**，端到端 p95 为 **1.144 ms < 50 ms**，首帧 **0.899 ms** 单列，每轮 `rawDelta == 0.5`。Bridge 停点消费／变量回包 p95 为 **0.022／0.337 ms**。独立 TCP 探针对应的读等待 p95 为 **14.677 → 0.036 ms**，系统计时查询前后均为 10000（100 ns 单位）。
+- S1–S9 通过，覆盖断点、单步、继续、断连与重连、暂停中 Stop 和恢复作者状态。暂停中 Stop 实测 **4.333 ms**。`python -B <证据目录>/verify-comparison.py` 退出 0，核对 20 个暖样本、首帧、全部收包及解析分段和 p95。主工作区 `tmp/docs-artifacts/testing-batches/script-debugger/task_40a1c15f/` 保存命令、退出码与报告指纹，`comparison.json` SHA-256 为 `7708d244bbf408f1810a243d0057ad1d39fa57357bc6d75bbe0974e9c2f6f75b`。
+- **Debug 定向验收通过。** 固定 Release 的同口径复验交 `task_e5d2b23a`。
+
 ### Editor 与 VS Code 脚本调试会话走查回执（`task_db9a4b1f`）
 
 - **固定候选、复用核查与二进制指纹**：
