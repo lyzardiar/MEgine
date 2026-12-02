@@ -175,6 +175,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
 
+## 多边形碰撞体 Scene 自交点标记（`task_914e9172`）
+
+- `09cf3ee` 随 `f458be6` 合入，变更为 `crates/me-editor/src/polygon_vertices/{overlay,tests}.rs`。Scene 自交交点显示带衬底的「×」，冲突边号保留。非法释放恢复作者轮廓，在被拒草稿位置保留标记，错误清除后无残留。
+- `cargo test -q -p me-editor polygon_vertices -- --test-threads=1` 首轮断言误计提示文字，退出 101。修订测试断言后定向 6/6 通过，退出 0。冻结同一 Debug Editor 跑 `--nographics --verify-polygon-collider-2d <新输出目录> --polygon-collider-capture`，窄档加 `--polygon-collider-narrow`。1280×720／880×640 各 6/6 组、58 个检查点、21 帧，均退出 0。
+- 原始证据保留在主工作区 `tmp/docs-artifacts/polygon-collider-2d/` 的 `task_914e9172-main`、`task_914e9172-narrow`。同目录运行 `python -B task_914e9172-check-pixels.py task_914e9172-main task_914e9172-narrow`，复核退出 0，E0／E2 和 E1／E4 像素各 5/5，合法与修复样本 0/5，非法释放保持提交前脏标和 Undo／Redo。待 `task_74e4f801` 合入后由 `task_5c14ac13` 执行正式 Release 双端验收，`task_a2d4f0f3` 复用该候选走查。
+
 ## 2D 多边形碰撞体｜组件菜单与 Inspector（`subtask_475968f0`）
 
 - 变更在 `crates/me-editor/src/{controls,physics_2d,physics_2d/form,physics_2d/focus,physics_2d/polygon_tests}.rs`。两种添加菜单共用 `Collider2D` 槽，Shape 切换沿用组件事务。Inspector 通过 `polygon_vertices::inspector_status` 显示作者顶点数、首错、当前工具状态与锁定原因。
