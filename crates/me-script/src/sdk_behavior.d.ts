@@ -206,6 +206,7 @@ export interface ScriptHostApi {
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
   getSpriteOrder(target?: EntityId | null): number | null;
+  getSpriteColor(target?: EntityId | null): ScriptRgba | null;
   getSliderValue(target?: EntityId | null): number | null;
   getToggleOn(target?: EntityId | null): boolean | null;
   getDropdownValue(target?: EntityId | null): number | null;

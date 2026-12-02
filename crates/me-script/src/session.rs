@@ -405,7 +405,11 @@ impl ScriptDiagnostics {
     }
 
     pub fn callback_logs(&mut self, origin: &ScriptLogOrigin, invocation: &mut Invocation) {
-        for (level, message) in invocation.logs.drain(..) {
+        self.publish_callback_logs(origin, invocation.logs.drain(..));
+    }
+
+    pub(crate) fn publish_callback_logs(&mut self, origin: &ScriptLogOrigin, logs: impl IntoIterator<Item = (ScriptLogLevel, String)>) {
+        for (level, message) in logs {
             let key = (origin.entity_bits.filter(|_| origin.slot_id.is_some()), origin.slot_id);
             let count = self.log_counts.entry(key).or_default();
             if *count > LOGS_PER_FRAME { continue; }
