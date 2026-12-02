@@ -1,6 +1,7 @@
 //! Selected scene snapshots shared by dependency collection and binary archives.
 
 use crate::font_pack::{is_loose_font, reparse};
+use crate::build_cmd::BuildError;
 use me_base::AssetGuid;
 use me_project::{PROJECT_FILE, Project, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
 use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_variants, save_scene_bin};
@@ -27,10 +28,11 @@ pub(crate) struct PackageScenes {
 }
 
 impl PackageScenes {
-    pub(crate) fn read(project: &Path, require_startup: bool) -> Result<Self, String> {
+    pub(crate) fn read(project: &Path, require_startup: bool) -> Result<Self, BuildError> {
+        let settings_error = BuildError::AnimationPreflight;
         let scene_dir = asset_mount(project).strip_prefix(project).expect("asset mount inside project").join("scenes");
         if fs::symlink_metadata(project.join(&scene_dir)).is_ok_and(|metadata| reparse(&metadata)) {
-            return Err(format!("InvalidPath: project scenes cross a reparse point at {}", scene_dir.display()));
+            return Err(format!("InvalidPath: project scenes cross a reparse point at {}", scene_dir.display()).into());
         }
         let manifest_path = project.join(PROJECT_FILE);
         let mut startup = scene_dir.join("Main.mscene.ron");
@@ -43,10 +45,10 @@ impl PackageScenes {
                 Err(error) if !require_startup && error.code == "StartupSceneMissing" => {
                     startup = relative_path(Path::new(&manifest.manifest.startup_scene)).map_err(|error| error.to_string())?;
                 }
-                Err(error) => return Err(error.to_string()),
+                Err(error) => return Err(error.to_string().into()),
             }
-            let settings: SceneSettings = ron::from_str(&fs::read_to_string(&manifest_path).map_err(|error| error.to_string())?)
-                .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
+            let settings: SceneSettings = ron::from_str(&fs::read_to_string(&manifest_path).map_err(|error| settings_error(error.to_string()))?)
+                .map_err(|error| settings_error(format!("{}: {error}", manifest_path.display())))?;
             enabled = settings.scenes;
         } else if !project.join(&startup).is_file() && project.join(startup.with_extension("bin")).is_file() {
             startup.set_extension("bin");
@@ -55,11 +57,11 @@ impl PackageScenes {
         let mut paths = BTreeSet::new();
         if let Some(enabled) = enabled {
             for entry in enabled.into_iter().filter(|entry| entry.enabled) {
-                let path = relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?;
+                let path = relative_path(Path::new(&entry.path)).map_err(|error| settings_error(error.to_string()))?;
                 if !is_scene(&path, ".mscene.ron") && !is_scene(&path, ".mscene.bin") {
-                    return Err(format!("unsupported enabled scene: {}", path.display()));
+                    return Err(settings_error(format!("unsupported enabled scene: {}", path.display())));
                 }
-                contained_file(project, &path, "EnabledSceneMissing").map_err(|error| error.to_string())?;
+                contained_file(project, &path, "EnabledSceneMissing").map_err(|error| settings_error(error.to_string()))?;
                 paths.insert(path);
             }
         } else {
@@ -74,7 +76,7 @@ impl PackageScenes {
         let mut records = BTreeMap::new();
         for path in paths {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
-                return Err(format!("{}: enabled scenes share the same binary archive path", path.display()));
+                return Err(settings_error(format!("{}: enabled scenes share the same binary archive path", path.display())));
             }
             let scene = read_scene(project, &path, &project.join(&path), &mut registry)?;
             records.insert(path, scene);

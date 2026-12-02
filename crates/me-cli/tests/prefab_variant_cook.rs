@@ -1,7 +1,7 @@
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::FontAssetRef;
 use me_project::{PROJECT_FILE, StagingDir};
-use me_scene::{PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SerializedPrefabLink, UiImage, UiText, load_scene_bin, save_scene_bin, save_scene_ron};
+use me_scene::{DropdownOption, PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SerializedPrefabLink, SerializedUiDropdown, UiImage, UiText, load_scene_bin, save_scene_bin, save_scene_ron};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Command, Output}};
 
 const MAIN: &str = "assets/scenes/Main.mscene.ron";
@@ -39,6 +39,8 @@ fn linked(mut scene: SceneAsset, id: u64, source: PrefabSourceRef) -> SceneAsset
 }
 
 fn write_settings(project: &Path, main_guid: me_base::AssetGuid, selected: &str, selected_guid: me_base::AssetGuid) {
+    let main_guid = ron::to_string(&main_guid).unwrap();
+    let selected_guid = ron::to_string(&selected_guid).unwrap();
     fs::write(project.join(PROJECT_FILE), format!(r#"(
         name: "Variant Cook", engine_version: "2.0.0-alpha.0", startup_scene: "{MAIN}",
         scenes: Some([(guid: {main_guid}, path: "{MAIN}"), (guid: {selected_guid}, path: "{selected}"),
@@ -106,7 +108,11 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let selected = linked(scene.clone(), 11, PrefabSourceRef { guid: Some(variant_meta.guid), path: VARIANT.into() });
     save_scene_ron(&project.join(ENABLED), &selected).unwrap();
     let selected_meta = sidecar(&project, ENABLED, ImporterKind::Scene);
-    let main = linked(scene, 21, PrefabSourceRef { guid: Some(ordinary_meta.guid), path: ORDINARY.into() });
+    let mut main = linked(scene, 21, PrefabSourceRef { guid: Some(ordinary_meta.guid), path: ORDINARY.into() });
+    main.entities[0].ui_dropdown = Some(SerializedUiDropdown {
+        options: vec![DropdownOption { text: "Fallback".into(), sprite_path: "assets/OptionalMissing.png".into(), ..Default::default() }],
+        ..Default::default()
+    });
     save_scene_ron(&project.join(MAIN), &main).unwrap();
     let scene_meta = sidecar(&project, MAIN, ImporterKind::Scene);
     write_settings(&project, scene_meta.guid, ENABLED, selected_meta.guid);
@@ -149,6 +155,12 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let mut after_failure = BTreeMap::new();
     package_fingerprints(&package, &package, &mut after_failure);
     assert_eq!(after_failure, published);
+
+    write_settings(&project, scene_meta.guid, "assets/levels/Missing.mscene.ron", selected_meta.guid);
+    let missing = build(&package);
+    assert_eq!(missing.status.code(), Some(3));
+    let message = status(missing, false);
+    assert!(message.contains("AnimationAssetPreflightFailed") && message.contains("EnabledSceneMissing"), "{message}");
 
     // An explicit BIN remains frozen even when a sibling RON still references the bad chain.
     let frozen = binary.to_str().unwrap().replace('\\', "/");

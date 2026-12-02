@@ -48,7 +48,7 @@ impl AuthoredSprites {
                 authored.collect_particle(project, sprites, path, record)?;
                 if let Some(dropdown) = &record.ui_dropdown {
                     for (index, option) in dropdown.options.iter().enumerate() {
-                        authored.collect_reference(sprites, option.sprite_guid, &option.sprite_path, option.sprite_slice_id, true)
+                        authored.collect_reference(sprites, option.sprite_guid, &option.sprite_path, option.sprite_slice_id, false)
                             .map_err(|error| context("UiDropdown", format!("option {index} Sprite: {error}")))?;
                     }
                 }
@@ -70,7 +70,7 @@ impl AuthoredSprites {
         match index.resolve(guid, path) {
             Ok(source) => self.add(index, source, slice),
             Err(error) if required => Err(error.to_string()),
-            Err(_) => Ok(()), // Secondary desktop legacy archives can carry external references.
+            Err(_) => Ok(()), // Optional references may use the runtime fallback.
         }
     }
 

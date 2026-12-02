@@ -105,7 +105,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     }
     let failed = |message| ProjectError::new("CookFailed", message);
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
-    let scenes = PackageScenes::read(&root, false).map_err(failed)?;
+    let scenes = PackageScenes::read(&root, false).map_err(|error| failed(error.into()))?;
     let fonts = FontPack::collect(&root, false, scenes.iter()).map_err(failed)?;
     let authored = AuthoredSprites::collect(&root, &sprites, &scenes.startup, scenes.iter(), Collection::Legacy).map_err(|error| failed(error.into()))?;
     let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None).map_err(failed)?;
