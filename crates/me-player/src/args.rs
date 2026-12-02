@@ -12,6 +12,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--canvas-aspect-report JSON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
@@ -19,6 +20,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
        me-player --nographics --verify-canvas-text-links REPORT.ron
+       me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR [--inline-sprite-package]
        me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
@@ -65,6 +67,7 @@ pub struct Options {
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
+    pub canvas_aspect_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
 }
 
@@ -112,6 +115,7 @@ impl Options {
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
+            canvas_aspect_report: None,
             screen_reader_replay: None,
         };
         let mut frames = None;
@@ -175,6 +179,7 @@ impl Options {
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
+                "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
@@ -253,6 +258,16 @@ impl Options {
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {
             return Err("--canvas-event-script conflicts with --simulate-click".into());
+        }
+        if let Some(report) = &options.canvas_aspect_report {
+            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                return Err("--canvas-aspect-report requires a JSON file, --headless-capture and --canvas-event-script".into());
+            }
+            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state]
+                .into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--canvas-aspect-report requires a distinct output path".into());
+            }
+            frames = Some(frames.unwrap_or(0));
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
@@ -371,6 +386,17 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)
+    }
+
+    #[test]
+    fn aspect_probe_report_requires_capture_script_and_json_path() {
+        let probe = ["--headless-capture", "player.png", "--canvas-event-script", "probe.ron", "--canvas-aspect-report"];
+        let options = parse(&[&probe[..], &["frame.json"]].concat()).unwrap().unwrap();
+        assert_eq!(options.canvas_aspect_report, Some("frame.json".into()));
+        assert_eq!(options.frames, 0);
+        assert!(parse(&[&probe[..], &["frame.png"]].concat()).is_err());
+        assert!(parse(&["--canvas-aspect-report", "frame.json", "--canvas-event-script", "probe.ron"]).is_err());
+        assert!(parse(&["--canvas-aspect-report", "frame.json", "--headless-capture", "player.png"]).is_err());
     }
 
     #[test]
