@@ -103,6 +103,36 @@ fn source_revision_dedupes_same_content_and_failure_but_allows_retry() {
 }
 
 #[test]
+fn source_revision_reports_original_import_syntax_faults_per_entry() {
+    let project = Project::new();
+    let a = entry("assets/A.js");
+    let b = entry("assets/B.ts");
+    let unrelated = entry("assets/U.js");
+    project.write("assets/A.js", "import { value } from './Shared.ts'; export default { value };");
+    project.write("assets/B.ts", "import { value } from './Shared.ts'; export default { value };");
+    project.write("assets/U.js", "export default {};");
+    project.write("assets/Shared.ts", "export const revision: number = 3;\nexport const value: = ;\n");
+    let snapshot = project.capture(&[a.clone(), b.clone(), unrelated.clone()], None, &ScriptDependencyGraph::default());
+    for entry in [&a, &b] {
+        let fault = snapshot.entry_fault(entry).unwrap();
+        assert!(matches!(fault.kind, ScriptFaultKind::TsUnsupportedSyntax { .. }));
+        let loc = fault.location.as_ref().unwrap();
+        assert_eq!((&*fault.script_path, &*loc.script_path, loc.line), ("assets/Shared.ts", "assets/Shared.ts", 2));
+        assert!(loc.col > 0);
+    }
+    assert!(snapshot.entry_fault(&unrelated).is_none());
+
+    project.write("assets/A.js", "import { value } from './Shared.js'; export default { value };");
+    project.write("assets/Shared.js", "export const revision = 3;\nexport const value = ;\n");
+    let snapshot = project.capture(&[a.clone(), unrelated.clone()], None, &ScriptDependencyGraph::default());
+    let fault = snapshot.entry_fault(&a).unwrap();
+    let loc = fault.location.as_ref().unwrap();
+    assert_eq!((fault.kind.clone(), &*fault.script_path, &*loc.script_path, loc.line), (ScriptFaultKind::SyntaxError, "assets/Shared.js", "assets/Shared.js", 2));
+    assert!(loc.col > 0);
+    assert!(snapshot.entry_fault(&unrelated).is_none());
+}
+
+#[test]
 fn source_revision_freezes_new_dependencies_and_records_real_quickjs_edges() {
     let project = Project::new();
     let a = "assets/A.js";

@@ -22,6 +22,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod lighting_matrix;
 #[path = "headless_particles_2d_collision.rs"]
 mod collision;
+mod subemitters;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Sample = ([u32; 2], [u8; 4]);
@@ -82,6 +83,9 @@ impl From<ParticleEmitterDrawStats2D> for Emitter {
 }
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-particles-2d-subemitters") {
+        return Some(subemitters::run_requested(args, index));
+    }
     let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision"))?;
     let flag = &args[index];
     Some((|| {

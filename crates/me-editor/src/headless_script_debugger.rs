@@ -1,6 +1,6 @@
 //! Replay the real Editor, QuickJS and TCP DAP lifecycle against the fixed script fixture.
 
-mod client;
+pub(crate) mod client;
 mod checks;
 
 use crate::{controls_ctx::find_named_rect, script_debug_ui as ui, state::{EditorLayout, EditorState}};

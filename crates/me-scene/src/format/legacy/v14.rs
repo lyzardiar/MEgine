@@ -131,6 +131,7 @@ impl From<ParticleV14> for ParticleSystem2D {
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
             sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
             flipbook: Default::default(), collision: Default::default(),
+            trigger_only: false, sub_emitters: Default::default(),
         }
     }
 }

@@ -1,0 +1,24 @@
+(
+    schema_version: 33, name: "Overlap", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 2.8125, fov_y_degrees: 60.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), near: 0.1, far: 100.0, active: true)),
+        ),
+        (
+            stable_id: 11, name: "M1", tag: "", parent_id: None, sibling_index: 11, active: true,
+            translation: (-3.5, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 1, range_enabled: true, lower_layer: "Default", lower_order: -2, upper_layer: "Default", upper_order: 2)),
+        ),
+        (
+            stable_id: 12, name: "M2", tag: "", parent_id: None, sibling_index: 12, active: true,
+            translation: (-3.0, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 2, range_enabled: true, lower_layer: "Default", lower_order: -2, upper_layer: "Default", upper_order: 2)),
+        ),
+        (
+            stable_id: 21, name: "Green", tag: "", parent_id: None, sibling_index: 21, active: true,
+            translation: (-3.25, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.25, 1.0),
+            sprite: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, draw_mode: Simple, color: (0.0, 1.0, 0.0, 1.0), light_mode: Unlit, sorting_layer: "Default", order_in_layer: 0, mask_interaction: VisibleInside)),
+        ),
+    ],
+)

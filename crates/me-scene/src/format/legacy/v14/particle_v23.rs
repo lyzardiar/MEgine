@@ -152,6 +152,7 @@ impl<C> ParticleV23<C> {
                 ParticleLightModeV23::Lit => ParticleLightMode2D::Lit,
             },
             flipbook: old.flipbook.into(), collision: collision(old.collision),
+            trigger_only: false, sub_emitters: Default::default(),
         }
     }
 }
