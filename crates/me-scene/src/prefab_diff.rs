@@ -11,6 +11,7 @@ mod merge;
 mod placement;
 mod reconcile;
 pub use reconcile::{PrefabReconcileReport, reconcile_scene_prefabs};
+pub use reconcile::{PrefabVariantMaterializationError, materialize_scene_variants};
 pub(crate) use reconcile::reconcile_selected_prefabs;
 pub use crate::prefab_instance::upgrade_prefab;
 mod slots;
@@ -56,6 +57,16 @@ impl PrefabFieldId {
     pub fn is_root_placement(&self, is_instance_root: bool) -> bool {
         is_instance_root && ROOT_PLACEMENT_KEYS.contains(&self.as_str())
     }
+
+    pub(crate) fn is_variant_presence(&self) -> bool {
+        fields::components().any(|component| component.optional && component.whole.key == self.0)
+            || matches!(slots::script_path(&self.0), Some((_, slots::ScriptField::Slot)))
+    }
+
+    pub(crate) fn supports_variant_remove(&self) -> bool {
+        self.is_variant_presence() || animation_slot(&self.0).is_some()
+            || matches!(slots::script_path(&self.0), Some((_, slots::ScriptField::Export(_))))
+    }
 }
 
 impl fmt::Display for PrefabFieldId {
@@ -96,6 +107,10 @@ impl PrefabFieldValue {
     fn read(value: &impl Serialize) -> Result<Option<Self>, PrefabDiffError> { Self::new(value).map(Some) }
 
     pub fn as_ron(&self) -> &str { &self.ron }
+
+    pub(crate) fn from_variant_ron(value: &ron::value::RawValue) -> Self {
+        Self { ron: value.get_ron().to_owned(), comparable: Vec::new(), graphic_bits: None }
+    }
 
     pub fn decode<T: DeserializeOwned + Serialize>(&self) -> Result<T, PrefabDiffError> {
         let value = ron::from_str(&self.ron).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
@@ -205,10 +220,14 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
     }
 }
 
-fn normalize(record: &mut EntityRecord) {
+pub(crate) fn normalize(record: &mut EntityRecord) {
     for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
         normalize_component(record, Some(component));
     }
+}
+
+pub(crate) fn validate_authored_variant_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
+    graphic_effects::validate_edit(record, key.as_str())
 }
 
 /// Validate the incoming author values before any normalization clamps them.

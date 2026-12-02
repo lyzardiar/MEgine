@@ -1,8 +1,11 @@
 //! Installed engine discovery, executable verification, and template creation.
 
 use crate::catalog::Store;
-use me_project::{ENGINE_FILE, EngineInfo, EngineManifest, Project, ProjectError, ProjectTemplate, Result, Role, SCHEMA_VERSION, contained_file, same_directory};
-use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::{Duration, Instant}};
+use me_project::{ENGINE_FILE, EngineManifest, Project, ProjectError, ProjectTemplate, Result, Role, SCHEMA_VERSION, contained_file, same_directory};
+use std::{fs, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::AtomicBool, time::Duration};
+
+#[path = "install_probe.rs"]
+mod probe;
 
 pub const ROLES: [Role; 3] = [Role::Editor, Role::Cli, Role::Player];
 
@@ -29,30 +32,17 @@ impl Install {
     }
 
     pub fn verify(&self, role: Role) -> Result<PathBuf> {
+        self.verify_with_cancel(role, &AtomicBool::new(false))
+    }
+
+    pub fn verify_with_cancel(&self, role: Role, cancel: &AtomicBool) -> Result<PathBuf> {
         let path = self.manifest.executable(role).ok_or_else(|| ProjectError::at("EngineUnavailable", &self.root, format!("missing {} executable", role.flag())))?;
+        let candidate = self.root.join(path);
         let executable = contained_file(&self.root, path, "EngineUnavailable")
-            .map_err(|err| ProjectError::at("EngineUnavailable", &self.root, err))?;
+            .map_err(|err| ProjectError::at("EngineUnavailable", &candidate, err))?;
         let mut command = Command::new(&executable);
-        hide_console(&mut command);
-        let mut child = command.arg("--engine-info").current_dir(&self.root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
-            .map_err(|err| ProjectError::at("EngineUnavailable", &executable, err))?;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let verification = loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break child.wait_with_output().map_err(|err| ProjectError::at("EngineUnavailable", &executable, err))?,
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(ProjectError::at("EngineUnavailable", &executable, "--engine-info did not complete"));
-                }
-            }
-        };
-        let info: Option<EngineInfo> = std::str::from_utf8(&verification.stdout).ok().and_then(|text| ron::from_str(text).ok());
-        let expected = self.manifest.expected_info(role);
-        if !verification.status.success() || info.as_ref() != Some(&expected) {
-            return Err(ProjectError::at("EngineIdentityMismatch", &executable, format!("expected {expected:?}, reported {info:?} ({})", verification.status)));
-        }
+        command.arg("--engine-info").current_dir(&self.root);
+        probe::verify(&mut command, &executable, &self.manifest.expected_info(role), cancel, Duration::from_secs(3))?;
         Ok(executable)
     }
 

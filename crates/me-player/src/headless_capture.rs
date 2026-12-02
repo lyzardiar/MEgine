@@ -42,6 +42,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let Some((script, report)) = &options.screen_reader_replay {
+        return crate::headless_screen_reader::run(app, canvas, presentation, gpu, project, script_entry, options.frames, script, report);
+    }
     if let Some(output) = &options.animated_tiles_report {
         return animated_tiles_report::capture(app, &canvas, &mut presentation, &gpu, output);
     }

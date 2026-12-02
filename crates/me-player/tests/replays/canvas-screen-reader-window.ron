@@ -1,0 +1,18 @@
+// Use assets/canvas-screen-reader/scenes/Main.mscene.ron at 640x360.
+PlayerReplay(
+    frames: [
+        (input: "[Frame([A11y(Queue(1, Index(0), Click)), A11y(Dispatch), A11y(Resubmit(1)), A11y(Dispatch)])]"),
+        (input: "[A11y(Queue(2, Index(0), Click))]"),
+        (host: [WindowFocus(false)], input: "[A11y(Queue(7, Index(0), Click))]"),
+        (host: [WindowFocus(true)], input: "[Frame([A11y(Dispatch), A11y(Queue(3, Index(0), Click)), A11y(Dispatch)])]"),
+        (host: [SetViewport(size: (960, 540), dpi: 1.5, content_origin_px: (36.0, 24.0), client_origin_px: (80.0, 40.0))]),
+        (input: "[A11y(Queue(4, Index(0), Click))]"),
+        (host: [RefreshViewport], input: "[A11y(Dispatch)]"),
+        (input: "[A11y(Queue(5, Index(0), Click))]"),
+        (host: [OpenScene("assets/canvas-screen-reader/scenes/Empty.mscene.ron")], input: "[A11y(Dispatch)]"),
+        (host: [OpenScene("assets/canvas-screen-reader/scenes/Main.mscene.ron")], input: "[KeyDown(Enter)]"),
+        (before_input: "[Frame([A11y(Queue(6, Index(0), Click)), A11y(Dispatch)])]", input: "[KeyUp(Enter)]"),
+        (input: "[A11y(Queue(8, Index(0), Click))]"),
+        (host: [DestroyWindow], input: "[A11y(Dispatch)]"),
+    ],
+)
