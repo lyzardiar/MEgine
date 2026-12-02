@@ -101,7 +101,7 @@ macro_rules! entity_v27 {
                     tilemap: self.tilemap,
                     ui_rect_mask_2d: self.ui_rect_mask_2d,
                     ui_scroll_rect: self.ui_scroll_rect,
-                    ui_scrollbar: None, aspect_ratio_fitter: None,
+                    ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None,
                     ui_input_field: self.ui_input_field,
                     ui_navigation: self.ui_navigation,
                     scripts: self.scripts,

@@ -85,6 +85,9 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(group) = &mut record.lod_group {
+        group.map_members(&mut map);
+    }
     if let Some(animation) = &mut record.animation_player_2d {
         animation.bindings.retain_mut(|binding| {
             let (id, missing) = match binding.target {
