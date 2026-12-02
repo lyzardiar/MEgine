@@ -5147,7 +5147,8 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 同源 Release 执行 `scripts/run-animation-event-verification.py` 和 `--nographics --verify-animation-events`，13 个运行检查点、Edit 零派发及 UE-AE-01～06 通过。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-e52d668/`，冻结程序位于 `target/animation-events-release-e52d668/bin/`。
 
 - Windows 九场景独立包导出、包内冻结 Player 的 F60 真值对账及历史 MSCENE24 原字节导出均退出 0。候选正常写出同期 MSCENE30。WebGPU 首轮因绑定工具未登记退出 4。设置已签收的 wasm-bindgen 0.2.130 后，生产 Release ForwardOnce 构建和无头浏览器正例通过，启动回执为 Ready，F0～F61 采样和事件证据已保存。
-- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的缺剪辑、控制器、可达剪辑及 Sprite 四个预检已退出 3。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。本轮固定 Release 正例 APK、设备运行及其余矩阵继续按独立证据登记，整体发布仍未放行。
+- Windows 固定 CLI 补测矩阵 6/9。启用的非启动场景缺控制器或控制器可达剪辑时，`build --target windows` 错误退出 0 且生成发布目录，合并为一项 P1。缺源 Sprite 阻断发布，退出 1，与规格要求的 3 不符，登记 P2。三种容错输入均退出 0。逐项命令、退出码和是否出包见 `windows-preflight.json`。
+- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的六个缺件或损坏用例均退出 3，未创建发布目录，详见 `android-preflight-final/receipt.json`。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。本轮固定 Release 正例 APK、设备运行及其余矩阵继续按独立证据登记，整体发布仍未放行。
 - 构建、复算和逐项证据见同目录 `candidate.json`、`replay/verification.json`、`ue/ue-animation-events.txt`、`exports.json`、`web-bindgen/forward/`。冻结清单 SHA-256 `09dd05be4e5e390d7e0ea7c6ea55e32af5d0a14e76c6171d9e1586fac7b41ef5`。
 
 ## Prefab Apply 固定 Release 与写回回归（task_5806975d）
