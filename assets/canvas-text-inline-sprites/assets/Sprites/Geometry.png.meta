@@ -1,0 +1,11 @@
+(
+    schema_version: 2,
+    guid: ((95, 203, 70, 151, 227, 212, 86, 173, 168, 31, 36, 185, 14, 123, 233, 54)),
+    importer: Sprite,
+    sprite: (filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 3,
+        slices: [
+            (id: 1, name: "Coin", rect_px: (0, 0, 16, 12)),
+            (id: 2, name: "UnusedNeighbor", rect_px: (16, 0, 1, 12)),
+        ],
+    ),
+)

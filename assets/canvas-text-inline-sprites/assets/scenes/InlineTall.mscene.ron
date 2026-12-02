@@ -1,0 +1,23 @@
+(
+    schema_version: 33,
+    name: "InlineTall",
+    entities: [
+        (
+            stable_id: 1, name: "Main Camera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.0784313725490196, 0.09411764705882353, 0.12549019607843137, 1.0), active: true)),
+        ),
+        (
+            stable_id: 10, name: "Canvas", tag: "", parent_id: None, sibling_index: 10,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: true, scale_mode: ConstantPixelSize, scale_factor: 1.0)),
+        ),
+        (
+            stable_id: 21, name: "ProbeText", tag: "", parent_id: Some(10), sibling_index: 21,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -40.0), size_delta: (61.0, 90.0))),
+            ui_text: Some((text: "A中 <sprite=coin>B", font_size: 20.0, line_height_scale: 1.2, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: true, raycast_target: false, rich_text: true, inline_sprites_enabled: true, inline_sprite_bindings: [(key: "coin", sprite: (guid: Some(((95, 203, 70, 151, 227, 212, 86, 173, 168, 31, 36, 185, 14, 123, 233, 54))), path: "assets/Sprites/Geometry.png", slice_id: 1), width_em: 0.8, height_em: 1.25, alt: "金币")],)),
+        ),
+    ],
+)
