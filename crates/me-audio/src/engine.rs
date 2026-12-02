@@ -58,6 +58,8 @@ impl AudioEngine {
     }
 
     pub fn set_cache_limits(&mut self, max_bytes: usize, max_clips: usize) { self.residency.set_static_limits(max_bytes, max_clips); }
+    /// Active voices retain their shared backing when their cache entries are evicted.
+    pub fn trim_unused_clips(&mut self) { self.residency.trim_unused(); }
 
     pub fn set_compressed_cache_limits(&mut self, max_bytes: usize, max_clips: usize) {
         self.residency.compressed.set_limits(max_bytes, max_clips);

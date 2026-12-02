@@ -36,7 +36,8 @@ pub struct SceneRenderer {
     pub(crate) gpu: Arc<GpuDevice>,
     pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
-    pipelines: Arc<SharedPipelines>,
+    pipelines: Option<Arc<SharedPipelines>>,
+    pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
     mega_buffer: Arc<MegaBuffer>,
     builtin_mesh_count: usize,
@@ -52,8 +53,15 @@ pub struct SceneRenderer {
 }
 
 impl SceneRenderer {
+    /// Drop surface-size attachments while retaining pipelines and uploaded assets.
+    pub fn release_frame_targets(&mut self) {
+        self.pool = TransientTexturePool::new();
+        self.bloom_pyramid = None;
+        self.frame_2d.release_frame_targets();
+    }
+
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
-        let (vb_cap, ib_cap) = if cfg!(target_arch = "wasm32") {
+        let (vb_cap, ib_cap) = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
             let limit = gpu.device.limits().max_buffer_size;
             ((64 * 1024 * 1024).min(limit), (32 * 1024 * 1024).min(limit))
         } else if gpu.caps.is_software {
@@ -91,19 +99,13 @@ impl SceneRenderer {
         let builtin_mega_cursors = mega.cursors();
 
         let textures = MaterialTextureBank::new(&gpu);
-        let pipelines = Arc::new(SharedPipelines::new(
-            &gpu,
-            output_format,
-            textures.sampler.clone(),
-            textures.env_sampler.clone(),
-        ));
-
         let skin_palette = SkinPaletteBuffer::new(&gpu);
-        Self {
+        let mut renderer = Self {
             gpu,
             frame_debug_resources: Arc::new(()),
             frame_2d: Frame2d::default(),
-            pipelines,
+            pipelines: None,
+            pipeline_format: output_format,
             textures,
             mega_buffer: Arc::new(mega),
             builtin_mesh_count,
@@ -116,7 +118,16 @@ impl SceneRenderer {
             skin_palette,
             pool: TransientTexturePool::new(),
             bloom_pyramid: None,
-        }
+        };
+        // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.
+        if !cfg!(target_os = "android") { renderer.shared_pipelines(); }
+        renderer
+    }
+
+    fn shared_pipelines(&mut self) -> &Arc<SharedPipelines> {
+        self.pipelines.get_or_insert_with(|| Arc::new(SharedPipelines::new(
+            &self.gpu, self.pipeline_format, self.textures.sampler.clone(), self.textures.env_sampler.clone(),
+        )))
     }
 
     pub fn clear_custom_assets(&mut self) {

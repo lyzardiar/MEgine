@@ -25,6 +25,8 @@ struct BuildManifest<'a> {
     textures_cooked: usize,
     meshes_cooked: usize,
     total_triangles: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    animation_assets: Vec<String>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -128,7 +130,7 @@ impl From<BuildError> for String {
 pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
-    let (mut summary, payload) = SpritePayload::cook(project_dir, &scenes, true)?;
+    let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes))?)
@@ -144,7 +146,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
     let scripts = project_dir.join("scripts");
-    if scripts.exists() {
+    if scripts.is_dir() {
         copy_dir_recursive(&scripts, &out_dir.join("scripts"), &BTreeSet::new())?;
     }
 
@@ -209,6 +211,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         textures_cooked: summary.textures_cooked,
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
+        animation_assets: payload.authored.animation_payload_files(),
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),

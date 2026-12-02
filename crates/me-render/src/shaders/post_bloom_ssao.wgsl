@@ -132,7 +132,14 @@ fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
 
 // --- Bind Group for Depth SSAO Pass ---
 @group(0) @binding(0) var depth_tex: texture_depth_2d;
-@group(0) @binding(1) var depth_sampler: sampler;
+@group(0) @binding(1) var depth_sampler: sampler_comparison;
+
+// GLSL cannot load raw depth texels. Preserve sky coverage with neutral AO.
+@fragment
+fn fs_depth_coverage(in: VsOut) -> @location(0) vec4<f32> {
+    let sky = textureSampleCompareLevel(depth_tex, depth_sampler, in.uv, 0.99995);
+    return vec4<f32>(1.0, 1000.0, 0.0, 1.0 - sky);
+}
 
 fn reconstruct_world_pos(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);

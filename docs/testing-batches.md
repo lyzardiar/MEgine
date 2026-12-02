@@ -5877,6 +5877,90 @@ crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting
 - 安装 Python `blake3` 后，从已集成源码运行 `python -B scripts/verify-webgpu-animation-events.py --cli <同源冻结CLI> --engine-root <集成源码目录> --candidate <完整SHA>`。驱动在内部用 `crew-build` 调生产导出，默认 Release，按需传 `--browser` 和 `--out`。清单、命令、退出码、浏览器原始观测和摘要默认留在 `tmp/docs-artifacts/testing-batches/animation-clip-events/webgpu/<运行ID>/`。
 - 本次 Python AST 与合成驱动自测退出 0。合成清单正例通过，WASM、JS、剪辑和脚本侧车的等长改写均被拒绝。无头 Edge 执行原接收模块的合成正例通过，F15 倒序和 F60 写入未提交两例均被拒绝。复用原字体冻结包 `85ae498` 检查旧调用，Edge 到达 Ready、1 次呈现、0 固定步，退出 0。证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_2dbaca52/` 的 `selftest-confirm/receipt.json` 和 `font-helper-smoke/launch.json`。正式导出矩阵与生产 WebGPU 运行待集成候选实跑。
 
+## v2 · Android APK 工具链、签名与发布（`subtask_c954e5bf`）
+
+- `crates/me-cli/src/lib.rs` 和 `crates/me-cli/src/android_apk/` 提供项目级只读预检与打包接口。调用方先预检、再生成 VFS 载荷，并在打包成功后原子发布暂存目录。Cargo 继承受管共享 target 并按 ABI 三元组隔离，Gradle 源树按项目加锁。APK 通过各 ABI 的 ELF64 机器码、全部 `PT_LOAD` 的 `0x4000` 对齐、`DT_NEEDED`、签名与最终 ZIP 检查后，才写入发布暂存目录并生成 SHA-256、BLAKE3 构建标识和逐文件清单。规格见 [Android Player §1.1–1.4](designs/android-player-build.md)。
+- 本机 Rust/Cargo 均为 1.100.1，复探确认 `aarch64-linux-android` 和 `x86_64-linux-android` 都有 `libcore`、`libstd`。JDK 可指向 `%USERPROFILE%/.jdks/jbr-21.0.11`（Java 21.0.11、keytool 存在）。Android Studio 登记的 SDK 为 `F:/unity_official/Client/2022.3.62f3c1/Editor/Data/PlaybackEngines/AndroidPlayer/SDK`，API 35 与 ADB 37.0.0 可用，缺 Build-Tools 35.0.0。该 SDK 可核实的完整 NDK 为 `ndk/29.0.14206865`，相邻 Unity `NDK` 为 23.1.7779620，缺锁定的 r27c（27.2.12479018）。Gradle 缓存有 8.7 与 8.11.1，缺 8.10.2。AGP 模块 8.7.2 已缓存。两个 ABI 的 Rust target 可用，完整 APK 工具链预检可通过的 ABI 为 0。
+- `emulator -list-avds` 返回登记名 `Medium_Phone_API_37.0`。其 `abi.type=x86_64`，SDK 下配置指向的 `system-images/android-37.0/google_apis_playstore/x86_64/system.img` 缺失。独立执行 `adb devices -l` 和 `adb -s emulator-5554 shell getprop` 查到在线端点 `emulator-5554`，SDK 35、`sys.boot_completed=1`、ABI 列表 `x86_64,arm64-v8a,x86`、分辨率 1440×2560。其 ADB 控制台连接失败，登记 AVD 与该端点的对应关系未确认。
+- `cargo test --locked -q -p me-cli --lib android_apk` 通过 6 项，覆盖 ABI 入参、Gradle 属性和应用名转义、ELF 机器码和全段对齐、动态依赖白名单、ZIP 偏移／免压缩／内容校验以及 SHA-256 标准向量。
+- 离线定向夹具 `crew-build -- python tmp/docs-artifacts/subtask_c954e5bf/host_fixture.py` 使用本机 Build-Tools 36.1.0、NDK 29 和 API 35 编译 SDK Activity 与双 ABI 最小原生库，两个 ABI 各 2 个 `PT_LOAD` 均为 `0x4000`，动态依赖均为 `liblog.so,libdl.so,libc.so`，最终 `zipalign -c -P 16 -v 4` 及 10 个 STORED 条目通过。普通 `apksigner verify --verbose` 根据 APK 的 minSdk 26 只报告 V2，显式加 `--min-sdk-version 23` 验证 V1、V2 均为 true。夹具 APK 50,280 B，SHA-256 为 `ac15124d6959a5243fc65aca1e3f966ebe49d469dbca65f1f112b30c8fc256b7`。
+- **待 QA `candidate-validation`。** 在同一集成候选补齐工具链后，用 `me-cli build <project> --target android-apk --out <out> --release --abi arm64-v8a,x86_64` 验证固定 Release，复核输出目录与 manifest 指纹、双 ABI ELF、ZIP 对齐及 V1/V2。再按 §4 的 `AND-01` 至 `AND-06` 以已授权设备或可启动无头 AVD 验证安装、冷启动、恢复及坏包诊断，并验证错误码 4/5 下旧发布目录完整。风险集中在集成候选的 Rust Android 链接和锁定 Gradle 环境。
+
+## subtask_b06bdf4a · Android NativeActivity 与固定步事件
+
+- 实测回执为 Windows Player 定向离线测试 6 通过、1 个整合后事件用例未运行，`cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests` 的 11 项通过，ARM64 Debug 链接和 x86_64 类型检查退出 0。两 ABI 的运行／构建依赖树中，四组禁止依赖命中均为 0。ARM64 库位于共享 `target/aarch64-linux-android/debug/libme_android_player.so`，四个 `PT_LOAD` 段均为 `0x4000`，两个 NativeActivity 入口均已导出，SHA-256 为 `5b0b2edfca6ca7b88c041bf7b5ffbb967d93cc8416a3e20efd4eede03939de26`。
+- 实现路径为 `crates/me-android-player/`。共享接线在 `crates/me-platform` 的 APK／Save VFS、`crates/me-gpu` 与 `crates/me-render` 的移动图形和表面附件、`crates/me-audio` 与 `crates/me-asset` 的 MECOOK2R 音频、`crates/me-scene` 与 `crates/me-script` 的挂载态动画和 QuickJS。启动索引对每条文件做长度及 BLAKE3 核验。场景、脚本 VM 和 GPU 设备在 Surface 释放及重建期间保留。
+- Windows 离线检查使用 `cargo test --locked --offline -q -p me-android-player --lib`。覆盖索引缺失、格式错误、路径重复、场景缺失、相同长度篡改、长度不匹配和错误 Cook 魔数，以及 VFS 场景和 TypeScript 模块的 F0 初始化、固定步与脚本故障。便携音频检查使用 `cargo test --locked --offline -q -p me-asset --lib portable_audio_uses_raw_bounded_payload_for_each_load_type`。
+- 两个 Android 目标均须运行 `cargo check --locked --offline -q --message-format=short -p me-android-player --target <triple>`，并用 `cargo tree --locked --offline -p me-android-player --target <triple> -e normal,build` 审计缺失 `intel_tex_2`、`zstd`、`memmap2`、`tiny_http`。适用三元组为 `aarch64-linux-android` 与 `x86_64-linux-android`。交叉编译用 NDK r27c 的 clang 加 `--target=<triple>26`，链接附加 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`。QuickJS 0.15.0 的发行包缺少 Android 预生成绑定，Android 构建需通过 `LIBCLANG_PATH` 定位主机 libclang，并将 NDK 的 `--sysroot` 与 `-resource-dir` 传入 `BINDGEN_EXTRA_CLANG_ARGS`。锁表新增依赖只用于生成 QuickJS 绑定。
+- 主程序集成 `58cc7e0` 的事件实现后，执行 `cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs -- --ignored`。该用例通过挂载的含事件 Clip 检查回调发生在 `onEnable` 之后，F0 只发一次，F1 通过共享固定步派发。合入 APK 载荷侧时，音频暂存调用 `me_asset::cook_audio_portable` 生成 MECOOK2R。播放器按 `Library/AudioStreams/<guid>.mcook` 或 `Library/Cache/audio-index/<guid>.key` 解析零拷贝范围。外层 CLI 需传递上述 bindgen 环境。
+- 设备状态为 ADB 枚举到 `emulator-5554`，API 35，`sys.boot_completed=1`，ABI 顺序为 `x86_64,arm64-v8a,x86`。枚举和参数探测已完成。该设备由当前桌面模拟器提供，APK 安装、启动、挂起恢复、真实首帧及帧事件日志留 QA 的无头 Android 批次验证。应在独立的 headless emulator 或专用真机执行以下命令，记录实际 ABI 与 `MENGINE_LAUNCH_REPORT`。
+
+```powershell
+$serial = '<headless-device-serial>'
+$package = 'com.mengine.verify.canvas2d'
+$activity = "$package/com.mengine.player.MEngineActivity"
+$apk = '<signed-debug.apk>'
+adb -s $serial shell getprop ro.product.cpu.abilist
+adb -s $serial shell getprop ro.build.version.sdk
+adb -s $serial install -r -t $apk
+adb -s $serial shell am force-stop $package
+adb -s $serial logcat -c
+adb -s $serial shell am start -W -n $activity
+$playerPid = (adb -s $serial shell pidof -s $package).Trim()
+$deadline = (Get-Date).AddSeconds(5)
+do {
+    $records = adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+        Select-String 'MENGINE_LAUNCH_REPORT|AnimEvent2D.*\bstep=(0|1)\b|AnimEventSlot2D.*\bstep=(0|1)\b'
+    if (($records -match '"status":"Failed"') -or (($records -match '"status":"Ready"') -and ($records -match 'AnimEvent2D.*\bstep=1\b'))) { break }
+    Start-Sleep -Milliseconds 100
+} while ((Get-Date) -lt $deadline)
+$records
+adb -s $serial shell input keyevent KEYCODE_HOME
+Start-Sleep -Milliseconds 1500
+adb -s $serial shell am start -W -n $activity
+Start-Sleep -Milliseconds 1000
+$restoredPid = (adb -s $serial shell pidof -s $package).Trim()
+if ($restoredPid -ne $playerPid) { throw "Activity process changed from $playerPid to $restoredPid" }
+adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+    Select-String 'MENGINE_LAUNCH_REPORT|MENGINE_LIFECYCLE|AnimEvent2D.*\bstep=(0|1)\b'
+```
+
+QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应接收函数的脚本。冷启动应出现一条 `Booting`、一条 `Ready` 且 `rendered_frames >= 1`。逐行核对 F0 和 F1 接收槽各一次。恢复后 PID 相同、`surface_dropped=true`、`frame_restored=true`，呈现帧计数继续增长，F0 不重复派发。缺文件及等长篡改包在重新对齐签名后分别验证 `AssetMissing` 和 `AssetIntegrityMismatch`。
+
+## Android CLI 与动画事件载荷（`subtask_9b35278d`）
+
+- 范围为 `crates/me-cli/src/{android_build*,android_payload*,export.rs,main.rs,package_output.rs,build_cmd.rs,web_*.rs,sprite_normals/}`、CLI 定向测试及现有脚本解析依赖登记。Android 四个别名共用参数校验，启用场景和动画／脚本依赖只读预检通过后才调用打包组的 `android_apk::preflight_for_project`。随后用 `Library/AndroidCache` 暂存 `assets/mengine`，将已验证参数和载荷交给签名组装接口，在同卷事务中发布。
+- 从 `58cc7e0` 复用 Timeline／Animator 可达闭包语义，按 `2b0d06e` 的事件隔离真值覆盖未绑定槽。跟踪源字节、侧车、脚本相对依赖、兜底字体、原始 RGBA8 Sprite 与图集页，按 VFS 路径写入 BLAKE3 索引。过时 Android 脚手架的粒子和法线覆盖转入 `android_payload/tests.rs`。
+- 本轮验证命令为 `cargo check --locked -p me-cli --message-format=short`、`cargo test --locked -q -p me-cli --bin me-cli android_` 与 `python -B scripts/check-arch.py`。测试夹具在 `tmp/docs-artifacts/` 下使用自动清理的临时目录。双端 Release、设备安装和首帧归并后验证。
+- 本轮定向测试与打包组模块联编，4/4 通过。覆盖别名和 ABI 排序、逐文件原字节与摘要、损坏资产退出 3 和发布失败保留旧 APK。架构检查通过，保留基线 19 项行数软警告。
+- Android 音频待接入原始 Cook 编码。现有 `cook_audio` 写 `MECOOK02`，启动校验要求 `MECOOK2R`。在工具链预检通过的环境执行 `me-cli build <含有效WAV和AudioSource的工程> --target android-apk --debug --out <工程外目录>` 会在暂存阶段报 `AssetCookFailed` 并退出 3。桌面音频继续使用现有封装。
+
+## task_50e56739 · Android APK 生产入口与动画事件
+
+- 基线 `59977ba` 合入 WebGPU 动画事件候选 `e12af63`，再集成 Android CLI `bdfb9ce`、APK 工具链 `7d0b749` 和 NativeActivity `c2c9774`／`d21c50e`。依据 `docs/designs/android-player-build.md` §1～2 和 `docs/designs/animation-clip-events.md` §1.4。
+- `crates/me-cli/src/{android_build,android_payload,android_apk,sprite_normals}/` 接通生产构建、依赖闭包和 VFS 索引，按 ABI 验证 ELF、APK 对齐与 V1/V2 签名后原子发布。动画校验直接复用运行时解析器，音频调用共享 `cook_audio_portable`。运行入口在 `crates/me-android-player/`，使用 APK VFS 及 QuickJS 复用 F0 与固定步派发。
+- 本轮用 `cargo build --locked --offline -p me-cli` 构建 Debug CLI。定向命令为 `crew-build -- <CLI> build <隔离夹具> --target android-apk --debug --abi arm64-v8a,x86_64 --out <发布目录>`、`cargo test --locked --offline -q -p me-cli android_`、`cargo test --locked --offline -q -p me-android-player --lib`。产物解包、退出码、设备覆盖和指纹记录至 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/`。固定 Release 和三端批次回归交 `task_51e958a6`。
+- Windows 宿主为 QuickJS bindgen 提供可加载的 `LIBCLANG_PATH`，并将其 DLL 依赖所在目录加入进程 `PATH`。NDK 编译、ELF 检查和 `llvm-strip --strip-debug` 均使用锁定的 r27c。剥离限于 APK 中的原生库副本，Cargo 调试符号保留在共享 `target/`，APK 的 ELF 和字节指纹按剥离后的实物核对。
+- 16 KB x86_64 AVD 的首次安装成功，冷启动在 `vulkan.ranchu.so!vk_common_SetDebugUtilsObjectNameEXT` 发生 SIGSEGV。`crates/me-gpu/src/device.rs` 的 Android 实例禁用 `InstanceFlags::DEBUG`，保留 Vulkan 优先、GLES 回退和其余实例标志。复跑同一 AVD 的冷启动与固定步事件。
+- 修复 `HardcodedDebugMode`。`crates/me-cli/src/android_apk/gradle.rs` 和 `templates/AndroidManifest.xml` 由 Gradle 变体生成调试属性。使用锁定的 Gradle 8.10.2／AGP 8.7.2 和 `e52d668` 留存的双 ABI 库、生产 CLI Cook 载荷复跑 `:app:processDebugManifest :app:assembleRelease`，退出 0。Debug 合并 Manifest 为 `true`，Release 省略属性，`lintVitalRelease` 通过。
+- 重组 Release APK 经 `zipalign -c -P 16 -v 4` 和 `apksigner verify --verbose --min-sdk-version 23` 验证，V1／V2 均通过。独立解包核对索引 26 项的实际长度、BLAKE3 和路径集合。16 个动画、控制器、Sprite、脚本及 `.meta` 字节与夹具对应，其中 15 个文本为原 QA 工程的 CRLF。两个 ABI 的 APK 偏移及各 4 个 `PT_LOAD` 均为 16 KB 对齐。APK SHA-256 `85ea910d1a63705092fe747a7992919fb3d362efde546354b2341c3b8a9bbff7`。
+- 用 `e52d668` 冻结 CLI 执行 `build <隔离夹具> --target android-apk --debug --out <工程外目录>`，六项缺失或损坏均退出 3 且无发布目录。正常、容错事件、未绑定槽、无脚本目标均通过资源预检，到未配置 JDK 的工具链门禁退出 4。该矩阵的正例最终退出 0 待生产端复跑。`cargo check --locked --offline -p me-cli --message-format=short` 退出 0，`me-cli` 的 `android_payload_indexes_original_motion_sprite_and_script_closure` 与 `me-android-player` 的 `packaged_clip_dispatches_f0_once_and_f1_through_quickjs` 两个定向单测各 1/1 通过。
+- 无头 AVD 为 API 36／x86_64／16 KB，重组包两次 `adb install -r -t` 成功。使用 `-gpu swiftshader_indirect` 时 Vulkan 初始化、F0 槽提交成功，30 秒内停在 Booting。使用 `-gpu swangle -feature -Vulkan` 时 F0 槽提交成功，随后 `Failed`。错误码为 `GpuDeviceRequestFailed`，`crates/me-render/src/shaders/post_bloom_ssao.wgsl` 的 `fs_ssao` 通过 `textureLoad` 读取深度纹理，GLSL 后端拒绝创建 `me-render-ssao-pipe`。设备端固定步后续事件、恢复及 arm64 真机仍待验证。
+- 回执与复现脚本位于 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/manifest-recheck/`。交 `task_51e958a6` 用当前候选的生产入口 `me-cli build <隔离夹具> --target android-apk --release --abi arm64-v8a,x86_64 --out <工程外目录>` 复跑完整签名与退出码矩阵，并分别复核 Vulkan 首帧与 GLES 管线错误。留存的重组包使用 `e52d668` 原生库，仅用于定位 Manifest 门禁、包内载荷及设备问题。
+
+### GLES 首帧返工与 `task_c7880027` 交接
+
+- 集成基线为 `29af579`，保留 `2cfb79e` 的 Manifest 修正及 `manifest-recheck/`。`crates/me-cli/src/main.rs` 保留 Windows 专用退出码，`sprite_normals/authored.rs` 和 `authored/motions.rs` 保留 Windows 启用场景预检与共用严格依赖收集，`web_build.rs` 用动画与 Sprite 闭包核对生产清单。合流保留两边台账。合入 `838195f` 时以主线去重后的正文为底稿，追加完整 Android 章节以解决台账冲突。
+- `crates/me-render/src/{pbr_resources.rs,pbr_pipeline.rs,pbr_pipeline/urp.rs,passes/layouts.rs,passes/post.rs,shaders/post_bloom_ssao.wgsl}` 在 GLES 以深度比较提供覆盖度及中性 AO，Android 2D 启动把 PBR 管线推迟到实际 3D 绘制。`crates/me-gpu/src/{resources.rs,ordered_quad.rs,ordered_quad/normal.rs,lightmap_2d.rs}` 分离两种采样器的 GLES 绑定视图，通过物理层数修正 GLES 数组纹理类型推断。`crates/me-android-player/src/{runner.rs,presentation.rs}` 记录首帧阶段并保留首个 GPU 错误。
+- 生产命令为 `me-cli build <隔离夹具> --target android-apk --debug --abi x86_64 --package-id com.mengine.verify.animation50e56739 --out <工程外目录>`。夹具沿用 `2b0d06e`，仅在隔离工程把 `onComboWindow` 移至 tick 1。`cargo check --locked --offline -p me-cli --message-format=short` 和 `-p me-render` 均通过。冻结 CLI `29f2c2d` 的 Android 六项和 Windows／WebGPU 各三项缺损输入均退出 3 且无发布目录。`d148b0b` CLI 的单条容错事件、未绑定槽和无脚本目标各自出包退出 0。容错驱动随后在清理 Gradle 临时目录时遇 `WinError 145`，三个子命令的 APK 指纹均已留存。
+- 同一无头 `sdk_gphone16k_x86_64` 为 API 36、x86_64、16 KB。Vulkan 使用 `-gpu swiftshader_indirect` 的 `d148b0b` 在 `surface_acquire` 停留超过 30 秒。`25af06f` 使用 `-gpu lavapipe` 获取纹理后停在 `frame_submit`，两个模式均已安装并提交 F0，均无 `Ready` 或 F1。GLES `-gpu swangle -feature -Vulkan` 的 `25af06f` 在 1.515 秒呈现首帧回执，F0／F1 各提交一次，挂起恢复 PID 不变。无头采样帧全黑并伴随 `D2`／`D2Array` 类型错误，后续提交修正数组纹理分配。
+- 原生候选 `242dcffbeb78cbbc6638af8f9e47684aaba90972` 使用冻结的生产 CLI `29f2c2d` 单 ABI 出包退出 0。APK 130,682,500 B，SHA-256 `3c732aab8d0a5906e0a28b7bd2e61c2ea68d6a722cb70401a7149c609679a38f`。独立验证 V1／V2 签名、16 KB ZIP 与 ELF 对齐、26 项资产索引及 16 项动画相关源文件和侧车指纹均通过。
+- 在 API 36／x86_64／16 KB AVD 使用 `-gpu host -feature -Vulkan`，宿主为 Radeon RX 6800 XT。设置虚拟设备 `wm size 720x1280`、`wm density 320`、`wm user-rotation lock 1`。`adb install -r -t` 和设备驱动均退出 0，GLES 于 1.001 秒报告 `Ready`、`rendered_frames=1`。1280×720 采样帧平均亮度 21.83、洋红像素 0。F0 `onClipStart` 和 F1 `onComboWindow` 各提交一次，恢复 PID 3905 不变，帧数 36→37，日志无 wgpu 错误。设备回执 SHA-256 `9bf8c8861b50a1cbb48e3b4405fe8ba091999d4f8609e969d4666ce90ab79faa`。
+- 同一个 `242dcff` 包在 `-gpu swangle -feature -Vulkan` 下消除了纹理视图错误，1.768 秒报告 `Ready`，F0／F1 和恢复均正常。采样帧仍为全黑，系统桌面采样平均亮度 84.41。保留该后端呈现阻塞，交 `task_c7880027` 复核 SwANGLE 呈现和两种 Vulkan 软件路径。
+- 完整逐次命令、APK 审计与设备回执保存至 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/rework-x86_64/`。设备覆盖限本轮 x86_64 无头 AVD。固定 Release、arm64 真机及 §4.3 其他 Canvas 像素对照交下游批次。
+- 合入 `838195f` 后，`cargo check --locked --offline -p me-cli --message-format=short` 退出 0，`cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs --message-format=short` 复跑 1/1 通过。首次单测命中旧的 `me-platform` 增量产物，刷新单包输入时间戳后通过。日志在 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/merge-838195f/`。APK 和设备回执沿用原生候选 `242dcff` 的实测。
+- 主线随后推进到 `17fc6d5`。以最新主线台账为底稿，将完整 Android 章节移至动画生产记录旁，保留主线所有条目。刷新 `me-asset` 和 `me-platform` 的增量输入后，重跑同一 `me-cli` 检查及 Android F0／F1 单测，均退出 0，单测 1/1 通过。日志在 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/merge-17fc6d5/`。
+
 ## 动画片段事件接入 WebGPU 生产导出（`task_c70de63c`）
 
 - 集成基线 `59977ba` 包含 WebGPU 生产运行时 `85ae498` 及签收 `c370012`。合入 `bbf527e`、`83ebcc8`、`8d91477`、`a83e7c2`，补齐 `crates/me-script/src/loader{.rs,/event_methods.rs}` 的原方法索引。主要路径为 `crates/me-{base,anim,asset,scene,script,editor,player,cli,web-player}/`、`assets/animation-clip-events/` 和 `scripts/verify-webgpu-animation-events.py`。原夹具目录树指纹为 `1d979cc0b57d281d87dee0c894b0d467250468db`。
@@ -5892,6 +5976,16 @@ crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting
 - Debug CLI 定向实测 13/13 通过。非启动场景缺控制器、缺可达剪辑，切到启动场景后的两项对照，缺源 Sprite、缺直接剪辑、无效剪辑头部和损坏 RON 均退出 `3`，发布目录均未创建。完整输入、容错事件、未绑定槽、无脚本目标，以及禁用场景缺控制器均退出 `0`。正例同时核对两份场景归档和依赖文件及侧车的原字节。
 - 复现命令为 `cargo build -p me-cli --message-format=short`，再执行 `crew-build -- python scripts/verify-windows-animation-preflight.py --cli <共享 target>/debug/me-cli.exe --out <新证据目录>`。Web 动画闭包和 Windows TypeScript 脚本打包两项定向测试各通过 1 项。
 - 本地证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_1a8f3d2e/windows-debug/windows-repro.json`，SHA-256 `7761929b395a80369373586dc7a42230df5161dccdac2bf0610569f0d1c94c4d`。同父目录的 `baseline-e52d668/windows-repro.json` 保留原缺陷复跑。待 `task_51e958a6` 在集成 Release 候选复验 Windows 载荷及跨包回归。
+
+## 动画事件三端打包合流（`task_c7880027`）
+
+- 合流基线 `ef9d952` 同时包含 Windows 修正 `9e6ef3a`、Android 签收 `865d0db` 及 WebGPU 生产入口。`9e6ef3a` 已是 `865d0db` 的祖先，`git diff --quiet 865d0db HEAD -- crates/me-cli` 退出 `0`。`crates/me-cli/src/main.rs`、`sprite_normals/authored.rs`、`sprite_normals/authored/motions.rs` 保留 `d148b0b` 的合流及 `29f2c2d` 的诊断修正，Windows 与 Android 台账沿用已解冲突的版本。本单新增记录遵循 LF。
+- Windows 保留启动及全部启用场景预检和动画错误码 `3`。WebGPU 与 Android 保留共用可达剪辑、源 Sprite 解码、原始字节／侧车闭包。Android APK 发布仍从 `android_build.rs` 进入，先做资产预检，再探查工具、组包、签名、16 KB 校验并原子发布。
+- 从 `865d0db` 到本检出的 Rust 差异仅为两个独立夹具的测试入口。复用签收点的 `cargo check --locked --offline -p me-cli --message-format=short`（退出 `0`）和 `cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs`（退出 `0`，1/1）。Windows 脚本 `scripts/verify-windows-animation-preflight.py` 的 13 项回执、签收 Android 合流的 12 项三端负例与 3 项 Android 容错出包回执均已复算。共享缓存中签收的 Debug CLI SHA-256 `94be5ed750412d28eeafbd8b677138c590f1fc80578b1f8cf3cef00c062d63fe` 对应 `29f2c2d`，其 CLI 源码与当前检出一致。
+- WebGPU 生产矩阵 10/10 为 `task_51e958a6/recheck-e52d668-retained/receipt.json` 留存结果。当前轮确认源码和证据等价性后撤回未获执行槽的重复命令。原始 argv、退出码和取证指纹索引在 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c7880027/receipt.json`。
+- 以设备实测树 `242dcff` 为参照，`crates/{me-gpu,me-render,me-ui,me-ui-bridge}` 有 42 个文件差异，包含 CGE 投影／描边，Stencil8 遮罩图元流与截断回放，Sprite 原始 Alpha 驻留与共享输入裁剪。GPU 绑定数组预算为两个 Canvas 遮罩纹理预留槽位。Android Player 入口、GLES PBR 与光照贴图修复仍在。上述变化需要在最终同源包上复验。
+- 沿用 `task_50e56739` 的 x86_64 Debug APK 审计和宿主 GPU GLES 见证。APK SHA-256 `3c732aab8d0a5906e0a28b7bd2e61c2ea68d6a722cb70401a7149c609679a38f`，宿主 GPU GLES 首帧 1.001 秒，F0／F1 各一次，挂起恢复 PID 不变。证据根为 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/rework-x86_64/`。保留 SwiftShader Vulkan 的 `surface_acquire`、lavapipe Vulkan 的 `frame_submit` 停点，以及 SwANGLE GLES 的 Ready 后全黑采样。历史文件指纹和共享渲染路径清单见本单 `prior-device-evidence.json`。
+- 交 `task_51e958a6` 冻结同源 Release，补验双 ABI 签名与对齐、设备首帧及挂起恢复，分后端记录 Vulkan 停点和 SwANGLE 呈现。Windows 和 WebGPU 执行原生产门禁。
 
 ## 实时 GPU Profiler 帧时间线与 Pass 明细走查（`task_87127957`）
 
@@ -6142,6 +6236,12 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
 
+## Canvas 读屏共享 Overlay 夹具（`task_486772b9`）
+
+- 范围为 `assets/canvas-screen-reader/` 和 `crates/me-ui-bridge/tests/canvas_screen_reader_fixture.rs`。双端共用 [SR-01～06 输入](../assets/canvas-screen-reader/repros/sr-truth.json)和[驱动约定](../assets/canvas-screen-reader/README.md)。`cargo test -q -p me-ui-bridge --test canvas_screen_reader_fixture` 无头通过 1/1，核对 RON、四组侧车、昵称从 32 px 裁到 24 px、隐藏／禁用／滚动后的焦点恢复和遮罩缺资源闭锁。`npm run check:asset-meta` 退出 0。结构检查覆盖 24 个用例、122 步及 PNG 透明孔和不透明边带。
+- 待固定候选验证（`task_9dd47f47`）。同源 Windows Release Editor／Player 各从同一 JSON 回放适用用例，比较规范化语义节点、真实回调和回显，并复用 `python scripts/check-canvas-focus.py` 回归。宿主接线后确认离屏入口及候选命令。重点核对 DPI、同帧确认仲裁、驻留 Alpha 遮罩和窗口／会话迟到请求。证据写入 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/`。Narrator 实测由 `task_2ae2afaf` 承接。
+- 合流复验基线为 `rewrite/v2@af29f1b`，实测合流提交 `1154df5`。原夹具和真值与 `7bc9a36` 字节一致，指定夹具测试再次无头通过 1/1，退出 0。日志位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_486772b9/1154df5/fixture-test.log`。
+
 ## Canvas 图像遮罩 Inspector、Scene 探针与模板检视（`task_ba011f6d`）
 
 - 在已签收共享实现 `6545a06` 的后继 `84a0a54` 上合入 Inspector／Hierarchy `54f3822`、Scene 探针 `e7ecc37`、Frame Debugger `10e8a40`。保留 `canvas_ops.rs` 的创建补建 EventSystem 与 Scene 调色函数。按 `docs/designs/canvas-image-mask-ue.md` §2～5 接入 `crates/me-editor/src/{inspector_ui_mask*,canvas_image_mask_*,frame_debugger_*,keyboard.rs}`。共享裁剪观测在 `crates/me-ui-bridge/src/canvas_mask.rs`，独立模板预览在 `crates/me-render/src/{frame_debugger*,frame_debug_preview.rs,shaders/frame_debug_preview.wgsl}`。
@@ -6165,3 +6265,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo test --locked --offline -p me-cli --test prefab_variant_cook --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-cli.debug=0` 复跑退出 0，1/1。夹具首轮因 GUID 使用显示字符串生成非法 RON 而退出 101，改用 RON 序列化后通过。用例实测启用场景的继承 Sprite／字体与 BIN 一致，作者文件字节保持，坏链退出非零且已发布目录指纹一致，原 Windows 启用场景预检退出码为 3，直接选择的 BIN 原字节发布。
 - 原始日志和退出码见主工作区 `tmp/docs-artifacts/prefab-variants/task_20c0b18a/`。成功日志 SHA-256 为 `me-scene.log` 的 `59d558152ecfa852399e2bb45101234014306eed18bef704fafec8cfe97c3092` 和 `me-cli.log` 的 `fce6ab549dc90d49bf850830b3a4c67a308046ccff21ae3713905e204268763d`。
 - 待固定候选批次验证 PV-01～08、原 PF-AP-01～06 与两档分辨率无源 Player。重点对账启动项目、源刷新时序、Inspector 来源和写回确认，以及 Player 仅用 BIN 和运行资产的启动。全新注册表中若直接源文件已消失且没有类型历史，旧链接按通用源缺失处理。
+## Prefab 变体六实例夹具（`task_948f92c3`）
+
+- `assets/prefab-variants/` 固定 B、V1、V2、六实例场景和 [PV-01～08 真值](../assets/prefab-variants/repros/pv-truth.json)，共 29 个检查点。两档均取 `(60+72i,76)`。基础／变体的补丁与场景本地覆盖各自寻址，成员 12 的内部控件引用重映射到本实例成员 11。
+- 本次快速检查通过。`python -B scripts/generate-prefab-variants-fixture.py --check` 核对 10 个可再生文件，`--stage` 生成健康副本与七种故障副本，原始文件字节一致。`cargo test -q -p me-scene --test prefab_variants_fixture` 通过 1/1，校验稀疏补丁、身份和引用。`npm run check:asset-meta` 退出 0，五组侧车由定向测试逐组核对。
+- 既有 Release Player 用 `--frames 0 --headless-capture` 对物化 RON 离屏取样，1280×720 与 1024×768 共 12 点符合 `R,G,Y,G,R,M`。两次进程退出 0，命令、指纹和截图见 `tmp/docs-artifacts/testing-batches/prefab-variants/task_948f92c3/baseline-fixture/receipt.json`。
+- 待 `task_1437de99` 固定包含变体实现的同源 Release Editor／Player／CLI，从 `python -B scripts/generate-prefab-variants-fixture.py --stage healthy` 建立隔离工程，按 [回放约定](../assets/prefab-variants/README.md) 执行 PV-01～08 及 PF-AP-01～06。重点验证写回撤销冲突、无效源恢复、Cook 拒绝与无源发布包。证据写至 `tmp/docs-artifacts/testing-batches/prefab-variants/`。

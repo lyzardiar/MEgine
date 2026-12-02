@@ -93,7 +93,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) tonemap_bgl: wgpu::BindGroupLayout,
     pub(crate) shadow_sampler: wgpu::Sampler,
     pub(crate) linear_sampler: wgpu::Sampler,
-    pub(crate) point_sampler: wgpu::Sampler,
+    pub(crate) ssao_sampler: wgpu::Sampler,
     pub(crate) mat_sampler: wgpu::Sampler,
     pub(crate) env_sampler: wgpu::Sampler,
     pub(crate) globals_buf: wgpu::Buffer,
@@ -189,7 +189,8 @@ impl SharedPipelines {
         let local_shadow_layer_views: [wgpu::TextureView; MAX_LOCAL_SHADOWS] =
             std::array::from_fn(|i| make_layer_view(i as u32));
 
-        let (shadow_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl) = create_aux_bind_group_layouts(gpu);
+        let depth_compare = gpu.caps.backend == wgpu::Backend::Gl;
+        let (shadow_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl) = create_aux_bind_group_layouts(gpu, depth_compare);
         let pbr_bgl = create_pbr_bind_group_layout(gpu);
 
         let vertex_attrs = [
@@ -379,7 +380,8 @@ impl SharedPipelines {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let ssao_pipeline = make_fullscreen_pipe("me-render-ssao-pipe", &ssao_pl, "fs_ssao", wgpu::TextureFormat::Rgba16Float, None);
+        let ssao_entry = if depth_compare { "fs_depth_coverage" } else { "fs_ssao" };
+        let ssao_pipeline = make_fullscreen_pipe("me-render-ssao-pipe", &ssao_pl, ssao_entry, wgpu::TextureFormat::Rgba16Float, None);
         let ssao_blur_pipeline = make_fullscreen_pipe("me-render-ssao-blur-pipe", &post_pl, "fs_ssao_blur", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_prefilter_pipeline = make_fullscreen_pipe("me-render-bloom-pre", &post_pl, "fs_bloom_prefilter", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_down_pipeline = make_fullscreen_pipe("me-render-bloom-down", &post_pl, "fs_bloom_down", wgpu::TextureFormat::Rgba16Float, None);
@@ -435,10 +437,11 @@ impl SharedPipelines {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let point_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-render-point-sampler"),
+        let ssao_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("me-render-ssao-sampler"),
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
+            compare: depth_compare.then_some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
 
@@ -448,7 +451,7 @@ impl SharedPipelines {
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
-            shadow_sampler, linear_sampler, point_sampler, mat_sampler, env_sampler,
+            shadow_sampler, linear_sampler, ssao_sampler, mat_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
             dir_shadow_vp_buf, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,

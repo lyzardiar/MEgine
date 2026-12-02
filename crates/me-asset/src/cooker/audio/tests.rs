@@ -63,6 +63,27 @@ fn float_pcm(clip: &CookedAudioClip) -> Vec<f32> {
 }
 
 #[test]
+fn portable_audio_uses_raw_bounded_payload_for_each_load_type() {
+    let f = Fixture::new();
+    let path = f.source("mobile.wav", &wave(1, 16, 1, 48_000, &[0, 0, 0, 64, 0, 128, 0, 0], &[]));
+    for load_type in [AudioLoadType::DecompressOnLoad, AudioLoadType::CompressedInMemory, AudioLoadType::Streaming] {
+        let mut meta = AssetMeta::for_path("assets/mobile.wav", ImporterKind::Audio);
+        meta.audio.load_type = load_type;
+        let clip = cook_audio_portable(&f.cache, &path, &meta).unwrap();
+        let bytes = fs::read(&clip.path).unwrap();
+        assert_eq!(&bytes[..8], b"MECOOK2R");
+        let (header, offset) = read_portable_audio_header(&mut Cursor::new(&bytes), bytes.len() as u64).unwrap();
+        assert_eq!(header, clip.header);
+        assert_eq!(offset, clip.payload_offset);
+        assert_eq!(header.payload_compression, AudioPayloadCompression::None);
+        assert_eq!(header.total_frames, 4);
+        assert_eq!(header.payload_byte_len, if load_type == AudioLoadType::DecompressOnLoad { 16 } else { 8 });
+        assert_eq!(cook_audio_portable(&f.cache, &path, &meta).unwrap(), clip);
+        assert!(load_cooked_audio_header(&clip.path).is_err());
+    }
+}
+
+#[test]
 fn four_wav_encodings_roundtrip_and_extensible_pcm() {
     let f = Fixture::new();
     let formats = [
@@ -296,7 +317,7 @@ fn invalid(f: &Fixture, name: &str, bytes: &[u8], check: impl FnOnce(AudioImport
     let AssetError::AudioImport(error) = err else { panic!("{name}: {err}"); };
     assert!(check(error.clone()), "{name}: {error}");
     assert!(!AssetMeta::sidecar_path(&path).exists(), "{name} wrote a sidecar");
-    assert_eq!(fs::read_dir(&f.cache.root).unwrap().count(), 0, "{name} wrote a Cook artifact");
+    assert_eq!(fs::read_dir(f.cache.root()).unwrap().count(), 0, "{name} wrote a Cook artifact");
 }
 
 #[test]

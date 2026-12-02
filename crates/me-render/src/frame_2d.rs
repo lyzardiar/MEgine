@@ -109,6 +109,14 @@ pub(crate) struct Frame2d {
     canvas_effect_budget_warnings: HashSet<u64>,
 }
 
+impl Frame2d {
+    pub(crate) fn release_frame_targets(&mut self) {
+        self.game_lightmap = None;
+        self.scene_lightmap = None;
+        self.pixel_perfect = PixelPerfectRenderer::default();
+    }
+}
+
 impl SceneRenderer {
     /// Release removed blocks even when the Editor does not currently present a scene viewport.
     pub fn sync_tilemap_scene(&mut self, scene: &crate::tilemap::ExtractedTilemaps) { self.frame_2d.tilemaps.sync_scene(scene); }

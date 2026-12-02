@@ -1,0 +1,1130 @@
+{
+  "version": 1,
+  "scene": "assets/prefab-variants/scenes/SixInstances.mscene.ron",
+  "sizes": [
+    [
+      1280,
+      720
+    ],
+    [
+      1024,
+      768
+    ]
+  ],
+  "slot_order": [
+    "B0",
+    "A1",
+    "A2",
+    "A3",
+    "C1",
+    "C2"
+  ],
+  "palette_rgba": {
+    "R": [
+      255,
+      0,
+      0,
+      255
+    ],
+    "G": [
+      0,
+      255,
+      0,
+      255
+    ],
+    "B": [
+      0,
+      0,
+      255,
+      255
+    ],
+    "Y": [
+      255,
+      255,
+      0,
+      255
+    ],
+    "M": [
+      255,
+      0,
+      255,
+      255
+    ],
+    "C": [
+      0,
+      255,
+      255,
+      255
+    ]
+  },
+  "instances": [
+    {
+      "slot": "B0",
+      "source": "B",
+      "members": {
+        "10": 100,
+        "11": 101,
+        "12": 102
+      },
+      "rect": [
+        40,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        60,
+        76
+      ]
+    },
+    {
+      "slot": "A1",
+      "source": "V1",
+      "members": {
+        "10": 200,
+        "11": 201,
+        "12": 202
+      },
+      "rect": [
+        112,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        132,
+        76
+      ]
+    },
+    {
+      "slot": "A2",
+      "source": "V1",
+      "members": {
+        "10": 300,
+        "11": 301,
+        "12": 302
+      },
+      "rect": [
+        184,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        204,
+        76
+      ]
+    },
+    {
+      "slot": "A3",
+      "source": "V1",
+      "members": {
+        "10": 400,
+        "11": 401,
+        "12": 402
+      },
+      "rect": [
+        256,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        276,
+        76
+      ]
+    },
+    {
+      "slot": "C1",
+      "source": "V2",
+      "members": {
+        "10": 500,
+        "11": 501,
+        "12": 502
+      },
+      "rect": [
+        328,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        348,
+        76
+      ]
+    },
+    {
+      "slot": "C2",
+      "source": "V2",
+      "members": {
+        "10": 600,
+        "11": 601,
+        "12": 602
+      },
+      "rect": [
+        400,
+        60,
+        40,
+        32
+      ],
+      "sample": [
+        420,
+        76
+      ]
+    }
+  ],
+  "assets": {
+    "B": {
+      "path": "assets/prefab-variants/Prefabs/B.prefab.ron",
+      "guid": "26d8e406-8b1d-5d1d-ad9f-ffaa43e34573"
+    },
+    "V1": {
+      "path": "assets/prefab-variants/Prefabs/V1.prefab.ron",
+      "guid": "b231a460-31d5-5192-bbf5-db2721f0b683"
+    },
+    "V2": {
+      "path": "assets/prefab-variants/Prefabs/V2.prefab.ron",
+      "guid": "97a8055e-faab-53ff-927c-4384b85a3257"
+    }
+  },
+  "scene_guid": "d66ff466-c3e1-5951-add4-cf3223b3eca7",
+  "base_color": "R",
+  "initial_variant_color": "G",
+  "graphic": {
+    "member": 11,
+    "color_key": "ui_image.color",
+    "tags": {
+      "B": "BaseGraphic",
+      "V1": "BaseGraphic",
+      "V2": "VariantTwoGraphic"
+    },
+    "tag_origin": {
+      "B": "Base",
+      "V1": "Base",
+      "V2": "Variant"
+    }
+  },
+  "reference": {
+    "member": 12,
+    "field": "ui_slider.target_graphic",
+    "destination_member": 11
+  },
+  "root_placement_key": "rect_transform.anchored_position",
+  "checkpoints": {
+    "PV-02": "open PV-01",
+    "PV-03": "PV-02/back-blue",
+    "PV-04": "PV-02/back-blue",
+    "PV-05": "PV-04/redo",
+    "PV-06": "PV-04/redo",
+    "PV-07": "fresh PV-01 per injection",
+    "PV-08": "PV-06/same-guid"
+  },
+  "cases": {
+    "PV-01": [
+      {
+        "id": "baseline",
+        "operation": {
+          "action": "open"
+        },
+        "expect": {
+          "colors": [
+            "R",
+            "G",
+            "Y",
+            "G",
+            "R",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G",
+          "check_identities": true
+        }
+      }
+    ],
+    "PV-02": [
+      {
+        "id": "base-blue",
+        "operation": {
+          "action": "edit_base_color",
+          "color": "B"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "Y",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      },
+      {
+        "id": "same-value",
+        "operation": {
+          "action": "edit_base_color",
+          "color": "G"
+        },
+        "expect": {
+          "colors": [
+            "G",
+            "G",
+            "Y",
+            "G",
+            "G",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      },
+      {
+        "id": "back-blue",
+        "operation": {
+          "action": "edit_base_color",
+          "color": "B"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "Y",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      }
+    ],
+    "PV-03": [
+      {
+        "id": "revert-a2",
+        "operation": {
+          "action": "revert_instance_field",
+          "slot": "A2",
+          "member": 11,
+          "field": "ui_image.color"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "G",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G",
+          "history_delta": 1,
+          "changed_assets": []
+        }
+      },
+      {
+        "id": "undo",
+        "operation": {
+          "action": "undo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "Y",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      },
+      {
+        "id": "redo",
+        "operation": {
+          "action": "redo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "G",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      },
+      {
+        "id": "return-to-pv02",
+        "operation": {
+          "action": "undo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "Y",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      }
+    ],
+    "PV-04": [
+      {
+        "id": "apply-a2",
+        "operation": {
+          "action": "apply_instance_field",
+          "slot": "A2",
+          "member": 11,
+          "field": "ui_image.color"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "Y",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "history_delta": 1,
+          "changed_assets": [
+            "V1"
+          ],
+          "sidecars_unchanged": true,
+          "affected_slots": [
+            "A1",
+            "A2",
+            "A3"
+          ]
+        }
+      },
+      {
+        "id": "undo",
+        "operation": {
+          "action": "undo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "G",
+            "Y",
+            "G",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G"
+        }
+      },
+      {
+        "id": "redo",
+        "operation": {
+          "action": "redo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "Y",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y"
+        }
+      },
+      {
+        "id": "conflict-b-undo",
+        "operation": {
+          "action": "external_edit_then_history",
+          "asset": "B",
+          "history": "undo"
+        },
+        "expect": {
+          "rejected": true,
+          "scene_unchanged": true,
+          "after_injection_assets_unchanged": true,
+          "history_delta": 0
+        }
+      },
+      {
+        "id": "conflict-b-redo",
+        "operation": {
+          "action": "external_edit_then_history",
+          "asset": "B",
+          "history": "redo"
+        },
+        "expect": {
+          "rejected": true,
+          "scene_unchanged": true,
+          "after_injection_assets_unchanged": true,
+          "history_delta": 0
+        }
+      },
+      {
+        "id": "conflict-v1-undo",
+        "operation": {
+          "action": "external_edit_then_history",
+          "asset": "V1",
+          "history": "undo"
+        },
+        "expect": {
+          "rejected": true,
+          "scene_unchanged": true,
+          "after_injection_assets_unchanged": true,
+          "history_delta": 0
+        }
+      },
+      {
+        "id": "conflict-v1-redo",
+        "operation": {
+          "action": "external_edit_then_history",
+          "asset": "V1",
+          "history": "redo"
+        },
+        "expect": {
+          "rejected": true,
+          "scene_unchanged": true,
+          "after_injection_assets_unchanged": true,
+          "history_delta": 0
+        }
+      }
+    ],
+    "PV-05": [
+      {
+        "id": "revert-v1",
+        "operation": {
+          "action": "revert_variant_field",
+          "asset": "V1",
+          "member": 11,
+          "field": "ui_image.color"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "B",
+            "B",
+            "B",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Base",
+            "Base",
+            "Base",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": null,
+          "history_delta": 1,
+          "changed_assets": [
+            "V1"
+          ],
+          "sidecars_unchanged": true,
+          "affected_slots": [
+            "A1",
+            "A2",
+            "A3"
+          ]
+        }
+      },
+      {
+        "id": "undo",
+        "operation": {
+          "action": "undo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "Y",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y"
+        }
+      },
+      {
+        "id": "redo",
+        "operation": {
+          "action": "redo"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "B",
+            "B",
+            "B",
+            "B",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Base",
+            "Base",
+            "Base",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": null
+        }
+      }
+    ],
+    "PV-06": [
+      {
+        "id": "missing",
+        "operation": {
+          "action": "inject",
+          "fixture": "missing"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "Y",
+            "B",
+            "M"
+          ],
+          "color_origin": null,
+          "local_color_overrides": [
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "variant_status": "MissingAsset",
+          "apply_enabled": false,
+          "revert_enabled": false,
+          "instantiate_enabled": false
+        }
+      },
+      {
+        "id": "edit-while-missing",
+        "operation": {
+          "action": "edit_instance_color",
+          "slot": "A3",
+          "member": 11,
+          "color": "C"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "C",
+            "B",
+            "M"
+          ],
+          "color_origin": null,
+          "local_color_overrides": [
+            "A3",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "variant_status": "MissingAsset",
+          "apply_enabled": false,
+          "revert_enabled": false,
+          "instantiate_enabled": false
+        }
+      },
+      {
+        "id": "foreign-guid",
+        "operation": {
+          "action": "inject",
+          "fixture": "foreign-guid"
+        },
+        "expect": {
+          "colors": [
+            "B",
+            "Y",
+            "Y",
+            "C",
+            "B",
+            "M"
+          ],
+          "color_origin": null,
+          "local_color_overrides": [
+            "A3",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "variant_status": "GuidConflict",
+          "apply_enabled": false,
+          "revert_enabled": false,
+          "instantiate_enabled": false,
+          "base_identity_conflict": true
+        }
+      },
+      {
+        "id": "same-guid",
+        "operation": {
+          "action": "restore_base",
+          "color": "R"
+        },
+        "expect": {
+          "colors": [
+            "R",
+            "Y",
+            "Y",
+            "C",
+            "R",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Instance",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A3",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "check_identities": true
+        }
+      }
+    ],
+    "PV-07": [
+      {
+        "id": "self-cycle",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "self-cycle"
+        },
+        "expect": {
+          "diagnostic": "PrefabVariantCycle",
+          "preserves_materialization": true,
+          "cook_nonzero": true,
+          "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "two-cycle",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "two-cycle"
+        },
+        "expect": {
+          "diagnostic": "PrefabVariantCycle",
+          "preserves_materialization": true,
+          "cook_nonzero": true,
+          "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "variant-parent",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "variant-parent"
+        },
+        "expect": {
+          "diagnostic": "PrefabVariantParentNotBase",
+          "preserves_materialization": true,
+          "cook_nonzero": true,
+          "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "illegal-path",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "illegal-path"
+        },
+        "expect": {
+          "diagnostic": "InvalidAsset",
+          "preserves_materialization": true,
+          "cook_nonzero": true,
+          "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "wrong-version",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "wrong-version"
+        },
+        "expect": {
+          "diagnostic": "UnsupportedVersion",
+          "preserves_materialization": true,
+          "cook_nonzero": true,
+          "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "old-prefab",
+        "operation": {
+          "action": "regress",
+          "cases": [
+            "PF-AP-01",
+            "PF-AP-02",
+            "PF-AP-03",
+            "PF-AP-04",
+            "PF-AP-05",
+            "PF-AP-06"
+          ]
+        },
+        "expect": {
+          "passes": true,
+          "author_files_unchanged": true
+        }
+      }
+    ],
+    "PV-08": [
+      {
+        "id": "no-source-package",
+        "operation": {
+          "action": "cook_build_and_capture"
+        },
+        "expect": {
+          "colors": [
+            "R",
+            "Y",
+            "Y",
+            "C",
+            "R",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Variant",
+            "Instance",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A3",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "Y",
+          "sizes": [
+            [
+              1280,
+              720
+            ],
+            [
+              1024,
+              768
+            ]
+          ],
+          "max_full_rgba_delta": 0,
+          "empty_launch_cwd": true,
+          "author_files_unchanged": true,
+          "absent_from_package": [
+            "assets/prefab-variants/Prefabs/B.prefab.ron",
+            "assets/prefab-variants/Prefabs/B.prefab.ron.meta",
+            "assets/prefab-variants/Prefabs/V1.prefab.ron",
+            "assets/prefab-variants/Prefabs/V1.prefab.ron.meta",
+            "assets/prefab-variants/Prefabs/V2.prefab.ron",
+            "assets/prefab-variants/Prefabs/V2.prefab.ron.meta"
+          ]
+        }
+      }
+    ]
+  }
+}

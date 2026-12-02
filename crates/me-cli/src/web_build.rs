@@ -22,12 +22,16 @@ pub(crate) struct WebBuildError {
     pub(crate) exit: i32,
     code: String,
     message: String,
-    hint: &'static str,
+    hint: String,
 }
 
 impl WebBuildError {
     pub(crate) fn new(exit: i32, code: impl Into<String>, message: impl Into<String>, hint: &'static str) -> Self {
-        Self { exit, code: code.into(), message: message.into(), hint }
+        Self::with_hint(exit, code, message, hint)
+    }
+
+    pub(crate) fn with_hint(exit: i32, code: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self { exit, code: code.into(), message: message.into(), hint: hint.into() }
     }
 
     pub(crate) fn io(error: impl fmt::Display) -> Self {
@@ -148,10 +152,16 @@ fn scripts(root: &Path, entry: &str) -> Result<Vec<(String, PathBuf)>, WebBuildE
 }
 
 fn asset_error(message: String) -> WebBuildError {
+    if let Some(error) = animation_error(&message) { return error; }
     WebBuildError::new(3, "AssetCookFailed", message, "Inspect the reported project asset and sidecar.")
 }
 
-fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn animation_error(message: &str) -> Option<WebBuildError> {
+    let reason = message.strip_prefix("AnimationAssetPreflightFailed: ")?;
+    Some(WebBuildError::new(3, "AnimationAssetPreflightFailed", reason, "Inspect the referenced motion, Sprite and sidecars."))
+}
+
+pub(crate) fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut normalized = PathBuf::new();
     for component in absolute.components() {

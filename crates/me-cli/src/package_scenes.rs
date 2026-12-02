@@ -106,6 +106,7 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
     fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
     for entry in fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))? {
         let entry = entry.map_err(|error| error.to_string())?;
+        if !asset_entry_visible(&entry) { continue; }
         let path = entry.path();
         let target = output.join(entry.file_name());
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;

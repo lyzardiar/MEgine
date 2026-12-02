@@ -9,7 +9,7 @@ mod envelope;
 mod mesh;
 mod sprite;
 mod texture;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
 mod web_tests;
 
 pub use cache::CookCache;
@@ -19,7 +19,7 @@ pub(crate) use mesh::cook_gltf_geometry;
 pub use sprite::{cook_sprite, import_sprite, import_sprite_readonly};
 pub(crate) use sprite::{decode_sprite_rgba8, write_atlas_page};
 pub use texture::{cook_texture_rgba8, decode_cooked_texture_bytes, load_cooked_texture};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use texture::{cook_texture_bc5_normal, cook_texture_bc7};
 
 const COOKER_VERSION: u32 = 2;

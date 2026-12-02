@@ -32,20 +32,35 @@ struct PublishedAtlas {
 }
 
 impl SpritePayload {
-    pub(crate) fn cook(project: &Path, scenes: &PackageScenes, windows: bool) -> Result<(CookSummary, Self), BuildError> {
+    pub(crate) fn cook_for_windows(project: &Path, scenes: &PackageScenes) -> Result<(CookSummary, Self), BuildError> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let mode = if windows { Collection::Windows } else { Collection::Legacy };
-        let authored = AuthoredSprites::collect(project, &sprites, &scenes.startup, scenes.iter(), mode)?;
+        let authored = AuthoredSprites::collect(project, &sprites, &scenes.startup, scenes.iter(), Collection::Windows)?;
         let summary = cook_with_sprites(project, false, &sprites, &authored)?;
         Ok((summary, Self { authored, sprites, web_cache: None }))
     }
 
     pub(crate) fn cook_for_web<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<(CookSummary, Self), String> {
+        let payload = Self::selected(project, startup, scenes)?;
+        let root = crate::web_cook::web_cache_root(project)?;
+        payload.cook_mobile(project, root)
+    }
+
+    pub(crate) fn preflight_android<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
+        let payload = Self::selected(project, startup, scenes)?;
+        payload.authored.validate_pixels(&payload.sprites)?;
+        Ok(payload)
+    }
+
+    fn selected<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
         let authored = AuthoredSprites::collect(project, &sprites, startup, scenes, Collection::Web).map_err(String::from)?;
-        let root = crate::web_cook::web_cache_root(project)?;
-        let summary = cook_web_sprites(project, &sprites, &authored, &root)?;
-        Ok((summary, Self { authored, sprites, web_cache: Some(root) }))
+        Ok(Self { authored, sprites, web_cache: None })
+    }
+
+    pub(crate) fn cook_mobile(mut self, project: &Path, root: PathBuf) -> Result<(CookSummary, Self), String> {
+        let summary = cook_web_sprites(project, &self.sprites, &self.authored, &root)?;
+        self.web_cache = Some(root);
+        Ok((summary, self))
     }
 
     pub(crate) fn stage(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
