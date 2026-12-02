@@ -21,6 +21,7 @@ me-script.workspace = true
 me-platform.workspace = true
 bevy_ecs.workspace = true
 accesskit.workspace = true
+blake3.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 ron.workspace = true

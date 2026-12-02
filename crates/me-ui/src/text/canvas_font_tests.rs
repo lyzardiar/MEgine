@@ -4,6 +4,9 @@ use me_base::AssetGuid;
 use me_gpu::GpuDeviceConfig;
 use std::collections::BTreeMap;
 
+#[path = "overflow_tests.rs"]
+mod overflow_tests;
+
 const CANVAS: CanvasTextLayout = CanvasTextLayout { line_height_scale: 1.25, vertical: TextAlignV::Top, wrap: true, pixel_perfect: false };
 const BUILTIN: &[u8] = include_bytes!("../../assets/fonts/engine-builtin-sans.ttf");
 
@@ -173,6 +176,10 @@ fn canvas_font_snapshot_changes_wrap_and_keeps_shell_cache() {
 // Make isolated, deliberately tiny cmaps and different face metrics using the
 // engine-owned outlines. Tests stay independent of installed operating-system fonts.
 fn make_face(key: CanvasFontFaceKey, chars: &str, advance: u16, notdef: u16, ascent: i16, descent: i16, weight: u16) -> CanvasFontFace {
+    make_face_with_ligature(key, chars, advance, notdef, ascent, descent, weight, None)
+}
+
+fn make_face_with_ligature(key: CanvasFontFaceKey, chars: &str, advance: u16, notdef: u16, ascent: i16, descent: i16, weight: u16, ligature_advance: Option<u16>) -> CanvasFontFace {
     let table_count = u16::from_be_bytes(BUILTIN[4..6].try_into().unwrap()) as usize;
     let mut tables: BTreeMap<[u8; 4], Vec<u8>> = BUILTIN[12..12 + 16 * table_count].chunks_exact(16).map(|entry| {
         let offset = read_u32(&entry[8..12]);
@@ -198,6 +205,19 @@ fn make_face(key: CanvasFontFaceKey, chars: &str, advance: u16, notdef: u16, asc
         let width = match id { 0 => notdef, 1 => 250, _ => advance };
         metric[..2].copy_from_slice(&width.to_be_bytes());
     }
+    if let Some(advance) = ligature_advance {
+        // DFLT/liga, one type-4 lookup mapping f+i to the existing F glyph.
+        let glyph = |byte: u8| u16::from(byte) - 31;
+        let gsub = [
+            1, 0, 10, 30, 44,
+            1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0,
+            1, 0x6c69, 0x6761, 8, 0, 1, 0,
+            1, 4, 4, 0, 1, 8, 1, 18, 1, 8, 1, 4, glyph(b'F'), 2, glyph(b'i'), 1, 1, glyph(b'f'),
+        ].into_iter().flat_map(u16::to_be_bytes).collect();
+        tables.insert(*b"GSUB", gsub);
+        let offset = usize::from(glyph(b'F')) * 4;
+        tables.get_mut(b"hmtx").unwrap()[offset..offset + 2].copy_from_slice(&advance.to_be_bytes());
+    }
     write_metric(tables.get_mut(b"hhea").unwrap(), 4, ascent);
     write_metric(tables.get_mut(b"hhea").unwrap(), 6, -descent);
     let os2 = tables.get_mut(b"OS/2").unwrap();
@@ -205,6 +225,8 @@ fn make_face(key: CanvasFontFaceKey, chars: &str, advance: u16, notdef: u16, asc
     write_metric(os2, 68, ascent);
     write_metric(os2, 70, -descent);
     let mut output = BUILTIN[..12].to_vec();
+    let table_count = tables.len();
+    output[4..6].copy_from_slice(&(table_count as u16).to_be_bytes());
     let mut body = Vec::new();
     for (tag, table) in tables {
         output.extend_from_slice(&tag);

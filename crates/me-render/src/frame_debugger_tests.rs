@@ -64,6 +64,16 @@ fn ortho_scene(world: &mut me_ecs::World) -> ExtractedScene {
 }
 
 #[test]
+fn frame_debug_source_span_lightmap_slice_ron_is_backward_compatible() {
+    let mut span: QuadSourceSpan = ron::from_str(r#"(instances:(0,1),kind:"Sprite",entity_bits:42,sprite_guid:None,sprite_slice_id:5,sprite_sort_key:Some((100,3,0,0)))"#).unwrap();
+    assert_eq!(span.lightmap_slice, None);
+    assert_eq!(span.sprite_sort_key, Some((100, 3, 0, 0)));
+    assert!(!ron::to_string(&span).unwrap().contains("lightmap_slice"));
+    span.lightmap_slice = Some(0);
+    assert_eq!(span, ron::from_str(&ron::to_string(&span).unwrap()).unwrap());
+}
+
+#[test]
 fn frame_debug_2d_tracks_real_single_slot_and_array_draws_and_sources() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
     for slots in [1, 8] {
