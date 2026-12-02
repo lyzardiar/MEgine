@@ -39,6 +39,15 @@ python -B scripts/verify-canvas-inline-sprites.py capture-editor --binary $edito
 
 输出包含 `editor-game-raw.json`、带二进制与证据 SHA-256 的 `editor.json`，以及 `editor-game/<分辨率>/<用例>/<步骤>/` 下的 PNG 和资源见证。断言失败时进程返回非零，已采样的步骤、错误和证据保存在回执中。需要直接复现采集和断言时，在仓库根目录运行 `& $editor --verify-inline-sprite-game "$out/editor-is-raw" --nographics`。
 
+Player 从普通工程采集两档 IS-01～06，驱动默认准备隔离夹具，也可用 `--project` 指定已准备的 IS 副本。包模式使用同一冻结候选发布的 BIN 工程及随包 Player，采集 IS-01～04 和 IS-06 载荷，再用候选 CLI 在另一个副本中检查严格坏切片 Cook。两个模式各自创建会话副本，包模式复用已发布的图集页及字体。
+
+```powershell
+crew-build -- python -B scripts/verify-canvas-inline-sprites.py capture-player --binary $player --candidate $commit --output "$out/player-is"
+crew-build -- python -B scripts/verify-canvas-inline-sprites.py capture-player --binary "$package/me-player.exe" --package $package --cli $cli --candidate $commit --output "$out/standalone-is"
+```
+
+报告分别为 `$out/player-is/player.json` 和 `$out/standalone-is/standalone.json`。原始 Player 命令、进程退出码、每次采样的场景归档、会话和文件指纹在回执中。直接复现原生采集的入口是 `me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR`。包内回放追加 `--inline-sprite-package`，严格 Cook 回执由驱动补入。
+
 固定字体 Editor Game 定向探针采集 LK-01 与 LK-05 两档。报告 `editor-link-game.json` 保存字体指纹、实际链接分片、事件和 RGBA。LK-05 保留逻辑裁剪线 `y=100`，子文本移至 `y=48`，使 `clip_half` 在裁剪线上方有可见固定字形。探针检查线下像素和三个点击点，并将跨行常态、悬停、按压色逐通道与真值对账。缺少固定字体或任一断言失败时返回非零。
 
 ```powershell
@@ -59,6 +68,6 @@ python -B scripts/verify-canvas-inline-sprites.py prepare "$out/lk-link-game" --
 采集命令生成独立 IS 回执。全量对账使用同一候选汇总后的 IS 和 LK 回执。
 
 ```powershell
-python -B scripts/verify-canvas-inline-sprites.py verify --profile IS --editor "$out/editor-is/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
+python -B scripts/verify-canvas-inline-sprites.py verify --profile IS --editor "$out/editor-is/editor.json" --player "$out/player-is/player.json" --standalone "$out/standalone-is/standalone.json"
 python -B scripts/verify-canvas-inline-sprites.py verify --editor "$out/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 ```

@@ -10,6 +10,7 @@ use me_gpu::GpuDevice;
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_ui_bridge::{CanvasA11y, CanvasRuntime, CanvasViewport};
 use me_ui_bridge::canvas_a11y::replay::{CanvasA11yCallback, CanvasA11yCallbackTrace, CanvasA11yReplayReport};
+use me_ui_bridge::canvas_a11y::replay::scrollbar::{ScrollbarReplayEdit, ScrollbarReplaySample, ScrollbarReplayTrace};
 use me_ui_bridge::canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, parse_a11y_event_script};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,7 @@ enum HostEvent {
     RefreshViewport,
     OpenScene(PathBuf),
     DestroyWindow,
+    ScrollbarEdit(ScrollbarReplayEdit),
 }
 
 struct Frame {
@@ -110,6 +112,7 @@ struct FrameEvidence {
     callbacks: Vec<CanvasA11yCallback>,
     viewport: Option<ViewportEvidence>,
     client_origin_px: [f64; 2],
+    scrollbar: Option<ScrollbarReplaySample>,
 }
 
 #[derive(Serialize)]
@@ -200,6 +203,10 @@ impl PlayerHost<'_> {
                 self.canvas.invalidate_view();
                 self.canvas.refresh(self.app);
             }
+            HostEvent::ScrollbarEdit(edit) => {
+                edit.apply(&mut self.app.world)?;
+                self.canvas.refresh(self.app);
+            }
         }
         Ok(())
     }
@@ -217,7 +224,8 @@ impl PlayerHost<'_> {
             let tree = window_tree(Some(snapshot));
             let tree_diff = self.previous_tree.replace(tree.clone()).map(|previous| TreeDiff::between(&previous, &tree));
             let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
-            Some(FrameEvidence { tree_update: tree, tree_diff, callbacks, viewport, client_origin_px: self.client_origin })
+            Some(FrameEvidence { tree_update: tree, tree_diff, callbacks, viewport, client_origin_px: self.client_origin,
+                scrollbar: ScrollbarReplayTrace::sample(&mut self.app.world) })
         } else { None };
         FrameReport { semantics: report, evidence }
     }
@@ -228,7 +236,10 @@ pub fn run(app: &mut App, mut canvas: PlayerCanvas, presentation: Presentation, 
 {
     let frames = load_frames(&options.script)?;
     canvas.redact_input_trace();
-    if options.evidence { app.world.init_resource::<CanvasA11yCallbackTrace>(); }
+    if options.evidence {
+        app.world.init_resource::<CanvasA11yCallbackTrace>();
+        app.world.init_resource::<ScrollbarReplayTrace>();
+    }
     let mut host = PlayerHost { app, canvas, presentation, gpu, project, script_entry, open: true, focused: true, client_origin: [0.0; 2], previous_tree: None };
     let mut reader = CanvasA11y::default();
     let mut replay = CanvasA11yReplay::default();

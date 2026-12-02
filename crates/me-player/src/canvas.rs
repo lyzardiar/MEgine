@@ -36,6 +36,7 @@ pub struct PlayerCanvas {
     replay_input: ([f32; 2], bool, bool),
     replay_standard: bool,
     trace_input_callbacks: bool,
+    inline_link_trace: Option<std::cell::RefCell<Vec<String>>>,
 }
 
 pub(crate) enum RoutedCanvasInput<'a> {
@@ -46,7 +47,7 @@ pub(crate) enum RoutedCanvasInput<'a> {
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
-            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true };
+            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         Ok(canvas)
@@ -57,6 +58,12 @@ impl PlayerCanvas {
     pub fn invalidate_view(&mut self) { self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted"); }
 
     pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
+
+    pub(crate) fn trace_inline_links(&mut self) { self.inline_link_trace = Some(Default::default()); }
+
+    pub(crate) fn take_inline_links(&mut self) -> Vec<String> {
+        self.inline_link_trace.as_mut().map(|trace| std::mem::take(trace.get_mut())).unwrap_or_default()
+    }
 
     pub fn set_replay_viewport(&mut self, app: &mut App, size: [u32; 2], dpi: f32, content_origin: [f32; 2]) -> Result<(), String> {
         if !dpi.is_finite() || dpi <= 0.0 || !content_origin.into_iter().all(f32::is_finite) {
@@ -120,6 +127,7 @@ impl PlayerCanvas {
                     let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
                     observe(&app.world, RoutedCanvasInput::Pointer(&result));
+                    me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &result, false);
                     self.input.pointer(position, result.consumed);
                     match action {
                         PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
@@ -128,6 +136,9 @@ impl PlayerCanvas {
                     }
                     self.report_cancels(app);
                     self.report_cancel(&app.world, &result);
+                    if let (Some(trace), Some(click)) = (&mut self.inline_link_trace, &result.link_click) {
+                        trace.get_mut().push(CanvasTrace::link_click_line(&app.world, click));
+                    }
                     report_standard_logs(app);
                     if let Some(click) = result.click { self.trace.click(&app.world, click); }
                     if result.click.is_some() { self.refresh(app); }
@@ -283,13 +294,16 @@ impl PlayerCanvas {
 
     fn report_cancels(&self, app: &mut App) {
         for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             self.report_cancel(&app.world, &event);
         }
     }
 
     fn report_cancel(&self, world: &World, event: &CanvasPointerEvent) {
         if let Some(cancel) = &event.link_cancel {
-            println!("{}", CanvasTrace::link_cancel_line(world, cancel));
+            let line = CanvasTrace::link_cancel_line(world, cancel);
+            if let Some(trace) = &self.inline_link_trace { trace.borrow_mut().push(line.clone()); }
+            println!("{line}");
             return;
         }
         match event.cancel_reason {
