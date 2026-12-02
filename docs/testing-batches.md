@@ -3608,6 +3608,12 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
 - 规格快检覆盖编号、引用、手柄与滚动量、尺寸变化、独立模式和半开轨道，`python -` 断言及 `git diff --check` 均退出 0。视口 100、内容 400、进度 0.5 时手柄占轨道 25%，内容偏移 150。内容改为 250 后占轨道 40%，偏移 75。
 - 待 `task_e7783d35` 按规格 §6 在同一冻结 Editor／Player 候选验收 SB-01～08。覆盖双端几何与事件、自动布局联动、捕获取消、旧档与重绑、200 px 命中、撤销和 Play／Stop。原始产物目录为 `tmp/docs-artifacts/canvas-scrollbar/`。本规格单未执行产品验证。
 
+## Canvas Scrollbar 窄栏与运行状态视觉规格（`task_29bd3d9e`）
+
+- 视觉规格 `250b690` 已随 `66e37c6` 合入。[Scrollbar UE](designs/canvas-scrollbar-ue.md) 覆盖 200 px Inspector 引用、清空和断链反馈，明确运行态半开热区、同帧裁剪、非颜色状态区分及 SB-05～07 取证。
+- `python -B <仓库>/tmp/docs-artifacts/canvas-scrollbar/task_29bd3d9e/verify-ue.py` 在原任务工作树退出 0，制作人复跑退出 0。核对双 90×24 px 热区、半开几何、手柄换算与文档引用。默认焦点轮廓和诊断文字对轨道的对比度分别为 12.40:1、9.10:1。脚本、日志及退出码保存在同目录。
+- 待 `task_e7783d35` 按主规格 §6 在同一冻结双端候选采集 SB-05～07 的状态帧、实际热区、焦点、语义、取消和撤销记录，由 `task_8128b0f1` 复用。纵轨诊断裁剪、长名称、失效恢复及零溢出滚轮继续搜索须有实测。本单状态为规格静态检查通过。
+
 ## v2 批次 10 · Canvas 内容自适应与滚动范围更新（`task_6da3ef43`）
 
 固定候选 `f1f34447eedcde60f93beb1209cf059deda66909`，通过 `3d4b9c6` 合入 `rewrite/v2`。共享基线 `2e4ef06` 使用 `MSCENE14`。归档 `bffc788`、文字缓存 `de92fd9`（来自 `a77c6f7`）、逐轴求解 `e5ae6fe`、Inspector 与 Scene 编辑 `40ad04d`、夹具 `28f9565` 合计一个功能。`28f9565` 已包含 `d55910d` 的生产输入回放和窄栏断言。依据 [Fitter 系统规格](designs/canvas-content-fit.md) 与 [Fitter 界面交互规格](designs/canvas-content-fit-ue.md)。
