@@ -124,7 +124,7 @@ impl ScrollGeometry {
         self.supports(axis) && (self.scroll.movement_type == ScrollMovementType::Unrestricted || self.bounds.overflow()[axis.index()] > 0.0)
     }
 
-    fn threshold(self) -> f32 {
+    pub(crate) fn threshold(self) -> f32 {
         let threshold = self.scroll.drag_threshold_px;
         if threshold.is_finite() { threshold.max(0.0) } else { 6.0 }
     }
@@ -248,14 +248,18 @@ pub(crate) fn upgrade_drag(frame: &CanvasFrame, world: &World, origin: Vec2, pos
     crossed_threshold.then_some(ScrollGesture::Suppressed)
 }
 
-pub(crate) fn wheel_target(frame: &CanvasFrame, world: &World, leaf: Entity, sample: CanvasWheelSample) -> Option<(ScrollGeometry, Vec2)> {
+pub(crate) fn wheel_lines(frame: &CanvasFrame, sample: CanvasWheelSample) -> Option<Vec2> {
     let dpi = frame.view()?.viewport.dpi_scale;
     let lines = match sample.delta {
         CanvasWheelDelta::Lines(lines) => Vec2::from_array(lines),
         CanvasWheelDelta::PhysicalPixels(pixels) if dpi > 0.0 => Vec2::from_array(pixels) / (24.0 * dpi),
         CanvasWheelDelta::PhysicalPixels(_) => return None,
     };
-    if !lines.is_finite() || lines == Vec2::ZERO { return None; }
+    (lines.is_finite() && lines != Vec2::ZERO).then_some(lines)
+}
+
+pub(crate) fn wheel_target(frame: &CanvasFrame, world: &World, leaf: Entity, sample: CanvasWheelSample) -> Option<(ScrollGeometry, Vec2)> {
+    let lines = wheel_lines(frame, sample)?;
     let targets = candidates(frame, world, leaf, sample.position);
     let dominant = ScrollAxis::dominant(lines);
     for axis in [dominant, dominant.other()] {
