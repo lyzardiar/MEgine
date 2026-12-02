@@ -280,13 +280,15 @@ impl Editor {
         let ray = PhysicsRayProbe2D { origin: origin.into(), direction: Vec2::NEG_Y, max_toi, solid: false, filter: QueryFilter2D::default() };
         let sample = sample_physics_2d(&self.app.world, &[ray], &[(point.into(), QueryFilter2D::default())], &[]);
         let candidate = self.entity(POLYGON_ID)?;
-        let hits: Vec<_> = sample.rays[0].iter().map(|hit| json!({"stable_id": scene_record_id(&self.app.world, hit.entity), "toi": hit.toi})).collect();
+        let hits: Vec<_> = sample.rays[0].iter().map(|hit| json!({"stable_id": scene_record_id(&self.app.world, hit.entity), "toi": hit.toi,
+            "point": hit.point.to_array(), "normal": hit.normal.to_array(), "is_sensor": hit.is_sensor})).collect();
         let diagnostics: Vec<_> = sample.polygon_diagnostics.iter().filter_map(|(entity, item)| (*entity == candidate)
             .then(|| json!({"issue": format!("{:?}", item.issue), "occurrences": item.occurrences}))).collect();
         let row = self.steps.last_mut().ok_or("sample requires a recorded checkpoint")?;
         if row["physics"].is_null() { row["physics"] = json!([]); }
         row["physics"].as_array_mut().unwrap().push(json!({"origin": origin, "max_toi": max_toi, "point": point,
-            "fixed_step": sample.fixed_step, "fixed_dt": sample.fixed_dt, "ray_hits": hits, "point_hit": sample.points[0].contains(&candidate), "diagnostics": diagnostics}));
+            "fixed_step": sample.fixed_step, "fixed_dt": sample.fixed_dt, "editor_play_steps": self.state.is_playing.then_some(self.state.play_step_count),
+            "ray_hits": hits, "point_hit": sample.points[0].contains(&candidate), "diagnostics": diagnostics}));
         Ok(sample)
     }
 }
