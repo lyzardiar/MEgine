@@ -188,7 +188,7 @@ fn camera_stack_canvas_text_link_keeps_screen_plan_and_cancels_on_owner_change()
         UiTextLinks::default())).id();
     let point = |runtime: &CanvasRuntime| {
         let rect = runtime.frame().text_link_segments(link)[0].rect;
-        [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
+        runtime.frame().project_local(link, [rect.x + rect.width * 0.5, -(rect.y + rect.height * 0.5)]).unwrap()
     };
     f.layout([320, 180]);
     let [x, y] = point(&f.runtime);
