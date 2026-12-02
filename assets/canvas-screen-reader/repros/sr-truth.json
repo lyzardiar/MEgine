@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "scene": "assets/canvas-screen-reader/scenes/Main.mscene.ron",
+  "view": {
+    "logical_size": [
+      640,
+      360
+    ],
+    "dpr": 1,
+    "client_origin_px": [
+      0,
+      0
+    ],
+    "content_origin_px": [
+      0,
+      0
+    ]
+  },
+  "clip": {
+    "target": 12,
+    "bounds": [
+      40,
+      40,
+      280,
+      184
+    ]
+  },
+  "confirm_inputs": {
+    "keyboard": {
+      "key": "Enter"
+    },
+    "gamepad": {
+      "button": "South"
+    },
+    "pointer": {
+      "position": [
+        96,
+        72
+      ]
+    }
+  },
+  "private_inputs": {
+    "short": {
+      "text": "Q7z",
+      "preedit": "M2v",
+      "payload": "D9x",
+      "masked_candidates": [
+        "***",
+        "•••"
+      ]
+    },
+    "long": {
+      "text": "rF83TyQ",
+      "preedit": "nS64B",
+      "payload": "wP47K",
+      "masked_candidates": [
+        "*******",
+        "•••••••"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "SR-01/tree",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "initial", "ops": [], "expect": {"events": [], "tree": [{"target": 20, "role": "Button", "name": "开始", "bounds": [56, 56, 100, 32], "enabled": true}, {"target": 21, "role": "CheckBox", "name": "音乐", "bounds": [56, 104, 100, 32], "enabled": true, "toggled": "Off"}, {"target": 22, "role": "Slider", "name": "音量", "bounds": [56, 152, 160, 32], "enabled": true, "min": 0, "max": 10, "step": 2, "value": 4}, {"target": 23, "role": "TextInput", "name": "昵称", "bounds": [56, 200, 160, 24], "enabled": true, "value": "小雨"}], "focus": 20, "focus_state": "Selected", "save_nodes": "baseline"}},
+        {"id": "read", "ops": [{"op": "read_in_order"}], "expect": {"events": [], "read_order": [20, 21, 22, 23], "focus": 20, "node_ids_equal": "baseline"}},
+        {"id": "shifted_dpi", "ops": [{"op": "set_view", "dpr": 1.5, "client_origin_px": [80, 40], "content_origin_px": [36, 24], "logical_size": [640, 360]}], "expect": {"events": [], "tree": [{"target": 20, "role": "Button", "name": "开始", "bounds": [200.0, 148.0, 150.0, 48.0], "enabled": true}, {"target": 21, "role": "CheckBox", "name": "音乐", "bounds": [200.0, 220.0, 150.0, 48.0], "enabled": true, "toggled": "Off"}, {"target": 22, "role": "Slider", "name": "音量", "bounds": [200.0, 292.0, 240.0, 48.0], "enabled": true, "min": 0, "max": 10, "step": 2, "value": 4}, {"target": 23, "role": "TextInput", "name": "昵称", "bounds": [200.0, 364.0, 240.0, 36.0], "enabled": true, "value": "小雨"}], "focus": 20, "node_ids_equal": "baseline"}}
+      ]
+    },
+    {
+      "id": "SR-02/confirm_race_gamepad",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "focus_only", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "echoes": {"40": "Start:0"}}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "gamepad", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:0"}}},
+        {"id": "first_duplicate_racing_release", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "confirm_input", "source": "gamepad", "phase": "up", "target": 20}], "expect": {"semantic_dispatches": [true, false], "events": [{"type": "click", "target": 20, "count": 1}], "echoes": {"40": "Start:1"}}},
+        {"id": "late_duplicate", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}], "expect": {"semantic_dispatches": [false], "events": [], "echoes": {"40": "Start:1"}}},
+        {"id": "independent_next_frame", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "next"}], "expect": {"semantic_dispatches": [true], "events": [{"type": "click", "target": 20, "count": 2}], "echoes": {"40": "Start:2"}}},
+        {"id": "hold_again", "ops": [{"op": "confirm_input", "source": "gamepad", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:2"}}},
+        {"id": "release_wins", "ops": [{"op": "confirm_input", "source": "gamepad", "phase": "up", "target": 20}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "after-native"}], "expect": {"semantic_dispatches": [false], "events": [{"type": "click", "target": 20, "count": 3}], "echoes": {"40": "Start:3"}}}
+      ]
+    },
+    {
+      "id": "SR-02/confirm_race_keyboard",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "focus_only", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "echoes": {"40": "Start:0"}}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:0"}}},
+        {"id": "first_duplicate_racing_release", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 20}], "expect": {"semantic_dispatches": [true, false], "events": [{"type": "click", "target": 20, "count": 1}], "echoes": {"40": "Start:1"}}},
+        {"id": "late_duplicate", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}], "expect": {"semantic_dispatches": [false], "events": [], "echoes": {"40": "Start:1"}}},
+        {"id": "independent_next_frame", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "next"}], "expect": {"semantic_dispatches": [true], "events": [{"type": "click", "target": 20, "count": 2}], "echoes": {"40": "Start:2"}}},
+        {"id": "hold_again", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:2"}}},
+        {"id": "release_wins", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 20}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "after-native"}], "expect": {"semantic_dispatches": [false], "events": [{"type": "click", "target": 20, "count": 3}], "echoes": {"40": "Start:3"}}}
+      ]
+    },
+    {
+      "id": "SR-02/confirm_race_pointer",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "focus_only", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "echoes": {"40": "Start:0"}}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "pointer", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:0"}}},
+        {"id": "first_duplicate_racing_release", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}, {"op": "confirm_input", "source": "pointer", "phase": "up", "target": 20}], "expect": {"semantic_dispatches": [true, false], "events": [{"type": "click", "target": 20, "count": 1}], "echoes": {"40": "Start:1"}}},
+        {"id": "late_duplicate", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "once"}], "expect": {"semantic_dispatches": [false], "events": [], "echoes": {"40": "Start:1"}}},
+        {"id": "independent_next_frame", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "next"}], "expect": {"semantic_dispatches": [true], "events": [{"type": "click", "target": 20, "count": 2}], "echoes": {"40": "Start:2"}}},
+        {"id": "hold_again", "ops": [{"op": "confirm_input", "source": "pointer", "phase": "down", "target": 20}], "expect": {"events": [], "echoes": {"40": "Start:2"}}},
+        {"id": "release_wins", "ops": [{"op": "confirm_input", "source": "pointer", "phase": "up", "target": 20}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "after-native"}], "expect": {"semantic_dispatches": [false], "events": [{"type": "click", "target": 20, "count": 3}], "echoes": {"40": "Start:3"}}}
+      ]
+    },
+    {
+      "id": "SR-02/toggle",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "on", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "toggle-on"}], "expect": {"events": [{"type": "value_changed", "target": 21, "value": true}], "nodes": {"21": {"toggled": "On"}}, "echoes": {"41": "On"}}},
+        {"id": "off", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "toggle-off"}], "expect": {"events": [{"type": "value_changed", "target": 21, "value": false}], "nodes": {"21": {"toggled": "Off"}}, "echoes": {"41": "Off"}}},
+        {"id": "group_select", "ops": [{"op": "patch", "target": 21, "component": "UiToggle", "fields": {"group": 13}}, {"op": "semantic_action", "target": 21, "action": "Click", "request": "group-on"}], "expect": {"events": [{"type": "value_changed", "target": 21, "value": true}], "nodes": {"21": {"toggled": "On"}}, "echoes": {"41": "On"}}},
+        {"id": "group_reject", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "group-off"}], "expect": {"events": [], "nodes": {"21": {"toggled": "On"}}, "echoes": {"41": "On"}}}
+      ]
+    },
+    {
+      "id": "SR-03/numeric",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "0", "ops": [{"op": "semantic_action", "target": 22, "action": "Increment", "request": "0"}], "expect": {"events": [{"type": "value_changed", "target": 22, "value": 6}], "nodes": {"22": {"value": 6}}, "echoes": {"42": "6"}}},
+        {"id": "1", "ops": [{"op": "semantic_action", "target": 22, "action": "Decrement", "request": "1"}], "expect": {"events": [{"type": "value_changed", "target": 22, "value": 4}], "nodes": {"22": {"value": 4}}, "echoes": {"42": "4"}}},
+        {"id": "2", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "2", "value": 99}], "expect": {"events": [{"type": "value_changed", "target": 22, "value": 10}], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "3", "ops": [{"op": "semantic_action", "target": 22, "action": "Increment", "request": "3"}], "expect": {"events": [], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "4", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "4", "value": 10}], "expect": {"events": [], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "5", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "5", "nonfinite": "NaN"}], "expect": {"events": [], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "6", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "6", "nonfinite": "+Infinity"}], "expect": {"events": [], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "7", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "7", "nonfinite": "-Infinity"}], "expect": {"events": [], "nodes": {"22": {"value": 10}}, "echoes": {"42": "10"}}},
+        {"id": "coalesce", "ops": [{"op": "semantic_action", "target": 22, "action": "SetValue", "request": "same-frame-first", "value": 2}, {"op": "semantic_action", "target": 22, "action": "SetValue", "request": "same-frame-last", "value": 6}], "expect": {"events": [{"type": "value_changed", "target": 22, "value": 6}], "nodes": {"22": {"value": 6}}, "echoes": {"42": "6"}}}
+      ]
+    },
+    {
+      "id": "SR-04/edit",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 23, "focus_state": "Selected"}},
+        {"id": "enter", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}], "expect": {"events": [], "focus": 23, "focus_state": "Editing"}},
+        {"id": "replace", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "replace", "value": "阿青"}], "expect": {"events": [{"type": "value_changed", "target": 23, "value": "阿青"}], "nodes": {"23": {"value": "阿青"}}, "echoes": {"43": "阿青"}}},
+        {"id": "submit", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "submit"}], "expect": {"events": [{"type": "submit", "target": 23, "value": "阿青"}], "nodes": {"23": {"value": "阿青"}}, "echoes": {"44": "阿青"}}}
+      ]
+    },
+    {
+      "id": "SR-04/ime",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus_state": "Selected"}},
+        {"id": "enter", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}], "expect": {"events": [], "focus_state": "Editing"}},
+        {"id": "compose", "ops": [{"op": "ime_preedit", "text": "未定"}], "expect": {"events": [], "focus_state": "Composing", "nodes": {"23": {"value": "小雨"}}}},
+        {"id": "deny", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write", "value": "阿青"}, {"op": "semantic_action", "target": 23, "action": "Click", "request": "submit"}], "expect": {"events": [], "focus_state": "Composing", "nodes": {"23": {"value": "小雨"}}}}
+      ]
+    },
+    {
+      "id": "SR-04/password_long",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "prepare", "ops": [{"op": "set_active", "target": 124, "active": false}, {"op": "patch", "target": 23, "component": "UiInputField", "fields": {"content_type": "Password", "private_text_ref": "long.text", "on_value_changed": "None", "on_submit": "None"}}], "expect": {"events": [], "nodes": {"23": {"role": "PasswordInput", "name": "密码", "is_password": true}}, "private_probe": "long"}},
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 23, "focus_state": "Selected", "private_probe": "long"}},
+        {"id": "enter", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "long"}},
+        {"id": "compose", "ops": [{"op": "ime_preedit", "private_text_ref": "long.preedit"}], "expect": {"events": [], "focus_state": "Composing", "private_probe": "long"}},
+        {"id": "deny_composing", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write-ime", "private_text_ref": "long.payload"}], "expect": {"events": [], "focus_state": "Composing", "private_probe": "long"}},
+        {"id": "cancel_preedit", "ops": [{"op": "ime_preedit", "text": ""}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "long"}},
+        {"id": "deny_editing", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write", "private_text_ref": "long.payload"}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "long"}}
+      ]
+    },
+    {
+      "id": "SR-04/password_short",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "prepare", "ops": [{"op": "set_active", "target": 124, "active": false}, {"op": "patch", "target": 23, "component": "UiInputField", "fields": {"content_type": "Password", "private_text_ref": "short.text", "on_value_changed": "None", "on_submit": "None"}}], "expect": {"events": [], "nodes": {"23": {"role": "PasswordInput", "name": "密码", "is_password": true}}, "private_probe": "short"}},
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 23, "focus_state": "Selected", "private_probe": "short"}},
+        {"id": "enter", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "short"}},
+        {"id": "compose", "ops": [{"op": "ime_preedit", "private_text_ref": "short.preedit"}], "expect": {"events": [], "focus_state": "Composing", "private_probe": "short"}},
+        {"id": "deny_composing", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write-ime", "private_text_ref": "short.payload"}], "expect": {"events": [], "focus_state": "Composing", "private_probe": "short"}},
+        {"id": "cancel_preedit", "ops": [{"op": "ime_preedit", "text": ""}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "short"}},
+        {"id": "deny_editing", "ops": [{"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write", "private_text_ref": "short.payload"}], "expect": {"events": [], "focus_state": "Editing", "private_probe": "short"}}
+      ]
+    },
+    {
+      "id": "SR-04/read_only",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "prepare", "ops": [{"op": "patch", "target": 23, "component": "UiInputField", "fields": {"read_only": true}}, {"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 23, "focus_state": "Selected", "nodes": {"23": {"value": "小雨", "read_only": true}}}},
+        {"id": "deny", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}, {"op": "semantic_action", "target": 23, "action": "SetValue", "request": "write", "value": "阿青"}], "expect": {"events": [], "focus_state": "Selected", "nodes": {"23": {"value": "小雨"}}}}
+      ]
+    },
+    {
+      "id": "SR-05/disabled",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_loss"}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 21}], "expect": {"events": [], "focus": 21}},
+        {"id": "invalidate", "ops": [{"op": "patch", "target": 21, "component": "UiCanvasGroup", "fields": {"interactable": false}}], "expect": {"events": [], "focus": 22, "focus_state": "Selected", "nodes": {"21": {"enabled": false, "mutable_actions": []}}}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "stale", "node_from": "before_loss"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 21}], "expect": {"events": [], "focus": 22, "nodes": {"21": {"enabled": false, "mutable_actions": []}}}}
+      ]
+    },
+    {
+      "id": "SR-05/edit_clipped",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 23, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 23, "focus_state": "Selected"}},
+        {"id": "enter", "ops": [{"op": "semantic_action", "target": 23, "action": "Click", "request": "edit"}], "expect": {"events": [], "focus_state": "Editing"}},
+        {"id": "compose", "ops": [{"op": "ime_preedit", "text": "未定"}], "expect": {"events": [], "focus_state": "Composing"}},
+        {"id": "clip", "ops": [{"op": "patch", "target": 23, "component": "RectTransform", "fields": {"anchored_position": [320, -160]}}], "expect": {"events": [], "absent": [23], "focus": 22, "focus_state": "Selected", "committed": {"23": "小雨"}, "composing": false}}
+      ]
+    },
+    {
+      "id": "SR-05/hidden",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_loss"}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 21}], "expect": {"events": [], "focus": 21}},
+        {"id": "invalidate", "ops": [{"op": "set_active", "target": 21, "active": false}], "expect": {"events": [], "focus": 22, "focus_state": "Selected", "absent": [21]}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "stale", "node_from": "before_loss"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 21}], "expect": {"events": [], "focus": 22, "absent": [21]}}
+      ]
+    },
+    {
+      "id": "SR-05/image_mask",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "resident", "ops": [{"op": "set_active", "target": 32, "active": true}, {"op": "sync_mask_assets"}], "expect": {"events": [], "absent": [33], "nodes": {"34": {"role": "Button", "name": "边", "bounds": [350, 144, 8, 8]}}, "save_nodes": "mask_ready"}},
+        {"id": "missing", "ops": [{"op": "set_mask_binding_missing", "target": 32}, {"op": "sync_mask_assets"}], "expect": {"events": [], "absent": [33, 34]}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 34, "action": "Click", "request": "stale", "node_from": "mask_ready"}], "expect": {"events": [], "absent": [33, 34]}}
+      ]
+    },
+    {
+      "id": "SR-05/modal",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_modal"}},
+        {"id": "open", "ops": [{"op": "set_active", "target": 30, "active": true}, {"op": "set_modal", "canvas": 10, "panel": 30}], "expect": {"events": [], "absent": [20, 21, 22, 23], "nodes": {"31": {"role": "Button", "name": "确认"}}, "focus": 31}},
+        {"id": "reject_excluded", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "excluded", "node_from": "before_modal"}], "expect": {"events": [], "absent": [20, 21, 22, 23], "focus": 31}}
+      ]
+    },
+    {
+      "id": "SR-05/rect_clipped",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_loss"}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 21}], "expect": {"events": [], "focus": 21}},
+        {"id": "invalidate", "ops": [{"op": "patch", "target": 21, "component": "RectTransform", "fields": {"anchored_position": [320, -64]}}], "expect": {"events": [], "focus": 22, "focus_state": "Selected", "absent": [21]}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "stale", "node_from": "before_loss"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 21}], "expect": {"events": [], "focus": 22, "absent": [21]}}
+      ]
+    },
+    {
+      "id": "SR-05/scroll_clipped",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_loss"}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 21}], "expect": {"events": [], "focus": 21}},
+        {"id": "invalidate", "ops": [{"op": "wheel", "position": [80, 120], "lines": [0, -16]}], "expect": {"events": [], "focus": 22, "focus_state": "Selected", "absent": [20, 21]}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "stale", "node_from": "before_loss"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 21}], "expect": {"events": [], "focus": 22, "absent": [20, 21]}}
+      ]
+    },
+    {
+      "id": "SR-05/transparent",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "select", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 21, "save_nodes": "before_loss"}},
+        {"id": "hold", "ops": [{"op": "confirm_input", "source": "keyboard", "phase": "down", "target": 21}], "expect": {"events": [], "focus": 21}},
+        {"id": "invalidate", "ops": [{"op": "patch", "target": 21, "component": "UiCanvasGroup", "fields": {"alpha": 0}}], "expect": {"events": [], "focus": 22, "focus_state": "Selected", "absent": [21]}},
+        {"id": "reject_old", "ops": [{"op": "semantic_action", "target": 21, "action": "Click", "request": "stale", "node_from": "before_loss"}, {"op": "confirm_input", "source": "keyboard", "phase": "up", "target": 21}], "expect": {"events": [], "focus": 22, "absent": [21]}}
+      ]
+    },
+    {
+      "id": "SR-06/editor_shell",
+      "hosts": ["editor"],
+      "steps": [
+        {"id": "ready", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "save_nodes": "ready"}},
+        {"id": "scene_selection", "ops": [{"op": "select_scene_entity", "target": 1}, {"op": "release_game_input"}], "expect": {"events": [], "editor_selection": 1}},
+        {"id": "no_focus_steal", "ops": [{"op": "semantic_action", "target": 21, "action": "Focus", "request": "outside-game-focus"}, {"op": "semantic_action", "target": 20, "action": "Click", "request": "unqualified", "node_from": "ready"}], "expect": {"events": [], "editor_selection": 1, "game_input_captured": false}},
+        {"id": "shell_shortcut", "ops": [{"op": "editor_shortcut", "action": "Save"}], "expect": {"events": [], "editor_action": "Save", "editor_selection": 1, "game_input_captured": false}}
+      ]
+    },
+    {
+      "id": "SR-06/frame_debugger",
+      "hosts": ["editor"],
+      "steps": [
+        {"id": "ready", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "save_nodes": "ready"}},
+        {"id": "gate", "ops": [{"op": "set_game_state", "state": "FrameDebuggerFrozen"}], "expect": {"events": [], "no_game_actions": true}},
+        {"id": "reject_gated", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "gated", "node_from": "ready"}], "expect": {"events": [], "no_game_actions": true}},
+        {"id": "resume", "ops": [{"op": "set_game_state", "state": "Playing"}, {"op": "acquire_game_input"}], "expect": {"events": []}},
+        {"id": "reject_delayed", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "delayed", "node_from": "ready", "use_saved_guard": true}], "expect": {"events": []}}
+      ]
+    },
+    {
+      "id": "SR-06/pause",
+      "hosts": ["editor"],
+      "steps": [
+        {"id": "ready", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "save_nodes": "ready"}},
+        {"id": "gate", "ops": [{"op": "set_game_state", "state": "Paused"}], "expect": {"events": [], "no_game_actions": true}},
+        {"id": "reject_gated", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "gated", "node_from": "ready"}], "expect": {"events": [], "no_game_actions": true}},
+        {"id": "resume", "ops": [{"op": "set_game_state", "state": "Playing"}, {"op": "acquire_game_input"}], "expect": {"events": []}},
+        {"id": "reject_delayed", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "delayed", "node_from": "ready", "use_saved_guard": true}], "expect": {"events": []}}
+      ]
+    },
+    {
+      "id": "SR-06/stop",
+      "hosts": ["editor"],
+      "steps": [
+        {"id": "ready", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "save_nodes": "ready"}},
+        {"id": "gate", "ops": [{"op": "set_game_state", "state": "Stopped"}], "expect": {"events": [], "tree": [], "game_focus_published": false}},
+        {"id": "reject_gated", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "gated", "node_from": "ready"}], "expect": {"events": [], "tree": [], "game_focus_published": false}},
+        {"id": "resume", "ops": [{"op": "set_game_state", "state": "Playing"}, {"op": "acquire_game_input"}], "expect": {"events": []}},
+        {"id": "reject_delayed", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "delayed", "node_from": "ready", "use_saved_guard": true}], "expect": {"events": []}}
+      ]
+    },
+    {
+      "id": "SR-06/window_and_scene",
+      "hosts": ["editor", "player"],
+      "steps": [
+        {"id": "ready", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "focus"}], "expect": {"events": [], "focus": 20, "save_nodes": "ready"}},
+        {"id": "blur", "ops": [{"op": "set_window_focus", "focused": false}], "expect": {"events": [], "game_focus_published": false}},
+        {"id": "reject_inactive", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "background", "node_from": "ready"}], "expect": {"events": [], "game_focus_published": false}},
+        {"id": "resume", "ops": [{"op": "set_window_focus", "focused": true}, {"op": "acquire_game_input"}], "expect": {"events": []}},
+        {"id": "reject_delayed", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "delayed", "node_from": "ready", "use_saved_guard": true}], "expect": {"events": []}},
+        {"id": "before_refresh", "ops": [{"op": "semantic_action", "target": 20, "action": "Focus", "request": "reacquire"}], "expect": {"events": [], "focus": 20, "save_nodes": "before_refresh"}},
+        {"id": "refresh", "ops": [{"op": "refresh_viewport"}, {"op": "acquire_game_input"}], "expect": {"events": [], "save_nodes": "refreshed"}},
+        {"id": "reject_old_view", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "old-view", "node_from": "before_refresh", "use_saved_guard": true}], "expect": {"events": []}},
+        {"id": "switch", "ops": [{"op": "open_scene", "scene": "assets/canvas-screen-reader/scenes/Empty.mscene.ron"}], "expect": {"events": [], "tree": [], "game_focus_published": false}},
+        {"id": "no_old_tree", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "old-scene", "node_from": "refreshed"}], "expect": {"events": [], "tree": []}},
+        {"id": "return", "ops": [{"op": "open_scene", "scene": "assets/canvas-screen-reader/scenes/Main.mscene.ron"}, {"op": "acquire_game_input"}], "expect": {"events": [], "tree": [{"target": 20, "role": "Button", "name": "开始", "bounds": [56, 56, 100, 32], "enabled": true}, {"target": 21, "role": "CheckBox", "name": "音乐", "bounds": [56, 104, 100, 32], "enabled": true, "toggled": "Off"}, {"target": 22, "role": "Slider", "name": "音量", "bounds": [56, 152, 160, 32], "enabled": true, "min": 0, "max": 10, "step": 2, "value": 4}, {"target": 23, "role": "TextInput", "name": "昵称", "bounds": [56, 200, 160, 24], "enabled": true, "value": "小雨"}], "focus": 20}},
+        {"id": "reject_old_session", "ops": [{"op": "semantic_action", "target": 20, "action": "Click", "request": "old-session", "node_from": "refreshed", "use_saved_guard": true}], "expect": {"events": [], "focus": 20}}
+      ]
+    }
+  ]
+}
