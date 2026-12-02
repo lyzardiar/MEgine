@@ -131,6 +131,10 @@ impl GameInput {
 
 impl EditorState {
     pub(crate) fn flush_game_pointer(&mut self, app: &mut App) {
+        self.flush_game_pointer_observed(app, |_, _| {});
+    }
+
+    pub(crate) fn flush_game_pointer_observed(&mut self, app: &mut App, mut observe: impl FnMut(&me_ecs::World, &CanvasPointerEvent)) {
         self.sync_game_lifecycle(app);
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
@@ -139,6 +143,7 @@ impl EditorState {
                 self.game_input.last_hit = None;
             } else if self.game_live() {
                 let event = self.route_game_pointer(app, slot, position, action);
+                observe(&app.world, &event);
                 if !self.game_captured() { continue; }
                 let input = &mut self.game_input;
                 if let Some(position) = position {
