@@ -7005,6 +7005,12 @@ APK SHA-256 为 `8a01056c8e956915072f8dc4965f073091713c216046775d33abcde47291de4
 APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e1730`。同一无头 AVD 使用 `-gpu host -feature -Vulkan`，附完整启动、ADB 命令、退出码及截图指纹。宿主 Vulkan 的旧驱动崩溃证据保留，复核覆盖由 arm64 真机或更新驱动后的 AVD 承接。[正式 APK 清单](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/candidate.json) · [首轮记录](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/receipt.json) · [设备通过回执](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/after-splash/receipt.json) · [原冻结 Editor 交接](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/editor-handoff-task_c0658a1a.json)
 
 
+## Prefab 变体覆盖来源与写回反馈走查（`task_c0658a1a`）
+
+- 走查记录 `551b865` 随 `f054551` 合入。沿用 `task_1437de99` 的 Windows x64 Release Editor `9ee3cdd` 和六实例夹具，覆盖 [Prefab 变体规格 §2～3](designs/prefab-variants.md) 与 [Apply UE §2～4](designs/prefab-apply-ue.md)。核对 Editor、CLI、交接清单和 12 份夹具相关输入。
+- `python -B scripts/generate-prefab-variants-fixture.py --check` 退出 0。冻结 `me-editor --nographics --verify-prefab-variants <工作树相对输出目录> --prefab-cli <冻结CLI>` 首轮绝对路径被拒绝，退出 1，换相对路径复跑退出 0。PV-01～07 共 28 步、PF-AP-01～06 共 24 条观察通过。三层来源、直接模板与基础还原、单笔撤销重做、只写 V1、冲突重审及原 GUID 重扫通过。恢复色序为 R／Y／Y／C／R／M，两档 Game 帧指纹与上游一致。
+- `880×640` 离屏布局的 200 px Inspector 共 8 组横向溢出 0 px、按钮中心 16/16 命中。变体确认专项沿用 `task_95606711` 的定向日志，本轮源码探针在共享队列中取消。真实分隔条、原生焦点／DPI、系统 IME／剪贴板待批次验证。[实际命令、退出码和证据](../tmp/docs-artifacts/testing-batches/prefab-variants/task_c0658a1a/receipt.json)
+
 ## D12 TCP 传输就绪唤醒（`subtask_a6ce0372`）
 
 - `crates/me-script-dap/src/server.rs` 复用锁定的 `polling 3.11.0`，按监听与连接就绪推进，Engine 输出、停服、主动断开和端点释放通过 poller 通知唤醒。新增 `DapServer::start_with_wake`，在 Engine 入队成功后调用桥接回调。保留回环、TCP_NODELAY、单客户端、队列容量及 10 s 握手、2 s 写入停滞、250 ms 断开刷出期限。
