@@ -105,10 +105,13 @@ fn narrow(replay: &mut Replay<'_>) -> VerifyResult {
         require(replay.editor.state.open_menu == OpenMenu::None, format!("{} picker did not cancel", controls[0]))?;
         replay.assert_state("cancel bound reference picker", &original, history)?;
         replay.inspector_click(controls[1], true)?;
-        require(replay.editor.state.selected == replay.entity(selected), format!("Locate did not select #{selected}"))?;
+        let target = replay.entity(selected).ok_or_else(|| format!("missing Locate target #{selected}"))?;
+        require(replay.editor.state.selected == Some(target), format!("Locate did not select #{selected}"))?;
         replay.assert_state("Locate has zero transactions", &original, history)?;
         replay.select(VERTICAL)?;
     }
+    require(game_status(replay, TARGET)? == [0.0, 1.0], "bound fixture must start at its top edge")?;
+    bound_readouts(replay, "0%")?;
     replay.reveal(TARGET_SLOT[2])?;
     replay.capture("inspector-200-bound.png")?;
     replay.inspector_click(CHECK, true)?;
@@ -201,6 +204,7 @@ fn missing(replay: &mut Replay<'_>) -> VerifyResult {
     require(recovered_position == position, "Undo did not restore the target's effective Game scroll position")?;
     replay.select(VERTICAL)?;
     require(crate::controls_ctx::find_named_rect(&replay.editor.tree(), DIAGNOSTIC).is_none(), "Undo recovery still shows a Missing diagnostic")?;
+    bound_readouts(replay, "0%")?;
     replay.key(KeyCode::KeyY, true);
     replay.select(VERTICAL)?;
     missing_view(replay)?;
@@ -228,6 +232,7 @@ fn missing(replay: &mut Replay<'_>) -> VerifyResult {
     replay.undo_redo("explicit rebind after reopening Missing", &reopened, &after, history)?;
     require(game_status(replay, ALTERNATE)? == [0.0, 0.75], "rebind did not preserve the alternate target's distinct effective position")?;
     replay.select(VERTICAL)?;
+    bound_readouts(replay, "25%")?;
     replay.reveal(TARGET_SLOT[2])?;
     replay.capture("inspector-200-rebound.png")
 }
@@ -240,13 +245,14 @@ fn missing_view(replay: &mut Replay<'_>) -> VerifyResult {
     let WidgetKind::Label { text, font_size } = &node.kind else { return Err("Missing diagnostic is not a label".into()); };
     let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
     replay.step("Missing slot diagnostic", json!({"stable_id": TARGET, "slot_shows_missing": status, "label": text, "rect": coords(bounds), "visible_clip": coords(clip)}));
-    require(status && joined.contains(&format!("Target deleted (#{TARGET}).")) && joined.contains("Pick a target or Clear.") && text.lines().count() > 1
+    require(status && label_in(&tree, "Scrollbar::Mode", "Unavailable") && joined.contains(&format!("Target deleted (#{TARGET}).")) && joined.contains("Pick a target or Clear.") && text.lines().count() > 1
         && !node.style.ellipsis && same_rect(bounds, clip) && text.lines().all(|line| crate::kit::measure(line, *font_size, FontKind::Sans) <= bounds.width + EPSILON),
         "Missing message did not retain its ID, reason and repair path within the narrow clip")?;
     let before = replay.snapshot();
     let history = replay.history();
     replay.inspector_click(TARGET_SLOT[1], false)?;
-    require(replay.editor.state.inspected_entity() == replay.entity(VERTICAL), "Missing Locate selected an unrelated target")?;
+    let owner = replay.entity(VERTICAL).ok_or("missing vertical Scrollbar")?;
+    require(replay.editor.state.inspected_entity() == Some(owner), "Missing Locate selected an unrelated target")?;
     replay.assert_state("Missing Locate does not mutate", &before, history)
 }
 
@@ -271,7 +277,8 @@ fn play_stop(replay: &mut Replay<'_>) -> VerifyResult {
         replay.assert_state("Play click leaves author values and history", &author, live_history)?;
     }
     replay.inspector_click(TARGET_SLOT[1], true)?;
-    require(replay.editor.state.selected == replay.entity(TARGET), "Locate was not available during Play")?;
+    let target = replay.entity(TARGET).ok_or("missing Play Locate target")?;
+    require(replay.editor.state.selected == Some(target), "Locate was not available during Play")?;
     replay.assert_state("Play permits Locate without mutation", &author, live_history)?;
     let before = game_status(replay, TARGET)?;
     let editor = &mut replay.editor;
@@ -310,6 +317,18 @@ fn game_status(replay: &mut Replay<'_>, id: u64) -> Result<[f32; 2], Box<dyn std
     require(status.overflow == [300.0, 300.0], format!("ScrollRect #{id} fixture overflow was {:?}", status.overflow))?;
     replay.step("ScrollRect effective geometry", json!({"id": id, "position": status.normalized_position, "overflow": status.overflow, "offset": status.offset}));
     Ok(status.normalized_position)
+}
+
+fn bound_readouts(replay: &mut Replay<'_>, progress: &str) -> VerifyResult {
+    let tree = replay.editor.tree();
+    let expected = [("Scrollbar::Mode", "Bound".to_owned()), ("Scrollbar::Progress", format!("Progress {progress}")),
+        ("Scrollbar::HandleSize", "Handle Size 25%".to_owned()), ("Scrollbar::Overflow", "Overflow 300 px".to_owned())];
+    for (id, value) in expected {
+        let actual = tree.iter().find_map(|(_, node)| match &node.kind { WidgetKind::Label { text, .. } if node.name == id => Some(text.as_str()), _ => None });
+        replay.step("Inspector effective readout", json!({"control": id, "expected": value, "text": actual}));
+        require(actual == Some(value.as_str()), format!("{id} expected {value:?}, got {actual:?}"))?;
+    }
+    Ok(())
 }
 
 fn pick_entity(replay: &mut Replay<'_>, control: &str, target: u64) -> VerifyResult {

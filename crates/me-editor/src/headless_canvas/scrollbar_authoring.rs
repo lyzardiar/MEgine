@@ -6,7 +6,7 @@ mod replay;
 use super::{Verification, VerifyResult, copy_fixture};
 use me_scene::{CanvasEntityBinding, load_scene_ron, save_scene_ron};
 use replay::{Replay, require};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path, time::{SystemTime, UNIX_EPOCH}};
 
 pub(super) const FLAG: &str = "--verify-canvas-scrollbar-authoring";
