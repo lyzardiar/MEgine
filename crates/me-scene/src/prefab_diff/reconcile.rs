@@ -1,6 +1,6 @@
 use super::{PrefabDiffError as Error, compare_fields, is_root, merge, normalize, placement, project_source};
 use crate::{EntityRecord, PrefabSourceRegistry, SceneAsset, SerializedPrefabLink};
-use crate::prefab_instance::{map_references, reserve_missing_record_ids};
+use crate::prefab_instance::{PrefabSourceRef, PrefabSourceState, PrefabVariantSourceFailure, PrefabVariantSourceIssue, map_references, reserve_missing_record_ids};
 use me_base::Vec2;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -13,6 +13,42 @@ pub struct PrefabReconcileReport {
     pub added_entities: usize,
     pub removed_entities: usize,
     pub rescued_entities: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrefabVariantMaterializationError {
+    #[error(transparent)]
+    Unavailable(#[from] Box<PrefabVariantSourceIssue>),
+    #[error("could not reconcile Prefab variant sources {identities:?}: {source}")]
+    Reconcile { identities: Vec<(PrefabSourceRef, PrefabSourceRef)>, source: Error },
+}
+
+/// Cook only author-scene instances linked to variants. Keep the document intact on failure.
+pub fn materialize_scene_variants(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
+    let root_links: HashMap<_, _> = scene.entities.iter().filter_map(|record| {
+        record.prefab_link.as_ref().filter(|link| record.stable_id == link.instance_root_id).map(|link| (record.stable_id, &link.source))
+    }).collect();
+    let mut roots = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut identities = Vec::new();
+    for link in scene.entities.iter().filter_map(|record| record.prefab_link.as_ref()) {
+        let entry = registry.register(&link.source);
+        if let Some(issue) = &entry.variant_issue { return Err(Box::new(issue.clone()).into()); }
+        let Some(variant) = &entry.variant else { continue; };
+        let source = PrefabSourceRef::from(&variant.source);
+        let base = variant.document.base.clone();
+        let matches_root = root_links.get(&link.instance_root_id).is_some_and(|root_source| {
+            registry.register(root_source).variant.as_ref().is_some_and(|root_variant| PrefabSourceRef::from(&root_variant.source) == source)
+        });
+        if !matches_root {
+            let reason = format!("missing or mismatched instance root {}", link.instance_root_id);
+            return Err(Box::new(PrefabVariantSourceIssue { variant: source, base,
+                failure: PrefabVariantSourceFailure::Direct(PrefabSourceState::InvalidAsset { reason }) }).into());
+        }
+        roots.insert(link.instance_root_id);
+        if seen.insert(source.clone()) { identities.push((source, base)); }
+    }
+    reconcile_selected_prefabs(scene, registry, &roots).map_err(|source| PrefabVariantMaterializationError::Reconcile { identities, source })
 }
 
 /// Reconcile author records in place. Unavailable sources retain their materialized records and links.
