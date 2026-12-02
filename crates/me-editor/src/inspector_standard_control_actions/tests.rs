@@ -53,6 +53,123 @@ impl Editor {
 }
 
 #[test]
+fn standard_inspector_scrollbar_axis_preserves_custom_size_and_uses_one_undo() {
+    use me_scene::{ScrollbarAxis, TransactionLog};
+    let mut ed = Editor::new();
+    let owner = ed.create("Menu_CreateUiScrollbar");
+    let handle = Slot::ScrollbarHandle.resolve(&ed.app.world, owner).unwrap();
+    let depth = |ed: &Editor| ed.app.world.resource::<TransactionLog>().undo_len();
+    let root_rect = |ed: &Editor| *ed.app.world.get::<RectTransform>(owner).unwrap();
+    let handle_rect = |ed: &Editor| *ed.app.world.get::<RectTransform>(handle).unwrap();
+    let initial_depth = depth(&ed);
+    let horizontal = (root_rect(&ed), handle_rect(&ed));
+    ed.command("Drop_ScrollbarAxis");
+    assert!(scrollbar_picker_key(winit::keyboard::KeyCode::End, &mut ed.state, &mut ed.app));
+    assert!(scrollbar_picker_key(winit::keyboard::KeyCode::Enter, &mut ed.state, &mut ed.app));
+    assert_eq!(depth(&ed), initial_depth + 1);
+    let vertical = crate::canvas_ops::scrollbar::scrollbar_template_rects(ScrollbarAxis::Vertical);
+    assert_eq!((root_rect(&ed), handle_rect(&ed)), vertical);
+    assert_eq!(ed.undo(), "Change Scrollbar Axis");
+    assert_eq!((root_rect(&ed), handle_rect(&ed)), horizontal);
+    ed.redo();
+    ed.command("Drop_ScrollbarAxis");
+    ed.command("StandardCanvasPick_Drop_ScrollbarAxis_1");
+    assert_eq!(depth(&ed), initial_depth + 1);
+    ed.app.world.get_mut::<RectTransform>(owner).unwrap().size_delta = [38.0, 340.0];
+    ed.command("Drop_ScrollbarAxis");
+    ed.command("StandardCanvasPick_Drop_ScrollbarAxis_0");
+    assert_eq!(root_rect(&ed).size_delta, [38.0, 340.0]);
+    assert_eq!(handle_rect(&ed), horizontal.1);
+    ed.undo();
+    assert_eq!(root_rect(&ed).size_delta, [38.0, 340.0]);
+    assert_eq!(handle_rect(&ed), vertical.1);
+}
+
+#[test]
+fn standard_inspector_scrollbar_bindings_preserve_identity_and_focus() {
+    use me_scene::{CanvasBindingError, ScrollRect, TransactionLog};
+    let mut ed = Editor::new();
+    let first = ed.create("Menu_CreateUiScrollView");
+    let canvas = canvas_ancestor(&ed.app.world, first).unwrap();
+    ed.select(canvas);
+    let second = ed.create("Menu_CreateUiScrollView");
+    ed.select(canvas);
+    let owner = ed.create("Menu_CreateUiScrollbar");
+    ed.command("Drop_ScrollbarAxis");
+    ed.command("StandardCanvasPick_Drop_ScrollbarAxis_1");
+    ed.field("Input_ScrollbarValue", "0.6");
+    let slot = Slot::ScrollbarScrollRect;
+    let previous = |ed: &Editor| slot.binding(&ed.app.world, owner).unwrap();
+    let depth = |ed: &Editor| ed.app.world.resource::<TransactionLog>().undo_len();
+    let initial_depth = depth(&ed);
+    let slot_id = "Slot_ScrollbarScrollRect";
+    ed.command(slot_id);
+    ed.command(&format!("StandardCanvasPick_{slot_id}_{}", first.to_bits()));
+    assert_eq!(slot.resolve(&ed.app.world, owner), Ok(first));
+    assert_eq!(depth(&ed), initial_depth + 1);
+    assert_eq!(ed.state.canvas_controls.focus.as_deref(), Some(slot_id));
+    ed.command(slot_id);
+    ed.command(&format!("StandardCanvasPick_{slot_id}_{}", first.to_bits()));
+    assert_eq!(depth(&ed), initial_depth + 1);
+
+    ed.command(slot_id);
+    assert!(picker_entries(&ed.state, &ed.app, slot_id).unwrap().iter().any(|entry| matches!(entry,
+        MenuEntry::Item { id, enabled: true, .. } if id.ends_with(&second.to_bits().to_string()))));
+    ed.app.world.get_mut::<ScrollRect>(second).unwrap().vertical = false;
+    ed.command(&format!("StandardCanvasPick_{slot_id}_{}", second.to_bits()));
+    assert_eq!(slot.resolve(&ed.app.world, owner), Ok(first));
+    assert_eq!(depth(&ed), initial_depth + 1);
+    assert_eq!(scrollbar_rejected_pick(&ed.state, owner, slot), Some("Vertical axis is off. Enable it or pick another target."));
+    assert!(scrollbar_rejected_pick(&ed.state, owner, Slot::ScrollbarHandle).is_none());
+    ed.command(slot_id);
+    assert!(scrollbar_picker_key(winit::keyboard::KeyCode::Escape, &mut ed.state, &mut ed.app));
+    assert_eq!(ed.state.canvas_controls.focus.as_deref(), Some(slot_id));
+    assert_eq!(depth(&ed), initial_depth + 1);
+    ed.app.world.get_mut::<ScrollRect>(second).unwrap().vertical = true;
+    assert!(drop_entity(&mut ed.state, &mut ed.app, slot_id, second));
+    assert_eq!(slot.resolve(&ed.app.world, owner), Ok(second));
+    assert_eq!(depth(&ed), initial_depth + 2);
+    assert!(scrollbar_rejected_pick(&ed.state, owner, slot).is_none());
+    ed.undo();
+    assert_eq!(slot.resolve(&ed.app.world, owner), Ok(first));
+    ed.redo();
+    assert_eq!(slot.resolve(&ed.app.world, owner), Ok(second));
+
+    let before_play = *ed.app.world.get::<UiScrollbar>(owner).unwrap();
+    ed.state.is_playing = true;
+    ed.command("Chk_ScrollbarHeaderInteractable");
+    ed.command("Btn_ScrollbarScrollRectClear");
+    ed.command(slot_id);
+    assert_eq!(ed.state.open_menu, OpenMenu::None);
+    assert!(drop_entity(&mut ed.state, &mut ed.app, slot_id, first));
+    assert!(edit_field(&mut ed.state, &mut ed.app, owner, "Input_ScrollbarValue", "0.8"));
+    assert_eq!(ed.app.world.get::<UiScrollbar>(owner), Some(&before_play));
+    assert_eq!(depth(&ed), initial_depth + 2);
+    ed.state.is_playing = false;
+
+    ed.app.world.get_mut::<ScrollRect>(second).unwrap().enabled = false;
+    assert!(scrollbar_binding_issue(&ed.app.world, owner, slot).unwrap().contains("disabled"));
+    ed.command("Btn_ScrollbarScrollRectPing");
+    assert_eq!(ed.state.selected, Some(second));
+    assert_eq!(ed.state.focus_panel, FocusPanel::Hierarchy);
+    ed.select(owner);
+    ed.remove(second);
+    let Binding::Missing(id) = previous(&ed) else { panic!("expected stable Missing binding"); };
+    assert_eq!(slot.resolve(&ed.app.world, owner), Err(CanvasBindingError::Missing(id)));
+    assert!(scrollbar_binding_issue(&ed.app.world, owner, slot).unwrap().contains(&format!("#{id}")));
+    ed.command("Btn_ScrollbarScrollRectClear");
+    assert_eq!(previous(&ed), Binding::Unassigned);
+    assert_eq!(depth(&ed), initial_depth + 4);
+    assert_eq!(ed.state.canvas_controls.focus.as_deref(), Some(slot_id));
+    assert_eq!(value(&ed.app.world, owner, "Input_ScrollbarValue").as_deref(), Some("0.6"));
+    assert_eq!(ed.undo(), "Clear Scrollbar Reference");
+    assert_eq!(previous(&ed), Binding::Missing(id));
+    ed.undo();
+    assert!(previous(&ed).resolve(&ed.app.world).is_some());
+    assert_eq!(me_scene::CanvasEntityBinding::Entity(id), previous(&ed).status(&ed.app.world));
+}
+
+#[test]
 fn standard_inspector_slider_one_transaction_for_range_axis_and_scrub() {
     let mut ed = Editor::new();
     let owner = ed.create("Menu_CreateUiSlider");

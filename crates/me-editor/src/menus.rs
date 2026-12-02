@@ -78,6 +78,7 @@ pub fn attach_active_popover(
             (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
+            if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
             let anchor = if let Some(anchor) = crate::inspector_2d::inspector_ui_mask_actions::picker_anchor(state, picker) { anchor }
                 else if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
                 else if picker.starts_with("RigSourceMore_") { "Slot_RigSourceSprite" }

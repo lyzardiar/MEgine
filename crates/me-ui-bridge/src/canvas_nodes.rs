@@ -51,7 +51,7 @@ impl CanvasFrame {
                 let mut placement = self.auto_layout.placements.get(&entity).copied();
                 let grouped = self.auto_layout.slots.contains_key(&entity);
                 let driven = grouped || (0..2).any(|axis| {
-                    self.layout_axis(entity, axis).is_some_and(|info| info.source == CanvasLayoutAxisSource::SelfFitter)
+                    self.layout_axis(entity, axis).is_some_and(|info| matches!(info.source, CanvasLayoutAxisSource::SelfFitter | CanvasLayoutAxisSource::AspectRatioFitter))
                 }) || self.auto_layout.cycle_fallbacks.contains(&entity);
                 if grouped && let Some(rect) = authored_rect.filter(|_| scrolls.legacy_contents.contains(&entity)) {
                     // Legacy grouped content uses the authored position as its offset from the slot.

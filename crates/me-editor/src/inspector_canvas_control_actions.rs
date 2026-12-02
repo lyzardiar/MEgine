@@ -242,6 +242,9 @@ pub(crate) fn is_descendant(world: &World, mut e: Entity, root: Entity) -> bool 
 
 pub(crate) fn slot_by_id(id: &str) -> Option<Slot> { SLOTS.iter().find(|(_, key, _, _)| *key == id).map(|s| s.0) }
 pub(crate) fn validate(world: &World, e: Entity, slot: Slot, target: Entity) -> Result<(), &'static str> {
+    if matches!(slot, Slot::ScrollbarHandle | Slot::ScrollbarScrollRect) {
+        return slot.validate_target(world, e, target).map_err(|_| "Incompatible Scrollbar reference");
+    }
     let root = canvas_ancestor(world, e).ok_or("Host has no Canvas")?;
     if canvas_ancestor(world, target) != Some(root) { return Err("Target is outside this Canvas"); }
     if matches!(slot, Slot::ScrollViewport | Slot::ScrollContent) && world.get::<RectTransform>(target).is_none() { return Err("Target has no RectTransform"); }

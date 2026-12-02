@@ -17,6 +17,9 @@ MARKER = ".canvas-inline-fixture"
 SPRITE_META = Path("assets/Sprites/Geometry.png.meta")
 ATLAS = Path("assets/Sprites/Inline.spriteatlas.ron")
 CACHE = Path("Library/Cache/sprite-atlas/generations")
+SCENES = Path("assets/scenes")
+LIVE_LINK_MATRIX = SCENES / "LinkMatrix.mscene.ron"
+LEGACY_LINK_MATRIX = SCENES / "LinkMatrixLegacy33.mscene.ron"
 CHECKPOINTS = json.loads((FIXTURE / "truth.json").read_text(encoding="utf-8"))
 CASES = CHECKPOINTS["cases"]
 PROFILES = CHECKPOINTS["profiles"]
@@ -59,7 +62,7 @@ def guarded_project(path, existing):
 
 def font_probes():
     texts = []
-    for match in re.finditer(r'text: ("(?:[^"\\]|\\.)*")', read(FIXTURE / "assets/scenes/LinkMatrix.mscene.ron")):
+    for match in re.finditer(r'text: ("(?:[^"\\]|\\.)*")', read(FIXTURE / LIVE_LINK_MATRIX)):
         texts.append(json.loads(match[1]))
     for case in CASES.values():
         for step in case["steps"]:
@@ -71,8 +74,8 @@ def prepare(project, profile):
     project = guarded_project(project, existing=False)
     project.mkdir(parents=True)
     start = "InlineMixed" if profile == "IS" else "LinkMatrix"
-    copy_scenes = {"LinkMatrix"} if profile == "LK" else {
-        scene for case_id, case in CASES.items() if case_id.startswith("IS")
+    copy_scenes = {
+        scene for case_id, case in CASES.items() if case_id.startswith(profile + "-")
         for scene in [case["scene"], *(step.get("scene", case["scene"]) for step in case["steps"])]
     }
     settings_dir = project / "ProjectSettings"
@@ -102,7 +105,7 @@ def prepare(project, profile):
     else:
         shutil.copytree(FIXTURE / "assets/Sprites", project / "assets/Sprites")
 
-    scenes = project / "assets/scenes"
+    scenes = project / SCENES
     scenes.mkdir()
     for scene in sorted(copy_scenes):
         for suffix in (".mscene.ron", ".mscene.ron.meta"):
@@ -287,6 +290,18 @@ def check_inputs():
          "FA reference advances changed")
     need(set(CASES) == {f"{prefix}-{i:02}" for prefix, count in (("IS", 6), ("LK", 10)) for i in range(1, count + 1)},
          "missing or unexpected case")
+    live = read(FIXTURE / LIVE_LINK_MATRIX)
+    legacy = read(FIXTURE / LEGACY_LINK_MATRIX)
+    need("schema_version: 34," in live and "rich_text: true" in live and "ui_text_links: Some" in live,
+         "LK live matrix requires v34 and authored rich-text links")
+    need("schema_version: 33," in legacy and "Txt_LegacyLiteral" in legacy,
+         "LK literal control requires the v33 matrix")
+    need(CASES["LK-09"]["scene"] == LEGACY_LINK_MATRIX.name.removesuffix(".mscene.ron")
+         and all(case["scene"] == LIVE_LINK_MATRIX.name.removesuffix(".mscene.ron")
+                 for case_id, case in CASES.items() if case_id.startswith("LK-") and case_id != "LK-09"),
+         "LK-09 must use the v33 matrix and other LK cases must use the live v34 matrix")
+    need(all(step.get("reset_scene") is True for step in CASES["IS-03"]["steps"] if step["actions"]),
+         "IS-03 input branches require fresh scene state")
     sidecars = list(FIXTURE.rglob("*.meta"))
     guids = set()
     for sidecar in sidecars:
@@ -302,7 +317,7 @@ def check_inputs():
     for case_id, case in CASES.items():
         need(len(case["steps"]) == len({step["name"] for step in case["steps"]}), f"duplicate checkpoints in {case_id}")
         for step in case["steps"]:
-            scene = FIXTURE / "assets/scenes" / (step.get("scene", case["scene"]) + ".mscene.ron")
+            scene = FIXTURE / SCENES / (step.get("scene", case["scene"]) + ".mscene.ron")
             need(scene.is_file(), f"missing scene: {scene}")
     from PIL import Image
     with Image.open(FIXTURE / SPRITE_META.with_suffix("")) as image:
