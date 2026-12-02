@@ -6452,3 +6452,11 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 320×180 和 1280×720 各自记录 `ZeroFill=0`、`EmptyText=0`、`ZeroGroupImage=0`、`ZeroParameters=1`。混合画面每档都是 1 层，原汇总误将两档混合值的合计 2 写入三个空覆盖计数。修正索引只更新 `zero_fill_layers`、`empty_text_layers`、`alpha_zero_layers`，零偏移 Shadow 单独留在主体证据。
 - `scripts/verify-canvas-empty-coverage.py` 复核随后调用未改动的原版 `--compare`。定向驱动退出 0，`CGE-UE-06` 所有原断言通过。原版整组退出 1，其余用例缺少该输入范围之外的观测或抓帧。旧 `zero_fill_layers=2` 失败回执和原抓帧均保留，单独篡改生产计数的负例退出 1。
 - 复跑用 `python -B scripts/verify-canvas-empty-coverage.py --candidate <candidate.json> --producer <producer receipt.json> --captures <原 captures.json> --previous-compare <task_18023c95 原版失败 receipt.json> --out <CGE 证据根下的新目录>`。实际命令和证据位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_b6c4a67f/final/receipt.json`，修正输入为同目录 `captures.json`。正式 IM／CGE 联验由 `task_3f81d152` 复用该取证，合入 `task_caf3f237` 的修正后继续。
+
+## 2D 相机堆叠主屏计划、世界合成与帧调试（`subtask_85f507a2`）
+
+- `crates/me-render/src/camera_stack_2d.rs` 和 `camera_stack_2d/` 提供运行时组件、主屏计划、诊断及提交接口。调用方提供候选实体的文档稳定 ID、层级顺序、活动状态和目标分类，提供世界及光照实体的场景层，并按计划顺序准备各相机的 WorldSpace／ScreenSpaceCamera 画布包及一个全局 Overlay 包。由 `plan_camera_stack_2d` 使用设备限制构建计划，常规渲染和 `capture_camera_stack_2d` 共用 `CameraStackDrawInput2D`。
+- `frame_2d.rs`、`frame_camera.rs` 和 `pixel_perfect.rs` 复用 2D 有序世界流、画布效果及整数视口。`frame_debugger.rs` 使用同一计划逐步回放。`FrameCaptureReport::camera_stack_pass` 从已序列化的提交标签读取稳定相机身份、次序和阶段，附件字段保留实际 Load／Clear 及无深度附件状态。
+- 单包定向 7 通过、0 失败，退出 0。命令 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- camera_stack_ frame_debug_2d_ pixel_perfect --test-threads=1`。覆盖 CS-01／03／04 的渲染与计划侧条件、CS-06 的辅助目标排除及按成员提交、CS-09 的离屏截断回放。320×180 和 400×240 的常规帧与末步回放最大通道差均为 0，并核对 UNORM 目标、三段中间色、全局 Canvas 前后颜色、混合世界流顺序及逐相机光照。Base 一次颜色 Clear，Overlay 均 Load。有深度时逐相机清除到 1.0，无深度时报告无附件。
+- 主工作区证据 `tmp/docs-artifacts/testing-batches/camera-stack-2d/subtask_85f507a2/me-render.log` 的 SHA-256 为 `9f14cccf987a8ff0575ebb2e91a54c1bd6cbd870a284fea494c0ab31cca22ac4`。同目录 `verify-managed.ps1` 复用共享 `target/` 在受管队列内执行定向命令。
+- 集成批次需接入 Editor／Player 主屏与输入归属、场景往返，并在同一 Release 候选复验 CS-01～09。重点核对宿主在 Resize、零尺寸和成员恢复后共同更新计划与输入，以及辅助生产前序和 Base 回退时的画布筛选。
