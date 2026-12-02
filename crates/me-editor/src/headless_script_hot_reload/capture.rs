@@ -6,7 +6,7 @@ use me_ui::{DockNode, DockTab};
 use serde_json::json;
 
 pub(super) fn rejection(report: &mut Report, replay: &mut Replay, entity: Entity, slot: u32) {
-    let size = [1280, 720];
+    let size = [1280, 1080];
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("HR-02 offscreen GPU");
     let target = OffscreenCaptureTarget::new(&gpu, size[0], size[1]);
     let mut compositor = EditorCompositor::new(gpu.clone(), target.format);
