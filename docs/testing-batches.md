@@ -29,7 +29,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 - `crates/me-ui-bridge/src/{canvas.rs,canvas_content_fit.rs,canvas_font.rs,canvas_text_links.rs,canvas_draw.rs,canvas_draw/stream.rs,canvas_a11y/semantics.rs,canvas_inline_sprites.rs}` 共用作者解析和塑形。导出 `CanvasFrame::inline_sprite_probes`、`text_semantics`，配合已有 `text_command_metrics`、`text_link_segments` 核对精灵盒、来源、代际、基线、首选尺寸和链接分片。
 - `crates/me-editor/src/{canvas_preview.rs,canvas_clip_ghost.rs}` 与 `crates/me-player/src/presentation.rs` 发布实际采样。Editor 随现有 Sprite 资产代际换代，Player 轮询切片、源和图集页。沿 Canvas 实际绘制流复用裁剪、遮罩和采样器，精灵继承文字与组 Alpha，缺片为透明中心和白色边框。
-- 定向复跑命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- canvas_inline_sprites --nocapture`。用共用夹具在两档尺寸检查 IS-01～05 的拟合、像素、链接、名称、输入隔离和资源恢复。临时证据存 `tmp/docs-artifacts/canvas-inline-bridge/`。
+- `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short` 和同参数的 `-p me-player --bin me-player` 均退出 0。夹具静态检查覆盖 16 个用例、54 个检查点和 10 个侧车。类型检查与夹具回执的 SHA-256 为 `d6b90515b41fc1e0aead4e6517b4949fc7ce15a677dd4404fc4e9f40060fd991`。
+- 定向复跑命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- canvas_inline_sprites canvas_text_links a11y_tree_order_names_roles_bounds_and_host_composition --nocapture`。用共用夹具在两档尺寸检查 IS-01～05 的拟合、像素、链接、名称、输入隔离和资源恢复。临时证据存 `tmp/docs-artifacts/canvas-inline-bridge/`。
 - **待固定候选验证。** `task_57e18577` 在同源 Release Editor Game、Player、隔离发布包上对账两个分辨率。重点复跑图集重打包、增量资源观察、独立包及 IS-06／LK-01～10 的宿主行为。规格见 [Canvas 内联精灵 §2～5](designs/canvas-text-inline-sprites.md)。
 
 ## Canvas 内联精灵｜共用夹具与逐项真值（`task_74912547`）

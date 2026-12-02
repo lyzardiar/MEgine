@@ -19,7 +19,7 @@ struct Project(PathBuf);
 
 impl Project {
     fn copy() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
         let project = Self(root.join(format!("tmp/docs-artifacts/canvas-inline-bridge/{}-{}", std::process::id(), NEXT_PROJECT.fetch_add(1, Ordering::Relaxed))));
         let fixture = root.join("assets/canvas-text-inline-sprites");
         for path in ["meproject.ron", SPRITE, "assets/Sprites/Geometry.png.meta", "assets/Sprites/Inline.spriteatlas.ron", "assets/Sprites/Inline.spriteatlas.ron.meta"] {
