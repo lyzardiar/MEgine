@@ -8,6 +8,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 - 合入作者表单 `5d85192`、稳定切片与采样反馈 `b77967b`、无头输入 `8f6c1c6`，同步 `rewrite/v2@2b68222`。主要入口为 `crates/me-editor/src/inspector_2d/inline_sprites.rs`、`inspector_2d/inline_sprites/`、`inspector_inline_sprite_assets.rs` 与 `headless_canvas/inline_sprite_authoring/`。插入标记和新绑定共一笔，尺寸、alt、重绑和清空逐次提交，失效时保留原引用，Play／Pause 禁止作者写入。
 - 沿用子单 200 px 无头输入回放，原始报告退出 0，8 个检查点通过，42 次控件中心输入。已比对 9 个作者入口源码指纹，回放源码和内联精灵夹具 Git 差异为空。报告存于主工作区 `tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/debug-retry/replay/inline-sprite-inspector.json`，SHA-256 `6845aa16b6d34184f7a5d991fd1328334279828d5686b27eeecdb895c742b002`。
+- 合流提交 `4a0fb29` 在共享缓存上通过 Editor 定向 **5/5**，退出 0。运行 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- inspector_2d::inline_sprites::tests inspector_inline_sprite_assets::tests --test-threads=1`。覆盖 200 px 布局、事务往返、非法零笔、Play／Stop、稳定切片移动或替换重验和实际离屏采样反馈。主工作区回执为 `tmp/docs-artifacts/testing-batches/task_a0eb0274/editor-tests.log`，SHA-256 `6ac62f80fa887a1a6fecc74545be397ef014527d14049cb8739099fc7a3e4c33`。
 - 正式批次由 `task_57e18577` 固定同源 Release Editor／Player／CLI，执行两档 IS-01～06、LK-01～10 和独立 Cook 包。重点核对图集热换页、源回退、占位与恢复时的像素、几何及语义，再将回执与同一 Editor 交给 `task_a708c34d`。
 
 ## Canvas 内联精灵｜Inspector 表单与作者事务（`subtask_7d353316`）
