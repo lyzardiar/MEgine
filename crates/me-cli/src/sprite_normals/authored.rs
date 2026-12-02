@@ -125,7 +125,8 @@ impl AuthoredSprites {
             match mode {
                 Collection::Legacy => authored.collect_motions(project, sprites, &mut world, &drivers)?,
                 Collection::Windows(_) => authored.collect_strict_motions(project, sprites, &mut world, &drivers).map_err(BuildError::AnimationPreflight)?,
-                Collection::Web => authored.collect_strict_motions(project, sprites, &mut world, &drivers)?,
+                Collection::Web => authored.collect_strict_motions(project, sprites, &mut world, &drivers)
+                    .map_err(|error| format!("AnimationAssetPreflightFailed: {error}"))?,
             }
         }
         Ok(authored)
