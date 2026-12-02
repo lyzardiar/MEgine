@@ -57,7 +57,7 @@ impl ParticleQuerySnapshot2D {
             let frame = TransformFrame::new(node.matrix, &local);
             if !node.active { continue; }
             let row = world.entity(entity);
-            let collider = row.get::<Collider2D>().copied();
+            let collider = row.get::<Collider2D>();
             let tilemap = row.get::<TilemapCollider2D>().copied();
             let body_enabled = particle_body_enabled(world, entity);
             disabled += usize::from(collider.is_some_and(|c| !c.enabled || !body_enabled));
@@ -67,7 +67,7 @@ impl ParticleQuerySnapshot2D {
                 geometry.chunks.iter().map(|(key, chunk)| (*key, chunk.revision)).collect());
             let layer = row.get::<crate::SceneLayer>().map_or(0, |layer| layer.0);
             sources.push(SnapshotSource { entity, order, matrix: node.matrix.to_cols_array().map(f32::to_bits),
-                local_scale: local.scale.map(f32::to_bits), collider, tilemap, chunks, layer });
+                local_scale: local.scale.map(f32::to_bits), collider: collider.cloned(), tilemap, chunks, layer });
         }
         sources.sort_unstable_by_key(|source| (source.order, source.entity.to_bits()));
         (sources, disabled)

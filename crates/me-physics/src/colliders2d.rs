@@ -17,7 +17,7 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    pub fn collider(config: Collider2D, group: u32) -> Self {
+    pub fn collider(config: &Collider2D, group: u32) -> Self {
         Self {
             friction: finite_or(config.friction, 0.5).max(0.0),
             restitution: finite_or(config.restitution, 0.1).clamp(0.0, 1.0),
@@ -66,14 +66,14 @@ impl Surface {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 pub(crate) enum Geometry {
     Single(ColliderShape2D),
     Chunk { revision: u64, signed_scale: Vec2, mode: TileColliderGeometryMode },
 }
 
 impl Geometry {
-    pub fn matches(self, other: Self) -> bool {
+    pub fn matches(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Single(a), Self::Single(b)) => a.same_size(b),
             (Self::Chunk { revision: a, signed_scale: sa, mode: ma }, Self::Chunk { revision: b, signed_scale: sb, mode: mb }) => {
@@ -83,13 +83,14 @@ impl Geometry {
         }
     }
 
-    pub fn build(self, frame: TransformFrame, computed: Option<&ComputedTileColliderChunks2D>, slot: ColliderSlot) -> Option<SharedShape> {
-        let shape = match self {
+    pub fn build(&self, frame: TransformFrame, computed: Option<&ComputedTileColliderChunks2D>, slot: ColliderSlot) -> Option<SharedShape> {
+        let shape = match *self {
             Self::Single(ColliderShape2D::Cuboid { half_extents: [x, y] }) => SharedShape::cuboid(x, y),
             Self::Single(ColliderShape2D::Ball { radius }) => SharedShape::ball(radius),
             Self::Single(ColliderShape2D::CapsuleX { half_height: 0.0, radius } | ColliderShape2D::CapsuleY { half_height: 0.0, radius }) => SharedShape::ball(radius),
             Self::Single(ColliderShape2D::CapsuleX { half_height, radius }) => SharedShape::capsule_x(half_height, radius),
             Self::Single(ColliderShape2D::CapsuleY { half_height, radius }) => SharedShape::capsule_y(half_height, radius),
+            Self::Single(ColliderShape2D::Polygon { .. }) => return None,
             Self::Chunk { mode, signed_scale, .. } => {
                 let ColliderSlot::Chunk(coord) = slot else { return None };
                 return computed?.chunks.get(&coord)?.shape.build(mode, TransformFrame { signed_scale, ..frame });
@@ -105,7 +106,6 @@ pub enum ColliderSlot {
     Chunk([i32; 2]),
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct ColliderSpec {
     pub geometry: Geometry,
     pub surface: Surface,
@@ -113,7 +113,7 @@ pub(crate) struct ColliderSpec {
 }
 
 pub(crate) fn collider_specs(
-    frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<Collider2D>,
+    frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<&Collider2D>,
     tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>,
 ) -> BTreeMap<ColliderSlot, ColliderSpec> {
     let pose_with_offset = |offset: Vec2| {
@@ -121,7 +121,7 @@ pub(crate) fn collider_specs(
     };
     let mut specs = BTreeMap::new();
     if let Some(collider) = collider
-        && let Some((shape, offset)) = frame.geometry(&collider)
+        && let Some((shape, offset)) = frame.geometry(collider)
     {
         specs.insert(ColliderSlot::Single, ColliderSpec {
             geometry: Geometry::Single(shape),
@@ -145,7 +145,6 @@ pub(crate) fn collider_specs(
     specs
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct ColliderBinding {
     pub handle: ColliderHandle,
     pub spec: ColliderSpec,

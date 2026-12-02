@@ -13,6 +13,7 @@ pub mod joints3d;
 pub mod joints3d_math;
 mod joints3d_sync;
 pub mod one_way2d;
+pub mod polygon2d;
 mod queries2d;
 mod queries2d_sweep;
 mod queries3d;

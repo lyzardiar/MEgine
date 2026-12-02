@@ -282,16 +282,15 @@ impl PhysicsWorld2D {
         let group = 1u32 << world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
         let particle_enabled = step::particle_body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
-        let specs = collider_specs(frame, matrix, parent.is_some(), group, world.get::<Collider2D>(entity).copied(),
+        let specs = collider_specs(frame, matrix, parent.is_some(), group, world.get::<Collider2D>(entity),
             world.get::<TilemapCollider2D>(entity).copied(), computed);
         let mut previous = self.entity_to_colliders.remove(&entity).unwrap_or_default();
         let mut current = BTreeMap::new();
         for (slot, spec) in specs {
-            let previous = previous.remove(&slot);
-            if let Some(previous) = previous
-                && self.collider_set[previous.handle].parent() == parent
-                && previous.spec.geometry.matches(spec.geometry)
-            {
+            let mut previous = previous.remove(&slot);
+            if let Some(previous) = previous.take_if(|previous| {
+                self.collider_set[previous.handle].parent() == parent && previous.spec.geometry.matches(&spec.geometry)
+            }) {
                 let pose_dirty = pose_changed(previous.spec.pose, spec.pose);
                 let surface_dirty = previous.spec.surface != spec.surface;
                 let owner = self.collider_to_entity.get_mut(&previous.handle).unwrap();
