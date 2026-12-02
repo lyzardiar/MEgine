@@ -1,6 +1,7 @@
 //! Replay isolated copies of the fixed HR fixture through Editor Play and TCP DAP.
 
 mod debugger;
+mod capture;
 
 use crate::{script_debug_ui as dap, script_hot_reload, state::EditorState};
 use me_app::App;
@@ -24,7 +25,8 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     let run = output.canonicalize().unwrap().join(format!("run-{}", me_project::unique_id().unwrap()));
     fs::create_dir(&run).unwrap();
     let truth = fs::read(Path::new(PACK).join("hr-truth.json")).expect("fixed HR fixture; run from the repository root");
-    let mut report = Report { file: File::create(run.join("steps.jsonl")).unwrap(), run, truth: serde_json::from_slice(&truth).unwrap(), failed_checks: 0 };
+    let capture_hr02 = args.iter().any(|arg| arg == "--capture-hr02");
+    let mut report = Report { file: File::create(run.join("steps.jsonl")).unwrap(), run, truth: serde_json::from_slice(&truth).unwrap(), failed_checks: 0, capture_hr02 };
     report.write(json!({"case": "fixture", "schema": 1, "truth_blake3": blake3::hash(&truth).to_hex().as_str()}));
     println!("Script hot reload evidence {}", report.run.display());
     report.run_case("HR02-03-05", verify);
@@ -41,7 +43,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     true
 }
 
-struct Report { file: File, run: PathBuf, truth: Value, failed_checks: usize }
+struct Report { file: File, run: PathBuf, truth: Value, failed_checks: usize, capture_hr02: bool }
 
 impl Report {
     fn write(&mut self, value: Value) { writeln!(self.file, "{value}").expect("write HR receipt"); }
@@ -251,6 +253,9 @@ fn rejected_navigation(report: &mut Report, replay: &mut Replay, failure: &Scrip
         "diagnostic": fault(failure), "inspector_action": format!("ScriptReloadSource_{}", slot.slot_id), "inspector_argv": inspector,
         "console_action": "ConsoleOpenIdeBtn", "console_argv": console, "same_diagnostic": same_diagnostic,
     }));
+    if report.capture_hr02 && replay.case == "replay-rejected" {
+        capture::rejection(report, replay, slot.entity, slot.slot_id);
+    }
 }
 
 fn applied(replay: &mut Replay, before: [u64; 3], pending: &ScriptReloadReceipt, step: u64, recovered: bool) -> [u64; 3] {

@@ -80,6 +80,60 @@ impl<B: Send + Sync + 'static> ScrollRectData<B> {
     }
 }
 
+/// Progress starts at the left for a horizontal bar and the top for a vertical bar.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ScrollbarAxis {
+    Horizontal,
+    #[default]
+    Vertical,
+}
+
+pub type UiScrollbar = UiScrollbarData<RuntimeCanvasEntityBinding>;
+pub type SerializedUiScrollbar = UiScrollbarData<CanvasEntityBinding>;
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default, bound(deserialize = "B: Deserialize<'de> + Default"))]
+pub struct UiScrollbarData<B: Send + Sync + 'static> {
+    pub interactable: bool,
+    pub axis: ScrollbarAxis,
+    pub handle_rect: B,
+    pub scroll_rect: B,
+    pub value: f32,
+    pub size: f32,
+}
+
+impl<B: Default + Send + Sync + 'static> Default for UiScrollbarData<B> {
+    fn default() -> Self {
+        Self { interactable: true, axis: ScrollbarAxis::Vertical, handle_rect: B::default(), scroll_rect: B::default(), value: 0.0, size: 0.25 }
+    }
+}
+
+impl<B: Send + Sync + 'static> UiScrollbarData<B> {
+    /// Independent-mode (value, size). A bound bar derives both from its target geometry.
+    pub fn effective_values(&self) -> (f32, f32) {
+        fn unit_value(value: f32, fallback: f32) -> f32 {
+            if value.is_finite() { value.clamp(0.0, 1.0) } else { fallback }
+        }
+        (unit_value(self.value, 0.0), unit_value(self.size, 0.25))
+    }
+
+    pub fn normalize_values(&mut self) {
+        (self.value, self.size) = self.effective_values();
+    }
+
+    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiScrollbarData<T> {
+        let Self { interactable, axis, handle_rect, scroll_rect, value, size } = self;
+        UiScrollbarData { interactable, axis, handle_rect: map(handle_rect), scroll_rect: map(scroll_rect), value, size }
+    }
+}
+
+impl<B: Copy + Send + Sync + 'static> UiScrollbarData<B> {
+    pub(crate) fn bindings(&self) -> [B; 2] {
+        [self.handle_rect, self.scroll_rect]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum InputLineType {
     #[default]

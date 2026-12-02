@@ -24,6 +24,7 @@ mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
+mod polygon_collider_replay;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -438,6 +439,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = physics_3d_capture::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
+    }
+    if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
     }
     let Some(options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");
