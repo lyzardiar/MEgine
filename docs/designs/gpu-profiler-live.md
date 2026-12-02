@@ -93,7 +93,7 @@ sequenceDiagram
 | **样本丢失 1：槽位耗尽** | 帧首请求新槽时全部 `4` 个槽位均处于 `PendingMap` | 当前帧不写入任何 GPU 查询，历史槽直接记为 `Dropped(SlotExhausted)`，渲染零阻塞继续 | `dropped_slot_exhausted_frames += 1`；帧柱条底部显示灰色缺样标记，统计窗口跳过该帧 |
 | **样本丢失 2：Pass 超池截断** | 单帧实际编码 Pass 数 $N > \text{MAX\_TIMESTAMP\_PASSES}\ (128)$ | 前 `128` 个 Pass 正常采样计时；第 `128..N` 个 Pass 的 `timestamp_writes = None`（`gpu_ms = None`），帧报告记 `truncated_passes = N - 128` | `truncated_pass_frames += 1`；单次去重 `WARN` 并在面板显示琥珀色条 `Timestamp pool truncated after 128 passes` |
 | **样本丢失 3：回读中止** | `map_async` 返回 `Err`、GPU 设备丢失或用户点击 `Pause` / 关闭面板冲刷未决槽 | 调用 `buffer.unmap()` 置回 `Idle`，对应历史帧记为 `Dropped(ReadbackAborted)` | `aborted_readback_frames += 1` |
-| **样本丢失 4：计数器异常** | `Δticks > (1u64 << 62)` 或单 Pass `> 10_000 ms` | 丢弃该帧异常时间戳，历史帧记为 `Dropped(AnomalousCounterDelta)` | `anomalous_counter_frames += 1`（单次去重 `WARN`） |
+| **样本丢失 4：计数器异常** | `Δticks > (1u64 << 62)`、单 Pass `> 10_000 ms`，或至少一个 Pass 请求了时间戳且所有回读起止值均为 `[0, 0]` | 原历史帧记为 `Dropped(AnomalousCounterDelta)`，保留 CPU 样本和 Pass 元数据，GPU 耗时为空并排除出统计 | 每帧 `anomalous_counter_frames += 1`（单次去重 `WARN`） |
 
 ---
 

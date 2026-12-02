@@ -4590,3 +4590,9 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - `b7e0212` 同步 `docs/designs/gpu-profiler-live.md` §3.3、GP-07 判据、`crates/me-player/src/gpu_profile_runner/{benchmark.rs,../gpu_profile_runner.rs}` 与 `scripts/verify-gp07.py`。每次 1,500 帧的 C 工况允许 0～3 次 `SlotExhausted`，解析、拷贝、映射请求各等于 1,500 减耗尽。完整正式回执逐帧记录耗尽，GPU 计时统计取 Ready 帧，CPU 仍覆盖全部帧。原零耗尽门槛的失败、两项实验和调度回放原样归档。
 - AMD Radeon RX 6800 XT／Vulkan 26.11.2。干净候选冻结 Release 后关闭诊断，在原 1280×720 负载连续三次正式验收均退出 0。每次 A／B／C 各 1,500 帧，正式耗尽 0／0／1，C 的解析、拷贝、映射请求各自为 1,500／1,500／1,499。第三次 F1043 记为 `SlotExhausted`。第二次有一次预热耗尽，正式计数为零。三次每轮 1,500 次非阻塞轮询，0 次等待、0 次稳态计时 QuerySet 或缓冲创建。直接 CPU P50 7.0–7.4 µs，P95 24.4–26.7 µs，B−A 0.4–1.6 µs，C−B 28.4–33.2 µs。 [冻结指纹、逐轮命令与退出码](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/approved-slot-budget/receipt.json)
 - GP-UT-04、GP-UT-06 在内的 9 项渲染用例、1 项 Player 门槛用例和 2 项 Release 原生回读用例均退出 0。空闲及有提交各 64 笔请求均为 0 次分配、0 B。验收驱动接受 0～3 帧，拒绝 4 帧、计数不符和无效逐帧记录等 10 种反例。交 `task_35205c5e` 复用冻结候选及正式回执。
+
+## 普通 Player 全零 GPU 时间戳回读（`task_d7669c1d`）
+
+- 从 `a2127aa` 接续已签收的 `b7e0212`，沿用原生 GPU Profiler 分支。QA 两份普通 Player 180 帧回执的 F1 均为六对 `[0, 0]`、错误标为 `Ready(0.0 ms)`。F2 正常回填，原始报告保留。
+- `crates/me-render/src/gpu_profiler_stats.rs` 在非空回读全部为 `[0, 0]` 时进入已有的 `AnomalousCounterDelta` 路径。原帧身份、CPU 轨和 Pass 元数据继续保留，帧及 Pass 的 GPU 时间为空。帧只计一次异常，GPU 滑动窗口跳过该样本。真正空帧仍为 0 ms，仅含后端不支持 Pass 的帧仍无 GPU 耗时。
+- `crates/me-render/src/gpu_profiler/tests.rs` 覆盖全零回读、单次结算、原帧、有效后帧、GPU 总量与逐 Pass 分位数、空帧与 Compute 不支持语义。`docs/designs/gpu-profiler-live.md` §1.3.2 补充分类判据。验证包含定向渲染测试、普通窗口前后报告及同源 Release GP-07。

@@ -192,6 +192,50 @@ fn gpu_profiler_ut05_wrap_bad_counter_and_truncation_are_independent() {
 }
 
 #[test]
+fn gpu_profiler_all_zero_readback_drops_once_and_keeps_frame_and_statistics() {
+    let mut session = Session { recording: true, target: TargetViewport::Player, ..Default::default() };
+    let mut io = MockTimestampBackend::default();
+    let first = record(&mut session, 1, 10.0, 6);
+    let second = record(&mut session, 2, 10.0, 2);
+    let identity = frame(&session, 1).identity;
+    io.ready(first, &[[0, 0]; 6]);
+    session.harvest(2, &mut io);
+    session.harvest(2, &mut io);
+
+    let dropped = frame(&session, 1);
+    assert_eq!(dropped.identity, identity);
+    assert_eq!(dropped.gpu_state, FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta));
+    assert_eq!(dropped.passes.len(), 6);
+    assert!(dropped.passes.iter().all(|pass| pass.timing == GpuPassTiming::Unavailable));
+    assert_eq!((io.polls, session.counters.anomalous_counter_frames, session.counters.completed_gpu_frames, session.latest), (1, 1, 0, None));
+    assert_eq!(frame(&session, 2).gpu_state, FrameGpuState::Pending);
+
+    io.ready(second, &[[0, 0], [100_000, 200_000]]);
+    session.harvest(3, &mut io);
+    assert_eq!(session.latest, Some(2));
+    assert_eq!((session.counters.anomalous_counter_frames, session.counters.completed_gpu_frames), (1, 1));
+    close_to(report(&session, 2).gpu_frame_span_ms, 1.0);
+    close_to(frame(&session, 2).passes[0].gpu_ms(), 0.0);
+
+    let history = session.history.as_ref().unwrap();
+    for stats in [history.window(None), history.window(Some("forward_pbr_pass"))] {
+        assert_eq!((stats.valid_count, stats.ready_count, stats.dropped_count), (1, 1, 1));
+        for metric in [stats.min, stats.mean, stats.p50, stats.p95, stats.max] { close_to(metric, 1.0); }
+    }
+
+    let empty = record(&mut session, 3, 10.0, 0);
+    assert_eq!(empty, first);
+    session.settle(empty, Ok(&[]), Some(3));
+    close_to(report(&session, 3).gpu_frame_span_ms, 0.0);
+    let unsupported = record(&mut session, 4, 10.0, 1);
+    session.history.as_mut().unwrap().frame_mut(4).unwrap().passes[0].timing = GpuPassTiming::UnsupportedOnBackend;
+    session.settle(unsupported, Ok(&[]), Some(4));
+    assert_eq!(report(&session, 4).gpu_frame_span_ms, None);
+    assert_eq!(frame(&session, 4).passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
+    assert_eq!((session.counters.anomalous_counter_frames, session.counters.completed_gpu_frames), (1, 3));
+}
+
+#[test]
 fn gpu_profiler_ut06_nearest_rank_excludes_missing_samples() {
     let mut session = Session::default();
     for i in 0..20u64 {
@@ -245,43 +289,53 @@ fn gpu_profiler_headless_render_survives_compute_restriction_and_spans_submits()
     profiler.set_compute_timestamps_supported(false);
     profiler.set_measure_cpu_overhead(true);
     profiler.set_recording(true);
-    let mut sink = profiler.begin_frame(&gpu, 1, 1, TargetViewport::Player, GpuFrameDisposition::Draw).unwrap();
-    assert!(!sink.captures_draw_events());
-    for name in ["first", "second"] {
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        sink.begin_submit(name);
-        let compute_writes = sink.begin_compute_pass("particle_compute_2d");
-        assert!(compute_writes.is_none());
-        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particle_compute_2d"), timestamp_writes: compute_writes }));
-        let pass = DebugPass { label: "forward_pbr_pass", graph: None, color: None, depth: None, stencil: None, sampled_lightmap: false };
-        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target.view, depth_slice: None, resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-            })],
-            timestamp_writes: sink.begin_pass(&pass),
-            ..Default::default()
-        }));
-        sink.end_submit(&mut encoder);
-        gpu.queue.submit(Some(encoder.finish()));
+    // The cold device can return all-zero timestamps on its first frame. Verify recovery on the next frame.
+    for frame_no in 1..=2 {
+        let mut sink = profiler.begin_frame(&gpu, frame_no, 1, TargetViewport::Player, GpuFrameDisposition::Draw).unwrap();
+        assert!(!sink.captures_draw_events());
+        for name in ["first", "second"] {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            sink.begin_submit(name);
+            let compute_writes = sink.begin_compute_pass("particle_compute_2d");
+            assert!(compute_writes.is_none());
+            drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particle_compute_2d"), timestamp_writes: compute_writes }));
+            let pass = DebugPass { label: "forward_pbr_pass", graph: None, color: None, depth: None, stencil: None, sampled_lightmap: false };
+            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                timestamp_writes: sink.begin_pass(&pass),
+                ..Default::default()
+            }));
+            sink.end_submit(&mut encoder);
+            gpu.queue.submit(Some(encoder.finish()));
+        }
+        sink.finish(&gpu);
+        assert!(profiler.cpu_overhead_us().unwrap() > 0.0);
     }
-    sink.finish(&gpu);
-    assert!(profiler.cpu_overhead_us().unwrap() > 0.0);
-    for tick in 2..150 {
+    for tick in 3..150 {
         profiler.tick(&gpu, tick, 1);
-        if profiler.latest_completed_frame().is_some() { break; }
+        if profiler.in_flight_count() == 0 { break; }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let frame = profiler.frame(1).unwrap();
-    assert!(matches!(frame.gpu_state, FrameGpuState::Ready(_)));
-    assert_eq!(frame.passes.len(), 4);
-    assert_eq!(frame.passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
-    assert_eq!(frame.passes[2].timing, GpuPassTiming::UnsupportedOnBackend);
-    assert!(frame.passes[1].gpu_ms().is_some());
-    assert!(frame.passes[3].gpu_ms().is_some());
+    let first = profiler.frame(1).unwrap();
+    assert!(matches!(first.gpu_state, FrameGpuState::Ready(_) | FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta)));
+    let frame = profiler.frame(2).unwrap();
+    let FrameGpuState::Ready(report) = frame.gpu_state else { panic!("expected timing recovery: {:?}", frame.gpu_state); };
+    assert!(report.gpu_frame_span_ms.is_some_and(|ms| ms > 0.0));
+    for frame in [first, frame] {
+        assert_eq!(frame.passes.len(), 4);
+        assert_eq!(frame.passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
+        assert_eq!(frame.passes[2].timing, GpuPassTiming::UnsupportedOnBackend);
+        if matches!(frame.gpu_state, FrameGpuState::Ready(_)) {
+            assert!(frame.passes[1].gpu_ms().is_some());
+            assert!(frame.passes[3].gpu_ms().is_some());
+        }
+    }
     let io = profiler.counters().io;
     assert_eq!((io.query_sets_created, io.buffers_created, io.query_writes_encoded, io.resolves_encoded, io.copies_encoded, io.maps_requested, io.waits),
-        (4, 5, 4, 2, 2, 1, 0));
+        (4, 5, 8, 4, 4, 2, 0));
     assert!(profiler.begin_frame(&gpu, 150, 1, TargetViewport::Player, GpuFrameDisposition::FrameDebuggerCapture).is_none());
     assert_eq!(profiler.frame(150).unwrap().gpu_state, FrameGpuState::NotSampled(GpuNotSampled::FrameDebuggerCapture));
     assert!(profiler.begin_frame(&gpu, 151, 1, TargetViewport::Player, GpuFrameDisposition::FrozenReplay).is_none());
