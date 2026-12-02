@@ -3,6 +3,9 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_render::SpriteMaskIssue;
 use me_ui::WidgetKind;
 
+#[cfg(test)]
+mod flip;
+
 type Check = fn(&mut Probe) -> Result;
 pub(super) const CHECKS: [(&str, Check); 6] = [
     ("create standalone mask and attach to existing entity", creation),
