@@ -26,6 +26,7 @@ mod auto_layout;
 mod canvas_group;
 mod content_fit;
 mod image_fill;
+mod inline_sprite_game;
 mod inline_sprite_authoring;
 mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
@@ -74,6 +75,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-game") { return inline_sprite_game::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-content-fit requires an output directory");
