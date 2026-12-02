@@ -4596,3 +4596,18 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - 从 `a2127aa` 接续已签收的 `b7e0212`，沿用原生 GPU Profiler 分支。QA 两份普通 Player 180 帧回执的 F1 均为六对 `[0, 0]`、错误标为 `Ready(0.0 ms)`。F2 正常回填，原始报告保留。
 - `crates/me-render/src/gpu_profiler_stats.rs` 在非空回读全部为 `[0, 0]` 时进入已有的 `AnomalousCounterDelta` 路径。原帧身份、CPU 轨和 Pass 元数据继续保留，帧及 Pass 的 GPU 时间为空。帧只计一次异常，GPU 滑动窗口跳过该样本。真正空帧仍为 0 ms，仅含后端不支持 Pass 的帧仍无 GPU 耗时。
 - `crates/me-render/src/gpu_profiler/tests.rs` 覆盖全零回读、单次结算、原帧、有效后帧、GPU 总量与逐 Pass 分位数、空帧与 Compute 不支持语义。`docs/designs/gpu-profiler-live.md` §1.3.2 补充分类判据。验证包含定向渲染测试、普通窗口前后报告及同源 Release GP-07。
+
+## GPU Profiler 首帧修正后的 Release 双端复验 · task_35205c5e
+
+**普通 Player 首帧修正通过，GP-07 槽耗尽仍未通过，暂缓交 `task_87127957`。** 从干净 `0bab6264de053a832915c112b3d054ac55c95743` 冻结 Windows x64 Release Editor。`cargo build --locked --offline --release -p me-editor --bin me-editor --message-format=short` 退出 `0`。执行 `--engine-info` 双端均退出 `0`。复用 `task_d7669c1d` 冻结 Player，核对相同源树、Release 命令、Windows x64 目标、Cargo 清单/锁定文件及构建日志和可执行文件指纹，上游独立历史 `rustc -vV` 未留档。
+
+| 程序 | 冻结路径 | SHA-256 |
+| --- | --- | --- |
+| Editor | `target/gpu-profiler-release-0bab626/bin/me-editor.exe` | `fe392f6b4a98c15bf9a779cb8dbabf9b26ebfd63c2de18319b464c4a4f473adf` |
+| Player | `target/gp-profiler-task-d7669c1d/me-player.exe` | `1f93034e4594f20284e0038ae1adb6882f5237a545a69515728c90f36b9241d3` |
+
+- **普通采样**。同一 1280×720 负载分别跑 180 与 60 帧，两条命令均退出 `0`。F1 各只结算一次 `Dropped(AnomalousCounterDelta)`，保留 CPU 与六个 Pass 元数据，GPU 时间为空。F2 正计时分别为 `0.13080 ms` 和 `0.13112 ms`。重算统计窗口通过，60 帧报告直接覆盖首帧排除。Player 与 Editor 硬禁用仍有 CPU 帧，GPU 流量为零。
+- **GP-UT-01～06、GP-01～06、GP-08、Compute 和捕获通过**。GP-01 为 `179/180` Ready。Compute 降级无查询写入，Render 有 2 个正计时样本。同目标交替捕获零双写，冻结报告与预览一致，恢复后继续采样，四组回放差为 `0 LSB`。无头驱动 8 条命令及跨包 17 项均通过。复核同候选原生 64 次空闲和 64 次提交回读均为 `0` 次分配、`0 B`、零等待，四槽可回收。
+- **GP-07**。`crew-build -- python -B scripts/verify-gp07.py --player <冻结 Player> --out <证据目录>`，同一 AMD Radeon RX 6800 XT／Vulkan、驱动 `26.11.2`、诊断关闭，保留 CPU、Windows、功耗方案和队列前进程快照。每轮 A／B／C 各 1500 帧，批准门槛为 C 每轮最多 3 帧槽耗尽。候选三轮为 `2/8/4`，实际 Player 退出 `0/1/1`，驱动退出 `1`。同环境 `b7e0212` 基线为 `7/5/11`，三轮和驱动均退出 `1`。候选直接开销 P50 为 `7.2～7.5 µs`、P95 为 `25.9～27.9 µs`。所有轮次的 CPU、零等待及轮询、资源和解析／拷贝／映射计数达标。旧失败及上游九次 GP-07 报告均复核保留。
+
+整单汇总退出 `1`。复现命令、实际退出码、逐帧耗尽和设备能力见主仓 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/retest-0bab626/receipt.json`，回执 SHA-256 `5492adcd8a363f1338a6904551d9ff6928a2e9fcef78183fe14bf51bbbdc5081`。
