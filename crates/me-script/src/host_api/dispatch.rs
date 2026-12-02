@@ -9,12 +9,13 @@ use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
 
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
-    let (entity, snapshot) = {
+    let (entity, snapshot, reload) = {
         let active = current.borrow();
         let invocation = valid_invocation(active.as_ref(), token)
             .ok_or_else(|| Exception::throw_type(ctx, "script host API requires an active callback"))?;
-        (invocation.entity, invocation.snapshot.clone())
+        (invocation.entity, invocation.snapshot.clone(), invocation.reload.clone())
     };
+    let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
@@ -31,10 +32,14 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         _ => None,
     };
     if let Some(level) = level {
-        let message = truncate_utf8(String::from_js(ctx, a)?, MAX_TEXT_BYTES);
+        let message = String::from_js(ctx, a);
         let mut active = current.borrow_mut();
-        let logs = &mut active.as_mut().unwrap().logs;
-        if logs.len() <= LOGS_PER_FRAME { logs.push((level, message)); }
+        let invocation = active.as_mut().unwrap();
+        let message = message.inspect_err(|_| {
+            if overlay.is_some() { invocation.invalid.get_or_insert_with(|| format!("invalid reload log in {op}")); }
+        })?;
+        invocation.stage_reload_log(message.len()).map_err(|reason| reject(ctx, invocation, op, reason))?;
+        if invocation.logs.len() <= LOGS_PER_FRAME { invocation.logs.push((level, truncate_utf8(message, MAX_TEXT_BYTES))); }
         return Ok(Value::new_undefined(ctx.clone()));
     }
     if let Some(field) = GroupField::getter(op) {
@@ -48,7 +53,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let group_field = GroupField::setter(op);
     let image_field = ImageFillApi::setter(op);
     let camera_field = CameraFollowApi::setter(op);
-    if b.is_some() || group_field.is_some() || image_field.is_some() || camera_field.is_some() || joints_3d_host::is_write(op) {
+    if is_write(op, b.is_some()) {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
         let parsed = if let Some(field) = group_field {
             canvas_target(ctx, a, entity, token == 0, true, "CanvasGroup").and_then(|target| {
@@ -75,14 +80,16 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             })
         } else {
             parse_target(ctx, a, entity).and_then(|target| {
-                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot)
+                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot, overlay.is_some())
             })
         };
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().unwrap();
         match parsed {
-            Ok(Some(op)) => invocation.ops.push(op),
-            Ok(None) => {}
+            Ok(staged) => {
+                invocation.stage_reload_write(staged.as_ref()).map_err(|reason| reject(ctx, invocation, op, reason))?;
+                invocation.ops.extend(staged);
+            }
             Err(error) => {
                 invocation.invalid.get_or_insert_with(|| format!("invalid host write in {op}"));
                 return Err(error);
@@ -92,14 +99,20 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     }
     let target = parse_target(ctx, a, entity)?;
     let state = target.and_then(|entity| snapshot.entities.get(&entity));
+    let pending = overlay.zip(target);
     match op {
         "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
-        "getTransform" => match state.and_then(|entry| entry.transform) {
+        "getTransform" => match pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.transform).or_else(|| state.and_then(|entry| entry.transform)) {
             Some(transform) => transform_object(ctx, transform).map(Object::into_value),
             None => Ok(Value::new_null(ctx.clone())),
         },
-        "getText" => or_null(ctx, state.and_then(|entry| entry.text.as_deref())),
-        "getSpriteOrder" => or_null(ctx, state.and_then(|entry| entry.sprite_order)),
+        "getText" => {
+            let text = pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.text.clone());
+            or_null(ctx, text.as_deref().or_else(|| state.and_then(|entry| entry.text.as_deref())))
+        }
+        "getSpriteOrder" => or_null(ctx, pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.order).or_else(|| state.and_then(|entry| entry.sprite_order))),
+        "getSpriteColor" => pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.color).or_else(|| state.and_then(|entry| entry.sprite_color))
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
@@ -119,6 +132,15 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |size| array(ctx, size).map(Array::into_value)),
         _ => Err(Exception::throw_type(ctx, "unknown script host operation")),
     }
+}
+
+pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
+    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput")
+}
+
+fn reject(ctx: &Ctx<'_>, invocation: &mut Invocation, op: &str, reason: &str) -> rquickjs::Error {
+    invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
+    Exception::throw_type(ctx, reason)
 }
 
 fn or_null<'js>(ctx: &Ctx<'js>, value: Option<impl IntoJs<'js>>) -> rquickjs::Result<Value<'js>> {
@@ -161,7 +183,7 @@ pub(crate) fn parse_target<'js>(ctx: &Ctx<'js>, target: Value<'js>, default: Opt
     Ok(Entity::try_from_bits(u64::from(half("lo")?) | (u64::from(half("hi")?) << 32)))
 }
 
-fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Option<StagedOp>> {
+fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Value<'js>, notify: Option<Value<'js>>, snapshot: &Snapshot, reload: bool) -> rquickjs::Result<Option<StagedOp>> {
     if matches!(op, "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions") {
         let (command, notify) = parse_canvas_write(ctx, op, value, notify)?;
         return Ok(target.map(|entity| StagedOp::Canvas(entity, command, notify)));
@@ -192,9 +214,12 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
         "setSpriteOrder" => {
             let order = f64::from_js(ctx, value)?;
             if !order.is_finite() { return Err(Exception::throw_range(ctx, "non-finite sprite order")); }
+            if reload && (!(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&order) || order.fract() != 0.0) {
+                return Err(Exception::throw_range(ctx, "reload sprite order must be an i32 integer"));
+            }
             StagedOp::SpriteOrder(target, order as i32)
         }
-        "setSpriteColor" => StagedOp::SpriteColor(target, finite_vector::<4>(ctx, value, "non-finite sprite color")?.map(|value| value.clamp(0.0, 1.0))),
+        "setSpriteColor" => StagedOp::SpriteColor(target, checked_vector::<4>(ctx, value, "non-finite sprite color", reload)?.map(|value| value.clamp(0.0, 1.0))),
         "setActive" => StagedOp::Active(target, bool::from_js(ctx, value)?),
         "setFixedJointConnectedBody" => {
             let binding = if value.is_null() { None } else {
@@ -212,11 +237,17 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
 }
 
 pub(crate) fn finite_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, message: &str) -> rquickjs::Result<[f32; N]> {
+    checked_vector(ctx, value, message, false)
+}
+
+fn checked_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, message: &str, unit_range: bool) -> rquickjs::Result<[f32; N]> {
     let array = Array::from_js(ctx, value)?;
     if array.len() != N { return Err(Exception::throw_range(ctx, "incorrect vector length")); }
     let mut values = [0.0; N];
     for (index, slot) in values.iter_mut().enumerate() {
-        *slot = array.get::<f64>(index)? as f32;
+        let component = array.get::<f64>(index)?;
+        if unit_range && !(0.0..=1.0).contains(&component) { return Err(Exception::throw_range(ctx, "reload sprite color channels must be between 0 and 1")); }
+        *slot = component as f32;
         if !slot.is_finite() { return Err(Exception::throw_range(ctx, message)); }
     }
     Ok(values)

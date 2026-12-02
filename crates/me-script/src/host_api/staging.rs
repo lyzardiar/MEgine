@@ -10,7 +10,7 @@ use me_ecs::{HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, bevy_e
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScriptTime {
     pub dt: f32,
     pub fixed_dt: f32,
@@ -27,12 +27,14 @@ impl ScriptTime {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct Snapshot {
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct EntitySnapshot {
     pub(super) stable_id: Option<u64>,
     pub(super) canvas_group: Option<CanvasGroupState>,
@@ -41,6 +43,7 @@ pub(super) struct EntitySnapshot {
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
     pub(super) sprite_order: Option<i32>,
+    pub(super) sprite_color: Option<[f32; 4]>,
     pub(super) slider_value: Option<f32>,
     pub(super) toggle_on: Option<bool>,
     pub(super) dropdown_value: Option<i32>,
@@ -54,7 +57,7 @@ pub(super) struct EntitySnapshot {
 }
 
 impl Snapshot {
-    fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
+    pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
@@ -73,6 +76,7 @@ impl Snapshot {
                 transform: world.get::<LocalTransform>(entity).copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
                 sprite_order: adapter.get_sprite_order(world, entity),
+                sprite_color: adapter.get_sprite_color(world, entity),
                 slider_value: adapter.get_slider_value(world, entity),
                 toggle_on: adapter.get_toggle_on(world, entity),
                 dropdown_value: adapter.get_dropdown_value(world, entity),
@@ -104,7 +108,7 @@ pub(super) enum StagedOp {
 }
 
 impl StagedOp {
-    fn target(&self) -> Entity {
+    pub(super) fn target(&self) -> Entity {
         match self {
             Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) => *entity,
             Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
@@ -112,7 +116,7 @@ impl StagedOp {
         }
     }
 
-    fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
+    pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
         match self {
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::ImageFill(entity, patch) => {
@@ -140,7 +144,10 @@ impl StagedOp {
                 adapter.set_sprite_order(world, entity, value);
                 if let Some(snapshot) = snapshot { snapshot.sprite_order = adapter.get_sprite_order(world, entity); }
             }
-            Self::SpriteColor(entity, value) => adapter.set_sprite_color(world, entity, value),
+            Self::SpriteColor(entity, value) => {
+                adapter.set_sprite_color(world, entity, value);
+                if let Some(snapshot) = snapshot { snapshot.sprite_color = adapter.get_sprite_color(world, entity); }
+            }
             Self::Runtime(entity, command) => match command {
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
@@ -192,6 +199,8 @@ pub(crate) struct Invocation {
     pub(super) snapshot: Rc<Snapshot>,
     pub(super) ops: Vec<StagedOp>,
     pub(super) invalid: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) reload: Option<super::reload::ReloadAccess>,
     pub logs: Vec<(ScriptLogLevel, String)>,
 }
 
@@ -272,10 +281,18 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
+        let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
+        self.begin_snapshot(snapshot, entity)
+    }
+
+    pub(super) fn begin_snapshot(&mut self, snapshot: Rc<Snapshot>, entity: Option<Entity>) -> u32 {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
-        let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
-        let invocation = Invocation { token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new() };
+        let invocation = Invocation {
+            token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            reload: None,
+        };
         debug_assert!(self.current.borrow().is_none());
         *self.current.borrow_mut() = Some(invocation);
         token
