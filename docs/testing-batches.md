@@ -26,6 +26,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `python -B scripts/verify-canvas-inline-sprites.py check-inputs` 与 `npm run check:asset-meta` 通过。IS、LK 副本的字体推进符合规格，10 个侧车均有唯一 GUID。模拟报告对账正例及 8 个反例通过，五项隔离文件操作通过且夹具原件未改。准备、隔离变异及报告命令见 [夹具说明](../assets/canvas-text-inline-sprites/README.md)。证据目录为 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
 - **待固定候选离屏验证。** 当前检出 `40474d1` 缺少内联精灵和链接运行接口。集成两条运行线后由 `task_57e18577` 校准序列化字段并采集 Editor Game、Player 与独立包报告，IS 固定像素坐标、LK 两档缩放和三份报告统一通过对账后结批。
 
+## Canvas 内联精灵｜稳定切片解析与 Cook 闭包（`subtask_52b0e6d7`）
+
+- `crates/me-render/src/sprite_assets.rs` 和 `sprite_assets/inline.rs` 复用 Sprite 的源切片、图集页、UV 和源回退。`resolve_inline_sprite` 向 Bridge 提供采样或缺失原因及单资源代际，`resolve_canvas_inline_sample` 提供既有采样类型，供集中发布 epoch 的调用方使用。旧提示路径由另一 GUID 占用时仍优先使用可解析的原 GUID，原 GUID 缺失时拒绝误绑。文件、侧车、图集索引与页变动走现有刷新入口。
+- `crates/me-cli/src/sprite_normals/authored/{inline_sprites.rs,inline_sprites/tests.rs}` 接入启用场景和 Prefab 的实际作者数据，含未激活实体和当前译文未引用的键。按规范化 GUID 与切片去重，沿 `SpritePayload` 保留 atlas 作者文件与侧车、发布索引、manifest、页和源图片与侧车。启用的坏绑定在 Cook 和严格发布前报告场景或 Prefab、稳定实体、键及切片。`package_scenes.rs` 与 `font_pack.rs` 共享 Prefab 文件枚举。归档依赖为 `f65e6ba`。
+- 定向复跑命令为 `cargo test --locked --offline -q -p me-render --lib --message-format=short canvas_inline_sprite_tracks_atlas_pages_fallback_and_stable_identity -- --test-threads=1` 和 `cargo test --locked --offline -q -p me-cli --bin me-cli --message-format=short canvas_inline_sprite_cook_ -- --test-threads=1`。架构检查 `python scripts/check-arch.py` 已通过，25 个 crate，21 项行数软告警。
+- **待固定候选验证。** `task_57e18577` 按 `docs/designs/canvas-text-inline-sprites.md` §4、IS-05～06 核对运行中的换页、缺页、占位及恢复，验证布局、链接和语义稳定，并从隔离独立包采样图集像素和对账坏切片 Cook。回执写入 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
+
 ## Canvas 内联精灵｜作者数据、事务与归档（`subtask_5bae5294`）
 
 - `crates/me-scene/src/{canvas.rs,canvas_inline_sprites.rs,canvas_transaction.rs,format/,prefab_diff.rs,prefab_diff/fields.rs,prefab_variant.rs,transaction.rs,transaction/dry_run.rs}` 接入内联开关、绑定表、Sprite 引用转换、作者校验和 Prefab 字段。插入标记与绑定可经同一个 `SceneOp::SetCanvasComponent`／`CanvasComponentEdit::Text` 事务提交。
