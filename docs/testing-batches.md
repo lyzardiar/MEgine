@@ -4548,3 +4548,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 接续 `e5008f6` 桌面门禁，签收 `task_8c24640e` 的同源 Release WebGPU 候选 `85ae498` 以及已推送台账 `c370012`。生产无头 Edge 两档帧 0 和四项故障注入均通过，浏览器驱动退出 `0`。四字体／侧车／设置的 BLAKE3 与 `0a0a2c7` 原清单一致。独立 Windows WGP-05 四组和受影响 PBR 五组均 0 LSB。回执 `tmp/docs-artifacts/testing-batches/webgpu-player/task_8c24640e/receipt.json` SHA-256 `c60b85cdf51fd521886d05d1fe203bc68f38be30fc34c0e6bad1e150ca230adb`。
 
 FA-08 Web 首帧门禁结案，`task_fdf19896` 复用原签收桌面 Editor `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，已复算 SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。
+
+### Canvas 字体 FA-01～08 整单复审（task_4bbc6c87）
+
+复核 `0a0a2c7` 固定状态及 Windows 包、`ef9ce8a` 桌面动态与旧像素修正、`85ae498` 生产 Web 首帧。核对三条源码树、构建配置、冻结产物和留存证据。原八组旧 Editor 超差及退出 `1` 证据保留。整单复审退出 `0`，逐项行文本、度量、矩形、诊断、动态发布帧和浏览器两档帧 0／四项故障收录于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json`，SHA-256 `6503f2b0008a39ff146d5523301e0a5ee9dba01efa542cc38186958735369400`。
+
+FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`，本轮复算一致，`--engine-info` 退出 `0`。
