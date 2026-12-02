@@ -37,6 +37,7 @@ pub(crate) struct ControlUi {
     pub image_fill: crate::inspector_image_fill_actions::FillUi,
     pub alpha_drag: std::cell::Cell<Option<crate::inspector_canvas_group_actions::AlphaDragSession>>,
     pub flash: Option<(Entity, String, std::time::Instant)>,
+    pub(crate) scrollbar_binding_feedback: [Option<(Entity, String)>; 2],
     pub show_password: Option<Entity>,
     pub focus: Option<String>,
     pub frame: std::cell::RefCell<Option<me_ui_bridge::CanvasFrame>>,
