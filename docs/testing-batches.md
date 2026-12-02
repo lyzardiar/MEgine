@@ -5511,3 +5511,43 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 按 `a157a25` 驱动在本地 HTTP、无头 Edg 158.0.4370.45 / BrowserWebGpu 实测，驱动退出 `0`。浏览器报告 `is_fallback_adapter=false`，名称和描述为空，原始设备能力完整保留。1280×720、1024×768 两档均为 DPR 1、frame 0、1 帧已呈现，四字体、侧车、设置挂载→字体快照→帧 0 次序为 1→2→3，实际布局 epoch=1。两档各八个 FA 节点和 20 个像素探针通过。缺字体、侧车、工程设置均报 `AssetMissing`，等长篡改报 `AssetIntegrityMismatch`。四个反例的路径、`asset_preload` 和 `rendered_frames=0` 均通过。
 - WGP-05 使用新冻结同源 Windows 发布包，四组源工程对独立包的两档首帧及点击均 0 LSB，包启动于空工作目录。受共享着色器影响的五套 Windows PBR 用原 `0a0a2c7` 冻结 Player 作为同输入基线，AMD Radeon RX 6800 XT／Vulkan 下五组 1280×720 全帧零差。Windows 驱动退出 `0`。
 - 回执根 `tmp/docs-artifacts/testing-batches/webgpu-player/task_8c24640e/` 保留实际命令、源码、指纹、逐项退出码及两档 PNG，独立汇总退出 `0`，`receipt.json` SHA-256 `c60b85cdf51fd521886d05d1fe203bc68f38be30fc34c0e6bad1e150ca230adb`。签收 FA-08 实际生产 Web 首帧，回填 `task_4bbc6c87`。
+## Canvas 项目字体 FA 夹具与度量真值联合审查（task_47d99a79）
+
+**验收未通过，两个交付阻塞项。** 已交叉复核两份只读子 QA 结论、工作区、Git 跟踪状态和本地历史。核对基线为 `746624d7ca717fa26368e36287b186b044d1d804`，Git 树 `0944d6e48451aac7235d0606a8352cb35eabc5b8`。依据工作区未提交的 [Canvas 字体规格](designs/canvas-font-assets.md) §4.1～4.3，SHA-256 `6ccac3d1ddcfce7aeb89ba8b02dfa85524100037eff484e23772b8a77d7445f5`。[实际命令、退出码与审查回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review.json)
+
+| 编号与级别 | 去重结论 | 收口判据 |
+| --- | --- | --- |
+| FA-QA-01 · 阻塞 | `crates/me-asset/src/font_fixture_builder.rs` 与 `assets/canvas-font-assets/` 缺件。四字体及五字面、固定 GUID 侧车、许可、宽体生成入口和独立包闭包无实物证据。 | 提交可复生成字体、许可及侧车，核对 <16 KB、字面和 fsType；为工程设置、非激活实体、仅 Prefab 引用与游离字体排除提供闭包清单。 |
+| FA-QA-02 · 阻塞 | 同一主夹具缺少工程配置、场景、FA-01～08 两档事件真值、编辑输入和隔离变异脚本，归为一项待交付。 | 提交 1280×720／1024×768 的真值与输入，检查热重导入、缺字和回退用例。变异只在派生副本执行，并以基线前后指纹见证。 |
+
+独立静态复算 85 px 折行。标准字面行宽 85／65 px，首选 150×50。宽体行宽 85／60／30 px，首选 180×75。以上为规格预期值。当前 `crates/me-player/src/canvas_events.rs` 尚无 `text_metrics`、`font_diagnostics`、`input_state` 三个 Checkpoint 字段，源码搜索无匹配退出 `1`，作为下游实跑依赖登记。字体复生成、侧车完整性、事件重放、变异隔离、闭包及双端像素均未执行。本轮仅提交审查台账，未新建子任务。
+
+### Canvas 项目字体返工交付核对（task_47d99a79）
+
+签收 `b432e76` 缺件审查，原回执 SHA-256 与工作区规格指纹均匹配。当前核对基线仍为 `746624d`。远端 45 个分支头均有本地提交对象，按交付路径查阅本地 Git 历史与跟踪清单均无命中。工作区中 `assets/canvas-font-assets/` 和 `crates/me-asset/src/font_fixture_builder.rs` 仍缺件，几何字体／闭包与 FA 场景／度量真值两项修正尚无可复验提交。Player Checkpoint 的三项字段查询仍无匹配，退出 `1`。[返工核对](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/retest-preflight.json) · [原联合审查](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review.json)
+
+维持 FA-QA-01／02 阻塞级别。字体复生成、资产配对、两档真值和隔离变异复验本轮未执行。两项修正交付并通过上述检查后，再向 `task_4bbc6c87` 移交以汇合实现候选。本轮没有新建子任务。
+
+### task_47d99a79 · FA-QA-01／02 补件复审
+
+**两项缺件阻塞关闭。** 已核对远端 `0a0a2c7c670d8d5e90d8d95d6f2d7340b31484b7`，源码树 `6ba209a4d0163e9644f335598619db2e6f742f15`，隔离树无未提交变更。保留 `b432e76` 缺件回执和 `28c165d` 预检。相对 `a87c24d`，构造器、字体、侧车与许可、闭包工程及 CLI 源码字节无变化。复核并沿用已签收的复生成、配对和闭包构建证据。
+
+| 编号 | 结论 | 核对结果 |
+| --- | --- | --- |
+| FA-QA-01 | 通过 | 四字体、五字面，最大 11,712 B，逐字面 `OS/2.fsType=0`，四 GUID、默认字面与 CC0-1.0／MIT 声明吻合。两次基线生成均与候选原件同 SHA-256，两次宽体文件指纹相同。闭包见证涵盖工程主槽与回退槽、非激活实体 41、仅 Prefab 引用实体 99。沿用 Cook、Windows 与 WebGPU 发布回执，Windows 和 Web 清单各纳入四对字体与侧车及一份设置，排除游离字体和侧车。 |
+| FA-QA-02 | 通过 | 21 份交付输入与上游指纹一致。1280×720 和 1024×768 各 9 个 RON 检查与 JSON 真值一致。独立复算 33 个几何探针，85 px 折行的标准体行宽 85／65、首选 150×50，宽体行宽 85／60／30、首选 180×75。核对场景 GUID、九个节点 ID、输入 510→正文 511 与六帧编辑脚本。七种隔离状态的实际文件差异符合预期，基线及两份恢复件字节相等，宽体覆盖只改 Latin 字体，GUID 侧车保持原字节。 |
+
+低优先级文档同步项。候选内 `docs/designs/canvas-font-assets.md` 的 FA-07 表仍列 185 px，采用本轮批准的 180 px 和主夹具真值 (180×75)。工作区规格已写 180 px，两个规格指纹均入回执。
+
+证据根为 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review-0a0a2c7/`。下列命令在干净候选树执行，完整绝对路径和退出码见 `commands.json` 及 `receipt.json`。
+
+| 本轮命令 | 退出码 | 证据 |
+| --- | ---: | --- |
+| `python -B <真值复算脚本>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json` | 0 | `truth.log` |
+| `python -B scripts/prepare-canvas-font-mutations.py --project <主夹具> --wide-font <已签收宽体> --output <隔离输出>` | 0 | `mutations/summary.json` |
+| `python -B scripts/test-canvas-font-mutations.py` | 0 | `mutation-self-test.json`，正例退出 0，越界及重解析点等七个反例各退出 1 |
+| `npm.cmd run check:asset-meta` | 0 | `asset-meta.log` |
+| `git diff --check a87c24d HEAD` | 0 | `diff-check.log` |
+| `python -B <证据根>/cross-review.py <主仓库> <隔离源码树> <证据根>` | 0 | `receipt.json` |
+
+初次 QA 汇总的空日志和缺省 face_index 处理已修正，原输出留在 `first-attempt/`。本轮回执 SHA-256 为 `65d410604bc4432e2ad8c82975de0708ba92a3ce9b35d822cb1ceaf3c2c20223`。将 `0a0a2c7`、原始夹具、宽体指纹和隔离变异证据交 `task_4bbc6c87`，由其汇合实现候选后验证运行时状态切换、发布帧和 FA-08 独立包。
