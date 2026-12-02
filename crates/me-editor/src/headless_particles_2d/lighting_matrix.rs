@@ -186,7 +186,7 @@ fn preview_isolation(editor: &mut Editor, report: &mut serde_json::Value) -> Res
     editor.app.tick_edit_only();
     editor.game()?;
     let now = Instant::now();
-    particle_preview::sync(&mut editor.state, &editor.app, now);
+    particle_preview::sync(&mut editor.state, &mut editor.app, now);
     editor.scrub(1, KeyCode::Digit1, now)?;
     let snapshot = editor.snapshot();
     let history = editor.history();

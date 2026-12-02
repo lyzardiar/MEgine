@@ -40,7 +40,7 @@ pub struct OrderedDrawSource {
     pub source: OrderedQuadSource,
 }
 
-/// Debug information for one actual ordered quad or projected-triangle draw.
+/// Debug information for an ordered draw or an atomic Canvas mask boundary.
 pub struct OrderedDrawInfo {
     pub vertices: std::ops::Range<u32>,
     pub instances: std::ops::Range<u32>,
@@ -51,6 +51,7 @@ pub struct OrderedDrawInfo {
     pub quads_by_kind: [u32; 4],
     pub sources: Vec<OrderedDrawSource>,
     pub cpu_encode_us: f64,
+    pub stencil: Option<crate::CanvasStencilState>,
 }
 
 pub trait OrderedDrawObserver {

@@ -93,8 +93,10 @@ pub fn component_header_checkable(
     }
     let t = kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.0, if checked { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
     tree.add_child(h, t);
-    let b = kit::icon_btn(tree, state, menu_id, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
-    tree.add_child(h, b);
+    if !menu_id.is_empty() {
+        let b = kit::icon_btn(tree, state, menu_id, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
+        tree.add_child(h, b);
+    }
     tree.add_child(parent, h);
     cb
 }

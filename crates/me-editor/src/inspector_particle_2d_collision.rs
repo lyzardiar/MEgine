@@ -1,0 +1,225 @@
+//! Collision Inspector and captured slider drafts.
+
+use super::{change, editable, fields, settings, ui::{self, Form}};
+use crate::{kit, state::EditorState, theme_ext::pk, workspace::find_rect};
+use me_app::App;
+use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
+use me_vfx::{ParticleCollision2D, ParticleSystem2D};
+
+#[path = "inspector_particle_2d_collision_popup.rs"]
+pub(crate) mod popup;
+
+const SLIDER: &str = "Particle2DSlider_collision.";
+pub(super) const MASK: &str = "Particle2DCollisionMask";
+const FLOAT_FIELDS: [(&str, &str, f32); 4] = [
+    ("radius_scale", "Radius Scale", 2.0),
+    ("restitution", "Bounce (Restitution)", 1.0),
+    ("dampen", "Dampen (Tangent Loss)", 1.0),
+    ("lifetime_loss", "Lifetime Loss", 1.0),
+];
+
+#[derive(Default)]
+pub(super) struct State {
+    drag: Option<Drag>,
+    pub(super) popup: Option<popup::Draft>,
+}
+
+struct Drag {
+    field: usize,
+    rect: UiRect,
+    collision: ParticleCollision2D,
+    original: crate::particle_preview::ParticlePreview,
+}
+
+pub(super) fn draft(state: &EditorState) -> Option<ParticleCollision2D> {
+    state.particle_inspector.collision.drag.as_ref().map(|drag| drag.collision)
+}
+
+pub(crate) fn preview_override(state: &EditorState) -> Option<ParticleCollision2D> {
+    draft(state)
+}
+
+fn floats(c: &mut ParticleCollision2D) -> [&mut f32; 4] {
+    [&mut c.radius_scale, &mut c.restitution, &mut c.dampen, &mut c.lifetime_loss]
+}
+
+pub(super) fn read(mut c: ParticleCollision2D, field: &str) -> Option<String> {
+    if let Some(i) = FLOAT_FIELDS.iter().position(|(key, _, _)| *key == field) {
+        return Some(floats(&mut c)[i].to_string());
+    }
+    Some(match field {
+        "max_bounces_per_step" => c.max_bounces_per_step.to_string(),
+        "max_queries_per_step" => c.max_queries_per_step.to_string(),
+        _ => return None,
+    })
+}
+
+pub(super) fn assign(c: &mut ParticleCollision2D, full: &str, field: &str, raw: &str) -> Result<(), super::Issue> {
+    if let Some(i) = FLOAT_FIELDS.iter().position(|(key, _, _)| *key == field) {
+        *floats(c)[i] = fields::parse_f32(full, raw)?;
+    } else {
+        match field {
+            "max_bounces_per_step" => c.max_bounces_per_step = fields::parse(full, raw, "enter an integer from 1 to 4")?,
+            "max_queries_per_step" => c.max_queries_per_step = fields::parse(full, raw, "enter an integer from 1 to 65536")?,
+            _ => return Err(super::Issue::new(full, "unknown collision field")),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn build(form: &mut Form, value: &ParticleSystem2D) {
+    let mut c = draft(form.state).unwrap_or(value.collision);
+    let enabled = form.editable;
+    form.editable &= c.enabled || form.state.particle_inspector.repair.is_some();
+    form.pick(MASK, "Collides With", &popup::summary(c.collides_with),
+        (c.collides_with == 0).then_some((me_ui::icons::lucide::TRIANGLE_ALERT, pk::WARN)));
+    for (i, (key, title, max)) in FLOAT_FIELDS.into_iter().enumerate() {
+        let value = *floats(&mut c)[i];
+        form.field(title, &format!("collision.{key}"), value);
+        let id = format!("{SLIDER}{key}");
+        let slider = kit::text_btn(form.tree, form.state, &id, None, "", false, 22.0, true, false, pk::TEXT);
+        let style = form.tree.get(slider).unwrap().style;
+        form.tree.set_style(slider, UiStyle { width: Some(form.inner.max(0.0)), flex_shrink: 0.0, ..style });
+        if !form.editable { form.tree.get_mut(slider).unwrap().kind = WidgetKind::Panel; }
+        let fraction = (value / max).clamp(0.0, 1.0);
+        let width = if fraction.is_finite() { form.inner * fraction } else { 0.0 };
+        let bar = form.tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([0.0, 9.0]), width: Some(width.max(0.0)), height: Some(4.0),
+            fill_color: if c.lifetime_loss == 1.0 && matches!(i, 1 | 2) { pk::MUTED } else { pk::PINK }, corner_radius: 0.0, ..Default::default()
+        });
+        form.tree.add_child(slider, bar);
+        form.tree.add_child(form.body, slider);
+        match i {
+            0 => form.note("radius", if value == 0.0 { "Zero-radius raycast (intersect_ray)" }
+                else { "Disc sweep radius = 0.5 × min(size.x, size.y) × scale" }, pk::MUTED, false),
+            1 if value == 0.0 => form.note("bounce", "Slide on surface (vn' = 0)", pk::MUTED, false),
+            1 if value == 1.0 => form.note("bounce", "Full elastic reflection", pk::MUTED, false),
+            3 if value == 1.0 => {
+                ui::note(form.tree, form.body, "Particle2DCollision::killBadge", "[Kill!] Instant Kill on 1st hit: frees capacity slot immediately; Bounce, Dampen & extra bounces do not run", form.inner, pk::ERR, false);
+            }
+            3 if value > 0.0 => form.note("loss", "Deducts ceil(loss × life_ticks) ticks per hit (min 1 tick)", pk::MUTED, false),
+            _ => {}
+        }
+    }
+    form.field("Max Bounces / Step", "collision.max_bounces_per_step", c.max_bounces_per_step);
+    let row = kit::row(form.tree, "Particle2DCollision::bounceActions", 24.0, 4.0, [0.0; 2]);
+    ui::button(form.tree, form.state, row, "Particle2DBounceDec", "−", form.editable && c.max_bounces_per_step > 1);
+    ui::button(form.tree, form.state, row, "Particle2DBounceInc", "+", form.editable && c.max_bounces_per_step < 4);
+    form.tree.add_child(form.body, row);
+    form.note("bounce_cap", "Parks safely at contact point if bounce cap is hit", pk::MUTED, false);
+    form.field("Max Queries / Step", "collision.max_queries_per_step", c.max_queries_per_step);
+    budget(form, c);
+    if c.enabled { status(form, c); }
+    form.editable = enabled;
+}
+
+fn budget(form: &mut Form, c: ParticleCollision2D) {
+    let budget = if form.state.is_playing {
+        form.app.world.get_resource::<me_vfx::ParticleRuntime2D>().and_then(|res| {
+            let sim = res.simulation();
+            let entity = form.state.inspected_entity()?;
+            sim.stats(entity.to_bits()).map(|stats| (stats.collision, sim.step_collision_queries_used(), sim.max_collision_queries_per_step()))
+        })
+    } else { form.state.particle_preview.collision_budget() };
+    let label = budget.map_or("—".to_owned(), |(stats, used, limit)| format!(
+        "Emitter {}/{} · Session {used}/{limit}", stats.step_queries_used, c.max_queries_per_step));
+    let exhausted = budget.is_some_and(|(stats, _, _)| stats.exhausted());
+    form.note("budget", &label, if exhausted { pk::WARN } else { pk::MUTED }, false);
+    let bar = form.tree.spawn("Particle2DQueryBudgetBar", WidgetKind::Panel, UiStyle {
+        height: Some(4.0), corner_radius: 0.0, fill_color: pk::INPUT, ..Default::default()
+    });
+    if let Some((_, used, limit)) = budget.filter(|(_, _, limit)| *limit > 0) {
+        let fill = form.tree.spawn("Particle2DQueryBudgetBar::fill", WidgetKind::Panel, UiStyle {
+            width: Some(form.inner * (used as f32 / limit as f32).clamp(0.0, 1.0)), height: Some(4.0),
+            corner_radius: 0.0, fill_color: if exhausted { pk::WARN } else { pk::PINK }, ..Default::default()
+        });
+        form.tree.add_child(bar, fill);
+    }
+    form.tree.add_child(form.body, bar);
+}
+
+pub(super) fn layers(state: &EditorState, app: &App) -> Option<me_physics::ParticleCollisionLayers2D> {
+    if state.is_playing { return app.world.get_resource::<me_physics::PhysicsWorld2D>().map(|world| world.particle_collision_layers_2d()); }
+    state.particle_preview.collision_layers()
+}
+
+fn status(form: &mut Form, c: ParticleCollision2D) {
+    let counts = layers(form.state, form.app).unwrap_or_default();
+    let solid = counts.solid_mask();
+    let count_matches = |counts: [usize; 32]| counts.into_iter().enumerate()
+        .filter(|(i, _)| c.collides_with & (1 << i) != 0).map(|(_, count)| count).sum::<usize>();
+    let matched = count_matches(counts.solid_by_layer);
+    let tiles = count_matches(counts.solid_tilemaps_by_layer);
+    let (note, fix) = if c.collides_with == 0 {
+        ("Collides With is Nothing (0x0): 0 queries/step, all particles fly unimpeded.".to_owned(), Some(("Particle2DCollisionFixAllLayers", "Select Everything")))
+    } else if solid == 0 {
+        let sensors: usize = counts.sensor_by_layer.iter().sum();
+        let disabled = form.state.particle_preview.disabled_colliders();
+        let message = if sensors + disabled > 0 {
+            format!("0 active solid 2D colliders in scene ({sensors} Trigger / {disabled} disabled ignored).")
+        } else { "No Collider 2D or Tilemap Collider 2D in scene — particles fly unimpeded.".into() };
+        (message, None)
+    } else if matched == 0 {
+        (format!("0 solid colliders on selected layers. Active solid colliders exist on: {}.", popup::summary(solid)), Some(("Particle2DCollisionMatchLayers", "Include Active Layers")))
+    } else { (format!("Matched {matched} active solid 2D collider(s) ({} Collider2D, {tiles} Tilemap) · One-way read-only sweep.", matched - tiles), None) };
+    ui::note(form.tree, form.body, "Particle2DCollisionStatusCard", &note, form.inner, if matched == 0 { pk::WARN } else { pk::MUTED }, false);
+    if let Some((id, label)) = fix { ui::button(form.tree, form.state, form.body, id, label, form.editable); }
+    if c.collides_with != 0 && solid == 0 {
+        form.note("addCollider", "Add a solid Collider 2D (Is Trigger = off) to an obstacle entity.", pk::MUTED, false);
+    }
+}
+
+pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    let Some(collision) = settings(state, app).map(|value| value.collision) else { return false };
+    if name == "Particle2DCollisionEnabled" {
+        change(state, app, "Toggle Particle Collision 2D", |value| value.collision.enabled ^= true);
+        return true;
+    }
+    if !collision.enabled { return false; }
+    match name {
+        MASK => popup::open(state, app, collision.collides_with),
+        "Particle2DCollisionFixAllLayers" => change(state, app, "Edit Particle Collision Mask", |value| value.collision.collides_with = u32::MAX),
+        "Particle2DCollisionMatchLayers" => {
+            let active = layers(state, app).map_or(0, |layers| layers.solid_mask());
+            change(state, app, "Edit Particle Collision Mask", |value| value.collision.collides_with |= active);
+        }
+        "Particle2DBounceDec" if collision.max_bounces_per_step > 1 => change(state, app, "Edit Particle Bounce Limit", |value| value.collision.max_bounces_per_step -= 1),
+        "Particle2DBounceInc" if collision.max_bounces_per_step < 4 => change(state, app, "Edit Particle Bounce Limit", |value| value.collision.max_bounces_per_step += 1),
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn begin_drag(state: &mut EditorState, app: &mut App, tree: &UiTree, id: &str, x: f32) -> bool {
+    let Some(field) = id.strip_prefix(SLIDER).and_then(|key| FLOAT_FIELDS.iter().position(|(field, _, _)| *field == key)) else { return false };
+    if !editable(state, app) { return false; }
+    let Some(collision) = settings(state, app).map(|value| value.collision).filter(|c| c.enabled) else { return false };
+    let Some(rect) = find_rect(tree, id) else { return false };
+    fields::finish(state, app, false);
+    let collision = settings(state, app).map_or(collision, |value| value.collision);
+    let original = std::mem::take(&mut state.particle_preview);
+    state.particle_inspector.focus = Some(id.into());
+    state.particle_inspector.collision.drag = Some(Drag { field, rect, collision, original });
+    drag_to(state, x)
+}
+
+pub(super) fn drag_to(state: &mut EditorState, x: f32) -> bool {
+    let Some(drag) = &mut state.particle_inspector.collision.drag else { return false };
+    *floats(&mut drag.collision)[drag.field] = ((x - drag.rect.x) / drag.rect.width.max(1.0)).clamp(0.0, 1.0) * FLOAT_FIELDS[drag.field].2;
+    true
+}
+
+pub(super) fn end_drag(state: &mut EditorState, app: &mut App, cancel: bool) -> bool {
+    let Some(drag) = state.particle_inspector.collision.drag.take() else { return false };
+    state.particle_preview = drag.original;
+    state.particle_preview.reset_clock();
+    if !cancel && editable(state, app) {
+        change(state, app, "Edit Particle Collision Parameters", |value| value.collision = drag.collision);
+    }
+    true
+}
+
+pub(super) fn discard(state: &mut EditorState) {
+    if let Some(drag) = state.particle_inspector.collision.drag.take() { state.particle_preview = drag.original; }
+    popup::dismiss(state);
+}

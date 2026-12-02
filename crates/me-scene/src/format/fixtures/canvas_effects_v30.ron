@@ -1,0 +1,25 @@
+(
+    schema_version: 30,
+    name: "Canvas graphics before effects",
+    entities: [
+        (
+            stable_id: 1, name: "Canvas", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some(()), ui_canvas: Some(()),
+        ),
+        (
+            stable_id: 2, name: "Label", tag: "", parent_id: Some(1), sibling_index: 7,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some(()),
+            ui_text: Some((
+                text: "MSCENE30 Canvas label", font_size: 18.0,
+                font: Some((path: "assets/fonts/Primary.ttf")),
+                fallback_fonts: [(path: "assets/fonts/Fallback.ttc")],
+            )),
+            prefab_link: Some((
+                source: (path: "assets/Label.prefab.ron"), instance_root_id: 2, source_entity_id: 17,
+                overridden_fields: ["ui_text.font_size"],
+            )),
+        ),
+    ],
+)

@@ -28496,3 +28496,139 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## Canvas 遮罩 Alpha 驻留与 CPU 采样（`subtask_0c924f28`）
+
+- 基线 `42cfd2c`。`crates/me-render/src/sprite_assets.rs` 的 `SpriteAssets::resolve_with_alpha` 返回实际绘制绑定、采样来源和上传数据的逐行原始 Alpha，每像素一个字节。源图按文件指纹重载，图集按发布页更新。同页切片共享字节，帧可持有独立快照。
+- `crates/me-ui/src/{lib.rs,image_mask.rs,image_mask/tests.rs}` 提供 `canvas_mask_geometry`、`CpuMaskSampler` 和 `effective_alpha_cutoff`。绘制与命中可消费同一组分块，采样接口使用绑定的 `texture_size`、`rect_px` 与 `filter`。输入为左上原点坐标，局部 Y-up 点使用 `[x, -y]`。
+- 定向命令为 `cargo test --locked -q -p me-ui --lib image_mask::tests` 和 `cargo test --locked -q -p me-render --lib sprite_assets::tests::sprite_alpha_follows_source_atlas_and_fallback_bindings`。后者的夹具随测试清理，路径为 `tmp/docs-artifacts/sprite-alpha-*/`，用例位于 `crates/me-render/src/sprite_assets/tests.rs`。
+- 定向检查通过，`me-ui` 4/4，`me-render` 无窗口 1/1。`python -B scripts/check-arch.py` 通过，保留基线的 20 个文件行数软警告。
+- 零间距邻片由纯算法用例覆盖。生产图集门禁实测拒绝规格 §6 的 `padding_px: 0`。在驻留用例的 `SpriteAtlas { entries, ..Default::default() }` 中加上 `padding_px: 0` 后重跑上面的 `me-render` 命令，可复现 `Padding is 0 px; enter an integer in 2..=8 px`。驻留用例使用当前允许发布的图集配置。
+- 待批次验证 Editor／Player 的模板绘制与命中一致性，重点覆盖画布逆投影、像素对齐、几何接缝以及图集热更新后命中帧的绑定同步。
+
+## CGE Inspector、交互草稿与 Scene 导引（`subtask_731afb5a`）
+
+基于固定规格 `02f46e2`，候选接入场景事务与 Prefab 契约 `821fc94`，本单提交范围为 `crates/me-editor/src/` 与此台账。控件主体位于 `inspector_graphic_effects.rs` 和同名子目录。可按 `Add2D_Shadow`、`Add2D_Outline`、`CgeOffsetX`／`CgeOffsetY`／`CgeWidth`、`OpenColor_UiShadow`／`OpenColor_UiOutline` 和 `scene_view::cge::` 定位。
+
+- `cargo test --locked -q -p me-editor cge_editor_` 6 通过、0 失败，退出 0。880×640 停靠树的 200 px Inspector 内容净宽 184 px，控件零重叠、零横溢且中心命中。覆盖 Tab／Shift+Tab、Enter 打开取色器与 Esc 返焦，非法数字／颜色保留最后合法预览，负零规范化，Reset 和 Undo 恢复异常值。
+- 同组回执覆盖拖动松手单笔、Esc／失焦／跨窗口／切选取消及迟到松手、Play／Stop 恢复、双实例 Offset 覆盖共键、字段与整组件分别还原、Game UI 树零 Scene 导引。共享输入回归 `cargo test --locked -q -p me-editor image_fill_` 8 通过、0 失败，退出 0。
+- 两条命令复用主工作区 `target/`。日志位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask-731afb5a/editor-tests.log`。待固定渲染候选完成 CGE-UE-01～06 全矩阵，包含 CGE-UE-04 的源传播与保存重开、CGE-UE-05／06 像素和双端对账，以及系统规格性能预算。200 px 签收需记录原生 DPI，局部预览与合成风险随渲染单覆盖。
+## Canvas 投影与描边共享绘制（`subtask_e9ae816c`）
+
+- 基于 `02f46e2`。`me-ui-bridge/src/canvas_draw` 复用 Image 区域和 Text 字形，在 CanvasGroup 与祖先裁剪之前收集每宿主覆盖。`me-gpu/src/ordered_quad/canvas_effect` 生成共享覆盖图并过滤描边，按 Shadow → Outline → 原图保序。`me-render/src/frame_2d.rs` 记录每目标样本、临时显存、空覆盖、颜色层、pass 及预算旁路。冻结基线缺少组件定义，`me-scene` 通过独立提交提供字段和校验契约，场景归档和事务由集成单承接。
+- 局部命令为 `cargo check --locked -p me-ui-bridge --message-format=short` 及 `cargo test --locked -q -p me-ui-bridge --lib canvas_graphic_effects_local_coverage_and_order_offscreen -- --nocapture`。[快检回执](../tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask_e9ae816c/receipt.json)
+- 待合入 Canvas UiMask 模板路径后核对祖先模板只读，以及自身遮罩隐藏或在父深度先画效果的顺序。冻结基线只有矩形 ClipChain。CGE-01～06 的固定候选双端像素、旧档与默认／满参数／压力组 Release 性能由集成批次执行。性能风险集中在多字形宿主的二次提取和满宽过滤。
+## Canvas 投影与描边夹具与对账器（subtask_d57edb48）
+
+- 基于 `02f46e205`，提交 `assets/canvas-graphic-effects/` 与 `scripts/{canvas-graphic-effects-fixture,verify-canvas-graphic-effects}.py`。包含 35 对资产／侧车、28 个 RON 场景、30 个捕获任务及 51 个任务／尺寸组合。像素真值使用 320×180 与 1280×720，Inspector 使用 880×640／200 px。固定 GUID、稳定节点 ID、共享输入回放、旧 MSCENE30 RON／BIN 和双实例用于集成接线。
+- 证据根为 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask-d57edb48/`。生成器字节核对、Python AST、配对检查和 `--fixture-only` 均退出 0。`--self-test` 退出 0，其中正例退出 0，10 个负例各退出 1。负例覆盖整数像素、半透明与纯 Alpha 差、Scene ROI、Gizmos、图集邻片、预算越界、负零、漏交旧档和合成证据误交。合成回执 SHA-256 为 `69fc47a2a8a8d23a12df1d67c61177711fcf1d916aeb4fd375a123072141801e`。
+- 固定基线 Debug Player 实际离屏冒烟退出 0。12 次捕获各退出 0，两档旧 RON／BIN RGBA 零差，四组按钮回放、四处投影内点通过。首轮因夹具按钮未启用射线命中退出 1。更正后复跑回执 SHA-256 为 `fddf4469e54d1da0030a2ccbfdf33c3978d7f168793d01756d195c4c721547cf`。旧归档 SHA-256 为 `099ccd7e86ae7716e0e8d20790a955f0caec2507e468b7f468b4395bca1a6d11`。
+
+| 定向命令（`$e` 指证据根） | 退出码 | 证据 |
+| --- | ---: | --- |
+| `python -B scripts/canvas-graphic-effects-fixture.py` | 0 | `generator-final.log` |
+| `python -B scripts/verify-canvas-graphic-effects.py --fixture-only --out "$e/delivery-fixture"` | 0 | `delivery-fixture/receipt.json` |
+| `python -B scripts/verify-canvas-graphic-effects.py --self-test --out "$e/delivery-self-test"` | 0 | `delivery-self-test/receipt.json` |
+| `npm run check:asset-meta` | 0 | `asset-meta-final.log` |
+| `crew-build -- python -B "$e/baseline-smoke.py" . <冻结DebugPlayer> "$e/baseline-smoke-confirm"` | 0 | `baseline-smoke-confirm/receipt.json` |
+
+待集成批次用同一候选冻结 Release Editor／Player，按夹具 README 生成 `captures.json`，执行 `python -B scripts/verify-canvas-graphic-effects.py --compare <captures.json> --candidate <完整SHA> --out <证据根下的新目录>`。CGE-UE-01～06 各自登记实测结果，覆盖 Inspector 窄栏和事务、Prefab 往返、遮罩模板、文本链接、Scene ROI 与双端 RGBA。预算组另录 120 帧预热、300 帧采样、关闭基线、峰值与压力旁路。运行风险集中在双端投影和图集一致性、遮罩显隐以及压力组接纳顺序。
+
+## Canvas 投影与描边集成（`task_6cb0982d`）
+
+- 从 `59977ba` 固定系统和 UE 规格到 `02f46e2`。系统 blob 为 `2f78857b0ddfbd6e862ff99aa8c05003b6e8b980`，UE blob 与 `bd84ee1` 一致。合入归档 `821fc94`、Inspector `425dd41`、共享绘制 `cc5e9df` 和夹具 `116b3f0`。绘制提交复用集成后的正式组件契约。
+- `crates/me-scene/src/format`、`canvas_transaction.rs` 和 Prefab 字段注册保留 MSCENE30／旧 RON 默认并写入 MSCENE31。`crates/me-ui-bridge/src/canvas_draw` 与 `crates/me-gpu/src/ordered_quad/canvas_effect` 复用 Image 与 Text 覆盖、投影和矩形 ClipChain，按 Shadow → Outline → 原图保序。`crates/me-editor/src/inspector_graphic_effects` 提供草稿预览、命中、事务与取消，Scene 引导独立于 Game。
+- `crates/me-editor/src/headless_canvas_graphic_effects.rs` 新增 `--nographics --capture-canvas-graphic-effects`，通过生产路径记录 Scene／Game、事件检查点和预算计数。物化与图集使用独立工程。图集夹具采用生产烘焙允许的 2048 px 页上限，实际验证切片 1／3／6 的 sRGB 页和子矩形绑定。两处 4× 边缘探针按对应像素中心计算。原容差保持，回执保留首轮原始失败。
+- Debug 硬件为 AMD Radeon RX 6800 XT／Vulkan。首轮对账退出 1，334 项中 26 项失败。确认轮对账退出 1，340 项中 320 项通过，剩余 20 项均在 `mask_shown`、`mask_hidden`、`mask_control` 或其阴性对照。确认轮 56 条捕获／回放命令均退出 0。
+
+| 用例 | 定向实测 | 待补项 |
+| --- | --- | --- |
+| CGE-UE-01 | 单 Image／Text、缺宿主、双宿主、Canvas 外及宿主休眠／恢复、效果事务和 Undo／Redo 定向通过 | 同源 Release 复验 |
+| CGE-UE-02 | 880×640 停靠树、200 px 栏、184 px 净宽、热区中心点击、窄栏边界及取色器键盘操作定向通过 | 原生 DPI 和实际逻辑宽度回执 |
+| CGE-UE-03 | 非法数值及 RGBA 草稿、最后合法预览、负零、Reset、异常值 Undo 定向通过 | 同源 Release 复验 |
+| CGE-UE-04 | 拖动单笔、取消、Play／Stop、双实例键、源传播和往返定向通过。两档链接／无源物化及旧 RON／BIN 在双端各自零差 | 正式工程的编辑、保存重开操作回执 |
+| CGE-UE-05 | 层序、关描边、矩形裁剪、后绘同级像素通过。两档效果／对照各有 4 个输入检查点，每端合计 16 个通过 | 正式回执中的文本链接命中观察 |
+| CGE-UE-06 | 51 对 Editor Game／Player 全帧、两档 Scene／Game ROI、Game 选中／Gizmos 对照和两档散图／图集均为 0 LSB。独立 Shadow Alpha 为 16/255 | 祖先 `UiMask` 模板、隐显与孔径 20 项失败。基线缺少 `UiMask`、`MaskPush` 和 `MaskPop` 运行路径 |
+| CGE-06 | 关闭组样本、临时显存、效果层和 pass 均为零。压力组 3,830,912 样本，15,323,808 B，8 宿主旁路，原图 ROI 通过 | 同源 Release 按 120 帧预热、300 帧采样执行 CPU／GPU p95 和诊断去重门槛 |
+
+命令、退出码和二进制指纹见 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_6cb0982d/reproduce.md`。从本集成检出的同名证据目录读取 `debug-matrix-r1/debug-comparison.json` 与 `debug-matrix-r2/debug-comparison.json`。确认轮回执 SHA-256 为 `c2e08b5a67633b753601201931dfe10b7ca28e87ce3ac88f6cb08e09068f64db`。夹具复生成对比、35 对资产侧车、对账器正反例、WASM 类型检查、架构、暂存区资产配对及差异检查均完成，退出 0。同源 Release 以同一候选继续执行，保留图像模板遮罩判据和两轮 Debug 回执。
+
+## Canvas 图像遮罩组件与历史归档（`subtask_235ab021`）
+
+- 基于 `42cfd2c`，固定 `docs/designs/canvas-image-mask.md` 至批准 blob `e40626880a43662fa104776def4f5caedd58fcf3`。`crates/me-scene/src/{canvas_controls,canvas_transaction,lib}.rs` 导出 `UiMask`、`MAX_UI_MASK_DEPTH`、`SerializedUiMask`、`EntityRecord::ui_mask` 与 `CanvasComponentEdit::UiMask`。
+- `crates/me-scene/src/format/` 写入 `MSCENE32` 并冻结 `MSCENE31`。历史见证位于 `crates/me-scene/src/format/fixtures/`。`canvas_effects_v30.bin` 沿用 CGE 的旧写入器见证，SHA-256 为 `38c91d8549f2136953aed70f84c9490a6a5bce633efc763baccaeaca16838104`。`canvas_mask_v31.bin` 由 `42cfd2c` 的 `encode_scene_bin` 生成，以旧 RON 为输入并在 Label 上写入 Shadow（禁用、偏移 `[-7, 12]`）和 Outline（宽度 `3.5`），SHA-256 为 `a94a179aab33e91c9bee78f1403b49576aa03a8620466ecb061da252ed41f354`。
+- 本次快检 `cargo test --locked -q -p me-scene --lib format::` 139 通过、0 失败，覆盖历史 BIN／RON、新档往返、链接 Prefab 字段还原、组件与子树撤销重做，以及作者快照的持久 ID、RectTransform 和历史栈恢复。`python -B scripts/check-arch.py` 退出 0，报告 20 条文件行数软警告。
+- 待集成批次在同一候选执行离屏 Editor／Player 遮罩验收，核对 `UI > Mask`、Play／Stop 的 `scene_dirty` 与历史恢复，以及旧版矩形裁剪、CGE 投影描边和双端像素／事件真值。归档风险集中在版本升序及后续共享裁剪接线。
+
+## Canvas Stencil8 绘制与截断回放（`subtask_755687c3`）
+
+- 基于 `42cfd2c` 实现[图像遮罩规格](designs/canvas-image-mask.md) §2、§3.3、§7 的渲染侧契约。图元入口为 `crates/me-gpu/src/ordered_mask.rs` 的 `CanvasMask::new(projected_pieces, alpha_cutoff)?.pair(parent_depth, show_graphic)` 和 `ordered_quad/primitive.rs` 的 `OrderedPrimitive::with_stencil_depth(depth)`。共享 Canvas 将同一对边界插入子树前后，给宿主效果、同实体文本与后代颜色传入各自的只读深度。
+- `crates/me-render/src/frame_2d.rs` 在 Overlay、Camera、World 共享通道中按需清零 Stencil8。常规帧使用 `Discard`，调试帧使用 `Store`。Frame Debugger 以 `canvas_mask_push`、`canvas_mask_pop` 记录边界，通过 `InspectAttachmentKind::Stencil` 回放 `canvas_mask_stencil`。模板深度 0～8 映射为 0～255 的灰阶。
+- 局部命令为 `cargo check --locked --offline -p me-render --message-format=short` 和 `cargo test --locked --offline -q -p me-render --lib canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects -- --nocapture`。测试位于 `crates/me-render/src/frame_debugger/canvas_mask_tests.rs`，覆盖多页边界原子性、重叠分块、源 Alpha 阈值、八层回零、隐显、效果色层只读和无遮罩附件旁路。
+- **局部通过。** `me-gpu`、`me-render` 单包类型检查和架构门禁通过。AMD Radeon RX 6800 XT／Vulkan 无头定向测试 1 通过、0 失败，耗时 1.38 秒。Overlay、相机平面和旋转世界平面的常规捕获与末步回放颜色差均为 0 LSB。并行工作树覆盖共享缓存时，在 `crew-build` 队列内刷新本工作树的 `me-gpu/src/lib.rs` 与 `me-render/src/lib.rs` 时间戳后执行同一定向测试。
+- **待集成批次验证。** 共享 Canvas、Inspector、Frame Debugger 面板及夹具接线后，在同一候选上执行 IM-01～14、CGE-03 和 CGE-UE-06。主要联调风险为源图效果及同实体文本的模板深度、图集回退和双端冻结时的资源一致性。
+
+## 共享 Canvas 遮罩树、输入与 CGE 接线（`subtask_4ae13edc`）
+
+- 基于 `42cfd2c` 合入 `e3ff000`（归档）、`7e2f97c`（Stencil8）及 `e1374f6`（Alpha 驻留）。`crates/me-ui-bridge/src/` 的遮罩链与现有矩形裁剪正交。绘制、命中和捕获可见性共用 Sprite 分块、Alpha 阈值和投影。资源缺失或第九层闭锁时跳过子树，恢复后重新进入正常深度。Dropdown 在模板归零后绘制，宿主全裁空时关闭。
+- `crates/me-ui-bridge/src/canvas_draw/` 复用 CGE 覆盖提取及投影。可见遮罩源 Image 的效果读取父深度，同实体 Text 与后代效果读取各自深度。GPU 模板片元与 CPU 采样均读取原始 Sprite 的 mip 0。`crates/me-editor/src/canvas_preview.rs` 和 `crates/me-player/src/presentation.rs` 发布同一 Sprite 绑定及 Alpha 快照，Player 对仅作 Canvas 图形用途的失效 Sprite 继续启动。
+- `cargo test --locked -q -p me-ui-bridge --lib canvas_` 84 通过、0 失败，覆盖捕获取消、IME、Dropdown、旧矩形裁剪、图形效果和投影视图。离屏断言核对 2 对 Push／Pop、CGE 深度 1／2、CGE 模板零写入、隐藏源图和下层命中。`cargo test --locked -q -p me-render --lib sprite_assets::tests::sprite_alpha_follows_source_atlas_and_fallback_bindings` 1 通过、0 失败，验证默认内边距的图集、源图及回退绑定。
+- `cargo test --locked -q -p me-player player_image_mask_missing_slice_blocks_subtree_and_rebind_recovers` 1 通过、0 失败，使用真实 PNG 与 sidecar 核对 Player 无头启动、缺失切片的结构化诊断、重绑后只命中有效 Alpha。`cargo check --locked -p me-editor --message-format=short` 与 `cargo check --locked -p me-player --message-format=short` 通过。`python -B scripts/check-arch.py` 通过，保留 19 条文件行数软警告。
+- **零内边距图集 Cook 失败。** 从 `417b4af` 提取 `assets/canvas-image-mask/` 下的图集、纹理及 sidecar 至 `tmp/docs-artifacts/canvas-image-mask/subtask_4ae13edc-padding-0/project`。执行 `crew-build -- (Join-Path $env:CARGO_TARGET_DIR 'debug/me-cli.exe') cook tmp/docs-artifacts/canvas-image-mask/subtask_4ae13edc-padding-0/project` 退出 1。`crates/me-asset/src/sprite_atlas.rs` 的 pack 校验仅接受 2～8 px，拒绝规格夹具的 `padding_px: 0`。共享 Debug CLI SHA-256 为 `340f856549aa7393590d448190b55514becc6bec29bba1d48b22dd2e786b4b36`，同目录 `cook.log` SHA-256 为 `17ad59c933820bf2d98579c3b4fd274cc9689024dccde26082baa5506866f484`。需图集导入修复后复验紧邻子图的 GPU 双线性采样。
+- **待同源 Release 批次验证。** 由 `task_3f81d152` 在同一 Editor／Player 候选上执行 IM-01～14、CGE-03 和 CGE-UE-06。重点核对三投影视图的模板截断、模板归零、隐藏源图差分、真实图集边沿和输入回执。
+
+## task_78a46785 · Canvas 图像遮罩共享运行时集成
+
+- 从 `59977ba` 合入 `1b2dba081f64ae1b9e2d1977e1376036bf7ed47d`。其历史包含 CGE `42cfd2c`、归档 `e3ff000`、模板 `7e2f97c` 和 Alpha 驻留 `e1374f6`。候选同时纳入原夹具 `417b4af` 与零内边距图集 `ce8c5c3`。采用 `docs/designs/canvas-image-mask.md` §2～5、§7，规格 SHA-256 为 `d1d95c79cc222fbcb5c64547bacf5febf9a4a6b214c9006b2d4a4723823c8179`。
+- `crates/me-scene/src/{canvas_controls.rs,canvas_transaction.rs,format/}` 暴露 `UiMask`、事务及归档。先纳入 MSCENE31 的 CGE 布局，再写 MSCENE32。`format/fixtures/canvas_effects_v30.bin` 与 `canvas_mask_v31.bin` 的旧写入器见证均收入候选。
+- `crates/me-render/src/sprite_assets.rs` 与 `crates/me-ui/src/image_mask.rs` 共享实际绘制来源和原始 Alpha。`crates/me-ui-bridge/src/{canvas_mask.rs,canvas_pointer.rs,canvas_draw/}` 把遮罩树、命中、捕获状态与效果绘制接入同一裁剪语义，并通过 `CanvasFrame::diagnostics()` 暴露遮罩诊断。`crates/me-gpu/src/ordered_mask.rs` 与 `crates/me-render/src/frame_debugger/` 提供成对模板流和 `canvas_mask_stencil` 截断附件。
+- 静态夹具检查 `python -B scripts/generate-canvas-image-mask-fixture.py --check`、`npm.cmd run check:asset-meta`、`python -B scripts/verify-canvas-graphic-effects.py --fixture-only` 分别退出 `0`。当前零边距 Cook 和烘焙页探针沿用 `task_676ed198` 的同修正回执。
+
+| 定向命令 | 实际结果 |
+| --- | --- |
+| `cargo test --locked --offline -q -p me-scene --lib canvas_mask -- --nocapture` | 退出 0，6 项通过。MSCENE30／31 历史读取、MSCENE32 与事务往返 |
+| `cargo test --locked --offline -q -p me-ui-bridge --lib image_mask -- --nocapture` | 退出 0，6 项通过。第九层闭锁恢复、透明孔、旋转逆投影、失效／滚轮／拖动取消、IME／浮层和 CGE 模板归属 |
+| `cargo test --locked --offline -q -p me-render --lib canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects -- --nocapture` | 退出 0，1 项通过。Vulkan 离屏验证八层模板配对与归零、显隐、效果只读及截断模板读取 |
+| `cargo test --locked --offline -q -p me-player --bin me-player player_image_mask_missing_slice_blocks_subtree_and_rebind_recovers -- --nocapture` | 退出 0，1 项通过。缺片闭锁、有效切片重绑恢复 |
+| `cargo check --locked --offline -p me-editor --message-format=short` | 退出 0 |
+
+输入／CGE 和 Player 首轮共享缓存提供了旧接口，均退出 `101`。在受管队列内刷新本工作树相关 crate 入口的文件时间后，仅复跑两个失败用例，均退出 `0`。实际命令、首轮退出码、复跑状态和日志见共享仓 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/`。该提交交给 `task_ba011f6d` 接入 Inspector、Scene 探针与模板检视，并供 `task_3f81d152` 在同源 Release 候选上复验 IM-01～14 和 CGE-03／CGE-UE-06。
+
+### 复审补件 · 两种 MSCENE31 与统一写入
+
+- 在 `a8403cc` 上合入粒子碰撞 `1d6d721`。`crates/me-scene/src/format/{binary.rs,legacy/}` 对 CGE 和粒子两种 MSCENE31 布局分别解码并验证原字节重编码。两种布局都可认领且解出不同场景时拒绝该档。保留 MSCENE30 和遮罩候选 MSCENE32，统一使用 MSCENE33 保存投影、描边、UiMask 和粒子碰撞。
+- `docs/designs/sprite-atlas-pixel-perfect.md` 和 `docs/designs/sprite-atlas-pixel-perfect-ue.md` 对齐 `SpriteAtlas` 校验，允许 Padding 为 0 或 2～8 px，默认 2 px。
+- 沿用 `a8403cc` 已核对的 14 项定向结果，原回执 SHA-256 `95a4e4d3f664b21c054c77d175b33ff8d38e6444472676bcbee945822218c700`。证据目录为 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/dual-v31/`，本轮限于受影响的归档和 Editor／Player 接线。
+
+| 固定样本（`crates/me-scene/src/format/fixtures/`） | 来源 | SHA-256 |
+| --- | --- | --- |
+| `canvas_mask_v31.bin` | `42cfd2c` 原写入器，沿用已核对的 CGE 见证 | `a94a179aab33e91c9bee78f1403b49576aa03a8620466ecb061da252ed41f354` |
+| `particle_collision_v31.bin` | `1d6d721` 原写入器，输入为原分支的 `assets/particles-2d-collision/scenes/SweepAndFilter.mscene.ron` | `04cb31b324d9411e616ee99196836f64391e3c62a2d6ed9c26c82a0ef5cc7af5` |
+| `canvas_mask_v32.bin` | `a8403cc` 原写入器，使用原 Canvas 夹具并加入指定 UiMask 值 | `1cc223393d46e870148d9568c8aa3ca92a0321ec3b270ff3415cbd1f687dfbc7` |
+| `canvas_effects_v30.bin` / `particle_collision_v30.bin` | 两条分支保留的前代见证 | `38c91d8549f2136953aed70f84c9490a6a5bce633efc763baccaeaca16838104` / `ad4b34d96b2cb5c12387727296525d0c4801157058ac58de366b5c65bb971e4f` |
+
+- 在 `git archive` 生成的历史源码副本中，使用回执目录的示例执行 `cargo run --locked --offline -q -p me-scene --example write_v31` 和 `cargo run --locked --offline -q -p me-scene --example write_v32`。两条命令最终均退出 `0`。旧 MSCENE32 写入器首轮命中共享缓存旧 Stencil 接口，退出 `101`，在受管队列刷新对应源码时间戳后定向重跑通过。
+- `cargo check --locked --offline -p me-editor --message-format=short`、`cargo check --locked --offline -p me-player --message-format=short` 均退出 `0`。提交门禁的资产侧车检查退出 `0`，架构检查 0 错误、19 项文件长度提示。
+- `cargo test --locked --offline -q -p me-scene --lib -- canvas_mask_reads canvas_mask_roundtrips_new_scene particle_collision_frozen_mscene30` 退出 `0`，5 通过、0 失败。两种 MSCENE31 均经 `decode_scene_bin` 读入并逐字段核对投影、描边和粒子碰撞。两份 MSCENE30、旧 MSCENE32 和统一 MSCENE33 往返通过。新档同实体保存 UiMask、投影、描边与粒子碰撞，测试核对二进制、RON 及 ECS 恢复。
+- 代码候选 `8d07c1d80fa66472d26b1f7449a7e5f6d02f8906`。实测回执 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/dual-v31/receipt.json` 的 SHA-256 为 `f55ce428559f6d91196ed1988ca6f911aadc84c172349af7696743c01c647253`。供制作人复审后放行 `task_ba011f6d`。
+
+### 与 rewrite/v2 合流复验
+
+- 在任务分支合入平台 `rewrite/v2` 的 `2ceb90d`。`crates/me-editor/src/main.rs` 同时保留 CGE 和动画事件的无头入口。`crates/me-editor/src/scene_ops.rs` 在共用 Play 启动入口取消 CGE 草稿，沿用启动脚本成功后派发初始动画事件的顺序。
+- 沿用 `a8403cc` 的 14 项定向结果。合流后复算上述五个归档见证的 SHA-256 并与签收回执比对。按上一节命令复跑归档 5/5 通过，Editor、Player 单包检查均退出 `0`。日志及逐条命令在 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/merge-2ceb90d/`。
+- `task_ba011f6d` 以已签收的 `0e41302` 为接线基线，按遮罩 UE §2～5 交付。编辑器接线签收后，由 `task_3f81d152` 冻结同源 Release，沿用已签收夹具与原版 CGE 对账器执行原矩阵和受归档合流影响的旧档复验。
+
+## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
+
+- 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。
+- 复用 `ParticleEdit::Replace`。`crates/me-scene/src/particle_2d_transaction.rs` 验证关闭态预配开启后的一次 Undo／Redo，以及同值／非法更新保留 Redo。`format/particle_2d_tests.rs` 核对无效 Prefab 拒绝前后的实体数、关闭态预配 RON／BIN 往返和 Reset 省略 `collision`。
+- 在隔离工作树应用规格 §1.2 作者模型契约补丁后，`cargo test --locked --offline -p me-scene --lib --message-format=short -q format::` 通过 102 项，以同命令运行 `particle_2d_transaction::` 通过 5 项，均退出 0。旧档见证检查 MSCENE22 Canvas、MSCENE23 序列帧与 MSCENE24 相机字段，以及补入的关闭默认。
+- 生产依赖复跑项保留在本批次。当前 `me-vfx` 缺 `ParticleSystem2D::collision`，直接运行候选退出 101（E0560／E0609）。集成正式作者模型后复跑两组命令，再交固定 Release 双端验收 `task_a98d2be4`。[命令、退出码与指纹](../tmp/docs-artifacts/subtask_87ce0810/rework/receipt.json)
+
+## 2D CPU 粒子碰撞共享求解与编辑接线（`task_4c0ace14`）
+
+- 在 `59977ba` 上合入只读扫掠 `4dfd008` 与归档事务 `f93165d`。`crates/me-physics/src/queries2d_sweep.rs`、`crates/me-vfx/src/{collision,simulation,runtime}.rs` 统一处理射线、圆盘、接触响应和发射器／会话预算。Editor、Player 和 Web Player 的粒子固定步在 2D 物理回写后、脚本物理事件前执行。
+- `crates/me-scene/src/format/` 写入 `MSCENE31`，冻结 `MSCENE30` 及早期粒子布局。旧档补关闭默认。既有归档、保存校验和 `ParticleEdit::Replace` 事务继续用于新字段。`crates/me-editor/src/inspector_particle_2d_collision*` 与 `particle_preview*` 接入层位、滑轨、独立快照和 Scene 触点叠加，Stop 恢复暂停步号、种子、统计和 Contacts。
+- `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
+- Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
+- 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。

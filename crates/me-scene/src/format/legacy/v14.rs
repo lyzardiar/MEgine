@@ -15,55 +15,55 @@ use super::v13::{ButtonV13, CanvasV13, NavigationV13};
 use me_base::AssetGuid;
 use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSizeKey, ParticleSortMode, ParticleSystem2D};
 use me_physics::PhysicsSettings2D;
-use rkyv::{Archive, Deserialize};
+use rkyv::{Archive, Deserialize, Serialize};
 
 pub(super) mod particle_v17;
 pub(super) mod particle_v23;
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct ParticleBurstV14 {
     time_seconds: f64,
     count: u32,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleShapeV14 {
     Point,
     Box { half_extents: [f32; 2] },
     Disk { inner_radius: f32, radius: f32 },
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleSeedV14 {
     Fixed(u32),
     RandomOnPlay,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleSimulationSpaceV14 {
     Local,
     World,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleSortModeV14 {
     OldestFirst,
     YoungestFirst,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleBlendModeV14 {
     Alpha,
     Additive,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct ParticleSizeKeyV14 {
     t: f32,
     value: f32,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct ParticleColorKeyV14 {
     t: f32,
     value: [f32; 4],
@@ -129,7 +129,8 @@ impl From<ParticleV14> for ParticleSystem2D {
             size_curve: old.size_curve.into_iter().map(|key| ParticleSizeKey { t: key.t, value: key.value }).collect(),
             start_color: old.start_color, color_gradient: old.color_gradient.into_iter().map(|key| ParticleColorKey { t: key.t, value: key.value }).collect(),
             seed, simulation_space, sprite_guid: old.sprite_guid, sprite_path: old.sprite_path, sprite_slice_id: old.sprite_slice_id,
-            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit, flipbook: Default::default(),
+            sorting_layer: old.sorting_layer, order_in_layer: old.order_in_layer, sort_mode, blend_mode, light_mode: ParticleLightMode2D::Unlit,
+            flipbook: Default::default(), collision: Default::default(),
         }
     }
 }
@@ -196,6 +197,9 @@ impl From<EntityV14> for EntityRecord {
             ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: entity.particle_system_2d.map(Into::into), content_size_fitter: None,
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
             ui_canvas_group: None,
+            ui_shadow: None,
+            ui_outline: None,
+            ui_mask: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

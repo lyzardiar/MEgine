@@ -90,6 +90,7 @@ pub fn build_scene_pane(
         tree.add_child(vp, outline);
     }
     tree.add_child(wrap, vp);
+    crate::particle_preview::collision_overlay::draw(tree, vp, state, [w, vp_h]);
     crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);
     if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, CRUMB_H + tools_h + brush_h); }
     wrap

@@ -1,0 +1,14 @@
+(
+    schema_version: 2,
+    guid: ((109, 70, 178, 51, 83, 235, 92, 115, 128, 213, 40, 234, 141, 93, 221, 8)),
+    importer: Sprite,
+    sprite: (mode: Multiple, filter_mode: Nearest, pixels_per_unit: 1.0,
+        next_slice_id: 7, slices: [
+            (id: 1, name: "Opaque", rect_px: (0, 0, 32, 32), border: Some((4.0, 4.0, 4.0, 4.0))),
+            (id: 2, name: "Half", rect_px: (32, 0, 32, 32)),
+            (id: 3, name: "Hole", rect_px: (64, 0, 32, 32)),
+            (id: 4, name: "SoftEdge", rect_px: (96, 0, 32, 32)),
+            (id: 5, name: "NeighborMagenta", rect_px: (128, 0, 32, 32)),
+            (id: 6, name: "Wide", rect_px: (160, 0, 32, 16)),
+        ]),
+)

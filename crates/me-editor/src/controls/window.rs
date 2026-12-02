@@ -50,6 +50,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -83,6 +84,11 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        if crate::inspector_graphic_effects::dragging(state) || matches!(state.color_target, Some(crate::state::ColorTarget::GraphicEffect(_)))
+            && matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) {
+            crate::inspector_graphic_effects::cancel(state);
+            self.active_drag = None;
+        }
         self.tile_brush_pointer_left(state);
         self.cancel_sprite_asset_drag(state);
         state.hovered.clear();

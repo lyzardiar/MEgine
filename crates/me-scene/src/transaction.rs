@@ -109,6 +109,8 @@ pub enum TxError {
     UnknownSpawnIndex(usize),
     #[error("invalid Canvas binding {0:?}: {1:?}")]
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
+    #[error("invalid Canvas {0} settings")]
+    InvalidCanvasGraphicEffect(&'static str),
     #[error("script slots must have unique nonzero IDs")]
     InvalidScriptSlotIds,
     #[error("entity {0} already has Particle System 2D")]

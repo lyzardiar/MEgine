@@ -1,31 +1,31 @@
-//! Frozen MSCENE23 particle archive with flipbook author data.
+//! Frozen flipbook particle layouts before and after MSCENE31 added collision settings.
 
 use super::*;
 use me_vfx::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleLightModeV23 {
     Unlit,
     Lit,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct FlipbookFrameV23 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum FlipbookModeV23 { OverLifetime { cycles: u32 }, FixedFps { fps: f32 }, Static }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum StartPhaseV23 { FixedFrame(u32), RandomFrame }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum FlipbookWrapV23 { Loop, Clamp }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct FlipbookV23 {
     enabled: bool,
     frames: Vec<FlipbookFrameV23>,
@@ -58,8 +58,8 @@ impl From<FlipbookV23> for ParticleFlipbook2D {
     }
 }
 
-#[derive(Archive, Deserialize)]
-pub(in crate::format::legacy) struct ParticleV23 {
+#[derive(Archive, Deserialize, Serialize)]
+pub(in crate::format::legacy) struct ParticleV23<C = ()> {
     enabled: bool,
     play_on_awake: bool,
     duration: f64,
@@ -87,10 +87,37 @@ pub(in crate::format::legacy) struct ParticleV23 {
     blend_mode: ParticleBlendModeV14,
     light_mode: ParticleLightModeV23,
     flipbook: FlipbookV23,
+    // The collision branch appended this field in MSCENE31. Unit adds no archived bytes.
+    collision: C,
 }
 
 impl From<ParticleV23> for ParticleSystem2D {
-    fn from(old: ParticleV23) -> Self {
+    fn from(old: ParticleV23) -> Self { old.into_system(|()| Default::default()) }
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+pub(in crate::format::legacy) struct ParticleCollisionV31 {
+    enabled: bool,
+    collides_with: u32,
+    radius_scale: f32,
+    restitution: f32,
+    dampen: f32,
+    lifetime_loss: f32,
+    max_bounces_per_step: u8,
+    max_queries_per_step: u32,
+}
+
+impl From<ParticleV23<ParticleCollisionV31>> for ParticleSystem2D {
+    fn from(old: ParticleV23<ParticleCollisionV31>) -> Self {
+        old.into_system(|collision| me_vfx::ParticleCollision2D { enabled: collision.enabled, collides_with: collision.collides_with,
+            radius_scale: collision.radius_scale, restitution: collision.restitution, dampen: collision.dampen, lifetime_loss: collision.lifetime_loss,
+            max_bounces_per_step: collision.max_bounces_per_step, max_queries_per_step: collision.max_queries_per_step })
+    }
+}
+
+impl<C> ParticleV23<C> {
+    fn into_system(self, collision: impl FnOnce(C) -> me_vfx::ParticleCollision2D) -> ParticleSystem2D {
+        let old = self;
         let shape = match old.shape {
             ParticleShapeV14::Point => ParticleShape::Point,
             ParticleShapeV14::Box { half_extents } => ParticleShape::Box { half_extents },
@@ -112,7 +139,7 @@ impl From<ParticleV23> for ParticleSystem2D {
             ParticleBlendModeV14::Alpha => ParticleBlendMode::Alpha,
             ParticleBlendModeV14::Additive => ParticleBlendMode::Additive,
         };
-        Self {
+        ParticleSystem2D {
             enabled: old.enabled, play_on_awake: old.play_on_awake, duration: old.duration, looping: old.looping, rate_per_second: old.rate_per_second,
             bursts: old.bursts.into_iter().map(|burst| ParticleBurst { time_seconds: burst.time_seconds, count: burst.count }).collect(),
             max_particles: old.max_particles, shape, direction_degrees: old.direction_degrees, start_speed: old.start_speed,
@@ -124,7 +151,7 @@ impl From<ParticleV23> for ParticleSystem2D {
                 ParticleLightModeV23::Unlit => ParticleLightMode2D::Unlit,
                 ParticleLightModeV23::Lit => ParticleLightMode2D::Lit,
             },
-            flipbook: old.flipbook.into(),
+            flipbook: old.flipbook.into(), collision: collision(old.collision),
         }
     }
 }

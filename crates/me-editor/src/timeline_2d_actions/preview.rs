@@ -166,7 +166,9 @@ struct PreviewRigs(u64);
 
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
     let Some(pose) = pose(state, author) else { return false };
+    let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut author.world);
     let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
+    if let Some(restore) = restore_effect { restore.restore(&mut author.world); }
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
         app.add_plugin(me_app::CorePlugin).add_plugin(me_render::RenderPlugin)

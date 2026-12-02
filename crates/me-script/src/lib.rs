@@ -204,7 +204,7 @@ impl Plugin for ScriptPlugin {
             Ok(host) => {
                 app.world.insert_non_send(host);
                 app.add_systems(Stage::FixedUpdate, script_fixed_update_system.in_set(ScriptFixedUpdate).before(me_app::PhysicsFixedUpdate));
-                app.add_systems(Stage::FixedUpdate, script_physics_events_system.in_set(ScriptPhysicsEvents).after(me_app::PhysicsFixedUpdate));
+                app.add_systems(Stage::FixedUpdate, script_physics_events_system.in_set(ScriptPhysicsEvents).after(me_app::PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D));
                 app.add_systems(Stage::ScriptUpdate, script_update_system);
             }
             Err(err) => tracing::error!(error = %err, "failed to initialize script VM"),

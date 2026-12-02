@@ -30,6 +30,9 @@ pub enum Stage {
 #[derive(bevy_ecs::schedule::SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct PhysicsFixedUpdate;
 
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParticleFixedUpdate2D;
+
 /// Selects between zero-lag editor interaction and overlapped player pipelining.
 #[derive(Resource, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FrameExecutionMode {

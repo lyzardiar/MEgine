@@ -39,6 +39,12 @@ impl OrderedQuadBuffer {
 }
 
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
+    create_ordered_pipeline_with_stencil(gpu, shader, layout, format, projected, blend, None)
+}
+
+pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat,
+    projected: bool, blend: QuadBlend, stencil: Option<super::CanvasStencilState>,
+) -> wgpu::RenderPipeline {
     const ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
         4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4,
@@ -62,6 +68,7 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         }),
     };
+    let label = stencil.map_or(label, super::CanvasStencilState::pipeline_label);
     let constants = [("encode_srgb", f64::from(needs_srgb_encoding(format)))];
     gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label), layout: Some(layout),
@@ -69,11 +76,12 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
             module: shader, entry_point: Some(entry_point), compilation_options: Default::default(),
             buffers: &[Some(wgpu::VertexBufferLayout { array_stride, step_mode: wgpu::VertexStepMode::Instance, attributes })],
         },
-        primitive, depth_stencil: None, multisample: Default::default(),
+        primitive, depth_stencil: stencil.map(super::CanvasStencilState::depth_stencil), multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: shader, entry_point: Some("fs_main"),
+            module: shader, entry_point: Some(if stencil.is_some_and(super::CanvasStencilState::writes) { "fs_mask" } else { "fs_main" }),
             compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
-            targets: &[Some(wgpu::ColorTargetState { format, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState { format, blend: Some(blend),
+                write_mask: if stencil.is_some_and(|state| !state.writes_color()) { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL } })],
         }),
         multiview_mask: None, cache: None,
     })
@@ -130,7 +138,7 @@ impl InstanceBuffer {
             stats.quads += range.len();
             if let Some(observer) = observer.as_deref_mut() {
                 let mut draw = OrderedDrawInfo { vertices: 0..4, instances: range.clone(), texture_page: page, normal_texture_page: normal, quads_by_kind: [0; 4],
-                    sources: Vec::new(), cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0 };
+                    sources: Vec::new(), cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0, stencil: None };
                 for index in range.clone() { self.contributions[index as usize].report(&mut draw, index + 1); }
                 if observer.draw(draw) { return true; }
             }
@@ -193,7 +201,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
             if let Some(observer) = observer.as_deref_mut() {
                 let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
                 let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, normal_texture_page: run.normal, quads_by_kind: [0; 4],
-                    sources: Vec::new(), cpu_encode_us };
+                    sources: Vec::new(), cpu_encode_us, stencil: None };
                 while let Some(contribution) = contributions.next_if(|quad| quad.start < end) {
                     let stop = contributions.peek().map_or(end, |next| next.start.min(end));
                     stats.quads += usize::from(contribution.starts_quad);
