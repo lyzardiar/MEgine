@@ -45,6 +45,7 @@ mod canvas_nav_input;
 mod canvas_projection;
 mod canvas_screen;
 mod canvas_scroll;
+mod canvas_scrollbar;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]
@@ -86,6 +87,7 @@ pub use canvas_scrollbar_input::{CanvasScrollbarChange, CanvasScrollbarChangeSou
 pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasInputState, CanvasKeySample, CanvasTextResult};
 pub use canvas_scroll::{CanvasScrollStatus, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample};
+pub use canvas_scrollbar::{CanvasScrollbarIssue, CanvasScrollbarStatus};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction, SelectableVisualState};
 pub use me_ui::rect_layout::CanvasViewport;
