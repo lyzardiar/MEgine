@@ -1,0 +1,4 @@
+(
+    version: 1, sprite_guid: ((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108)), sprite_slice_id: 6,
+    sprite_path: "assets/Textures/MaskSheet.png", tint: (1.0, 0.0, 1.0, 1.0),
+)

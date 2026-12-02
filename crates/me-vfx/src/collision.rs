@@ -138,6 +138,7 @@ pub(crate) struct Motion {
     pub center: Vec2,
     pub velocity: Vec2,
     pub radius: f32,
+    pub first_hit: Option<Vec2>,
 }
 
 pub(crate) struct QueryBudget {
@@ -217,7 +218,8 @@ impl CollisionStep<'_> {
         MotionResult::Adjusted
     }
 
-    fn hit(&mut self, motion: &Motion, from: Vec2, entity: Entity, point: Vec2, normal: Vec2, kind: ParticleCollisionTraceKind2D) {
+    fn hit(&mut self, motion: &mut Motion, from: Vec2, entity: Entity, point: Vec2, normal: Vec2, kind: ParticleCollisionTraceKind2D) {
+        motion.first_hit.get_or_insert(point);
         let hit = ParticleCollisionHit2D { particle_ordinal: motion.ordinal, hit_entity: entity, hit_point: point.to_array(), hit_normal: normal.to_array() };
         self.stats.last_hit = Some(hit);
         self.record(motion, from, kind, Some(hit));

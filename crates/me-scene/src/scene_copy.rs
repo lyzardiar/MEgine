@@ -130,11 +130,23 @@ impl SceneSubtree {
         if let Some(parent) = parent && world.get_entity(parent).is_err() {
             return Err(TxError::UnknownEntity(parent.to_bits()));
         }
-        let external = (self.source_world == world.id()).then_some(&self.external_targets);
+        let same_world = self.source_world == world.id();
+        let particle_bindings = self.records.iter().any(crate::particle_references::has_slots);
+        if particle_bindings && !same_world
+            && let Some((entity, key, _)) = crate::particle_references::outside_target(&self.records, |record| record.snapshot_record_id.unwrap_or(record.stable_id))
+        {
+            return Err(TxError::InvalidSubEmitterReference { entity, key, reason: "SubEmitterTargetOutsideClipboard" });
+        }
+        let external = same_world.then_some(&self.external_targets);
         // A layer must keep its authored local TRS when pasted under a Grid.
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
         let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
+        if particle_bindings {
+            assign_document_ids(world);
+            let ids = self.records.iter().map(|record| (record.snapshot_record_id.unwrap_or(record.stable_id), record_id(world, entities[&record.stable_id]))).collect();
+            crate::particle_references::remap_live(world, entities.values().copied(), &ids);
+        }
         copy_prefab_links(world, &self.records, &entities);
         for (id, controller) in &self.skin_controllers { world.entity_mut(entities[id]).insert(controller.clone()); }
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();

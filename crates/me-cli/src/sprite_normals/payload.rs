@@ -1,6 +1,8 @@
 //! Shared desktop, Web and Android runtime Sprite dependency staging.
 
-use super::AuthoredSprites;
+use super::{AuthoredSprites, Collection};
+use crate::package_scenes::PackageScenes;
+use me_scene::SceneAsset;
 use crate::build_cmd::BuildError;
 use crate::cook::{CookSummary, cook_web_sprites, cook_with_sprites};
 use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
@@ -30,35 +32,28 @@ struct PublishedAtlas {
 }
 
 impl SpritePayload {
-    pub(crate) fn cook(project: &Path) -> Result<(CookSummary, Self), String> {
+    pub(crate) fn cook_for_windows(project: &Path, scenes: &PackageScenes) -> Result<(CookSummary, Self), BuildError> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let authored = AuthoredSprites::collect(project, &sprites)?;
-        let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
+        let authored = AuthoredSprites::collect(project, &sprites, &scenes.startup, scenes.iter(), Collection::Windows)?;
+        let summary = cook_with_sprites(project, false, &sprites, &authored)?;
         Ok((summary, Self { authored, sprites, web_cache: None }))
     }
 
-    pub(crate) fn cook_for_windows(project: &Path) -> Result<(CookSummary, Self), BuildError> {
-        let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let authored = AuthoredSprites::collect_for_windows(project, &sprites)?;
-        let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
-        Ok((summary, Self { authored, sprites, web_cache: None }))
-    }
-
-    pub(crate) fn cook_for_web(project: &Path, startup: &Path, scenes: &[PathBuf]) -> Result<(CookSummary, Self), String> {
+    pub(crate) fn cook_for_web<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<(CookSummary, Self), String> {
         let payload = Self::selected(project, startup, scenes)?;
         let root = crate::web_cook::web_cache_root(project)?;
         payload.cook_mobile(project, root)
     }
 
-    pub(crate) fn preflight_android(project: &Path, startup: &Path, scenes: &[PathBuf]) -> Result<Self, String> {
+    pub(crate) fn preflight_android<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let payload = Self::selected(project, startup, scenes)?;
         payload.authored.validate_pixels(&payload.sprites)?;
         Ok(payload)
     }
 
-    fn selected(project: &Path, startup: &Path, scenes: &[PathBuf]) -> Result<Self, String> {
+    fn selected<'a>(project: &Path, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let authored = AuthoredSprites::collect_for_web(project, &sprites, startup, scenes)?;
+        let authored = AuthoredSprites::collect(project, &sprites, startup, scenes, Collection::Web).map_err(String::from)?;
         Ok(Self { authored, sprites, web_cache: None })
     }
 

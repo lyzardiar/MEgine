@@ -13,6 +13,9 @@ use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleShape};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
 
+#[path = "particle_preview_subemitter_tests.rs"]
+mod subemitters;
+
 fn main_emitter(dt: f64) -> ParticleSystem2D {
     ParticleSystem2D {
         duration: 6.0 * dt, looping: false, rate_per_second: 0.5 / dt,
@@ -34,7 +37,7 @@ fn preview(config: ParticleSystem2D, dt: f64) -> ParticlePreview {
     let mut preview = ParticlePreview::default();
     preview.replace_target(Some(Target {
         entity: Entity::from_raw_u32(1).unwrap(), name: "MainEmitter".into(), config, pose: Mat4::IDENTITY,
-        has_pose: true, dt, active: true, error: None,
+        has_pose: true, dt, active: true, error: None, order: u32::MAX, record_id: None, references: Vec::new(),
     }));
     preview
 }
@@ -310,10 +313,14 @@ fn hiding_scene_freezes_preview_clock_and_in_flight_seek() {
 }
 
 fn pane(state: &EditorState, app: &mut App, width: f32) -> UiTree {
+    pane_at_height(state, app, width, 360.0)
+}
+
+fn pane_at_height(state: &EditorState, app: &mut App, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
-    let root = crate::viewport_tabs::build_scene_pane(&mut tree, app, state, width, 360.0);
+    let root = crate::viewport_tabs::build_scene_pane(&mut tree, app, state, width, height);
     tree.set_root(root);
-    tree.compute_layout(width, 360.0);
+    tree.compute_layout(width, height);
     tree
 }
 
@@ -333,14 +340,16 @@ fn click(controls: &mut EditorInputController, tree: &UiTree, state: &mut Editor
 
 #[test]
 fn tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene() {
-    let (mut state, mut app, _, _) = fixture(main_emitter(1.0 / 60.0));
+    let mut config = main_emitter(1.0 / 60.0);
+    config.collision.enabled = true;
+    let (mut state, mut app, _, _) = fixture(config);
     let mut controls = EditorInputController::default();
     for width in [600.0, 300.0, 299.0, 260.0, 259.0, 200.0] {
-        let tree = pane(&state, &mut app, width);
+        let tree = pane_at_height(&state, &mut app, width, 520.0);
         let strip = find_named_rect(&tree, input::ROOT).unwrap();
         let viewport = find_named_rect(&tree, "scene_view").unwrap();
         if width < 260.0 { assert!((strip.y - viewport.y - viewport.height).abs() < 1.0); }
-        else { assert!(strip.x > viewport.x && strip.y + strip.height < viewport.y + viewport.height); }
+        else { assert!(strip.x > viewport.x && strip.y + strip.height < viewport.y + viewport.height, "{width}px: {strip:?}, viewport {viewport:?}"); }
         let mut rects: Vec<UiRect> = Vec::new();
         for control in input::Control::ALL {
             let [x, y] = mouse_position(&tree, control.id());

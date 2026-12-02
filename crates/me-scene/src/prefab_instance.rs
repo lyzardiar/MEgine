@@ -3,7 +3,7 @@
 mod references;
 mod registry;
 pub use references::remap_prefab_record_references;
-pub use registry::{PrefabSourceRegistry, RegisteredPrefabSource};
+pub use registry::{PrefabSourceRegistry, PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabSource, RegisteredPrefabVariant};
 pub(crate) use references::{map_references, reserve_missing_record_ids};
 
 use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, scene_for_save, spawn_records};
@@ -98,11 +98,17 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
         let mut record = records.remove(&id).ok_or_else(|| invalid("subtree has duplicate or missing scene ID"))?;
         record.prefab_link = None;
         let mut overrides = BTreeSet::new();
+        let mut external_particle = None;
         map_references(&mut record, |key, id, missing| {
+            if crate::particle_references::is_slot(key) {
+                if !ids.contains(&id) { external_particle = Some((key.to_owned(), id)); }
+                return Some((id, missing));
+            }
             if !missing && ids.contains(&id) { return Some((id, false)); }
             overrides.insert(key.to_owned());
             None
         });
+        if let Some((key, target)) = external_particle { return Err(invalid(format!("entity {id}: {key} targets record {target} outside the template"))); }
         external_overrides.push(overrides);
         entities.push(record);
     }
@@ -143,6 +149,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     if roots.next().is_some() { return Err(invalid("expected one root")); }
     let ids: HashSet<_> = prefab.entities.iter().map(|record| record.stable_id).collect();
     if ids.len() != prefab.entities.len() { return Err(invalid("duplicate source entity ID")); }
+    crate::particle_references::validate_prefab_closure(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
     let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), entities: prefab.entities };
@@ -163,8 +170,14 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
 
 /// Instantiate one independently addressable tree. The result is in source preorder.
 pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source: PrefabSourceRef, root_offset: Vec3) -> Result<Vec<Entity>, SceneFormatError> {
-    let state = resolved_state(&source, prefab.schema_version);
-    let prefab = upgrade_prefab(prefab.clone())?;
+    let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&source));
+    if let Some(issue) = registered.and_then(|entry| entry.variant_issue.as_ref()) { return Err(invalid(issue.to_string())); }
+    let variant = registered.filter(|entry| entry.variant.is_some());
+    let state = variant.map_or_else(|| resolved_state(&source, prefab.schema_version), |entry| entry.state.clone());
+    let prefab = match variant.and_then(|entry| entry.template.as_ref()) {
+        Some(template) => template.clone(),
+        None => upgrade_prefab(prefab.clone())?,
+    };
     let ids = allocate_instance_ids(world, &prefab.entities);
     let instance_root_id = ids[&prefab.entities[0].stable_id];
     let mut records = prefab.entities.clone();

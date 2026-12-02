@@ -51,6 +51,7 @@ pub enum DebugResumeAction { Continue, StepInto, StepOver, StepOut, Stop }
 #[cfg(not(target_arch = "wasm32"))]
 pub trait ScriptDebugHook {
     fn transport(&self) -> Option<DebugTransport> { None }
+    fn on_paused(&mut self) {}
     fn on_keep_alive(&mut self, _stop: &DebugStop) -> Option<DebugResumeAction> { None }
     fn on_module_evaluated(&mut self, _module_specifier: &str, _line_range: (u32, u32)) {}
     fn on_breakpoint_or_step(&mut self, _loc: &SourceLocation, _inspector: &dyn JsStackInspector) -> DebugResumeAction {

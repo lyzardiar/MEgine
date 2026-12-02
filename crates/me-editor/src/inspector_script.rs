@@ -1,10 +1,10 @@
 //! Script-slot Inspector layout and script asset schema summary.
 
-use super::{script_actions as actions, script_assets as assets, script_ui::FieldTarget};
+use super::{script_actions as actions, script_assets as assets, script_ui::{self, FieldTarget}};
 use crate::{insp_widgets::{checkbox_box, fmt_num, picker_field}, kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
 use me_app::App;
 use me_ecs::Entity;
-use me_script::{ScriptComponents, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptHost, ScriptSlot};
+use me_script::{ScriptComponents, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptHost, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, ScriptSlot};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::path::Path;
 
@@ -24,6 +24,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     for (index, slot) in scripts.slots.iter().enumerate() {
         build_slot(tree, app, state, body, entity, width, slot, index, scripts.slots.len());
     }
+    if script_ui::reload_retry_available(state) && scripts.slots.iter().any(|slot| {
+        !state.script_ui.folded_slots.contains(&(entity, slot.slot_id))
+            && script_ui::reload_for_slot(state, (entity, slot.slot_id)).is_some_and(|receipt| matches!(receipt.state, ScriptReloadState::Rejected(_)))
+    }) {
+        button(tree, state, body, script_ui::RELOAD_RETRY, "Retry Hot Reload", None, None, true);
+    }
 }
 
 fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32, slot: &ScriptSlot, index: usize, count: usize) {
@@ -31,9 +37,11 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let key = (entity, id);
     let open = !state.script_ui.folded_slots.contains(&key);
     let assigned = slot.script_guid.is_some() || !slot.script_path.is_empty();
-    let read = assigned.then(|| state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, Some((key, actions::entity_name(app, entity)))));
+    let reload = script_ui::reload_for_slot(state, key);
+    // During Play, the runtime owns Console diagnostics for the saved revision.
+    let read = assigned.then(|| state.script_ui.read_schema(&state.project_root, slot.script_guid, &slot.script_path, Some((key, actions::entity_name(app, entity))), !state.is_playing));
     let schema = read.as_ref().and_then(|read| read.result.as_ref().ok());
-    let compile = read.as_ref().and_then(|read| read.result.as_ref().err());
+    let compile = read.as_ref().and_then(|read| read.result.as_ref().err()).filter(|_| reload.is_none());
     let missing = matches!(compile, Some(ScriptError::Fault(fault)) if matches!(fault.kind, ScriptFaultKind::ScriptAssetMissing | ScriptFaultKind::InvalidScriptPath));
     let runtime = state.is_playing.then(|| app.world.get_non_send::<ScriptHost>()?.slot_status(entity, id)).flatten();
     let fault = runtime.and_then(|runtime| runtime.fault.as_ref());
@@ -93,6 +101,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
 
     let body = column(tree, &format!("ScriptSlot_{id}::body"), 4.0, ROW_PAD);
     tree.add_child(parent, body);
+    if let Some(receipt) = reload { reload_card(tree, app, state, body, width, id, receipt); }
     let narrow = width < 260.0;
     let row = property(tree, body, &format!("ScriptAsset_{id}"), "Script", "asset", narrow, false, 24.0);
     let asset_id = format!("ScriptAssetPick_{id}");
@@ -150,6 +159,31 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
                 wrapped(tree, container, "ScriptOrphan::value", &format!("{} · {} = {}", saved.name, ScriptFieldType::of(&saved.value).as_str(), describe(&saved.value)), pk::MUTED, width - 32.0);
                 button(tree, state, container, &format!("ScriptOrphanDel_{id}_{}", saved.name), "Remove", None, None, !state.is_playing);
             }
+        }
+    }
+}
+
+fn reload_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, id: u32, receipt: &ScriptReloadReceipt) {
+    let (fill, tint) = match &receipt.state {
+        ScriptReloadState::Pending(_) => (DRIFT, pk::WARN),
+        ScriptReloadState::Applied { .. } => (hex(0x1B2E24), pk::OK),
+        ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::SharedGlobal => (DRIFT, pk::WARN),
+        ScriptReloadState::Rejected(_) => (FAULT, pk::ERR),
+    };
+    let card = card(tree, parent, &format!("ScriptReloadStatus_{id}"), fill, tint);
+    let width = (width - 32.0).max(24.0);
+    wrapped(tree, card, "ScriptReloadStatus::state", &script_ui::reload_label(receipt), tint, width);
+    let slots = script_ui::reload_slots(app, receipt);
+    if !slots.is_empty() { wrapped(tree, card, "ScriptReloadStatus::slots", &slots, pk::TEXT, width); }
+    if let ScriptReloadState::Rejected(failure) = &receipt.state {
+        let fault = &failure.fault;
+        let source = fault.location.as_ref().map_or_else(|| fault.script_path.clone(), |loc| {
+            if loc.col == 0 { format!("{}:{}", loc.script_path, loc.line) } else { format!("{}:{}:{}", loc.script_path, loc.line, loc.col) }
+        });
+        wrapped(tree, card, "ScriptReloadStatus::source", &source, pk::TEXT, width);
+        wrapped(tree, card, "ScriptReloadStatus::message", &fault.message, pk::TEXT, width);
+        if let Some(loc) = &fault.location && loc.line > 0 {
+            button(tree, state, card, &format!("ScriptReloadSource_{id}"), "Open Source", Some(ic::FILE_CODE_2), None, true);
         }
     }
 }
@@ -387,7 +421,7 @@ pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNo
     button(tree, state, card, "DbgRebuildCacheBtn", if narrow.is_some() { "Rebuild Cache" } else { "Rebuild Script Cache" }, Some(ic::REFRESH_CW), narrow, !state.is_playing);
     button(tree, state, card, "AssetReloadSchemaBtn", "Reload Schema", Some(ic::ROTATE_CCW), narrow, true);
     let path = state.rel_path(path);
-    match state.script_ui.schema(&state.project_root, None, &path, None).result {
+    match state.script_ui.read_schema(&state.project_root, None, &path, None, !state.is_playing).result {
         Ok(schema) => {
             if schema.fields.is_empty() { wrapped(tree, card, "ScriptSchemaCard::fields", "No exported fields", pk::MUTED, width - 16.0); }
             for field in schema.fields {

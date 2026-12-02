@@ -1,0 +1,7 @@
+(
+    schema_version: 1,
+    name: "Canvas Inline Sprite QA",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/scenes/InlineMixed.mscene.ron",
+)

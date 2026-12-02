@@ -73,6 +73,7 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         },
         "getText" => or_null(state.and_then(|entry| entry.text.as_deref())),
         "getSpriteOrder" => or_null(state.and_then(|entry| entry.sprite_order)),
+        "getSpriteColor" => or_null(state.and_then(|entry| entry.sprite_color).map(array)),
         "getSliderValue" => or_null(state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(state.and_then(|entry| entry.dropdown_value)),

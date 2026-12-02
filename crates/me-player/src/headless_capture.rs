@@ -9,9 +9,11 @@ use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
+use me_scene::particle_subemitter_evidence;
 use std::{path::Path, sync::Arc};
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    let subemitter_path = options.particle_2d_subemitters_report.as_deref().map(|path| particle_subemitter_evidence::prepare_output(path, "json")).transpose()?;
     let benchmark_scene = scene.is_some_and(|path| path.ends_with(platformer_capture::BENCHMARK_SCENE));
     if options.benchmark.is_some() && !benchmark_scene {
         return Err("benchmark requires assets/canvas-platformer-sample/scenes/BenchmarkRun.mscene.ron".into());
@@ -42,6 +44,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let Some((script, report)) = &options.screen_reader_replay {
+        return crate::headless_screen_reader::run(app, canvas, presentation, gpu, project, script_entry, options.frames, script, report);
+    }
     if let Some(output) = &options.animated_tiles_report {
         return animated_tiles_report::capture(app, &canvas, &mut presentation, &gpu, output);
     }
@@ -72,12 +77,21 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sample_particles(app, fixed_steps)?;
+    let mut subemitters = if subemitter_path.is_some() {
+        let mut report = particle_subemitter_evidence::Report::begin(&mut app.world, options.particle_2d_budgets)?;
+        report.sample(&app.world, 0)?;
+        Some(report)
+    } else { None };
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
     for step in 1..=options.frames {
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
+        if let Some(report) = &mut subemitters {
+            if fixed_steps != u64::from(step) { return Err(format!("Player did not reach fixed step {step}")); }
+            report.sample(&app.world, fixed_steps)?;
+        }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let scripted = options.event_script.is_some();
@@ -128,6 +142,11 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     }
     if let Some(path) = &options.particle_2d_collision_report {
         platformer_capture::write_json(path, &serde_json::json!({ "frames": particle_frames }))?;
+    }
+    if let (Some(path), Some(report)) = (subemitter_path, subemitters) {
+        let file = std::fs::File::create(&path).map_err(|err| format!("create report {}: {err}", path.display()))?;
+        serde_json::to_writer_pretty(file, &report).map_err(|err| format!("write report {}: {err}", path.display()))?;
+        println!("Particle 2D Player sub-emitter report F0..F{fixed_steps} -> {}", path.display());
     }
     if let Some(path) = &options.camera_follow_report {
         platformer_capture::write_json(path, &serde_json::json!({"samples": follow_samples}))?;

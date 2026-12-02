@@ -8,6 +8,7 @@ pub(crate) struct Startup {
     pub reporter: StartupReporter,
     pub nographics: bool,
     pub dap_port: Option<u16>,
+    pub screen_reader: Option<crate::headless_screen_reader::Options>,
 }
 
 impl Startup {
@@ -23,6 +24,12 @@ impl Startup {
         };
         let dap_port = value("--dap-port")?.map(|port| port.to_str().and_then(|port| port.parse::<u16>().ok()).ok_or_else(|| ProjectError::new("InvalidArgument", "--dap-port requires a port from 0 to 65535"))).transpose()?;
         let nographics = args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
+        let screen_reader = match (value("--canvas-screen-reader-script")?, value("--canvas-screen-reader-report")?) {
+            (Some(script), Some(report)) if nographics => Some(crate::headless_screen_reader::Options::new(args, script, report)?),
+            (Some(_), Some(_)) => return Err(ProjectError::new("InvalidArgument", "Canvas screen reader replay requires --nographics")),
+            (None, None) => None,
+            _ => return Err(ProjectError::new("InvalidArgument", "--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together")),
+        };
         let project = value("--project")?;
         let scene = value("--scene")?;
         let legacy = value("--mscene")?;
@@ -51,7 +58,7 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics, dap_port })
+        Ok(Self { project, scene, reporter, nographics, dap_port, screen_reader })
     }
 }
 

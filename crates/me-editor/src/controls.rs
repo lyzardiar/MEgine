@@ -876,7 +876,8 @@ impl EditorInputController {
             return;
         }
 
-        if crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
+        if crate::inspector_panel::prefab::variant_asset::click(&name, state, app)
+            || crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
         let menu_for = match name.as_str() {
             "Menu_File" => Some(OpenMenu::File),
             "Menu_Edit" => Some(OpenMenu::Edit),

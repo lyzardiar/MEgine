@@ -38,12 +38,11 @@ impl AndroidPayload {
         let package_id = package_id.map(str::to_owned).or_else(|| settings.package_id.clone()).unwrap_or_else(|| format!("com.mengine.{slug}"));
         settings.package_id = Some(package_id.clone());
         let app_slug = slug.replace('_', "-");
-        let scene_paths = scenes.source_paths();
-        let sprites = SpritePayload::preflight_android(root, scenes.startup(), &scene_paths).map_err(asset_error)?;
+        let sprites = SpritePayload::preflight_android(root, scenes.startup(), scenes.records()).map_err(asset_error)?;
         let scripts = scripts::collect(root, scenes.script_entry(), scenes.assets()).map_err(|error| {
             BuildError::new(3, "ScriptPreflightFailed", error, "Check the configured scripts and their relative imports.")
         })?;
-        let fonts = FontPack::collect_for_web(root, &scene_paths).map_err(asset_error)?;
+        let fonts = FontPack::collect(root, true, scenes.records()).map_err(asset_error)?;
         let input_settings = regular_source(root, Path::new("ProjectSettings/InputActions.ron")).map_err(asset_error)?;
         let audio = audio::Audio::collect(root, scenes.assets()).map_err(asset_error)?;
         Ok(Self { scenes, settings, package_id, app_slug, sprites, scripts, fonts, input_settings, audio })
@@ -70,7 +69,7 @@ impl AndroidPayload {
         if let Some(source) = input_settings {
             fs::copy(source, payload.join("ProjectSettings/InputActions.ron")).map_err(BuildError::io)?;
         }
-        let startup = scenes.archive_android(payload, cooked_sprites)?;
+        let startup = scenes.archive_android(root, payload, cooked_sprites)?;
         write_index(payload, &startup)?;
         Ok(StagedPayload { startup, settings, package_id, app_slug, scenes, summary })
     }

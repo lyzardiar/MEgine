@@ -63,6 +63,23 @@ impl ScriptSchema {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn merge_for_reload(&self, saved: &[ScriptFieldEntry]) -> Result<Vec<ScriptFieldEntry>, ScriptFault> {
+        self.fields.iter().map(|field| {
+            let mut entries = saved.iter().filter(|entry| entry.name == field.name);
+            let value = if let Some(entry) = entries.next() {
+                let invalid = |reason| ScriptFault::new(crate::ScriptFaultKind::ModuleEval, &self.module_specifier,
+                    format!("Field {}: {reason}", field.name));
+                if entries.next().is_some() { return Err(invalid("duplicate saved field")); }
+                if ScriptFieldType::of(&entry.value) != field.field_type { return Err(invalid("saved value does not match the new Schema type")); }
+                let (value, repaired) = sanitize(&entry.value, &field.default);
+                if repaired { return Err(invalid("saved value violates the new Schema constraints")); }
+                value
+            } else { field.default.clone() };
+            Ok(ScriptFieldEntry { name: field.name.clone(), value })
+        }).collect()
+    }
+
     pub(crate) fn merged(&self, saved: &[ScriptFieldEntry]) -> (Vec<ScriptFieldEntry>, Vec<String>) {
         let mut messages = Vec::new();
         let saved: HashMap<_, _> = saved.iter().map(|entry| (entry.name.as_str(), &entry.value)).collect();

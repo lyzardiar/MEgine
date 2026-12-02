@@ -130,6 +130,35 @@ fn six_states_conflict_session_metadata_and_explicit_jsonc_merge() {
 }
 
 #[test]
+fn hot_reload_feedback_keeps_latched_dap_pending_visible() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state();
+    state.is_playing = true;
+    state.script_debug.paused = Some(site());
+    assert!(!crate::script_ui::dap_reload_pending(&state));
+    state.script_debug.reload_pending = true;
+
+    for (width, height) in [(419.0, 68.0), (620.0, 48.0)] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Test", WidgetKind::Panel, me_ui::UiStyle { width: Some(width), height: Some(height), ..Default::default() });
+        tree.set_root(root);
+        build_paused_banner(&mut tree, root, &state, width);
+        tree.compute_layout(width, height);
+        assert_eq!(paused_height(&state, width), height);
+        let bar = rect(&tree, "GameDebugPausedBar");
+        assert!(contains(bar, rect(&tree, "GameDebugPausedBar::reload")));
+        assert!(rect(&tree, "DbgStopPlayBtn").y + rect(&tree, "DbgStopPlayBtn").height <= rect(&tree, "GameDebugPausedBar::reload").y);
+    }
+    let mut tree = UiTree::new();
+    let root = tree.spawn("Test", WidgetKind::Panel, Default::default());
+    tree.set_root(root);
+    assert!(inspector_lock(&mut tree, root, &state, 200.0) > 0.0);
+    assert!(tree.iter().any(|(_, node)| node.name.starts_with("InspectorScriptDebugLock::reload")));
+    state.script_debug.paused = None;
+    assert!(!crate::script_ui::dap_reload_pending(&state));
+}
+
+#[test]
 fn viewport_console_and_inspector_geometry_and_bindings() {
     let fixture = Fixture::new();
     let mut state = fixture.state();

@@ -1,0 +1,44 @@
+# Canvas 内联精灵与链接夹具
+
+内联精灵按 `docs/designs/canvas-text-inline-sprites.md` §5，链接按 `docs/designs/canvas-text-links.md` §4。
+`truth.json` 是离屏回放与断言的共同输入。IS 使用 320×180、640×360，探针物理坐标相同。LK 使用 1280×720、960×540，后一档指针坐标乘 0.75，保留小数；像素采样使用缩放后的整数下取整坐标。矩形和基线保留逻辑坐标。每个用例重置会话，只有同用例同场景或同 `resource_chain` 的步骤连续执行。场景切换重新加载，`refresh` 在下一动作前更新布局及资源。
+
+## 准备与变异
+
+Python 使用 Pillow。准备 LK 副本还使用 fontTools，其中文字形继承 FA 的 `中` 矩形并补足测试文案字符，空格推进改为 10 px。IS 直接复制 FA 拉丁和 CJK 字体、侧车与 FontSettings，空格为 5 px。`meproject.ron` 与场景在复制字体后可供 CLI、Editor 和 Player 共用。
+
+```powershell
+$out = 'tmp/docs-artifacts/canvas-text-inline-sprites'
+python -B scripts/verify-canvas-inline-sprites.py check-inputs
+python -B scripts/verify-canvas-inline-sprites.py prepare "$out/is-mixed"
+python -B scripts/verify-canvas-inline-sprites.py prepare "$out/is-link"
+python -B scripts/verify-canvas-inline-sprites.py prepare "$out/lk" --profile LK
+```
+
+`Geometry.png` 的切片 1 是 16×12 青色几何图，内部 8×6 透明孔，按点采样。切片 2 是洋红邻片，保留它以便移除切片 1 后导入器仍有合法切片。图集只收录切片 1。
+
+每条资源链使用独立 IS 副本。初始 Cook 后从候选的图集清单取当前页相对路径。`repack` 改图集 padding，随后重 Bake 并确认运行端切换到新页。`atlas-page` 隔离该页，用原会话确认源回退。`source-slice`、`restore` 与 `wrong-guid` 依次触发占位、恢复与错误 GUID 拒绝。页隔离后保持候选的自动重 Bake 关闭，直到取到该状态的证据。
+
+```powershell
+$project = "$out/is-mixed"
+python -B scripts/verify-canvas-inline-sprites.py mutate $project repack
+# 候选重 Bake，按新清单设置 $page。例如 Library/Cache/sprite-atlas/generations/<generation>/page-00.mcook
+python -B scripts/verify-canvas-inline-sprites.py mutate $project atlas-page --page $page
+python -B scripts/verify-canvas-inline-sprites.py mutate $project source-slice
+python -B scripts/verify-canvas-inline-sprites.py mutate $project restore --page $page
+python -B scripts/verify-canvas-inline-sprites.py mutate $project wrong-guid
+```
+
+## 候选报告对账
+
+由候选回放器读取 `truth.json` 的 `scene`、`steps` 与 `actions`，从实际布局、离屏 PNG、事件 trace、语义快照及 Cook 清单生成报告。`click` 是左键按下和释放，其前置移动由回放器处理。`events` 是该检查点新增的有序事件，`count` 为同会话的点击计数。`button_clicks` 读取祖先按钮的事件计数。`hit_rects` 按段序号和行号排序。`Missing`、`Atlas` 和取消原因按真值字段从候选诊断归一。
+
+三份报告 `schema_version=1`，包含 `mode`（`editor`、`player` 或 `standalone`）、`candidate`、`binary_sha256`、`fixture_sha256`（`truth.json` 的 SHA-256）以及 `runs["320x180"]["IS-01"]["mixed"]` 等映射。每个检查点填 `expect` 里的实际字段。像素字段由文件取样，填相对于报告的 `frame` 和 `frame_sha256`。资源链填 `resource`，含 `epoch`、实际 `path`、`sha256`、`command` 与 `exit_code`。恢复与变异使用候选的资源代际，证据同时保留原始事件、清单和截图。
+
+独立包从发布输出启动，运行时隔离源码树。包内正例跑 IS-01～04，IS-04 的失效观察使用正例包的隔离副本。IS-06 单独记录严格坏切片 Cook。Editor 与常规 Player 报告另覆盖 IS-05、IS-06 旧标记和 LK-01～10。
+
+```powershell
+python -B scripts/verify-canvas-inline-sprites.py verify --editor "$out/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
+```
+
+当前基线 `40474d1` 尚无内联精灵及链接组件接口。场景把待集成字段集中在 `UiText` 的 `inline_sprites_enabled`、`inline_sprite_bindings` 和 `ui_text_links`，候选回放器按最终序列化契约接线。

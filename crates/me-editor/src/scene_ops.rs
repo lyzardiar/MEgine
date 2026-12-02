@@ -160,6 +160,7 @@ impl EditorState {
             Err(error) => { self.log("ERR", error.to_string()); false }
         };
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
+        crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
         crate::timeline_2d_actions::begin_play(self, app);
@@ -210,6 +211,7 @@ impl EditorState {
         self.frame_debug_pause_override();
         self.is_paused = true;
         self.play_clock = None;
+        crate::script_hot_reload::before_manual_step(self, app);
         let step_dt = app.world.resource::<Time>().fixed_dt;
         self.flush_game_step(app, step_dt);
         audio::lifecycle(app, Lifecycle::BeforeStep);
@@ -222,6 +224,7 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        self.script_reload.stop();
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
         self.sprite_normal_preview.drag = None;
@@ -293,6 +296,8 @@ impl EditorState {
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
         app.tick_edit_only();
+        crate::particle_preview::sync(self, app, std::time::Instant::now());
+        self.particle_preview.reset_clock();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
         ms
@@ -335,11 +340,12 @@ impl EditorState {
         if self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let (res, restored) = match log.undo_with_restored(&mut app.world) {
-            Ok((label, restored)) => (Some(label), restored),
-            Err(_) => (None, Vec::new()),
-        };
+        let result = log.undo_with_restored(&mut app.world);
         app.world.insert_resource(log);
+        let (res, restored) = match self.prefab_history_result(result, "Undo") {
+            Some((label, restored)) => (Some(label), restored),
+            None => (None, Vec::new()),
+        };
         if let Some(ref label) = res {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
@@ -349,6 +355,7 @@ impl EditorState {
             self.log("INFO", format!("Undo `{label}`"));
             crate::inspector_particle_2d::discard(self);
         }
+        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
     }
 
@@ -360,15 +367,28 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         self.tile_brush.clear_feedback();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let res = log.redo(&mut app.world).ok();
+        let result = log.redo(&mut app.world);
         app.world.insert_resource(log);
+        let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {
             self.scene_dirty = true;
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard(self);
         }
+        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
         res
+    }
+
+    fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(me_scene::transaction::TxError::PrefabSourceHistory(error)) => {
+                self.log("WARN", format!("{action} Prefab source edit blocked. Review Changes or Re-scan. {error}"));
+                None
+            }
+            Err(_) => None,
+        }
     }
 
     /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.

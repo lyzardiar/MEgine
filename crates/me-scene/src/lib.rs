@@ -19,7 +19,9 @@ pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
+pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_variants};
 pub mod prefab_instance;
+pub mod prefab_variant;
 pub use prefab_instance::{
     PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
     capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
@@ -29,6 +31,7 @@ pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
 mod prefab_particle_fields;
+mod particle_references;
 pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 pub mod camera_follow_2d;
@@ -99,4 +102,5 @@ impl Plugin for SceneParticlePlugin2D {
 }
 
 pub mod particle_collision_evidence;
+pub mod particle_subemitter_evidence;
 pub mod toggle_group;

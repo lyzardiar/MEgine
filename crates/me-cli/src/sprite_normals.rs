@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod authored;
 mod payload;
-pub(crate) use authored::{AuthoredSprites, scene_paths};
+pub(crate) use authored::{AuthoredSprites, Collection};
 pub(crate) use payload::SpritePayload;
 
 #[derive(Clone, Debug, Default)]

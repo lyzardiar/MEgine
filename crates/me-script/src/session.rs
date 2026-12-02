@@ -151,6 +151,10 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
         mapper
     });
     options.adapter.prepare_physics_3d(world);
+    #[cfg(not(target_arch = "wasm32"))]
+    if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
+        next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world));
+    }
     let mut session = PlaySession::new(options.adapter, loader, world);
     next.mode = options.mode;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
@@ -197,6 +201,8 @@ pub fn end_play_session(world: &mut World) {
 }
 
 fn shutdown(world: &mut World, host: &mut ScriptHost) {
+    #[cfg(not(target_arch = "wasm32"))]
+    drop(host.hot_reload.take());
     host.vm.script.host.invalidate_snapshot();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(debug) = &host.vm.script.debug { debug.quiesce(); }
@@ -317,7 +323,7 @@ fn invoke_canvas_global(
 
 pub(crate) fn with_host<T>(world: &mut World, call: impl FnOnce(&mut ScriptHost, &mut World) -> T) -> Option<T> {
     let mut host = world.remove_non_send::<ScriptHost>()?;
-    let result = if host.enabled && !host.vm.debugger_stopped() {
+    let result = if host.enabled && !host.debugger_stopped() {
         host.vm.script.host.invalidate_snapshot();
         host.diagnostics.begin_frame(ScriptTime::read(world).frame);
         Some(call(&mut host, world))
@@ -376,6 +382,14 @@ pub(crate) struct ScriptDiagnostics {
 impl ScriptDiagnostics {
     pub fn drain(&mut self) -> Vec<ScriptLog> { self.queue.drain(..).collect() }
 
+    pub fn with_mapper<T>(&mut self, mapper: Option<Rc<dyn StackFrameMapper>>, run: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(mapper) = mapper else { return run(self); };
+        let previous = self.mapper.replace(mapper);
+        let result = run(self);
+        self.mapper = previous;
+        result
+    }
+
     pub fn begin_frame(&mut self, frame: u64) {
         if self.frame != frame {
             self.frame = frame;
@@ -405,7 +419,11 @@ impl ScriptDiagnostics {
     }
 
     pub fn callback_logs(&mut self, origin: &ScriptLogOrigin, invocation: &mut Invocation) {
-        for (level, message) in invocation.logs.drain(..) {
+        self.publish_callback_logs(origin, invocation.logs.drain(..));
+    }
+
+    pub(crate) fn publish_callback_logs(&mut self, origin: &ScriptLogOrigin, logs: impl IntoIterator<Item = (ScriptLogLevel, String)>) {
+        for (level, message) in logs {
             let key = (origin.entity_bits.filter(|_| origin.slot_id.is_some()), origin.slot_id);
             let count = self.log_counts.entry(key).or_default();
             if *count > LOGS_PER_FRAME { continue; }
@@ -422,12 +440,12 @@ impl ScriptDiagnostics {
         if let Some(mapper) = &self.mapper && !matches!(fault.kind, ScriptFaultKind::TsUnsupportedSyntax { .. }) {
             fault.map_stack(mapper.as_ref());
         }
-        if emit {
-            self.push(fault_log(origin, &fault));
-        }
+        if emit { self.mapped_fault(origin, &fault); }
         self.pause_requested |= pause;
         fault
     }
+
+    pub fn mapped_fault(&mut self, origin: ScriptLogOrigin, fault: &ScriptFault) { self.push(fault_log(origin, fault)); }
 
 }
 

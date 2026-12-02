@@ -25,6 +25,10 @@ mod debug_watchdog;
 mod diagnostics;
 mod camera_follow;
 mod host_api;
+#[cfg(not(target_arch = "wasm32"))]
+mod hot_reload;
+#[cfg(not(target_arch = "wasm32"))]
+pub use hot_reload::*;
 mod image_fill;
 mod physics_3d;
 mod lifecycle;
@@ -79,6 +83,8 @@ pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
+#[cfg(not(target_arch = "wasm32"))]
+pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 mod joints_3d_host;
@@ -106,6 +112,8 @@ use session::{ScriptDiagnostics, with_host};
 pub struct ScriptHost {
     // Drop persistent slot objects before their QuickJS runtime.
     pub(crate) session: Option<lifecycle::PlaySession>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) hot_reload: Option<hot_reload::PlayHotReload>,
     pub vm: PlatformScriptVm,
     pub last_metrics: ScriptTickMetrics,
     pub enabled: bool,
@@ -117,6 +125,8 @@ impl ScriptHost {
     pub fn new() -> Result<Self, ScriptError> {
         Ok(Self {
             session: None, vm: PlatformScriptVm::new()?, last_metrics: ScriptTickMetrics::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            hot_reload: None,
             enabled: false, diagnostics: ScriptDiagnostics::default(), mode: ScriptSessionMode::Editor,
         })
     }
@@ -145,12 +155,19 @@ impl ScriptHost {
     pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
 
     /// The play owner can now finish Stop and restore its authoring snapshot.
-    pub fn debugger_stopped(&self) -> bool { self.vm.debugger_stopped() }
+    pub fn debugger_stopped(&self) -> bool {
+        self.session.as_ref().map_or_else(|| self.vm.debugger_stopped(), |session| session.debugger_stopped(&self.vm))
+    }
 
     pub fn poll_debugger(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(debug) = &self.vm.script.debug { debug.poll(); }
         self.debugger_stopped()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn debugger_reload_gate(&self) -> Option<ScriptReloadGate> {
+        self.vm.script.debug.as_ref()?.reload_gate()
     }
 
     /// Consume a runtime-slot fault signal for the Editor's Error Pause toggle.
@@ -166,7 +183,11 @@ pub struct ScriptPhysicsEvents;
 
 pub fn script_fixed_update_system(world: &mut World) {
     with_host(world, |host, world| {
-        if let Some(session) = &mut host.session { session.fixed_update(world, &mut host.vm, &mut host.diagnostics); }
+        if let Some(session) = &mut host.session {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(reload) = &mut host.hot_reload { reload.fixed_boundary(world, session, &mut host.vm, &mut host.diagnostics); }
+            session.fixed_update(world, &mut host.vm, &mut host.diagnostics);
+        }
     });
     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
 }

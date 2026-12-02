@@ -302,7 +302,7 @@ def manifest():
              (214, 36, WHITE), (270, 23, BLACK), (270, 38, WHITE), (24, 103, WHITE), (53, 103, BLACK))),
         "coverage_baked": ("Coverage", probes((36, 36, BLACK), (28, 36, CYAN), (150, 36, WHITE), (214, 36, WHITE))),
         "missing_control": ("MissingControl", []),
-        "mask_shown": ("MaskShown", probes((34, 38, GREEN), (44, 46, BLACK), (69, 58, RED))),
+        "mask_shown": ("MaskShown", probes((34, 38, GREEN), (44, 46, RED), (69, 58, RED))),
         "mask_hidden": ("MaskHidden", probes((34, 38, GREEN), (44, 46, BLACK), (69, 58, BLACK))),
         "mask_control": ("MaskControl", probes((34, 38, GREEN), (44, 46, BLACK), (69, 58, BLACK))),
         "hit_effects": ("HitEffects", []),

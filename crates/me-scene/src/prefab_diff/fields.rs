@@ -36,8 +36,9 @@ macro_rules! field {
             key: $key,
             read: |record| record.$component.as_ref().map(|value| Value::new(&value.$($member).+)).transpose(),
             write: |record, value| {
+                let value = required(value)?.decode()?;
                 let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
-                component.$($member).+ = required(value)?.decode()?;
+                component.$($member).+ = value;
                 Ok(())
             },
         }
@@ -53,8 +54,9 @@ macro_rules! sprite {
                 Value::project(&identity, &asset_identity(identity))
             }).transpose(),
             write: |record, value| {
+                let value = required(value)?.decode()?;
                 let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
-                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = required(value)?.decode()?;
+                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = value;
                 Ok(())
             },
         }
@@ -107,7 +109,9 @@ const CORE: &[Component] = &[
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
     component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
         start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
-        order_in_layer, sort_mode, blend_mode, light_mode; sprite!(particle_system_2d),
+        order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
+        field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),
+        field!(particle_system_2d, crate::particle_references::LIFETIME => sub_emitters.on_lifetime_end),
         field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook)),
     component!(grid_2d: layout, cell_size;),
     component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
@@ -169,7 +173,8 @@ const ANIMATION_DRIVER: Field = Field {
         Value::project(&player.driver, &canonical)
     }).transpose(),
     write: |record, value| {
-        record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?.driver = required(value)?.decode()?;
+        let value = required(value)?.decode()?;
+        record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?.driver = value;
         Ok(())
     },
 };
@@ -185,7 +190,8 @@ const DROPDOWN_OPTIONS: Field = Field {
         Value::project(&dropdown.options, &canonical)
     }).transpose(),
     write: |record, value| {
-        record.ui_dropdown.as_mut().ok_or(Error::ComponentMissing)?.options = required(value)?.decode()?;
+        let value = required(value)?.decode()?;
+        record.ui_dropdown.as_mut().ok_or(Error::ComponentMissing)?.options = value;
         Ok(())
     },
 };
@@ -200,8 +206,9 @@ const TILE_CELLS: Field = Field {
         Value::project(&(&map.tiles, &map.chunks), &(guids, &map.chunks))
     }).transpose(),
     write: |record, value| {
+        let cells = required(value)?.decode()?;
         let map = record.tilemap.as_mut().ok_or(Error::ComponentMissing)?;
-        (map.tiles, map.chunks) = required(value)?.decode()?;
+        (map.tiles, map.chunks) = cells;
         map.validate().map_err(Error::InvalidValue)?;
         map.canonicalize();
         Ok(())

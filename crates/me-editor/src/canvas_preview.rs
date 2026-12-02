@@ -91,15 +91,19 @@ impl CanvasPreview {
     }
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
-        let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
-        ParticleDrawFrame2D::prepare_preview(preview.order, preview.config, preview.quads, renderer, &mut self.assets, &state.project_root)
+        let batches = crate::particle_preview::scene_batches(state, app, 0).map(|batch| (batch.order, batch.config, batch.quads));
+        ParticleDrawFrame2D::prepare_preview_emitters(batches, renderer, &mut self.assets, &state.project_root)
             .expect("Editor particle assets use the missing Sprite fallback")
+    }
+
+    pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        self.refresh_assets_if_changed(state, renderer);
+        CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
         crate::sprite_atlas_ui::poll_pack(state);
-        self.refresh_assets_if_changed(state, resources.renderer);
-        CanvasMaskAssets::sync(&mut app.world, resources.renderer, &mut self.assets, &state.project_root);
+        self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.normal_preview.begin_frame();
