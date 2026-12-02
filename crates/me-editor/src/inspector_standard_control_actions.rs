@@ -8,12 +8,13 @@ use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity, World};
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasEntityTarget};
-use me_scene::{CanvasBindingSlot as Slot, RuntimeCanvasEntityBinding as Binding, SceneOp, SliderDirection, TransactionBatch, UiDropdown, UiSlider, UiToggle, UiToggleGroup};
+use me_scene::{CanvasBindingSlot as Slot, RuntimeCanvasEntityBinding as Binding, SceneOp, SliderDirection, TransactionBatch, UiDropdown, UiScrollbar, UiSlider, UiToggle, UiToggleGroup};
 
 mod bindings;
 mod colors;
 mod fields;
 mod groups;
+mod scrollbar;
 mod slider;
 mod options;
 
@@ -23,6 +24,8 @@ pub(crate) use bindings::{drop_entity, group_repair_target};
 pub(crate) use colors::StandardColor;
 pub(crate) use fields::{bool_choice, copy_on_input, edit_field, field_ops, float_choice, int_choice, is_field, valid_draft, value};
 pub(crate) use groups::members;
+pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control, is_picker as is_scrollbar_picker,
+    keep_picker as keep_scrollbar_picker, order_header as order_scrollbar_header, picker_key as scrollbar_picker_key, scrollbar_binding_issue, scrollbar_rejected_pick};
 pub(crate) use slider::{drag_initial, drag_value};
 pub(crate) use options::{PAGE_SIZE, drop_sprite, page};
 use options::option_index;
@@ -32,6 +35,7 @@ impl Kind {
     pub fn header(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
             Self::Slider => ("Fold_UiSlider", "Chk_SliderHeaderInteractable", "Slider", "Menu_UiSlider"),
+            Self::Scrollbar => ("Fold_UiScrollbar", "Chk_ScrollbarHeaderInteractable", "Scrollbar", "Menu_UiScrollbar"),
             Self::Toggle => ("Fold_UiToggle", "Chk_ToggleHeaderInteractable", "Toggle", "Menu_UiToggle"),
             Self::ToggleGroup => ("Fold_UiToggleGroup", "Chk_ToggleGroupEnabled", "Toggle Group", "Menu_UiToggleGroup"),
             Self::Dropdown => ("Fold_UiDropdown", "Chk_DropdownHeaderInteractable", "Dropdown", "Menu_UiDropdown"),
@@ -41,6 +45,7 @@ impl Kind {
     pub fn enabled(self, world: &World, e: Entity) -> Option<bool> {
         Some(match self {
             Self::Slider => world.get::<UiSlider>(e)?.interactable,
+            Self::Scrollbar => world.get::<UiScrollbar>(e)?.interactable,
             Self::Toggle => world.get::<UiToggle>(e)?.interactable,
             Self::ToggleGroup => world.get::<UiToggleGroup>(e)?.enabled,
             Self::Dropdown => world.get::<UiDropdown>(e)?.interactable,
@@ -51,7 +56,7 @@ impl Kind {
 pub(crate) const DIRECTION_LABELS: [&str; 4] = ["Left To Right", "Right To Left", "Bottom To Top", "Top To Bottom"];
 pub(crate) const DIRECTIONS: [SliderDirection; 4] = [SliderDirection::LeftToRight, SliderDirection::RightToLeft, SliderDirection::BottomToTop, SliderDirection::TopToBottom];
 
-pub(crate) const SLOTS: [(Slot, &str, &str, &str); 9] = [
+pub(crate) const SLOTS: [(Slot, &str, &str, &str); 11] = [
     (Slot::SliderFill, "Slot_SliderFill", "Btn_SliderFillPing", "Btn_SliderFillClear"),
     (Slot::SliderHandle, "Slot_SliderHandle", "Btn_SliderHandlePing", "Btn_SliderHandleClear"),
     (Slot::SliderTargetGraphic, "Slot_SliderTargetGraphic", "Btn_SliderTargetGraphicPing", "Btn_SliderTargetGraphicClear"),
@@ -61,17 +66,21 @@ pub(crate) const SLOTS: [(Slot, &str, &str, &str); 9] = [
     (Slot::DropdownCaptionText, "Slot_DropdownCaptionText", "Btn_DropdownCaptionTextPing", "Btn_DropdownCaptionTextClear"),
     (Slot::DropdownCaptionImage, "Slot_DropdownCaptionImage", "Btn_DropdownCaptionImagePing", "Btn_DropdownCaptionImageClear"),
     (Slot::DropdownTargetGraphic, "Slot_DropdownTargetGraphic", "Btn_DropdownTargetGraphicPing", "Btn_DropdownTargetGraphicClear"),
+    (Slot::ScrollbarHandle, "Slot_ScrollbarHandle", "Btn_ScrollbarHandlePing", "Btn_ScrollbarHandleClear"),
+    (Slot::ScrollbarScrollRect, "Slot_ScrollbarScrollRect", "Btn_ScrollbarScrollRectPing", "Btn_ScrollbarScrollRectClear"),
 ];
 
 pub(crate) fn is_check(name: &str) -> bool {
     matches!(name, "Chk_SliderHeaderInteractable" | "Chk_SliderWholeNumbers" | "Chk_ToggleHeaderInteractable" | "Chk_ToggleIsOn"
-        | "Chk_ToggleGroupEnabled" | "Chk_ToggleGroupAllowOff" | "Chk_ToggleInvert" | "Chk_DropdownHeaderInteractable" | "Chk_DropdownSyncUseText")
+        | "Chk_ToggleGroupEnabled" | "Chk_ToggleGroupAllowOff" | "Chk_ToggleInvert" | "Chk_DropdownHeaderInteractable" | "Chk_DropdownSyncUseText"
+        | "Chk_ScrollbarHeaderInteractable")
         || option_index(name, "Chk_DropdownOptInteractable_").is_some()
 }
 
 pub(crate) fn enum_labels(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "Drop_SliderDirection" => &DIRECTION_LABELS,
+        scrollbar::AXIS => &scrollbar::AXIS_LABELS,
         "Drop_SliderOnChanged" => &["None", "Sync Text", "Set Sprite Alpha", "Script Callback", "Set Canvas Group Alpha"],
         "Drop_ToggleOnChanged" => &["None", "Sync Text", "Set Entity Active", "Script Callback", "Set Canvas Group Interactable", "Set Canvas Group Blocks Raycasts"],
         "Drop_DropdownOnChanged" => &["None", "Sync Text", "Script Callback"],
@@ -82,14 +91,23 @@ pub(crate) fn enum_labels(id: &str) -> Option<&'static [&'static str]> {
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     let world = &app.world;
     let owner = state.inspected_entity()?;
+    if scrollbar::is_picker(id) && !scrollbar::allows_command(state, world, owner, id) { return Some(Vec::new()); }
     if let Some(labels) = enum_labels(id) {
-        return Some(labels.iter().enumerate().map(|(i, name)| entry(id, i, name, true)).collect());
+        return Some(labels.iter().enumerate().map(|(i, name)| {
+            if id == scrollbar::AXIS {
+                let current = world.get::<UiScrollbar>(owner).unwrap().axis;
+                item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, scrollbar::AXES[i] == current)
+            } else { entry(id, i, name, true) }
+        }).collect());
     }
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(world, owner).is_some()) {
         return Some([entry(id, 0, "Reset", true), entry(kind.header().3, 1, "Remove Component", true)].into());
     }
     if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) {
-        let mut entries = paged(state, shared::candidates(world, owner, slot).into_iter().map(|e| entry(id, e.to_bits(), &shared::path(world, e), true)));
+        let selected = scrollbar::slot_index(slot).and_then(|_| slot.binding(world, owner)?.resolve(world));
+        let mut entries = paged(state, shared::candidates(world, owner, slot).into_iter().map(|e| {
+            item_ex(format!("StandardCanvasPick_{id}_{}", e.to_bits()), None, shared::path(world, e), "", true, selected == Some(e))
+        }));
         if entries.is_empty() { entries.push(item_ex("StandardCanvasNoTargets", None, "No valid targets", "", false, false)); }
         return Some(entries);
     }
@@ -115,6 +133,12 @@ fn open(state: &mut EditorState, id: &str) {
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
+    if (scrollbar::is_control(name) || scrollbar::is_field(name)) && !scrollbar::allows_command(state, &app.world, owner, name) { return true; }
+    if scrollbar::is_control(name) { scrollbar::focus(state, name); }
+    if scrollbar::picker_is_open(state, name) {
+        state.close_menus();
+        return true;
+    }
     for kind in Kind::ALL {
         let (fold, check, _, menu) = kind.header();
         if name == fold {
@@ -129,6 +153,11 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
     }
     if let Some((id, key)) = name.strip_prefix("StandardCanvasPick_").or_else(|| name.strip_prefix("CanvasPick_")
         .filter(|id| id.starts_with("Pick_DropdownOptSprite_"))).and_then(|name| name.rsplit_once('_')) {
+        if scrollbar::is_picker(id) {
+            if !scrollbar::picker_is_open(state, id) { return true; }
+            state.close_menus();
+            if !scrollbar::allows_command(state, &app.world, owner, id) { return true; }
+        }
         apply_pick(state, app, owner, id, key);
         return true;
     }
@@ -138,6 +167,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
     }
     if enum_labels(name).is_some() || SLOTS.iter().any(|(_, id, _, _)| *id == name)
         || options::picker_available(&app.world, owner, name) {
+        if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, id, _, _)| *id == name) { scrollbar::clear_feedback(state, slot); }
         open(state, name);
         return true;
     }
@@ -161,6 +191,7 @@ fn header_change(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, 
     let world = &app.world;
     let edit = match kind {
         Kind::Slider => world.get::<UiSlider>(e).cloned().map(|mut value| { value.interactable = !value.interactable; Edit::Slider(Some(value)) }),
+        Kind::Scrollbar => world.get::<UiScrollbar>(e).copied().map(|mut value| { value.interactable = !value.interactable; Edit::Scrollbar(Some(value)) }),
         Kind::Toggle => world.get::<UiToggle>(e).cloned().map(|mut value| { value.interactable = !value.interactable; Edit::Toggle(Some(value)) }),
         Kind::Dropdown => world.get::<UiDropdown>(e).cloned().map(|mut value| { value.interactable = !value.interactable; Edit::Dropdown(Some(value)) }),
         Kind::ToggleGroup => {
@@ -179,16 +210,22 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
     if options::apply_pick(state, app, owner, id, key) { return; }
     if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) {
         if let Some(target) = key.parse().ok().and_then(Entity::try_from_bits) { bindings::bind(state, app, owner, slot, Some(target)); }
+        else if scrollbar::slot_index(slot).is_some() { scrollbar::binding_feedback(state, owner, slot, "Target is no longer available. Pick another target.".into()); }
         return;
     }
     let Ok(index) = key.parse::<usize>() else { return; };
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(&app.world, owner).is_some()) {
+        if kind == Kind::Scrollbar && index > 1 { return; }
         let remove = index == 1;
         let ops = match kind {
             Kind::Slider if !remove => {
                 let current = app.world.get::<UiSlider>(owner).unwrap();
                 slider::direction_ops(&app.world, owner, UiSlider { fill_rect: current.fill_rect, handle_rect: current.handle_rect,
                     target_graphic: current.target_graphic, ..Default::default() })
+            }
+            Kind::Scrollbar if !remove => {
+                let current = app.world.get::<UiScrollbar>(owner).unwrap();
+                scrollbar::axis_ops(&app.world, owner, UiScrollbar { handle_rect: current.handle_rect, scroll_rect: current.scroll_rect, ..Default::default() })
             }
             Kind::Dropdown if !remove => {
                 let current = app.world.get::<UiDropdown>(owner).unwrap();
@@ -204,7 +241,7 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
             }
             _ => vec![edit_op(owner, match kind {
                 Kind::Slider => Edit::Slider(None), Kind::Dropdown => Edit::Dropdown(None), Kind::ToggleGroup => Edit::ToggleGroup(None),
-                Kind::Toggle => Edit::Toggle(None),
+                Kind::Toggle => Edit::Toggle(None), Kind::Scrollbar => Edit::Scrollbar(None),
             })],
         };
         commit(state, app, if remove { "Remove Standard Control" } else { "Reset Standard Control" }, ops);
@@ -216,6 +253,13 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
             value.direction = direction;
             let ops = slider::direction_ops(&app.world, owner, value);
             commit(state, app, "Change Slider Direction", ops);
+        }
+        return;
+    }
+    if id == scrollbar::AXIS {
+        if let Some(&axis) = scrollbar::AXES.get(index) && let Some(mut value) = app.world.get::<UiScrollbar>(owner).copied() {
+            value.axis = axis;
+            commit(state, app, "Change Scrollbar Axis", scrollbar::axis_ops(&app.world, owner, value));
         }
         return;
     }

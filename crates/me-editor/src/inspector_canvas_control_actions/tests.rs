@@ -59,6 +59,28 @@ impl Editor {
 fn center(r: UiRect) -> [f32; 2] { [r.x + r.width * 0.5, r.y + r.height * 0.5] }
 
 #[test]
+fn standard_inspector_scrollbar_pointer_pick_clear_and_keyboard_cancel() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiScrollbar");
+    let owner = editor.state.selected.unwrap();
+    let slot = Slot::ScrollbarHandle;
+    let handle = slot.resolve(&editor.app.world, owner).unwrap();
+    let key = "Slot_ScrollbarHandle";
+    editor.click("Btn_ScrollbarHandleClear");
+    assert_eq!(slot.resolve(&editor.app.world, owner), Err(CanvasBindingError::Unassigned));
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(key));
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::CanvasPicker);
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(key));
+    editor.click(key);
+    editor.click(&format!("StandardCanvasPick_{key}_{}", handle.to_bits()));
+    assert_eq!(slot.resolve(&editor.app.world, owner), Ok(handle));
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(key));
+}
+
+#[test]
 fn canvas_control_editor_creation_entry_points_and_binding_undo() {
     let mut editor = Editor::new();
     editor.click("Menu_GameObject");
