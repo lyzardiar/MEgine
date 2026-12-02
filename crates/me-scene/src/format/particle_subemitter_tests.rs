@@ -152,6 +152,22 @@ fn cross_boundary_rejection_and_same_identity_recovery() {
 }
 
 #[test]
+fn prefab_variant_dormant_particle_reference_must_stay_inside_the_template() {
+    use crate::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
+
+    let mut world = World::new();
+    let (root, _) = emitters(&mut world, Target::Entity(220));
+    let mut base = capture_prefab_subtree(&mut world, root).unwrap().prefab;
+    base.entities.iter_mut().find(|record| record.stable_id == 110).unwrap().particle_system_2d = None;
+    let variant = |target| PrefabVariantDocument::from_ron(&format!(r#"(
+        schema_version: {PREFAB_VARIANT_SCHEMA_VERSION}, name: "Sub emitters", base: (path: "assets/Base.prefab.ron"), patches: [
+            (source_entity_id: 110, fields: [(key: "particle_system_2d.sub_emitters.on_collision", op: Set(Some((target: Entity({target})))))]),
+        ],)"#)).unwrap();
+    assert!(variant(220).materialize(&base).unwrap().dormant_keys.contains_key(&110));
+    assert!(variant(221).materialize(&base).unwrap_err().to_string().contains("reference to 221 is outside the base Prefab"));
+}
+
+#[test]
 fn fixed_step_uses_restored_identity_and_never_the_namesake() {
     use crate::particle_subemitter_evidence::Report;
     use bevy_ecs::system::RunSystemOnce;
