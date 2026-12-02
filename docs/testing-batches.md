@@ -6562,6 +6562,24 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 两轮日志与退出码保存在主工作区 `tmp/docs-artifacts/testing-batches/prefab-variants/task_95606711/`。SHA-256 分别为 `me-editor-integrated.log` 的 `b00e88539c9038b067e6ae38450e4b1aa6bc3d4d729d8793313338a06539f192` 和 `me-editor-retest.log` 的 `9617899526fa6ce90b04d755bbf03852b7fbd4e4bbeb6ba02812411f101e9be1`。
 - 固定候选由 `task_1437de99` 运行 PV-01～08、原 PF-AP-01～06、同源 Release Editor／Player／CLI 与两档无源包验收，分别登记 Android 测试载荷和实际 APK 的覆盖。重点复验外部文件观察与手动重扫交错、失效期本地编辑重放、200 px 长路径和键盘返焦。
 
+## Prefab 变体六实例事务回放（`task_b05a5ebd`）
+
+- `crates/me-editor/src/headless_prefab_overrides/variants.rs` 及 `variants/{observe,invalid}.rs` 复用 Editor 的无头输入、Prefab 源重扫及 Game 抓帧。`pv-truth.json` 驱动 PV-01～07 的逐步核对，回执包含实际场景 ID、源 GUID、来源、覆盖键、事务游标、文件指纹和两档像素。坏链逐个隔离，执行 CLI Cook 与 Windows Build 的失败路径，并检查预置缓存和发布目录。原 `--verify-prefab-overrides <out> --prefab-apply-only` 仍可独立执行。
+- 从候选对应的仓库根运行以下命令。`$editor` 和 `$cli` 为候选可执行文件路径，`$out` 每次使用新的空目录。
+
+  ```powershell
+  $out = 'tmp/docs-artifacts/pv-b05a5ebd/fixed'
+  crew-build -- $editor --nographics --verify-prefab-variants $out --prefab-cli $cli
+  ```
+
+- 逐步回执为 `$out/summary.json`，旧档和 Apply 回归的详细回执为 `$out/legacy/summary.json`。交给 `task_1437de99` 的 PV-08 输入为 `$out/pv06-project`，启动场景为 `assets/prefab-variants/scenes/SixInstances.mscene.ron`。同次 Editor 的 `1280×720`、`1024×768` Game PNG 与 RGBA 指纹在 `$out/pv06-editor-game/`，供无源 Player 按尺寸全帧对账。正式同源构建、无源包及 Android 实际 APK 仍在下游批次验证。
+
+- 单包 Debug `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short` 通过。首轮离屏回放通过 21 项，在 PV-06 同 GUID 步骤以实际 `[B,Y,Y,C,B,M]` 对比真值 `[R,Y,Y,C,R,M]` 退出 1。夹具已改为在放回原 GUID 侧车时恢复原始红色 B 字节。首轮 `run01/summary.json` SHA-256 为 `8a9d450f6ce4669878379d2856abfaa97aff81773a9035e025ca29758763283a`，位于主工作区 `tmp/docs-artifacts/testing-batches/prefab-variants/task_b05a5ebd/`。
+
+- 第二轮 Debug 回放通过 27 项，PV-06 存档重开通过，五类 PV-07 坏链均保留预置产物和作者输入。`run02/summary.json` SHA-256 `e20db2232706eede4d1389b1151adf73c004a286b79b5431f5853546173fcaff`。剩余 `PV-07/old-prefab` 的 T9b 检出 v4 拖入时来源版本误用升级后模板版本。`crates/me-scene/src/prefab_instance.rs` 改用已注册、已解析源的版本，旧档回执保留实际实例链接。
+
+- 第二轮的同 GUID 恢复工程和两档 Game 帧已留存，存档重开后每档六点均为 `[R,Y,Y,C,R,M]`。`run02/pv06-editor-game/receipt.json` SHA-256 `fb1b93bb5b36e95c356565be131dfa90a5cb86a285db603fd0553771596391c1`。直接运行原 `--verify-prefab-overrides <out> --prefab-apply-only` 退出 0，24 个明细和 6 个汇总均通过。`standalone-apply/summary.json` SHA-256 `0f27a89247fa146f57ccf0cfb0fc31d815bf46e0347e49c9e8a0186356adb103`。
+
 ## 组件脚本热重载固定夹具（`task_702393c1`）
 
 - `assets/script-play-hot-reload/` 提供共享 TS 依赖的 JS 槽 A、TS 槽 B、独立槽 U、F2/F3 动画事件和七组资产侧车。固定热重载真值为 F2/F3/F4/F5 的 X `2/12/22/122`、三槽连续计数 `2/3/4/5` 和作者 `speed=7`。[HR-01～06 真值](../assets/script-play-hot-reload/hr-truth.json)

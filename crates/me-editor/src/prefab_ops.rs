@@ -38,7 +38,7 @@ pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
     matches!(node.source_state, PrefabSourceState::Resolved { .. })
 }
 
-pub(super) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
+pub(crate) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
     !state.is_playing && resolved(node)
 }
 
