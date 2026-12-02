@@ -6,19 +6,19 @@ const TEXT_FIELDS: [&str; 11] = ["Input_SliderTarget", "Input_SliderPrefix", "In
     "Input_ToggleOffText", "Input_ToggleScript", "Input_DropdownTarget", "Input_DropdownPrefix", "Input_DropdownScript", "Input_DropdownPlaceholder"];
 
 pub(crate) fn is_field(id: &str) -> bool {
-    SLIDER_NUMBERS.contains(&id) || TEXT_FIELDS.contains(&id)
+    SLIDER_NUMBERS.contains(&id) || TEXT_FIELDS.contains(&id) || scrollbar::is_field(id)
         || matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
         || options::option_index(id, "Input_DropdownOptText_").is_some()
 }
 
 pub(crate) fn valid_draft(id: &str, draft: &str) -> bool {
     if matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible") { return draft.trim().parse::<i64>().is_ok(); }
-    if SLIDER_NUMBERS.contains(&id) || id == "Input_DropdownItemHeight" { return float(draft).is_some(); }
+    if SLIDER_NUMBERS.contains(&id) || id == "Input_DropdownItemHeight" || scrollbar::is_field(id) { return float(draft).is_some(); }
     true
 }
 
 pub(crate) fn copy_on_input(id: &str) -> bool {
-    SLIDER_NUMBERS.contains(&id) || matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
+    SLIDER_NUMBERS.contains(&id) || scrollbar::is_field(id) || matches!(id, "Input_SliderDecimals" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
 }
 
 fn float(draft: &str) -> Option<f32> { draft.trim().parse::<f32>().ok().filter(|v| v.is_finite()) }
@@ -49,6 +49,7 @@ pub(crate) fn field_ops(world: &World, owner: Entity, id: &str, draft: &str) -> 
             (if SLIDER_NUMBERS.contains(&id) { "Edit Slider Values" } else { "Edit Slider Callback" },
                 if unmodified { Vec::new() } else if SLIDER_NUMBERS.contains(&id) { slider::value_ops(world, owner, value) } else { vec![edit_op(owner, Edit::Slider(Some(value)))] })
         }
+        Edit::Scrollbar(Some(value)) => ("Edit Scrollbar Values", if world.get::<UiScrollbar>(owner) == Some(&value) { Vec::new() } else { vec![edit_op(owner, Edit::Scrollbar(Some(value)))] }),
         Edit::Dropdown(Some(value)) if matches!(id, "Input_DropdownPlaceholder" | "Input_DropdownMaxVisible" | "Input_DropdownItemHeight")
             || options::option_index(id, "Input_DropdownOptText_").is_some() => ("Edit Dropdown Values", options::edit_ops(world, owner, value)),
         Edit::Toggle(Some(ref value)) if world.get::<UiToggle>(owner) == Some(value) => ("Edit Toggle Callback", Vec::new()),
@@ -60,6 +61,7 @@ pub(crate) fn field_ops(world: &World, owner: Entity, id: &str, draft: &str) -> 
 
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, draft: &str) -> bool {
     if !is_field(id) { return false; }
+    if scrollbar::is_field(id) && !scrollbar::editable(state, owner) { return true; }
     if !valid_draft(id, draft) {
         state.canvas_controls.flash = Some((owner, id.into(), std::time::Instant::now()));
         return true;
@@ -69,6 +71,14 @@ pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, owner: Entity, 
 }
 
 fn field_edit(world: &World, e: Entity, id: &str, draft: Option<&str>) -> Option<(String, Edit)> {
+    if scrollbar::is_field(id) {
+        let mut value = *world.get::<UiScrollbar>(e)?;
+        if value.scroll_rect != Binding::Unassigned { return None; }
+        let (progress, size) = value.effective_values();
+        let (stored, field) = if id == "Input_ScrollbarValue" { (progress, &mut value.value) } else { (size, &mut value.size) };
+        if let Some(next) = draft.and_then(float) { *field = next.clamp(0.0, 1.0); }
+        return Some((stored.to_string(), Edit::Scrollbar(Some(value))));
+    }
     let text = |value: &mut String| {
         let original = value.clone();
         if let Some(draft) = draft { *value = draft.into(); }

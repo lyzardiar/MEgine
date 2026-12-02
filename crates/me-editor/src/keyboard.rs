@@ -140,6 +140,8 @@ impl EditorInputController {
             self.cancel_canvas_field_drag(state, app);
             self.cancel_scene_handles(state, app);
         }
+        if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
+            && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
             && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)
