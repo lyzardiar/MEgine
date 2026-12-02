@@ -36,3 +36,26 @@
 ## 原接续轮检查
 
 `python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，报告 17 项文件尺寸软告警。SG-02 按声明读写步静态推算得到 2 个物理槽及 `2,097,152 B` 节省，与修订验收口径一致。当前仅完成接续大纲和静态检查，候选编译、引擎级 SG／RGI、双端 GPU 捕获和原生走查待执行。
+
+### 制作人退回复验（`task_6b925492`）
+
+固定 `594b0a8` Windows x64 Release Editor，SHA-256 `bcaaa3df82b35d30e1c6956a5450e9e5e8c2d5614310b58d25aeebfee7fbe5ea`。本轮复算候选程序和六份冻结 RON，独立解码 RGI-04 的硬件计时／禁用计时两对 `1280×720 RGBA8`，各从实时到末步 193 的最大通道差和变化像素均为 `0`。用固定提交的 PBR 和 Canvas 2D 资产准备隔离工程，两个 Main 场景分别以 `--project <工程> --scene <场景> --hub-result <回执> --nographics` 启动，均退出 `0`、返回 Editor Ready，237 个工程文件指纹保持。 [工程、冻结报告及校验索引][rgi-recheck-index] · [QA 复验回执][rgi-recheck-qa]
+
+| 门禁 | 现场补验及采证 | 本轮判定 |
+| --- | --- | --- |
+| RGI-02 | 在 PBR 冻结图逐点 Live／Culled／Aliased／External，录入节点名、格式并清空搜索，记录焦点及滚动位置。SG-01 的剔除和闲置原因沿用注入探针。 | 原生筛选、输入及滚动未执行。 |
+| RGI-03 | 对照半分／全分 SSAO 冻结报告，点槽 2、`main_depth` 和读写依赖，核对两种分组切换、外部资源无池槽及两段寿命条。 | 原生点击未执行。已核对 RON，节省为 `1,843,200 B`／`7,372,800 B`。 |
+| RGI-04 | 在 PBR 双击图节点后返回事件树，记步号、附件和焦点。混合场景按 QA 探针的初态，在 PBR 副本增加默认 Sprite 后重捕；从 3D Pass 切至 2D Submit，核对图外提示、图快照和原有定位。SG 的零 Pass 与剔除路径保留离屏证据。 | 原生双向定位及焦点未执行。新复算两组全帧零差异。 |
+| RGI-05 | 实体键盘验证 G、Tab／Shift+Tab、步进与选行，记录搜索首次 Esc 返还焦点、第二次 Esc 保留冻结、Delete 保留实体。另记外窗失焦后返回的焦点目标。 | 原生键盘、跨窗返焦未执行。内部输入路由沿用 QA。 |
+| RGI-06 | 以 `1600×900`、`1024×720`、`880×640` 测停靠与缩放。实拖至逻辑 `300 px`，点三页签、快筛下拉、Nodes／Slots、详情按钮及泳道局部滚动，记录裁切、中心目标及焦点环。混合 DPI 迁移后重做命中，登记物理客户区、实际 DPI、逻辑栏宽。 | 原生停靠、300 px 实际命中及跨 DPI 未执行。离屏布局沿用 QA。 |
+| RGI-07 | 在隔离工程切 `canvas-2d-mvp` 捕获，并点 Focus 2D Pass Tree 记录焦点。禁用时间戳时核对 `N/A`。`v1 NotCaptured` 与重捕使用已有注入回执。 | 原生提示与焦点未执行。原 Editor／Player 纯 2D 报告仍为 `PureOrtho2DBypass`。 |
+| RGI-08 | 依次触发 Resume Live、换场景、Play／Stop 和资源失效，记录目标视口恢复、失效原因、旧选择清理。点击 Capture Again、再用 F5，记新捕获与焦点。 | 原生恢复和重捕未执行，离屏四路沿用 QA。 |
+
+当前会话仅具备后台无头／离屏验收条件。原生操作、停靠宽度及实际 DPI 无本轮数据。跨 DPI 需要不同显示缩放的 Windows 显示器。现场证据写入 `tmp/docs-artifacts/testing-batches/render-graph-inspection/task_6b925492/producer-recheck/`。 [复验索引][rgi-recheck-index]
+
+[rgi-recheck-index]: ../../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_6b925492/producer-recheck/evidence-index.json
+[rgi-recheck-qa]: ../../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/receipt.json
+
+## 原接续轮检查
+
+`python -B scripts/check-arch.py` 退出 `0`，检查 23 个 crate，报告 17 项文件尺寸软告警。SG-02 按声明读写步静态推算得到 2 个物理槽及 `2,097,152 B` 节省，与修订验收口径一致。当前仅完成接续大纲和静态检查，候选编译、引擎级 SG／RGI、双端 GPU 捕获和原生走查待执行。
