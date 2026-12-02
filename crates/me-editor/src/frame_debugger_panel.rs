@@ -15,6 +15,8 @@ mod event_list;
 use event_list::{event_tree, pass_label};
 #[path = "frame_debugger_graph_panel.rs"]
 mod graph_panel;
+#[path = "frame_debugger_stencil.rs"]
+mod stencil;
 
 pub(crate) struct FrameDebuggerUiState {
     pub(crate) target: Target, pub(crate) status: Status, pub(crate) session: Option<Box<dyn FrozenCapture>>,
@@ -222,6 +224,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         for (kind, id, label) in Attachment::LIGHTMAP {
             button(tree, attachments, id, label, 44.0, active(fd.options.attachment == kind), state);
         }
+        stencil::tab(tree, attachments, state);
     }
     let row = bar(tree, pane, "FdPreviewPane::Controls", 28.0, pk::ZEBRA);
     if !directional {
@@ -229,11 +232,17 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
             let mode = if fd.attachment(kind).is_none() { Button::Disabled } else { active(fd.options.attachment == kind) };
             button(tree, row, id, label, 49.0, mode, state);
         }
+        stencil::tab(tree, row, state);
     }
     let depth = fd.options.attachment == Attachment::Depth;
-    let split = w < if depth { 495.0 } else { 456.0 };
+    let stencil = fd.options.attachment == Attachment::Stencil;
+    let split_zoom = !directional && w < if stencil { 232.0 } else { 272.0 };
+    let zoom = if split_zoom { bar(tree, pane, "FdPreviewPane::Zoom", 28.0, pk::ZEBRA) } else { row };
+    let split_width = if depth { 602.0 } else { 556.0 };
+    let split = stencil || w < split_width - if directional { 159.0 } else { 0.0 };
     let params = if split { bar(tree, pane, "FdPreviewPane::Parameters", 28.0, pk::ZEBRA) } else { row };
-    if depth {
+    if stencil { stencil::legend(tree, params); }
+    else if depth {
         button(tree, params, "Btn_FdDepthAuto", "Auto Contrast", 84.0, active(!fd.options.depth_linear), state);
         button(tree, params, "Btn_FdDepthLinear", "Linear Near..Far", 92.0, active(fd.options.depth_linear), state);
         if !fd.options.depth_linear {
@@ -259,10 +268,10 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         slider(tree, params, "Slider_FdExposure", if split { 48.0 } else { 42.0 }, (fd.options.exposure + 6.0) / 12.0, true);
         button(tree, params, "Btn_FdExposureReset", &format!("{:+.1} EV", fd.options.exposure), 55.0, Button::Normal, state);
     }
-    button(tree, row, "Btn_FdZoomFit", "Fit", 29.0, active(!fd.zoom_pixel), state);
-    button(tree, row, "Btn_FdZoom1To1", "1:1", 29.0, active(fd.zoom_pixel), state);
-    button(tree, row, "Btn_FdToggleCheckerBg", "Bg ▦", 36.0,
-        if depth || fd.options.channel != Channel::Rgba { Button::Disabled } else { active(fd.options.checker) }, state);
+    button(tree, zoom, "Btn_FdZoomFit", "Fit", 29.0, active(!fd.zoom_pixel), state);
+    button(tree, zoom, "Btn_FdZoom1To1", "1:1", 29.0, active(fd.zoom_pixel), state);
+    if !stencil { button(tree, zoom, "Btn_FdToggleCheckerBg", "Bg ▦", 36.0,
+        if depth || fd.options.channel != Channel::Rgba { Button::Disabled } else { active(fd.options.checker) }, state); }
     let [fw, fh] = report.target_size;
     let [lw, lh] = fd.live_size();
     let resized = lw > 0 && lh > 0 && [lw, lh] != [fw, fh] && (fd.graph.view != RgView::Split || mode.is_some());
@@ -272,7 +281,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         button(tree, resize, "Btn_FdResizeCapture", &format!("↻ Recapture {lw}×{lh}"), 145.0, Button::Normal, state);
     }
     let viewport = tree.spawn("FdAttachmentViewport", WidgetKind::ViewportSlot { view_id: PREVIEW_VIEW_ID, title: "Attachment Preview".into() },
-        UiStyle { width: Some(w), height: Some((h - 52.0 - if directional { 28.0 } else { 0.0 } - if split { 28.0 } else { 0.0 } - if resized { 24.0 } else { 0.0 }).max(0.0)),
+        UiStyle { width: Some(w), height: Some((h - 52.0 - 28.0 * [directional, split, split_zoom].into_iter().filter(|row| *row).count() as f32 - if resized { 24.0 } else { 0.0 }).max(0.0)),
             corner_radius: 0.0, fill_color: hex(0x0D1015), ..Default::default() });
     tree.add_child(pane, viewport);
     let footer = bar(tree, pane, "FdPreviewPane::Meta", 24.0, pk::ZEBRA);
@@ -310,7 +319,7 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
             graph.extend(ids.iter().filter_map(|&id| compiled.resources.get(id as usize)).map(|r| format!("{label}: {}", graph_panel::resource_label(r))));
         }
     }
-    graph.push(format!("Attachments: {}", Attachment::ALL.into_iter().filter_map(|kind| fd.attachment(kind).map(|info| info.name.as_str()))
+    graph.push(format!("Attachments: {}", pass.attachments.iter().flatten().map(|info| info.name.as_str())
         .collect::<Vec<_>>().join(", ")));
     let ping = event.entity.is_some_and(|entity| app.world.get_entity(entity).is_ok());
     let cards = [("Card_FdEventSummary", "Event & Timing", summary.as_slice(), false), ("Card_FdSourceSummary", "Geometry / Batch Source", event.source.as_slice(), ping),
@@ -443,6 +452,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
         }
         "Tab_FdAttachColor0" if fd.attachment(Attachment::Color).is_none() => "Current pass writes Depth only".into(),
         "Tab_FdAttachDepth" if fd.attachment(Attachment::Depth).is_none() => "Current pass has no Depth attachment".into(),
+        "Tab_FdAttachStencil" => if fd.attachment(Attachment::Stencil).is_some() { "Canvas mask depth (S)" } else { "Captured frame has no Canvas mask stencil" }.into(),
         "Chip_FdStage3D" => "Shadow + PBR".into(),
         "Chip_FdStagePost" => "SSAO / Bloom / Tonemap / Resolve".into(),
         "Chip_FdStage2D" => "Sprite / PixelPerfect / Canvas".into(),

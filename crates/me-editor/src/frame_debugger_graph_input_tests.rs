@@ -67,7 +67,7 @@ fn session(shared: FrameCaptureReport) -> Box<dyn FrozenCapture> {
     let passes = shared.passes.iter().map(|p| Pass {
         submit: p.submit_index as usize, label: p.pass_label.clone(), graph: p.graph_node.clone(),
         range: p.event_range.0 as usize..p.event_range.1 as usize, gpu_ms: p.gpu_time_ms,
-        attachments: [attachment(&p.color_target), attachment(&p.depth_target), None, None, None], reads: vec![], writes: vec![],
+        attachments: [attachment(&p.color_target), attachment(&p.depth_target), None, None, None, None], reads: vec![], writes: vec![],
     }).collect();
     let events = shared.events.iter().map(|e| Event {
         pass: e.pass_index as usize, kind: "Draw".into(), short_name: format!("Event {}", e.event_id),

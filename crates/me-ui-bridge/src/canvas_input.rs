@@ -163,6 +163,13 @@ impl CanvasRuntime {
         self.layout_frame_with_text(world, view, None)
     }
 
+    /// Derive an unclipped image-mask layout for Scene's rejected-domain color pass.
+    pub fn layout_scene_image_mask_ghost(&mut self, world: &mut World, view: CanvasView) {
+        self.frame.scene_ghost_layout = view.id == 0;
+        self.layout_frame(world, view);
+        self.frame.scene_ghost_layout = false;
+    }
+
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
         let view = view.into();

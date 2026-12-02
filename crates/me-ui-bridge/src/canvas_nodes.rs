@@ -114,7 +114,7 @@ impl CanvasFrame {
                     target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
-                if !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
+                if !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
                     if !mask.alpha_cutoff.is_finite() {
                         self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidMaskCutoff);
                     }
