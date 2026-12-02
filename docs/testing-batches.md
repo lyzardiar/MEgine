@@ -7110,3 +7110,9 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 - 主干 `016b3e1` 纳入 `c2b14ed`。`crates/me-editor/src/headless_canvas/physics_joints/archive.rs` 为 Main 和 BrokenRef 分别读取保存前的作者名作为归档预期，保留完整归档等值、有效与缺失的关节绑定以及侧车字节断言。原 `fd2f1e9` 的 JU-12 失败记录保留在上一节。
 - 在任务工作树执行 `cargo run --locked --message-format=short -p me-editor -- --nographics --verify-physics-2d-joints tmp/docs-artifacts/testing-batches/physics-2d-joints/task_2aa0d21a/editor`，退出 `0`。Editor 后台 JU-01～12 共 12 项通过、0 失败。Main 和 BrokenRef 的完整 RON、`MSCENE40` BIN、Editor 重开和原始侧车字节均通过。冻结 v6 RON、v6／v7／v18 BIN 回读与旧 `physics-2d-mvp` Editor 回归通过。签收时复核两份报告 SHA-256、保存的作者场景名、二进制文件头和侧车字节，并将原始证据保全至主工作区。[执行日志](../tmp/docs-artifacts/testing-batches/physics-2d-joints/task_2aa0d21a/editor-verify.log) · [逐项结果](../tmp/docs-artifacts/testing-batches/physics-2d-joints/task_2aa0d21a/editor/editor-ju.json) · [归档回执](../tmp/docs-artifacts/testing-batches/physics-2d-joints/task_2aa0d21a/editor/archives.json)
 - 同候选 Editor／Player 的位姿及像素对账留 `task_5c14ac13` 在其余修正合入后按 [2D 关节 UE §5.2 的 JU-12](designs/physics-2d-joints-ue.md) 完成。
+
+## Scrollbar · Prefab 归档绑定夹具修正（`task_ae36781a`）
+
+- 主干 `7a5dca4` 纳入 `04d7e1c`，在 `crates/me-scene/src/format/prefab_instance_tests.rs` 为 `ScrollbarHandle` 与 `ScrollbarScrollRect` 设置不同的合法目标。保留 `CanvasBindingSlot::ALL` 全量断言，并核对目标句柄、稳定 ID 和两个槽的解析结果。原 `fd2f1e9` 跨包失败记录保留在 `task_5c14ac13` 节。
+- `cargo test -q -p me-scene --message-format=short --lib --test canvas_scrollbar_archive -- prefab_links_roundtrip_copy_and_restore_without_sources prefab_registry_tracks_four_states_and_rename_read_only sb05_ sb08_` 退出 `0`。两条原失败 Prefab 用例、2 条 SB-05 与 4 条 SB-08 均通过。语法与 Git 差异检查退出 `0`。主工作区已保全并复核日志 SHA-256 `a5bb968e9e6c1d442865bf28ba69de62f7aae3195649728723d4810b80df5742`。[定向测试日志](../tmp/docs-artifacts/task_ae36781a/targeted-tests.log)
+- Release 跨包复验与同候选宿主对账仍由 `task_5c14ac13` 和 `task_e7783d35` 分别随各自候选执行。
