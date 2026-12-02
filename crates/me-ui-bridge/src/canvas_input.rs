@@ -160,6 +160,8 @@ pub struct CanvasRuntime {
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
     previous_content_fit_issues: HashMap<u64, HashSet<(Entity, Entity, crate::ContentFitIssueKind, usize)>>,
     new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
+    previous_aspect_fit_issues: HashMap<u64, HashSet<AspectFitIssueKey>>,
+    new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
     pub(crate) standard: StandardControls,
     pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
@@ -170,6 +172,19 @@ pub struct CanvasRuntime {
     pub(crate) semantic_clicks: Vec<CanvasClick>,
     link_counts: HashMap<(Entity, u32, String), u32>,
     link_diagnostics: HashSet<(Entity, u64)>,
+}
+
+type AspectFitIssueKey = (u64, u64, u8, crate::CanvasAspectFitIssue);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasAspectFitDiagnostic {
+    pub view_id: u64,
+    pub canvas: Entity,
+    pub entity: Entity,
+    pub canvas_id: u64,
+    pub entity_id: u64,
+    pub mode: me_scene::AspectRatioFitMode,
+    pub issue: crate::CanvasAspectFitIssue,
 }
 
 impl CanvasRuntime {
@@ -243,7 +258,7 @@ impl CanvasRuntime {
                 self.frame.rebuild(world, view, Some(&self.inputs));
             }
             for &entity in self.initialized_scrolls.keys() {
-                if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }
+                if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, &mut self.frame.fitted_scrolls, status); }
             }
         }
         let changed_owners: HashSet<_> = old_owners.iter().filter_map(|&(canvas, old)| {
@@ -277,7 +292,7 @@ impl CanvasRuntime {
         self.sync_focus(world, view);
         self.inputs.refresh(&self.frame, world);
         if view.viewport.is_valid() {
-            self.record_diagnostics(view.id);
+            self.record_diagnostics(world, view.id);
         }
         &self.frame
     }
@@ -341,7 +356,7 @@ impl CanvasRuntime {
         (hover, press)
     }
 
-    fn record_diagnostics(&mut self, view_id: u64) {
+    fn record_diagnostics(&mut self, world: &World, view_id: u64) {
         if !self.visual_subpass {
             let previous = self.previous_content_fit_issues.entry(view_id).or_default();
             let mut current = HashSet::new();
@@ -354,6 +369,7 @@ impl CanvasRuntime {
                 }
             }
             *previous = current;
+            self.record_aspect_fit_diagnostics(world, view_id);
         }
         for now in &self.frame.diagnostics {
             if self.previous_diagnostics.iter().any(|old| {
@@ -384,7 +400,26 @@ impl CanvasRuntime {
         self.previous_control_diagnostics.clone_from(&self.frame.control_diagnostics);
     }
 
+    fn record_aspect_fit_diagnostics(&mut self, world: &World, view_id: u64) {
+        let previous = self.previous_aspect_fit_issues.entry(view_id).or_default();
+        let mut current = HashSet::new();
+        let stable_id = |entity: Entity| me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits());
+        for status in self.frame.aspect_fit_statuses() {
+            let Some(issue) = status.issue else { continue; };
+            let (canvas_id, entity_id) = (stable_id(status.canvas), stable_id(status.entity));
+            let key = (canvas_id, entity_id, status.mode as u8, issue);
+            if current.insert(key) && !previous.contains(&key) {
+                tracing::warn!(view_id, canvas_id, node_id = entity_id, mode = ?status.mode, ?issue, "Canvas aspect fit diagnostic");
+                self.new_aspect_fit_issues.push(CanvasAspectFitDiagnostic { view_id, canvas: status.canvas, entity: status.entity,
+                    canvas_id, entity_id, mode: status.mode, issue });
+            }
+        }
+        *previous = current;
+    }
+
     pub fn take_content_fit_diagnostics(&mut self) -> Vec<(u64, crate::ContentFitIssue)> { std::mem::take(&mut self.new_content_fit_issues) }
+    /// Read newly observed problems. A problem can be emitted again after it clears in that view.
+    pub fn take_aspect_fit_diagnostics(&mut self) -> Vec<CanvasAspectFitDiagnostic> { std::mem::take(&mut self.new_aspect_fit_issues) }
 
     pub fn take_diagnostics(&mut self) -> Vec<CanvasDiagnostic> { std::mem::take(&mut self.new_diagnostics) }
     pub fn take_control_diagnostics(&mut self) -> Vec<CanvasControlDiagnostic> { std::mem::take(&mut self.new_control_diagnostics) }
@@ -443,9 +478,9 @@ impl CanvasRuntime {
         self.pointers.get(&pointer_id)?.scrollbar.captured_receiver()
     }
 
-    pub(crate) fn store_scroll_position(&self, world: &mut World, entity: Entity) -> Option<CanvasScrollStatus> {
+    pub(crate) fn store_scroll_position(&mut self, world: &mut World, entity: Entity) -> Option<CanvasScrollStatus> {
         let status = self.scroll_status(world, entity)?;
-        canvas_scroll::store_position(world, status);
+        canvas_scroll::store_position(world, &mut self.frame.fitted_scrolls, status);
         Some(status)
     }
 
@@ -581,6 +616,8 @@ impl CanvasRuntime {
         self.previous_layout_diagnostics.clear();
         self.previous_content_fit_issues.clear();
         self.new_content_fit_issues.clear();
+        self.previous_aspect_fit_issues.clear();
+        self.new_aspect_fit_issues.clear();
         self.new_diagnostics.clear();
         self.previous_control_diagnostics.clear();
         self.new_control_diagnostics.clear();

@@ -51,7 +51,7 @@ impl CanvasFrame {
                 let mut placement = self.auto_layout.placements.get(&entity).copied();
                 let grouped = self.auto_layout.slots.contains_key(&entity);
                 let driven = grouped || (0..2).any(|axis| {
-                    self.layout_axis(entity, axis).is_some_and(|info| info.source == CanvasLayoutAxisSource::SelfFitter)
+                    self.layout_axis(entity, axis).is_some_and(|info| matches!(info.source, CanvasLayoutAxisSource::SelfFitter | CanvasLayoutAxisSource::AspectRatioFitter))
                 }) || self.auto_layout.cycle_fallbacks.contains(&entity);
                 if grouped && let Some(rect) = authored_rect.filter(|_| scrolls.legacy_contents.contains(&entity)) {
                     // Legacy grouped content uses the authored position as its offset from the slot.
@@ -110,7 +110,8 @@ impl CanvasFrame {
                 }
                 child.legacy = axis_aligned;
                 let mut node = CanvasNode {
-                    entity, canvas: root.entity, logical_rect, parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
+                    entity, canvas: root.entity, logical_rect, effective_parent_rect: placed,
+                    parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
                     target_rect, clip, clip_chain: branch.chain, children_clip_chain: child.chain, children_clipped_out: child.clipped_out,
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
