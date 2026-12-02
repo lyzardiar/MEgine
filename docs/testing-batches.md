@@ -4,6 +4,15 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## v2 · Android APK 工具链、签名与发布（`subtask_c954e5bf`）
+
+- `crates/me-cli/src/lib.rs` 和 `crates/me-cli/src/android_apk/` 提供项目级只读预检与打包接口。调用方先预检、再生成 VFS 载荷，并在打包成功后原子发布暂存目录。Cargo 继承受管共享 target 并按 ABI 三元组隔离，Gradle 源树按项目加锁。APK 通过各 ABI 的 ELF64 机器码、全部 `PT_LOAD` 的 `0x4000` 对齐、`DT_NEEDED`、签名与最终 ZIP 检查后，才写入发布暂存目录并生成 SHA-256、BLAKE3 构建标识和逐文件清单。规格见 [Android Player §1.1–1.4](designs/android-player-build.md)。
+- 本机 Rust/Cargo 均为 1.100.1，复探确认 `aarch64-linux-android` 和 `x86_64-linux-android` 都有 `libcore`、`libstd`。JDK 可指向 `%USERPROFILE%/.jdks/jbr-21.0.11`（Java 21.0.11、keytool 存在）。Android Studio 登记的 SDK 为 `F:/unity_official/Client/2022.3.62f3c1/Editor/Data/PlaybackEngines/AndroidPlayer/SDK`，API 35 与 ADB 37.0.0 可用，缺 Build-Tools 35.0.0。该 SDK 可核实的完整 NDK 为 `ndk/29.0.14206865`，相邻 Unity `NDK` 为 23.1.7779620，缺锁定的 r27c（27.2.12479018）。Gradle 缓存有 8.7 与 8.11.1，缺 8.10.2。AGP 模块 8.7.2 已缓存。两个 ABI 的 Rust target 可用，完整 APK 工具链预检可通过的 ABI 为 0。
+- `emulator -list-avds` 返回登记名 `Medium_Phone_API_37.0`。其 `abi.type=x86_64`，SDK 下配置指向的 `system-images/android-37.0/google_apis_playstore/x86_64/system.img` 缺失。独立执行 `adb devices -l` 和 `adb -s emulator-5554 shell getprop` 查到在线端点 `emulator-5554`，SDK 35、`sys.boot_completed=1`、ABI 列表 `x86_64,arm64-v8a,x86`、分辨率 1440×2560。其 ADB 控制台连接失败，登记 AVD 与该端点的对应关系未确认。
+- `cargo test --locked -q -p me-cli --lib android_apk` 通过 6 项，覆盖 ABI 入参、Gradle 属性和应用名转义、ELF 机器码和全段对齐、动态依赖白名单、ZIP 偏移／免压缩／内容校验以及 SHA-256 标准向量。
+- 离线定向夹具 `crew-build -- python tmp/docs-artifacts/subtask_c954e5bf/host_fixture.py` 使用本机 Build-Tools 36.1.0、NDK 29 和 API 35 编译 SDK Activity 与双 ABI 最小原生库，两个 ABI 各 2 个 `PT_LOAD` 均为 `0x4000`，动态依赖均为 `liblog.so,libdl.so,libc.so`，最终 `zipalign -c -P 16 -v 4` 及 10 个 STORED 条目通过。普通 `apksigner verify --verbose` 根据 APK 的 minSdk 26 只报告 V2，显式加 `--min-sdk-version 23` 验证 V1、V2 均为 true。夹具 APK 50,280 B，SHA-256 为 `ac15124d6959a5243fc65aca1e3f966ebe49d469dbca65f1f112b30c8fc256b7`。
+- **待 QA `candidate-validation`。** 在同一集成候选补齐工具链后，用 `me-cli build <project> --target android-apk --out <out> --release --abi arm64-v8a,x86_64` 验证固定 Release，复核输出目录与 manifest 指纹、双 ABI ELF、ZIP 对齐及 V1/V2。再按 §4 的 `AND-01` 至 `AND-06` 以已授权设备或可启动无头 AVD 验证安装、冷启动、恢复及坏包诊断，并验证错误码 4/5 下旧发布目录完整。风险集中在集成候选的 Rust Android 链接和锁定 Gradle 环境。
+
 ## v2 · 矩形动画瓦片夹具与双端逐帧对账（`subtask_144ebaaa`）
 
 - 范围为 `assets/tilemap-animated-tiles/` 和 `scripts/verify-animated-tiles.py`。九对资产及侧车与 `77419ec` 字节一致。`python scripts/verify-animated-tiles.py --fixture-only`、`--self-test`、`npm run check:asset-meta` 均通过。自测覆盖 61 步正例及 14 类拒绝，其中包括缺步、重步、未知层／块、上传越预算、冷抓计数和像素误差。
