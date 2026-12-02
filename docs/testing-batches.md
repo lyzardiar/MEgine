@@ -6404,6 +6404,14 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 主工作区回执 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/subtask_358edb4e/me-editor.log` 的 SHA-256 为 `0e0ef3cbc4a6ae9233d41cadc93d0b0b9c310010c194d99bd043a8ae5ffc7b0b`。共享缓存遇到跨分支旧元数据时，同目录 `verify-managed.ps1` 在 `crew-build` 内刷新当前工作树的包入口时间戳，再用原共享 `target/` 执行同一 Editor 定向命令。
 - 集成批次待固定 Editor／Player 候选复验 SE-01～06 和旧 RON／BIN 对照。需核对目标发射器的设置与 Scene 绘制顺序、Stop 后首次碰撞事件，以及旧档没有子发射数据时的轨迹一致性。
 
+## 2D CPU 子发射 Inspector 引用与预览恢复（`task_2df54be4`）
+
+- 集成 `c14278e` 的两槽 Inspector 事务和 `527e145` 的 Scene 预览恢复，依赖获批的 `7e7df24`。源码候选 `0652c4c` 已包含 `rewrite/v2@3099263`，两份子单均在候选祖先链。变更集中在 `crates/me-editor/src/{inspector_2d_actions.rs,inspector_particle_2d*.rs,particle_preview*.rs,canvas_preview.rs,scene_ops.rs}` 和 `crates/me-render/src/particle_2d_frame.rs`。
+- Inspector 使用稳定记录 ID 和共享诊断，拾取时过滤、提交前再校验。Scene 预览独立保存父发射器及引用目标，沿用生产固定步、碰撞和实际 seed。Stop 在作者场景与事务恢复后重绑命中实体及绘制数据，下一步继续独立预览的消费顺序。
+- 源码候选 `0652c4c` 执行 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short -- sub_emitter_inspector_ scene_subemitters_ --test-threads=1`，退出 `0`，6 通过、0 失败、236 过滤。Inspector 覆盖 200 px 命中、Play 只读、拒绝非法目标、按原 ID 恢复、单笔事务和撤销重做。Scene 离屏覆盖暂停、单步、重启、往返 Scrub、目标变更使旧 Scrub 失效，以及从 Play F4 停止后恢复 F2 的像素哈希、子池、实际 seed、序号、步号、播放状态、事务栈和脏标。恢复后首步与独立 F3 的像素、子池和消费计数一致。
+- `python -B assets/particles-2d-subemitters/fixture.py --check` 退出 `0`，6 组场景及侧车、18 条新轨迹、1 条旧档对照，真值 SHA-256 `8e7d54924c68eb711296bdd4ec72c35ea361aca0da03f88ad944263d39fb9d1c`。`python scripts/check-arch.py` 退出 `0`，25 个 crate，21 项行数软告警。
+- **待固定候选验证。** `task_d35f1849` 按 [规格 §5](designs/particles-2d-subemitters.md#5-双端真值和产物) 固定同源 Release Editor／Player，双端各运行两轮 SE-01～06 和旧 RON／BIN 对照。`task_fdf0134d` 复用该 Editor 核对 200 px 命中、断链恢复及 F2 往返 Scrub 和 Play／Stop。联验关注目标绘制顺序、恢复后首个固定步和事务／脏标。原始回执放 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/`。
+
 ## 组件脚本热重载候选 VM、状态与调试（`subtask_bab9b72b`）
 
 - `crates/me-script/src/{vm.rs,vm_runtime.rs,vm_runtime/,schema.rs,sdk_behavior.d.ts,debug_control.rs,debug_hook.rs}` 提供独立 QuickJS 候选、冻结源码诊断、作者字段严格验证、受限自有标量迁移及 SourceMap／断点接管。
