@@ -4596,3 +4596,17 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - 从 `a2127aa` 接续已签收的 `b7e0212`，沿用原生 GPU Profiler 分支。QA 两份普通 Player 180 帧回执的 F1 均为六对 `[0, 0]`、错误标为 `Ready(0.0 ms)`。F2 正常回填，原始报告保留。
 - `crates/me-render/src/gpu_profiler_stats.rs` 在非空回读全部为 `[0, 0]` 时进入已有的 `AnomalousCounterDelta` 路径。原帧身份、CPU 轨和 Pass 元数据继续保留，帧及 Pass 的 GPU 时间为空。帧只计一次异常，GPU 滑动窗口跳过该样本。真正空帧仍为 0 ms，仅含后端不支持 Pass 的帧仍无 GPU 耗时。
 - `crates/me-render/src/gpu_profiler/tests.rs` 覆盖全零回读、单次结算、原帧、有效后帧、GPU 总量与逐 Pass 分位数、空帧与 Compute 不支持语义。`docs/designs/gpu-profiler-live.md` §1.3.2 补充分类判据。验证包含定向渲染测试、普通窗口前后报告及同源 Release GP-07。
+
+- 冻结源码 `0bab6264de053a832915c112b3d054ac55c95743`，Release Player SHA-256 为 `1f93034e4594f20284e0038ae1adb6882f5237a545a69515728c90f36b9241d3`。修正前复用 `b7e0212` 冻结产物 `8ddf0d60baddf1f9ac977080ad00eecfb3c48ff9231c1a6c852ab468068a3321`。AMD Radeon RX 6800 XT／Vulkan，驱动 `26.11.2`。
+- 沿用 `task_35205c5e/retest-b7e0212` 的原工程和场景，普通无头 Release 180 帧及 60 帧短窗的前后四次 Player 都退出 0。修正前 F1 六对全零为 `Ready(0 ms)`。修正后每次 F1 均报一次 `Dropped(AnomalousCounterDelta)`，保留 CPU 和 Pass 元数据，GPU 耗时为空。F2 活跃跨度分别为 `0.13276 ms`、`0.13596 ms`。短窗重算确认最小 GPU 耗时从包含错误零值的 `0 ms` 到 `0.11592 ms`。普通前后回执 SHA-256 为 `bd8e42a35a679fb190eaab51c0a27cf59f02c416762da50b5267ab4e55900a45`，包含两份原始 QA 报告的指纹和命令。
+- 定向测试通过 13 项，`me-render` 10 项、Player GP-07 判据 1 项、原生回读 2 项，退出均为 0。GP-UT-04 四槽耗尽后复用、三帧收尾和每宿主帧至多一次非阻塞轮询通过。原生探针空闲与有提交各 64 次请求均为 0 次分配、0 B、0 GPU 等待。Compute 降级首测旧探针因要求 F1 Ready 退出 101，确认轮验证 F2 正计时后通过。保留首测控制台记录。
+
+| GP-07／关闭诊断，A/B/C 各 1,500 帧 | C 槽耗尽 | C 解析、拷贝、映射各自次数 | Player 退出码 | 驱动退出码 |
+| --- | --- | --- | --- | --- |
+| 候选首轮 | 9／6／2 | 1,491／1,494／1,498 | 1／1／0 | 1 |
+| 冻结 `b7e0212` 同环境对照 | 9／9／2 | 1,491／1,491／1,498 | 1／1／0 | 1 |
+| 候选确认轮 | 7／8／5 | 1,493／1,492／1,495 | 1／1／1 | 1 |
+
+本轮 GP-07 三轮门禁未通过，冻结基线也复现槽耗尽超限。九次运行均满足 CPU 门槛、四槽、C 工况 1,500 次轮询、零等待、零稳态 QuerySet／缓冲新建和逐帧丢样对账。候选两组直接 CPU 插桩 P50 为 7.0～7.6 µs，P95 为 25.1～27.5 µs。失败项为每轮最多 3 帧槽耗尽的准出门槛。结论保留用于 `task_35205c5e` 复审。
+
+复现入口、命令和退出码见主工作区 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_d7669c1d/` 的 `reproduce.md`、`candidate.json`、`ordinary-release/receipt.json`、`checks.json`、`gp07-comparison.json`。三组 GP-07 原始回执在集成检出的同名证据根下，保留上游通过和旧门槛失败回执。
