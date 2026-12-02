@@ -456,10 +456,11 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
     match op {
         SceneOp::SetTransform { translation, rotation, scale, .. } => finite(&(*translation, *rotation, *scale)),
         SceneOp::SetMeshColor { base_color, metallic, roughness, .. } => finite(&(*base_color, *metallic, *roughness)),
-        SceneOp::SetCanvasComponent { component, .. } => match component.as_ref() {
+        SceneOp::SetCanvasComponent { component, .. } => match component.canonical_author_value().as_ref() {
             CanvasComponentEdit::Image(value) => finite(value),
             CanvasComponentEdit::Rect(value) => finite(value),
             CanvasComponentEdit::Slider(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
+            CanvasComponentEdit::Scrollbar(value) => finite(&value.map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
             CanvasComponentEdit::Dropdown(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
             _ => Ok(()),
         },

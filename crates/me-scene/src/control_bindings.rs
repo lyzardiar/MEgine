@@ -1,4 +1,4 @@
-use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneName, ScrollRect, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
+use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
 
@@ -41,6 +41,8 @@ pub enum CanvasBindingSlot {
     SliderFill,
     SliderHandle,
     SliderTargetGraphic,
+    ScrollbarHandle,
+    ScrollbarScrollRect,
     ToggleGroup,
     ToggleGraphic,
     ToggleTargetGraphic,
@@ -55,12 +57,43 @@ pub enum CanvasBindingError {
     Unassigned,
     Missing(u64),
     InvalidTarget,
+    CanvasMissing,
+    DifferentCanvas,
+    InactiveHierarchy(Entity),
+    RectTransformMissing,
+    ImageMissing,
+    ScrollbarHandleNotDescendant,
+    ScrollRectDisabled,
+    ScrollRectAxisDisabled(ScrollbarAxis),
+    ScrollRectUnrestricted,
+    ScrollRectViewportInvalid,
+    ScrollRectContentInvalid,
+    ScrollbarInsideContent,
+}
+
+/// A scrollbar's compatible ScrollRect and the entities that supply its layout.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ScrollbarScrollTarget {
+    pub scroll_rect: Entity,
+    pub viewport: Entity,
+    pub content: Entity,
+}
+
+/// Resolve an authored ScrollRect binding. Only an explicitly unassigned slot returns independent mode.
+/// Resolve the handle separately with `CanvasBindingSlot::ScrollbarHandle`.
+pub fn resolve_scrollbar_scroll_rect(world: &World, owner: Entity) -> Result<Option<ScrollbarScrollTarget>, CanvasBindingError> {
+    match CanvasBindingSlot::ScrollbarScrollRect.resolve_binding(world, owner) {
+        Ok(target) => validate_scrollbar_scroll_rect(world, owner, target).map(Some),
+        Err(CanvasBindingError::Unassigned) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 18] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+    pub(crate) const ALL: [Self; 20] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
         Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
         Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
+        Self::ScrollbarHandle, Self::ScrollbarScrollRect,
         Self::ToggleGroup, Self::ToggleGraphic, Self::ToggleTargetGraphic,
         Self::DropdownCaptionText, Self::DropdownCaptionImage, Self::DropdownTargetGraphic,
     ];
@@ -79,6 +112,8 @@ impl CanvasBindingSlot {
             Self::SliderFill => Some(world.get::<UiSlider>(owner)?.fill_rect),
             Self::SliderHandle => Some(world.get::<UiSlider>(owner)?.handle_rect),
             Self::SliderTargetGraphic => Some(world.get::<UiSlider>(owner)?.target_graphic),
+            Self::ScrollbarHandle => Some(world.get::<UiScrollbar>(owner)?.handle_rect),
+            Self::ScrollbarScrollRect => Some(world.get::<UiScrollbar>(owner)?.scroll_rect),
             Self::ToggleGroup => Some(world.get::<UiToggle>(owner)?.group),
             Self::ToggleGraphic => Some(world.get::<UiToggle>(owner)?.graphic),
             Self::ToggleTargetGraphic => Some(world.get::<UiToggle>(owner)?.target_graphic),
@@ -90,25 +125,35 @@ impl CanvasBindingSlot {
 
     /// Resolve a live binding and check the current Canvas topology. An empty Viewport uses the host.
     pub fn resolve(self, world: &World, owner: Entity) -> Result<Entity, CanvasBindingError> {
-        let binding = self.binding(world, owner).ok_or(CanvasBindingError::ComponentMissing)?;
-        let target = match binding {
-            RuntimeCanvasEntityBinding::Unassigned if self == Self::ScrollViewport => owner,
-            RuntimeCanvasEntityBinding::Unassigned => return Err(CanvasBindingError::Unassigned),
-            RuntimeCanvasEntityBinding::Missing(id) => return Err(CanvasBindingError::Missing(id)),
-            RuntimeCanvasEntityBinding::Entity { entity, .. } if world.get_entity(entity).is_ok() => entity,
-            RuntimeCanvasEntityBinding::Entity { stable_id, .. } => return Err(CanvasBindingError::Missing(stable_id)),
-        };
+        let target = self.resolve_binding(world, owner)?;
         self.validate_target(world, owner, target)?;
         Ok(target)
     }
 
+    fn resolve_binding(self, world: &World, owner: Entity) -> Result<Entity, CanvasBindingError> {
+        let binding = self.binding(world, owner).ok_or(CanvasBindingError::ComponentMissing)?;
+        match binding {
+            RuntimeCanvasEntityBinding::Unassigned if self == Self::ScrollViewport => Ok(owner),
+            RuntimeCanvasEntityBinding::Unassigned => Err(CanvasBindingError::Unassigned),
+            RuntimeCanvasEntityBinding::Missing(id) => Err(CanvasBindingError::Missing(id)),
+            RuntimeCanvasEntityBinding::Entity { entity, .. } if world.get_entity(entity).is_ok() => Ok(entity),
+            RuntimeCanvasEntityBinding::Entity { stable_id, .. } => Err(CanvasBindingError::Missing(stable_id)),
+        }
+    }
+
     /// Use for an Inspector pick or drop. Invalid saved bindings remain available for repair.
     pub fn validate_target(self, world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
+        match self {
+            Self::ScrollbarHandle => return validate_scrollbar_handle(world, owner, target),
+            Self::ScrollbarScrollRect => return validate_scrollbar_scroll_rect(world, owner, target).map(|_| ()),
+            _ => {}
+        }
         let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::InvalidTarget)?;
         let target_canvas = canvas_root(world, target);
         let same_canvas = target_canvas == Some(canvas);
         let selectable = || world.get::<UiButton>(target).is_some() || world.get::<UiInputField>(target).is_some()
-            || world.get::<UiSlider>(target).is_some() || world.get::<UiToggle>(target).is_some() || world.get::<UiDropdown>(target).is_some();
+            || world.get::<UiSlider>(target).is_some() || world.get::<UiToggle>(target).is_some() || world.get::<UiDropdown>(target).is_some()
+            || world.get::<UiScrollbar>(target).is_some();
         let descendant = || same_canvas && target != owner && in_subtree(world, target, owner);
         let valid = match self {
             Self::ScrollViewport if same_canvas => {
@@ -157,6 +202,8 @@ impl CanvasBindingSlot {
             Self::SliderFill => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.fill_rect = binding; } }
             Self::SliderHandle => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.handle_rect = binding; } }
             Self::SliderTargetGraphic => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.target_graphic = binding; } }
+            Self::ScrollbarHandle => { if let Some(mut component) = world.get_mut::<UiScrollbar>(owner) { component.handle_rect = binding; } }
+            Self::ScrollbarScrollRect => { if let Some(mut component) = world.get_mut::<UiScrollbar>(owner) { component.scroll_rect = binding; } }
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => {
                 if let Some(mut navigation) = world.get_mut::<UiNavigation>(owner) { *self.navigation_binding(&mut navigation) = binding; }
             }
@@ -193,10 +240,55 @@ impl CanvasBindingSlot {
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::SliderFill | Self::SliderHandle | Self::SliderTargetGraphic => world.query_filtered::<Entity, With<UiSlider>>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::ScrollbarHandle | Self::ScrollbarScrollRect => world.query_filtered::<Entity, With<UiScrollbar>>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => world.query_filtered::<Entity, With<UiNavigation>>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
         }
     }
+}
+
+fn validate_scrollbar_pair(world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
+    let canvas = canvas_root(world, owner).ok_or(CanvasBindingError::CanvasMissing)?;
+    if canvas_root(world, target) != Some(canvas) { return Err(CanvasBindingError::DifferentCanvas); }
+    if world.get::<RectTransform>(owner).is_none() || world.get::<RectTransform>(target).is_none() { return Err(CanvasBindingError::RectTransformMissing); }
+    validate_active(world, owner)?;
+    validate_active(world, target)
+}
+
+fn validate_scrollbar_handle(world: &World, owner: Entity, target: Entity) -> Result<(), CanvasBindingError> {
+    if world.get::<UiScrollbar>(owner).is_none() { return Err(CanvasBindingError::ComponentMissing); }
+    validate_scrollbar_pair(world, owner, target)?;
+    if target == owner || !in_subtree(world, target, owner) { return Err(CanvasBindingError::ScrollbarHandleNotDescendant); }
+    if world.get::<UiImage>(target).is_none() { return Err(CanvasBindingError::ImageMissing); }
+    Ok(())
+}
+
+fn validate_scrollbar_scroll_rect(world: &World, owner: Entity, target: Entity) -> Result<ScrollbarScrollTarget, CanvasBindingError> {
+    let scrollbar = world.get::<UiScrollbar>(owner).ok_or(CanvasBindingError::ComponentMissing)?;
+    let scroll = world.get::<ScrollRect>(target).ok_or(CanvasBindingError::ComponentMissing)?;
+    validate_scrollbar_pair(world, owner, target)?;
+    if !scroll.enabled { return Err(CanvasBindingError::ScrollRectDisabled); }
+    if scroll.movement_type != ScrollMovementType::Clamped { return Err(CanvasBindingError::ScrollRectUnrestricted); }
+    let axis_enabled = match scrollbar.axis { ScrollbarAxis::Horizontal => scroll.horizontal, ScrollbarAxis::Vertical => scroll.vertical };
+    if !axis_enabled { return Err(CanvasBindingError::ScrollRectAxisDisabled(scrollbar.axis)); }
+    let viewport = CanvasBindingSlot::ScrollViewport.resolve(world, target).map_err(|_| CanvasBindingError::ScrollRectViewportInvalid)?;
+    let content = CanvasBindingSlot::ScrollContent.resolve(world, target).map_err(|_| CanvasBindingError::ScrollRectContentInvalid)?;
+    validate_active(world, viewport)?;
+    validate_active(world, content)?;
+    if in_subtree(world, owner, content) { return Err(CanvasBindingError::ScrollbarInsideContent); }
+    Ok(ScrollbarScrollTarget { scroll_rect: target, viewport, content })
+}
+
+fn validate_active(world: &World, mut entity: Entity) -> Result<(), CanvasBindingError> {
+    let start = entity;
+    for _ in 0..world.entities().len() {
+        if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { return Err(CanvasBindingError::InactiveHierarchy(entity)); }
+        let Some(parent) = world.get::<ParentEntity>(entity) else { return Ok(()); };
+        entity = parent.0;
+        if world.get_entity(entity).is_err() { return Ok(()); }
+    }
+    Err(CanvasBindingError::InactiveHierarchy(start))
 }
 
 fn matching(owner: Entity, binding: RuntimeCanvasEntityBinding, target: Entity) -> Option<(Entity, u64)> {

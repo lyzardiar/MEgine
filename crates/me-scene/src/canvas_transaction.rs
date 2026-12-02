@@ -6,7 +6,7 @@ use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, format::font, joint_bindin
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
-    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiSlider, UiText, UiToggle, UiToggleGroup};
+    SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, TilemapCollider2D, set_physics_settings_2d};
@@ -47,6 +47,7 @@ pub enum CanvasComponentEdit {
     ScrollRect(Option<ScrollRect>),
     InputField(Option<UiInputField>),
     Slider(Option<UiSlider>),
+    Scrollbar(Option<UiScrollbar>),
     Toggle(Option<UiToggle>),
     ToggleGroup(Option<UiToggleGroup>),
     Dropdown(Option<UiDropdown>),
@@ -55,11 +56,16 @@ pub enum CanvasComponentEdit {
 }
 
 impl CanvasComponentEdit {
-    fn canonical_author_value(&self) -> Cow<'_, Self> {
+    pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
             Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
+            Self::Scrollbar(Some(value)) if (value.value, value.size) != value.effective_values() => {
+                let mut value = *value;
+                value.normalize_values();
+                Cow::Owned(Self::Scrollbar(Some(value)))
+            }
             _ => Cow::Borrowed(self),
         }
     }
@@ -115,6 +121,7 @@ impl CanvasComponentEdit {
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
             Self::Slider(value) => Self::Slider(swap(&mut entity, value)),
+            Self::Scrollbar(value) => Self::Scrollbar(swap(&mut entity, value)),
             Self::Toggle(value) => Self::Toggle(swap(&mut entity, value)),
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
             Self::Dropdown(value) => Self::Dropdown(swap(&mut entity, value)),
@@ -125,7 +132,7 @@ impl CanvasComponentEdit {
 
     fn attaches_control(&self) -> bool {
         matches!(self, Self::ContentSizeFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
-            | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
+            | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
     }
 
     fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {
@@ -169,6 +176,7 @@ impl CanvasComponentEdit {
             }
             Self::Navigation(Some(navigation)) => *navigation = navigation.map_bindings(rebind),
             Self::Slider(slider) => *slider = slider.take().map(|slider| slider.map_bindings(rebind)),
+            Self::Scrollbar(Some(scrollbar)) => *scrollbar = scrollbar.map_bindings(rebind),
             Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
             Self::Dropdown(dropdown) => *dropdown = dropdown.take().map(|dropdown| dropdown.map_bindings(rebind)),
             _ => {}
@@ -195,6 +203,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::TextLinks(value) => live.get::<UiTextLinks>() == value.as_ref(),
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
+        CanvasComponentEdit::Scrollbar(value) => live.get::<UiScrollbar>() == value.as_ref(),
         _ => false,
     };
     if unchanged { return Ok(InverseOp::Noop); }
