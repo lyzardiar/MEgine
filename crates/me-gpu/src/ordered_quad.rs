@@ -557,13 +557,14 @@ fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::Rende
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_samplers() {
-    use wgpu::naga::{ShaderStage, back::glsl, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
+    use wgpu::naga::{ShaderStage, back::{glsl, pipeline_constants::process_overrides}, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
 
     let shader = gles_ordered_quad_shader(include_str!("ordered_quad.wgsl"));
     let module = wgsl::parse_str(&shader).expect("ordered quad WGSL");
     let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).expect("valid ordered quad shader");
     let options = glsl::Options::default();
     for entry in ["fs_main", "fs_mask"] {
+        let (module, info) = process_overrides(&module, &info, Some((ShaderStage::Fragment, entry)), &Default::default()).expect("resolve pipeline constants");
         let pipeline = glsl::PipelineOptions { shader_stage: ShaderStage::Fragment, entry_point: entry.into(), multiview: None };
         glsl::Writer::new(String::new(), &module, &info, &options, &pipeline, Default::default()).unwrap()
             .write().unwrap_or_else(|error| panic!("{entry}: {error}"));
