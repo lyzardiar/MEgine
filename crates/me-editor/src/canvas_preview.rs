@@ -14,7 +14,7 @@ use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::SceneRenderer;
 use me_render::tile_assets::TileAssets;
-use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
+use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteMaskAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
 use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
@@ -39,6 +39,7 @@ pub(crate) struct CanvasPreview {
     pub(crate) game_screen: Option<Arc<CanvasScreenPresentation>>,
     pub(crate) game_spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
+    sprite_masks: SpriteMaskAssets,
     pub(crate) tiles: TileAssets,
     pub(crate) tile_brush_active: bool,
     asset_index_revision: u64,
@@ -179,6 +180,11 @@ impl CanvasPreview {
                     .expect("Editor particle assets use the missing Sprite fallback"));
             }
         }
+        let references = app.world.resource::<me_render::ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
+        let mut mask_warnings = Vec::new();
+        self.sprite_masks.sync(&state.project_root, resources.renderer, &mut self.assets, references, SceneRenderer::bind_sprite_mask_sample,
+            |warning| mask_warnings.push(warning));
+        for warning in mask_warnings { state.log("WARN", warning); }
         for warning in resources.renderer.take_particle_sprite_warnings() { state.log("WARN", warning); }
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
@@ -304,7 +310,9 @@ impl CanvasPreview {
             .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed() || assets.normal_files_changed());
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
             self.sprite_assets_epoch += 1;
-            if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
+            if state.tools.frame_dbg.session.as_ref().is_some_and(|session| !session.retains_sprite_bindings()) {
+                state.close_frame_debugger(Some("Render assets reloaded"));
+            }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();

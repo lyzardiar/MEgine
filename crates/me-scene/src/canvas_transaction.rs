@@ -10,7 +10,7 @@ use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGrou
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{Collider2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, TilemapCollider2D, set_physics_settings_2d};
-use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteRenderer};
+use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
 pub enum CanvasComponentEdit {
@@ -19,6 +19,7 @@ pub enum CanvasComponentEdit {
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
     /// when absent, or the current renderer cloned with its draw mode set to Simple.
     Sprite(Option<SpriteRenderer>),
+    SpriteMask2D(Option<SpriteMask2D>),
     Light2D(Option<Light2D>),
     LightMode2D(Option<LightMode2D>),
     ShadowCaster2D(Option<ShadowCaster2D>),
@@ -86,6 +87,7 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
+            Self::SpriteMask2D(value) => Self::SpriteMask2D(swap(&mut entity, value)),
             Self::LightMode2D(value) => Self::LightMode2D(swap(&mut entity, value)),
             Self::Light2D(value) => Self::Light2D(swap(&mut entity, value)),
             Self::ShadowCaster2D(value) => Self::ShadowCaster2D(swap(&mut entity, value)),

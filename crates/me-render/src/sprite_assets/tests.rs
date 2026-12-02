@@ -102,6 +102,100 @@ fn sprite_alpha_follows_source_atlas_and_fallback_bindings() {
 }
 
 #[test]
+fn world_mask_stable_slice_republishes_and_recovers() {
+    let project = Project::new();
+    let root = &project.0;
+    let path = "assets/mask.png";
+    let image = root.join(path);
+    RgbaImage::from_fn(4, 2, |x, _| Rgba([255, 255, 255, if x == 1 { 255 } else { 0 }])).save(&image).unwrap();
+    let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    meta.sprite.srgb = false;
+    let id = meta.sprite.add_slice("Mask".into(), [1, 0, 2, 2]).unwrap();
+    meta.write(&image).unwrap();
+    let reference = SpriteReference { guid: Some(meta.guid), path: "assets/old-name.png".into(), slice_id: id };
+    let alias = SpriteReference { path: String::new(), ..reference.clone() };
+    let other_path = "assets/other.png";
+    RgbaImage::from_pixel(2, 2, Rgba([255; 4])).save(root.join(other_path)).unwrap();
+    let other_meta = AssetMeta::for_path(other_path, ImporterKind::Sprite);
+    other_meta.write(&root.join(other_path)).unwrap();
+    let other = SpriteReference { guid: Some(other_meta.guid), path: other_path.into(), slice_id: 0 };
+    let atlas_path = "assets/masks.spriteatlas.ron";
+    let atlas_file = root.join(atlas_path);
+    let atlas_meta = AssetMeta::for_path(atlas_path, ImporterKind::SpriteAtlas);
+    atlas_meta.write(&atlas_file).unwrap();
+    let entry = |reference: &SpriteReference, path: &str| SpriteAtlasEntry::Sprite {
+        guid: reference.guid.unwrap(), path: path.into(), slice_id: reference.slice_id,
+    };
+    let mut atlas = SpriteAtlas { entries: vec![entry(&reference, path)], ..Default::default() };
+    atlas.write(&atlas_file).unwrap();
+    bake_sprite_atlases(root, false).unwrap();
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut state = SpriteMaskAssets::default();
+    let mut assets = None;
+    let mut warnings = Vec::new();
+    let mut published = HashMap::new();
+    let mut sync = |state: &mut SpriteMaskAssets, warnings: &mut Vec<String>, published: &mut HashMap<SpriteReference, LoadedSpriteAlpha>| {
+        state.sync(root, &mut renderer, &mut assets, [reference.clone(), alias.clone(), other.clone()], |_, key, binding| {
+            if let Some(binding) = binding { published.insert(key.clone(), binding); }
+            else { published.remove(key); }
+            None
+        }, |warning| warnings.push(warning));
+    };
+    let packed = |sample: &SpriteMaskSample, page| assert!(matches!(&sample.sampling, SpriteSampling::Atlas(binding) if binding.page == page));
+    sync(&mut state, &mut warnings, &mut published);
+    let first = state.get(&reference).unwrap().clone();
+    packed(&first, 0);
+    sync(&mut state, &mut warnings, &mut published);
+    assert_eq!(state.get(&reference).unwrap().generation, first.generation);
+
+    atlas.entries.push(entry(&other, other_path));
+    atlas.write(&atlas_file).unwrap();
+    bake_sprite_atlases(root, false).unwrap();
+    sync(&mut state, &mut warnings, &mut published);
+    let moved = state.get(&reference).unwrap().clone();
+    packed(&moved, 1); // sRGB pages pack before linear pages.
+    assert_eq!(moved.sprite.key, first.sprite.key);
+    assert!(moved.generation > first.generation);
+    assert_eq!(slice_alpha(&published[&reference]), [255, 0, 255, 0]);
+
+    let index = SpriteAssetIndex::scan(root).unwrap();
+    let catalog = SpriteAtlasCatalog::open(root, &index).unwrap();
+    let page = catalog.page_path(catalog.manifest(atlas_meta.guid).unwrap(), 1).unwrap();
+    let bytes = fs::read(&page).unwrap();
+    fs::remove_file(&page).unwrap();
+    sync(&mut state, &mut warnings, &mut published);
+    let fallback = state.get(&reference).unwrap().clone();
+    assert!(matches!(&fallback.sampling, SpriteSampling::SourceFallback { atlas, .. } if atlas.page == 1));
+    assert_eq!(fallback.sprite.texture.rect_px, [1, 0, 2, 2]);
+    assert!(fallback.generation > moved.generation);
+    assert!(state.get(&other).is_some());
+    assert_eq!(slice_alpha(&published[&reference]), [255, 0, 255, 0]);
+
+    let original = meta.clone();
+    meta.sprite.slices.clear();
+    meta.write(&image).unwrap();
+    for _ in 0..2 {
+        sync(&mut state, &mut warnings, &mut published);
+        assert!(state.get(&reference).is_none() && state.get(&alias).is_none());
+        assert!(state.missing(&reference).unwrap().contains(&format!("missing slice ID {id}")));
+        assert!(state.get(&other).is_some());
+        assert!(!published.contains_key(&reference) && !published.contains_key(&alias) && published.contains_key(&other));
+    }
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    original.write(&image).unwrap();
+    fs::write(&page, bytes).unwrap();
+    sync(&mut state, &mut warnings, &mut published);
+    let recovered = state.get(&reference).unwrap();
+    packed(recovered, 1);
+    assert_eq!(recovered.sprite.key, first.sprite.key);
+    assert!(recovered.generation > fallback.generation && state.missing(&reference).is_none());
+    assert_eq!(slice_alpha(&published[&reference]), [255, 0, 255, 0]);
+}
+
+#[test]
 fn canvas_inline_sprite_tracks_atlas_pages_fallback_and_stable_identity() {
     let project = Project::new();
     let root = &project.0;

@@ -6,6 +6,8 @@ mod inline;
 pub mod vfs;
 pub use inline::{InlineSpriteSample, InlineSpriteState};
 pub use vfs::VfsSpriteAssets;
+mod world_mask;
+pub use world_mask::{SpriteMaskAssets, SpriteMaskSample};
 
 #[cfg(test)]
 mod tests;
@@ -100,7 +102,7 @@ struct ResidentPage {
     image: Result<ResidentImage, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AtlasSample {
     pub guid: AssetGuid,
     pub generation: String,
@@ -115,7 +117,7 @@ impl AtlasSample {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SpriteSampling {
     Source { path: String },
     Atlas(AtlasSample),
@@ -259,6 +261,11 @@ impl SpriteAssets {
         Ok(LoadedSpriteAlpha { sprite, sampling, alpha: Arc::clone(&image.alpha) })
     }
 
+    /// Refresh the world's mask binding, including removing its last sample when resolution fails.
+    pub fn resolve_mask(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<u64, String> {
+        refresh_mask_binding(renderer, reference, |renderer| self.resolve_with_alpha(renderer, reference))
+    }
+
     /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
     pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
         self.resolve_sample(renderer, reference, SamplingUse::Flipbook)
@@ -329,6 +336,18 @@ impl SpriteAssets {
     pub fn preview_page(&mut self, renderer: &mut SceneRenderer, atlas_guid: AssetGuid, page_index: u32) -> Result<AtlasPageTexture, String> {
         let manifest = self.atlas.manifest(atlas_guid).ok_or_else(|| format!("Sprite atlas {atlas_guid} has no current bake"))?;
         load_page(&self.atlas, manifest, page_index, &mut self.resident, renderer)
+    }
+}
+
+fn refresh_mask_binding(renderer: &mut SceneRenderer, reference: &SpriteReference,
+    resolve: impl FnOnce(&mut SceneRenderer) -> Result<LoadedSpriteAlpha, String>,
+) -> Result<u64, String> {
+    match resolve(renderer) {
+        Ok(loaded) => renderer.bind_sprite_mask_sample(reference, Some(loaded)).ok_or_else(|| format!("invalid Sprite Mask sample {reference:?}")),
+        Err(error) => {
+            renderer.bind_sprite_mask_sample(reference, None);
+            Err(error)
+        }
     }
 }
 
@@ -421,19 +440,34 @@ impl SceneRenderer {
         if !vfs::valid_rgba8_mips(cooked) {
             return Err(format!("invalid Sprite RGBA8 mip payload for {}x{}", cooked.width, cooked.height));
         }
+        let reusable = self.reusable_sprite_slot(previous);
         let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));
-        let slot = previous.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked))
+        let slot = reusable.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked))
             .unwrap_or_else(|| table.upload_cooked(&self.gpu, cooked));
         if slot == 0 { return Err("no GPU texture slot available".into()); }
-        if previous == Some(slot) { self.invalidate_frame_debug_resources(); }
-        self.frame_2d.sprite_binding_generation += 1;
-        self.frame_2d.sprite_slot_generations.insert(slot, self.frame_2d.sprite_binding_generation);
+        if previous.is_some() || reusable == Some(slot) { self.sprite_bindings_changed(); }
+        self.record_sprite_slot(slot, previous);
         Ok(AtlasPageTexture { texture: slot, size: [cooked.width, cooked.height] })
     }
 
     pub fn bind_sprite_asset(&mut self, sprite: LoadedSprite) {
         if self.frame_2d.sprites.insert((sprite.key.guid, sprite.key.slice_id), sprite.texture) != Some(sprite.texture) {
-            self.invalidate_frame_debug_resources();
+            self.sprite_bindings_changed();
         }
     }
+
+    pub(crate) fn reusable_sprite_slot(&mut self, previous: Option<u16>) -> Option<u16> {
+        if Arc::strong_count(&self.frame_2d.sprite_debug_lease) > 1 { return None; }
+        previous.or_else(|| self.frame_2d.retired_sprite_slots.pop())
+    }
+
+    pub(crate) fn record_sprite_slot(&mut self, slot: u16, previous: Option<u16>) {
+        if let Some(previous) = previous.filter(|&previous| previous != slot) {
+            self.frame_2d.retired_sprite_slots.push(previous);
+        }
+        self.frame_2d.sprite_binding_generation += 1;
+        self.frame_2d.sprite_slot_generations.insert(slot, self.frame_2d.sprite_binding_generation);
+    }
+
+    pub(crate) fn sprite_bindings_changed(&mut self) { self.frame_2d.sprite_debug_revision = self.frame_2d.sprite_debug_revision.wrapping_add(1); }
 }

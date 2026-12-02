@@ -161,6 +161,64 @@ fn assert_same_frame(live: &[u8], replay: &[u8]) {
 }
 
 #[test]
+fn camera_stack_sprite_mask_preserves_loaded_color_and_frozen_coverage() {
+    use crate::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskInteraction, SpriteTexture, World2dDrawKind, World2dOrder,
+        sprite_assets::{LoadedSprite, LoadedSpriteAlpha, SpriteSampling}};
+    use me_asset::{CookedTexture, CookedTextureFormat, SpriteKey, cooker::MipSlice};
+    use me_base::AssetGuid;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    let mut output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let mut world = me_ecs::World::new();
+    let [mut base, overlay] = [10, 30].map(|id| Candidate::new(&mut world, id));
+    base.base(vec![overlay.overlay(1)]);
+    let sprites = vec![sprite(&mut world, [0.0; 2], 4.0, [0.0, 0.0, 1.0, 1.0]), sprite(&mut world, [0.0; 2], 3.0, [0.0, 1.0, 0.0, 1.0])];
+    let mask_entity = world.spawn_empty().id();
+    let guid = AssetGuid::from_hash(b"stack-mask");
+    let authored = SpriteMask2D { sprite_guid: Some(guid), sprite_path: "stack.png".into(), ..Default::default() };
+    let reference = authored.reference();
+    let cooked = CookedTexture { width: 2, height: 1, format: CookedTextureFormat::Rgba8Srgb,
+        mips: vec![MipSlice { width: 2, height: 1, offset: 0, byte_len: 8 }], data: vec![255, 255, 255, 255, 255, 255, 255, 0] };
+    let slot = renderer.upload_sprite_page(None, &cooked).unwrap().texture;
+    let loaded = LoadedSprite { key: SpriteKey { guid, slice_id: 0 }, texture: SpriteTexture { texture: slot, texture_size: [2, 1], rect_px: [0, 0, 2, 1],
+        pixels_per_unit: 1.0, filter: me_gpu::QuadFilter::Nearest, ..Default::default() } };
+    renderer.bind_sprite_mask_sample(&reference, Some(LoadedSpriteAlpha { sprite: loaded, alpha: vec![255, 0].into(),
+        sampling: SpriteSampling::Source { path: reference.path.clone() } })).unwrap();
+    let mut layers = HashMap::from([(sprites[0].entity, 0), (sprites[1].entity, 1), (mask_entity, 1)]);
+    let scene = ExtractedScene { sprite_mask_receivers: HashMap::from([(sprites[1].entity, SpriteMaskInteraction::VisibleInside)]), sprites,
+        sprite_masks: vec![ExtractedSpriteMask2D { entity: mask_entity, model: Mat4::IDENTITY, authored,
+            order: World2dOrder::new((100, 0, 0, 0), mask_entity, World2dDrawKind::Sprite) }], ..Default::default() };
+    let plan = build(&scene, &[base, overlay], SIZE, false);
+    let run = |renderer: &mut SceneRenderer, output: &OffscreenCaptureTarget, layers: &HashMap<_, _>| {
+        let input = CameraStackDrawInput2D { scene: &scene, plan: &plan, entity_layers: layers, canvas: CameraStackCanvas2D::default() };
+        renderer.render_camera_stack_2d(input, FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format }).unwrap();
+        output.readback_rgba8(&gpu).unwrap()
+    };
+    let live = run(&mut renderer, &output, &layers);
+    near(pixel(&live, SIZE, [150, 90]), [0, 255, 0]);
+    near(pixel(&live, SIZE, [170, 90]), [0, 0, 255]);
+    layers.insert(mask_entity, 2);
+    near(pixel(&run(&mut renderer, &output, &layers), SIZE, [150, 90]), [0, 0, 255]);
+    layers.insert(mask_entity, 1);
+
+    output.format = wgpu::TextureFormat::Rgba8Unorm;
+    output.texture = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("stack mask UNORM output"), size: output.texture.size(),
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: output.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+    output.view = output.texture.create_view(&Default::default());
+    assert_same_frame(&live, &run(&mut renderer, &output, &layers));
+    let input = CameraStackDrawInput2D { scene: &scene, plan: &plan, entity_layers: &layers, canvas: CameraStackCanvas2D::default() };
+    let mut capture = renderer.capture_camera_stack_2d(input, output.format).unwrap();
+    assert!(capture.retains_sprite_bindings());
+    assert_same_frame(&live, &capture.preview().read_rgba8(&gpu).unwrap());
+    renderer.bind_sprite_mask_sample(&reference, None);
+    near(pixel(&run(&mut renderer, &output, &layers), SIZE, [150, 90]), [0, 0, 255]);
+    let last = capture.report().events.last().unwrap().event_id;
+    let replayed = renderer.replay_frame_debug(&mut capture, None, last, Default::default()).unwrap().read_rgba8(&gpu).unwrap();
+    assert_same_frame(&live, &replayed);
+}
+
+#[test]
 fn camera_stack_offscreen_color_canvas_attachments_resize_and_inclusive_replay() {
     use CameraStackDebugPhase2D::*;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();

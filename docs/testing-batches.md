@@ -4,11 +4,39 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## Canvas 内联精灵｜Inspector 合流候选（`task_a0eb0274`）
+
+- 合入作者表单 `5d85192`、稳定切片与采样反馈 `b77967b`、无头输入 `8f6c1c6`，同步 `rewrite/v2@2b68222`。主要入口为 `crates/me-editor/src/inspector_2d/inline_sprites.rs`、`inspector_2d/inline_sprites/`、`inspector_inline_sprite_assets.rs` 与 `headless_canvas/inline_sprite_authoring/`。插入标记和新绑定共一笔，尺寸、alt、重绑和清空逐次提交，失效时保留原引用，Play／Pause 禁止作者写入。
+- 沿用子单 200 px 无头输入回放，原始报告退出 0，8 个检查点通过，42 次控件中心输入。已比对 9 个作者入口源码指纹，回放源码和内联精灵夹具 Git 差异为空。报告存于主工作区 `tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/debug-retry/replay/inline-sprite-inspector.json`，SHA-256 `6845aa16b6d34184f7a5d991fd1328334279828d5686b27eeecdb895c742b002`。
+- 正式批次由 `task_57e18577` 固定同源 Release Editor／Player／CLI，执行两档 IS-01～06、LK-01～10 和独立 Cook 包。重点核对图集热换页、源回退、占位与恢复时的像素、几何及语义，再将回执与同一 Editor 交给 `task_a708c34d`。
+
 ## Canvas 内联精灵｜Inspector 表单与作者事务（`subtask_7d353316`）
 
 - `crates/me-editor/src/inspector_2d/inline_sprites.rs` 和 `inline_sprites/` 接入纵向绑定表、稳定切片 Picker 和 `InspectorCanvas` 草稿。单笔 `CanvasComponentEdit::Text` 同时插入标记和绑定。尺寸、alt、重绑和清空按 `UiText::validate_inline_sprite_bindings` 校验后提交，清空保留槽和文本，Play／Pause 禁用作者入口。
 - 候选 `5d85192` 的 `cargo check --locked --offline -q -p me-editor --tests --message-format=short` 退出 0，差异、架构和资产配对检查通过。定向命令 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- inspector_2d::inline_sprites::tests --test-threads=1` 首轮命中缺少内联精灵导出的共享缓存，退出 101。在受管队列内用 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_7d353316/verify-managed.ps1` 刷新包入口时间戳并复跑同命令，**3 项通过、0 项失败，退出 0**。覆盖 200 px 控件中心命中、长名及错误换行、稳定切片拾取、单笔历史、非法／同值／取消零笔及 Play／Pause／Stop。日志 `tmp/docs-artifacts/subtask_7d353316/authoring-tests-retry.log` 的 SHA-256 为 `5262e33a725492a44d951fcda20c68339ee2fae223113cc30715da33814ee318`。
 - **待批次验证。** 使用 `subtask_4212d23a` 的同批无头探针复跑 200 px 栏、实际采样诊断与屏幕输入，重点复核失效／恢复、跨滚动区定位和 Play／Stop。证据写入 `tmp/docs-artifacts/canvas-text-inline-sprites/`。 [作者入口规格](designs/canvas-text-inline-sprites.md#3-朗读语义与作者入口)
+
+## Sprite Mask 共享世界裁剪集成候选（`task_3820c1dd`）
+
+- 合流世界渲染／冻结回放、场景归档、资源／Cook 三线。前一候选 `ebcceb8` 的 `MSCENE37` 同时保存世界遮罩与 Canvas 文本链接。当前接续主线相机堆叠与内联精灵的 `MSCENE38`，写入 `MSCENE39`。兼容入口为 `crates/me-scene/src/format/{binary.rs,legacy/v31.rs,legacy/v33.rs}`，保留 `MSCENE33` 固定见证、`MSCENE35` 和主线 `MSCENE38`，通过逐字节复编码区分 `MSCENE34`、`MSCENE36` 各两种布局及 `MSCENE37` 三种布局。
+- `crates/me-render/src/{sprite_mask.rs,sprite_mask/,frame_2d.rs,frame_debugger/,sprite_assets/world_mask.rs}` 维护只读接收与独立 R8 覆盖。Editor 和 Player 共用稳定切片绑定，Cook 由 `crates/me-cli/src/sprite_normals/authored/sprite_masks.rs` 收集场景与 Prefab 图集和源载荷。
+- `scripts/generate-sprite-mask-2d-fixture.py` 与 `assets/sprite-mask-2d/assets/scenes/` 对齐 `lower/upper` 归档字段。夹具 `check` 确认 25 个文件与生成结果逐字节相同，7 例每档 99 探针。资产侧车检查 59 项，缺失、未跟踪和错误均为 0。
+- 前一集成提交 `661e998` 的场景格式测试通过 156 项，覆盖旧 BIN、作者字段往返和七个验收场景读取。离屏命令 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- sprite_mask canvas_stencil8 world_mask_stable` 通过 5 项，含闭区间、同序、透明孔、镜像、图集换页与失效恢复、Light2D／Canvas 隔离。旧采样回放末步与常规帧最大通道差为 0。日志见 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/`。
+- `661e998` 的 `cargo test --locked --offline -q -p me-cli --bin me-cli --message-format=short -- world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices` 通过 1 项，验证场景和 Prefab 都可以从包内按稳定身份读取图集页和源切片。
+- 前一候选 `7c25769` 用 `cargo test --locked --offline -q -p me-scene --lib --message-format=short -- format:: --test-threads=1` 复验 161 项，退出 0。含 `MSCENE35` 多边形及子发射器迁移、`MSCENE36` 往返和正式读取器加载七个验收场景。
+- 前一候选的 Editor／Player／CLI 类型检查退出 0。常规快检曾读取旧依赖元数据，使用共享 `target/` 以包级配置重建受影响元数据后通过。复现为 `cargo check --locked --offline -q -p me-editor -p me-player -p me-cli --message-format=short --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`。日志为 `hosts-verified.log`，原失败记录为 `final-hosts.log`。
+- 本次合入在同一共享缓存上复跑上述离屏渲染命令，5/5 通过。上述类型检查以 `-p me-editor` 单包执行，退出 0。
+- 归档测试初次在依赖编译中遇到共享缓存的 `hashbrown`、`indexmap`、`windows-core` 元数据缺失。同一共享缓存队列复跑 `cargo test --locked --offline -q -p me-scene --lib --message-format=short --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- format:: --test-threads=1`，168/168 通过。含两种 `MSCENE36` 读入、遮罩与文本链接同存 `MSCENE37`、旧格式缺省值及七个验收场景读取。
+- 后续同步 `rewrite/v2@9ee3cdd` 的 Canvas 读屏和 Prefab 变体验收更新，试合并无冲突。对比归档实现、渲染代码和 Sprite Mask 夹具与已测的 `ebcceb8` 逐字节一致。
+- 复审保留 `7290aeb`，同步含多边形 Inspector／Scene 验收的 `rewrite/v2@bac06a2`，合并冲突仅在本台账，并保留双方记录。归档、渲染实现和夹具对应的 Git 改动为空，沿用渲染 5/5 和 Cook 1/1 原始回执。夹具复核 25 个生成文件逐字节一致。
+- 历史台账所记 168 项完整归档测试的原始日志未找到。按复审范围执行 `cargo test --locked --offline -q -p me-scene --lib --message-format=short --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- sprite_mask_and_canvas_links_read_both_v36_archives --test-threads=1`，退出 0、1 项通过。同一用例读取两种 `MSCENE36` 布局，并验证遮罩及链接同存 `MSCENE37` 往返。证据为 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/review-7290aeb/archive.log`，SHA-256 `86711a837d000bd5a162e355a68a0046bcc1fcec7b65935625be7b3bdbce9266`。
+- 在主线 `bac06a2` 合流完成后，受管队列执行 `cargo check --locked --offline -p me-editor --message-format=short --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`，退出 0。日志 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/review-7290aeb/editor-retry.log` 的 SHA-256 为 `2de90b9b94a91b26a7f8d9d13ac54df2b680c614696eafc1ec14044478244d2f`。首轮共享缓存缺少第三方依赖中间文件，退出 101，原始日志为同目录 `editor.log`。
+- 保留 `7290aeb`，用 `git merge -X ignore-cr-at-eol rewrite/v2` 对齐 `c7e8a6a`。Player 同时初始化相机堆叠和稳定遮罩绑定。堆叠逐相机过滤遮罩与接收者，接收段读取前一相机的累积颜色，Frame Debugger 同时冻结堆叠计划和 Sprite 采样。Editor 资源重载刷新内联精灵代际，保留持有冻结采样的会话。Cook 共用 Prefab 枚举，并收集两类依赖。
+- 同步当前 `rewrite/v2@0c108ec` 的 Canvas 读屏修复。相对 `c7e8a6a` 的已复验归档、渲染、Cook 与夹具源码无变动。
+- 受管队列离屏渲染定向 3/3、Cook 定向 2/2，退出均为 0。渲染覆盖相机层筛选、累积颜色、冻结回放及两类精灵稳定采样；Cook 覆盖 Sprite Mask 与内联精灵的场景和 Prefab 资产闭包。原始命令和输出见主工作区 `tmp/docs-artifacts/testing-batches/task_3820c1dd/review-c7e8a6a/` 下的 `render.log` 和 `cook.log`，SHA-256 分别为 `2a803d5d0445ee30dbd7fb89ca79baba694e530f0786a376757a7c7e0f79adba` 和 `e764b13f2ceefee5e665cd3a890b8b8fb2a47bdcf61d4750071836e89ec3ae7d`。同目录 `fixture.log` 记录夹具复核退出 0，真值 SHA-256 `fbcb8cf39b438d6372104ffb12239badefce2719f04df9fe3c9d80ba1265a919`。
+- `0c108ec` 合流后的 Editor 受管快检执行 `cargo check --locked --offline --message-format=short -p me-editor --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`，退出 0，耗时 1m 06s。日志为上述共享目录的 `editor.log`，SHA-256 `388689074aea5ea0b9e676f014968dd180b97975dac8332b44b173d61da6c43f`。
+- 最终归档定向执行 `cargo test -q --locked --offline --message-format=short -p me-scene --lib --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- sprite_mask_and_canvas_links_read_both_v36_archives sprite_mask_reads_three_v37_layouts_and_mainline_v38 --test-threads=1`，退出 0、2/2 通过。读入两种 `MSCENE36`、三种 `MSCENE37` 和主线 `MSCENE38`，并核对遮罩、链接、相机堆叠和内联精灵共同写入 `MSCENE39` 后等值读回。日志为上述共享目录的 `archive.log`，SHA-256 `0a97ae8ecfdacc6690f52586d933977555aed464b9af6926f47394f9e43f9b35`。
+- 待 `task_310a3af8` 使用同提交 Release 双端候选按规范 §5 运行 SM-01～07、独立 Cook 包、资产重烘焙前后冻结回放及 Canvas 共帧回归。夹具真值为 `assets/sprite-mask-2d/repros/sm-truth.json`，产物目录为 `tmp/docs-artifacts/sprite-mask-2d/`。
 
 ## Canvas 内联精灵｜共享布局、语义与 Cook（`task_1c04e70d`）
 
@@ -4770,6 +4798,13 @@ CIFU-01 四项均通过，分别为架构、已暂存资产侧车、五文件零
 - 按包定向通过 35 项，失败 0 项。`me-physics` 11 项覆盖 F0、固定子步、Layer 31、热改和删除唯一退出、重分类和查询。`me-scene` 15 项覆盖归档与相机见证、事务和真实脚本宿主。`me-script` 8 项覆盖 QuickJS 查询、掩码和去重，`me-editor` 1 项经实际 Play／Step／Stop 核对作者值、事件清空及撤销／重做。Editor 类型检查和架构门禁通过，架构报告 18 项长度软警告。[命令、退出码与见证指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95/receipt.json)，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
 - `task_7f0a1bf2` 使用 `sync_bodies_and_colliders_3d`、`PhysicsEvents3D`、`QueryFilter3D` 和 `reset_physics_3d` 完成宿主 UI 与回放。固定 Release 双端四轨及 F45 热改对账进入 `task_c63bbb57`。风险为两端固定步边界、脚本启动前注册以及回放与生产宿主的一致性。依据 [3D 物理系统规格](designs/physics-3d-events-and-layers.md)。
 
+## 世界 Sprite Mask 保序裁剪与冻结回放（`subtask_be75a010`）
+
+- `crates/me-render/src/{sprite_mask.rs,sprite_mask/,sprite_pass.rs,extract.rs,frame_2d.rs,tilemap/pass.rs,frame_debugger.rs,frame_debugger/ordered.rs,shaders/world_sprite_mask*.wgsl}` 提供组件、闭区间、原画家序混排、原始 Alpha 二值并集和截断事件。遮罩段把同格式的当前世界色复制到绘制暂存，使用原颜色管线，按只读 R8 覆盖挑选写回像素。Light2D 与 Canvas Stencil8 保持各自的附件生命周期。无接收者沿原路径。
+- `crates/me-render/src/sprite_assets{.rs,/vfs.rs}` 复用稳定切片和上传，`SceneRenderer::bind_sprite_mask_sample` 接受 `SpriteReference` 与不可变 Alpha 样本，空样本即时撤回。在同一引用的源、图集、源回退或页代际变化时更新采样代际。Frame Debugger 记录建立附件、范围、采样和接收模式，遮罩捕获保留颜色、法线、Tilemap 与遮罩的原绑定，并允许旧页重建。
+- 按 `docs/designs/sprite-mask-2d.md` §1–3、SM-01～04 与 SM-06 定向检查。复现为 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- sprite_mask canvas_stencil8`。固定双档 Release Editor／Player、Cook 与归档迁移留父单和 `task_310a3af8` 汇总。父单接线需为 `me-scene` 旧版 SpriteRenderer 转换填 `mask_interaction: None`，并沿合流时实际版本保留旧 BIN 见证。
+- Windows 共享缓存单包离屏复测通过 4 项、失败 0 项。覆盖闭区间和同序裁决、透明孔和 Alpha 127／128、X／Y 镜像及负缩放和旋转、父级失活、无效范围及缺片诊断去重。Lit 通过点与控制色一致，拒绝点为黑，Tilemap、粒子及 Canvas 模板混排可见。截断可检查 R8 覆盖和接收结果，采样重绑后旧捕获仍能重建，同帧常规和冻结末步全帧最大通道差为 0。回执 `tmp/docs-artifacts/sprite-mask-2d/subtask_be75a010/me-render-final.log` 的 SHA-256 为 `6831de82e7e2743d00aeafe17e627a6c3099cac3497935d2c4c1ba83caadbe35`。
+
 ## Sprite 法线与 Light2D 方向光场集成（`task_49e1fe62`）
 
 - 基线 `f48984e`，复用 `696b9e0` 的法线配对、线性图集、散图回退和 Cook。合入 `548e686`、`1eb86d2`、`0bac623`、`a74ca1f` 与 `487effb` 的实现及用例。归档冻结 `MSCENE24`，新写 `MSCENE25`，保留 v24 相机、v23 粒子翻页及历史读档。法线强度和点光高度默认 `1.0`。v24 固定见证 SHA-256 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。
@@ -6758,6 +6793,19 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 320×180 和 1280×720 各自记录 `ZeroFill=0`、`EmptyText=0`、`ZeroGroupImage=0`、`ZeroParameters=1`。混合画面每档都是 1 层，原汇总误将两档混合值的合计 2 写入三个空覆盖计数。修正索引只更新 `zero_fill_layers`、`empty_text_layers`、`alpha_zero_layers`，零偏移 Shadow 单独留在主体证据。
 - `scripts/verify-canvas-empty-coverage.py` 复核随后调用未改动的原版 `--compare`。定向驱动退出 0，`CGE-UE-06` 所有原断言通过。原版整组退出 1，其余用例缺少该输入范围之外的观测或抓帧。旧 `zero_fill_layers=2` 失败回执和原抓帧均保留，单独篡改生产计数的负例退出 1。
 - 复跑用 `python -B scripts/verify-canvas-empty-coverage.py --candidate <candidate.json> --producer <producer receipt.json> --captures <原 captures.json> --previous-compare <task_18023c95 原版失败 receipt.json> --out <CGE 证据根下的新目录>`。实际命令和证据位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_b6c4a67f/final/receipt.json`，修正输入为同目录 `captures.json`。正式 IM／CGE 联验由 `task_3f81d152` 复用该取证，合入 `task_caf3f237` 的修正后继续。
+
+## Sprite Mask 稳定切片与 Cook（`subtask_2f9c9186`）
+
+- `crates/me-cli/src/sprite_normals/authored/sprite_masks.rs` 从选中场景和可解析的 Prefab 模板收集 Sprite Mask 切片，复用图集清单、页、源图及侧车的打包流程。已引用的无效切片按 Cook 依赖错误报告。
+- `crates/me-render/src/sprite_assets/world_mask.rs`、`crates/me-editor/src/canvas_preview.rs`、`crates/me-player/src/presentation.rs` 接入原生实时和离屏帧。定向命令 `cargo test -q -p me-render --lib world_mask_stable_slice_republishes_and_recovers` 通过 1 项，覆盖稳定 GUID／切片从第 0 页移至第 1 页、缺页 Alpha 回退、缺片撤销与去重、资源放回后恢复。
+- **待合入验证。** 本隔离分支的 Cook、Editor 和 Player 入口依赖并行的 `subtask_f9b63819` 归档字段与 `subtask_be75a010` 世界绑定接口。合入后执行 `cargo test -q -p me-cli world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices`，分别快检 `cargo check -p me-editor --message-format=short` 和 `cargo check -p me-player --message-format=short`。由 `task_310a3af8` 复验 SM-05 的固定双端探针、Cook 独立包和冻结回放。风险覆盖共享图集换页时的旧捕获、同 GUID 放回和 Prefab 专用图集。实采产物写入 `tmp/docs-artifacts/sprite-mask-2d/`。
+
+## Sprite Mask 场景归档与历史迁移（`subtask_f9b63819`）
+
+- [Sprite Mask 规格 §1、SM-07](designs/sprite-mask-2d.md)。`crates/me-scene/src/format.rs`、`format/{binary.rs,legacy/,spawn.rs,prefab_edit.rs}`、`prefab_diff/fields.rs` 和 `canvas_transaction.rs` 保存 `sprite_mask_2d`、`sprite.mask_interaction` 和原始范围／切片身份，复用记录的快照、Prefab、复制粘贴和撤销重做路径。此分支以 `MSCENE33` 为前版并写 `MSCENE34`。
+- 固定见证 `crates/me-scene/src/format/fixtures/sprite_mask_v33.{ron,bin}` 由 `a6e3ecc` 的旧写入器生成，BIN 为 6,888 字节，SHA-256 `aa0904e545ac86e8c7d9b1cfebc57fc6a9315d035ad170eae9536a91adeb4422`。独立见证 Canvas 遮罩、碰撞配置和旧 Sprite 仍可读取，世界遮罩缺省、接收模式为 `None`。
+- 复现命令为 `cargo test -q -p me-scene --lib --message-format=short -- format:: --test-threads=1`。合流后的 SM-07 双端实测由 `task_310a3af8` 汇总，核对旧档成品画面、无 World Mask 事件／附件，以及共帧 Canvas IM-06、IM-12 和效果零模板写入。若其他业务先写入同一 schema，合流时按实际布局顺延并保留对应历史读取路径。
+- 在本单源码与 `subtask_be75a010` 当时的 `me-render` 快照上使用共享缓存执行，148/148 通过，包含 3 项新增用例。命令输出和 15 个依赖文件的指纹存于 `tmp/docs-artifacts/subtask_f9b63819/`。依赖清单 SHA-256 为 `0eacd91d6c3e717667c3b7aad168f2ab80e0cb069ba0cfe3604d5c84767639dd`。渲染快照已从本单工作区撤下，正式合流后复跑同命令。
 
 ## Canvas 文本链接解析与命中基线（`task_15412f5c`）
 

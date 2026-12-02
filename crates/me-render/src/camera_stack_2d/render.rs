@@ -108,14 +108,20 @@ impl SceneRenderer {
         self.frame_2d.tilemaps.sync_scene(&scene.tilemaps);
         // Keep both the world and Canvas in one linear-light accumulation path when the final view is UNORM.
         let srgb = needs_srgb_encoding(target.format).then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
-        let (color, format) = srgb.as_ref().map_or((target.color, target.format), |(color, _)| (color, target.format.add_srgb_suffix()));
+        // Mask resolves read the color left by earlier stack members. Swapchain images need not support COPY_SRC.
+        let mask_color = (srgb.is_none() && !scene.sprite_mask_receivers.is_empty())
+            .then(|| self.frame_2d.world_masks.world_target(&self.gpu, target.size, target.format));
+        let (color, format) = srgb.as_ref().map_or((mask_color.as_ref().unwrap_or(target.color), target.format), |(color, _)| (color, target.format.add_srgb_suffix()));
         let accumulation = FrameTarget { color, format, ..target };
         let mut stats = CameraStackFrameStats2D::default();
         for (index, member) in plan.members().iter().enumerate() {
             if stopped(&debug) { break; }
             let include = |entity| member.includes_layer(entity_layers.get(&entity).copied().unwrap_or_default());
             let mut filtered = ExtractedScene { camera: member.camera, active_camera: member.entity(), tilemaps: scene.tilemaps.clone(),
-                sprites: scene.sprites.iter().filter(|sprite| include(sprite.entity)).cloned().collect(), lighting_2d: scene.lighting_2d.clone(), ..Default::default() };
+                sprites: scene.sprites.iter().filter(|sprite| include(sprite.entity)).cloned().collect(),
+                sprite_masks: scene.sprite_masks.iter().filter(|mask| include(mask.entity)).cloned().collect(),
+                sprite_mask_receivers: scene.sprite_mask_receivers.iter().filter(|(entity, _)| include(**entity)).map(|(&entity, &mode)| (entity, mode)).collect(),
+                lighting_2d: scene.lighting_2d.clone(), ..Default::default() };
             filtered.tilemaps.layers.retain(|layer| include(layer.entity));
             filtered.lighting_2d.lights.retain(|light| include(light.entity));
             filtered.lighting_2d.casters.retain(|caster| include(caster.entity));
@@ -136,13 +142,17 @@ impl SceneRenderer {
             stats.members.push(CameraStackMemberStats2D { world, world_canvas, camera_canvas });
         }
         stats.overlay = self.stack_canvas(&accumulation, CanvasDraw { primitives: canvas.overlay, glyph_atlas: canvas.glyph_atlas }, CameraStackDebugScope2D::global(CameraStackDebugPhase2D::GlobalCanvas), &mut debug);
-        if let Some((_, encoded)) = srgb && !stopped(&debug) {
+        if (srgb.is_some() || mask_color.is_some()) && !stopped(&debug) {
             set_scope(&mut debug, CameraStackDebugScope2D::global(CameraStackDebugPhase2D::Resolve), Mat4::IDENTITY);
             let gpu = &self.gpu;
             let label = "me-render-camera-stack-resolve";
             let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
             if let Some(trace) = &mut debug { trace.begin_submit(label); }
-            self.frame_2d.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, &encoded, target.color, target.format, wgpu::LoadOp::Load, &mut debug);
+            if let Some((_, encoded)) = srgb {
+                self.frame_2d.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, &encoded, target.color, target.format, wgpu::LoadOp::Load, &mut debug);
+            } else if let Some(color) = mask_color {
+                self.frame_2d.world_masks.present(gpu, &mut encoder, &color, target.color, &mut debug);
+            }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
             gpu.queue.submit(Some(encoder.finish()));
         }

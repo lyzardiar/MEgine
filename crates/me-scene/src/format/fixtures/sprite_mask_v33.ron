@@ -1,0 +1,22 @@
+(
+    schema_version: 33,
+    name: "Pre-Sprite Mask",
+    entities: [
+        (
+            stable_id: 10, name: "Old receiver", tag: "", parent_id: None,
+            translation: (1.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                enabled: false, sprite_path: "Sprites/old.png", sprite_slice_id: 17, draw_mode: Sliced,
+                size: Some((3.0, 2.0)), color: (0.25, 0.5, 0.75, 1.0), flip_x: true, flip_y: true,
+                sorting_layer: "Gameplay", order_in_layer: -7, light_mode: Unlit, normal_scale: 1.75,
+            )),
+            ui_shadow: Some((offset: (-7.0, 12.0))),
+            ui_mask: Some((enabled: false, show_mask_graphic: false, alpha_cutoff: 0.625)),
+            particle_system_2d: Some((collision: (enabled: true, collides_with: 2, radius_scale: 0.25))),
+        ),
+        (
+            stable_id: 20, name: "Ordinary object", tag: "", parent_id: Some(10),
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        ),
+    ],
+)
