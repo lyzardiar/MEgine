@@ -4,16 +4,17 @@ mod animation;
 mod rule_tile;
 
 pub(crate) use animation::ReadyTileAnimation;
-pub use rule_tile::{ResolvedTileCell, RuleSpriteValidation, RuleTileGroups, RuleTileState, match_rule_tile};
+pub use rule_tile::{DormantRuleOverride, ResolvedTileCell, RuleSpriteValidation, RuleTileGroups, RuleTileOverride, RuleTileOverrideState, RuleTileState, TileCellStatus, match_rule_tile};
 
 use crate::SceneRenderer;
 use crate::sprite_assets::{FileStamp, SpriteAssets, SpriteReference, SpriteSampling, file_stamp};
 use crate::sprite_pass::SpriteTexture;
 use crate::tilemap::{TileAssetRef, TileUse};
-use me_asset::{AssetMeta, ResolvedTileAsset, SpriteKey, TileAssetIndex};
+use me_asset::{AssetError, AssetMeta, ResolvedTileAsset, RuleTileAssetSource, RuleTileSpriteRef, RuleTileVariantAsset, RuleTileVariantAssetSource, SpriteKey, TileAssetIndex};
 use me_base::AssetGuid;
 use me_ecs::tilemap::{CellCoord, TileRef};
 use std::collections::{BTreeMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -73,6 +74,7 @@ struct TileEntry {
     state: TileAssetState,
     animation: Option<Arc<ReadyTileAnimation>>,
     rule: Option<Arc<RuleTileState>>,
+    unresolved: Option<(TileCellStatus, Option<TileAssetRef>)>,
     tile_path: Option<PathBuf>,
     watched: Vec<(PathBuf, Option<FileStamp>)>,
 }
@@ -94,7 +96,12 @@ impl TileAssets {
         if let Some(rule) = entry.and_then(|entry| entry.rule.as_deref()) {
             return Some(rule.resolve(tile, cell, |cell| tile_at(cell).map(|tile| tile.tile_guid), &self.groups));
         }
-        Some(ResolvedTileCell { matched: None, state: entry.map(|entry| &entry.state) })
+        let (status, base) = match entry {
+            Some(entry) => entry.unresolved.as_ref().map_or((TileCellStatus::Static, None), |(status, base)| (*status, base.as_ref())),
+            None => (TileCellStatus::MissingAsset, None),
+        };
+        Some(ResolvedTileCell { actual_guid: tile.tile_guid, family_guid: self.groups.family(tile.tile_guid), base,
+            matched: None, state: entry.map(|entry| &entry.state), status, override_slot: None })
     }
 
     pub fn files_changed(&self) -> bool {
@@ -127,14 +134,13 @@ impl TileAssets {
             }
             let reloaded = self.index.is_none();
             let index = self.index.get_or_insert_with(|| TileAssetIndex::scan(project).map_err(|error| error.to_string()));
-            self.groups = index.as_ref().ok().into_iter().flat_map(TileAssetIndex::iter_rule_tiles)
-                .filter(|source| !source.asset.match_group().is_empty())
-                .map(|source| (source.meta.guid, source.asset.match_group().to_owned())).collect();
+            self.groups = index.as_ref().map_or_else(|_| RuleTileGroups::new(), RuleTileGroups::from_index);
             renderer.frame_2d.tilemaps.set_groups(&self.groups);
+            let mut validation = RuleSpriteValidation::default();
             for reference in used.keys() {
                 if !self.dirty && !reloaded && self.entries.contains_key(reference) { continue; }
                 let previous = self.entries.get(reference);
-                let entry = load_tile(project, renderer, index, sprites, reference, previous);
+                let entry = load_tile(project, renderer, index, sprites, reference, previous, &mut validation);
                 renderer.frame_2d.tilemaps.set_sample(reference, entry.rule.is_none().then(|| entry.state.sample()).flatten());
                 renderer.frame_2d.tilemaps.set_animation(reference, entry.animation.clone());
                 renderer.frame_2d.tilemaps.set_rule(reference, entry.rule.clone());
@@ -156,7 +162,7 @@ impl TileAssets {
                     && diagnostics.insert(key.clone()) && !self.diagnostics.contains(&key) { messages.push(message); }
             }
             if let Some(rule) = &entry.rule {
-                for state in rule.outputs.values() {
+                for (_, _, state) in rule.output_slots() {
                     if let TileAssetState::Ready(tile) = state
                         && let Some((key, message)) = binding_diagnostic(reference, tile)
                         && diagnostics.insert(key.clone()) && !self.diagnostics.contains(&key)
@@ -166,7 +172,7 @@ impl TileAssets {
                 }
             } else if let Some(message) = diagnostic(reference, &entry.state) {
                 let key = match &entry.state {
-                    TileAssetState::Missing { sprite: None, .. } => TileDiagnostic::Asset(reference.0),
+                    TileAssetState::Missing { sprite: None, .. } => TileDiagnostic::Asset(reference.0, message.clone(), watch_generation(&entry.watched)),
                     TileAssetState::Missing { sprite: Some(_), .. } => TileDiagnostic::Other(message.clone()),
                     TileAssetState::Ready(tile) => binding_diagnostic(reference, tile).map_or_else(|| TileDiagnostic::Other(message.clone()), |(key, _)| key),
                 };
@@ -185,9 +191,9 @@ impl TileAssets {
         for (reference, location) in used {
             let suffix = format!(" (layer {:?}, cell ({},{}))", location.layer, location.cell.x, location.cell.y);
             if let Some(rule) = self.rule_state(reference) {
-                for (rule_id, state) in &rule.outputs {
-                    if let TileAssetState::Missing { sprite: Some(sprite), reason } = state {
-                        failures.push(rule_output_diagnostic(reference, *rule_id, *sprite, reason) + &suffix);
+                for (slot, is_override, _) in rule.output_slots() {
+                    if let Some(message) = rule.output_failure(reference.0, slot, is_override) {
+                        failures.push(message + &suffix);
                     }
                 }
             } else {
@@ -203,12 +209,30 @@ impl TileAssets {
 }
 
 fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAssetIndex, String>, sprites: &mut Result<SpriteAssets, String>,
-    (guid, hint): &TileAssetRef, previous: Option<&TileEntry>) -> TileEntry
+    (guid, hint): &TileAssetRef, previous: Option<&TileEntry>, validation: &mut RuleSpriteValidation) -> TileEntry
 {
     let mut tile_path = previous.and_then(|entry| entry.tile_path.clone());
     let mut paths: HashSet<_> = project_hint(project, hint).into_iter().collect();
     let mut animation = None;
-    let (state, rule) = match index.as_ref().map_err(Clone::clone).and_then(|index| index.resolve_tile(*guid, hint).map_err(|error| error.to_string())) {
+    let mut unresolved = None;
+    let (state, rule) = match index.as_ref().map_err(Clone::clone).and_then(|index| index.resolve_tile(*guid, hint).map_err(|error| {
+        let source = index.resolve_rule_tile_variant_source(*guid, hint).ok();
+        if let Some(source) = source {
+            tile_path = Some(source.path.clone());
+            let base = &source.asset.base;
+            paths.extend(project_hint(project, &base.path));
+            unresolved = Some((TileCellStatus::MissingBase, Some((base.guid, base.path.clone()))));
+        } else if RuleTileVariantAsset::is_asset_path(Path::new(hint))
+            || matches!(error, AssetError::InvalidRuleTileVariant(_) | AssetError::UnsupportedRuleTileVariantVersion(_))
+        {
+            unresolved = Some((TileCellStatus::InvalidVariant, None));
+        } else if me_asset::RuleTileAsset::is_asset_path(Path::new(hint))
+            || matches!(error, AssetError::InvalidRuleTile(_) | AssetError::UnsupportedRuleTileVersion(_))
+        {
+            unresolved = Some((TileCellStatus::MissingBase, Some((*guid, hint.clone()))));
+        }
+        error.to_string()
+    })) {
         Ok(ResolvedTileAsset::Static(tile)) => {
             tile_path = Some(tile.source.path.clone());
             let asset = &tile.source.asset;
@@ -220,33 +244,87 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
         }
         Ok(ResolvedTileAsset::Rule(tile)) => {
             tile_path = Some(tile.source.path.clone());
-            let asset = &tile.source.asset;
-            let outputs: BTreeMap<_, _> = asset.sprite_dependencies().map(|output| {
-                let state = load_output(project, renderer, sprites, &tile.source.relative, output.sprite, output.sprite_path, (asset.tint, 1.0), &mut paths);
-                (output.rule_id, state)
-            }).collect();
-            (outputs[&None].clone(), Some(Arc::new(RuleTileState { asset: asset.clone(), outputs })))
+            RuleOutputLoader { project, renderer, sprites, validation, watched: &mut paths }.load(tile.source, None)
         }
         Ok(ResolvedTileAsset::Variant(tile)) => {
             tile_path = Some(tile.source.path.clone());
             paths.insert(tile.base.source.path.clone());
-            let reason = format!("RuleTileVariant {} requires runtime variant resolution", tile.source.relative);
+            paths.extend(project_hint(project, &tile.source.asset.base.path));
+            RuleOutputLoader { project, renderer, sprites, validation, watched: &mut paths }.load(tile.base.source, Some(tile.source))
+        }
+        Err(reason) => {
+            unresolved.get_or_insert((TileCellStatus::MissingAsset, None));
             (TileAssetState::Missing { sprite: None, reason }, None)
         }
-        Err(reason) => (TileAssetState::Missing { sprite: None, reason }, None),
     };
     paths.extend(tile_path.iter().cloned());
     // Preserve the last known source paths across a temporary failure, including moved sources.
-    let unresolved = rule.as_ref().map_or(matches!(state, TileAssetState::Missing { .. }), |rule| rule.outputs.values().any(|output| matches!(output, TileAssetState::Missing { .. })))
+    let has_missing = rule.as_ref().map_or(matches!(state, TileAssetState::Missing { .. }), |rule| {
+        rule.output_slots().any(|(_, _, output)| matches!(output, TileAssetState::Missing { .. }))
+    })
         || animation.as_ref().is_some_and(|anim| anim.frames.iter().any(|frame| matches!(frame.state, TileAssetState::Missing { .. })));
-    if unresolved && let Some(previous) = previous {
+    if has_missing && let Some(previous) = previous {
         paths.extend(previous.watched.iter().filter(|(path, _)| path.extension().is_none_or(|ext| ext != "meta")).map(|(path, _)| path.clone()));
     }
-    let watched = paths.into_iter().flat_map(|path| [AssetMeta::sidecar_path(&path), path]).map(|path| {
-        let stamp = file_stamp(&path);
-        (path, stamp)
-    }).collect();
-    TileEntry { state, animation, rule, tile_path, watched }
+    let watched = watch_paths(paths);
+    TileEntry { state, animation, rule, unresolved, tile_path, watched }
+}
+
+struct RuleOutputLoader<'a> {
+    project: &'a Path,
+    renderer: &'a mut SceneRenderer,
+    sprites: &'a mut Result<SpriteAssets, String>,
+    validation: &'a mut RuleSpriteValidation,
+    watched: &'a mut HashSet<PathBuf>,
+}
+
+impl RuleOutputLoader<'_> {
+    fn load(mut self, base: &RuleTileAssetSource, variant: Option<&RuleTileVariantAssetSource>) -> (TileAssetState, Option<Arc<RuleTileState>>) {
+        let asset = &base.asset;
+        let tile_path = variant.map_or(base.relative.as_str(), |variant| &variant.relative);
+        let mut rule = RuleTileState { base: (base.meta.guid, base.relative.clone()), tile_path: tile_path.to_owned(), asset: asset.clone(), outputs: BTreeMap::new(),
+            overrides: BTreeMap::new(), fault_generations: BTreeMap::new() };
+        for output in asset.sprite_dependencies() {
+            let (state, generation) = self.load_slot(tile_path, output, asset.tint);
+            rule.outputs.insert(output.rule_id, state);
+            rule.fault_generations.extend(generation.map(|generation| ((output.rule_id, false), generation)));
+        }
+        if let Some(variant) = variant {
+            for output in variant.asset.active_overrides(asset) {
+                let (state, generation) = self.load_slot(tile_path, output, asset.tint);
+                rule.overrides.insert(output.rule_id, RuleTileOverride {
+                    sprite: output.sprite, path: output.sprite_path.to_owned(), state: RuleTileOverrideState::Active(state),
+                });
+                rule.fault_generations.extend(generation.map(|generation| ((output.rule_id, true), generation)));
+            }
+            for output in &variant.asset.rule_overrides {
+                rule.overrides.entry(Some(output.rule_id)).or_insert_with(|| {
+                    let dormant = if asset.rules.iter().any(|rule| rule.id == output.rule_id) {
+                        DormantRuleOverride::RuleDisabled
+                    } else { DormantRuleOverride::RuleMissing };
+                    RuleTileOverride { sprite: output.sprite.key(), path: output.sprite.path.clone(), state: RuleTileOverrideState::Dormant(dormant) }
+                });
+            }
+        }
+        let state = rule.select(None).0.expect("default RuleTile slot").clone();
+        (state, Some(Arc::new(rule)))
+    }
+
+    fn load_slot(&mut self, tile_path: &str, output: RuleTileSpriteRef<'_>, tint: [f32; 4]) -> (TileAssetState, Option<u64>) {
+        let reference = SpriteReference { guid: Some(output.sprite.guid), path: output.sprite_path.to_owned(), slice_id: output.sprite.slice_id };
+        let mut paths: HashSet<_> = project_hint(self.project, output.sprite_path).into_iter().collect();
+        let validated = self.sprites.as_ref().map_err(Clone::clone).and_then(|sprites| {
+            paths.extend(sprites.source_path(&reference).map(Path::to_owned));
+            self.validation.validate(output, sprites.index())
+        });
+        let state = match validated {
+            Ok(()) => load_output(self.project, self.renderer, self.sprites, tile_path, output.sprite, output.sprite_path, (tint, 1.0), &mut paths),
+            Err(reason) => TileAssetState::Missing { sprite: Some(output.sprite), reason },
+        };
+        let generation = matches!(state, TileAssetState::Missing { .. }).then(|| watch_generation(&watch_paths(paths.iter().cloned())));
+        self.watched.extend(paths);
+        (state, generation)
+    }
 }
 
 fn load_output(project: &Path, renderer: &mut SceneRenderer, sprites: &mut Result<SpriteAssets, String>, tile_path: &str,
@@ -280,9 +358,24 @@ fn project_hint(project: &Path, path: &str) -> Option<PathBuf> {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum TileDiagnostic {
-    Asset(AssetGuid),
-    Fallback(AssetGuid, String, u32),
+    Asset(AssetGuid, String, u64),
+    Fallback(AssetGuid, String, u32, String),
     Other(String),
+}
+
+fn watch_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, Option<FileStamp>)> {
+    let mut watched: Vec<_> = paths.into_iter().flat_map(|path| [AssetMeta::sidecar_path(&path), path]).map(|path| {
+        let stamp = file_stamp(&path);
+        (path, stamp)
+    }).collect();
+    watched.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    watched
+}
+
+fn watch_generation(entries: &[(PathBuf, Option<FileStamp>)]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    entries.hash(&mut hasher);
+    hasher.finish()
 }
 
 pub fn rule_output_diagnostic((guid, path): &TileAssetRef, rule_id: Option<u32>, sprite: SpriteKey, reason: &str) -> String {
@@ -293,7 +386,7 @@ pub fn rule_output_diagnostic((guid, path): &TileAssetRef, rule_id: Option<u32>,
 fn binding_diagnostic(reference: &TileAssetRef, tile: &ReadyTile) -> Option<(TileDiagnostic, String)> {
     let SpriteSampling::SourceFallback { path, atlas, reason } = &tile.sampling else { return None };
     let (guid, _) = reference;
-    let key = TileDiagnostic::Fallback(atlas.guid, atlas.generation.clone(), atlas.page);
+    let key = TileDiagnostic::Fallback(atlas.guid, atlas.generation.clone(), atlas.page, reason.clone());
     let message = format!("Tile {guid} ({:?}) → Sprite {} #{}: Source Sprite fallback ({path:?}) from atlas {} generation {} page {}: {reason}",
         tile.tile_path, tile.sprite.guid, tile.sprite.slice_id, atlas.guid, atlas.generation, atlas.page);
     Some((key, message))
@@ -303,7 +396,8 @@ fn diagnostic((guid, hint): &TileAssetRef, state: &TileAssetState) -> Option<Str
     match state {
         TileAssetState::Missing { sprite, reason } => {
             let source = sprite.map_or_else(String::new, |key| format!(" → Sprite {} #{}", key.guid, key.slice_id));
-            let kind = if me_asset::RuleTileAsset::is_asset_path(Path::new(hint)) { "RuleTile" } else { "Tile" };
+            let kind = if RuleTileVariantAsset::is_asset_path(Path::new(hint)) { "RuleTileVariant" }
+                else if me_asset::RuleTileAsset::is_asset_path(Path::new(hint)) { "RuleTile" } else { "Tile" };
             Some(format!("{kind} {guid} ({hint:?}){source}: {reason}"))
         }
         TileAssetState::Ready(tile) => binding_diagnostic(&(*guid, hint.clone()), tile).map(|(_, message)| message).or_else(|| {
