@@ -13,6 +13,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - **首轮 Canvas 定向检查 4 项通过、0 项失败。** `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short camera_stack`。覆盖 CS-03、05、06、09 的重排与 Resize 捕获、零尺寸及相机归属变化只取消一次、辅助目标屏蔽、指针及键盘单次派发、绘制与命中顺序及末步像素一致。首跑共享缓存中的渲染产物缺少堆叠导出（E0432）。复跑在同一受管队列槽刷新 `me-render`、`me-scene`、`me-ui-bridge` 的 `src/lib.rs` 时间戳后用 PATH 中的 Cargo 执行，退出 0。
 - 首轮合流代码 `a9711c20b184d9db6af58647a55f89cf227d5925` 共 21 项通过。与 Canvas 链接基线同步后，新增 36 版迁移及相机画布链接捕获回归，并重新检查与归档和输入相关的两个单包。
 - **同步文本链接和读屏基线后，Canvas 7 项通过、0 项失败。** `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- camera_stack canvas_text_links`。新增混合用例验证相机画布局部坐标投影、重排及 Resize 后释放、归属变化只取消一次，原链接回归也通过。
+- **最终场景复跑 19 项通过、0 项失败。** 代码 `a9e040f` 包含 Prefab 变体基线 `9ee3cdd`。执行 `cargo test --locked --offline -q -p me-scene --lib --message-format=short -- camera_stack canvas_text_links pre_polygon_v34 polygon_collider archive_and_play_stop_keep_authored_ids`。首次两处失败分别来自混合夹具漏写恢复会补齐的 `RectTransform`、旧版测试写死目标 36，修正后通过。验证 36 版链接、粒子及多边形迁移、37 版混合往返和 Prefab 覆盖。
+- 交接覆盖 CS-01、03～06、08～09 的共享层检查。场景 19 项和 Canvas 7 项复测通过，复用渲染离屏 4 项通过结果。Prefab 变体同步仅改动场景实例化状态和 Editor Prefab 入口，无需复跑 Canvas 定向用例。架构门禁、资产 sidecar 及合入预检通过。
 - **下游批次待测。** `task_4667393c` 同提交双端 Release 跑 CS-01～09，包含旧单相机的双端同适配器像素、指针与 Pixel Perfect 基线。Editor 入口为 `--nographics --canvas-stack-probe <project> <scene> <width> <height> <script> <output directory>`。Player 入口使用 `--headless-capture`、`--canvas-event-script`、`--frame-debug-capture`、`--replay-step`。两端探针数据契约在 `crates/me-ui-bridge/src/canvas_stack_probe.rs`。约定的 `scripts/verify-camera-stack-2d.py` 和双端真值夹具由 QA 批次补齐。CS-06 本候选覆盖辅助目标分类隔离，命名 RT 生产与主屏首帧采样随生产模块验证。留存路径为 `tmp/docs-artifacts/camera-stack-2d/`。
 
 ## 2D 相机堆叠｜场景引用、事务与归档（`subtask_ac2e0676`）
