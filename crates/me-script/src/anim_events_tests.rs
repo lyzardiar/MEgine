@@ -65,7 +65,7 @@ fn native_arguments_frozen_context_and_slot_array_order() {
         });
         assert_eq!(result.outcome, EventOutcome::Dispatched);
         assert_eq!(result.slots, [17, 3].into_iter().enumerate().map(|(slot_index, slot_id)| ScriptAnimationEventSlotResult {
-            slot_index, slot_id, outcome: SlotOutcome::Committed { ops: 1 },
+            slot_index, slot_id, generation: Some(0), outcome: SlotOutcome::Committed { ops: 1 },
         }).collect::<Vec<_>>());
         for slot_id in [17, 3] {
             let state = state_name.unwrap_or("timeline");
