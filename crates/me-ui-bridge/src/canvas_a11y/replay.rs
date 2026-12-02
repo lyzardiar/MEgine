@@ -1,5 +1,7 @@
 //! Deterministic RON replay and payload-free dispatch observations for both hosts.
 
+pub mod scrollbar;
+
 use super::{CanvasA11y, CanvasA11yDispatch, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 use crate::{CanvasRuntime, canvas_replay::CanvasEvent};
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, TreeId};

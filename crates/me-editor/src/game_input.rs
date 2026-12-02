@@ -250,6 +250,7 @@ impl EditorState {
             layout_game_canvas(world, &mut canvas, view);
             canvas.route_pointer(world, sample)
         });
+        me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
         if let Some(click) = event.click { self.log_canvas_click(app, click); }
         if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
@@ -273,6 +274,7 @@ impl EditorState {
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
             else { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
         }

@@ -104,6 +104,7 @@ impl PlayerCanvas {
                 CanvasEvent::Pointer(action, position) => {
                     let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                    me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &result, false);
                     self.input.pointer(position, result.consumed);
                     match action {
                         PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
@@ -266,6 +267,7 @@ impl PlayerCanvas {
 
     fn report_cancels(&self, app: &mut App) {
         for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             self.report_cancel(&app.world, &event);
         }
     }
