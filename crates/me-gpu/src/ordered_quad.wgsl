@@ -9,6 +9,8 @@ struct Uniforms {
 @group(1) @binding(3) var nearest_clamp: sampler;
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 @group(2) @binding(1) var lightmap_tex: texture_2d_array<f32>;
+@group(2) @binding(2) var canvas_coverage: texture_2d<f32>;
+@group(2) @binding(3) var canvas_outline: texture_2d<f32>;
 @group(3) @binding(0) var normal_tex: texture_2d<f32>;
 
 override encode_srgb: bool = false;
@@ -198,6 +200,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let magenta = select(0.045, 1.0, ((cell.x + cell.y) & 1u) == 0u);
             color = vec4<f32>(magenta, 0.0, magenta, 0.85 * color.a);
         }
+    } else if (in.kind == 4u) {
+        color.a *= textureSampleLevel(canvas_coverage, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
+    } else if (in.kind == 5u) {
+        color.a *= textureSampleLevel(canvas_outline, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
     } else if (in.rect_size_radius.z > 0.0) {
         let half_size = in.rect_size_radius.xy * 0.5;
         let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));
@@ -207,6 +213,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     if ((in.filter_light & 0x100u) != 0u && in.kind != 3u) {
         color = vec4<f32>(color.rgb * light_energy(in, normal_dx, normal_dy), color.a);
+    }
+    if ((in.filter_light & 0x200u) != 0u) {
+        return vec4<f32>(1.0, 1.0, 1.0, color.a);
     }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
 }

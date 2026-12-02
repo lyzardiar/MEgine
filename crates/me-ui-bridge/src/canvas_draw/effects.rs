@@ -1,0 +1,159 @@
+//! Collect a graphic's ungrouped, locally clipped coverage before ancestor clipping.
+
+use super::{CanvasDrawCommand, append_ancestor_clips, mat4_from_2d, with_alpha, xywh};
+use crate::{CanvasFrame, CanvasNode};
+use bevy_ecs::prelude::*;
+use me_base::{Mat4, Vec2, Vec3};
+use me_gpu::{CanvasEffect, CanvasEffectSource, OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip, ProjectedQuad};
+use me_scene::{UiImage, UiOutline, UiShadow, UiText};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+pub(super) struct EffectHost {
+    image: bool,
+    shadow: Option<UiShadow>,
+    outline: Option<UiOutline>,
+    source: Vec<CanvasEffectSource>,
+}
+
+impl EffectHost {
+    pub(super) fn collect(frame: &CanvasFrame, world: &World) -> HashMap<Entity, Self> {
+        let mut hosts = HashMap::new();
+        if world.components().component_id::<UiShadow>().is_none() && world.components().component_id::<UiOutline>().is_none() { return hosts; }
+        for node in &frame.nodes {
+            if node.clipped_out || node.local_from_plane.is_none() || node.effective_group.effective_alpha <= 0.0 { continue; }
+            let shadow = world.get::<UiShadow>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0).copied();
+            let outline = world.get::<UiOutline>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0 && effect.width > 0.0).copied();
+            if shadow.is_none() && outline.is_none() { continue; }
+            let image = world.get::<UiImage>(node.entity).is_some();
+            if image == world.get::<UiText>(node.entity).is_some() { continue; }
+            hosts.insert(node.entity, Self { image, shadow, outline, source: Vec::new() });
+        }
+        hosts
+    }
+
+    pub(super) fn source(&mut self, command: CanvasDrawCommand<'_>, quad: OrderedQuad) {
+        if quad.canvas_coverage_bounds().is_some() {
+            self.source.push(CanvasEffectSource { quad, sectors: command.sectors });
+        }
+    }
+
+    pub(super) fn precedes(&self, command: CanvasDrawCommand<'_>) -> bool {
+        self.image || command.font_entity() == Some(command.entity)
+    }
+
+    pub(super) fn finish(self, projection: &PaintProjection<'_>) -> Option<OrderedPrimitive> {
+        if self.source.is_empty() {
+            return Some(effect_marker(CanvasEffect { origin: [0.0; 2], size: [0; 2], paint_to_grid: Mat4::IDENTITY,
+                source: self.source, shadow: None, outline: None }));
+        }
+        let node = projection.node;
+        let local = node.local_rect.top_down();
+        let grid_to_paint = if node.legacy {
+            let paint = node.target_rect;
+            let scale = Vec2::new(paint.width / local.width, paint.height / local.height);
+            let translation = Vec2::new(paint.x, paint.y) - scale * Vec2::new(local.x, local.y);
+            if !scale.is_finite() || !scale.cmpgt(Vec2::ZERO).all() || !translation.is_finite() { return None; }
+            Mat4::from_translation(translation.extend(0.0)) * Mat4::from_scale(scale.extend(1.0))
+        } else { Mat4::IDENTITY };
+        let paint_to_grid = grid_to_paint.inverse();
+        let to_grid = |x, y| paint_to_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate();
+        let mut min = Vec2::splat(f32::INFINITY);
+        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        for source in &self.source {
+            let [l, t, r, b] = source.quad.canvas_coverage_bounds().unwrap();
+            min = min.min(to_grid(l, t));
+            max = max.max(to_grid(r, b));
+        }
+        let offset = self.shadow.map_or(Vec2::ZERO, |shadow| shadow.offset.into());
+        let radius = self.outline.map_or(0.0, |outline| outline.width.ceil());
+        let halo = offset.abs().max(Vec2::splat(radius)) + Vec2::splat(2.0);
+        if !min.is_finite() || !max.is_finite() || !max.cmpgt(min).all() { return None; }
+        if node.legacy {
+            let clip = node.clip?;
+            min = min.max(to_grid(clip.x, clip.y) - halo);
+            max = max.min(to_grid(clip.x + clip.width, clip.y + clip.height) + halo);
+        } else {
+            let top_left = min - halo;
+            let span = max + halo - top_left;
+            let probe = OrderedQuad::solid([top_left.x, top_left.y, span.x, span.y], [1.0; 4], 0.0, None);
+            let [lower, upper] = projection.effect_quad(probe, grid_to_paint)?.unit_bounds();
+            min = min.max(top_left + lower * span - halo);
+            max = max.min(top_left + upper * span + halo);
+        }
+        if !max.cmpgt(min).all() { return None; }
+        let radius_pad = Vec2::splat(radius);
+        let origin = (min - (-offset).max(radius_pad) - Vec2::splat(2.0)).floor();
+        let end = (max + offset.max(radius_pad) + Vec2::splat(2.0)).ceil();
+        let dimensions = end - origin;
+        let layer = |shift: Vec2, fringe: f32, color| {
+            let xy = origin + shift;
+            let lo = (min + shift - Vec2::splat(fringe)).max(xy);
+            let hi = (max + shift + Vec2::splat(fringe)).min(end + shift);
+            let rect = [xy.x, xy.y, dimensions.x, dimensions.y];
+            let clip = [lo.x, lo.y, hi.x - lo.x, hi.y - lo.y];
+            let quad = OrderedQuad::solid(rect, with_alpha(color, node.effective_group.effective_alpha), 0.0, Some(clip));
+            projection.effect_quad(quad, grid_to_paint)
+        };
+        let shadow = self.shadow.and_then(|shadow| layer(offset, 1.0, shadow.color));
+        let outline = self.outline.and_then(|outline| layer(Vec2::ZERO, radius + 1.0, outline.color).map(|quad| (quad, outline.width)));
+        if shadow.is_none() && outline.is_none() { return None; }
+        Some(effect_marker(CanvasEffect { origin: origin.to_array(), size: [dimensions.x as u32, dimensions.y as u32],
+            paint_to_grid, source: self.source, shadow, outline }))
+    }
+}
+
+fn effect_marker(effect: CanvasEffect) -> OrderedPrimitive { OrderedPrimitive::CanvasEffect(Arc::new(effect)) }
+
+pub(super) struct PaintProjection<'a> {
+    node: &'a CanvasNode,
+    local_to_plane: Mat4,
+    plane_to_clip: Mat4,
+    target_clip: [f32; 4],
+    clips: &'a [OrientedClip],
+    empty: bool,
+}
+
+impl<'a> PaintProjection<'a> {
+    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>) -> Self {
+        let root = frame.roots[node.root_index];
+        if node.legacy {
+            let space = OrderedQuadSpace::Screen(root.layout.viewport.target_size);
+            return Self { node, local_to_plane: Mat4::IDENTITY, plane_to_clip: space.view_proj(),
+                target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], empty: node.clip.is_none() };
+        }
+        clips.clear();
+        let empty = !append_ancestor_clips(frame, node, clips);
+        if root.is_projected_overlay() {
+            let size = root.local_rect.size();
+            clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
+        }
+        clips.reverse();
+        let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+        Self { node, local_to_plane, plane_to_clip: root.projection.plane_to_clip, target_clip: xywh(root.projection.visible), clips, empty }
+    }
+
+    pub(super) fn draw(&self, command: CanvasDrawCommand<'_>, quad: OrderedQuad, out: &mut Vec<OrderedPrimitive>) {
+        if self.empty { return; }
+        if self.node.legacy && command.sectors.is_none() {
+            out.push(OrderedPrimitive::Quad(quad));
+        } else {
+            let clip = if self.node.legacy { xywh(command.clip) } else { self.target_clip };
+            command.project_quad(quad, self.local_to_plane, self.plane_to_clip, self.clips, Some(clip), |quad| out.push(OrderedPrimitive::Projected(quad)));
+        }
+    }
+
+    fn effect_quad(&self, quad: OrderedQuad, grid_to_paint: Mat4) -> Option<ProjectedQuad> {
+        if self.empty { return None; }
+        let local_to_plane = self.local_to_plane * grid_to_paint;
+        if self.node.legacy {
+            let clip = [OrientedClip::new(self.target_clip, Mat4::IDENTITY)];
+            ProjectedQuad::new(quad, local_to_plane, self.plane_to_clip, &clip, Some(self.target_clip))
+        } else {
+            ProjectedQuad::new(quad, local_to_plane, self.plane_to_clip, self.clips, Some(self.target_clip))
+        }
+    }
+}

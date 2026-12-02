@@ -207,8 +207,8 @@ pub struct BindlessTextureTable {
 impl BindlessTextureTable {
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
         let count = if !gpu.caps.is_software && gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
-            // Two texture pages share the stage with the glyph atlas and light array.
-            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(2) / 2).max(1)
+            // Two texture pages share the stage with glyphs, lights and the two Canvas masks.
+            max_textures.min(gpu.caps.max_binding_array_elements.saturating_sub(4) / 2).max(1)
         } else {
             1
         };

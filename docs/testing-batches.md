@@ -5561,3 +5561,9 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## Canvas 投影与描边共享绘制（`subtask_e9ae816c`）
+
+- 基于 `02f46e2`。`me-ui-bridge/src/canvas_draw` 复用 Image 区域和 Text 字形，在 CanvasGroup 与祖先裁剪之前收集每宿主覆盖。`me-gpu/src/ordered_quad/canvas_effect` 生成共享覆盖图并过滤描边，按 Shadow → Outline → 原图保序。`me-render/src/frame_2d.rs` 记录每目标样本、临时显存、空覆盖、颜色层、pass 及预算旁路。冻结基线缺少组件定义，`me-scene` 通过独立提交提供字段和校验契约，场景归档和事务由集成单承接。
+- 局部命令为 `cargo check --locked -p me-ui-bridge --message-format=short` 及 `cargo test --locked -q -p me-ui-bridge --lib canvas_graphic_effects_local_coverage_and_order_offscreen -- --nocapture`。[快检回执](../tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask_e9ae816c/receipt.json)
+- 待合入 Canvas UiMask 模板路径后核对祖先模板只读，以及自身遮罩隐藏或在父深度先画效果的顺序。冻结基线只有矩形 ClipChain。CGE-01～06 的固定候选双端像素、旧档与默认／满参数／压力组 Release 性能由集成批次执行。性能风险集中在多字形宿主的二次提取和满宽过滤。

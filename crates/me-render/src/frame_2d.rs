@@ -12,8 +12,9 @@ use crate::LightMode2D;
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
-use me_gpu::{LightMap2DObserver, LightMap2DRenderer};
+use me_gpu::{CanvasEffectStats, LightMap2DObserver, LightMap2DRenderer};
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
 pub(crate) mod sprite_normals;
 
@@ -77,6 +78,8 @@ pub struct Frame2dStats {
     pub lighting: Lighting2DStats,
     /// Canvas draw calls and primitives, across all Canvas modes.
     pub overlay: OrderedQuadStats,
+    /// Effect work and whole-host bypasses on this target.
+    pub canvas_effects: CanvasEffectStats,
 }
 
 impl Frame2dStats {
@@ -103,6 +106,7 @@ pub(crate) struct Frame2d {
     scene_lightmap: Option<LightMap2DRenderer>,
     pixel_perfect: PixelPerfectRenderer,
     pixel_perfect_warnings: HashSet<(me_ecs::Entity, &'static str)>,
+    canvas_effect_budget_warnings: HashSet<u64>,
 }
 
 impl SceneRenderer {
@@ -318,15 +322,27 @@ impl SceneRenderer {
                 let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
                 let space = OrderedQuadSpace::Screen(target.size);
                 let info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
+                let mut effects = CanvasEffectStats::default();
                 let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
                     CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
                         target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
                     }, trace),
-                    CanvasPaint::Ordered(canvas) => pipeline.render_primitives_with_trace(gpu, encoder, textures, OrderedPrimitivePass {
-                        target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
-                    }, trace),
+                    CanvasPaint::Ordered(canvas) => {
+                        let (draws, result) = pipeline.render_canvas_primitives(gpu, encoder, textures, OrderedPrimitivePass {
+                            target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
+                        }, None, trace);
+                        effects = result;
+                        draws
+                    }
                 };
                 stats.overlay = ordered_pass(gpu, &mut encoder, &mut debug, &info, "canvas_quad_batch", &mut run);
+                stats.canvas_effects = effects;
+                if effects.budget_bypassed_hosts != 0
+                    && state.canvas_effect_budget_warnings.insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(target.color.texture()))
+                {
+                    tracing::warn!(target: "me_render::canvas_effects", size = ?target.size, hosts = effects.budget_bypassed_hosts,
+                        samples = effects.coverage_samples, temporary_bytes = effects.temporary_bytes, "Canvas graphic effects budget exceeded");
+                }
             }
         } else if pure_ortho && !stopped(&debug) {
             let color = camera_clear_color(scene.camera.clear_color, target.format);
