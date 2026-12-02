@@ -25,6 +25,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 单包检查 `cargo check --locked --offline -q -p me-editor --message-format=short` 退出 0。定向回放 `cargo test --locked --offline -q -p me-editor --bin me-editor editor_script_reload_` 通过 2 项，退出 0。实测同内容焦点重查及零固定步保持旧代，暂停、冻结门控和手动 Step 保留旧代，同帧两个子步只发布一次。删除及手动重试均产生拒绝，新建文件进入 Pending。Stop 后旧票据失效，作者值、选中项、脏标和撤销记录恢复，下一次 Play 使用磁盘新代码。隔离工程位于 `tmp/docs-artifacts/` 并由测试自动清理。
 - **待固定候选验证。** 按 §4 用同源 Release Editor 执行 `--nographics --verify-script-hot-reload <证据目录>`，复核实际捕获冻结、TCP DAP、编译错误定位和动画队列跨代。风险集中于配套 DAP 接线与夹具合入后的组合行为。 [脚本热重载规格](designs/script-play-hot-reload.md)
 
+## Canvas 内联精灵｜共享绘制、朗读与双端接线（`subtask_a02ccacc`）
+
+- `crates/me-ui-bridge/src/{canvas.rs,canvas_content_fit.rs,canvas_font.rs,canvas_text_links.rs,canvas_draw.rs,canvas_draw/stream.rs,canvas_a11y/semantics.rs,canvas_inline_sprites.rs}` 共用作者解析和塑形。导出 `CanvasFrame::inline_sprite_probes`、`text_semantics`，配合已有 `text_command_metrics`、`text_link_segments` 核对精灵盒、来源、代际、基线、首选尺寸和链接分片。
+- `crates/me-editor/src/{canvas_preview.rs,canvas_clip_ghost.rs}` 与 `crates/me-player/src/presentation.rs` 发布实际采样。Editor 随现有 Sprite 资产代际换代，Player 轮询切片、源和图集页。沿 Canvas 实际绘制流复用裁剪、遮罩和采样器，精灵继承文字与组 Alpha，缺片为透明中心和白色边框。
+- 定向复跑命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short -- canvas_inline_sprites --nocapture`。用共用夹具在两档尺寸检查 IS-01～05 的拟合、像素、链接、名称、输入隔离和资源恢复。临时证据存 `tmp/docs-artifacts/canvas-inline-bridge/`。
+- **待固定候选验证。** `task_57e18577` 在同源 Release Editor Game、Player、隔离发布包上对账两个分辨率。重点复跑图集重打包、增量资源观察、独立包及 IS-06／LK-01～10 的宿主行为。规格见 [Canvas 内联精灵 §2～5](designs/canvas-text-inline-sprites.md)。
+
 ## Canvas 内联精灵｜共用夹具与逐项真值（`task_74912547`）
 
 - `assets/canvas-text-inline-sprites/` 提供两档 IS 场景和 LK 原始矩阵、配对侧车、几何精灵图集及 54 个检查点。IS 复用 FA 几何字体。LK 副本补齐专用字符及空格推进。覆盖折行、行宽和基线、切片像素、半开命中、取消、控件名称、独立发布包及严格 Cook。

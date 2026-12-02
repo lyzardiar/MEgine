@@ -10,7 +10,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{UiImage, UiMask};
-use me_ui_bridge::{CanvasFontAssets, CanvasMaskAssets, CanvasRuntime};
+use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -93,6 +93,7 @@ impl Presentation {
                 }
             }
         }
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
@@ -149,6 +150,8 @@ impl Presentation {
     }
 
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
+        // Inline republishing changes paint only. The return value requests a mask layout rebuild.
+        CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
     }
 

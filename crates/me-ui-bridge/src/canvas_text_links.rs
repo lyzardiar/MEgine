@@ -4,9 +4,10 @@ use crate::{CanvasFrame, CanvasLocalPoint, CanvasReceiver};
 use crate::canvas_font::CanvasTextGeometry;
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive};
+use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneName, TextLinkClickBinding, UiText, UiTextAlignH, UiTextLinks};
-use me_ui::{CachedLayout, CanvasTextStyle, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, parse_rich_text};
-use std::sync::{Arc, LazyLock};
+use me_ui::{CachedLayout, CanvasTextStyle, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments};
+use std::{collections::HashMap, sync::{Arc, LazyLock}};
 
 static DEFAULT_LINKS: LazyLock<UiTextLinks> = LazyLock::new(UiTextLinks::default);
 
@@ -43,6 +44,8 @@ pub(crate) struct LinkLayout {
     pub parsed: ParsedRichText,
     pub shaped: Arc<CachedLayout>,
     pub segments: Vec<LinkHitSegment>,
+    pub sprites: HashMap<String, SpriteReference>,
+    pub inline_boxes: Vec<crate::CanvasInlineSpriteBox>,
     pub thickness: f32,
     accepts_raycast: bool,
 }
@@ -92,13 +95,12 @@ impl CanvasRichTextPaint<'_> {
 }
 
 impl CanvasFrame {
-    pub(crate) fn rebuild_text_links(&mut self, world: &World, overrides: &crate::canvas_font::LayoutTextOverrides<'_>) {
-        let mut old = std::mem::take(&mut self.text_links);
-        if !self.nodes.iter().any(|node| world.get::<UiText>(node.entity).is_some_and(|text| text.rich_text)) { return; }
+    pub(crate) fn rebuild_text_links(&mut self, world: &World, mut markup: HashMap<Entity, ParsedRichText>) {
+        self.text_links.clear();
+        if markup.is_empty() { return; }
         self.text_links = self.with_layout_text(|engine| self.nodes.iter().filter_map(|node| {
             let text = world.get::<UiText>(node.entity)?;
-            if !text.rich_text || text.text.is_empty() || overrides.contains_key(&node.entity) { return None; }
-            let parsed = old.remove(&node.entity).filter(|old| old.source == text.text).map_or_else(|| parse_rich_text(&text.text), |old| old.parsed);
+            let parsed = markup.remove(&node.entity)?;
             let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
             let geometry = CanvasTextGeometry::for_text(node, rect, true);
             let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
@@ -117,8 +119,17 @@ impl CanvasFrame {
                 segment.rect = UiRect { width: end.x - start.x, height: end.y - start.y, ..start };
                 segment.underline_y = geometry.to_paint(UiRect { y: segment.underline_y, ..Default::default() }).y;
             }
+            let mut sprites = HashMap::new();
+            let inline_boxes = shaped.canvas_inline_sprites(&parsed, run, layout).into_iter().filter_map(|item| {
+                if !sprites.contains_key(item.key) {
+                    let binding = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).find(|binding| binding.key == item.key)?;
+                    sprites.insert(binding.key.clone(), binding.sprite_reference());
+                }
+                Some(crate::CanvasInlineSpriteBox { key: item.key.to_owned(), source_range: item.source_range, logical_index: item.logical_index,
+                    line_index: item.line_index, rect: geometry.to_paint(item.rect) })
+            }).collect();
             let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
-            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, segments, thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
+            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, segments, sprites, inline_boxes, thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
         }).collect());
     }
 
@@ -132,6 +143,11 @@ impl CanvasFrame {
 
     pub fn parsed_rich_text(&self, entity: Entity) -> Option<&ParsedRichText> {
         self.text_links.get(&entity).map(|layout| &layout.parsed)
+    }
+
+    /// Static label text pinned to the same parsed snapshot used by Canvas paint.
+    pub fn text_semantics(&self, entity: Entity) -> Option<&str> {
+        self.parsed_rich_text(entity).map(ParsedRichText::semantic_text)
     }
 
     pub fn hit_test_text_link(&self, window: [f32; 2]) -> Option<(CanvasReceiver, &me_ui::ParsedLinkSpan)> {
@@ -216,7 +232,7 @@ impl LinkPointer {
             if !frame.link_enabled(world, press.target) { Disabled }
             else if frame.text_links.get(&entity).is_none_or(|layout| {
                 let fresh;
-                let parsed = if layout.source == text.text { &layout.parsed } else { fresh = parse_rich_text(&text.text); &fresh };
+                let parsed = if layout.source == text.text { &layout.parsed } else { fresh = crate::canvas_font::parse_canvas_text(text).unwrap(); &fresh };
                 parsed.links().get(press.target.span_index as usize).is_none_or(|span| span.link_id != press.link_id)
             }) { LinkMutated }
             else if modal { ModalOccluded }
@@ -249,7 +265,7 @@ pub(crate) fn dispatch_link_click(world: &mut World, click: &CanvasLinkClick) ->
             let mut text = world.get_mut::<UiText>(target).unwrap();
             let span = click.span_index.to_string();
             let count = click.count.to_string();
-            let link_id = if text.rich_text { me_ui::escape_rich_text(&click.link_id) } else { click.link_id.clone() };
+            let link_id = if text.rich_text || text.inline_sprites_enabled { me_ui::escape_rich_text(&click.link_id) } else { click.link_id.clone() };
             let value = render_template(template, &link_id, &span, &count);
             if text.text == value { false } else { text.text = value; true }
         }),

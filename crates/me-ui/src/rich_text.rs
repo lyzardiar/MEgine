@@ -132,15 +132,20 @@ pub fn escape_rich_text(source: &str) -> String {
 
 /// Parse explicitly enabled Canvas markup. Callers with rich text disabled use the plain text path.
 pub fn parse_rich_text(source: &str) -> ParsedRichText {
-    parse(source, None)
+    parse(source, true, None)
 }
 
 /// Interpret opt-in inline sprites using layout metadata independent of resource identity.
 pub fn parse_rich_text_with_sprites(source: &str, bindings: &[InlineSpriteBinding<'_>]) -> ParsedRichText {
-    parse(source, Some(bindings))
+    parse(source, true, Some(bindings))
 }
 
-fn parse(source: &str, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRichText {
+/// Interpret inline sprites while keeping ordinary rich-text tags literal.
+pub fn parse_inline_sprites(source: &str, bindings: &[InlineSpriteBinding<'_>]) -> ParsedRichText {
+    parse(source, false, Some(bindings))
+}
+
+fn parse(source: &str, rich_text: bool, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRichText {
     let keys = bindings.map(|bindings| {
         let mut keys = HashMap::new();
         for (i, binding) in bindings.iter().take(MAX_INLINE_SPRITE_BINDINGS).enumerate() {
@@ -153,7 +158,7 @@ fn parse(source: &str, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRi
     let mut chars = source.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
         if ch == '\\' && chars.peek().is_some_and(|(_, next)| matches!(next, '<' | '>' | '\\')) { chars.next(); }
-        else if ch == '<' && let Some(mut token) = token_at(source, start, bindings.is_some()) {
+        else if ch == '<' && let Some(mut token) = token_at(source, start, rich_text, bindings.is_some()) {
             while chars.peek().is_some_and(|(next, _)| *next < token.range.end) { chars.next(); }
             if matches!(token.tag, Tag::Sprite(_)) {
                 let key = &source[start + "<sprite=".len()..token.range.end - 1];
@@ -166,14 +171,14 @@ fn parse(source: &str, bindings: Option<&[InlineSpriteBinding<'_>]>) -> ParsedRi
     render(source, tokens, diagnostics, bindings.unwrap_or_default())
 }
 
-fn token_at(source: &str, start: usize, sprites: bool) -> Option<Token> {
+fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Option<Token> {
     let body = &source[start + 1..];
     let (closing, body) = body.strip_prefix('/').map_or((false, body), |body| (true, body));
     let name_end = body.find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').unwrap_or(body.len());
     let name = &body[..name_end];
-    let kind = if name.eq_ignore_ascii_case("link") { Kind::Link }
-        else if name.eq_ignore_ascii_case("color") { Kind::Color }
-        else if name.eq_ignore_ascii_case("size") { Kind::Size }
+    let kind = if rich_text && name.eq_ignore_ascii_case("link") { Kind::Link }
+        else if rich_text && name.eq_ignore_ascii_case("color") { Kind::Color }
+        else if rich_text && name.eq_ignore_ascii_case("size") { Kind::Size }
         else if sprites && name.eq_ignore_ascii_case("sprite") { Kind::Sprite }
         else { return None; };
     let suffix = &body[name_end..];

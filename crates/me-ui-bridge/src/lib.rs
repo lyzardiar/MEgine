@@ -22,6 +22,7 @@ mod canvas_font_vfs;
 mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
+mod canvas_inline_sprites;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
@@ -69,6 +70,7 @@ pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTex
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_mask::{CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
+pub use canvas_inline_sprites::{CanvasInlineSpriteAssets, CanvasInlineSpriteBox, CanvasInlineSpriteProbe};
 pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasTextLineMetrics};
 pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};
