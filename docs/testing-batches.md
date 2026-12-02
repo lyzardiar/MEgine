@@ -6164,3 +6164,10 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - IM-12 截断 #6／#7／#8，Color0 改变像素 0／9860／0，Zone C 模板 1→2→1→0，末步全幅归零，无遮罩帧 Stencil 页签置灰。原始回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_ba011f6d/editor-debug/receipt.json`，SHA-256 `c319f2385d57ae4e96fa50124ec82af8af1366e7a8c1ea7942be6255cd757fb4`。
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-ui-bridge --lib image_mask` 首轮共享缓存引用旧粒子接口，退出 101。通过受管队列刷新当前工作树的 `me-app` 与 `me-physics` 入口时间戳后复跑，退出 0，6 通过、0 失败。日志及退出码与 Editor 回执同属本任务证据目录。
 - 同源 Release 双端与原版 CGE 对账由 `task_3f81d152` 执行 IM-01～14、CGE-03、CGE-UE-06、原确认轮 20 项失败关闭及归档回归。当前回执为 Editor Debug 与真值对照。
+
+## 组件脚本热重载候选 VM、状态与调试（`subtask_bab9b72b`）
+
+- `crates/me-script/src/{vm.rs,vm_runtime.rs,vm_runtime/,schema.rs,sdk_behavior.d.ts,debug_control.rs,debug_hook.rs}` 提供独立 QuickJS 候选、冻结源码诊断、作者字段严格验证、受限自有标量迁移及 SourceMap／断点接管。
+- hr-swap 把冻结的 `ScriptSourceSnapshot` 作为 `ScriptSourceLoader` 传给 `QuickJsVm::new_reload_candidate`，以 Play 作者快照在 `ReloadHostBatch::run_module` 中调用 `prepare_reload_slot`，在 `run_callback` 内调用 `call_reload_hook`。提交前复查 `can_publish_reload` 与宿主和槽表条件，在同一提交区调用 `publish_reload` 并传入各发布域均已卸载的模块路径。发布代的诊断用 `reload_stack_mapper` 解析对应域的冻结坐标。
+- 单包快检 `cargo check --locked -p me-script --message-format=short` 退出 0。定向测试 `cargo test --locked -q -p me-script reload_candidate_` 退出 0，4 通过、0 失败。覆盖语法、Schema、异步、超时和内存失败隔离，作者字段与迁移上限，以及失败保留 DAP 旧映射、成功重绑。内存夹具随测试销毁。
+- 待 `task_e5d2b23a` 用固定候选按规格 §3～4 复验多域调度、暂停及 Step、宿主批次失败回滚、Stop 和 Player 生命周期。跨包风险集中在提交区内的宿主补丁、槽表及调试控制交接顺序。
