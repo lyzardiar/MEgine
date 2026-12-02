@@ -293,6 +293,8 @@ impl EditorState {
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
         app.tick_edit_only();
+        crate::particle_preview::sync(self, app, std::time::Instant::now());
+        self.particle_preview.reset_clock();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
         ms
