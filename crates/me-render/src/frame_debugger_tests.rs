@@ -4,6 +4,9 @@ use crate::{CameraClearFlags, CameraProjection, CanvasOverlay, ExtractedSprite, 
 use me_base::Vec3;
 use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadSource, OrderedQuadSpace, ProjectedQuad, QuadFilter, MAX_TIMESTAMP_PASSES};
 
+#[path = "frame_debugger/canvas_mask_tests.rs"]
+mod canvas_mask_tests;
+
 const SIZE: [u32; 2] = [64, 48];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 

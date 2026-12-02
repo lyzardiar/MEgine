@@ -36,8 +36,9 @@ macro_rules! field {
             key: $key,
             read: |record| record.$component.as_ref().map(|value| Value::new(&value.$($member).+)).transpose(),
             write: |record, value| {
+                let value = required(value)?.decode()?;
                 let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
-                component.$($member).+ = required(value)?.decode()?;
+                component.$($member).+ = value;
                 Ok(())
             },
         }
@@ -53,8 +54,9 @@ macro_rules! sprite {
                 Value::project(&identity, &asset_identity(identity))
             }).transpose(),
             write: |record, value| {
+                let value = required(value)?.decode()?;
                 let component = record.$component.as_mut().ok_or(Error::ComponentMissing)?;
-                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = required(value)?.decode()?;
+                (component.sprite_guid, component.sprite_path, component.sprite_slice_id) = value;
                 Ok(())
             },
         }
@@ -107,7 +109,9 @@ const CORE: &[Component] = &[
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
     component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
         start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
-        order_in_layer, sort_mode, blend_mode, light_mode; sprite!(particle_system_2d),
+        order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
+        field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),
+        field!(particle_system_2d, crate::particle_references::LIFETIME => sub_emitters.on_lifetime_end),
         field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook)),
     component!(grid_2d: layout, cell_size;),
     component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
@@ -125,8 +129,11 @@ const CANVAS: &[Component] = &[
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)),
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target;),
+    super::graphic_effects::SHADOW,
+    super::graphic_effects::OUTLINE,
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
+    component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
@@ -166,7 +173,8 @@ const ANIMATION_DRIVER: Field = Field {
         Value::project(&player.driver, &canonical)
     }).transpose(),
     write: |record, value| {
-        record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?.driver = required(value)?.decode()?;
+        let value = required(value)?.decode()?;
+        record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?.driver = value;
         Ok(())
     },
 };
@@ -182,7 +190,8 @@ const DROPDOWN_OPTIONS: Field = Field {
         Value::project(&dropdown.options, &canonical)
     }).transpose(),
     write: |record, value| {
-        record.ui_dropdown.as_mut().ok_or(Error::ComponentMissing)?.options = required(value)?.decode()?;
+        let value = required(value)?.decode()?;
+        record.ui_dropdown.as_mut().ok_or(Error::ComponentMissing)?.options = value;
         Ok(())
     },
 };
@@ -197,8 +206,9 @@ const TILE_CELLS: Field = Field {
         Value::project(&(&map.tiles, &map.chunks), &(guids, &map.chunks))
     }).transpose(),
     write: |record, value| {
+        let cells = required(value)?.decode()?;
         let map = record.tilemap.as_mut().ok_or(Error::ComponentMissing)?;
-        (map.tiles, map.chunks) = required(value)?.decode()?;
+        (map.tiles, map.chunks) = cells;
         map.validate().map_err(Error::InvalidValue)?;
         map.canonicalize();
         Ok(())

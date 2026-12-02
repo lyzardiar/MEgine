@@ -13,6 +13,38 @@ impl Drop for Project {
 }
 
 #[test]
+fn player_image_mask_missing_slice_blocks_subtree_and_rebind_recovers() {
+    use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, UiCanvas};
+    use me_ui_bridge::{CanvasIssue, CanvasViewport};
+    let name = format!("me-player-mask-preflight-{}", std::process::id());
+    let project = Project(std::env::temp_dir().join(name));
+    fs::create_dir_all(project.0.join("assets")).unwrap();
+    let path = "assets/Mask.png";
+    let source = project.0.join(path);
+    image::RgbaImage::from_raw(2, 1, vec![255, 255, 255, 255, 255, 255, 255, 0]).unwrap().save(&source).unwrap();
+    AssetMeta::for_path(path, ImporterKind::Sprite).write(&source).unwrap();
+
+    let mut app = App::new();
+    let root = app.world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+    let mask = app.world.spawn((me_ecs::ParentEntity(root), RectTransform { size_delta: [32.0; 2], ..Default::default() },
+        UiMask { show_mask_graphic: false, ..Default::default() }, UiImage { sprite_path: path.into(), sprite_slice_id: 9999, ..Default::default() })).id();
+    let child = app.world.spawn((me_ecs::ParentEntity(mask), RectTransform { size_delta: [32.0; 2], ..Default::default() }, UiImage::default())).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut presentation = Presentation::new(&mut app, gpu, HEADLESS_FORMAT, &project.0, None).unwrap();
+    let mut canvas = CanvasRuntime::default();
+    let view = CanvasViewport::from_target(64, 64, 1.0);
+    canvas.layout_frame(&mut app.world, view);
+    assert!(canvas.frame().hit_test_detail([22.0, 32.0]).is_none());
+    assert_eq!(canvas.take_diagnostics()[0].reason, CanvasIssue::MissingMaskSprite);
+
+    app.world.get_mut::<UiImage>(mask).unwrap().sprite_slice_id = 0;
+    assert!(presentation.sync_canvas_mask_assets(&mut app));
+    canvas.layout_frame(&mut app.world, view);
+    assert_eq!(canvas.frame().hit_test_detail([22.0, 32.0]).unwrap().entity, child);
+    assert!(canvas.frame().hit_test_detail([42.0, 32.0]).is_none());
+}
+
+#[test]
 fn player_startup_checks_a_disabled_offscreen_tile_and_recovers() {
     let name = format!("me-player-tile-preflight-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
     let project = Project(std::env::temp_dir().join(name));

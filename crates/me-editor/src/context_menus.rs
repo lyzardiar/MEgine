@@ -168,12 +168,16 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         entries.insert(6, item_ex("AssetCreateAnimTileBtn", None, "Create Animated Tile…", if state.is_playing { crate::inspector_panel::tile_inspector_actions::PLAY_NOTICE } else { "" }, !state.is_playing, false));
         entries.insert(7, item_ex("AssetCreateRuleTileBtn", None, "Create Rule Tile…", "", !state.is_playing, false));
     }
+    if let Some(path) = state.selected_asset.as_deref().filter(|path| crate::asset_db::is_prefab_asset(path)) {
+        let reason = state.prefab_variant_creation_reason(path);
+        entries.insert(1, item_ex("AssetCreate_PrefabVariant", Some(ic::PACKAGE), "Create Prefab Variant", reason.unwrap_or_default(), reason.is_none(), false));
+    }
     entries
 }
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider);
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_));
     let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);

@@ -26,6 +26,9 @@ pub(crate) const SCENE_COMPACT_W: f32 = 580.0;
 const SCENE_STACKED_W: f32 = 420.0;
 pub(crate) const GAME_STAGE_COLOR: [f32; 4] = [0.05, 0.05, 0.06, 1.0];
 
+#[path = "canvas_image_mask_gizmos.rs"]
+pub(crate) mod canvas_image_mask_gizmos;
+
 pub fn build_scene_pane(
     tree: &mut UiTree,
     app: &mut me_app::App,
@@ -90,6 +93,7 @@ pub fn build_scene_pane(
         tree.add_child(vp, outline);
     }
     tree.add_child(wrap, vp);
+    crate::particle_preview::collision_overlay::draw(tree, vp, state, [w, vp_h]);
     crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);
     if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, CRUMB_H + tools_h + brush_h); }
     wrap
@@ -258,11 +262,14 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> Ui
         let label = if width < SCENE_STACKED_W { "● Clip" } else { "● Mask Clip" };
         let color = if state.scene_mask_clip { crate::canvas_ops::rgba(0x3FB950FF) } else { pk::MUTED };
         let clip = kit::text_btn(tree, state, "Btn_SceneToggleMaskClip", None, label, false, 22.0, false, state.scene_mask_clip, color);
+        let aperture = canvas_image_mask_gizmos::toolbar_button(tree, state, width);
         let path = kit::row(tree, "SceneBreadcrumbPath", CRUMB_H, 5.0, [0.0, 0.0]);
-        let max_width = (width - tree.get(clip).unwrap().style.width.unwrap_or(88.0) - 27.0).max(0.0);
+        let button_width = |id| tree.get(id).unwrap().style.width.unwrap_or(88.0);
+        let max_width = (width - button_width(clip) - button_width(aperture) - 32.0).max(0.0);
         tree.set_style(path, UiStyle { width: Some(max_width), clip_children: true, ..tree.get(path).unwrap().style });
         tree.add_child(crumb, path);
         tree.add_child(crumb, clip);
+        tree.add_child(crumb, aperture);
         path
     } else { crumb };
     let segs: Vec<String> = match &state.active_scene_path {

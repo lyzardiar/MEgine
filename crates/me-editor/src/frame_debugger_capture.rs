@@ -27,7 +27,7 @@ impl FrozenCapture for EditorCapture {
         let PreviewOptions { attachment, channel, exposure, depth_linear, depth_range: [min, max], .. } = options;
         self.session.replay(gpu, renderer, Some(overlay), step, shared::PreviewOptions {
             attachment: match attachment {
-                Attachment::Color => InspectAttachmentKind::Color0, Attachment::Depth => InspectAttachmentKind::Depth,
+                Attachment::Color => InspectAttachmentKind::Color0, Attachment::Depth => InspectAttachmentKind::Depth, Attachment::Stencil => InspectAttachmentKind::Stencil,
                 Attachment::Basis0 => InspectAttachmentKind::Color1, Attachment::Basis1 => InspectAttachmentKind::Color2, Attachment::Basis2 => InspectAttachmentKind::Color3,
             },
             channel: match channel {
@@ -49,11 +49,13 @@ fn editor_report(report: &FrameCaptureReport, renderer: &SceneRenderer) -> Repor
     let passes = report.passes.iter().map(|pass| Pass {
         submit: pass.submit_index as usize, label: pass.pass_label.clone(), graph: pass.graph_node.clone(),
         range: pass.event_range.0 as usize..pass.event_range.1 as usize, gpu_ms: pass.gpu_time_ms,
-        attachments: std::array::from_fn(|i| attachment_info(match Attachment::ALL[i] {
-            Attachment::Color => pass.color_target.as_ref(),
-            Attachment::Depth => pass.depth_target.as_ref(),
-            kind => pass.directional_targets.as_ref().map(|targets| &targets[kind as usize - Attachment::Basis0 as usize]),
-        })),
+        attachments: std::array::from_fn(|i| match Attachment::ALL[i] {
+            Attachment::Color => attachment_info(pass.color_target.as_ref()),
+            Attachment::Depth => attachment_info(pass.depth_target.as_ref()),
+            Attachment::Stencil => pass.stencil_target.as_ref().filter(|meta| meta.inspectable && meta.name == me_gpu::CanvasMaskStencil::NAME)
+                .map(|meta| AttachmentInfo { name: meta.name.clone(), size: meta.size, format: meta.format.clone(), color_note: "Mask depth 0–8" }),
+            kind => attachment_info(pass.directional_targets.as_ref().map(|targets| &targets[kind as usize - Attachment::Basis0 as usize])),
+        }),
         reads: pass.reads.clone(), writes: pass.writes.clone(),
     }).collect();
     let events = report.events.iter().map(|event| editor_event(event, report, renderer)).collect();
@@ -113,12 +115,20 @@ fn editor_event(event: &FrameDebugEvent, report: &FrameCaptureReport, renderer: 
     };
     let state = &event.state;
     let short_name = source.first().cloned().unwrap_or_else(|| source_name.clone());
-    let kind = match event.kind {
+    let kind: String = match event.kind {
         shared::FrameEventKind::ClearPass => "ClearPass".into(),
         shared::FrameEventKind::Draw { vertices: (v0, v1), instances: (i0, i1) } => format!("Draw (v:{v0}..{v1}, i:{i0}..{i1})"),
         shared::FrameEventKind::DrawIndexed { indices: (i0, i1), base_vertex, instances: (s0, s1) } =>
             format!("DrawIndexed (i:{i0}..{i1}, base:{base_vertex}, inst:{s0}..{s1})"),
     };
+    let stencil_event = match event.stage_tag.as_str() {
+        "canvas_mask_push" => Some("MaskPush"),
+        "canvas_masked_draw" => Some("MaskedDraw"),
+        "canvas_mask_pop" => Some("MaskPop"),
+        _ => None,
+    };
+    let short_name = stencil_event.map_or(short_name, |label| format!("{label} · {source_name}"));
+    let kind = if let Some(label) = stencil_event { format!("{label} · {kind}") } else { kind };
     Event { pass: event.pass_index as usize, kind, short_name, stage: event.stage_tag.clone(), pipeline: event.pipeline_label.clone(),
         cpu_us: event.cpu_encode_us, entity, source_name, source, bindings: state.bindings.clone(),
         pipeline_state: vec![format!("Blend: {}", if state.blend_mode.is_empty() { "—" } else { &state.blend_mode }),

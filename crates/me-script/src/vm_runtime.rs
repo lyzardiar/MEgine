@@ -1,3 +1,6 @@
+#[allow(dead_code, reason = "consumed by the companion hot-reload slot swap")]
+pub(crate) mod reload;
+
 pub(crate) use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
 use crate::{
     CanvasControlValue, LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
@@ -32,29 +35,35 @@ pub(crate) struct VmRuntime {
     pub debug: Option<Rc<DebugRuntime>>,
     bridge: Option<Persistent<Object<'static>>>,
     clone_behavior: Option<Persistent<Function<'static>>>,
+    reload_intrinsics: Option<Persistent<Object<'static>>>,
+    reload_source: Option<Arc<dyn ScriptSourceLoader>>,
+    reload_rejected: Cell<bool>,
     sources: ModuleSources,
     modules: HashMap<String, Result<Behavior, ScriptFault>>,
     imported: Rc<Cell<bool>>,
+    dependencies: Rc<RefCell<crate::source_revision::ScriptDependencyGraph>>,
 }
 
 impl QuickJsVm {
     pub(crate) fn install_host(&mut self) -> Result<(), ScriptError> {
-        let (bridge, clone_behavior) = self.context.with(|ctx| {
+        let (bridge, clone_behavior, reload_intrinsics) = self.context.with(|ctx| {
             let result = || {
                 let bridge = self.script.host.install(&ctx)?;
                 let clone_behavior: Function = ctx.eval(include_str!("clone_behavior.js"))?;
-                Ok((bridge, Persistent::save(&ctx, clone_behavior)))
+                let reload_intrinsics: Object = ctx.eval(include_str!("vm_runtime/reload_state.js"))?;
+                Ok((bridge, Persistent::save(&ctx, clone_behavior), Persistent::save(&ctx, reload_intrinsics)))
             };
             result().map_err(|error| js_fault(&ctx, error, "mengine:host", ScriptFaultKind::RuntimeException))
         })?;
         self.script.bridge = Some(bridge);
         self.script.clone_behavior = Some(clone_behavior);
+        self.script.reload_intrinsics = Some(reload_intrinsics);
         Ok(())
     }
 
     pub(crate) fn enable_debugger(&mut self, hook: Rc<RefCell<dyn crate::ScriptDebugHook>>, mapper: Option<Rc<dyn crate::StackFrameMapper>>) -> Result<(), ScriptError> {
         self.script.debug = Some(self.context.with(|ctx| {
-            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag())
+            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag(), None)
                 .map_err(|error| js_fault(&ctx, error, "mengine:debugger", ScriptFaultKind::ModuleEval))
         })?);
         Ok(())
@@ -63,13 +72,15 @@ impl QuickJsVm {
     pub(crate) fn configure_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
         let sources = self.script.sources.clone();
         let imported = self.script.imported.clone();
-        let resolver = ProjectResolver { loader, sources: sources.clone(), imported };
+        let resolver = ProjectResolver { loader, sources: sources.clone(), imported, graph: self.script.dependencies.clone() };
         if let Some(debug) = &self.script.debug {
             self.runtime.set_loader(resolver, crate::debug_hook::DebugModuleLoader { sources, debug: Rc::downgrade(debug) });
         } else {
             self.runtime.set_loader(resolver, ProjectModuleLoader(sources));
         }
     }
+
+    pub fn dependency_graph(&self) -> crate::source_revision::ScriptDependencyGraph { self.script.dependencies.borrow().clone() }
 
     pub(crate) fn eval_loaded_entry(&self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
         if let Some(debug) = &self.script.debug {
@@ -153,15 +164,24 @@ impl QuickJsVm {
         }))
     }
 
-    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
-        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<bool, ScriptFault> {
         let path = &behavior.schema.module_specifier;
         if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
         let result = self.budget(path, || self.context.with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
-                let function = function.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                let function = if let SlotArgs::Animation { function, .. } = callback.args {
+                    let has_own: Function = bridge.get("hasOwn")?;
+                    if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
+                    let handler: Value = instance.get(function)?;
+                    if handler.is_undefined() || handler.is_null() { return Ok(false); }
+                    handler.into_function().ok_or_else(|| exception(&ctx, &format!("animation event handler {function} must be a function")))?
+                } else {
+                    let hook = callback.args.hook().unwrap();
+                    let Some(handler) = &behavior.hooks[hook as usize] else { return Ok(false); };
+                    handler.clone().restore(&ctx)?
+                };
                 let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
@@ -179,8 +199,13 @@ impl QuickJsVm {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
                     }
+                    SlotArgs::Animation { param, context, .. } => {
+                        let freeze: Function = bridge.get("freeze")?;
+                        function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
+                    }
                 };
-                ensure_synchronous(&ctx, value)
+                ensure_synchronous(&ctx, value)?;
+                Ok(true)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }));

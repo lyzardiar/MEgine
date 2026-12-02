@@ -115,7 +115,15 @@ pub struct ParticleSystem2D {
     pub light_mode: ParticleLightMode2D,
     #[serde(default, skip_serializing_if = "ParticleFlipbook2D::is_default")]
     pub flipbook: ParticleFlipbook2D,
+    #[serde(default, skip_serializing_if = "crate::ParticleCollision2D::is_default")]
+    pub collision: crate::ParticleCollision2D,
+    #[serde(skip_serializing_if = "is_false")]
+    pub trigger_only: bool,
+    #[serde(skip_serializing_if = "crate::ParticleSubEmitters2D::is_empty")]
+    pub sub_emitters: crate::ParticleSubEmitters2D,
 }
+
+fn is_false(value: &bool) -> bool { !value }
 
 /// Scene serialization uses the same author fields as the ECS component.
 pub type SerializedParticleSystem2D = ParticleSystem2D;
@@ -150,6 +158,9 @@ impl Default for ParticleSystem2D {
             blend_mode: ParticleBlendMode::default(),
             light_mode: ParticleLightMode2D::default(),
             flipbook: ParticleFlipbook2D::default(),
+            collision: crate::ParticleCollision2D::default(),
+            trigger_only: false,
+            sub_emitters: crate::ParticleSubEmitters2D::default(),
         }
     }
 }
@@ -241,7 +252,16 @@ impl ParticleSystem2D {
         })?;
 
         check_sprite_path(&self.sprite_path, "sprite_path")?;
-        self.flipbook.validate()
+        self.flipbook.validate()?;
+        let collision = self.collision;
+        check_number(collision.radius_scale, &(0.0..=8.0), "[0, 8]", "collision.radius_scale")?;
+        check_number(collision.restitution, &(0.0..=1.0), "[0, 1]", "collision.restitution")?;
+        check_number(collision.dampen, &(0.0..=1.0), "[0, 1]", "collision.dampen")?;
+        check_number(collision.lifetime_loss, &(0.0..=1.0), "[0, 1]", "collision.lifetime_loss")?;
+        if !(1..=4).contains(&collision.max_bounces_per_step) { return Err(invalid("collision.max_bounces_per_step", OutOfRange("[1, 4]"))); }
+        if !(1..=65_536).contains(&collision.max_queries_per_step) { return Err(invalid("collision.max_queries_per_step", OutOfRange("[1, 65536]"))); }
+        self.sub_emitters.validate()?;
+        Ok(())
     }
 
     pub fn sample_size_curve(&self, t: f32) -> f32 { sample_size_curve(&self.size_curve, t) }

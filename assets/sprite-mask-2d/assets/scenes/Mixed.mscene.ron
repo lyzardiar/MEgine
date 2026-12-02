@@ -1,0 +1,92 @@
+(
+    schema_version: 33, name: "Mixed", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 2.8125, fov_y_degrees: 60.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), near: 0.1, far: 100.0, active: true)),
+        ),
+        (
+            stable_id: 11, name: "M1", tag: "", parent_id: None, sibling_index: 11, active: true,
+            translation: (-3.5, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 1, range_enabled: true, lower_layer: "Default", lower_order: -2, upper_layer: "Default", upper_order: 2)),
+        ),
+        (
+            stable_id: 12, name: "M1Unlit", tag: "", parent_id: None, sibling_index: 12, active: true,
+            translation: (-3.5, -0.5625, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 1, range_enabled: true, lower_layer: "Default", lower_order: -2, upper_layer: "Default", upper_order: 2)),
+        ),
+        (
+            stable_id: 21, name: "Lit", tag: "", parent_id: None, sibling_index: 21, active: true,
+            translation: (-3.25, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.25, 1.0),
+            sprite: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, draw_mode: Simple, color: (0.0, 1.0, 0.0, 1.0), light_mode: Lit, sorting_layer: "Default", order_in_layer: 0, mask_interaction: VisibleInside)),
+        ),
+        (
+            stable_id: 22, name: "LitControl", tag: "", parent_id: None, sibling_index: 22, active: false,
+            translation: (-3.25, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.25, 1.0),
+            sprite: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, draw_mode: Simple, color: (0.0, 1.0, 0.0, 1.0), light_mode: Lit, sorting_layer: "Default", order_in_layer: 0)),
+        ),
+        (
+            stable_id: 23, name: "Unlit", tag: "", parent_id: None, sibling_index: 23, active: true,
+            translation: (-3.25, -0.5625, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.25, 1.0),
+            sprite: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, draw_mode: Simple, color: (0.0, 1.0, 0.0, 1.0), light_mode: Unlit, sorting_layer: "Default", order_in_layer: 0, mask_interaction: VisibleInside)),
+        ),
+        (
+            stable_id: 41, name: "LitFill", tag: "", parent_id: None, sibling_index: 41, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            light_2d: Some((enabled: true, kind: Global, intensity: 0.55, color: (1.0, 1.0, 1.0), target_sorting_layers: Layers(["Default"]))),
+        ),
+        (
+            stable_id: 42, name: "ShadowLight", tag: "", parent_id: None, sibling_index: 42, active: true,
+            translation: (-1.0, 0.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            light_2d: Some((kind: Point, intensity: 0.5, inner_radius: 1.0, outer_radius: 2.0, shadows_enabled: true, target_sorting_layers: Layers(["Default"]))),
+        ),
+        (
+            stable_id: 43, name: "IndependentCaster", tag: "", parent_id: None, sibling_index: 43, active: true,
+            translation: (-0.5, 0.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            shadow_caster_2d: Some((enabled: true, target_sorting_layers: Layers(["Default"]), shape: Rect(size: (0.18, 0.25), offset: (0.0, 0.0)))),
+        ),
+        (
+            stable_id: 51, name: "ReplayGrid", tag: "", parent_id: None, sibling_index: 51, active: true,
+            translation: (-1.5, -0.9375, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 52, name: "ReplayTiles", tag: "", parent_id: Some(51), sibling_index: 52, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            tilemap: Some((sorting_layer: "Default", order_in_layer: -1, color: (1.0, 1.0, 1.0, 1.0), tiles: [(tile_guid: ((162, 162, 92, 122, 123, 105, 80, 71, 188, 116, 238, 161, 117, 201, 118, 168)), tile_path: "assets/Tiles/Replay.tile.ron")], chunks: [(coord: (0, 0), cells: [(index: 0, tile_index: 0)])])),
+        ),
+        (
+            stable_id: 53, name: "ReplayParticles", tag: "", parent_id: None, sibling_index: 53, active: true,
+            translation: (0.0625, -0.4375, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((looping: false, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)], shape: Point, start_speed: (0.0, 0.0), start_size: (0.20, 0.20), lifetime: (5.0, 5.0), sorting_layer: "Default", order_in_layer: 1, seed: Fixed(7))),
+        ),
+        (
+            stable_id: 61, name: "ReplayCanvas", tag: "", parent_id: None, sibling_index: 61, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ScaleWithScreenSize, reference_resolution: (320.0, 180.0))),
+        ),
+        (
+            stable_id: 62, name: "CanvasMaskOuter", tag: "", parent_id: Some(61), sibling_index: 62, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (224.0, -32.0), size_delta: (40.0, 40.0))),
+            ui_image: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 1)),
+            ui_mask: Some((enabled: true, show_mask_graphic: false, alpha_cutoff: 0.05)),
+        ),
+        (
+            stable_id: 63, name: "CanvasMaskInner", tag: "", parent_id: Some(62), sibling_index: 63, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (8.0, -0.0), size_delta: (40.0, 40.0))),
+            ui_image: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 2)),
+            ui_mask: Some((enabled: true, show_mask_graphic: false, alpha_cutoff: 0.05)),
+        ),
+        (
+            stable_id: 64, name: "CanvasMaskEffects", tag: "", parent_id: Some(63), sibling_index: 64, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, -0.0), size_delta: (40.0, 40.0))),
+            ui_image: Some((color: (0.0, 1.0, 1.0, 1.0))),
+            ui_shadow: Some((enabled: true, color: (1.0, 0.0, 0.0, 1.0), offset: (2.0, 2.0))),
+            ui_outline: Some((enabled: true, color: (1.0, 1.0, 0.0, 1.0), width: 1.0)),
+        ),
+    ],
+)

@@ -117,6 +117,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() { return; }
+        if crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
         if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
         if crate::inspector_panel::tile_inspector_actions::input::motion(state, tree, self.cursor_px) { return; }
         if crate::state::audio::input::update_drag(state, app, x) { return; }
@@ -327,6 +328,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) { return; }
+        if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
         if crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
@@ -671,7 +673,7 @@ impl EditorInputController {
         }
         if button == MouseButton::Right {
             crate::inspector_panel::script_input::blur(state, app);
-            dispatch_right_click(self.cursor_px, &name, tree, state, app);
+            if !crate::timeline_2d_actions::events::right_click(&name, state) { dispatch_right_click(self.cursor_px, &name, tree, state, app); }
             return;
         }
         if button != MouseButton::Left {
@@ -695,11 +697,12 @@ impl EditorInputController {
         }
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
-        state.canvas_controls.focus = crate::inspector_image_fill_actions::is_control(&name).then(|| name.clone());
+        state.canvas_controls.focus = (crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name)).then(|| name.clone());
         state.physics_ui.keyboard_target = None;
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
         if crate::inspector_components::physics_3d::pointer_focus(&name, state) { state.focus_panel = FocusPanel::Inspector; }
+        if crate::inspector_particle_2d::collision::popup::press(&name, state, app) { return; }
         if crate::physics_2d::popup_press(&name, state, app) { return; }
         if crate::physics_2d::is_joint_control(&name) || state.canvas_controls.focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
 
@@ -713,7 +716,7 @@ impl EditorInputController {
             state.nested_submenu_id = Some(sub.to_owned());
             return;
         }
-        if matches!(name.as_str(), "ActivePopoverMenu" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
+        if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
 
@@ -724,13 +727,13 @@ impl EditorInputController {
         }
         let dbl = state.register_click(&name);
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
-        if name == "Timeline2dRuler" || ["Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
+        if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
             self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
             return;
         }
-        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
+        if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name.starts_with("Pick_Tl2dEvent") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
             state.focus_panel = FocusPanel::Timeline;
         } else if name == "Slot_AnimStateMotion2D" { state.focus_panel = FocusPanel::Animator; }
         else if name.starts_with("Slot_Anim2d") || name.starts_with("Btn_Anim2d") || name.starts_with("Chk_Anim2d") || name.starts_with("Input_Anim2d") || name == "Seg_Anim2dDriver" { state.focus_panel = FocusPanel::Inspector; }
@@ -873,7 +876,8 @@ impl EditorInputController {
             return;
         }
 
-        if crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
+        if crate::inspector_panel::prefab::variant_asset::click(&name, state, app)
+            || crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
         let menu_for = match name.as_str() {
             "Menu_File" => Some(OpenMenu::File),
             "Menu_Edit" => Some(OpenMenu::Edit),
@@ -914,7 +918,7 @@ impl EditorInputController {
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
-        let keep_group_menu = state.open_menu == OpenMenu::Component && name == crate::inspector_canvas_group_actions::ADD;
+        let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_joint_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D");
         if !keep_group_menu && !keep_joint_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) { state.close_menus(); }

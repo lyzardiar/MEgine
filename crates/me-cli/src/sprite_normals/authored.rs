@@ -1,96 +1,82 @@
 //! Authored Sprite dependencies shared by all runtime packages.
 
+mod motions;
 mod particles;
 
+use crate::build_cmd::BuildError;
 use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
-use me_scene::{load_scene_bin, load_scene_ron};
-use std::{collections::BTreeSet, path::{Path, PathBuf}};
+use me_scene::SceneAsset;
+use std::{collections::BTreeSet, path::Path};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Collection { Legacy, Windows, Web }
 
 pub(crate) struct AuthoredSprites {
-    pub(crate) scene_dir: PathBuf,
-    pub(crate) startup: PathBuf,
     pub(super) keys: BTreeSet<SpriteKey>,
     pub(super) motions: BTreeSet<String>,
+    pub(crate) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
 }
 
 impl AuthoredSprites {
-    pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
-        Self::collect_impl(project, sprites, true)
+    pub(crate) fn animation_payload_files(&self) -> Vec<String> {
+        self.motions.iter().flat_map(|path| [path.clone(), format!("{path}.meta")]).collect()
     }
 
-    pub(crate) fn collect_for_cook(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
-        Self::collect_impl(project, sprites, false)
-    }
-
-    fn collect_impl(project: &Path, sprites: &SpriteAssetIndex, require_startup_scene: bool) -> Result<Self, String> {
-        let scenes = me_project::asset_mount(project).join("scenes");
-        let scene_dir = scenes.strip_prefix(project).expect("asset mount is inside project").to_path_buf();
-        let mut startup = scene_dir.join("Main.mscene.ron");
-        if project.join(me_project::PROJECT_FILE).is_file() {
-            let manifest = me_project::Project::open(project).map_err(|err| err.to_string())?;
-            let role = if manifest.manifest.startup_scene.ends_with(".mscene") { me_project::Role::Editor } else { me_project::Role::Player };
-            match manifest.scene(None, role, false) {
-                Ok(scene) => startup = scene.relative,
-                Err(err) if !require_startup_scene && err.code == "StartupSceneMissing" => {
-                    startup = me_project::relative_path(Path::new(&manifest.manifest.startup_scene)).map_err(|err| err.to_string())?;
-                }
-                Err(err) => return Err(err.to_string()),
-            }
-        } else if !project.join(&startup).is_file() && project.join(startup.with_extension("bin")).is_file() {
-            startup.set_extension("bin");
-        }
-        let mut paths = BTreeSet::new();
-        scene_paths(project, &scene_dir, &mut paths)?;
-        if !startup.starts_with(&scene_dir) && (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin"))
-            && (require_startup_scene || project.join(&startup).is_file())
-        {
-            paths.insert(startup.clone());
-        }
-        Self::collect_from(project, sprites, scene_dir, startup, paths, false)
-    }
-
-    pub(crate) fn collect_for_web(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, paths: &[PathBuf]) -> Result<Self, String> {
-        let mount = me_project::asset_mount(project);
-        let scene_dir = mount.strip_prefix(project).expect("asset mount inside project").join("scenes");
-        Self::collect_from(project, sprites, scene_dir, startup.into(), paths.iter().cloned(), true)
-    }
-
-    fn collect_from(project: &Path, sprites: &SpriteAssetIndex, scene_dir: PathBuf, startup: PathBuf, paths: impl IntoIterator<Item = PathBuf>, web: bool) -> Result<Self, String> {
-        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
+    pub(crate) fn collect<'a>(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>, mode: Collection) -> Result<Self, BuildError> {
+        let mut authored = Self { keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new() };
+        let web = matches!(mode, Collection::Web);
         let mut world = World::new();
         let mut drivers = Vec::new();
-        for path in paths {
-            let absolute = project.join(&path);
-            let scene = if is_scene(&path, ".mscene.ron") { load_scene_ron(&absolute) } else { load_scene_bin(&absolute) }
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let is_startup = path == authored.startup || (is_scene(&path, ".mscene.ron") && path.with_extension("bin") == authored.startup);
+        for (path, scene) in scenes {
+            let is_startup = path == startup;
             for record in &scene.entities {
                 let context = |component, error| format!("{}: entity {} ({}) {component}: {error}", path.display(), record.stable_id, record.name);
                 if let Some(sprite) = &record.sprite {
                     authored.collect_reference(sprites, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, web || is_startup)
-                        .map_err(|error| context("SpriteRenderer", error))?;
+                        .map_err(|error| context("SpriteRenderer", error))
+                        .map_err(|error| if matches!(mode, Collection::Windows) { BuildError::AnimationPreflight(error) } else { error.into() })?;
                 }
-                if web && let Some(image) = &record.ui_image {
-                    authored.collect_reference(sprites, image.sprite_guid, &image.sprite_path, image.sprite_slice_id, true)
+                if let Some(image) = &record.ui_image {
+                    authored.collect_reference(sprites, image.sprite_guid, &image.sprite_path, image.sprite_slice_id, web)
                         .map_err(|error| context("UiImage", error))?;
                 }
                 if let Some(player) = &record.animation_player_2d && player.driver != AnimationDriver2D::Unassigned {
                     world.spawn(player.resolve(|_| None));
                     drivers.push(player.driver.clone());
                 }
-                authored.collect_particle(project, sprites, &path, record)?;
+                authored.collect_particle(project, sprites, path, record)?;
                 if let Some(dropdown) = &record.ui_dropdown {
-                    for option in &dropdown.options { authored.protect(sprites, option.sprite_guid, &option.sprite_path); }
+                    for (index, option) in dropdown.options.iter().enumerate() {
+                        authored.collect_reference(sprites, option.sprite_guid, &option.sprite_path, option.sprite_slice_id, false)
+                            .map_err(|error| context("UiDropdown", format!("option {index} Sprite: {error}")))?;
+                    }
                 }
             }
         }
-        if !drivers.is_empty() { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
+        if !drivers.is_empty() {
+            match mode {
+                Collection::Legacy => authored.collect_motions(project, sprites, &mut world, &drivers)?,
+                Collection::Windows => authored.collect_strict_motions(project, sprites, &mut world, &drivers).map_err(BuildError::AnimationPreflight)?,
+                Collection::Web => authored.collect_strict_motions(project, sprites, &mut world, &drivers)
+                    .map_err(|error| format!("AnimationAssetPreflightFailed: {error}"))?,
+            }
+        }
         Ok(authored)
+    }
+
+    pub(super) fn validate_pixels(&self, sprites: &SpriteAssetIndex) -> Result<(), String> {
+        for &guid in &self.required {
+            let source = sprites.resolve(Some(guid), "").map_err(|error| error.to_string())?;
+            if !self.animation_sources.contains(&source.relative) {
+                motions::validate_pixels(&source.path).map_err(|error| format!("{}: {error}", source.relative))?;
+            }
+        }
+        Ok(())
     }
 
     fn collect_reference(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str, slice: u32, required: bool) -> Result<(), String> {
@@ -99,7 +85,7 @@ impl AuthoredSprites {
         match index.resolve(guid, path) {
             Ok(source) => self.add(index, source, slice),
             Err(error) if required => Err(error.to_string()),
-            Err(_) => Ok(()), // Secondary desktop legacy archives can carry external references.
+            Err(_) => Ok(()), // Optional references may use the runtime fallback.
         }
     }
 
@@ -111,10 +97,6 @@ impl AuthoredSprites {
         self.keys.insert(SpriteKey { guid, slice_id });
         self.required.insert(guid);
         Ok(())
-    }
-
-    fn protect(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str) {
-        if (guid.is_some() || !path.is_empty()) && let Ok(source) = index.resolve(guid, path) { self.required.insert(source.meta.guid); }
     }
 
     fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
@@ -146,23 +128,4 @@ impl AuthoredSprites {
         }
         Ok(())
     }
-}
-
-pub(crate) fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    if !project.join(dir).is_dir() { return Ok(()); }
-    for entry in std::fs::read_dir(project.join(dir)).map_err(|err| err.to_string())? {
-        let entry = entry.map_err(|err| err.to_string())?;
-        if !me_project::asset_entry_visible(&entry) { continue; }
-        let path = dir.join(entry.file_name());
-        if entry.file_type().map_err(|err| err.to_string())?.is_dir() {
-            scene_paths(project, &path, paths)?;
-        } else if is_scene(&path, ".mscene.ron") || (is_scene(&path, ".mscene.bin") && !project.join(path.with_extension("ron")).is_file()) {
-            paths.insert(path);
-        }
-    }
-    Ok(())
-}
-
-fn is_scene(path: &Path, suffix: &str) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix))
 }

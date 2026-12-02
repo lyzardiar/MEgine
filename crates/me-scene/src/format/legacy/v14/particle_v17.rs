@@ -73,7 +73,8 @@ impl From<ParticleV17> for ParticleSystem2D {
                 ParticleLightModeV17::Unlit => ParticleLightMode2D::Unlit,
                 ParticleLightModeV17::Lit => ParticleLightMode2D::Lit,
             },
-            flipbook: Default::default(),
+            flipbook: Default::default(), collision: Default::default(),
+            trigger_only: false, sub_emitters: Default::default(),
         }
     }
 }

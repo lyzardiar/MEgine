@@ -40,7 +40,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
-    if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_panel::tile_inspector_actions::picker::entries(state, picker) { return entries; }
@@ -48,6 +48,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_2d::inspector_ui_mask_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = groups::picker_entries(state, app, picker).or_else(|| fills::picker_entries(state, app, picker)) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
@@ -101,7 +102,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if crate::inspector_camera_follow_2d::actions::command(name, state, app) { return true; }
+    if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
         if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
         return true;
@@ -384,7 +385,9 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     };
     let (field, rect) = next;
     use crate::inspector_canvas_control_actions as controls;
-    let direct = controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let graphic_effect = crate::inspector_graphic_effects::tab_control(state, &field);
+    if graphic_effect { crate::keyboard::finish_text_focus(state, app); }
+    let direct = graphic_effect || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         if !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -393,7 +396,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (graphic_effect || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
@@ -419,6 +422,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
     if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
         if let Some((_, Edit::Camera(Some(camera)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
             if app.world.get::<Camera3D>(entity).and_then(|original| original.pixel_perfect_2d) != camera.pixel_perfect_2d {

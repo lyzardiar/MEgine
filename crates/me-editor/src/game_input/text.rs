@@ -41,6 +41,21 @@ impl super::GameInput {
         self.platform.ime = Default::default();
     }
 
+    pub(crate) fn replay_ime(&mut self, event: me_ui_bridge::canvas_replay::ImeEvent) {
+        use me_ui_bridge::canvas_replay::ImeEvent;
+        match event {
+            ImeEvent::Preedit(text, cursor) => {
+                self.text.typed_before_preedit.get_or_insert(self.platform.typed_chars.len());
+                self.text.preedit = Some((text, cursor));
+            }
+            ImeEvent::Commit(text) => {
+                self.text.preedit_cleared = true;
+                self.platform.ime.committed.push_str(&text);
+            }
+            ImeEvent::Disabled => { self.text.preedit_cleared = true; self.text.disabled = true; }
+        }
+    }
+
     pub(crate) fn take_game_ime(&mut self, input: &mut CanvasNavInput) {
         let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
         let preedit = self.text.preedit.take();

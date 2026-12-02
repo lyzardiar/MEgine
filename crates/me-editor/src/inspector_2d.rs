@@ -16,7 +16,14 @@ use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub(crate) const FOLDS: [&str; 10] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD];
+#[path = "inspector_ui_mask.rs"]
+pub(crate) mod inspector_ui_mask;
+#[path = "inspector_ui_mask_actions.rs"]
+pub(crate) mod inspector_ui_mask_actions;
+#[path = "inspector_ui_mask_diag.rs"]
+pub(crate) mod inspector_ui_mask_diag;
+
+pub(crate) const FOLDS: [&str; 11] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -111,9 +118,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[4], "UI Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
-        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount);
+        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled));
         if image.clip_children { clip_hints(tree, body, world, entity); }
     }
+    inspector_ui_mask::build(tree, app, state, parent, entity);
     if let Some(value) = world.get::<UiText>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
     {
@@ -129,6 +137,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         checkbox_row(tree, body, "UiTextRaycastToggle", "Raycast Target", value.raycast_target);
         crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
     }
+    crate::inspector_graphic_effects::build(tree, app, state, parent, entity);
     if let Some(button) = world.get::<UiButton>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[6], "UI Button", ic::MOUSE_POINTER_2, pk::PINK)
     {

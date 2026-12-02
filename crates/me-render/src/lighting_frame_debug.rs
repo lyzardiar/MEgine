@@ -21,7 +21,7 @@ fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
             target(["E_B0", "E_B1", "E_B2"][i], views[i], base + i as u32 + 1, directional_load)
         })),
         depth: None, sampled_lightmap: false,
-        stencil: Some(DebugStencilAttachment { name: "lightmap_2d_stencil", size: [size.width, size.height],
+        stencil: Some(DebugStencilAttachment { name: "lightmap_2d_stencil", size: [size.width, size.height], view: None,
             format: wgpu::TextureFormat::Depth24PlusStencil8, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard } }),
     }
 }

@@ -7,10 +7,19 @@ use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDraw
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
+mod canvas_effect;
 mod normal;
+#[path = "ordered_mask.rs"]
+mod ordered_mask;
+mod primitive;
 mod stream;
+pub use canvas_effect::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};
+use canvas_effect::{EffectPipelines, EffectScratch};
 pub use normal::QuadNormal;
 use normal::{NormalPages, flat_normal_group, ordered_uniform};
+pub use ordered_mask::{CanvasMask, CanvasMaskStencil, CanvasStencilState};
+use ordered_mask::StencilPipelines;
+pub use primitive::OrderedPrimitive;
 pub use stream::OrderedQuadBuffer;
 use stream::{create_ordered_pipeline, draw_instances};
 use std::sync::OnceLock;
@@ -69,9 +78,17 @@ impl QuadMaterial {
 
     pub(super) fn rect_edges([x, y, w, h]: [f32; 4]) -> [f32; 4] { [x, y, x + w, y + h] }
 
+    pub(super) fn use_effect_atlas(&mut self, [x0, y0, x1, y1]: [u32; 4], [w, h]: [u32; 2], outline: bool) {
+        let [w, h] = [w as f32, h as f32];
+        let [x0, y0, x1, y1] = [x0 as f32, y0 as f32, x1 as f32, y1 as f32];
+        self.uv_rect = [x0 / w, y0 / h, x1 / w, y1 / h];
+        self.uv_clamp = [(x0 + 0.5) / w, (y0 + 0.5) / h, (x1 - 0.5) / w, (y1 - 0.5) / h];
+        self.kind_texture_filter = [if outline { 5 } else { 4 }, 0, 0];
+    }
+
     fn set_light_slice(&mut self, slice: u8) {
         let filter = &mut self.kind_texture_filter[2];
-        *filter = (*filter & Self::FILTER_MASK) | Self::LIGHT_ENABLED | (u32::from(slice) << 16);
+        *filter = (*filter & (Self::FILTER_MASK | 0xff00_0000)) | Self::LIGHT_ENABLED | (u32::from(slice) << 16);
     }
 
     fn texture(&self) -> Option<u16> {
@@ -90,6 +107,23 @@ impl QuadMaterial {
 }
 
 impl OrderedQuad {
+    /// Paint-space bounds of a Canvas source, including its own clip.
+    pub fn canvas_coverage_bounds(&self) -> Option<[f32; 4]> {
+        let q = self.instance;
+        if q.material.kind() == OrderedQuadKind::Missing || !(q.material.color[3] > 0.0) { return None; }
+        let [left, top, right, bottom] = q.material.clip_edges;
+        let x = q.origin[0].max(left);
+        let y = q.origin[1].max(top);
+        let r = (q.origin[0] + q.axis_x[0]).min(right);
+        let b = (q.origin[1] + q.axis_y[1]).min(bottom);
+        (r > x && b > y && [x, y, r, b].into_iter().all(f32::is_finite)).then_some([x, y, r, b])
+    }
+
+    fn for_canvas_coverage(mut self) -> Self {
+        let material = &mut self.instance.material;
+        material.kind_texture_filter[2] = (material.kind_texture_filter[2] & QuadMaterial::FILTER_MASK) | 0x200;
+        self
+    }
     /// `bounds` and `clip` are pixel-space `[x, y, width, height]`. An empty clip suppresses the quad.
     fn screen(bounds: [f32; 4], color: [f32; 4], clip: Option<[f32; 4]>) -> Self {
         let [x, y, w, h] = bounds;
@@ -270,23 +304,6 @@ pub struct OrderedQuadStreamPass<'a> {
     pub clear: Option<wgpu::Color>,
 }
 
-#[derive(Clone, Debug)]
-pub enum OrderedPrimitive {
-    Quad(OrderedQuad),
-    Projected(ProjectedQuad),
-    Triangle(ProjectedTriangle),
-}
-
-impl OrderedPrimitive {
-    pub fn uses_glyph_atlas(&self) -> bool {
-        match self {
-            Self::Quad(quad) => quad.instance.material.is_glyph(),
-            Self::Projected(quad) => quad.uses_glyph_atlas(),
-            Self::Triangle(triangle) => triangle.instance.material.is_glyph(),
-        }
-    }
-}
-
 pub struct OrderedPassTrace<'a> {
     pub label: &'a str,
     pub writes: Option<wgpu::RenderPassTimestampWrites<'a>>,
@@ -320,6 +337,9 @@ pub struct OrderedQuadRenderer {
     glyph_layout: wgpu::BindGroupLayout,
     white_lightmap: LightMap2D,
     flat_normal: wgpu::BindGroup,
+    effect_pipelines: OnceLock<EffectPipelines>,
+    effect_scratch: std::sync::Mutex<Option<EffectScratch>>,
+    stencil_pipelines: StencilPipelines,
 }
 
 /// Whether an 8-bit presentation target requires manual sRGB encoding.
@@ -333,11 +353,16 @@ impl OrderedQuadRenderer {
         let shader = if textures.slots_per_page() > 1 {
             let bindless = shader.replace("sprite_tex: texture_2d<f32>", "sprite_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],")
+                .replace("textureSampleLevel(sprite_tex,", "textureSampleLevel(sprite_tex[in.texture_slot],")
                 .replace("textureLoad(sprite_tex,", "textureLoad(sprite_tex[in.texture_slot],")
                 .replace("normal_tex: texture_2d<f32>", "normal_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(normal_tex,", "textureSampleGrad(normal_tex[in.normal_params.x],")
                 .replace("textureLoad(normal_tex,", "textureLoad(normal_tex[in.normal_params.x],");
             format!("enable wgpu_binding_array;\n{DIRECTIONAL_BASIS_WGSL}\n{bindless}")
+        } else if textures.split_sampler_views {
+            let gl = shader.replace("textureSampleGrad(sprite_tex, nearest_clamp,", "textureSampleGrad(sprite_nearest_tex, nearest_clamp,")
+                .replace("textureSampleGrad(normal_tex, nearest_clamp,", "textureSampleGrad(normal_nearest_tex, nearest_clamp,");
+            format!("{DIRECTIONAL_BASIS_WGSL}\n@group(1) @binding(4) var sprite_nearest_tex: texture_2d<f32>;\n@group(3) @binding(4) var normal_nearest_tex: texture_2d<f32>;\n{gl}")
         } else {
             format!("{DIRECTIONAL_BASIS_WGSL}\n{shader}")
         };
@@ -362,7 +387,7 @@ impl OrderedQuadRenderer {
                 binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                 count: None,
-            }],
+            }, effect_texture_binding(2), effect_texture_binding(3)],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-layout"),
@@ -371,7 +396,8 @@ impl OrderedQuadRenderer {
         let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
         let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
         Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout,
-            white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures) }
+            white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures),
+            effect_pipelines: OnceLock::new(), effect_scratch: std::sync::Mutex::new(None), stencil_pipelines: StencilPipelines::default() }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -462,7 +488,7 @@ impl OrderedQuadRenderer {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
             } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
-                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, light_slice, &mut observer)
+                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, light_slice, false, &mut observer)
             {
                 break;
             }
@@ -485,67 +511,17 @@ impl OrderedQuadRenderer {
     pub fn render_primitives_lit_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>,
         lightmap: Option<&LightMap2D>, trace: Option<OrderedPassTrace<'_>>,
     ) -> OrderedQuadStats {
-        if frame.primitives.is_empty() && frame.clear.is_none() { return OrderedQuadStats::default(); }
-        let (label, writes, mut observer) = trace_parts(trace);
-        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
-        if frame.primitives.is_empty() { return OrderedQuadStats::default(); }
-        if observer.is_some() { pass.push_debug_group(label); }
-        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
-        let mut stats = OrderedQuadStats::default();
-        self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, frame.primitives, None, &mut observer);
-        if observer.is_some() { pass.pop_debug_group(); }
-        stats
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_primitives(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        normals: NormalPages<'_>, primitives: &[OrderedPrimitive], light_slice: Option<u8>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
-    ) -> bool {
-        for run in primitives.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b)) {
-            let stopped = match &run[0] {
-                OrderedPrimitive::Quad(_) => {
-                    pass.set_pipeline(&self.pipeline);
-                    let quads = run.iter().map(|item| match item {
-                        OrderedPrimitive::Quad(quad) => (quad.instance, true, quad.source),
-                        _ => unreachable!(),
-                    });
-                    let quads = quads.map(|(mut quad, count, source)| {
-                        if let Some(slice) = light_slice { quad.material.set_light_slice(slice); }
-                        (quad, count, source)
-                    });
-                    draw_instances(gpu, textures, pass, stats, normals, 4, quads, |quad| &mut quad.material, observer)
-                }
-                OrderedPrimitive::Projected(_) => {
-                    pass.set_pipeline(&self.projected_pipeline);
-                    let triangles = run.iter().flat_map(|item| match item {
-                        OrderedPrimitive::Projected(quad) => quad.triangles().enumerate().map(|(i, tri)| (tri, i == 0, quad.source)),
-                        _ => unreachable!(),
-                    });
-                    let triangles = triangles.map(|(mut triangle, count, source)| {
-                        if let Some(slice) = light_slice { triangle.material.set_light_slice(slice); }
-                        (triangle, count, source)
-                    });
-                    draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
-                }
-                OrderedPrimitive::Triangle(_) => {
-                    pass.set_pipeline(&self.projected_pipeline);
-                    let triangles = run.iter().map(|item| match item {
-                        OrderedPrimitive::Triangle(triangle) => {
-                            let mut instance = triangle.instance;
-                            if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
-                            (instance, true, triangle.source)
-                        }
-                        _ => unreachable!(),
-                    });
-                    draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
-                }
-            };
-            if stopped { return true; }
-        }
-        false
+        self.render_canvas_primitives(gpu, encoder, textures, frame, lightmap, trace).0
     }
 
     fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) -> NormalPages<'_> {
+        self.bind_shared_with_masks(gpu, textures, pass, space, glyph_atlas, lightmap, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bind_shared_with_masks(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace,
+        glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>, masks: Option<&(wgpu::TextureView, Option<wgpu::TextureView>)>,
+    ) -> NormalPages<'_> {
         let lightmap = lightmap.unwrap_or(&self.white_lightmap);
         let uniform = ordered_uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
@@ -554,12 +530,19 @@ impl OrderedQuadRenderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(glyph_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(lightmap.view()) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(masks.map_or_else(|| textures.white_view(), |masks| &masks.0)) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(masks.and_then(|masks| masks.1.as_ref()).unwrap_or_else(|| textures.white_view())) },
             ],
         });
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);
         NormalPages { directional: lightmap.layer_stride() == 4, fallback: &self.flat_normal }
     }
+}
+
+fn effect_texture_binding(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None,
+        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } }
 }
 
 fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::RenderPassTimestampWrites<'_>>, Option<&mut dyn OrderedDrawObserver>) {

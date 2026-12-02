@@ -3,7 +3,7 @@ use crate::{
     DebugResumeAction, DebugTransport, ScriptDebugCommand, ScriptDebugEvent, StatementSite,
 };
 use rquickjs::ArrayBufferSource;
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::{Arc, mpsc}};
+use std::{cell::Cell, collections::HashMap, rc::{Rc, Weak}, sync::{Arc, mpsc}};
 
 /// JS receives an immutable view while Rust updates cells on the owning VM thread.
 #[derive(Clone)]
@@ -63,6 +63,7 @@ pub(crate) struct Control {
     pub step: Option<RunningStep>,
     pub exceptions: DebugExceptionMode,
     pub flag: Bitmap,
+    reload_flags: Vec<Weak<[Cell<u8>]>>,
     pub modules: HashMap<u32, ModuleState>,
     by_path: HashMap<String, u32>,
     requested: HashMap<String, Vec<DebugBreakpoint>>,
@@ -75,7 +76,7 @@ impl Control {
     pub fn new(transport: Option<DebugTransport>) -> Self {
         Self {
             transport, attached: true, pause: false, stopped: false, step: None, exceptions: DebugExceptionMode::None,
-            flag: Bitmap::new(1), modules: HashMap::new(), by_path: HashMap::new(), requested: HashMap::new(),
+            flag: Bitmap::new(1), reload_flags: Vec::new(), modules: HashMap::new(), by_path: HashMap::new(), requested: HashMap::new(),
             bound: HashMap::new(), condition_notices: Default::default(), next_site: 1,
         }
     }
@@ -125,13 +126,42 @@ impl Control {
         for (index, site) in info.sites.iter().enumerate() { site_order[(site.id - base) as usize] = index; }
         self.next_site = base.checked_add(info.sites.len().max(1) as u32).expect("debug site ID exhausted");
         let info = Arc::new(info);
+        self.install_module(base, ModuleState { bitmap: Bitmap::new(info.sites.len().max(1)), info, site_order });
+    }
+
+    fn install_module(&mut self, base: u32, state: ModuleState) {
+        let info = state.info.clone();
         if let Some(previous) = self.by_path.insert(info.path.clone(), base) { self.clear_module(previous); }
-        self.modules.insert(base, ModuleState { bitmap: Bitmap::new(info.sites.len().max(1)), info: info.clone(), site_order });
+        self.modules.insert(base, state);
         self.send(ScriptDebugEvent::ModuleDeclared(info.clone()));
         if let Some(requests) = self.requested.get(&info.path).cloned() {
             let bindings = self.set_breakpoints(info.path.clone(), requests);
             self.send(ScriptDebugEvent::BreakpointsChanged { path: info.path.clone(), bindings });
         }
+    }
+
+    pub fn publish_stage(&mut self, stage: &mut Self, removed: &[String]) {
+        for path in removed.iter().filter(|path| !stage.by_path.contains_key(*path)) {
+            let Some(base) = self.by_path.remove(path) else { continue; };
+            self.clear_module(base);
+            self.modules.remove(&base);
+            self.send(ScriptDebugEvent::ModuleRemoved { path: path.clone() });
+            if let Some(requests) = self.requested.get(path).cloned() {
+                let bindings = self.set_breakpoints(path.clone(), requests);
+                self.send(ScriptDebugEvent::BreakpointsChanged { path: path.clone(), bindings });
+            }
+        }
+        self.next_site = stage.next_site;
+        let mut modules = stage.modules.drain().collect::<Vec<_>>();
+        modules.sort_unstable_by_key(|(base, _)| *base);
+        for (base, module) in modules {
+            let previous = self.by_path.get(&module.info.path).copied();
+            self.install_module(base, module);
+            if let Some(previous) = previous { self.modules.remove(&previous); }
+        }
+        self.reload_flags.retain(|flag| flag.strong_count() != 0);
+        self.reload_flags.push(Rc::downgrade(&stage.flag.0));
+        self.refresh_flag();
     }
 
     fn set_breakpoints(&mut self, path: String, requests: Vec<DebugBreakpoint>) -> Vec<DebugBreakpointBinding> {
@@ -167,7 +197,9 @@ impl Control {
     }
 
     pub fn refresh_flag(&self) {
-        self.flag.set(0, self.attached && (self.pause || self.step.is_some() || self.exceptions != DebugExceptionMode::None));
+        let enabled = self.attached && (self.pause || self.step.is_some() || self.exceptions != DebugExceptionMode::None);
+        self.flag.set(0, enabled);
+        for flag in self.reload_flags.iter().filter_map(Weak::upgrade) { flag[0].set(u8::from(enabled)); }
     }
 
     pub fn resume(&mut self, action: DebugResumeAction, depth: usize) {

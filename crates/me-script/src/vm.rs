@@ -26,7 +26,11 @@ pub struct QuickJsVm {
 
 impl QuickJsVm {
     pub fn new() -> Result<Self, ScriptError> {
-        let mut vm = Self::with_memory_limit(128 * 1024 * 1024)?;
+        Self::configured(128 * 1024 * 1024)
+    }
+
+    pub(crate) fn configured(bytes: usize) -> Result<Self, ScriptError> {
+        let mut vm = Self::with_memory_limit(bytes)?;
         vm.install_sdk_constants()?;
         vm.install_host()?;
         vm.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
@@ -76,6 +80,9 @@ impl QuickJsVm {
         if let Some(debug) = &self.script.debug { debug.poll(); }
         let result = self.watchdog.run(&self.runtime, path, call);
         if let Some(debug) = &self.script.debug { debug.finish_call(); }
+        if result.is_ok() && self.script.is_reload_candidate() && self.runtime.is_job_pending() {
+            return Err(ScriptFault::new(ScriptFaultKind::ModuleEval, path, "hot reload requires synchronous execution and an empty job queue"));
+        }
         result
     }
 

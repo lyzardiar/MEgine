@@ -59,6 +59,7 @@ pub fn attach_active_popover(
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::ParticleCollisionLayers => return crate::inspector_particle_2d::collision::popup::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
@@ -76,7 +77,8 @@ pub fn attach_active_popover(
             (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
-            let anchor = if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
+            let anchor = if let Some(anchor) = crate::inspector_2d::inspector_ui_mask_actions::picker_anchor(state, picker) { anchor }
+                else if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
                 else if picker.starts_with("RigSourceMore_") { "Slot_RigSourceSprite" }
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
@@ -342,6 +344,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
+                Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",

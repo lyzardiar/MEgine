@@ -12,6 +12,7 @@ pub mod auto_layout;
 pub mod canvas_clip;
 pub mod canvas_font;
 pub mod canvas_group_math;
+pub mod image_mask;
 pub mod dock;
 mod dock_presets;
 pub mod focus_nav;

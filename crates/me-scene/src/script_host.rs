@@ -110,6 +110,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         world.get::<SpriteRenderer>(entity).map(|sprite| sprite.order_in_layer)
     }
 
+    fn get_sprite_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
+        world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color)
+    }
+
     fn set_text(&self, world: &mut World, entity: Entity, value: String) {
         if let Some(mut text) = world.get_mut::<UiText>(entity) { text.text = value; }
     }
@@ -302,6 +306,7 @@ impl ScriptHostAdapter for SceneScriptHost {
             AnimationPaused(false) => {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.resume_player(entity); }
             }
+            ReplayAnimation => AnimationRuntime2D::restart_player(world, entity),
             LightIntensity2D(intensity) => {
                 if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
             }

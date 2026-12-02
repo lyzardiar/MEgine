@@ -11,6 +11,7 @@ use std::{fmt, sync::Arc, time::Instant};
 
 mod graph_report;
 pub use graph_report::*;
+mod ordered;
 mod timing;
 pub use timing::{GpuTimingMode, TimestampUnavailable};
 use timing::PassTiming;
@@ -37,7 +38,7 @@ impl FrameDebugTarget {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub enum InspectAttachmentKind { #[default] Color0, Depth, Color1, Color2, Color3 }
+pub enum InspectAttachmentKind { #[default] Color0, Depth, Color1, Color2, Color3, Stencil }
 
 impl InspectAttachmentKind {
     const DIRECTIONAL: [Self; 3] = [Self::Color1, Self::Color2, Self::Color3];
@@ -64,6 +65,8 @@ pub struct FrameDebugPreviewOptions {
 
 pub use FrameDebugPreviewOptions as PreviewOptions;
 
+pub use crate::frame_debug_preview::CANVAS_STENCIL_PALETTE;
+
 impl FrameDebugPreviewOptions {
     fn effective(mut self, kind: InspectAttachmentKind) -> Self {
         self.attachment = kind;
@@ -82,6 +85,7 @@ impl FrameDebugPreviewOptions {
                     self.depth = if max > min { DepthMapping::AutoContrast { min, max } } else { DepthMapping::default() };
                 }
             }
+            InspectAttachmentKind::Stencil => return Self { attachment: kind, ..Default::default() },
         }
         self
     }
@@ -108,6 +112,8 @@ pub struct StencilAttachmentMeta {
     pub format: String,
     pub clear: Option<u32>,
     pub stored: bool,
+    #[serde(default)]
+    pub inspectable: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -162,6 +168,10 @@ pub struct PipelineStateSummary {
     pub topology: Option<String>,
     pub target_size: [u32; 2],
     pub bindings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stencil_reference: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stencil_write_mask: Option<u8>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -217,6 +227,13 @@ pub struct FrameCaptureReport {
     pub render_graph: RenderGraphCaptureState,
     #[serde(default)]
     pub unmapped_pass_indices: Vec<u32>,
+}
+
+impl FrameCaptureReport {
+    pub fn canvas_mask_stencil(&self) -> Option<&StencilAttachmentMeta> {
+        self.passes.iter().filter_map(|pass| pass.stencil_target.as_ref())
+            .find(|stencil| stencil.inspectable && stencil.name == me_gpu::CanvasMaskStencil::NAME)
+    }
 }
 
 #[derive(Clone)]
@@ -398,7 +415,8 @@ impl SceneRenderer {
         if !session.resources_valid(self) { return Err(FrameDebugError::ResourcesChanged); }
         if session.inputs.overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
         let event = session.report.events.get(step as usize).ok_or(FrameDebugError::StepOutOfRange { step, last: session.last_step() })?;
-        let kind = event.preferred_attachment(options.attachment).ok_or(FrameDebugError::MissingAttachment(step))?;
+        let kind = if options.attachment == InspectAttachmentKind::Stencil && session.report.canvas_mask_stencil().is_some() { Some(InspectAttachmentKind::Stencil) }
+            else { event.preferred_attachment(options.attachment) }.ok_or(FrameDebugError::MissingAttachment(step))?;
         let options = options.effective(kind);
         if session.last_preview != Some((step, options)) {
             session.last_preview = None;
@@ -406,6 +424,7 @@ impl SceneRenderer {
             session.preview.error = None;
             session.inputs.encode(self, overlay, CaptureRun::Replay { step, options, preview: &mut session.preview });
             if let Some(error) = session.preview.error.take() { return Err(FrameDebugError::InvalidPreview(error)); }
+            if kind == InspectAttachmentKind::Stencil && session.preview.attachment().is_none() { session.preview.clear_stencil(&self.gpu); }
             if session.preview.attachment().is_none() { return Err(FrameDebugError::MissingAttachment(step)); }
             session.last_preview = Some((step, options));
         }
@@ -431,6 +450,7 @@ impl FrameTrace<'_, '_> {
         let inspectable_attachments = [
             attach(&pass.color_target).then_some(InspectAttachmentKind::Color0),
             attach(&pass.depth_target).then_some(InspectAttachmentKind::Depth),
+            pass.stencil_target.as_ref().is_some_and(|data| data.inspectable).then_some(InspectAttachmentKind::Stencil),
         ].into_iter().flatten().chain(pass.directional_targets.iter().flatten().zip(InspectAttachmentKind::DIRECTIONAL)
             .filter_map(|(target, kind)| target.inspectable.then_some(kind))).collect();
         let mut state = state();
@@ -483,7 +503,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
             directional_targets: pass.directional_colors.as_ref().map(|colors| std::array::from_fn(|i| color_meta(&colors[i]))),
             depth_target: pass.depth.as_ref().map(|a| attachment_meta(a, InspectAttachmentKind::Depth, AttachmentLoad::ClearDepth)),
             stencil_target: pass.stencil.as_ref().map(|a| StencilAttachmentMeta { name: a.name.into(), size: a.size,
-                format: format!("{:?}", a.format), stored: a.ops.store == wgpu::StoreOp::Store,
+                format: format!("{:?}", a.format), stored: a.ops.store == wgpu::StoreOp::Store, inspectable: a.inspectable_view().is_some(),
                 clear: match a.ops.load { wgpu::LoadOp::Clear(value) => Some(value), _ => None } }),
             event_range: (self.cursor.next_event(), self.cursor.next_event()), gpu_time_ms: None, cpu_encode_us: 0.0,
             reads, writes });
@@ -513,24 +533,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         }, event.cpu_encode_us);
     }
     fn ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
-        let projected = draw.vertices.end == 3;
-        let pipeline = if projected { "me-gpu-ordered-projected-pipeline" } else { "me-gpu-ordered-quad-pipeline" };
-        let event = self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },
-            stage, pipeline, || {
-                let [solid_quads, sprite_quads, glyph_quads, missing_quads] = draw.quads_by_kind;
-                EventSourceSummary::QuadBatch { space: if stage == "world_sprite_batch" { "World".into() } else { "Screen".into() },
-                    texture_page: draw.texture_page, normal_texture_page: draw.normal_texture_page,
-                    instance_count: draw.instances.end - draw.instances.start, solid_quads, sprite_quads, glyph_quads, missing_quads }
-            }, || PipelineStateSummary { blend_mode: "Alpha".into(), topology: Some(if projected { "TriangleList" } else { "TriangleStrip" }.into()),
-                bindings: ["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()].into_iter()
-                    .chain(draw.normal_texture_page.map(|page| format!("Sprite normal texture page {page}"))).collect(),
-                ..Default::default() }, draw.cpu_encode_us);
-        if let Some(event) = event {
-            event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
-                instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
-                sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
-            }).collect();
-        }
+        self.record_ordered_draw(stage, draw);
     }
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
         match &mut self.run {
@@ -540,10 +543,11 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
                 pass.cpu_encode_us = self.pass_started.take().unwrap().elapsed().as_secs_f64() * 1_000_000.0;
                 report.total_cpu_encode_us += pass.cpu_encode_us;
             }
-            CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() => {
+            CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() || options.attachment == InspectAttachmentKind::Stencil => {
                 let view = match options.attachment {
                     InspectAttachmentKind::Color0 => pass.color.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
                     InspectAttachmentKind::Depth => pass.depth.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
+                    InspectAttachmentKind::Stencil => pass.stencil.as_ref().and_then(|a| a.inspectable_view()),
                     kind => InspectAttachmentKind::DIRECTIONAL.iter().position(|&candidate| candidate == kind)
                         .and_then(|i| pass.directional_colors.as_ref()?.get(i)).filter(|a| inspectable(a, kind)).map(|a| a.view),
                 };
@@ -577,6 +581,7 @@ fn inspectable<T>(attachment: &DebugAttachment<'_, T>, kind: InspectAttachmentKi
             | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba16Float
             | wgpu::TextureFormat::R16Float | wgpu::TextureFormat::R8Unorm | wgpu::TextureFormat::R32Float),
         InspectAttachmentKind::Depth => matches!(attachment.format(), wgpu::TextureFormat::Depth32Float | wgpu::TextureFormat::Depth24Plus | wgpu::TextureFormat::Depth16Unorm),
+        InspectAttachmentKind::Stencil => false,
     }
 }
 

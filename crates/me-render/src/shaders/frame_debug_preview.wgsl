@@ -6,11 +6,13 @@ struct PreviewUniform {
     range_min: f32,
     range_max: f32,
     decode_srgb: u32,
+    stencil_palette: array<vec4f, 9>,
 }
 
 @group(0) @binding(0) var<uniform> preview: PreviewUniform;
 @group(0) @binding(1) var color_source: texture_2d<f32>;
 @group(0) @binding(2) var depth_source: texture_depth_2d;
+@group(0) @binding(3) var stencil_source: texture_2d<u32>;
 
 @vertex fn vs_main(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
     let corners = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -50,4 +52,9 @@ fn nearest(position: vec2f, dimensions: vec2u) -> vec2i {
         value = low * z / mix(high, low, z);
     }
     return vec4f(vec3f(value), 1.0);
+}
+
+@fragment fn fs_stencil(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let stencil = textureLoad(stencil_source, nearest(position.xy, textureDimensions(stencil_source)), 0).r;
+    return preview.stencil_palette[min(stencil, 8u)];
 }

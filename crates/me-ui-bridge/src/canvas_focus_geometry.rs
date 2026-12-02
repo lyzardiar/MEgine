@@ -9,6 +9,11 @@ use me_ui::rect_layout::{CanvasRect, intersect_rect};
 impl CanvasFrame {
     pub fn clipped_screen_rect(&self, entity: Entity) -> Option<UiRect> {
         let node = self.node(entity)?;
+        let visible = self.clipped_node_rect(node)?;
+        self.mask_visible(node, visible).then_some(visible)
+    }
+
+    pub(crate) fn clipped_node_rect(&self, node: &CanvasNode) -> Option<UiRect> {
         let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
         self.clipped_paint_rect(node, rect)
     }

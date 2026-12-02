@@ -33,17 +33,20 @@ pub(super) fn spawn(world: &mut World, local: LocalTransform, sibling_index: u32
 
 pub(super) fn apply(world: &mut World, entity_bits: u64, edit: &ParticleEdit) -> Result<InverseOp, TxError> {
     let entity = entity_from_bits(entity_bits)?;
-    let Ok(mut target) = world.get_entity_mut(entity) else { return Err(TxError::UnknownEntity(entity_bits)); };
+    let Ok(target) = world.get_entity(entity) else { return Err(TxError::UnknownEntity(entity_bits)); };
     let previous = target.get::<ParticleSystem2D>();
     edit.validate(entity_bits, previous.is_some())?;
     let next = match edit {
         ParticleEdit::Attach => Some(ParticleSystem2D::default()),
         ParticleEdit::Replace(settings) if previous == Some(settings.as_ref()) => return Ok(InverseOp::Noop),
-        ParticleEdit::Replace(settings) => Some(settings.as_ref().clone()),
+        ParticleEdit::Replace(settings) => {
+            crate::particle_references::validate_edit(world, entity, previous, settings, |target| world.get::<ParticleSystem2D>(target))?;
+            Some(settings.as_ref().clone())
+        }
         ParticleEdit::Remove => None,
     };
     let previous = previous.cloned().map(Box::new);
-    exchange(&mut target, next);
+    exchange(&mut world.entity_mut(entity), next);
     Ok(InverseOp::RestoreParticle(entity, previous))
 }
 
@@ -145,6 +148,37 @@ mod tests {
         log.redo(&mut world).unwrap();
         assert!(changed(&world));
         assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&updated));
+    }
+
+    #[test]
+    fn collision_toggle_restores_the_preconfigured_emitter_in_one_undo_and_redo() {
+        let mut world = World::new();
+        let mut initial = ParticleSystem2D::default();
+        initial.collision.collides_with = 1 << 31;
+        initial.collision.restitution = 0.8;
+        let emitter = world.spawn(initial.clone()).id();
+        let mut enabled = initial.clone();
+        enabled.collision.enabled = true;
+        let mut log = TransactionLog::default();
+
+        let apply = |settings| batch(vec![replace(emitter, settings)]);
+        assert_ne!(log.apply(&mut world, apply(enabled.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+        assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&enabled));
+
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&initial));
+        assert_eq!(log.apply(&mut world, apply(initial.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+        let mut invalid = initial.clone();
+        invalid.collision.max_bounces_per_step = 0;
+        assert!(matches!(log.apply(&mut world, apply(invalid)),
+            Err(TxError::InvalidParticleSettings { source, .. }) if source.field == "collision.max_bounces_per_step"));
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&initial));
+        assert_eq!((log.undo_len(), log.redo_len()), (0, 1));
+
+        log.redo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&enabled));
+        assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
     }
 
     #[test]

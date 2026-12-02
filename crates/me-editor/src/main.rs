@@ -1,4 +1,4 @@
-//! MEngine v2 Pure-Rust Native Editor (`me-editor` · Unity-Aligned Workspace).
+//! MEngine v2 Pure-Rust Native Editor (`me-editor` 路 Unity-Aligned Workspace).
 //! Built 100% on `me-ui` + `me-gpu` + `me-render` + `me-physics` + `me-audio` + `me-anim` + `me-agent`.
 
 mod agent_panel;
@@ -36,9 +36,13 @@ mod headless_font_assets;
 mod inspector_font_ui;
 mod game_input;
 mod game_nav_bridge;
+mod screen_reader;
+mod headless_screen_reader;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_anim2d_events;
+mod headless_canvas_graphic_effects;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -69,6 +73,7 @@ mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
+mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
@@ -109,6 +114,8 @@ mod scene_camera;
 mod scene_document;
 mod scene_ops;
 mod script_debug_ui;
+mod script_hot_reload;
+mod headless_script_hot_reload;
 mod sprite_importer;
 #[cfg(test)]
 mod sprite_normal_tests;
@@ -185,7 +192,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-        .add_plugin(me_vfx::ParticlePlugin2D)
+        .add_plugin(me_scene::SceneParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
@@ -197,12 +204,21 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
 
 pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
     let info = gpu.adapter.get_info();
-    format!("{:?} · {}", info.backend, info.name)
+    format!("{:?} 路 {}", info.backend, info.name)
 }
 
 const RESIZE_BAND: f64 = 5.0;
 
+enum EditorUserEvent {
+    #[cfg(windows)]
+    ScreenReader(screen_reader::windows::Event),
+}
+
 struct NativeEditorRunner {
+    #[cfg(windows)]
+    screen_reader: Option<screen_reader::windows::WindowScreenReader>,
+    #[cfg(windows)]
+    event_proxy: winit::event_loop::EventLoopProxy<EditorUserEvent>,
     app: App,
     startup_scene: Option<std::path::PathBuf>,
     startup_error: Option<me_project::ProjectError>,
@@ -271,7 +287,7 @@ impl NativeEditorRunner {
     }
 }
 
-impl ApplicationHandler for NativeEditorRunner {
+impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -280,10 +296,17 @@ impl ApplicationHandler for NativeEditorRunner {
             .with_title("MEngine")
             .with_decorations(false)
             .with_inner_size(winit::dpi::LogicalSize::new(1600u32, 900u32));
+        #[cfg(windows)]
+        let attrs = attrs.with_visible(false);
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
+        #[cfg(windows)]
+        {
+            self.screen_reader = Some(screen_reader::windows::WindowScreenReader::new(event_loop, &window, self.event_proxy.clone()));
+            window.set_visible(true);
+        }
         self.editor_state.game_window_focus(&mut self.app, window.has_focus());
         let size = window.inner_size();
         let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
@@ -329,7 +352,26 @@ impl ApplicationHandler for NativeEditorRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(windows)]
+        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
         script_debug_ui::route_window_event(self, event_loop, event);
+        #[cfg(windows)]
+        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
+            reader.refresh_gate(window, &self.editor_state, &self.app, self.last_tree.as_ref());
+        }
+    }
+
+    #[cfg(windows)]
+    fn user_event(&mut self, _: &ActiveEventLoop, event: EditorUserEvent) {
+        use screen_reader::windows::Event;
+        let EditorUserEvent::ScreenReader(event) = event;
+        let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) else { return; };
+        match event {
+            Event::Lifecycle(id) if window.id() == id => reader.lifecycle(),
+            Event::Request(id, activation, request) if window.id() == id => reader.queue(activation, request),
+            _ => return,
+        }
+        window.request_redraw();
     }
 }
 
@@ -341,10 +383,12 @@ impl NativeEditorRunner {
                 event_loop.exit();
             }
             WindowEvent::Focused(true) => {
+                script_hot_reload::focus_changed(&mut self.editor_state);
                 self.editor_state.game_window_focus(&mut self.app, true);
                 self.editor_state.reload_prefab_sources(&mut self.app);
             }
             WindowEvent::Focused(false) => {
+                script_hot_reload::focus_changed(&mut self.editor_state);
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
                     crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -458,6 +502,8 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
+                    script_debug_ui::frame_unwound(&mut self.editor_state, &mut self.app);
+                    script_hot_reload::poll(&mut self.editor_state, &mut self.app);
                     crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                     self.editor_state.tile_preview_clock.hold();
                     return;
@@ -472,6 +518,19 @@ impl NativeEditorRunner {
                     font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
+                    #[cfg(windows)]
+                    if self.screen_reader.as_ref().is_some_and(screen_reader::windows::WindowScreenReader::has_pending) {
+                        self.editor_state.sync_game_lifecycle(&mut self.app);
+                        comp.canvas.sync_mask_assets(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                        self.editor_state.refresh_canvas_reference(&mut self.app);
+                    }
+                    #[cfg(windows)]
+                    self.editor_state.flush_game_input_frame_with(&mut self.app, frame_dt_ms * 0.001, gamepads, window, |state, canvas, world, output| {
+                        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
+                            reader.drain(window, state, canvas, world, self.last_tree.as_ref(), output);
+                        }
+                    });
+                    #[cfg(not(windows))]
                     self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     state::audio::production::report_listener_warning(&mut self.editor_state, &mut self.app);
@@ -485,7 +544,7 @@ impl NativeEditorRunner {
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
-                    particle_preview::sync(&mut self.editor_state, &self.app, now);
+                    particle_preview::sync(&mut self.editor_state, &mut self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
@@ -499,6 +558,10 @@ impl NativeEditorRunner {
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
+                    #[cfg(windows)]
+                    if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
+                        reader.publish(window, &self.editor_state, &self.app, Some(&tree));
+                    }
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
                     if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
@@ -566,6 +629,11 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_script_hot_reload::run_if_requested(&args) { return; }
+    if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
         return;
@@ -637,6 +705,13 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Animation Event Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if headless_canvas::anim2d::run_if_requested(&args) || headless_canvas::run_if_requested(&args) { return; }
     if args.iter().any(|a| a == "--verify-urp-materials") {
         if let Err(error) = headless_urp::verify(&args) {
@@ -661,7 +736,7 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics {
@@ -672,15 +747,24 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
             return Err(err);
         }
         app.tick_edit_only();
+        if let Some(options) = screen_reader && let Err(error) = headless_screen_reader::run(&mut app, &mut state, &options) {
+            let error = me_project::ProjectError::at("CaptureFailed", &options.report, error);
+            if let Err(report_error) = reporter.failed(&error) { eprintln!("{report_error}"); }
+            return Err(error);
+        }
         return reporter.ready();
     }
-    let event_loop = EventLoop::new().map_err(|err| {
+    let event_loop = EventLoop::<EditorUserEvent>::with_user_event().build().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
         err
     })?;
     state.script_debug.enable_native_controls();
     let mut runner = NativeEditorRunner {
+        #[cfg(windows)]
+        screen_reader: None,
+        #[cfg(windows)]
+        event_proxy: event_loop.create_proxy(),
         app: build_editor_app(false),
         startup_scene,
         startup_reporter: reporter,

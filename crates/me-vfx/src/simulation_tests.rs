@@ -1,4 +1,5 @@
 use super::*;
+use crate::{ParticleSimulationSpace, sampling::sample_birth};
 use crate::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
 use crate::ParticleBurst;
 use crate::sampling::sample_unit;
@@ -78,7 +79,7 @@ fn flipbook_fixture_b_consumes_dropped_ordinals_and_keeps_painter_order() {
         simulation.sync_inputs([input(1, 0, &config)]);
         for (index, ((requested, spawned, expired, dropped_capacity, alive), frames)) in stats.into_iter().zip(expected).enumerate() {
             simulation.step();
-            assert_eq!(simulation.stats(1), Some(ParticleStats2D { requested, spawned, expired, dropped_capacity, alive }));
+            assert_eq!(simulation.stats(1), Some(ParticleStats2D { requested, spawned, expired, dropped_capacity, alive, ..Default::default() }));
             let quads = simulation.quads(1);
             let actual: Vec<_> = quads.iter().map(|quad| (quad.ordinal, quad.frame_index.unwrap())).collect();
             assert_eq!(actual.as_slice(), frames, "{mode:?} F{}", index + 1);
@@ -312,10 +313,10 @@ fn hierarchy_preorder_reuses_global_capacity_after_all_expirations() {
     simulation.sync_inputs([input(300, 20, &second), input(200, 10, &first)]);
     assert_eq!(simulation.emitters().map(|emitter| emitter.key).collect::<Vec<_>>(), [200, 300]);
     simulation.step();
-    assert_eq!(simulation.stats(200), Some(ParticleStats2D { requested: 3, spawned: 3, expired: 0, dropped_capacity: 0, alive: 3 }));
-    assert_eq!(simulation.stats(300), Some(ParticleStats2D { requested: 3, spawned: 1, expired: 0, dropped_capacity: 2, alive: 1 }));
+    assert_eq!(simulation.stats(200), Some(ParticleStats2D { requested: 3, spawned: 3, expired: 0, dropped_capacity: 0, alive: 3, ..Default::default() }));
+    assert_eq!(simulation.stats(300), Some(ParticleStats2D { requested: 3, spawned: 1, expired: 0, dropped_capacity: 2, alive: 1, ..Default::default() }));
     simulation.step();
-    assert_eq!(simulation.stats(200), Some(ParticleStats2D { requested: 5, spawned: 4, expired: 0, dropped_capacity: 1, alive: 4 }));
+    assert_eq!(simulation.stats(200), Some(ParticleStats2D { requested: 5, spawned: 4, expired: 0, dropped_capacity: 1, alive: 4, ..Default::default() }));
     assert_eq!(simulation.quads(200).last().unwrap().ordinal, 3);
     assert_eq!(simulation.stats(300).unwrap().expired, 1);
 }
@@ -455,7 +456,7 @@ fn non_finite_motion_reclaims_particles_before_new_requests() {
     assert_eq!(simulation.quads(1)[0].ordinal, 0);
     simulation.step();
     assert_eq!(simulation.emitter(1).unwrap().diagnostic, Some(&ParticleDiagnostic2D::NonFiniteState));
-    assert_eq!(simulation.stats(1), Some(ParticleStats2D { requested: 2, spawned: 2, expired: 0, dropped_capacity: 0, alive: 1 }));
+    assert_eq!(simulation.stats(1), Some(ParticleStats2D { requested: 2, spawned: 2, expired: 0, dropped_capacity: 0, alive: 1, ..Default::default() }));
     assert_eq!(simulation.quads(1)[0].ordinal, 1);
 }
 

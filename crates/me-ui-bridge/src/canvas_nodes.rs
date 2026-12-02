@@ -8,7 +8,7 @@ use crate::canvas_projection::{CanvasProjection, bounds, paint_geometry};
 use crate::{CanvasControlDiagnostic, CanvasControlIssue};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2};
-use me_scene::{CanvasRenderMode, RectMask2D, RectTransform, UiButton, UiCanvas, UiImage, UiInputField, UiText};
+use me_scene::{CanvasRenderMode, RectMask2D, RectTransform, UiButton, UiCanvas, UiImage, UiInputField, UiMask, UiText};
 use me_ui::UiRect;
 use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasRect, intersect_rect};
@@ -21,7 +21,7 @@ impl CanvasFrame {
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
         let mut stack = vec![Branch {
             entity: root.entity, parent_local: root.local_rect, parent_logical: root.local_rect, plane_from_parent: Mat3::IDENTITY,
-            clip: Some(root.projection.visible), chain: None, button: None, input: None, receiver: None, legacy: overlay, clipped_out: false, plane_clip: None,
+            clip: Some(root.projection.visible), chain: None, hit_mask: None, depth: 0, button: None, input: None, receiver: None, legacy: overlay, clipped_out: false, plane_clip: None,
         }];
         while let Some(branch) = stack.pop() {
             let entity = branch.entity;
@@ -39,7 +39,8 @@ impl CanvasFrame {
             if is_root || authored_rect.is_some() {
                 let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
                 if authored_rect.is_some_and(|rect| !rect_is_finite(rect)) {
-                    self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidCanvasTransform);
+                    let reason = if world.get::<UiMask>(entity).is_some_and(|mask| mask.enabled) { CanvasIssue::InvalidMaskGeometry } else { CanvasIssue::InvalidCanvasTransform };
+                    self.report(world, view.id, root.entity, entity, authored, reason);
                     continue;
                 }
                 let axis_aligned = branch.legacy && angle == 0.0;
@@ -104,16 +105,36 @@ impl CanvasFrame {
                     child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask.is_none());
                 }
                 child.legacy = axis_aligned;
-                self.node_indices.insert(entity, self.nodes.len());
-                self.nodes.push(CanvasNode {
+                let mut node = CanvasNode {
                     entity, canvas: root.entity, logical_rect, parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
                     target_rect, clip, clip_chain: branch.chain, children_clip_chain: child.chain, children_clipped_out: child.clipped_out,
-                    clipped_out: branch.clipped_out,
+                    clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
                     target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
-                });
+                };
+                if !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
+                    if !mask.alpha_cutoff.is_finite() {
+                        self.report(world, view.id, root.entity, entity, authored, CanvasIssue::InvalidMaskCutoff);
+                    }
+                    match self.build_mask(world, &node, image, *mask) {
+                        Ok(Some(index)) => {
+                            node.hit_mask = Some(index);
+                            node.stencil_depth += 1;
+                            child.hit_mask = node.hit_mask;
+                            child.depth = node.stencil_depth;
+                        }
+                        result => {
+                            if let Err(reason) = result { self.report(world, view.id, root.entity, entity, authored, reason); }
+                            node.clipped_out = true;
+                            child.clipped_out = true;
+                            node.children_clipped_out = true;
+                        }
+                    }
+                }
+                self.node_indices.insert(entity, self.nodes.len());
+                self.nodes.push(node);
                 if let Some(group) = self.auto_layout.groups.get_mut(&entity) { group.clipped = child.chain.is_some(); }
             }
             self.owners.insert(entity, root.entity);
@@ -134,6 +155,8 @@ struct Branch {
     plane_from_parent: Mat3,
     clip: Option<UiRect>,
     chain: Option<ClipChainId>,
+    hit_mask: Option<usize>,
+    depth: u8,
     button: Option<Entity>,
     input: Option<Entity>,
     receiver: Option<Entity>,

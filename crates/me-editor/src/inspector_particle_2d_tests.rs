@@ -300,7 +300,7 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
     let emitter = editor.attach_fixture(ParticleSystem2D {
         bursts: vec![ParticleBurst::default()], shape: ParticleShape::Disk { inner_radius: 0.0, radius: 0.5 }, ..Default::default()
     });
-    editor.state.particle_inspector.folds = [true; 7];
+    editor.state.particle_inspector.folds = [true; FOLDS.len()];
     editor.state.particle_inspector.issue = Some(Issue::new("bursts[0].time_seconds", "must be smaller than the configured particle emission duration"));
     for width in [200.0, 259.0, 260.0, 299.0, 300.0] {
         let mut tree = UiTree::new();
@@ -597,3 +597,5 @@ fn flipbook_static_geometry_hits_and_rebind_preserves_a_missing_reference() {
     editor.click("Particle2DFlipbookSetEmpty_1");
     assert!(editor.settings().flipbook.frames[1].is_empty());
 }
+#[path = "inspector_particle_2d_collision_tests.rs"] mod collision_tests;
+#[path = "inspector_particle_2d_sub_emitter_tests.rs"] mod sub_emitter_tests;

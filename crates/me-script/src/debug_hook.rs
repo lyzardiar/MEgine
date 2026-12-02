@@ -5,12 +5,14 @@ use crate::{
     debug_rewrite::{DEBUG_GLOBAL, rewrite_script_module}, debug_watchdog::Watchdog,
 };
 use rquickjs::{ArrayBuffer, Ctx, Exception, Function, Module, Object, Persistent, TypedArray, Value, module::Declared, object::Property};
-use std::{cell::{Cell, RefCell}, collections::HashMap, rc::{Rc, Weak}, sync::mpsc, time::{Duration, Instant}};
+use std::{cell::{Cell, OnceCell, RefCell}, collections::HashMap, rc::{Rc, Weak}, sync::mpsc, time::{Duration, Instant}};
 
 const KEEP_ALIVE: Duration = Duration::from_millis(16);
 
 pub(crate) struct DebugRuntime {
-    control: RefCell<Control>,
+    local_control: Rc<RefCell<Control>>,
+    published_control: OnceCell<Rc<RefCell<Control>>>,
+    stage: Option<(Weak<RefCell<Control>>, u32)>,
     hook: Rc<RefCell<dyn ScriptDebugHook>>,
     mapper: Option<Rc<dyn StackFrameMapper>>,
     watch: Watchdog,
@@ -19,8 +21,8 @@ pub(crate) struct DebugRuntime {
     pending: RefCell<Option<Thrown>>,
     intrinsic: Persistent<Object<'static>>,
     next_token: Cell<u32>,
-    next_handle: Cell<u64>,
-    stop_reported: Cell<bool>,
+    next_handle: Rc<Cell<u64>>,
+    stop_reported: Rc<Cell<bool>>,
     pub(crate) entity: Cell<Option<me_ecs::Entity>>,
     inserted: RefCell<HashMap<String, InsertedColumns>>,
 }
@@ -58,22 +60,32 @@ struct Thrown {
 
 impl DebugRuntime {
     pub fn install<'js>(ctx: &Ctx<'js>, hook: Rc<RefCell<dyn ScriptDebugHook>>, mapper: Option<Rc<dyn StackFrameMapper>>, watch: Watchdog,
-        read_only: Rc<Cell<bool>>) -> rquickjs::Result<Rc<Self>> {
+        read_only: Rc<Cell<bool>>, stage_from: Option<&Self>) -> rquickjs::Result<Rc<Self>> {
         let intrinsic = Persistent::save(ctx, ctx.eval::<Object, _>(include_str!("debug_intrinsics.js"))?);
-        let transport = hook.borrow().transport();
+        let (control, stage) = if let Some(live) = stage_from {
+            let shared = live.shared_control();
+            let next_site = shared.borrow().next_site;
+            let mut staged = Control::new(None);
+            staged.attached = false;
+            staged.next_site = next_site;
+            (staged, Some((Rc::downgrade(shared), next_site)))
+        } else { (Control::new(hook.borrow().transport()), None) };
         let debug = Rc::new(Self {
-            control: RefCell::new(Control::new(transport)), hook, mapper, watch, read_only, intrinsic,
-            stack: RefCell::new(Vec::new()), pending: RefCell::new(None), next_token: Cell::new(0), next_handle: Cell::new(0),
-            stop_reported: Cell::new(false), entity: Cell::new(None), inserted: RefCell::new(HashMap::new()),
+            local_control: Rc::new(RefCell::new(control)), published_control: OnceCell::new(), stage,
+            hook, mapper, watch, read_only, intrinsic,
+            stack: RefCell::new(Vec::new()), pending: RefCell::new(None), next_token: Cell::new(0),
+            next_handle: stage_from.map_or_else(Rc::default, |live| live.next_handle.clone()),
+            stop_reported: stage_from.map_or_else(Rc::default, |live| live.stop_reported.clone()),
+            entity: Cell::new(None), inserted: RefCell::new(HashMap::new()),
         });
         let api = Object::new(ctx.clone())?;
         let call = Rc::downgrade(&debug);
         api.set("bitmap", Function::new(ctx.clone(), move |ctx: Ctx<'js>, module: u32| {
             let debug = call.upgrade().ok_or(rquickjs::Error::Unknown)?;
-            let bitmap = debug.control.borrow().modules.get(&module).ok_or(rquickjs::Error::Unknown)?.bitmap.clone();
+            let bitmap = debug.shared_control().borrow().modules.get(&module).ok_or(rquickjs::Error::Unknown)?.bitmap.clone();
             view(&ctx, bitmap)
         })?)?;
-        api.set("control", view(ctx, debug.control.borrow().flag.clone())?)?;
+        api.set("control", view(ctx, debug.shared_control().borrow().flag.clone())?)?;
 
         let call = Rc::downgrade(&debug);
         api.set("enter", Function::new(ctx.clone(), move |module: u32, function: u32, read: Persistent<Function<'static>>| {
@@ -114,15 +126,47 @@ impl DebugRuntime {
         Ok(debug)
     }
 
+    fn shared_control(&self) -> &Rc<RefCell<Control>> {
+        self.published_control.get().unwrap_or(&self.local_control)
+    }
+
+    fn is_staged(&self) -> bool { self.stage.is_some() && self.published_control.get().is_none() }
+
+    pub fn stage<'js>(ctx: &Ctx<'js>, live: &Self, mapper: Rc<dyn StackFrameMapper>, watch: Watchdog, read_only: Rc<Cell<bool>>) -> rquickjs::Result<Rc<Self>> {
+        Self::install(ctx, live.hook.clone(), Some(mapper), watch, read_only, Some(live))
+    }
+
+    pub fn can_publish(&self, live: &Self) -> bool {
+        self.is_staged() && self.stack.borrow().is_empty() && live.stack.borrow().is_empty()
+            && self.stage.as_ref().is_some_and(|(origin, first_site)| {
+                let control = live.shared_control().borrow();
+                origin.ptr_eq(&Rc::downgrade(live.shared_control())) && control.next_site == *first_site
+                    && !control.stopped && !control.pause && control.step.is_none()
+            })
+    }
+
+    pub fn publish(&self, live: &Self, removed: &[String]) {
+        assert!(self.can_publish(live), "debug reload candidate must be revalidated before publication");
+        live.shared_control().borrow_mut().publish_stage(&mut self.local_control.borrow_mut(), removed);
+        self.published_control.set(live.shared_control().clone()).ok().expect("debug reload candidate already published");
+    }
+
     pub fn poll(&self) {
-        if let Ok(mut control) = self.control.try_borrow_mut() {
+        if let Ok(mut control) = self.shared_control().try_borrow_mut() {
             control.poll();
             if control.stopped { self.watch.stop(); }
         }
     }
 
+    pub fn reload_gate(&self) -> Option<crate::ScriptReloadGate> {
+        let control = self.shared_control().borrow();
+        if control.pause { Some(crate::ScriptReloadGate::DebuggerPaused) }
+        else if control.step.is_some() { Some(crate::ScriptReloadGate::DebuggerStep) }
+        else { None }
+    }
+
     pub fn quiesce(&self) {
-        let mut control = self.control.borrow_mut();
+        let mut control = self.shared_control().borrow_mut();
         control.detach();
         control.transport = None;
     }
@@ -131,21 +175,22 @@ impl DebugRuntime {
         self.stack.borrow_mut().clear();
         self.pending.borrow_mut().take();
         if self.watch.stopped() && !self.stop_reported.replace(true) {
-            self.control.borrow().send(ScriptDebugEvent::SessionStopped);
+            self.shared_control().borrow().send(ScriptDebugEvent::SessionStopped);
         }
     }
 
     pub fn rewrite(&self, source: &LoadedScriptModule) -> Result<String, ScriptFault> {
-        self.watch.paused(|| {
-            let base = self.control.borrow().next_site;
+        let rewrite = || {
+            let base = self.shared_control().borrow().next_site;
             let output = rewrite_script_module(source, self.mapper.as_deref(), base)?;
             self.inserted.borrow_mut().insert(source.module_specifier.clone(), output.inserted);
             let module = output.module;
             let range = (module.functions[0].start.line, module.functions[0].end.line);
-            self.control.borrow_mut().register(module);
-            self.hook.borrow_mut().on_module_evaluated(&source.module_specifier, range);
+            self.shared_control().borrow_mut().register(module);
+            if !self.is_staged() { self.hook.borrow_mut().on_module_evaluated(&source.module_specifier, range); }
             Ok(output.javascript)
-        })
+        };
+        if self.is_staged() { rewrite() } else { self.watch.paused(rewrite) }
     }
 
     /// Loader handoff after TS stripping and SourceMap registration.
@@ -155,7 +200,7 @@ impl DebugRuntime {
     }
 
     fn enter(&self, module: u32, function: u32, read: Persistent<Function<'static>>) -> u32 {
-        if self.control.borrow().modules.get(&module).is_none_or(|state| state.info.functions.get(function as usize).is_none()) { return 0; }
+        if self.shared_control().borrow().modules.get(&module).is_none_or(|state| state.info.functions.get(function as usize).is_none()) { return 0; }
         let token = self.next_token.get().checked_add(1).expect("debug activation ID exhausted");
         self.next_token.set(token);
         self.stack.borrow_mut().push(Frame { token, module, function, site: None, read });
@@ -178,7 +223,7 @@ impl DebugRuntime {
         self.site(token, site, read);
         let (reason, candidates) = {
             let depth = self.stack.borrow().len();
-            let mut control = self.control.borrow_mut();
+            let mut control = self.shared_control().borrow_mut();
             if control.stopped { return true; }
             if !control.attached { return false; }
             let reason = if hard { Some(DebugStopReason::Debugger) }
@@ -201,14 +246,14 @@ impl DebugRuntime {
                 Some(expression) => match inspector.condition(&expression) {
                     Ok(true) => true,
                     Ok(false) => {
-                        let mut control = self.control.borrow_mut();
+                        let mut control = self.shared_control().borrow_mut();
                         if control.condition_notices.insert(site) {
                             control.send(ScriptDebugEvent::Output("Breakpoint condition evaluated to false".into()));
                         }
                         false
                     }
                     Err(error) => {
-                        self.control.borrow().send(ScriptDebugEvent::Output(format!("Breakpoint condition: {error}")));
+                        self.shared_control().borrow().send(ScriptDebugEvent::Output(format!("Breakpoint condition: {error}")));
                         false
                     }
                 },
@@ -219,7 +264,7 @@ impl DebugRuntime {
     }
 
     fn exception<'js>(&self, ctx: &Ctx<'js>, token: u32, read: Option<Persistent<Function<'static>>>, value: Persistent<Value<'static>>, boundary: bool) -> bool {
-        let control = self.control.borrow();
+        let control = self.shared_control().borrow();
         if control.stopped { return true; }
         let mode = control.exceptions;
         if !control.attached || (mode == DebugExceptionMode::None && control.transport.is_some()) { return false; }
@@ -255,7 +300,7 @@ impl DebugRuntime {
     }
 
     fn inspect<'js, 'a>(&'a self, ctx: &'a Ctx<'js>, frames: &[Frame]) -> Option<Inspector<'js, 'a>> {
-        let control = self.control.borrow();
+        let control = self.shared_control().borrow();
         let frames = frames.iter().rev().map(|frame| {
             let module = control.modules.get(&frame.module)?;
             let function = module.info.functions.get(frame.function as usize)?;
@@ -275,8 +320,9 @@ impl DebugRuntime {
         let Some(frame) = top.first() else { return false; };
         let pause_id = allocate(&self.next_handle);
         let stop = DebugStop { pause_id, reason, location: frame.location.clone(), hit_at, function: frame.name.clone(), entity: self.entity.get(), site_id: frames.last().and_then(|frame| frame.site), exception, uncaught };
+        self.hook.borrow_mut().on_paused();
         let transport = {
-            let mut control = self.control.borrow_mut();
+            let mut control = self.shared_control().borrow_mut();
             control.pause = false;
             control.step = None;
             control.refresh_flag();
@@ -294,7 +340,7 @@ impl DebugRuntime {
                     Ok(request) => if let Some(action) = self.paused_command(request, inspector) { break action; },
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        self.control.borrow_mut().detach();
+                        self.shared_control().borrow_mut().detach();
                         break DebugResumeAction::Continue;
                     }
                 }
@@ -304,7 +350,7 @@ impl DebugRuntime {
         } else {
             self.hook.borrow_mut().on_breakpoint_or_step(&stop.location, inspector)
         };
-        let mut control = self.control.borrow_mut();
+        let mut control = self.shared_control().borrow_mut();
         control.resume(action, self.stack.borrow().len());
         control.send(ScriptDebugEvent::Resumed { pause_id, action });
         if control.stopped { self.watch.stop(); }
@@ -328,13 +374,13 @@ impl DebugRuntime {
             ScriptDebugCommand::Stop => { action = Some(DebugResumeAction::Stop); Ok(DebugResponse::Ack) }
             ScriptDebugCommand::Pause => Ok(DebugResponse::Ack),
             ScriptDebugCommand::Disconnect => {
-                self.control.borrow_mut().detach();
+                self.shared_control().borrow_mut().detach();
                 action = Some(DebugResumeAction::Continue);
                 Ok(DebugResponse::Ack)
             }
-            command => self.control.borrow_mut().apply_running(command.clone()),
+            command => self.shared_control().borrow_mut().apply_running(command.clone()),
         };
-        self.control.borrow().respond(&request, result);
+        self.shared_control().borrow().respond(&request, result);
         action
     }
 }

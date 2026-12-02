@@ -11,6 +11,8 @@ mod dispatch;
 mod staging;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod reload;
+#[cfg(not(target_arch = "wasm32"))]
 use staging::{Snapshot, StagedOp};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};
@@ -34,6 +36,7 @@ pub trait ScriptHostAdapter {
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_sprite_order(&self, _world: &World, _entity: Entity) -> Option<i32> { None }
+    fn get_sprite_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     fn get_slider_value(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
     fn get_toggle_on(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_dropdown_value(&self, _world: &World, _entity: Entity) -> Option<i32> { None }

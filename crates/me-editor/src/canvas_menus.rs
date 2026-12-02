@@ -23,6 +23,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item("CreateUiCanvasBtn", Some(ic::LAYOUT_GRID), "Canvas", ""),
         item("CreateUiPanelBtn", Some(ic::SQUARE), "Panel", ""),
         item("CreateUiImageBtn", Some(ic::IMAGE), "Image", ""),
+        item_ex("Menu_CreateUiMask", Some(crate::inspector_2d::inspector_ui_mask_actions::SCAN), "Mask", "", !playing, false),
         item("CreateUiTextBtn", Some(ic::FILE_TEXT), "Text", ""),
         item("CreateUiButtonBtn", Some(ic::MOUSE_POINTER_2), "Button", ""),
         item("Menu_CreateUiScrollView", Some(ic::LAYOUT_GRID), "Scroll View", ""),
@@ -78,12 +79,14 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
                 entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), entry("Image", "Add2D_Image", ic::IMAGE),
+                crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 entry("Text", "Add2D_Text", ic::FILE_TEXT), entry("Button", "Add2D_Button", ic::MOUSE_POINTER_2),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
                 control(crate::inspector_canvas_control_actions::Control::Input),
             ];
+            entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
             entries.extend(StandardControl::ALL.into_iter().map(|kind| {
                 let added = entity.is_some_and(|e| kind.present(&app.world, e));
                 item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)

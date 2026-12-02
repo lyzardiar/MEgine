@@ -188,6 +188,8 @@ export interface ScriptHostApi {
   setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
   setAnimatorBool(target: EntityId | null, name: string, value: boolean): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
+  /** Restart the target's current animation driver when this callback commits. */
+  replayAnimation(target?: EntityId | null): void;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
@@ -204,6 +206,7 @@ export interface ScriptHostApi {
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
   getSpriteOrder(target?: EntityId | null): number | null;
+  getSpriteColor(target?: EntityId | null): ScriptRgba | null;
   getSliderValue(target?: EntityId | null): number | null;
   getToggleOn(target?: EntityId | null): boolean | null;
   getDropdownValue(target?: EntityId | null): number | null;
@@ -246,6 +249,15 @@ export interface ScriptHostApi {
     error(message: string): void;
   }>;
 }
+export type AnimationEventParam = number | boolean | string | undefined;
+export interface AnimationEventContext {
+  readonly clipName: string;
+  readonly stateName: string | null;
+  readonly tick: number;
+  readonly slot: number;
+  readonly playerEntityId: EntityId;
+}
+export type AnimationEventHandler = (param: AnimationEventParam, eventCtx: AnimationEventContext, ctx: ScriptContext) => void;
 export interface ScriptContext extends ScriptHostApi {
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target?: EntityId | null): number | null;
@@ -298,6 +310,8 @@ export type ScriptFieldSchema = {
 }[keyof ScriptFieldTypes];
 export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record<string, ScriptFieldSchema>> = {
   fields?: F;
+  /** Own runtime data properties eligible for migration during Editor Play reload. */
+  reloadState?: Record<string, "boolean" | "number" | "string">;
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;
   onStart?(ctx: ScriptContext): void;

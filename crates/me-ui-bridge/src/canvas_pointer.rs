@@ -94,11 +94,11 @@ impl CanvasRuntime {
         }
         let slider_changed = slider_result.change.is_some();
         if let Some(change) = slider_result.change { self.stage_slider(world, change); }
+        let (scroll_target, scrolled) = self.route_drag(world, &mut pointer, view_id, sample, action);
         if let Some((_, origin)) = pointer.standard_press && sample.position.is_some_and(|position| {
             let delta = me_base::Vec2::from_array(position) - me_base::Vec2::from_array(origin);
             delta.length_squared() >= 36.0
         }) { pointer.standard_press = None; }
-        let (scroll_target, scrolled) = self.route_drag(world, &mut pointer, view_id, sample, action);
         let consumed_scroll = pointer.scroll.consumes_pointer() || scroll_target.is_some();
         let consumed_input = pointer.input_press.is_some();
         if let Some((origin, dragging)) = pointer.input_selection && let Some(position) = sample.position
@@ -164,9 +164,11 @@ impl CanvasRuntime {
         if let Some(receiver) = clicked.filter(|_| button_capture && !consumed_scroll && !consumed_input) {
             self.pointer_focus(world, receiver.entity, false);
             self.pointer_clicked = true;
-            let (click, layout_changed) = self.dispatch_button_click(world, receiver.entity);
-            event.click = Some(click);
-            event.layout_changed |= layout_changed;
+            if !self.semantic_confirmed_this_tick.contains(&receiver.entity) {
+                let (click, layout_changed) = self.dispatch_button_click(world, receiver.entity);
+                event.click = Some(click);
+                event.layout_changed |= layout_changed;
+            }
         }
         if event.layout_changed && let Some(view) = view { self.layout_frame(world, view); }
         if let Some(target) = scroll_target { event.scroll = self.store_scroll_position(world, target.receiver.entity); }
@@ -208,4 +210,67 @@ pub(super) fn standard_receiver(frame: &CanvasFrame, world: &World, hit: CanvasH
         entity = world.get::<ParentEntity>(entity)?.0;
     }
     None
+}
+
+pub(super) fn validate_pointer(frame: &CanvasFrame, world: &World, pointer: &mut RoutedPointer, view_id: u64, sample: CanvasPointerSample) -> Option<CanvasPointerEvent> {
+    let mut invalid = match &pointer.scroll {
+        ScrollGesture::Drag { target, axis } => canvas_scroll::pointer_geometry(frame, world, *target)
+            .is_none_or(|geometry| !geometry.can_drag(*axis)).then_some(target.receiver),
+        _ => None,
+    }.or_else(|| pointer.input_press.filter(|&receiver| !input_valid(frame, world, receiver) || !frame.group_accepts_pointer(receiver.entity)))
+        .or_else(|| pointer.button.captured().filter(|&receiver| !valid_capture(frame, world, receiver, pointer.button_capture)))
+        .or_else(|| pointer.standard_press.map(|press| press.0).filter(|receiver| {
+            !frame.group_accepts_pointer(receiver.entity) || !frame.active_in_world(world, receiver.entity, receiver.canvas)
+                || frame.clipped_screen_rect(receiver.entity).is_none() || canvas_standard_controls::interactable(world, receiver.entity) != Some(true)
+        }))
+        .or_else(|| pointer.slider.revalidate(frame, world));
+    let child = pointer.capture().or_else(|| pointer.slider.pressed_receiver());
+    if pointer.press_hit.is_some_and(|entity| !frame.group_accepts_pointer(entity)
+        || frame.node(entity).is_some_and(|node| node.hit_mask.is_some() && frame.clipped_screen_rect(entity).is_none()))
+    { invalid = invalid.or(child); }
+    if let ScrollGesture::Pending { targets, .. } = &mut pointer.scroll {
+        let valid = |target: &canvas_scroll::ScrollTarget| canvas_scroll::pointer_geometry(frame, world, *target).is_some();
+        let removed = targets.iter().find(|target| !valid(target)).copied();
+        targets.retain(valid);
+        if targets.is_empty() {
+            pointer.scroll = ScrollGesture::Idle;
+            if child.is_none() { invalid = invalid.or(removed.map(|target| target.receiver)); }
+        }
+    }
+    let receiver = invalid?;
+    let event = pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver));
+    if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
+    Some(event)
+}
+
+pub(super) fn enabled_input(frame: &CanvasFrame, world: &World, hit: Option<CanvasHitDetail>, position: [f32; 2]) -> Option<CanvasReceiver> {
+    let hit = hit?;
+    let receiver = CanvasReceiver { entity: hit.input?, canvas: hit.canvas };
+    if !hit.interactable || !input_valid(frame, world, receiver) { return None; }
+    let point = frame.window_to_local(receiver.entity, position)?;
+    (point.in_view && point.in_frustum && point.in_rect && point.in_clip).then_some(receiver)
+}
+
+pub(super) fn enabled_button(frame: &CanvasFrame, world: &World, hit: Option<CanvasHitDetail>) -> Option<CanvasReceiver> {
+    let hit = hit?;
+    if !hit.interactable { return None; }
+    let entity = hit.button?;
+    let receiver = CanvasReceiver { entity, canvas: hit.canvas };
+    valid_capture(frame, world, receiver, true).then_some(receiver)
+}
+
+fn valid_capture(frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, button: bool) -> bool {
+    frame.group_accepts_pointer(receiver.entity) && frame.active_in_world(world, receiver.entity, receiver.canvas)
+        && frame.node(receiver.entity).is_some_and(|node| !node.clipped_out && node.local_from_plane.is_some() && node.local_rect.size().cmpgt(me_base::Vec2::ZERO).all())
+        && frame.clipped_screen_rect(receiver.entity).is_some()
+        && (!button || world.get::<UiButton>(receiver.entity).is_some_and(|button| button.interactable))
+}
+
+pub(super) fn invalidation_reason(frame: &CanvasFrame, receiver: CanvasReceiver) -> CanvasCancelReason {
+    if frame.view().is_none_or(|view| !view.viewport.is_valid()) {
+        return CanvasCancelReason::ViewUnavailable;
+    }
+    frame.diagnostics().iter().find(|diagnostic| {
+        !diagnostic.reason.is_image_mask() && diagnostic.canvas == receiver.canvas && (diagnostic.entity == receiver.canvas || diagnostic.entity == receiver.entity)
+    }).map_or(CanvasCancelReason::ReceiverInvalid, |diagnostic| CanvasCancelReason::CanvasInvalid(diagnostic.reason))
 }

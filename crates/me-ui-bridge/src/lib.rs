@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod canvas;
+pub mod canvas_a11y;
 mod canvas_actions;
 mod canvas_controls;
 mod canvas_font;
@@ -33,6 +34,7 @@ pub mod canvas_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;
+mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
 mod canvas_nav_input;
@@ -57,10 +59,12 @@ mod canvas_tests;
 
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_projection::overlay_plane;
+pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 pub use canvas_actions::CanvasClick;
 pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
+pub use canvas_mask::{CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
 pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasTextLineMetrics};
 pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};

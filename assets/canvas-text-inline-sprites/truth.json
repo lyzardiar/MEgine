@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "IS": {"sizes": [[320,180],[640,360]], "logical_scale": [1,1], "pixel_tolerance": 1},
+    "LK": {"sizes": [[1280,720],[960,540]], "logical_scale": [1,0.75], "pixel_tolerance": 2}
+  },
+  "cases": {
+    "IS-01": {"scene": "InlineMixed", "steps": [
+      {"name": "mixed", "actions": [],
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"control_relative_baseline":18,"events":[],"pixels":[{"at":[76,47],"rgba":[0,224,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}]}}
+    ]},
+    "IS-02": {"scene": "InlineWrap", "steps": [
+      {"name": "wrap", "actions": [],
+       "expect": {"preferred":[61,48],"line_widths":[30,26],"baselines":[58,82],"sprite_boxes":[[40,70,16,12]],"pixels":[{"at":[41,71],"rgba":[0,224,255,255]},{"at":[76,47],"rgba":[20,24,32,255]}]}},
+      {"name": "tall", "actions": [], "scene": "InlineTall",
+       "expect": {"preferred":[61,31],"line_widths":[61],"baselines":[65],"line_heights":[31],"sprite_boxes":[[75,40,16,25]]}}
+    ]},
+    "IS-03": {"scene": "InlineLink", "steps": [
+      {"name": "link", "actions": [],
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"events":[],"button_clicks":0,"pixels":[{"at":[67,52],"rgba":[20,24,32,255]}]}},
+      {"name": "transparent_hit", "actions": [["click",67,52]],
+       "expect": {"events":[{"kind":"click","id":"reward","span":0,"count":1}],"button_clicks":0}},
+      {"name": "outside_second_line", "actions": [["click",51,70]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "clipped_while_pressed", "actions": [["press",67,52],["set_rect_size","ProbeClip",20,96],["refresh"],["release",67,52]],
+       "expect": {"events":[{"kind":"cancel","id":"reward","span":0,"reason":"ClippedOrMovedOut"}],"button_clicks":0}}
+    ]},
+    "IS-04": {"scene": "InlineLink", "steps": [
+      {"name": "alt", "actions": [],
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0}},
+      {"name": "empty_alt", "actions": [["set_alt","ProbeText","coin",""],["refresh"]], "same_frame_as": "alt",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中A","sprite_semantic_nodes":0}},
+      {"name": "invalid_alt", "actions": [["set_alt","ProbeText","coin","金币"],["mutate","source-slice"],["refresh"]],
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Missing","pixels":[{"at":[60,52],"rgba":[255,255,255,255]},{"at":[67,52],"rgba":[20,24,32,255]}]}},
+      {"name": "input_semantics", "actions": [], "scene": "InlineInputs",
+       "expect": {"plain_input_value":"<sprite=coin>","plain_mirror_text":"<sprite=coin>","password_role":"PasswordInput","password_value":null,"password_exposes_source":false,"sprite_semantic_nodes":0}}
+    ]},
+    "IS-05": {"scene": "InlineMixed", "steps": [
+      {"name": "atlas", "actions": [], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[76,47],"rgba":[0,224,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "repacked", "actions": [["mutate","repack"],["bake_atlas"],["refresh"]], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[76,47],"rgba":[0,224,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "page_missing", "actions": [["mutate","atlas-page"],["refresh"]], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[76,47],"rgba":[0,224,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"SourceFallback","diagnostics":["SourceFallback"]}},
+      {"name": "slice_missing", "actions": [["mutate","source-slice"],["refresh"]], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[75,52],"rgba":[255,255,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"Missing"}},
+      {"name": "restored", "actions": [["mutate","restore"],["refresh"]], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[76,47],"rgba":[0,224,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "wrong_guid", "actions": [["mutate","wrong-guid"],["refresh"]], "resource_chain": "mixed",
+       "expect": {"preferred":[61,24],"line_widths":[61],"baselines":[58],"sprite_boxes":[[75,46,16,12]],"accessible_name":"A中 金币B","sprite_semantic_nodes":0,"pixels":[{"at":[75,52],"rgba":[255,255,255,255]},{"at":[82,52],"rgba":[20,24,32,255]}],"resource_state":"Missing"}},
+      {"name": "atlas_link", "actions": [], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "repacked_link", "actions": [["mutate","repack"],["bake_atlas"],["refresh"]], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "page_missing_link", "actions": [["mutate","atlas-page"],["refresh"]], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"SourceFallback","diagnostics":["SourceFallback"]}},
+      {"name": "slice_missing_link", "actions": [["mutate","source-slice"],["refresh"]], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Missing"}},
+      {"name": "restored_link", "actions": [["mutate","restore"],["refresh"]], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Atlas","diagnostics":[]}},
+      {"name": "wrong_guid_link", "actions": [["mutate","wrong-guid"],["refresh"]], "resource_chain": "link", "scene": "InlineLink",
+       "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"resource_state":"Missing"}},
+      {"name": "invalid_asset_link_click", "actions": [["click",67,52]], "scene": "InlineLink", "resource_chain": "link",
+       "expect": {"events":[{"kind":"click","id":"reward","span":0,"count":1}],"button_clicks":0}}
+    ]},
+    "IS-06": {"scene": "InlineLegacy", "steps": [
+      {"name": "legacy", "actions": [],
+       "expect": {"rendered_text":"A中 <sprite=coin>B","sprite_boxes":[],"diagnostics":[],"events":[],"pure_text_preferred":[45,24],"pure_text_baseline":118}},
+      {"name": "standalone_payload", "actions": [], "environment": "standalone", "scene": "InlineMixed",
+       "expect": {"package_standalone":true,"source_tree_available":false,"atlas_slice_resolved":true,"sprite_payload_present":true,"candidate_exit_code":0}},
+      {"name": "strict_bad_slice", "actions": [["mutate","source-slice"],["cook"]], "environment": "standalone", "scene": "InlineMixed",
+       "expect": {"cook_succeeded":false,"diagnostic_entity":"ProbeText","diagnostic_key":"coin","diagnostic_slice":1}}
+    ]},
+    "LK-01": {"scene": "LinkMatrix", "steps": [
+      {"name": "segments", "actions": [],
+       "expect": {"events":[],"button_clicks":0,"hit_rects":[{"id":"lore_north","span":0,"line":0,"rect":[100,40,140,30]},{"id":"lore_north","span":0,"line":1,"rect":[40,70,20,30]},{"id":"act_join","span":1,"line":1,"rect":[60,70,40,30]},{"id":"act_skip","span":2,"line":1,"rect":[100,70,40,30]}],"pixels":[{"at":[110,59],"rgba":[61,185,255,255]},{"at":[50,89],"rgba":[61,185,255,255]}]}},
+      {"name": "hover_both", "actions": [["move",170,55]],
+       "expect": {"events":[],"button_clicks":0,"pixels":[{"at":[110,59],"rgba":[141,220,255,255]},{"at":[50,89],"rgba":[141,220,255,255]}]}},
+      {"name": "press_both", "actions": [["press",170,55]],
+       "expect": {"events":[],"button_clicks":0,"pixels":[{"at":[110,59],"rgba":[41,128,209,255]},{"at":[50,89],"rgba":[41,128,209,255]}]}},
+      {"name": "first", "actions": [["release",170,55]],
+       "expect": {"events":[{"kind":"click","id":"lore_north","span":0,"count":1}],"button_clicks":0}},
+      {"name": "second", "actions": [["click",50,85]],
+       "expect": {"events":[{"kind":"click","id":"lore_north","span":0,"count":2}],"button_clicks":0}},
+      {"name": "across_lines", "actions": [["press",170,55],["move",50,85],["release",50,85]],
+       "expect": {"events":[{"kind":"click","id":"lore_north","span":0,"count":3}],"button_clicks":0}}
+    ]},
+    "LK-02": {"scene": "LinkMatrix", "steps": [
+      {"name": "left", "actions": [["click",80,85]],
+       "expect": {"events":[{"kind":"click","id":"act_join","span":1,"count":1}],"button_clicks":0}},
+      {"name": "boundary", "actions": [["click",100,85]],
+       "expect": {"events":[{"kind":"click","id":"act_skip","span":2,"count":1}],"button_clicks":0}},
+      {"name": "across_links", "actions": [["press",80,85],["move",120,85],["release",120,85]],
+       "expect": {"clicks":[],"button_clicks":0}}
+    ]},
+    "LK-03": {"scene": "LinkMatrix", "steps": [
+      {"name": "prefix", "actions": [["click",70,55]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "tail", "actions": [["click",180,85]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "below", "actions": [["click",120,130]],
+       "expect": {"events":[],"button_clicks":0}}
+    ]},
+    "LK-04": {"scene": "LinkMatrix", "steps": [
+      {"name": "center", "actions": [["click",480,120]],
+       "expect": {"events":[{"kind":"click","id":"rot_portal","span":0,"count":1}],"button_clicks":0}},
+      {"name": "wing", "actions": [["click",505.98,105]],
+       "expect": {"events":[{"kind":"click","id":"rot_portal","span":0,"count":2}],"button_clicks":0}},
+      {"name": "aabb_trap", "actions": [["click",510,132]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "blank", "actions": [["click",490.65,88.45]],
+       "expect": {"events":[],"button_clicks":0}}
+    ]},
+    "LK-05": {"scene": "LinkMatrix", "steps": [
+      {"name": "visible", "actions": [["click",760,92]],
+       "expect": {"events":[{"kind":"click","id":"clip_half","span":0,"count":1}],"button_clicks":0}},
+      {"name": "clipped", "actions": [["click",760,108]],
+       "expect": {"events":[],"button_clicks":0,"pixels":[{"at":[750,108],"rgba":[24,28,36,255]},{"at":[750,128],"rgba":[24,28,36,255]}]}},
+      {"name": "fully_culled", "actions": [["click",760,125]],
+       "expect": {"events":[],"button_clicks":0}}
+    ]},
+    "LK-06": {"scene": "LinkMatrix", "steps": [
+      {"name": "disabled", "actions": [["press",100,255],["set_interactable","Txt_Volatile",false],["refresh"],["set_interactable","Txt_Volatile",true],["refresh"],["release",100,255]],
+       "expect": {"events":[{"kind":"cancel","id":"claim_once","span":0,"reason":"Disabled"}],"button_clicks":0}}
+    ]},
+    "LK-07": {"scene": "LinkMatrix", "steps": [
+      {"name": "rewritten", "actions": [["press",100,255],["set_text","Txt_Volatile","<link=\"wipe_all\">清空存档</link>"],["refresh"],["release",100,255]],
+       "expect": {"events":[{"kind":"cancel","id":"claim_once","span":0,"reason":"LinkMutated"}],"button_clicks":0}}
+    ]},
+    "LK-08": {"scene": "LinkMatrix", "steps": [
+      {"name": "focus_lost", "actions": [["press",100,255],["focus_lost"],["release",100,255]],
+       "expect": {"events":[{"kind":"cancel","id":"claim_once","span":0,"reason":"Host"}],"button_clicks":0}},
+      {"name": "scroll_capture", "actions": [["focus_gained"],["press",350,270],["move",350,246],["release",350,246]],
+       "expect": {"events":[{"kind":"cancel","id":"scroll_link","span":0,"reason":"ScrollCapture"}],"button_clicks":0}}
+    ]},
+    "LK-09": {"scene": "LinkMatrix", "steps": [
+      {"name": "legacy", "actions": [["click",50,355],["click",180,355],["roundtrip_ron","Txt_LegacyLiteral"]],
+       "expect": {"events":[],"button_clicks":0,"rendered_text":"<link=\"legacy_id\">旧版字面量</link>","hit_rects":[],"diagnostics":[],"ron_unchanged":true}}
+    ]},
+    "LK-10": {"scene": "LinkMatrix", "steps": [
+      {"name": "escaped", "actions": [["click",50,435]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "empty_id", "actions": [["click",300,435]],
+       "expect": {"events":[],"button_clicks":0}},
+      {"name": "valid_tail", "actions": [["click",480,435]],
+       "expect": {"events":[{"kind":"click","id":"ok","span":0,"count":1}],"button_clicks":0,"diagnostics":["EmptyLinkId"],"link_ids":["ok"]}}
+    ]}
+  }
+}

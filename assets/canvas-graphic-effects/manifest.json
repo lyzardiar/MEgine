@@ -1,0 +1,1362 @@
+{
+  "version": 1,
+  "frame": 0,
+  "reference_size": [
+    320,
+    180
+  ],
+  "jobs": {
+    "layer_order": {
+      "scene": "scenes/LayerOrder.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            60,
+            55
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            80,
+            60
+          ],
+          "rgba": [
+            0,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            255,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            37,
+            50
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0,
+          "expected_by_size": {
+            "1280x720": [
+              0,
+              99,
+              99,
+              255
+            ]
+          }
+        }
+      ],
+      "scene_roi": [
+        32,
+        32,
+        64,
+        48
+      ],
+      "game_controls": [
+        "selected",
+        "gizmos_off"
+      ]
+    },
+    "outline_off": {
+      "scene": "scenes/OutlineOff.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            80,
+            60
+          ],
+          "rgba": [
+            255,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "rect_clipped": {
+      "scene": "scenes/RectClipped.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            60,
+            55
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "later_sibling": {
+      "scene": "scenes/LaterSibling.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            0,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "half_alpha": {
+      "scene": "scenes/HalfAlpha.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            90,
+            50
+          ],
+          "alpha": 16,
+          "tolerance": 1
+        }
+      ]
+    },
+    "outside_source": {
+      "scene": "scenes/OutsideSource.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            60,
+            55
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            255,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            90,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "fully_clipped": {
+      "scene": "scenes/FullyClipped.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            94,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "soft_coverage": {
+      "scene": "scenes/SoftCoverage.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            30,
+            20
+          ],
+          "alpha": 128,
+          "tolerance": 1
+        },
+        {
+          "point": [
+            39,
+            20
+          ],
+          "alpha": 191,
+          "tolerance": 1,
+          "expected_by_size": {
+            "1280x720": 183
+          }
+        },
+        {
+          "point": [
+            44,
+            20
+          ],
+          "alpha": 255,
+          "tolerance": 1
+        }
+      ]
+    },
+    "empty_coverage": {
+      "scene": "scenes/EmptyCoverage.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            23,
+            24
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            70,
+            48
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            118,
+            33
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            168,
+            30
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            230,
+            30
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            269,
+            30
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "coverage": {
+      "scene": "scenes/Coverage.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            36,
+            36
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            28,
+            36
+          ],
+          "rgba": [
+            0,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            92,
+            36
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            150,
+            36
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            214,
+            36
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            270,
+            23
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            270,
+            38
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            24,
+            103
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            53,
+            103
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ],
+      "no_magenta_roi": [
+        12,
+        12,
+        48,
+        48
+      ]
+    },
+    "coverage_baked": {
+      "scene": "scenes/Coverage.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            36,
+            36
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            28,
+            36
+          ],
+          "rgba": [
+            0,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            150,
+            36
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            214,
+            36
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ],
+      "atlas": "Coverage.spriteatlas.ron",
+      "no_magenta_roi": [
+        12,
+        12,
+        48,
+        48
+      ]
+    },
+    "missing_control": {
+      "scene": "scenes/MissingControl.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": []
+    },
+    "mask_shown": {
+      "scene": "scenes/MaskShown.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            34,
+            38
+          ],
+          "rgba": [
+            0,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            44,
+            46
+          ],
+          "rgba": [
+            255,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            69,
+            58
+          ],
+          "rgba": [
+            255,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "mask_hidden": {
+      "scene": "scenes/MaskHidden.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            34,
+            38
+          ],
+          "rgba": [
+            0,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            44,
+            46
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            69,
+            58
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "mask_control": {
+      "scene": "scenes/MaskControl.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            34,
+            38
+          ],
+          "rgba": [
+            0,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            44,
+            46
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            69,
+            58
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "hit_effects": {
+      "scene": "scenes/HitEffects.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [],
+      "input_replays": {
+        "320x180": "replays/Hit320.ron",
+        "1280x720": "replays/Hit1280.ron"
+      }
+    },
+    "hit_control": {
+      "scene": "scenes/HitControl.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [],
+      "input_replays": {
+        "320x180": "replays/Hit320.ron",
+        "1280x720": "replays/Hit1280.ron"
+      }
+    },
+    "prefab_linked": {
+      "scene": "scenes/DualInstances.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            52,
+            72
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            176,
+            72
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "prefab_materialized": {
+      "scene": "scenes/DualInstances.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            52,
+            72
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            176,
+            72
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ],
+      "without": [
+        "prefabs/EffectsUnit.prefab.ron",
+        "prefabs/EffectsUnit.prefab.ron.meta"
+      ]
+    },
+    "legacy_ron": {
+      "scene": "scenes/Legacy.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            60,
+            55
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            80,
+            60
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "legacy_bin": {
+      "scene": "scenes/Legacy.mscene.bin",
+      "sizes": [
+        [
+          320,
+          180
+        ],
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            60,
+            55
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            80,
+            60
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            86,
+            69
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "OverlayHalf": {
+      "scene": "scenes/OverlayHalf.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            30,
+            27
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "OverlayDouble": {
+      "scene": "scenes/OverlayDouble.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            120,
+            110
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "CameraDouble": {
+      "scene": "scenes/CameraDouble.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            120,
+            110
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "WorldRotated": {
+      "scene": "scenes/WorldRotated.mscene.ron",
+      "sizes": [
+        [
+          320,
+          180
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            63,
+            40
+          ],
+          "rgba": [
+            255,
+            255,
+            255,
+            255
+          ],
+          "tolerance": 0
+        }
+      ]
+    },
+    "budget_off": {
+      "scene": "scenes/BudgetOff.mscene.ron",
+      "sizes": [
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [],
+      "native_px": true
+    },
+    "budget_default": {
+      "scene": "scenes/BudgetDefault.mscene.ron",
+      "sizes": [
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [],
+      "native_px": true
+    },
+    "budget_max": {
+      "scene": "scenes/BudgetMax.mscene.ron",
+      "sizes": [
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [],
+      "native_px": true
+    },
+    "budget_pressure": {
+      "scene": "scenes/BudgetPressure.mscene.ron",
+      "sizes": [
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            1000,
+            300
+          ],
+          "rgba": [
+            255,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            1000,
+            700
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ],
+      "native_px": true
+    },
+    "budget_pressureoff": {
+      "scene": "scenes/BudgetPressureOff.mscene.ron",
+      "sizes": [
+        [
+          1280,
+          720
+        ]
+      ],
+      "probes": [
+        {
+          "point": [
+            1000,
+            300
+          ],
+          "rgba": [
+            255,
+            255,
+            0,
+            255
+          ],
+          "tolerance": 0
+        },
+        {
+          "point": [
+            1000,
+            700
+          ],
+          "rgba": [
+            0,
+            0,
+            0,
+            255
+          ],
+          "tolerance": 0
+        }
+      ],
+      "native_px": true
+    }
+  },
+  "equality": [
+    {
+      "left": "coverage",
+      "right": "missing_control",
+      "roi": [
+        82,
+        93,
+        45,
+        44
+      ],
+      "tolerance": 0
+    },
+    {
+      "left": "coverage",
+      "right": "coverage_baked",
+      "tolerance": 1
+    },
+    {
+      "left": "mask_hidden",
+      "right": "mask_control",
+      "tolerance": 0
+    },
+    {
+      "left": "prefab_linked",
+      "right": "prefab_materialized",
+      "tolerance": 0
+    },
+    {
+      "left": "legacy_ron",
+      "right": "legacy_bin",
+      "tolerance": 0
+    },
+    {
+      "left": "budget_pressure",
+      "right": "budget_pressureoff",
+      "roi": [
+        960,
+        20,
+        320,
+        700
+      ],
+      "tolerance": 0,
+      "native_px": true
+    }
+  ],
+  "inspector": {
+    "scene": "scenes/Inspector.mscene.ron",
+    "window": [
+      880,
+      640
+    ],
+    "width": 200,
+    "net_width": 184,
+    "min_hotspot": [
+      20,
+      20
+    ],
+    "entities": [
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ]
+  },
+  "prefab": {
+    "source": "prefabs/EffectsUnit.prefab.ron",
+    "source_host": 11,
+    "instances": {
+      "101": [
+        "ui_shadow.offset"
+      ],
+      "201": [
+        "ui_outline.width"
+      ]
+    }
+  },
+  "budget": {
+    "target": [
+      1280,
+      720
+    ],
+    "image_hosts": 100,
+    "text_hosts": 100,
+    "visible_glyphs": 1000,
+    "warmup_frames": 120,
+    "measured_frames": 300,
+    "samples_max": 4194304,
+    "temporary_bytes_max": 16777216,
+    "cpu_delta_p95_ms": 1.0,
+    "gpu_delta_p95_ms": 2.0
+  }
+}

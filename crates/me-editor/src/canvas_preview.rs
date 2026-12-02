@@ -17,7 +17,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::CanvasRuntime;
+use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -91,14 +91,19 @@ impl CanvasPreview {
     }
 
     fn prepare_preview_particles(&mut self, app: &App, state: &EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame2D {
-        let Some(preview) = crate::particle_preview::scene_quads(state, app, 0) else { return ParticleDrawFrame2D::default(); };
-        ParticleDrawFrame2D::prepare_preview(preview.order, preview.config, preview.quads, renderer, &mut self.assets, &state.project_root)
+        let batches = crate::particle_preview::scene_batches(state, app, 0).map(|batch| (batch.order, batch.config, batch.quads));
+        ParticleDrawFrame2D::prepare_preview_emitters(batches, renderer, &mut self.assets, &state.project_root)
             .expect("Editor particle assets use the missing Sprite fallback")
+    }
+
+    pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        self.refresh_assets_if_changed(state, renderer);
+        CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
         crate::sprite_atlas_ui::poll_pack(state);
-        self.refresh_assets_if_changed(state, resources.renderer);
+        self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.normal_preview.begin_frame();
@@ -148,7 +153,8 @@ impl CanvasPreview {
         references.sort_unstable();
         references.dedup();
         for reference in references { self.sync_sprite(state, resources.renderer, reference, true); }
-        for image in app.world.query::<&UiImage>().iter(&app.world) {
+        for (image, mask) in app.world.query::<(&UiImage, Option<&me_scene::UiMask>)>().iter(&app.world) {
+            if mask.is_some_and(|mask| mask.enabled) { continue; }
             let reference = SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id };
             if !reference.is_empty() { self.sync_sprite(state, resources.renderer, reference, false); }
         }
@@ -175,6 +181,7 @@ impl CanvasPreview {
         {
             state.remember_game_view(game_view(&app.world, view.rect, [*width, *height], scene).viewport);
         }
+        let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut app.world);
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             let tab = if index == 0 { ViewportTab::Scene } else { ViewportTab::Game };
@@ -208,13 +215,18 @@ impl CanvasPreview {
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
                 self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
+                for issue in self.scene_runtime.take_diagnostics().into_iter().filter(|issue| issue.reason.is_image_mask()) {
+                    state.log_canvas_diagnostic(issue);
+                }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
                 if !show_camera_planes {
+                    let mut image_ghosts = Vec::new();
                     if state.scene_is_2d && !state.scene_mask_clip {
                         self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives);
+                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives, &mut image_ghosts);
                     }
                     self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    primitives.extend(image_ghosts);
                 } else {
                     // Build the World/Overlay stream separately so Camera falls between both bands.
                     let mut without_camera_planes = authoring;
@@ -247,6 +259,7 @@ impl CanvasPreview {
                 state.log_canvas_diagnostics(app);
             }
         }
+        if let Some(restore) = restore_effect { restore.restore(&mut app.world); }
     }
 
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {
@@ -258,6 +271,7 @@ impl CanvasPreview {
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
             state.sprite_normal_runtime.clear();
+            state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
             self.assets = None;
             self.tiles = TileAssets::default();
@@ -283,6 +297,7 @@ impl CanvasPreview {
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
             state.sprite_normal_runtime.clear();
+            state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
             self.tiles.invalidate();
             match &mut self.assets {
@@ -409,7 +424,8 @@ impl CanvasPreview {
             Ok((loaded, sampling))
         }) {
             Ok((loaded, sampling)) => {
-                if let SpriteSampling::SourceFallback { reason, .. } = sampling {
+                if let SpriteSampling::SourceFallback { atlas, reason, .. } = sampling {
+                    state.canvas_controls.mask_fallbacks.insert(reference.clone(), (atlas.guid, reason.clone()));
                     diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
                 }
                 state.missing_sprite_references.remove(&missing_key);

@@ -96,7 +96,7 @@ impl PhysicsWorld2D {
         hits
     }
 
-    fn accepts_query(&self, handle: ColliderHandle, filter: QueryFilter2D) -> bool {
+    pub(crate) fn accepts_query(&self, handle: ColliderHandle, filter: QueryFilter2D) -> bool {
         self.collider_to_entity.get(&handle).is_some_and(|owner| filter.accepts(*owner))
     }
 }

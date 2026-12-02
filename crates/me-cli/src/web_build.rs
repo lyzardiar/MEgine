@@ -5,6 +5,9 @@ use crate::{build_cmd::copy_script_with_meta, font_pack::FontPack, package_outpu
 use me_asset::ScriptAssetIndex;
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
+#[cfg(test)]
+mod animation_tests;
+
 const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -19,12 +22,16 @@ pub(crate) struct WebBuildError {
     pub(crate) exit: i32,
     code: String,
     message: String,
-    hint: &'static str,
+    hint: String,
 }
 
 impl WebBuildError {
     pub(crate) fn new(exit: i32, code: impl Into<String>, message: impl Into<String>, hint: &'static str) -> Self {
-        Self { exit, code: code.into(), message: message.into(), hint }
+        Self::with_hint(exit, code, message, hint)
+    }
+
+    pub(crate) fn with_hint(exit: i32, code: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self { exit, code: code.into(), message: message.into(), hint: hint.into() }
     }
 
     pub(crate) fn io(error: impl fmt::Display) -> Self {
@@ -85,6 +92,15 @@ impl Options {
 fn is_web_target(value: &str) -> bool { crate::export::ExportTarget::parse(value) == Ok(crate::export::ExportTarget::WebWasm) }
 
 pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
+    run_with_bindings(args, |profile| {
+        let toolchain = WebToolchain::probe()?;
+        let wasm = toolchain.compile(profile)?;
+        Ok(move |stage: &Path| toolchain.bindings(&wasm, stage, profile))
+    })
+}
+
+fn run_with_bindings<B>(args: &[String], compile: impl FnOnce(Profile) -> Result<B, WebBuildError>) -> Result<(), WebBuildError>
+where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let options = Options::parse(args)?;
     let root = options.project.canonicalize().map_err(|error| WebBuildError::scene("SceneFileMissing", format!("{}: {error}", options.project.display())))?;
     if fs::symlink_metadata(&options.output).is_ok_and(|meta| !meta.is_dir() || crate::font_pack::reparse(&meta)) {
@@ -98,15 +114,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
         .map_err(|error| WebBuildError::new(if error.is_activity_conflict() { 5 } else { 1 }, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
     let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
     let scripts = scripts(&root, plan.script_entry())?;
-    let source_paths = plan.source_paths();
-    let fonts = FontPack::collect_for_web(&root, &source_paths).map_err(asset_error)?;
-    let toolchain = WebToolchain::probe()?;
-    let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), &source_paths).map_err(asset_error)?;
+    let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
+    let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    let wasm = toolchain.compile(options.profile)?;
+    let bindings = compile(options.profile)?;
     let (summary, manifest) = stage_web_package(&output, |stage| -> Result<_, WebBuildError> {
-        toolchain.bindings(&wasm, stage, options.profile)?;
+        bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
         for (relative, source) in scripts {
             copy_script_with_meta(&root, &source, &stage.join(relative)).map_err(WebBuildError::io)?;
@@ -116,7 +130,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
-        let manifest = plan.manifest(stage, &fonts, sprite_payload, options.profile)?;
+        let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
         Ok((summary, manifest))
     })?;
     println!("Built WebGpu package at {} ({} fonts, {} bytes, manifest: {})",
@@ -138,10 +152,16 @@ fn scripts(root: &Path, entry: &str) -> Result<Vec<(String, PathBuf)>, WebBuildE
 }
 
 fn asset_error(message: String) -> WebBuildError {
+    if let Some(error) = animation_error(&message) { return error; }
     WebBuildError::new(3, "AssetCookFailed", message, "Inspect the reported project asset and sidecar.")
 }
 
-fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn animation_error(message: &str) -> Option<WebBuildError> {
+    let reason = message.strip_prefix("AnimationAssetPreflightFailed: ")?;
+    Some(WebBuildError::new(3, "AnimationAssetPreflightFailed", reason, "Inspect the referenced motion, Sprite and sidecars."))
+}
+
+pub(crate) fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut normalized = PathBuf::new();
     for component in absolute.components() {

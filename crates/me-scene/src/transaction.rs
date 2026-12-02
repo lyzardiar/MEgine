@@ -27,7 +27,7 @@ mod lighting_2d_transaction_tests;
 #[path = "prefab_transaction.rs"]
 mod prefab_transaction;
 pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field, reconcile_live_prefabs, reconcile_live_prefabs_after_apply};
-pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply};
+pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 #[path = "removed_entity.rs"]
 mod removed_entity;
 #[path = "scene_copy.rs"]
@@ -85,6 +85,8 @@ pub enum TxError {
     PrefabTopologyLocked(u64),
     #[error("Prefab source is unavailable for entity {0}")]
     PrefabSourceUnavailable(u64),
+    #[error(transparent)]
+    PrefabSourceHistory(#[from] PrefabApplyError),
     #[error("invalid Prefab component {0}")]
     InvalidPrefabComponent(String),
     #[error(transparent)]
@@ -109,6 +111,8 @@ pub enum TxError {
     UnknownSpawnIndex(usize),
     #[error("invalid Canvas binding {0:?}: {1:?}")]
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
+    #[error("invalid Canvas {0} settings")]
+    InvalidCanvasGraphicEffect(&'static str),
     #[error("script slots must have unique nonzero IDs")]
     InvalidScriptSlotIds,
     #[error("entity {0} already has Particle System 2D")]
@@ -121,6 +125,8 @@ pub enum TxError {
     MissingAnimatorState(u64, String),
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
+    #[error("entity {entity}: {key}: {reason}")]
+    InvalidSubEmitterReference { entity: u64, key: &'static str, reason: &'static str },
     #[error("entity {entity_bits} has no {component}")]
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
@@ -321,6 +327,7 @@ pub struct CommittedTransaction {
     forward_ops: Vec<SceneOp>,
     prefab_replay: Vec<Option<prefab_transaction::PrefabReplay>>,
     inverse_ops: Vec<InverseOp>,
+    prefab_source_edit: Option<Box<prefab_transaction::apply::PrefabSourceEdit>>,
 }
 
 #[derive(Resource, Default)]
@@ -329,6 +336,7 @@ pub struct TransactionLog {
     undo_stack: Vec<CommittedTransaction>,
     redo_stack: Vec<CommittedTransaction>,
     max_history: usize,
+    pending_prefab_source_edits: Vec<prefab_transaction::apply::PendingPrefabSourceEdit>,
 }
 
 /// Successful no-op; callers can leave the scene dirty flag and redo stack untouched.
@@ -341,6 +349,7 @@ impl TransactionLog {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_history: max_history.max(16),
+            pending_prefab_source_edits: Vec::new(),
         }
     }
 
@@ -407,24 +416,42 @@ impl TransactionLog {
         let (forward_ops, prefab_replay) = batch.ops.into_iter().zip(prefab_replay).filter(|(op, replay)| {
             !matches!(replay, Some(prefab_transaction::PrefabReplay::Skip)) && !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty())
         }).unzip();
-        let id = self.next_id.max(1);
-        self.next_id = id + 1;
-        let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
-        if self.undo_stack.len() >= max_hist {
-            self.undo_stack.remove(0);
-        }
-        self.undo_stack.push(CommittedTransaction {
-            id,
+        let id = self.record(CommittedTransaction {
+            id: 0,
             label: batch.label,
             spawned_entities: spawned_entities.clone(),
             spawned_record_ids: Vec::new(),
             forward_ops,
             prefab_replay,
             inverse_ops,
+            prefab_source_edit: None,
         });
-        self.redo_stack.clear();
         effects.publish(world);
         Ok((id, spawned_entities))
+    }
+
+    fn record_prefab_source_edit(&mut self, label: String, edit: prefab_transaction::apply::PrefabSourceEdit) -> u64 {
+        self.record(CommittedTransaction {
+            id: 0,
+            label,
+            spawned_entities: Vec::new(),
+            spawned_record_ids: Vec::new(),
+            forward_ops: Vec::new(),
+            prefab_replay: Vec::new(),
+            inverse_ops: Vec::new(),
+            prefab_source_edit: Some(Box::new(edit)),
+        })
+    }
+
+    fn record(&mut self, mut transaction: CommittedTransaction) -> u64 {
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        transaction.id = id;
+        let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
+        if self.undo_stack.len() >= max_hist { self.undo_stack.remove(0); }
+        self.undo_stack.push(transaction);
+        self.redo_stack.clear();
+        id
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
@@ -434,6 +461,13 @@ impl TransactionLog {
     /// Returns the freshly allocated handles for entities restored by Undo.
     pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
         let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
+        if let Some(edit) = &tx.prefab_source_edit {
+            if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
+            edit.replay(world, false)?;
+            let label = tx.label.clone();
+            self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
+            return Ok((label, Vec::new()));
+        }
         if tx.inverse_ops.iter().any(|op| matches!(op, InverseOp::PatchTileCells(..))) {
             PatchPreview::reverse(world, &tx.inverse_ops)?;
         }
@@ -455,6 +489,13 @@ impl TransactionLog {
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        if let Some(edit) = &tx.prefab_source_edit {
+            if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
+            edit.replay(world, true)?;
+            let label = tx.label.clone();
+            self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
+            return Ok(label);
+        }
         prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
         preflight_mixed_patches(world, &tx.forward_ops, true)?;
         camera_follow_transaction::preflight(world, &tx.forward_ops)?;
@@ -497,6 +538,7 @@ impl TransactionLog {
             forward_ops: batch.ops,
             prefab_replay: tx.prefab_replay,
             inverse_ops,
+            prefab_source_edit: None,
         });
         effects.publish(world);
         Ok(label)

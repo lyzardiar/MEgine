@@ -219,3 +219,31 @@
 > **验证产物零残留要求**：所有 `--verify-gpu-profiler` 与 `--gpu-profile-report` 产出的临时 JSON、日志与离屏快照必须写入 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/` 并在脚本 `finally` 中自动清理大图与临时目录；严禁将性能采样 JSON 或运行截图写入或提交至 `docs/`。
 
 **交接断言**。`task_35205c5e` 记录同帧键、出序与跨世代回调、停采后的每 tick 轮询数及零新查询，覆盖第 3 tick 后中止、Clear、目标回退和设备失效。交替触发实时采样与 Frame Debugger，记录 `NotSampled` 占位和零双写，确认旧冻结帧保持，下一可录制帧恢复。显式禁用／全局不支持走零分配、零查询／解析／复制／映射／轮询，另测仅缺 Compute 时保留 Render 行。`task_87127957` 用同指纹候选复核 `880×640 / 180 px` 的真实停靠、双轨与两行 Pass 同屏、中心命中、遮挡、键盘焦点环及 Esc 优先返焦，记录实际 DPI 和逻辑尺寸。
+
+### 6.1 固定候选走查回填（task_87127957）
+
+复用 QA 冻结 Windows x64 Release Editor `target/gpu-profiler-release-0bab626/bin/me-editor.exe`。候选源码 `0bab626`，SHA-256 `fe392f6b4a98c15bf9a779cb8dbabf9b26ebfd63c2de18319b464c4a4f473adf`。`--engine-info` 退出 `0`，身份字符串与候选清单一致。无窗口验证沿用 QA 检出中的 `lighting-2d-mvp` 和 `pbr-showcase`，两套资产目录与候选提交无差异。受管队列中执行 `crew-build -- <Editor> --nographics --verify-gpu-profiler <证据目录>`，硬件档 8 项通过。追加 `--no-gpu-timestamps`，禁用档 1 项通过。两次均退出 `0`，设备为 AMD Radeon RX 6800 XT／Vulkan。[候选与证据索引][gpu-live-visual-index] · [QA 整单回执][gpu-live-visual-qa]
+
+| 用例 | 同候选后台判定与操作 | 原生未执行项 |
+| --- | --- | --- |
+| GPU-UE-02／06 · GP-UT-01／GP-04 | 后台点击已就绪 GPU 柱，CPU／GPU 以同一个帧号冻结。`848593e` 的 UI 逻辑单测注入 F12 先于 F10 完成，F10 在原位置回填，双轨游标对齐，排序、焦点和滚动保留。到 `0bab626` 的 Editor 源码无差异。候选的 GP-UT-01 另验证乱序 GPU 回读归入原帧。 | 分别点击真实 CPU／GPU 柱验证同帧选择、Pending 原地回填和旧冻结帧无闪动。 |
+| GPU-UE-06 · GP-04 | 后台执行 Record 暂停 20 帧，再点历史柱、Prev、Next、Current、Clear。暂停与冻结无新增查询写入，步进恢复到准确帧，F399 向前至 F398，再回到 F399。Current 恢复写入，Clear 使 epoch 从 17 变为 18，历史只含新 epoch。 | 实际按钮、键盘、双轨游标与两张明细表联动。 |
+| GPU-UE-05 · GP-03 | `1600×900` 与 `880×640` 离屏宿主内的 `1280×720` Game Pass 序列一致，均无 Editor 合成 Pass。隐藏／恢复 Game 后自动回退／恢复，选 Scene 时旧 Game 帧不串入。 | 原生停靠、视口菜单输入和 Game／Scene 回切。 |
+| GPU-UE-08 · GP-05 | 传入 `--no-gpu-timestamps`，断言禁用横幅显示 `N/A` 与 `0 KiB`，GPU 指标为 `null`、零查询和零缓冲，CPU 保留 12 帧且可冻结在 F11 查看调用树。 | 独立启动后的实际显示、焦点及 CPU 条目命中。 |
+| GPU-UE-10 · GP-08 | 离屏 `880×640`、底栏 `180 px` 下双轨、列头和两行 Pass 均在可见区。Record、目标按钮、GPU Usage 和耗时列头中心命中。Left／Right、C／G、Esc 返焦、Home 跟随的后台事件均通过。 | 实际 `880×640` 客户区与 DPI、调整停靠高度、真实键鼠连续检视与滚轮。 |
+| Frame Debugger · GP-04-FD | 对 Game 触发 F453 捕获时实时轨生成空 Pass 占位 `NotSampled(FrameDebuggerCapture)`，新增实时查询写入为 0。冻结重放维持输出，切到 Scene 继续实时采样时原冻结报告与预览 RGBA 一致。关闭 Frame Debugger 并切回 Game 后，F479 已恢复采样。 | 实际同目标触发、实时空栏可见状态、冻结预览与关闭后的恢复。 |
+
+#### 原生补测条件
+
+后台结果已签收。待可使用交互式 Windows 桌面人工走查时恢复本单。复用上文 SHA-256 匹配的 `0bab626` Release Editor，从 QA 检出复制同源 `lighting-2d-mvp` 隔离工程。保留常规启动和带 `--no-gpu-timestamps` 启动的实际参数记录。
+
+每轮记录 Editor 指纹、实际 `880×640` 客户区像素尺寸、窗口所在屏幕 DPI 与缩放比例、Profiler 停靠栏实测逻辑高度，目标为 `180 px`。按 §5.2 与上表使用真实键鼠逐项取证。
+
+1. 分别点 CPU／GPU 柱，记录选中帧号、双轨游标与 CPU 调用树／GPU Pass 明细对应关系。记录 Pending 帧回填前后的选帧和明细。若现场未捕获 Pending，登记该项未执行及原因。
+2. 依次验证 Pause、历史帧 Frozen、Prev／Next、Current 和 Clear，记录前后状态与帧号。切换 `Game → Scene → Game`，检查旧目标明细是否串入。窄栏同时记录两行 Pass 的可见性、中心命中、滚动和 Esc 返焦。
+3. 带 `--no-gpu-timestamps` 独立重启，记录禁用横幅、GPU `N/A` 与 CPU 调用树仍可检视。常规启动下让 Profiler 与 Frame Debugger 同以 Game 为目标，记录捕获帧的实时空栏、冻结报告与预览，再记录关闭后恢复采样的首个可见帧。
+
+原生状态为未执行，实际尺寸和 DPI 留空。补测时按用例登记操作、实测判定和截图或录屏路径，产物写入 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_87127957/`。
+
+[gpu-live-visual-index]: ../../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_87127957/evidence-index.json
+[gpu-live-visual-qa]: ../../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/controlled-gp07-0bab626/receipt.json

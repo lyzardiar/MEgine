@@ -19,7 +19,7 @@ use std::sync::Arc;
 const MAX_REPORTED_PARTICLE_FRAMES: usize = 64;
 
 /// Statistics and the submitted sampling count for one emitter in a prepared frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleEmitterDrawStats2D {
     pub entity: Entity,
     pub frame: u64,
@@ -165,10 +165,20 @@ impl ParticleDrawFrame2D {
     pub fn prepare_preview(order: World2dOrder, system: &ParticleSystem2D, samples: &[ParticleQuad2D],
         renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
     ) -> Result<Self, ParticleSpriteError> {
+        Self::prepare_preview_emitters([(order, system, samples)], renderer, assets, project)
+    }
+
+    pub fn prepare_preview_emitters<'a>(emitters: impl IntoIterator<Item = (World2dOrder, &'a ParticleSystem2D, &'a [ParticleQuad2D])>,
+        renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
+    ) -> Result<Self, ParticleSpriteError> {
+        let mut emitters = emitters.into_iter().peekable();
+        if emitters.peek().is_none() { return Ok(Self::default()); }
         let mut data = ParticleDrawData2D::default();
         let mut resolver = SpriteFrameResolver::new(renderer, assets, project, ParticleSpritePolicy::Editor);
-        data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
-            samples, sprites: &ParticleSprites::from(system) }, &mut resolver)?;
+        for (order, system, samples) in emitters {
+            data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
+                samples, sprites: &ParticleSprites::from(system) }, &mut resolver)?;
+        }
         Ok(Self(Some(Arc::new(data))))
     }
 

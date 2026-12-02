@@ -1,4 +1,5 @@
 //! Compact Timeline 2D layout with integer ruler, step lanes and continuous curves.
+mod events_ui;
 mod slice_picker;
 pub(crate) use slice_picker::{attach_picker, thumbnail, thumbnail_id, FIRST_THUMBNAIL, PICKER_THUMBNAIL};
 
@@ -19,7 +20,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let root = panel(tree, "Timeline2dRoot", w, h, pk::SIDE);
     let mut y = 0.0;
     let dual = state.inspected_entity().is_some_and(|e| app.world.get::<me_anim::TimelinePlayer>(e).is_some() && app.world.get::<AnimationPlayer2D>(e).is_some());
-    let Some(clip) = tl::clip(state) else {
+    let Some(clip) = tl::display_clip(state) else {
         let bar = row(tree, root, "Tl2dEmptyBar", 0.0, w);
         text(tree, bar, "Tl2dEmptyBar::mode", "2D Clip", CYAN, Some(55.0));
         if dual { button(tree, state, bar, "Btn_Tl2dLegacy", "Legacy 3D", pk::MUTED); }
@@ -74,12 +75,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     y += 27.0;
     if let Some(duration) = state.anim2d.pending_duration {
         let warn = row(tree, root, "Tl2dDurationConfirm", y, w);
-        text(tree, warn, "Tl2dDurationConfirm::target", &format!("Tick {duration}"), pk::WARN, None);
-        button(tree, state, warn, "Btn_Tl2dClampDuration", "Clamp Keys to New Duration", pk::WARN);
+        let keys = clip.tracks.iter().flat_map(|track| track.kind.key_ticks()).filter(|&tick| tick > duration).count();
+        let events = clip.events.iter().filter(|event| event.tick > duration).count();
+        text(tree, warn, "Tl2dDurationConfirm::target", &format!("{keys} keys & {events} events > Tick {duration}"), pk::WARN, None);
+        button(tree, state, warn, "Btn_Tl2dClampDuration", "Clamp Keys and Events", pk::WARN);
         button(tree, state, warn, "Btn_Tl2dCancelDuration", "Cancel", pk::TEXT);
         y += 27.0;
     }
-    let headers = if narrow { 144.0 } else if w < 760.0 { 196.0 } else { 260.0 };
+    if !state.is_playing && events_ui::load_notice(tree, state, root, w, y) { y += 26.0; }
+    let headers = if narrow { 144.0 } else { 280.0 };
     let lane = (w - headers - 36.0).max(32.0);
     let ruler = block(tree, root, "Timeline2dRuler", [headers, y, lane, RULER], STRIP);
     let clip_name = if tight { time } else { clip.name.clone() };
@@ -88,10 +92,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     draw_ruler(tree, ruler, clip, lane, state.anim2d.seconds);
     cursor(tree, ruler, tick_x(clip, tick, lane), RULER);
 
-    let footer_h = if narrow { 49.0 } else { 26.0 };
-    let content = block(tree, root, "Tl2dTracks", [0.0, y + RULER, w, (h - y - RULER - footer_h).max(0.0)], pk::CANVAS);
+    y += RULER;
+    events_ui::lane(tree, root, app, state, clip, y, headers, lane, tick, narrow, read_only);
+    y += events_ui::EVENT_ROW;
+    let footer_h = if narrow { 50.0 } else { 26.0 };
+    let content = block(tree, root, "Tl2dTracks", [0.0, y, w, (h - y - footer_h).max(0.0)], pk::CANVAS);
     tree.set_style(content, UiStyle { clip_children: true, ..tree.get(content).unwrap().style });
-    let rows = ((h - y - RULER - footer_h) / ROW).floor().max(0.0) as usize;
+    let rows = ((h - y - footer_h) / ROW).floor().max(0.0) as usize;
     let model_rows = track_rows(state, app, clip);
     let scroll = state.anim2d.scroll.min(model_rows.len().saturating_sub(rows.max(1)));
     for (i, row) in model_rows.into_iter().skip(scroll).take(rows).enumerate() {
@@ -102,7 +109,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
             Lane::BoneChannel(track, id, group) => bones::channel(tree, content, state, clip, track, id, group, [top, w, headers, lane]),
         }
     }
-    footer(tree, root, state, clip, w, (h - footer_h).max(y + RULER), narrow, read_only);
+    let footer_y = (h - footer_h).max(y);
+    if !events_ui::footer(tree, root, app, state, clip, w, footer_y, narrow, read_only) {
+        footer(tree, root, state, clip, w, footer_y, narrow, read_only);
+        if narrow { events_ui::key_nav(tree, root, state, clip); }
+    }
     root
 }
 
@@ -115,7 +126,7 @@ enum Lane<'a> {
 fn toolbar_actions(tree: &mut UiTree, state: &EditorState, top: UiNodeId, compact: bool) {
     button(tree, state, top, "Btn_Tl2dAddTrack", if compact { "+Trk ▾" } else { "+ Track ▾" }, pk::INFO);
     if !compact && state.anim2d.selection.is_some() { button(tree, state, top, "Btn_Tl2dAddKeyTop", "+ Key", pk::INFO); }
-    button(tree, state, top, "Btn_Tl2dSave", if compact { "Save" } else { "Save Clip" }, pk::TEXT);
+    events_ui::save_button(tree, state, top, if compact { "Save" } else { "Save Clip" });
 }
 
 fn track_rows<'a>(state: &EditorState, app: &App, clip: &'a AnimationClip2D) -> Vec<Lane<'a>> {
@@ -395,6 +406,7 @@ pub(crate) fn attach_banner(tree: &mut UiTree, root: UiNodeId, state: &EditorSta
         tree.set_style(banner, UiStyle { absolute_pos: Some([x, y]), fill_color: hex(0x142E38), overlay: true, ..tree.get(banner).unwrap().style });
         let label = kit::text_grow(tree, "Anim2dPreviewBanner::label", &text_value, 11.0, CYAN, FontKind::Sans);
         tree.add_child(banner, label);
+        events_ui::preview_badge(tree, banner, state, clip, width);
         button(tree, state, banner, id, "Exit Preview", CYAN);
     }
 }

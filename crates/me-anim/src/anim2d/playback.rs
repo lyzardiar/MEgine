@@ -1,7 +1,9 @@
-//! Fixed-step playback clocks and hard-cut Animator sampling.
+//! Fixed-step playback clocks and Animator transition sampling.
 
 use super::asset::{AnimationClip2D, ClipRef, WrapMode2D};
-use crate::controller::{AnimatorController, AnimatorParamValue};
+use super::blend::{ActiveBlend2D, AnimatorBlendFrame2D};
+use super::event_sweep::snap_raw_tick;
+use crate::controller::{AnimatorController, AnimatorParamValue, AnimatorStateNode};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,10 +28,8 @@ impl ClipTiming2D {
         wrap_time(self.raw_tick(elapsed_seconds), f64::from(self.duration_ticks), self.wrap_mode)
     }
 
-    fn raw_tick(self, elapsed_seconds: f64) -> f64 {
-        let tick = elapsed_seconds * f64::from(self.ticks_per_second);
-        let rounded = tick.round();
-        if (tick - rounded).abs() <= 1e-8 { rounded } else { tick }
+    pub fn raw_tick(self, elapsed_seconds: f64) -> f64 {
+        snap_raw_tick(elapsed_seconds * f64::from(self.ticks_per_second))
     }
 }
 
@@ -90,11 +90,26 @@ impl FixedClock2D {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AnimatorFrame2D {
     /// None denotes a state with an empty pose.
     pub tick: Option<f64>,
     pub switched: bool,
+    pub blend: Option<AnimatorBlendFrame2D>,
+    /// The replaced blend, sampled after advancing its clocks on the switching step.
+    pub interrupted: Option<AnimatorBlendFrame2D>,
+    pub started_transition: Option<usize>,
+    /// Hard cuts and blends that finish on their first step report both events.
+    pub completed_transition: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AnimatorStepPolicy2D {
+    #[default]
+    Natural,
+    Suppress,
+    /// Select an outgoing edge by index, bypassing its exit time and parameter condition.
+    Force(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,17 +134,26 @@ impl std::error::Error for AnimatorError2D {}
 #[derive(Clone, Copy, Debug)]
 pub struct AnimatorClock2D {
     clock: FixedClock2D,
+    blend: Option<ActiveBlend2D>,
+    exit_source_seconds: Option<f64>,
 }
 
 impl AnimatorClock2D {
+    pub fn seconds(&self) -> f64 { self.clock.seconds() }
+
+    /// Unwrapped outgoing clock when the latest fixed step selected a transition.
+    pub fn exit_source_seconds(&self) -> Option<f64> { self.exit_source_seconds }
+
     pub fn new(controller: &mut AnimatorController, fixed_dt: f64) -> Self {
-        let mut animator = Self { clock: FixedClock2D::new(fixed_dt) };
+        let mut animator = Self { clock: FixedClock2D::new(fixed_dt), blend: None, exit_source_seconds: None };
         animator.reset(controller);
         animator
     }
 
     pub fn reset(&mut self, controller: &mut AnimatorController) {
         self.clock.reset();
+        self.blend = None;
+        self.exit_source_seconds = None;
         controller.current_state.clone_from(&controller.default_state);
         controller.state_time = 0.0;
         controller.normalized_time = 0.0;
@@ -143,33 +167,114 @@ impl AnimatorClock2D {
     }
 
     pub fn sample(&self, controller: &AnimatorController, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
-        let timing = state_timing(controller, &resolve)?;
-        Ok(AnimatorFrame2D { tick: timing.pose_tick(self.clock.seconds()), switched: false })
+        let timing = state_timing(&controller.states[current_state_index(controller)?], &resolve)?;
+        let tick = timing.pose_tick(self.clock.seconds());
+        let blend = if let Some(blend) = &self.blend {
+            let source_tick = source_timing(blend, controller, &resolve)?.and_then(|(timing, clock)| timing.pose_tick(clock.seconds()));
+            Some(blend.readout(source_tick, tick))
+        } else {
+            None
+        };
+        Ok(AnimatorFrame2D { tick, blend, ..Default::default() })
     }
 
-    /// Evaluate one fixed substep. A winning transition publishes the target at tick 0 on this step.
+    /// Evaluate one fixed substep. A winning edge publishes the new target at tick 0.
     pub fn step(&mut self, controller: &mut AnimatorController, player_speed: f32, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
-        let timing = state_timing(controller, &resolve)?;
-        let previous_time = self.clock.seconds();
+        self.step_with_policy(controller, player_speed, AnimatorStepPolicy2D::Natural, resolve)
+    }
+
+    /// The policy controls edge selection. Clocks still advance and blends still complete under `Suppress`.
+    pub fn step_with_policy(&mut self, controller: &mut AnimatorController, player_speed: f32, policy: AnimatorStepPolicy2D, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
+        self.exit_source_seconds = None;
         if !player_speed.is_finite() || player_speed <= 0.0 {
-            return Ok(AnimatorFrame2D { tick: timing.pose_tick(previous_time), switched: false });
+            return self.sample(controller, resolve);
         }
 
-        let time = self.clock.advance(f64::from(player_speed.min(16.0)) * timing.speed);
+        let speed = f64::from(player_speed.min(16.0));
+        let state_index = current_state_index(controller)?;
+        let timing = state_timing(&controller.states[state_index], &resolve)?;
+        let source = self.blend.as_ref().map(|blend| source_timing(blend, controller, &resolve)).transpose()?.flatten();
+        let previous_time = self.clock.seconds();
+        let time = self.clock.advance(speed * timing.speed);
+        let tick = timing.pose_tick(time);
         let normalized_time = timing.normalized_time(time);
-        let exit_time = if timing.crossed_loop_tail(previous_time, time) { 1.0 } else { normalized_time };
-        if let Some(index) = controller.take_matching_transition(exit_time) {
-            controller.current_state.clone_from(&controller.transitions[index].to_state);
-            controller.state_time = 0.0;
-            controller.normalized_time = 0.0;
-            controller.active_transition = None;
-            self.clock.reset();
-            return Ok(AnimatorFrame2D { tick: state_timing(controller, &resolve)?.pose_tick(0.0), switched: true });
+        let advanced_blend = self.blend.as_mut().map(|blend| {
+            let source_tick = source.and_then(|(timing, mut clock)| {
+                let time = clock.advance(speed * timing.speed);
+                blend.source_clock = Some(clock);
+                timing.pose_tick(time)
+            });
+            blend.advance(speed);
+            blend.readout(source_tick, tick)
+        });
+        let frame = AnimatorFrame2D { tick, blend: advanced_blend, ..Default::default() };
+
+        // An edge locked at the start of this step stays locked through its completion step.
+        if self.blend.is_none_or(|blend| blend.config.interruptible) {
+            let exit_time = if timing.crossed_loop_tail(previous_time, time) { 1.0 } else { normalized_time };
+            let unwrapped_exit_time = if timing.wrap_mode == WrapMode2D::Loop { timing.raw_time(time) / timing.duration } else { normalized_time };
+            if let Some(index) = allowed_transition(controller, policy, exit_time, unwrapped_exit_time) {
+                return self.start_transition(controller, index, state_index, frame, speed, resolve);
+            }
         }
 
         controller.state_time = time as f32;
         controller.normalized_time = normalized_time as f32;
-        Ok(AnimatorFrame2D { tick: timing.pose_tick(time), switched: false })
+        Ok(self.publish(controller, frame))
+    }
+
+    fn start_transition(&mut self, controller: &mut AnimatorController, index: usize, source_state_index: usize, previous: AnimatorFrame2D, speed: f64, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<AnimatorFrame2D, AnimatorError2D> {
+        let transition = &controller.transitions[index];
+        let config = transition.blend_2d.sanitized();
+        let interrupted = previous.blend;
+        let source_clock = self.clock;
+        controller.current_state.clone_from(&transition.to_state);
+        controller.state_time = 0.0;
+        controller.normalized_time = 0.0;
+        controller.active_transition = None;
+        self.clock.reset();
+        self.blend = None;
+
+        let target = state_timing(&controller.states[current_state_index(controller)?], resolve)?;
+        let tick = target.pose_tick(0.0);
+        self.exit_source_seconds = Some(source_clock.seconds());
+        let mut frame = AnimatorFrame2D { tick, switched: true, interrupted, started_transition: Some(index), ..Default::default() };
+        if config.duration_sec == 0.0 {
+            frame.completed_transition = Some(index);
+        } else {
+            let mut blend = ActiveBlend2D::new(index, source_state_index, interrupted.is_none().then_some(source_clock), config, self.clock);
+            blend.advance(speed);
+            let source_tick = if interrupted.is_none() { previous.tick } else { None };
+            frame.blend = Some(blend.readout(source_tick, tick));
+            self.blend = Some(blend);
+        }
+        Ok(self.publish(controller, frame))
+    }
+
+    fn publish(&mut self, controller: &mut AnimatorController, mut frame: AnimatorFrame2D) -> AnimatorFrame2D {
+        if let Some(blend) = frame.blend.filter(|blend| blend.progress == 1.0) {
+            self.blend = None;
+            frame.blend = None;
+            frame.completed_transition = Some(blend.transition_index);
+        }
+        controller.active_transition = frame.blend.map(|blend| (blend.transition_index, blend.weight as f32));
+        frame
+    }
+}
+
+fn allowed_transition(controller: &mut AnimatorController, policy: AnimatorStepPolicy2D, exit_time: f64, unwrapped_exit_time: f64) -> Option<usize> {
+    match policy {
+        AnimatorStepPolicy2D::Natural => controller.take_matching_transition_with(|threshold| {
+            // Thresholds within the first cycle keep the recurring exit window.
+            let time = if threshold > 1.0 { unwrapped_exit_time } else { exit_time };
+            !threshold.is_finite() || time < f64::from(threshold)
+        }),
+        AnimatorStepPolicy2D::Suppress => None,
+        AnimatorStepPolicy2D::Force(index) => {
+            let edge = controller.transitions.get(index)?;
+            let matches_source = if edge.from_state == "Any State" { edge.to_state != controller.current_state } else { edge.from_state == controller.current_state };
+            matches_source.then_some(index)
+        }
     }
 }
 
@@ -180,9 +285,20 @@ struct StateTiming {
     wrap_mode: WrapMode2D,
 }
 
-fn state_timing(controller: &AnimatorController, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<StateTiming, AnimatorError2D> {
-    let state = controller.states.iter().find(|state| state.name == controller.current_state)
-        .ok_or_else(|| AnimatorError2D::MissingState(controller.current_state.clone()))?;
+fn current_state_index(controller: &AnimatorController) -> Result<usize, AnimatorError2D> {
+    controller.states.iter().position(|state| state.name == controller.current_state)
+        .ok_or_else(|| AnimatorError2D::MissingState(controller.current_state.clone()))
+}
+
+fn source_timing(blend: &ActiveBlend2D, controller: &AnimatorController, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<Option<(StateTiming, FixedClock2D)>, AnimatorError2D> {
+    blend.source_clock.map(|clock| {
+        let state = controller.states.get(blend.source_state_index)
+            .ok_or_else(|| AnimatorError2D::MissingState(format!("source at index {}", blend.source_state_index)))?;
+        Ok((state_timing(state, resolve)?, clock))
+    }).transpose()
+}
+
+fn state_timing(state: &AnimatorStateNode, resolve: impl Fn(&ClipRef) -> Option<ClipTiming2D>) -> Result<StateTiming, AnimatorError2D> {
     let wrap_mode = if state.looping { WrapMode2D::Loop } else { WrapMode2D::Once };
     let clip = state.motion_2d.as_ref().map(|reference| {
         resolve(reference).ok_or_else(|| AnimatorError2D::MissingClip(reference.clone())).map(|timing| ClipTiming2D { wrap_mode, ..timing })

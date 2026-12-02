@@ -3,7 +3,7 @@
 use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, ImeEvent, KeyPhase};
 use me_app::App;
-use me_ecs::Entity;
+use me_ecs::{Entity, World};
 use me_platform::{GamepadButtonSet, GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
 use me_platform::text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area};
 use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, PointerAction};
@@ -31,23 +31,28 @@ pub struct NativeCanvasInput {
 impl NativeCanvasInput {
     pub fn attach(&mut self, window: &Window) { self.focused = window.has_focus(); }
 
-    pub fn handle(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, event: WindowEvent) {
+    fn change_focus(&mut self, canvas: &mut PlayerCanvas, app: &mut App, focused: bool) -> Result<(), String> {
+        self.focused = focused;
+        if !focused {
+            self.modifiers = Modifiers::default();
+            self.cursor = None;
+            self.reset_gamepads = true;
+            self.pending.push(CanvasEvent::FocusLost);
+            canvas.apply_frame(app, std::mem::take(&mut self.pending), 0.0, &[], None)?;
+        }
+        Ok(())
+    }
+
+    pub fn handle(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, event: WindowEvent) -> Result<(), String> {
         let event = match event {
             WindowEvent::Focused(focused) => {
-                self.focused = focused;
-                if !focused {
-                    self.pending.retain(|event| matches!(event, CanvasEvent::Resize(..) | CanvasEvent::Dpi(_)));
-                    self.modifiers = Modifiers::default();
-                    self.cursor = None;
-                    self.reset_gamepads = true;
-                    canvas.focus_lost(app);
-                    self.sync_window(window, app);
-                }
-                return;
+                self.change_focus(canvas, app, focused)?;
+                if !focused { self.sync_window(window, app); }
+                return Ok(());
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => CanvasEvent::Dpi(scale_factor as f32),
             WindowEvent::Resized(size) => CanvasEvent::Resize(size.width, size.height),
-            _ if !self.focused => return,
+            _ if !self.focused => return Ok(()),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some([position.x as f32, position.y as f32]);
                 self.last_cursor = self.cursor;
@@ -55,7 +60,7 @@ impl NativeCanvasInput {
             }
             WindowEvent::CursorEntered { .. } => {
                 self.cursor = self.last_cursor;
-                return;
+                return Ok(());
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
@@ -69,11 +74,11 @@ impl NativeCanvasInput {
                     NativeButton::Middle => CanvasEvent::MouseButton(MouseButton::Middle, pressed),
                     NativeButton::Back => CanvasEvent::MouseButton(MouseButton::Back, pressed),
                     NativeButton::Forward => CanvasEvent::MouseButton(MouseButton::Forward, pressed),
-                    NativeButton::Other(_) => return,
+                    NativeButton::Other(_) => return Ok(()),
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(position) = self.cursor else { return; };
+                let Some(position) = self.cursor else { return Ok(()); };
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => CanvasWheelDelta::Lines([x, y]),
                     MouseScrollDelta::PixelDelta(pos) => CanvasWheelDelta::PhysicalPixels([pos.x as f32, pos.y as f32]),
@@ -93,22 +98,25 @@ impl NativeCanvasInput {
                 if pressed && let Some(text) = printable_text(event.text.as_deref(), self.modifiers) {
                     self.pending.push(CanvasEvent::Text(text));
                 }
-                return;
+                return Ok(());
             }
             WindowEvent::Ime(event) => {
                 if event == Ime::Enabled {
                     self.candidate_area = None;
                     self.sync_window(window, app);
                 }
-                let Some(event) = ime_event(&mut self.ime, self.focus, event) else { return; };
+                let Some(event) = ime_event(&mut self.ime, self.focus, event) else { return Ok(()); };
                 CanvasEvent::Ime(event)
             }
-            _ => return,
+            _ => return Ok(()),
         };
         self.pending.push(event);
+        Ok(())
     }
 
-    pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32) -> Result<(), String> {
+    pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32,
+        dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<(), String>
+    {
         if !self.focused && self.pending.is_empty() { return Ok(()); }
         let events = std::mem::take(&mut self.pending);
         let paste = events.iter().any(|event| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
@@ -123,7 +131,7 @@ impl NativeCanvasInput {
             pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
             self.awaiting_neutral.retain(|id| samples.iter().any(|(present, state)| present == id && state.connected && !neutral(state)));
         }
-        if let Some(text) = canvas.apply_frame(app, events, dt, &pads, paste)? { clipboard::write(window, &text); }
+        if let Some(text) = canvas.apply_frame_with_a11y(app, events, dt, &pads, paste, dispatch)? { clipboard::write(window, &text); }
         self.sync_window(window, app);
         Ok(())
     }
@@ -174,6 +182,30 @@ fn printable_text(text: Option<&str>, modifiers: Modifiers) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_focus_loss_drains_the_pointer_prefix_before_cancelling() {
+        use me_ecs::ParentEntity;
+        use me_platform::MouseButton;
+        use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage};
+        use std::path::Path;
+
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+        let root = app.world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+        let button = app.world.spawn((ParentEntity(root), RectTransform { size_delta: [90.0, 40.0], ..Default::default() }, UiButton::default(), UiImage::default())).id();
+        let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let pos = Some([150.0, 90.0]);
+        let mut input = NativeCanvasInput { focused: true, pending: vec![CanvasEvent::left(pos, true), CanvasEvent::left(pos, false), CanvasEvent::left(pos, true)], ..Default::default() };
+        input.change_focus(&mut canvas, &mut app, false).unwrap();
+        assert!(!input.focused && input.pending.is_empty());
+        assert_eq!(app.world.resource::<CanvasRuntime>().click_count(button), 1);
+        assert!(!app.world.resource::<crate::canvas_input::GameInputState>().keyboard_pointer.is_mouse_down(MouseButton::Left));
+
+        input.change_focus(&mut canvas, &mut app, true).unwrap();
+        canvas.apply_frame(&mut app, vec![CanvasEvent::left(pos, false)], 0.0, &[], None).unwrap();
+        assert_eq!(app.world.resource::<CanvasRuntime>().click_count(button), 1);
+    }
 
     #[test]
     fn printable_text_preserves_unicode_and_filters_shortcuts() {

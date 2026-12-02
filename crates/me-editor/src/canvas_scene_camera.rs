@@ -1,13 +1,13 @@
 //! Camera Canvas presentation on the bound camera plane in the independent 3D Scene view.
 
 use crate::canvas_preview::CanvasResources;
-use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
+use me_base::{AssetGuid, Mat4, Vec2, Vec3, Vec4};
 use me_ecs::World;
-use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip};
+use me_gpu::OrderedPrimitive;
 use me_render::FrameCamera;
 use me_scene::{CanvasRenderMode, UiCanvas};
 use me_ui::UiRect;
-use me_ui_bridge::{CanvasFrame, CanvasPrimitive, CanvasRoot, CanvasRuntime, CanvasSprite};
+use me_ui_bridge::{CanvasFrame, CanvasRoot, CanvasRuntime, CanvasSprite};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CameraCanvasPlane {
@@ -92,60 +92,9 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
     resolve: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
 ) {
     let frame = runtime.frame();
-    let mut glyphs = Vec::new();
-    let planes: std::collections::HashMap<_, _> = frame.roots.iter().filter_map(|root| Some((root.entity, CameraCanvasPlane::new(world, frame, root)?))).collect();
-    let mut node_state = None;
-    let mut clips = Vec::new();
-    let mut valid = true;
-    for command in runtime.draw_commands(world, resolve) {
-        let Some(node) = frame.node(command.entity) else { continue };
-        let Some(plane) = planes.get(&node.canvas) else { continue };
-        if node_state != Some(node.entity) {
-            node_state = Some(node.entity);
-            clips.clear();
-            valid = true;
-            let root = frame.root(node.canvas).unwrap();
-            let size = root.local_rect.size();
-            clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
-            for clip in frame.clips().chain(node.clip_chain) {
-                let Some(inverse) = clip.plane_to_local else { valid = false; break; };
-                let size = clip.rect.size();
-                clips.push(OrientedClip::new([clip.rect.min[0], clip.rect.min[1], size.x, size.y], mat4(inverse)));
-            }
-        }
-        if !valid { continue; }
-        let Some(plane_from_local) = node.local_from_plane.and_then(|matrix| matrix.try_inverse()) else { continue };
-        let local_to_plane = mat4(plane_from_local) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
-        let plane_to_clip = plane.scene_camera.target_view_proj() * plane.world_from_plane;
-        let mut emit = |quad: OrderedQuad| {
-            command.project_quad(quad.with_debug_source(command.debug_source()), local_to_plane, plane_to_clip, &clips, Some(plane.scene_camera.target_clip()),
-                |projected| out.push(OrderedPrimitive::Projected(projected)));
-        };
-        let rect = xywh(command.rect);
-        let clip = Some(xywh(command.clip));
-        match command.primitive {
-            CanvasPrimitive::Solid { corner_radius } => emit(OrderedQuad::solid(rect, command.color, corner_radius, clip)),
-            CanvasPrimitive::Sprite(sprite) => {
-                let source = sprite.source_rect();
-                let quad = OrderedQuad::sprite(rect, sprite.uv_rect(), command.color, sprite.texture, sprite.filter, clip);
-                emit(sprite.isolate_sampling(quad, source, source));
-            }
-            CanvasPrimitive::SpriteTile { sprite, source, sample } => {
-                let quad = OrderedQuad::sprite(rect, sprite.uv_for_source(source), command.color, sprite.texture, sprite.filter, clip);
-                emit(sprite.isolate_sampling(quad, source, sample));
-            }
-            CanvasPrimitive::MissingSprite => emit(OrderedQuad::missing_sprite(rect, clip).with_opacity(node.effective_group.effective_alpha)),
-            CanvasPrimitive::Text { .. } => {
-                frame.emit_command_text(resources.gpu, resources.atlas, &command, &mut glyphs);
-                for glyph in glyphs.drain(..) { emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip)); }
-            }
-        }
-    }
+    let planes: std::collections::HashMap<_, _> = frame.roots.iter().filter_map(|root| {
+        let plane = CameraCanvasPlane::new(world, frame, root)?;
+        Some((root.entity, (plane.scene_camera.target_view_proj() * plane.world_from_plane, plane.scene_camera.target_clip())))
+    }).collect();
+    runtime.append_scene_camera_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, |root| planes.get(&root.entity).copied(), out);
 }
-
-fn mat4(matrix: Mat3) -> Mat4 {
-    Mat4::from_cols(matrix.x_axis.truncate().extend(0.0).extend(0.0), matrix.y_axis.truncate().extend(0.0).extend(0.0),
-        Vec4::Z, matrix.z_axis.truncate().extend(0.0).extend(1.0))
-}
-
-fn xywh(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }

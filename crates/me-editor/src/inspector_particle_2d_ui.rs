@@ -1,6 +1,6 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, fields, flipbook, settings, sprite_ref};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, collision, fields, flipbook, settings, sprite_ref, sub_emitters};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
@@ -41,14 +41,28 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let visible_issue = state.particle_inspector.issue.clone().or_else(|| value.validate().err().map(Issue::from));
     let groups = [
         ("Main", main as fn(&mut Form, &ParticleSystem2D)),
-        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build), ("Rendering", rendering),
+        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build),
+        ("Collision", collision::build), ("Rendering", rendering), ("Sub Emitters", sub_emitters::build),
     ];
     for (index, (title, build)) in groups.into_iter().enumerate() {
         let id = format!("Particle2DFold{}", FOLDS[index + 1]);
         let open = state.particle_inspector.folds[index + 1];
         let issue = visible_issue.as_ref().filter(|issue| group_of(&issue.field) == index);
         let flipbook = title == "Flipbook";
-        component_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None);
+        if title == "Collision" {
+            component_header_checkable(tree, state, parent, &id, "Particle2DCollisionEnabled", value.collision.enabled, None, title, open, "");
+            if !editable { lock(tree, "Particle2DCollisionEnabled"); }
+            let header = *tree.get(parent).unwrap().children.last().unwrap();
+            let counts = collision::layers(state, app).unwrap_or_default();
+            let exhausted = !state.is_playing && state.particle_preview.collision_budget().is_some_and(|(stats, _, _)| stats.exhausted());
+            let mask = value.collision.collides_with;
+            let badge = if !value.collision.enabled { "[Off]".into() } else if exhausted { "[Budget !]".into() }
+                else if mask & counts.solid_mask() == 0 { if width < 260.0 { "[!]".into() } else { "[On · No Match]".into() } }
+                else if width < 260.0 { "[On]".into() } else if mask == u32::MAX { "[On · All]".into() }
+                else { format!("[On · {}]", mask.count_ones()) };
+            let node = kit::text(tree, "Particle2DFoldCollision::badge", &badge, 10.0, if badge.contains('!') || badge.contains("No Match") { pk::WARN } else { pk::MUTED }, FontKind::Sans, None);
+            tree.add_child(header, node);
+        } else { component_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None); }
         if flipbook && state.particle_inspector.prefab.differs(entity, me_scene::PrefabParticleField::Flipbook, authored) {
             let header = *tree.get(parent).unwrap().children.last().unwrap();
             flipbook::mark_override(tree, header);
@@ -71,13 +85,15 @@ fn group_of(field: &str) -> usize {
     else if ["shape", "direction_degrees", "start_speed", "acceleration"].iter().any(|prefix| field.starts_with(prefix)) { 2 }
     else if ["lifetime", "start_size", "start_color", "size_curve", "color_gradient", "key."].iter().any(|prefix| field.starts_with(prefix)) { 3 }
     else if field.starts_with("flipbook.") { 4 }
-    else if field.starts_with("sprite") || field == "order_in_layer" { 5 }
+    else if field.starts_with("collision.") { 5 }
+    else if field.starts_with("sprite") || field == "order_in_layer" { 6 }
+    else if field == "trigger_only" || field.starts_with("sub_emitters.") { 7 }
     else { 0 }
 }
 
 pub(super) struct Form<'a> {
     pub(super) tree: &'a mut UiTree,
-    app: &'a App,
+    pub(super) app: &'a App,
     pub(super) state: &'a EditorState,
     pub(super) body: UiNodeId,
     pub(super) width: f32,
@@ -102,16 +118,17 @@ impl Form<'_> {
         self.fields(title, &[(&format!("{field}[0]"), labels[0], a.to_string()), (&format!("{field}[1]"), labels[1], b.to_string())]);
     }
 
-    fn check(&mut self, id: &str, title: &str, checked: bool) {
+    pub(super) fn check(&mut self, id: &str, title: &str, checked: bool) {
         let row = property(self.tree, self.body, id, title, self.width);
         let check = checkbox_box(self.tree, id, checked);
         if !self.editable { self.tree.get_mut(check).unwrap().kind = WidgetKind::Panel; }
         self.tree.add_child(row, check);
     }
 
-    fn pick(&mut self, id: &str, title: &str, value: &str, lead: Option<(char, [f32; 4])>) -> UiNodeId {
+    pub(super) fn pick(&mut self, id: &str, title: &str, value: &str, lead: Option<(char, [f32; 4])>) -> UiNodeId {
         let row = property(self.tree, self.body, id, title, self.width);
-        let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id);
+        let open = (self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id))
+            || (self.state.open_menu == OpenMenu::ParticleCollisionLayers && id == collision::MASK);
         let node = picker_field(self.tree, self.state, id, lead, value, open);
         if !self.editable { self.tree.get_mut(node).unwrap().kind = WidgetKind::Panel; }
         self.tree.add_child(row, node);

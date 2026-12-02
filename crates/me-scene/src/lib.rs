@@ -19,7 +19,9 @@ pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
+pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_variants};
 pub mod prefab_instance;
+pub mod prefab_variant;
 pub use prefab_instance::{
     PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
     capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
@@ -29,6 +31,7 @@ pub use skinning_3d::SerializedSkinnedMesh3D;
 mod hierarchy;
 mod joint_bindings;
 mod prefab_particle_fields;
+mod particle_references;
 pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 pub mod camera_follow_2d;
@@ -38,9 +41,11 @@ pub mod transaction;
 pub mod tilemap_physics;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+mod canvas_effects;
+pub use canvas_effects::{UiOutline, UiShadow};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
 pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
-pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,
+pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
     ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
@@ -55,7 +60,7 @@ pub use format::{
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
     SerializedFixedJoint3D, SerializedHingeJoint3D,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
-    SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
+    SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;
@@ -80,9 +85,22 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.world.register_component::<me_render::CameraFollow2D>();
         app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_audio::sync_audio_sources_system));
+    }
+}
+
+/// Integrates the shared particle step into the scene and script schedule.
+pub struct SceneParticlePlugin2D;
+
+impl Plugin for SceneParticlePlugin2D {
+    fn name(&self) -> &'static str { "me.scene.particle_2d" }
+
+    fn build(&self, app: &mut App) {
+        app.add_plugin(me_vfx::ParticlePlugin2D);
         app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
     }
 }
 
+pub mod particle_collision_evidence;
+pub mod particle_subemitter_evidence;
 pub mod toggle_group;

@@ -65,6 +65,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.script_debug.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::rule_tile_ui::build(tree, state, path, w, h);
     }
+    if let Some(path) = prefab::variant_asset::selected(state)
+        && let Some(panel) = prefab::variant_asset::build(tree, state, path, w, h)
+    {
+        return panel;
+    }
     if state.script_debug.paused.is_none() && !state.inspector_locked
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
@@ -327,7 +332,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             corner_radius: 5.0,
             border_width: 1.0,
             border_color: pk::INPUT_BORDER,
-            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn") { pk::HOVER } else { pk::CLEAR },
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
             ..Default::default()

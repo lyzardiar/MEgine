@@ -5,7 +5,7 @@
 //! - Exposes `ToolProvider` so `me-ui` / `me-editor` register `ui.*` automation tools cleanly.
 //! - Enforces 4-tier capability sandbox (`ReadOnly`, `SceneMutate`, `AssetWrite`, `Exec` off by default).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;

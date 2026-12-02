@@ -6,7 +6,7 @@ use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
 use me_platform::Vfs;
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, RenderPlugin, SceneRenderer};
-use me_scene::SceneScriptHost;
+use me_scene::{SceneScriptHost, animation_2d::{AnimationAssets2D, AnimationRuntime2D}};
 use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin};
 use wasm_bindgen::JsValue;
 
@@ -33,7 +33,7 @@ impl GameFrame {
             .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-            .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D);
+            .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
 
@@ -49,6 +49,11 @@ impl GameFrame {
         let font_epoch = publication.epoch();
         app.world.insert_resource(publication);
 
+        let animations = AnimationAssets2D::load_from_vfs(&mut app.world, &vfs, mounted_paths)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
+        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, animations.sprite_references())?;
+
         let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
         app.world.insert_non_send(modules);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
@@ -58,11 +63,13 @@ impl GameFrame {
             failure
         })?;
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+        AnimationRuntime2D::begin(&mut app.world, animations);
+        AnimationRuntime2D::dispatch_initial_events(&mut app.world);
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+        me_vfx::initialize_particle_simulation_2d(&mut app.world)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?;
 
-        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
-        let sprites = super::sprites::load(&mut app.world, &mut renderer, vfs, mounted_paths)?;
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu })
     }
 

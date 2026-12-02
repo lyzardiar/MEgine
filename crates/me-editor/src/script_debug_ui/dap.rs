@@ -7,7 +7,7 @@ use me_script::{
 };
 use me_script_dap as dap;
 use std::{
-    cell::RefCell, collections::HashMap, io, path::{Path, PathBuf}, rc::Rc,
+    cell::{Cell, RefCell}, collections::{HashMap, HashSet}, io, path::{Path, PathBuf}, rc::Rc,
     sync::{Arc, Mutex, mpsc}, thread::{self, JoinHandle}, time::{Duration, Instant},
 };
 
@@ -63,11 +63,11 @@ impl DebugService for Service {
     fn take_disconnect(&self) -> Option<Disconnect> { self.status.lock().expect("debug status").disconnect.take() }
     fn last_hit(&self) -> Option<HitClock> { Some(self.status.lock().expect("debug status").hit.clone()) }
 
-    fn configure(&self, mut options: ScriptSessionOptions) -> ScriptSessionOptions {
+    fn configure(&self, mut options: ScriptSessionOptions, pause_seen: Rc<Cell<bool>>) -> ScriptSessionOptions {
         let (transport, client) = script_debug_channel();
         let (ready, prepared) = mpsc::sync_channel(0);
         if self.play.send(Play::Prepare(client, ready)).is_ok() && prepared.recv().is_ok() {
-            options.debug_hook = Some(Rc::new(RefCell::new(editor_hook(transport))));
+            options.debug_hook = Some(Rc::new(RefCell::new(editor_hook(transport, pause_seen))));
         }
         options
     }
@@ -77,8 +77,8 @@ impl DebugService for Service {
     }
 }
 
-fn editor_hook(transport: DebugTransport) -> ScriptDebugChannelHook {
-    ScriptDebugChannelHook::new(transport).with_keep_alive(|stop| {
+fn editor_hook(transport: DebugTransport, pause_seen: Rc<Cell<bool>>) -> ScriptDebugChannelHook {
+    ScriptDebugChannelHook::new(transport).with_pause_notice(move || pause_seen.set(true)).with_keep_alive(|stop| {
         let reason = match stop.reason {
             DebugStopReason::Breakpoint => "Breakpoint", DebugStopReason::Step => "Step", DebugStopReason::Pause => "Pause",
             DebugStopReason::Debugger => "Debugger Stmt", DebugStopReason::Exception => "Exception",
@@ -116,12 +116,14 @@ struct Bridge {
     configured: bool,
     playing: bool,
     vm: Option<DebugClient>,
+    attach_ack: Option<u64>,
     pending: HashMap<u64, Pending>,
     next_request: u64,
     next_point: u32,
     points: HashMap<String, Vec<Point>>,
     verified: HashMap<String, usize>,
     site_points: HashMap<String, HashMap<u32, Vec<u32>>>,
+    loaded_sources: HashSet<String>,
     exceptions: DebugExceptionMode,
     stopped: Option<DebugStop>,
 }
@@ -129,8 +131,9 @@ struct Bridge {
 impl Bridge {
     fn new(root: PathBuf, endpoint: dap::EngineEndpoint, status: Arc<Mutex<Status>>) -> Self {
         Self {
-            root, endpoint, status, session: None, configured: false, playing: false, vm: None, pending: HashMap::new(),
-            next_request: 0, next_point: 0, points: HashMap::new(), verified: HashMap::new(), site_points: HashMap::new(), exceptions: DebugExceptionMode::None, stopped: None,
+            root, endpoint, status, session: None, configured: false, playing: false, vm: None, attach_ack: None, pending: HashMap::new(),
+            next_request: 0, next_point: 0, points: HashMap::new(), verified: HashMap::new(), site_points: HashMap::new(), loaded_sources: HashSet::new(),
+            exceptions: DebugExceptionMode::None, stopped: None,
         }
     }
 
@@ -140,6 +143,7 @@ impl Bridge {
                 match change {
                     Play::Prepare(vm, ready) => {
                         self.vm = Some(vm);
+                        self.attach_ack = None;
                         if self.session.is_none() { self.send(ScriptDebugCommand::Disconnect, None); }
                         else {
                             self.send(ScriptDebugCommand::SetExceptionBreakpoints(self.exceptions), None);
@@ -155,11 +159,25 @@ impl Bridge {
                     Play::Stopped => {
                         self.drain_vm();
                         self.vm = None;
+                        self.attach_ack = None;
                         self.stopped = None;
                         self.site_points.clear();
+                        self.loaded_sources.clear();
+                        let verified = std::mem::take(&mut self.verified);
+                        let mut status = self.status.lock().expect("debug status");
+                        status.client.breakpoints = 0;
+                        *status.hit.lock().expect("debug hit clock") = None;
+                        drop(status);
                         for pending in std::mem::take(&mut self.pending).into_values() { self.reply(pending.request, Err("Play ended".into())); }
                         self.playing = false;
-                        if self.configured { self.emit(dap::DebugEvent::PlayStopped); }
+                        if self.configured {
+                            for (path, count) in verified {
+                                if count != 0 && let Some(points) = self.points.get(&path).cloned() {
+                                    for point in self.bindings(&path, &points, &[]) { self.emit(dap::DebugEvent::BreakpointChanged(point)); }
+                                }
+                            }
+                            self.emit(dap::DebugEvent::PlayStopped);
+                        }
                     }
                     Play::Shutdown => return,
                 }
@@ -185,6 +203,8 @@ impl Bridge {
             dap::EngineMessage::ClientAttached { session, .. } => {
                 self.session = Some(session);
                 self.send(ScriptDebugCommand::Attach, None);
+                // Stops queued by the previous client precede this acknowledgement on the VM channel.
+                self.attach_ack = self.vm.as_ref().map(|_| self.next_request);
                 self.status.lock().expect("debug status").client.attached = true;
             }
             dap::EngineMessage::ClientConfigured { session } if self.session == Some(session) => {
@@ -198,6 +218,7 @@ impl Bridge {
                 self.points.clear();
                 self.verified.clear();
                 self.pending.clear();
+                self.attach_ack = None;
                 self.site_points.clear();
                 self.stopped = None;
                 self.exceptions = DebugExceptionMode::None;
@@ -205,6 +226,7 @@ impl Bridge {
                 let mut status = self.status.lock().expect("debug status");
                 status.client.attached = false;
                 status.client.breakpoints = 0;
+                *status.hit.lock().expect("debug hit clock") = None;
                 status.disconnect = Some(if reason == dap::DisconnectReason::ConnectionLost { Disconnect::Lost } else { Disconnect::Requested });
             }
             dap::EngineMessage::Request { id, command } if self.session == Some(id.session()) => self.request(id, command),
@@ -253,7 +275,9 @@ impl Bridge {
     }
 
     fn set_breakpoints(&mut self, id: dap::RequestId, source: dap::Source, requested: Vec<dap::SourceBreakpoint>) {
-        let Some(path) = project_source(&self.root, &source.path) else {
+        // A save can remove the file while the published generation still owns this source.
+        let loaded = self.loaded_sources.iter().find(|path| source.path == path.as_str() || source.path == dap_source(&self.root, path).path);
+        let Some(path) = loaded.cloned().or_else(|| project_source(&self.root, &source.path)) else {
             self.reply(id, Ok(dap::Response::Breakpoints(requested.iter().map(|point| dap::Breakpoint {
                 line: Some(point.line), message: Some("Source file not found in project".into()), ..Default::default()
             }).collect())));
@@ -334,6 +358,7 @@ impl Bridge {
 
     fn vm_event(&mut self, event: ScriptDebugEvent) {
         match event {
+            ScriptDebugEvent::Response { id, .. } if self.attach_ack == Some(id) => self.attach_ack = None,
             ScriptDebugEvent::Response { id, result } => if let Some(pending) = self.pending.remove(&id) {
                 let result = result.map(|response| match response {
                     DebugResponse::Breakpoints(bindings) => {
@@ -344,11 +369,15 @@ impl Bridge {
                 });
                 self.reply(pending.request, result);
             },
+            ScriptDebugEvent::ModuleDeclared(module) => { self.loaded_sources.insert(module.path.clone()); }
+            ScriptDebugEvent::ModuleRemoved { path } => { self.loaded_sources.remove(&path); }
             ScriptDebugEvent::BreakpointsChanged { path, bindings } => {
-                let points = self.points.get(&path).cloned().unwrap_or_default();
-                for point in self.bindings(&path, &points, &bindings) { self.emit(dap::DebugEvent::BreakpointChanged(point)); }
+                if let Some(points) = self.points.get(&path).cloned()
+                    && points.iter().filter(|point| point.error.is_none()).map(|point| &point.point).eq(bindings.iter().map(|binding| &binding.requested)) {
+                    for point in self.bindings(&path, &points, &bindings) { self.emit(dap::DebugEvent::BreakpointChanged(point)); }
+                }
             }
-            ScriptDebugEvent::Stopped(stop) if self.session.is_some() => {
+            ScriptDebugEvent::Stopped(stop) if self.session.is_some() && self.attach_ack.is_none() => {
                 *self.status.lock().expect("debug status").hit.lock().expect("debug hit clock") = Some(stop.hit_at);
                 if self.configured { self.emit(self.stopped_event(&stop)); }
                 self.stopped = Some(stop);

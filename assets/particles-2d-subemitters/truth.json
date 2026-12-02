@@ -1,0 +1,2804 @@
+{
+  "fixed_dt": 0.016666666666666666,
+  "world_abs_tolerance": 0.0001,
+  "cases": [
+    {
+      "id": "SE-01",
+      "scene": "Lethal",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 2,
+            "born": 2,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": 0,
+                "born": 2,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 1,
+          "emitter": 10,
+          "particles": [
+            {
+              "ordinal": 0,
+              "center": [
+                0,
+                0,
+                0
+              ],
+              "age": 0,
+              "life": 2
+            }
+          ]
+        },
+        {
+          "frame": 2,
+          "emitter": 10,
+          "step_hits": 1,
+          "step_killed": 1,
+          "particles": []
+        }
+      ]
+    },
+    {
+      "id": "SE-01-fallback",
+      "scene": "Lethal",
+      "scene_variant": "fallback",
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": []
+    },
+    {
+      "id": "SE-02",
+      "scene": "SameTick",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 3,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 3,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 2,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  2,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 1,
+          "emitter": 20,
+          "born_ordinals": [
+            0,
+            1
+          ],
+          "world_xyz": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "frame": 1,
+          "emitter": 10,
+          "born_ordinals": [
+            0
+          ],
+          "world_xyz": [
+            0,
+            2,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SE-02-reordered",
+      "scene": "SameTick",
+      "scene_variant": "reordered",
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 3,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 3,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  2,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 2,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": []
+    },
+    {
+      "id": "SE-03",
+      "scene": "Capacity",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 3,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 3,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 2,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  2,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 3,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  2,
+                  4,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": []
+    },
+    {
+      "id": "SE-03-step",
+      "scene": "Capacity",
+      "scene_variant": null,
+      "flags": [
+        "--particle-2d-subemitter-step-budget",
+        "2"
+      ],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 2,
+            "dropped": 1,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {
+              "StepBudget": 1
+            },
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 0,
+                "dropped": "StepBudget",
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 3,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  2,
+                  4,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 31,
+          "born_ordinals": [
+            0,
+            1
+          ],
+          "world_xyz": [
+            0,
+            5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SE-03-target",
+      "scene": "Capacity",
+      "scene_variant": "target-capacity",
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 2,
+            "dropped": 1,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {
+              "TargetCapacity": 1
+            },
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 0,
+                "dropped": "TargetCapacity",
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 3,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  2,
+                  4,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 31,
+          "born_ordinals": [
+            0,
+            1
+          ],
+          "world_xyz": [
+            0,
+            5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SE-03-session",
+      "scene": "Capacity",
+      "scene_variant": null,
+      "flags": [
+        "--particle-2d-session-capacity",
+        "5"
+      ],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 3,
+            "born": 2,
+            "dropped": 1,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {
+              "SessionCapacity": 1
+            },
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 0,
+                "dropped": "SessionCapacity",
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 3,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  2,
+                  4,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 31,
+          "born_ordinals": [
+            0,
+            1
+          ],
+          "world_xyz": [
+            0,
+            5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SE-04",
+      "scene": "Recovery",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 2,
+            "born": 2,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": 0,
+                "born": 2,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 2,
+            "born": 2,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": 2,
+                "born": 2,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 2,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": []
+    },
+    {
+      "id": "SE-04-missing",
+      "scene": "Recovery",
+      "scene_variant": "missing",
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 1,
+            "alive": 0,
+            "drops": {},
+            "rejections": {
+              "SubEmitterTargetMissing": 1
+            },
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": null,
+                "born": 0,
+                "dropped": null,
+                "rejected": "SubEmitterTargetMissing"
+              }
+            ],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 1,
+            "alive": 0,
+            "drops": {},
+            "rejections": {
+              "SubEmitterTargetMissing": 1
+            },
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": null,
+                "born": 0,
+                "dropped": null,
+                "rejected": "SubEmitterTargetMissing"
+              }
+            ],
+            "births": []
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frames": [
+            2,
+            4
+          ],
+          "emitter": 10,
+          "step_hits": 1,
+          "step_killed": 1
+        },
+        {
+          "diagnostic": "SubEmitterTargetMissing",
+          "parent_id": 10,
+          "slot": "Collision",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "SE-04-recovery",
+      "scene": "Recovery",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 1,
+            "alive": 0,
+            "drops": {},
+            "rejections": {
+              "SubEmitterTargetMissing": 1
+            },
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": null,
+                "born": 0,
+                "dropped": null,
+                "rejected": "SubEmitterTargetMissing"
+              }
+            ],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 2,
+            "born": 2,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": 0,
+                "born": 2,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "after_frame": 1,
+          "action": "delete_entity",
+          "id": 42
+        },
+        {
+          "after_frame": 2,
+          "action": "restore_entity",
+          "id": 42
+        }
+      ]
+    },
+    {
+      "id": "SE-04-self",
+      "scene": "Recovery",
+      "scene_variant": "self",
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 1,
+            "alive": 0,
+            "drops": {},
+            "rejections": {
+              "SubEmitterSelfReference": 1
+            },
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 10,
+                "count": 2,
+                "first_target_ordinal": null,
+                "born": 0,
+                "dropped": null,
+                "rejected": "SubEmitterSelfReference"
+              }
+            ],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 1,
+            "alive": 0,
+            "drops": {},
+            "rejections": {
+              "SubEmitterSelfReference": 1
+            },
+            "requests": [
+              {
+                "step": 4,
+                "parent_id": 10,
+                "parent_ordinal": 1,
+                "trigger": "Collision",
+                "target_id": 10,
+                "count": 2,
+                "first_target_ordinal": null,
+                "born": 0,
+                "dropped": null,
+                "rejected": "SubEmitterSelfReference"
+              }
+            ],
+            "births": []
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frames": [
+            2,
+            4
+          ],
+          "emitter": 10,
+          "step_hits": 1,
+          "step_killed": 1
+        },
+        {
+          "diagnostic": "SubEmitterSelfReference",
+          "parent_id": 10,
+          "slot": "Collision",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "SE-05",
+      "scene": "LocalPose",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  3
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 42,
+          "particle_local_xyz": [
+            4.75,
+            -20,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SE-05-boundaries",
+      "scene": "Boundaries",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 4,
+            "born": 4,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 4,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 1,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 40,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 2,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              },
+              {
+                "step": 2,
+                "parent_id": 50,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 43,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 20,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  2,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 30,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.0625,
+                  4,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 40,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 2,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0,
+                  6,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 50,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 43,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0,
+                  8,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 3,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 3,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 3,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 3,
+                "actual_seed": 37,
+                "world_xyz": [
+                  1,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 5,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 20,
+          "step_hits": 2,
+          "step_killed": 1
+        },
+        {
+          "frame": 3,
+          "emitter": 43,
+          "step_hits": 1,
+          "step_killed": 1,
+          "particles": []
+        }
+      ]
+    },
+    {
+      "id": "SE-05-query-zero",
+      "scene": "Lethal",
+      "scene_variant": null,
+      "flags": [
+        "--particle-2d-collision-query-budget",
+        "0"
+      ],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 1,
+            "born": 1,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 1,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 3,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "count": 1,
+                "first_target_ordinal": 0,
+                "born": 1,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 3,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "LifetimeEnd",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  1,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "frame": 2,
+          "emitter": 10,
+          "step_hits": 0,
+          "step_queries": 0,
+          "step_skipped": 1,
+          "step_clamped": 0
+        }
+      ]
+    },
+    {
+      "id": "SE-05-stop",
+      "scene": "Lethal",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "after_frame": 1,
+          "action": "stop_emitter",
+          "id": 10
+        }
+      ]
+    },
+    {
+      "id": "SE-05-disable",
+      "scene": "Lethal",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "after_frame": 1,
+          "action": "disable_emitter",
+          "id": 10
+        }
+      ]
+    },
+    {
+      "id": "SE-06-session",
+      "scene": "Lethal",
+      "scene_variant": null,
+      "flags": [],
+      "frames": [
+        {
+          "frame": 0,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 1,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 2,
+          "subemitters": {
+            "requested": 2,
+            "born": 2,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 2,
+            "drops": {},
+            "rejections": {},
+            "requests": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "count": 2,
+                "first_target_ordinal": 0,
+                "born": 2,
+                "dropped": null,
+                "rejected": null
+              }
+            ],
+            "births": [
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 0,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              },
+              {
+                "step": 2,
+                "parent_id": 10,
+                "parent_ordinal": 0,
+                "trigger": "Collision",
+                "target_id": 42,
+                "target_ordinal": 1,
+                "actual_seed": 37,
+                "world_xyz": [
+                  0.5,
+                  0,
+                  0
+                ],
+                "age_ticks": 0
+              }
+            ]
+          }
+        },
+        {
+          "frame": 3,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        },
+        {
+          "frame": 4,
+          "subemitters": {
+            "requested": 0,
+            "born": 0,
+            "dropped": 0,
+            "rejected": 0,
+            "alive": 0,
+            "drops": {},
+            "rejections": {},
+            "requests": [],
+            "births": []
+          }
+        }
+      ],
+      "checkpoints": [
+        {
+          "action": "preview_pause",
+          "frame": 2
+        },
+        {
+          "action": "play_from_F0_and_advance",
+          "frame": 4
+        },
+        {
+          "action": "stop_and_compare_preview",
+          "frame": 2,
+          "fields": [
+            "scene_dirty",
+            "transaction",
+            "seed",
+            "ordinals",
+            "pool",
+            "image",
+            "paused"
+          ]
+        },
+        {
+          "action": "step_preview_and_compare_independent",
+          "frame": 3
+        },
+        {
+          "action": "scrub_preview_and_compare",
+          "frames": [
+            0,
+            3,
+            2,
+            1,
+            2
+          ]
+        }
+      ]
+    }
+  ],
+  "old_control": {
+    "id": "SE-06-old",
+    "task": "task_a98d2be4",
+    "commit": "1d6d721268b0835faccb11268d2eb908125be277",
+    "publication": "955ae5d",
+    "scene": "assets/particles-2d-collision/scenes/BudgetAndRegression.mscene.ron",
+    "required_formats": [
+      "old RON",
+      "pre-feature BIN from the frozen old writer"
+    ],
+    "frames": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "expected_subemitters": "all integer counters zero and empty births and requests",
+    "compare": [
+      "parent_ordinals",
+      "counts",
+      "motion",
+      "query_budget",
+      "ordered_quads"
+    ]
+  }
+}

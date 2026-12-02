@@ -6,13 +6,25 @@ use crate::{
     callback::{Hook, ResolvedField, SlotArgs, SlotCallback, live_entities},
 };
 use me_base::AssetGuid;
+use crate::{ScriptAnimationEventDispatch, ScriptAnimationEventSlotOutcome, ScriptAnimationEventSlotResult};
 use me_ecs::{Entity, HierarchyOrder, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "lifecycle/reload.rs"]
+mod reload;
 
 pub(crate) type SlotKey = (Entity, u32);
 
-#[derive(Clone, Debug, Default)]
+enum SlotCall {
+    Skipped,
+    MissingHandler,
+    Committed { ops: usize, active_changed: bool },
+    RolledBack { ops: usize, fault: ScriptFault },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptSlotStatus {
+    pub generation: u64,
     pub awake_called: bool,
     pub currently_enabled: bool,
     pub start_called: bool,
@@ -47,6 +59,9 @@ pub(crate) struct PlaySession {
     pub loader: Arc<dyn ScriptSourceLoader>,
     pub global_path: String,
     slots: HashMap<SlotKey, TrackedSlot>,
+    // Persistent behavior and instance handles in `slots` drop before their VMs.
+    #[cfg(not(target_arch = "wasm32"))]
+    domains: HashMap<u64, reload::SlotDomain>,
     order: Vec<SlotKey>,
     reported_module_faults: HashSet<String>,
     physics_event_frame: u64,
@@ -62,6 +77,8 @@ impl PlaySession {
         Self {
             adapter, loader, global_path: "mengine:legacy".into(),
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            domains: HashMap::new(),
             physics_event_frame: ScriptTime::read(world).frame, physics_event_cursor: 0, physics_3d_cursor, physics_3d_sequence: 0,
         }
     }
@@ -70,7 +87,12 @@ impl PlaySession {
         self.slots.get(&(entity, slot_id)).map(|slot| &slot.status)
     }
 
-    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn debugger_stopped(&self, vm: &PlatformScriptVm) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.domains.values().any(|domain| domain.vm.debugger_stopped()) { return true; }
+        vm.debugger_stopped()
+    }
+
     pub fn initialization_fault(&self) -> Option<&ScriptFault> {
         self.order.iter().filter_map(|key| self.slots.get(key)).find_map(|slot| {
             let origin = slot.status.fault_origin.as_ref()?;
@@ -82,7 +104,7 @@ impl PlaySession {
     }
 
     pub fn synchronize(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
-        if vm.debugger_stopped() { return; }
+        if self.debugger_stopped(vm) { return; }
         let slots = world_slots(world);
         let present: HashMap<_, _> = slots.iter().filter(|(_, slot)| !is_unassigned(slot)).map(|(key, slot)| (*key, slot)).collect();
         let previous = std::mem::take(&mut self.order);
@@ -91,7 +113,7 @@ impl PlaySession {
                 self.slots.get(&key).is_some_and(|running| running.assignment.0 == slot.script_guid && running.assignment.1 == slot.script_path)
             });
             if !keep { self.destroy(world, vm, diagnostics, key); }
-            if vm.debugger_stopped() { return; }
+            if self.debugger_stopped(vm) { return; }
         }
 
         let mut live = None;
@@ -101,7 +123,7 @@ impl PlaySession {
             #[cfg(target_arch = "wasm32")]
             if !slot.enabled && !self.slots.contains_key(&key) { continue; }
             if !self.slots.contains_key(&key) { self.register(world, vm, diagnostics, key, &slot); }
-            if vm.debugger_stopped() { return; }
+            if self.debugger_stopped(vm) { return; }
             self.order.push(key);
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
@@ -130,25 +152,39 @@ impl PlaySession {
                 .map(|(_, field)| field.clone()).collect();
             if !changed.is_empty() {
                 let path = &running.origin.script_path;
-                if let Err(fault) = vm.inject_fields(instance, path, &changed) {
+                #[cfg(not(target_arch = "wasm32"))]
+                let (slot_vm, mapper) = self.domains.get(&running.status.generation)
+                    .map_or((&*vm, None), |domain| (&domain.vm, Some(domain.mapper.clone())));
+                #[cfg(target_arch = "wasm32")]
+                let (slot_vm, mapper) = (&*vm, None);
+                if let Err(fault) = slot_vm.inject_fields(instance, path, &changed) {
                     let origin = origin(world, self.adapter.as_ref(), path, Some(key.0), Some(key.1), "fields");
-                    let fault = diagnostics.fault(origin.clone(), fault, true, true);
+                    let fault = diagnostics.with_mapper(mapper, |diagnostics| diagnostics.fault(origin.clone(), fault, true, true));
                     running.mark_fault(origin, fault);
                 }
             }
             running.fields = fields;
         }
         self.reconcile(world, vm, diagnostics);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.release_unused_domains();
     }
 
     fn register(&mut self, world: &World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, slot: &ScriptSlot) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let generation = self.registration_generation(slot);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (vm, loader, mapper) = self.domains.get_mut(&generation).map_or((&mut *vm, self.loader.as_ref(), None), |domain| {
+            (&mut domain.vm, domain.revision.as_ref() as &dyn ScriptSourceLoader, Some(domain.mapper.clone()))
+        });
+        #[cfg(target_arch = "wasm32")]
+        let (loader, mapper, generation) = (self.loader.as_ref(), None, 0);
         let mut running = TrackedSlot {
             assignment: (slot.script_guid, slot.script_path.clone()), enabled: slot.enabled,
-            origin: slot_origin(world, self.adapter.as_ref(), key, &slot.script_path), status: ScriptSlotStatus::default(),
+            origin: slot_origin(world, self.adapter.as_ref(), key, &slot.script_path), status: ScriptSlotStatus { generation, ..Default::default() },
             instance: None, fields: Vec::new(), warnings: Vec::new(),
         };
-        let result = self.loader.load(slot.script_guid, &slot.script_path);
-        match result {
+        diagnostics.with_mapper(mapper, |diagnostics| match loader.load(slot.script_guid, &slot.script_path) {
             Ok(module) => {
                 let path = module.module_specifier.clone();
                 running.origin.script_path = path.clone();
@@ -178,12 +214,12 @@ impl PlaySession {
                 let fault = diagnostics.fault(running.origin.clone(), to_fault(error, &slot.script_path), true, false);
                 running.mark_fault(running.origin.clone(), fault);
             }
-        }
-        self.slots.insert(key, running);
+        });
+        if !vm.debugger_stopped() { self.slots.insert(key, running); }
     }
 
     fn reconcile(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
-        if vm.debugger_stopped() { return; }
+        if self.debugger_stopped(vm) { return; }
         let mut disabled = HashSet::new();
         let mut enabled = HashSet::new();
         let order = self.order.clone();
@@ -191,7 +227,7 @@ impl PlaySession {
         loop {
             let mut changed = false;
             for &key in order.iter().rev() {
-                if vm.debugger_stopped() { return; }
+                if self.debugger_stopped(vm) { return; }
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
@@ -202,7 +238,7 @@ impl PlaySession {
                 }
             }
             for &key in &order {
-                if vm.debugger_stopped() { return; }
+                if self.debugger_stopped(vm) { return; }
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
                 if !slot.status.awake_called {
@@ -232,7 +268,7 @@ impl PlaySession {
         let order = self.order.clone();
         let mut active = active_slots(world, &order);
         for &key in &order {
-            if vm.debugger_stopped() { return; }
+            if self.debugger_stopped(vm) { return; }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
             let changed_start = !self.slots[&key].status.start_called && {
                 self.slots.get_mut(&key).unwrap().status.start_called = true;
@@ -255,7 +291,7 @@ impl PlaySession {
 
     pub fn update(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) -> crate::ScriptTickMetrics {
         self.run_phase(world, vm, diagnostics, Hook::Update);
-        if vm.debugger_stopped() { return Default::default(); }
+        if self.debugger_stopped(vm) { return Default::default(); }
         let origin = origin(world, self.adapter.as_ref(), &self.global_path, None, None, "onBatchUpdate");
         let dt = ScriptTime::read(world).dt;
         let metrics = match vm.tick_batch(world, dt, self.adapter.as_ref(), &self.global_path, |invocation| diagnostics.callback_logs(&origin, invocation)) {
@@ -311,38 +347,92 @@ impl PlaySession {
 
     fn call_entity_hooks(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         let mut handled = false;
+        let hook = args.hook().unwrap();
         for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
             let slot = &self.slots[&key];
-            if !slot.status.currently_enabled || !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(args.hook())) { continue; }
+            if !slot.status.currently_enabled || !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(hook)) { continue; }
             handled = true;
             if self.call(world, vm, diagnostics, key, args) { self.reconcile(world, vm, diagnostics); }
         }
         handled
     }
 
+    pub fn animation_callback(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> ScriptAnimationEventDispatch {
+        use ScriptAnimationEventSlotOutcome as Outcome;
+        self.synchronize(world, vm, diagnostics);
+        let Some(component) = world.get::<ScriptComponents>(entity) else { return ScriptAnimationEventDispatch::default(); };
+        let slots: Vec<_> = component.slots.iter().map(|slot| (slot.slot_id, slot.enabled, is_unassigned(slot))).collect();
+        let mut seen = HashSet::new();
+        let mut results = Vec::with_capacity(slots.len());
+        for (slot_index, (slot_id, enabled, unassigned)) in slots.into_iter().enumerate() {
+            if self.debugger_stopped(vm) { break; }
+            if !unassigned && !seen.insert(slot_id) { continue; }
+            let key = (entity, slot_id);
+            let running = self.slots.get(&key);
+            let generation = running.filter(|_| !unassigned).map(|slot| slot.status.generation);
+            let outcome = if unassigned {
+                Outcome::SkippedUnassigned
+            } else if !enabled {
+                Outcome::SkippedDisabled
+            } else if running.is_some_and(|slot| slot.status.fault.is_some()) {
+                Outcome::SkippedFaulted
+            } else if running.is_some_and(|slot| slot.status.currently_enabled) {
+                match self.invoke_slot(world, vm, diagnostics, key, args) {
+                    SlotCall::MissingHandler => Outcome::MissingHandler,
+                    SlotCall::Committed { ops, active_changed } => {
+                        if active_changed { self.reconcile(world, vm, diagnostics); }
+                        Outcome::Committed { ops }
+                    }
+                    SlotCall::RolledBack { ops, fault } => Outcome::RolledBack { ops, fault },
+                    SlotCall::Skipped => Outcome::SkippedInactive,
+                }
+            } else {
+                Outcome::SkippedInactive
+            };
+            results.push(ScriptAnimationEventSlotResult { slot_index, slot_id, generation, outcome });
+        }
+        ScriptAnimationEventDispatch::from_slots(results)
+    }
+
     fn call(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> bool {
-        if vm.debugger_stopped() { return false; }
+        matches!(self.invoke_slot(world, vm, diagnostics, key, args), SlotCall::Committed { active_changed: true, .. })
+    }
+
+    fn invoke_slot(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> SlotCall {
+        if self.debugger_stopped(vm) { return SlotCall::Skipped; }
         let slot = self.slots.get_mut(&key).unwrap();
-        if slot.status.fault.is_some() { return false; }
-        let Some((behavior, instance)) = &slot.instance else { return false; };
-        let hook = args.hook();
-        if !behavior.has_hook(hook) { return false; }
+        if slot.status.fault.is_some() { return SlotCall::Skipped; }
+        let Some((behavior, instance)) = &slot.instance else { return SlotCall::Skipped; };
+        if args.hook().is_some_and(|hook| !behavior.has_hook(hook)) { return SlotCall::Skipped; }
 
         let time = ScriptTime::read(world);
         let (entity, slot_id) = key;
         let adapter = self.adapter.as_ref();
-        let mut origin = origin(world, adapter, &slot.origin.script_path, Some(entity), Some(slot_id), hook.name());
+        let mut origin = origin(world, adapter, &slot.origin.script_path, Some(entity), Some(slot_id), args.name());
         if origin.entity_name.is_none() { origin.entity_name.clone_from(&slot.origin.entity_name); }
         if origin.entity_stable_id.is_none() { origin.entity_stable_id = slot.origin.entity_stable_id; }
-        let token = vm.script.host.begin(world, adapter, Some(entity));
-        let result = vm.script.host.with_raycast(world, adapter, || vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
-        let invocation = vm.script.host.finish();
-        if vm.debugger_stopped() { return false; }
-        match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {
-            Ok(changed) => changed,
+        #[cfg(not(target_arch = "wasm32"))]
+        let domain = self.domains.get_mut(&slot.status.generation);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (slot_vm, mapper) = domain.map_or((&mut *vm, None), |domain| {
+            domain.vm.script.host.invalidate_snapshot();
+            (&mut domain.vm, Some(domain.mapper.clone()))
+        });
+        #[cfg(target_arch = "wasm32")]
+        let (slot_vm, mapper) = (&mut *vm, None);
+        let token = slot_vm.script.host.begin(world, adapter, Some(entity));
+        let result = slot_vm.script.host.with_raycast(world, adapter, || slot_vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
+        let invocation = slot_vm.script.host.finish();
+        if slot_vm.debugger_stopped() { return SlotCall::Skipped; }
+        // An accessor may run during lookup. A missing handler owns no transaction.
+        if matches!(result, Ok(false)) { return SlotCall::MissingHandler; }
+        let ops = invocation.operation_count();
+        // All domains publish ordinary callbacks through the session's Canvas queue.
+        match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), true)) {
+            Ok(active_changed) => SlotCall::Committed { ops, active_changed },
             Err(fault) => {
-                slot.mark_fault(origin, fault);
-                false
+                slot.mark_fault(origin, fault.clone());
+                SlotCall::RolledBack { ops, fault }
             }
         }
     }
@@ -360,7 +450,7 @@ impl PlaySession {
     }
 
     pub fn stop(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
-        if vm.debugger_stopped() { return; }
+        if self.debugger_stopped(vm) { return; }
         let current: Vec<_> = world_slots(world).into_iter().map(|(key, _)| key).collect();
         let present: HashSet<_> = current.iter().copied().collect();
         for key in std::mem::take(&mut self.order).into_iter().rev().filter(|key| !present.contains(key)).chain(current.into_iter().rev()) {

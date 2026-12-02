@@ -3,28 +3,34 @@ use crate::canvas_input::{CanvasInput, GameInputState};
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
-use me_ecs::Mut;
+use me_ecs::{Mut, World};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 use me_render::ExtractedScene;
 use me_scene::{UiDropdown, UiSlider, UiToggle};
-use me_ui_bridge::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
 
-const PLAYER_VIEW_ID: u64 = 1;
+pub fn screen_reader_state(runtime: &CanvasRuntime, view_available: bool, focused: bool) -> CanvasA11yHostState {
+    if !view_available || runtime.frame().view().is_none_or(|view| !view.viewport.is_valid()) { CanvasA11yHostState::Withdrawn }
+    else if focused { CanvasA11yHostState::OPERABLE }
+    else { CanvasA11yHostState::READABLE }
+}
 
 pub struct PlayerCanvas {
     viewport: CanvasViewport,
+    view_id: u64,
     max_texture_side: u32,
     sample_time: u64,
     input: CanvasInput,
     trace: CanvasTrace,
     replay_input: ([f32; 2], bool, bool),
     replay_standard: bool,
+    trace_input_callbacks: bool,
 }
 
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
-        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), max_texture_side, sample_time: 0,
-            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false };
+        let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
+            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         Ok(canvas)
@@ -32,11 +38,29 @@ impl PlayerCanvas {
 
     pub fn target_size(&self) -> [u32; 2] { self.viewport.target_size }
 
+    pub fn invalidate_view(&mut self) { self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted"); }
+
+    pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
+
+    pub fn set_replay_viewport(&mut self, app: &mut App, size: [u32; 2], dpi: f32, content_origin: [f32; 2]) -> Result<(), String> {
+        if !dpi.is_finite() || dpi <= 0.0 || !content_origin.into_iter().all(f32::is_finite) {
+            return Err("invalid Canvas screen reader viewport".into());
+        }
+        self.set_size(app, size[0], size[1])?;
+        self.viewport.dpi_scale = dpi;
+        self.viewport.window_slot.x = content_origin[0];
+        self.viewport.window_slot.y = content_origin[1];
+        self.refresh(app);
+        Ok(())
+    }
+
     fn set_size(&mut self, app: &mut App, width: u32, height: u32) -> Result<(), String> {
         if width > 0 && height > 0 && (width > self.max_texture_side || height > self.max_texture_side) {
             return Err(format!("requested Canvas target {width}x{height} exceeds GPU limit {}", self.max_texture_side));
         }
-        self.viewport = CanvasViewport::from_target(width, height, self.viewport.dpi_scale);
+        let viewport = CanvasViewport::from_target(width, height, self.viewport.dpi_scale);
+        if viewport.is_valid() != self.viewport.is_valid() { self.invalidate_view(); }
+        self.viewport = viewport;
         crate::sync_camera_follow_viewport(app, self.viewport.target_size, self.max_texture_side);
         if self.viewport.is_valid() {
             app.world.resource_mut::<ExtractedScene>().aspect = width as f32 / height as f32;
@@ -44,12 +68,17 @@ impl PlayerCanvas {
         Ok(())
     }
 
-    pub fn apply_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> Result<Option<String>, String> {
-        let focus_lost = events.iter().any(|event| matches!(event, CanvasEvent::FocusLost));
-        if focus_lost { self.focus_lost(app); }
+    pub fn apply_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>) -> Result<Option<String>, String> {
+        self.apply_frame_with_a11y(app, events, dt, pads, clipboard, |_, _| {})
+    }
+
+    pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+        dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
+    {
         self.sample_time = self.sample_time.wrapping_add(1);
         let time = self.sample_time;
         let mut refresh = false;
+        let mut focus_lost = false;
         for event in events {
             match event {
                 CanvasEvent::Resize(width, height) => {
@@ -95,14 +124,20 @@ impl PlayerCanvas {
                 CanvasEvent::GamepadButton(button, pressed) => self.input.gamepad_button(button, pressed),
                 CanvasEvent::GamepadStick(axes) => self.input.gamepad_stick(axes),
                 CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
-                CanvasEvent::FocusLost => unreachable!(),
+                CanvasEvent::FocusLost => {
+                    self.focus_lost(app);
+                    focus_lost = true;
+                }
             }
         }
-        if focus_lost { return Ok(None); }
+        if focus_lost {
+            if refresh { self.refresh(app); }
+            return Ok(None);
+        }
         let input = self.input.nav_input(dt, pads, clipboard);
         let (output, previous) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
-            let output = canvas.route_nav_input(world, &input);
+            let output = canvas.route_nav_input_with_a11y(world, &input, |runtime, world, _| dispatch(runtime, world));
             (output, previous)
         });
         let published = self.input.publish(input, &output.consumption);
@@ -113,7 +148,7 @@ impl PlayerCanvas {
         report_standard_logs(app);
         for click in output.clicks { self.trace.click(&app.world, click); }
         for diagnostic in output.diagnostics { self.trace.diagnostic(&app.world, diagnostic); }
-        if output.layout_changed {
+        if self.trace_input_callbacks && output.layout_changed {
             if let Some(entity) = previous { self.trace.input_callbacks(&app.world, entity); }
             if let Some(entity) = output.focused_entity.filter(|&entity| Some(entity) != previous) {
                 self.trace.input_callbacks(&app.world, entity);
@@ -135,14 +170,20 @@ impl PlayerCanvas {
         self.report_focus(app);
     }
 
-    pub fn tick(&self, app: &mut App, delta_seconds: f32) {
+    pub fn tick(&self, app: &mut App, delta_seconds: f32, prepare_canvas: impl FnOnce(&mut App)) {
         if self.viewport.is_valid() { app.tick(delta_seconds); }
+        prepare_canvas(app);
         self.finish_frame(app);
     }
 
     pub fn tick_fixed(&self, app: &mut App) -> bool {
+        self.tick_fixed_preparing_canvas(app, |_| {})
+    }
+
+    pub fn tick_fixed_preparing_canvas(&self, app: &mut App, prepare_canvas: impl FnOnce(&mut App)) -> bool {
         let stepped = self.viewport.is_valid();
         if stepped { app.tick_fixed_once(); }
+        prepare_canvas(app);
         self.finish_frame(app);
         stepped
     }
@@ -198,7 +239,7 @@ impl PlayerCanvas {
     }
 
     fn sync_layout(&self, app: &mut App) {
-        let view = CanvasView::from_extracted(PLAYER_VIEW_ID, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
+        let view = CanvasView::from_extracted(self.view_id, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             canvas.layout_frame(world, view);
             canvas.take_content_fit_diagnostics();
@@ -237,6 +278,41 @@ mod tests {
 
     fn top_left(size_delta: [f32; 2], anchored_position: [f32; 2]) -> RectTransform {
         RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta, anchored_position, ..Default::default() }
+    }
+
+    #[test]
+    fn focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry() {
+        use me_scene::UiInputField;
+        use me_ui_bridge::canvas_replay::parse_event_script;
+
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+        let root = app.world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+        let field = app.world.spawn((ParentEntity(root), top_left([100.0, 40.0], [0.0; 2]), UiInputField { text: "kept".into(), ..Default::default() })).id();
+        let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let replay = |canvas: &mut PlayerCanvas, app: &mut App, script| {
+            for events in parse_event_script(script, Path::new("focus-loss.ron")).unwrap() {
+                canvas.apply_frame(app, events, 0.0, &[], None).unwrap();
+            }
+        };
+        replay(&mut canvas, &mut app, r#"[Frame([Press(30,20), Release(30,20)]), ImePreedit("old",None)]"#);
+        assert!(app.world.resource::<CanvasRuntime>().input_is_composing());
+        let source = r#"[Frame([ImeCommit("before"), Text("queued"), KeyDown(A), FocusLost, ImeCommit("after"), Text("late"), KeyDown(Enter), Resize(320,200)])]"#;
+        let mut events = parse_event_script(source, Path::new("focus-loss.ron")).unwrap().pop().unwrap();
+        events.push(CanvasEvent::Dpi(1.5));
+        canvas.apply_frame(&mut app, events, 0.0, &[], None).unwrap();
+
+        let runtime = app.world.resource::<CanvasRuntime>();
+        assert_eq!(runtime.focused_input(), None);
+        assert!(!runtime.input_is_composing());
+        assert_eq!(runtime.input_history(&app.world, field).value_changed, 0);
+        assert_eq!(app.world.get::<UiInputField>(field).unwrap().text, "kept");
+        assert_eq!(canvas.target_size(), [320, 200]);
+        assert_eq!(runtime.frame().view().unwrap().viewport.dpi_scale, 1.5);
+        let game = &app.world.resource::<GameInputState>().keyboard_pointer;
+        assert_eq!(game.keys_down().count(), 0);
+        assert_eq!(game.keys_just_pressed().count(), 0);
+        assert!(game.typed_chars.is_empty() && game.ime.committed.is_empty());
     }
 
     #[test]

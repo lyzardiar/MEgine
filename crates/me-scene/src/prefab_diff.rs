@@ -6,10 +6,12 @@ use std::{collections::{BTreeSet, HashMap}, fmt, str::FromStr};
 
 mod canonical;
 mod fields;
+mod graphic_effects;
 mod merge;
 mod placement;
 mod reconcile;
 pub use reconcile::{PrefabReconcileReport, reconcile_scene_prefabs};
+pub use reconcile::{PrefabVariantMaterializationError, materialize_scene_variants};
 pub(crate) use reconcile::reconcile_selected_prefabs;
 pub use crate::prefab_instance::upgrade_prefab;
 mod slots;
@@ -55,6 +57,16 @@ impl PrefabFieldId {
     pub fn is_root_placement(&self, is_instance_root: bool) -> bool {
         is_instance_root && ROOT_PLACEMENT_KEYS.contains(&self.as_str())
     }
+
+    pub(crate) fn is_variant_presence(&self) -> bool {
+        fields::components().any(|component| component.optional && component.whole.key == self.0)
+            || matches!(slots::script_path(&self.0), Some((_, slots::ScriptField::Slot)))
+    }
+
+    pub(crate) fn supports_variant_remove(&self) -> bool {
+        self.is_variant_presence() || animation_slot(&self.0).is_some()
+            || matches!(slots::script_path(&self.0), Some((_, slots::ScriptField::Export(_))))
+    }
 }
 
 impl fmt::Display for PrefabFieldId {
@@ -80,6 +92,7 @@ fn animation_slot(key: &str) -> Option<u32> { slots::slot_id(key.strip_prefix(sl
 pub struct PrefabFieldValue {
     ron: String,
     comparable: Vec<u8>,
+    graphic_bits: Option<String>,
 }
 
 impl PrefabFieldValue {
@@ -88,12 +101,16 @@ impl PrefabFieldValue {
     fn project<T: Serialize + ?Sized, U: Serialize + ?Sized>(value: &T, comparable: &U) -> Result<Self, PrefabDiffError> {
         let comparable = canonical::encode(comparable)?;
         let ron = ron::to_string(value).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
-        Ok(Self { ron, comparable })
+        Ok(Self { ron, comparable, graphic_bits: None })
     }
 
     fn read(value: &impl Serialize) -> Result<Option<Self>, PrefabDiffError> { Self::new(value).map(Some) }
 
     pub fn as_ron(&self) -> &str { &self.ron }
+
+    pub(crate) fn from_variant_ron(value: &ron::value::RawValue) -> Self {
+        Self { ron: value.get_ron().to_owned(), comparable: Vec::new(), graphic_bits: None }
+    }
 
     pub fn decode<T: DeserializeOwned + Serialize>(&self) -> Result<T, PrefabDiffError> {
         let value = ron::from_str(&self.ron).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
@@ -159,8 +176,13 @@ pub fn read_prefab_field(record: &EntityRecord, key: &PrefabFieldId) -> Result<O
 }
 
 pub fn write_prefab_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
+    write_field(record, key, value, true)
+}
+
+fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<(), PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
+    if authored { graphic_effects::validate_edit(&mut edited, key.as_str())?; }
     normalize_component(&mut edited, key.component_key());
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {
         tilemap.validate().map_err(PrefabDiffError::InvalidValue)?;
@@ -187,6 +209,8 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
     match component {
         Some("rect_transform") => record.rect_transform = record.rect_transform.map(crate::RectTransform::normalized),
         Some("ui_image") => record.ui_image = record.ui_image.take().map(crate::UiImage::normalized),
+        Some("ui_shadow") => record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized),
+        Some("ui_outline") => record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized),
         Some("ui_slider") => { if let Some(slider) = &mut record.ui_slider { slider.normalize_values(); } }
         Some("ui_dropdown") => { if let Some(dropdown) = &mut record.ui_dropdown { dropdown.normalize_values(); } }
         Some("light_2d") => { if let Some(light) = &mut record.light_2d { light.target_sorting_layers = light.target_sorting_layers.canonicalized(); } }
@@ -196,10 +220,14 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
     }
 }
 
-fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
+pub(crate) fn normalize(record: &mut EntityRecord) {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
         normalize_component(record, Some(component));
     }
+}
+
+pub(crate) fn validate_authored_variant_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
+    graphic_effects::validate_edit(record, key.as_str())
 }
 
 /// Validate the incoming author values before any normalization clamps them.
@@ -370,7 +398,7 @@ pub fn copy_prefab_field(instance: &mut EntityRecord, source: &EntityRecord, sou
     let root = is_root(instance);
     let translation = instance.translation;
     let anchor = instance.rect_transform.map(|rect| rect.anchored_position);
-    write_prefab_field(instance, field, value.as_ref())?;
+    write_field(instance, field, value.as_ref(), false)?;
     if root && field.as_str() == "transform" { instance.translation = translation; }
     if root && field.as_str() == "rect_transform" && let Some(rect) = &mut instance.rect_transform {
         rect.anchored_position = anchor.unwrap_or([0.0; 2]);

@@ -10,6 +10,8 @@ mod confirm;
 pub(crate) mod prefab_ops;
 #[path = "inspector_prefab_fields.rs"]
 mod fields;
+#[path = "inspector_prefab_variant_asset.rs"]
+pub(crate) mod variant_asset;
 #[cfg(test)]
 #[path = "inspector_prefab_tests.rs"]
 mod tests;
@@ -20,9 +22,10 @@ use prefab_ops::{linked, resolved, revertible};
 use crate::{kit, state::{CompKind, EditorState, FocusPanel, OpenMenu}, theme_ext::{pk, with_alpha}};
 use me_app::App;
 use me_ecs::{Entity, HierarchyOrder, ParentEntity};
-use me_scene::{EntityRecord, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, SceneName};
+use me_scene::{EntityRecord, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneName, prefab_diff::PrefabFieldId, prefab_instance::{PrefabVariantSourceFailure, RegisteredPrefabSource, RegisteredPrefabVariant}};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) const TOP_LOCK: &str = "Cannot delete or reparent Prefab child directly — Uncheck Active to hide, or Unpack Prefab first.";
 
@@ -45,8 +48,42 @@ fn stable_id(app: &App, entity: Entity) -> u64 {
     me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits())
 }
 
+fn registered_source<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a RegisteredPrefabSource> {
+    app.world.get_resource::<PrefabSourceRegistry>()?.get(&node.source)
+}
+
 fn source_record<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a EntityRecord> {
-    app.world.get_resource::<PrefabSourceRegistry>()?.get(&node.source)?.template.as_ref()?.entities.iter().find(|record| record.stable_id == node.source_entity_id)
+    registered_source(app, node)?.template.as_ref()?.entities.iter().find(|record| record.stable_id == node.source_entity_id)
+}
+
+fn base_record<'a>(variant: &'a RegisteredPrefabVariant, node: &PrefabInstanceNode) -> Option<&'a EntityRecord> {
+    variant.base_template.entities.iter().find(|record| record.stable_id == node.source_entity_id)
+}
+
+/// The effective source for a member key, including stored values during source failure.
+pub(super) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str {
+    let Some(node) = linked(app, entity) else { return "Instance"; };
+    let Ok(field) = key.parse::<PrefabFieldId>() else { return "Instance"; };
+    if field.is_root_placement(entity == node.instance_root) { return "Instance"; }
+    let component = field.component_key();
+    if node.overridden_fields.contains(key) || component.is_some_and(|key| node.overridden_fields.contains(key)) { return "Instance"; }
+    template_origin_label(app, node, &field)
+}
+
+fn template_origin_label(app: &App, node: &PrefabInstanceNode, field: &PrefabFieldId) -> &'static str {
+    if !resolved(node) { return "Stored"; }
+    let effective = registered_source(app, node).and_then(|source| source.variant.as_ref())
+        .and_then(|variant| variant.effective_keys.get(&node.source_entity_id));
+    if effective.is_some_and(|keys| keys.contains(field) || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" }
+}
+
+pub(super) fn base_path(app: &App, state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
+    if !resolved(node) { return None; }
+    let base = &registered_source(app, node)?.variant.as_ref()?.base;
+    let relative = Path::new(&base.relative);
+    if !relative.components().all(|part| matches!(part, Component::Normal(_))) { return None; }
+    let path = state.project_root.join(relative);
+    (path.starts_with(&state.assets_root) && path.is_file()).then_some(path)
 }
 
 fn members(app: &App, root: Entity) -> Vec<Entity> {
@@ -136,7 +173,13 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
 
     let path = node.source_state.resolved_source().map_or_else(|| node.source.path.clone(), |source| source.path);
     let file = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+    let entry = registered_source(app, node);
+    let variant = entry.and_then(|source| source.variant.as_ref());
+    let issue = entry.and_then(|source| source.variant_issue.as_ref());
+    let is_variant = variant.is_some() || issue.is_some();
     let (title, tint, upgraded) = match &node.source_state {
+        PrefabSourceState::Resolved { .. } if is_variant => ("Prefab Variant".into(), pk::PREFAB_BLUE, None),
+        _ if issue.is_some() => ("Prefab Variant Unavailable".into(), pk::ERR, None),
         PrefabSourceState::Resolved { source_schema_version, .. } => {
             let current = me_scene::format::SCENE_SCHEMA_VERSION;
             let title = if narrow { file.into() } else if node.instance_root == entity { format!("Prefab: {file}") }
@@ -154,8 +197,12 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     label(tree, source, "PrefabSourceRow::lbl", &title, tint);
     button(tree, state, source, "PrefabSelectAssetBtn", if narrow { "" } else { "Select" }, narrow.then_some(ic::LINK), [if narrow { 22.0 } else { 48.0 }, 20.0], prefab_ops::source_path(state, node).is_some(), false);
     if let Some(text) = upgraded { notice(tree, banner, "InspPrefabBanner::upgraded", &text, pk::MUTED, pad); }
-    if !resolved(node) { notice(tree, banner, "InspPrefabBanner::stored", "Stored scene values · Revert & Apply disabled", pk::MUTED, pad); }
-    if let PrefabSourceState::InvalidAsset { reason } = &node.source_state {
+    if !resolved(node) {
+        let text = "Stored scene values · Revert & Apply disabled";
+        if is_variant { wrapped_notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, width, pad); }
+        else { notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, pad); }
+    }
+    if !is_variant && let PrefabSourceState::InvalidAsset { reason } = &node.source_state {
         let max = ((width - pad * 2.0) / 5.8) as usize;
         let mut chars = reason.chars();
         for line in 0..2 {
@@ -173,7 +220,8 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let toggle = if !resolved(node) { format!("Stored ({total})") } else if narrow { format!("Ovr ({total})") }
         else if compact { format!("Overrides ({total})") } else { format!("Overrides ({total}) ▾") };
     let widths = if narrow { [48.0, 54.0, 18.0, 56.0] } else if compact { [84.0, 52.0, 18.0, 48.0] } else { [105.0, 68.0, 18.0, 58.0] };
-    let toggle = button(tree, state, row, "PrefabOverridesBtn", &toggle, None, [if resolved(node) { widths[0] } else { 60.0 }, 20.0], true, state.open_menu == OpenMenu::PrefabOverrides);
+    let stored_width = if is_variant { (kit::measure(&toggle, 10.5, FontKind::Sans) + 6.0).max(60.0) } else { 60.0 };
+    let toggle = button(tree, state, row, "PrefabOverridesBtn", &toggle, None, [if resolved(node) { widths[0] } else { stored_width }, 20.0], true, state.open_menu == OpenMenu::PrefabOverrides);
     if total == 0 && state.open_menu != OpenMenu::PrefabOverrides {
         let id = tree.get(toggle).unwrap().children[0];
         tree.set_style(id, UiStyle { text_color: pk::MUTED, ..tree.get(id).unwrap().style });
@@ -184,11 +232,28 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         space(tree, row, "PrefabBannerActions::gap2", 2.0);
         button(tree, state, row, "PrefabRevertMenuBtn", "", Some(ic::CHEVRON_DOWN), [widths[2], 20.0], can_revert, state.open_menu == OpenMenu::PrefabRevertAll);
         space(tree, row, "PrefabBannerActions::gap3", 4.0);
-    } else if !confirming && !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+    } else if !is_variant && !confirming && !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
         button(tree, state, row, "PrefabRescanSourceBtn", "Re-scan", None, [62.0, 20.0], !state.is_playing, false);
         space(tree, row, "PrefabBannerActions::gap3", 6.0);
     }
     button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], !state.is_playing, false);
+    if is_variant && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
+    if is_variant {
+        wrapped_notice(tree, banner, "PrefabVariantPath", &format!("Variant: {path}"), pk::MUTED, width, pad);
+        let base = issue.map(|issue| issue.base.clone()).or_else(|| variant.map(|variant| PrefabSourceRef::from(&variant.base)));
+        if let Some(base) = base {
+            let path = if base.path.is_empty() { "Unknown" } else { &base.path };
+            wrapped_notice(tree, banner, "PrefabBasePath", &format!("Base: {path}"), pk::MUTED, width, pad);
+            if issue.is_some() && let Some(guid) = base.guid {
+                wrapped_notice(tree, banner, "PrefabBaseGuid", &format!("Base GUID: {guid}"), pk::MUTED, width, pad);
+            }
+        }
+        if let Some(issue) = issue {
+            wrapped_notice(tree, banner, "PrefabVariantIssue", &variant_reason(&issue.failure), pk::ERR, width, pad);
+        } else {
+            wide_button(tree, state, banner, "PrefabSelectBaseBtn", "Select Base", width, pad, base_path(app, state, node).is_some());
+        }
+    }
     if state.prefab_ui.lock_notice.is_some_and(|(target, time)| target == entity && time.elapsed().as_millis() < 2400) {
         for (i, text) in ["Cannot delete or reparent Prefab child directly", "Uncheck Active to hide, or Unpack Prefab first."].into_iter().enumerate() {
             notice(tree, banner, &format!("InspPrefabBanner::lock{i}"), text, pk::WARN, pad);
@@ -199,7 +264,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         tree.add_child(banner, pending);
         label(tree, pending, "PrefabApplyPendingRow::label", "Saved · refresh pending", pk::WARN);
         // The unresolved source banner already has a Re-scan action.
-        if resolved(node) || matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+        if resolved(node) || !is_variant && matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
             button(tree, state, pending, apply::RESCAN, "Re-scan", None, [62.0, 24.0], !state.is_playing, false);
         }
     } else if let Some(message) = apply::success(state, node) {
@@ -218,12 +283,45 @@ pub(crate) fn hover_status(app: &App, state: &EditorState) -> Option<String> {
         let source = node.source_state.resolved_source().unwrap_or_else(|| node.source.clone());
         return Some(source.guid.map_or_else(|| source.path.clone(), |guid| format!("{} · GUID {guid}", source.path)));
     }
+    if state.hovered == "PrefabSelectBaseBtn" {
+        let base = &registered_source(app, node)?.variant.as_ref()?.base;
+        return Some(base.guid.map_or_else(|| base.relative.clone(), |guid| format!("{} · GUID {guid}", base.relative)));
+    }
+    if let Some(key) = state.hovered.strip_prefix("PrefabOrigin_") { return fields::origin_status(app, entity, node, key); }
     let key = state.hovered.strip_prefix("RevertField_")?.parse().ok()?;
     if !revertible(state, node) { return None; }
-    if state.hovered == "RevertField_tilemap.cells" { return Some("Revert Painted Cells to Prefab".into()); }
+    let target = if registered_source(app, node).is_some_and(|source| source.variant.is_some()) { "Variant" } else { "Prefab" };
+    if state.hovered == "RevertField_tilemap.cells" { return Some(format!("Revert Painted Cells to {target}")); }
     let value = me_scene::prefab_diff::read_prefab_field(source_record(app, node)?, &key).ok()??;
     let preview = value.as_ron().chars().take(60).collect::<String>();
-    Some(format!("Revert to Prefab ({preview})"))
+    Some(format!("Revert to {target} ({preview})"))
+}
+
+fn variant_reason(failure: &PrefabVariantSourceFailure) -> String {
+    let (layer, state) = match failure {
+        PrefabVariantSourceFailure::PrefabVariantCycle => return "PrefabVariantCycle · The base reference forms a cycle".into(),
+        PrefabVariantSourceFailure::PrefabVariantParentNotBase => return "PrefabVariantParentNotBase · The requested base is a variant".into(),
+        PrefabVariantSourceFailure::Base(state) => ("Base", state),
+        PrefabVariantSourceFailure::Direct(state) => ("Variant", state),
+    };
+    match state {
+        PrefabSourceState::MissingAsset => format!("{layer} Prefab is missing"),
+        PrefabSourceState::InvalidAsset { reason } => format!("{layer} Prefab: {reason}"),
+        PrefabSourceState::UnsupportedVersion { found_version, max_supported } => format!("{layer} Prefab schema v{found_version} exceeds v{max_supported}"),
+        PrefabSourceState::Resolved { .. } => format!("{layer} Prefab is unavailable"),
+    }
+}
+
+fn wrapped_notice(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32, pad: f32) {
+    for (index, line) in confirm::wrap(text, width - pad * 2.0).iter().enumerate() {
+        notice(tree, parent, &format!("{id}::{index}"), line, color, pad);
+    }
+}
+
+fn wide_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, width: f32, pad: f32, enabled: bool) {
+    let row = kit::row(tree, format!("{id}::row"), 24.0, 0.0, [pad; 2]);
+    tree.add_child(parent, row);
+    button(tree, state, row, id, text, None, [width - pad * 2.0, 24.0], enabled, false);
 }
 
 fn notice(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], pad: f32) {
@@ -264,6 +362,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::Camera => "camera",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
+        CompKind::GraphicEffect(kind) => kind.component(),
         _ => return None,
     }.into())
 }
@@ -279,24 +378,29 @@ pub(crate) fn augment_component_entries(app: &App, state: &EditorState, entries:
 
 /// Register tab order from the current tree and reveal the keyboard target after layout.
 pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> bool {
-    let Some(entity) = state.inspected_entity().filter(|entity| linked(app, *entity).is_some()) else { return false; };
+    let asset = crate::workspace::find_rect(tree, variant_asset::ANCHOR).is_some();
+    let entity = state.inspected_entity().filter(|entity| linked(app, *entity).is_some());
+    if !asset && entity.is_none() { return false; }
     let Some((content, _)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
     let Some(body) = crate::workspace::find_rect(tree, "InspectorBody") else { return false; };
     let content_rect = tree.get(content).unwrap().computed_rect;
     let mut nodes = vec![content];
     let mut order = state.prefab_ui.tab_order.borrow_mut();
-    order.clear();
-    if crate::workspace::find_rect(tree, "InspLockBtn").is_some() { order.push("InspLockBtn".into()); }
-    while let Some(id) = nodes.pop() {
-        let node = tree.get(id).unwrap();
-        let name = node.name.as_str();
-        if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
-            && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
-        nodes.extend(node.children.iter().rev());
-    }
-    if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
-        let id = order.remove(index);
-        if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
+    if !asset && let Some(entity) = entity {
+        order.clear();
+        if crate::workspace::find_rect(tree, "InspLockBtn").is_some() { order.push("InspLockBtn".into()); }
+        while let Some(id) = nodes.pop() {
+            let node = tree.get(id).unwrap();
+            let name = node.name.as_str();
+            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
+                && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
+                && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
+            nodes.extend(node.children.iter().rev());
+        }
+        if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
+            let id = order.remove(index);
+            if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
+        }
     }
     let target = prefab_ops::focus_target(state, &order);
     let hit = target.and_then(|name| tree.iter().find(|(_, node)| &node.name == name).map(|(id, node)| (id, node.computed_rect, node.style)));

@@ -5,6 +5,7 @@ use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
 #[cfg(test)]
 use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
+use crate::{UiMask, UiOutline, UiShadow};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
@@ -73,6 +74,10 @@ use upgrade::upgrade_scene;
 #[cfg(test)]
 mod canvas_group_tests;
 #[cfg(test)]
+mod canvas_effects_tests;
+#[cfg(test)]
+mod canvas_mask_tests;
+#[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
@@ -88,6 +93,8 @@ mod lighting_2d;
 mod lighting_2d_tests;
 #[cfg(test)]
 mod particle_2d_tests;
+#[cfg(test)]
+mod particle_subemitter_tests;
 #[cfg(test)]
 mod prefab_instance_tests;
 #[cfg(test)]
@@ -117,9 +124,10 @@ pub type SerializedUiImage = UiImage;
 pub type SerializedUiText = UiText;
 pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
+pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 30;
+pub const SCENE_SCHEMA_VERSION: u32 = 34;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -273,6 +281,10 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_text: Option<SerializedUiText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_shadow: Option<UiShadow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_outline: Option<UiOutline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_button: Option<SerializedUiButton>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rigid_body_2d: Option<RigidBody2D>,
@@ -350,6 +362,8 @@ pub struct EntityRecord {
     pub snapshot_record_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefab_link: Option<crate::SerializedPrefabLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_mask: Option<SerializedUiMask>,
 }
 
 #[derive(
@@ -423,10 +437,11 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some());
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some()
+        || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
-        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some())
+        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some())
     {
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
@@ -508,6 +523,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
+        ui_shadow: world.get::<UiShadow>(e).copied(),
+        ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
         collider_2d: world.get::<Collider2D>(e).copied(),
@@ -544,6 +561,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
+        ui_mask: world.get::<UiMask>(e).copied(),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -607,14 +625,21 @@ pub fn instantiate_prefab(
 
 /// Instantiate a Prefab and retain the source stable ID for each spawned entity.
 pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
-    let map = match spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None) {
+    let map = match crate::particle_references::validate_prefab_closure(&prefab.entities)
+        .and_then(|()| spawn_records(world, &prefab.entities, prefab.schema_version, Some(root_offset), None, None, None))
+    {
         Ok(map) => map,
         Err(err) => {
             tracing::warn!(%err, "prefab instantiation rejected");
             return HashMap::new();
         }
     };
-    if prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings {
+        let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
+        crate::particle_references::remap_live(world, map.values().copied(), &ids);
+    }
     for ov in overrides {
         for &e in map.values() {
             let matches = world

@@ -13,6 +13,9 @@ use me_vfx::{ParticleBurst, ParticleLightMode2D, ParticleShape};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
 
+#[path = "particle_preview_subemitter_tests.rs"]
+mod subemitters;
+
 fn main_emitter(dt: f64) -> ParticleSystem2D {
     ParticleSystem2D {
         duration: 6.0 * dt, looping: false, rate_per_second: 0.5 / dt,
@@ -34,7 +37,7 @@ fn preview(config: ParticleSystem2D, dt: f64) -> ParticlePreview {
     let mut preview = ParticlePreview::default();
     preview.replace_target(Some(Target {
         entity: Entity::from_raw_u32(1).unwrap(), name: "MainEmitter".into(), config, pose: Mat4::IDENTITY,
-        has_pose: true, dt, active: true, error: None,
+        has_pose: true, dt, active: true, error: None, order: u32::MAX, record_id: None, references: Vec::new(),
     }));
     preview
 }
@@ -47,7 +50,7 @@ fn fixture(config: ParticleSystem2D) -> (EditorState, App, Entity, Instant) {
     state.scene_is_2d = true;
     state.dock.maximized = Some(me_ui::DockTab::new("scene_view", "Scene", false));
     let now = Instant::now();
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     (state, app, entity, now)
 }
 
@@ -207,19 +210,19 @@ fn suspended_snapshot_rebinds_and_resumes_without_wall_clock_catchup() {
     state.is_playing = false;
     state.selected = Some(new);
     state.particle_preview.publish_replay(delayed);
-    sync(&mut state, &app, now + Duration::from_secs(90));
+    sync(&mut state, &mut app, now + Duration::from_secs(90));
     let actual = &mut state.particle_preview;
     assert_eq!((actual.playback(), actual.frame()), (Playback::Paused, 3));
     assert_eq!((actual.seed(), actual.stats(), actual.quads()), (before.0, before.1, before.2.as_slice()));
     let draw = scene_quads(&state, &app, 0).unwrap();
     assert_eq!((draw.entity, draw.order.key.0, draw.config.seed, draw.quads), (new, 0, ParticleSeed::Fixed(7), before.2.as_slice()));
     state.particle_preview.toggle(no_seed);
-    sync(&mut state, &app, now + Duration::from_secs(91));
+    sync(&mut state, &mut app, now + Duration::from_secs(91));
     state.particle_preview.suspend();
     state.particle_preview.restore(&HashMap::from([(new.to_bits(), new)]));
-    sync(&mut state, &app, now + Duration::from_secs(200));
+    sync(&mut state, &mut app, now + Duration::from_secs(200));
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Playing, 3));
-    sync(&mut state, &app, now + Duration::from_secs(200) + Duration::from_millis(17));
+    sync(&mut state, &mut app, now + Duration::from_secs(200) + Duration::from_millis(17));
     assert_eq!(state.particle_preview.frame(), 4);
 }
 
@@ -233,36 +236,36 @@ fn change_target_pose_author_active_or_scene_discards_the_old_request() {
 
     let translated = Mat4::from_translation(me_base::Vec3::X);
     app.world.get_mut::<WorldTransform>(entity).unwrap().matrix = translated.to_cols_array();
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     state.particle_preview.publish_replay(delayed);
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Ready, 0));
 
     state.particle_preview.step(no_seed);
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().seed = ParticleSeed::Fixed(8);
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert_eq!(state.particle_preview.frame(), 0);
     state.particle_preview.step(no_seed);
     assert_eq!(state.particle_preview.seed(), Some(8));
 
     let parent = app.world.spawn(SceneActive(false)).id();
     app.world.entity_mut(entity).insert(ParentEntity(parent));
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert!(state.particle_preview.target.as_ref().unwrap().error.as_deref().unwrap().contains("inactive"));
     assert!(scene_quads(&state, &app, 0).is_none());
 
     app.world.get_mut::<SceneActive>(parent).unwrap().0 = true;
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     state.particle_preview.step(no_seed);
     assert_eq!(state.particle_preview.frame(), 1);
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().enabled = false;
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert!(state.particle_preview.target.as_ref().unwrap().error.as_deref().unwrap().contains("disabled"));
 
     state.selected = Some(parent);
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert!(state.particle_preview.target.is_none());
     state.selected = Some(entity);
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     state.particle_preview.reset();
     assert!(state.particle_preview.target.is_none());
 }
@@ -282,10 +285,10 @@ fn scene_particle_light_mode_follows_the_scene_lighting_session() {
         assert_eq!(app.world.get::<ParticleSystem2D>(entity), Some(&config));
         assert!(scene_quads(&state, &app, 2).is_none());
         assert!(crate::lighting_2d_actions::command("Btn_SceneToggle2dLighting", &mut state, &mut app));
-        sync(&mut state, &app, now);
+        sync(&mut state, &mut app, now);
     }
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().light_mode = ParticleLightMode2D::Unlit;
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     state.particle_preview.step(no_seed);
     let frame = scene_quads(&state, &app, 0).unwrap().draw_frame(&ParticleSpriteState::Solid);
     assert_eq!(frame.draws().next().unwrap().light_mode, Some(LightMode2D::Unlit));
@@ -293,27 +296,31 @@ fn scene_particle_light_mode_follows_the_scene_lighting_session() {
 
 #[test]
 fn hiding_scene_freezes_preview_clock_and_in_flight_seek() {
-    let (mut state, app, _, now) = fixture(main_emitter(1.0 / 60.0));
+    let (mut state, mut app, _, now) = fixture(main_emitter(1.0 / 60.0));
     state.particle_preview.toggle(no_seed);
-    sync(&mut state, &app, now);
-    sync(&mut state, &app, now + Duration::from_millis(17));
+    sync(&mut state, &mut app, now);
+    sync(&mut state, &mut app, now + Duration::from_millis(17));
     state.dock.maximized = Some(me_ui::DockTab::new("game_view", "Game", true));
-    sync(&mut state, &app, now + Duration::from_secs(20));
+    sync(&mut state, &mut app, now + Duration::from_secs(20));
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Playing, 1));
     state.particle_preview.seek(MAX_FRAME, no_seed);
-    sync(&mut state, &app, now + Duration::from_secs(21));
+    sync(&mut state, &mut app, now + Duration::from_secs(21));
     assert_eq!(state.particle_preview.replay.as_ref().unwrap().simulated, 0);
     state.dock.maximized = Some(me_ui::DockTab::new("scene_view", "Scene", false));
-    sync(&mut state, &app, now + Duration::from_secs(22));
+    sync(&mut state, &mut app, now + Duration::from_secs(22));
     assert!(state.particle_preview.replay.as_ref().unwrap().simulated > 0);
     assert_eq!(state.particle_preview.frame(), 1);
 }
 
 fn pane(state: &EditorState, app: &mut App, width: f32) -> UiTree {
+    pane_at_height(state, app, width, 360.0)
+}
+
+fn pane_at_height(state: &EditorState, app: &mut App, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
-    let root = crate::viewport_tabs::build_scene_pane(&mut tree, app, state, width, 360.0);
+    let root = crate::viewport_tabs::build_scene_pane(&mut tree, app, state, width, height);
     tree.set_root(root);
-    tree.compute_layout(width, 360.0);
+    tree.compute_layout(width, height);
     tree
 }
 
@@ -333,14 +340,16 @@ fn click(controls: &mut EditorInputController, tree: &UiTree, state: &mut Editor
 
 #[test]
 fn tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene() {
-    let (mut state, mut app, _, _) = fixture(main_emitter(1.0 / 60.0));
+    let mut config = main_emitter(1.0 / 60.0);
+    config.collision.enabled = true;
+    let (mut state, mut app, _, _) = fixture(config);
     let mut controls = EditorInputController::default();
     for width in [600.0, 300.0, 299.0, 260.0, 259.0, 200.0] {
-        let tree = pane(&state, &mut app, width);
+        let tree = pane_at_height(&state, &mut app, width, 520.0);
         let strip = find_named_rect(&tree, input::ROOT).unwrap();
         let viewport = find_named_rect(&tree, "scene_view").unwrap();
         if width < 260.0 { assert!((strip.y - viewport.y - viewport.height).abs() < 1.0); }
-        else { assert!(strip.x > viewport.x && strip.y + strip.height < viewport.y + viewport.height); }
+        else { assert!(strip.x > viewport.x && strip.y + strip.height < viewport.y + viewport.height, "{width}px: {strip:?}, viewport {viewport:?}"); }
         let mut rects: Vec<UiRect> = Vec::new();
         for control in input::Control::ALL {
             let [x, y] = mouse_position(&tree, control.id());
@@ -391,12 +400,12 @@ fn real_input_drag_escape_and_blur_respect_scene_ownership() {
     click(&mut controls, &tree, &mut state, &mut app, timeline);
     assert!(matches!(state.particle_preview.playback(), Playback::Seeking(_)));
     state.focus_panel = FocusPanel::Inspector;
-    sync(&mut state, &app, now + Duration::from_secs(2));
+    sync(&mut state, &mut app, now + Duration::from_secs(2));
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Paused, 3));
     click(&mut controls, &tree, &mut state, &mut app, timeline);
     assert!(matches!(state.particle_preview.playback(), Playback::Seeking(_)));
     controls.handle_window_focus_lost(&mut state, &mut app);
-    sync(&mut state, &app, now + Duration::from_secs(5));
+    sync(&mut state, &mut app, now + Duration::from_secs(5));
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Paused, 3));
 }
 
@@ -404,7 +413,7 @@ fn real_input_drag_escape_and_blur_respect_scene_ownership() {
 fn unavailable_reasons_and_global_suspend_are_readable() {
     let (mut state, mut app, entity, now) = fixture(main_emitter(1.0 / 60.0));
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().duration = 0.0;
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert!(!input::Control::Play.enabled(&state.particle_preview));
     let diagnose = |tree: &UiTree| tree.iter().filter_map(|(_, node)| match &node.kind {
         WidgetKind::Label { text, .. } if node.name.starts_with("ParticlePreview::Diagnostic") => Some(text.as_str()), _ => None,
@@ -412,7 +421,7 @@ fn unavailable_reasons_and_global_suspend_are_readable() {
     assert!(diagnose(&pane(&state, &mut app, 200.0)).contains("Invalid particle settings · duration"));
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().duration = 0.1;
     app.world.get_mut::<WorldTransform>(entity).unwrap().matrix = Mat4::from_rotation_x(0.4).to_cols_array();
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert!(diagnose(&pane(&state, &mut app, 200.0)).contains("world XY plane"));
     state.particle_preview.suspend();
     let tree = pane(&state, &mut app, 200.0);
@@ -469,7 +478,7 @@ fn play_stop_restores_the_edit_preview_and_author_settings() {
     let restored = state.selected.expect("restored emitter is selected");
     assert_eq!(app.world.get::<ParticleSystem2D>(restored), Some(&config));
     assert!(!app.world.contains_resource::<ParticleRuntime2D>());
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert_eq!(state.particle_preview.playback(), Playback::Paused);
     assert_eq!(state.particle_preview.frame(), 2);
     assert_eq!(state.particle_preview.seed(), Some(7));
@@ -523,7 +532,7 @@ fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
     state.enter_play_mode(&mut app);
     assert_eq!(state.particle_preview.playback(), Playback::Suspended);
     state.exit_play_mode(&mut app);
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 4, Some(7)));
     assert_eq!(state.particle_preview.quads(), completed);
     assert!(!state.scene_dirty);
@@ -538,7 +547,7 @@ fn flipbook_completed_frame_readout_replays_and_survives_play_stop() {
     let selected = state.selected.unwrap_or(entity);
     state.particle_preview.step(no_seed);
     app.world.get_mut::<ParticleSystem2D>(selected).unwrap().flipbook.frames.swap(0, 1);
-    sync(&mut state, &app, now);
+    sync(&mut state, &mut app, now);
     resolve_seek(&mut state.particle_preview);
     assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), state.particle_preview.seed()), (Playback::Paused, 1, Some(7)));
     assert!(readout(&pane(&state, &mut app, 600.0)).ends_with("[0(S)]"));

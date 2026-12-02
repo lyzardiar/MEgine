@@ -1,0 +1,195 @@
+use super::{WebBuildError, run_with_bindings};
+use crate::toolchain_check::{BINDINGS_JS, BINDINGS_WASM};
+use me_anim::{anim2d::{ClipRef, ControllerRef}, controller::{AnimatorController, AnimatorTransition}};
+use me_asset::{AssetMeta, ImporterKind};
+use me_base::AssetGuid;
+use me_project::StagingDir;
+use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, animation_2d::{AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D}, save_scene_ron};
+use serde::Deserialize;
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
+
+const STARTUP: &str = "assets/scenes/Main.mscene.ron";
+const CONTROLLER: &str = "assets/motions/Main.controller.ron";
+const DIRECT: &str = "assets/scenes/Direct.anim2d.ron";
+const ENTRY: &str = "assets/motions/Entry.anim2d.ron";
+const INDIRECT: &str = "assets/motions/Indirect.anim2d.ron";
+const GLOBAL: &str = "assets/motions/Any.anim2d.ron";
+const DORMANT: &str = "assets/scenes/Dormant.anim2d.ron";
+const UNUSED_CONTROLLER: &str = "assets/scenes/Unused.controller.ron";
+const DIRECT_SPRITE: &str = "assets/frames/Direct.png";
+const INDIRECT_SPRITE: &str = "assets/frames/Indirect.png";
+const DORMANT_SPRITE: &str = "assets/scenes/Dormant.png";
+const RECEIVER: &str = "assets/scripting/Receiver.mjs";
+const REQUIRED: [&str; 8] = [CONTROLLER, DIRECT, ENTRY, INDIRECT, GLOBAL, DIRECT_SPRITE, INDIRECT_SPRITE, RECEIVER];
+
+struct Fixture {
+    stage: StagingDir,
+    project: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/testing-batches/animation-clip-events");
+        fs::create_dir_all(&base).unwrap();
+        let stage = StagingDir::new(&base).unwrap();
+        let project = stage.path().join("event project");
+        for folder in ["assets/scenes", "assets/frames", "assets/motions", "assets/scripting"] {
+            fs::create_dir_all(project.join(folder)).unwrap();
+        }
+        let fixture = Self { stage, project };
+        let direct = fixture.clip(DIRECT, Some(DIRECT_SPRITE), r#", events: [(tick: 0, slot: 41, function: "onUnbound", param: Bool(true)), (tick: 61, function: "")]"#);
+        let entry = fixture.clip(ENTRY, None, "");
+        let mut indirect = fixture.clip(INDIRECT, Some(INDIRECT_SPRITE), r#", events: [(tick: 0, function: "onIndirect", param: String("原字节"))]"#);
+        indirect.path = "assets/motions/OldIndirect.anim2d.ron".into();
+        let global = fixture.clip(GLOBAL, None, r#", events: [(tick: 0, function: "onGlobal", param: Float(0.75))]"#);
+        let dormant = fixture.clip(DORMANT, Some(DORMANT_SPRITE), "");
+        fixture.asset(UNUSED_CONTROLLER, "unreachable controller intentionally malformed", ImporterKind::AnimatorController);
+        let mut controller = AnimatorController::default();
+        let prototype = controller.states[0].clone();
+        controller.default_state = "Entry".into();
+        controller.current_state = "Entry".into();
+        let missing = ClipRef { guid: AssetGuid::from_hash(b"missing, unreachable clip"), path: "assets/motions/UnusedMissing.anim2d.ron".into() };
+        controller.states = [("Entry", entry), ("Indirect", indirect), ("Global", global), ("Dormant", dormant), ("UnusedMissing", missing)]
+            .into_iter().map(|(name, clip)| {
+                let mut state = prototype.clone();
+                state.name = name.into();
+                state.motion_2d = Some(clip);
+                state
+            }).collect();
+        controller.transitions = [("Entry", "Indirect"), ("Any State", "Global")].into_iter().map(|(from_state, to_state)| {
+            ron::from_str::<AnimatorTransition>(&format!(
+                r#"(from_state: "{from_state}", to_state: "{to_state}", duration: 0.0, has_exit_time: false, exit_time: 0.0, condition: None)"#,
+            )).unwrap()
+        }).collect();
+        let controller = fixture.asset(CONTROLLER, &ron::to_string(&controller).unwrap(), ImporterKind::AnimatorController);
+        let mut scene: SceneAsset = ron::from_str(r#"(schema_version: 12, name: "Payload", entities: [(
+            stable_id: 1, name: "Timeline", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        )])"#).unwrap();
+        scene.schema_version = SCENE_SCHEMA_VERSION;
+        let mut animator = scene.entities[0].clone();
+        animator.stable_id = 2;
+        animator.name = "Animator".into();
+        animator.animation_player_2d = Some(SerializedAnimationPlayer2D {
+            driver: AnimationDriver2D::Animator(ControllerRef { guid: controller, path: CONTROLLER.into() }), ..Default::default()
+        });
+        scene.entities[0].animation_player_2d = Some(SerializedAnimationPlayer2D { driver: AnimationDriver2D::Timeline(direct), ..Default::default() });
+        let receiver = fixture.asset(RECEIVER, "export default { onIndirect() {} };", ImporterKind::Script);
+        animator.scripts.push(me_script::ScriptSlot { slot_id: 1, script_guid: Some(receiver), script_path: RECEIVER.into(), ..Default::default() });
+        animator.animation_player_2d.as_mut().unwrap().bindings.push(SerializedAnimationBinding2D { slot: 0, target: AnimationTarget2D::Entity(2) });
+        scene.entities.push(animator);
+        let scene_file = fixture.project.join(STARTUP);
+        save_scene_ron(&scene_file, &scene).unwrap();
+        let guid = fixture.sidecar(STARTUP, ImporterKind::Scene);
+        let guid = ron::to_string(&guid).unwrap();
+        fs::write(fixture.project.join(me_project::PROJECT_FILE), format!(
+            r#"(name: "Anim2D payload", engine_version: "2.0.0-alpha.0", startup_scene: "{STARTUP}",
+                scenes: Some([(guid: {guid}, path: "{STARTUP}"), (guid: {guid}, path: "assets/scenes/not-installed.mscene.ron", enabled: false)]))"#,
+        )).unwrap();
+        fixture
+    }
+
+    fn sidecar(&self, path: &str, importer: ImporterKind) -> AssetGuid {
+        let source = self.project.join(path);
+        let meta = AssetMeta::for_path(path, importer);
+        meta.write(&source).unwrap();
+        let sidecar = AssetMeta::sidecar_path(&source);
+        let original = fs::read_to_string(&sidecar).unwrap();
+        fs::write(sidecar, format!("{original}\n// preserve author sidecar\n")).unwrap();
+        meta.guid
+    }
+
+    fn asset(&self, path: &str, contents: &str, importer: ImporterKind) -> AssetGuid {
+        fs::write(self.project.join(path), format!("// preserve author formatting\n{contents}\n")).unwrap();
+        self.sidecar(path, importer)
+    }
+
+    fn clip(&self, path: &str, frame: Option<&str>, events: &str) -> ClipRef {
+        let track = frame.map(|frame| {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([80, 120, 220, 255])).save(self.project.join(frame)).unwrap();
+            let guid = ron::to_string(&self.sidecar(frame, ImporterKind::Sprite)).unwrap();
+            format!(r#"(slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: {guid}, sprite_path: "{frame}"))]))"#)
+        }).unwrap_or_default();
+        let guid = self.asset(path, &format!(r#"(version: 1, tracks: [{track}]{events})"#), ImporterKind::Animation2DClip);
+        ClipRef { guid, path: path.into() }
+    }
+
+}
+
+#[derive(Deserialize)]
+struct IndexedFiles { files: Vec<IndexedFile> }
+
+#[derive(Deserialize)]
+struct IndexedFile { path: String, bytes: u64, blake3: String, required: bool, vfs: bool }
+
+fn files(assets: impl IntoIterator<Item = &'static str>) -> BTreeSet<String> {
+    assets.into_iter().flat_map(|path| [path.to_owned(), format!("{path}.meta")]).collect()
+}
+
+fn staged_bindings(stage: &Path) -> Result<(), WebBuildError> {
+    fs::create_dir_all(stage.join("pkg")).map_err(WebBuildError::io)?;
+    fs::write(stage.join(BINDINGS_WASM), b"\\0asm\\x01\\0\\0\\0").map_err(WebBuildError::io)?;
+    fs::write(stage.join(BINDINGS_JS), "export {};").map_err(WebBuildError::io)?;
+    Ok(())
+}
+
+fn args(fixture: &Fixture, output: &Path) -> Vec<String> {
+    vec![fixture.project.to_string_lossy().into_owned(), "--target".into(), "web-wasm".into(),
+        "--out".into(), output.to_string_lossy().into_owned(), "--debug".into()]
+}
+
+#[test]
+fn web_animation_closure_preflight_and_manifest() {
+    let fixture = Fixture::new();
+    let required = files(REQUIRED);
+    let excluded = files([DORMANT, DORMANT_SPRITE, UNUSED_CONTROLLER, "assets/motions/UnusedMissing.anim2d.ron"]);
+    let originals: BTreeMap<_, _> = required.iter().map(|path| (path.clone(), fs::read(fixture.project.join(path)).unwrap())).collect();
+    let output = fixture.stage.path().join("valid-output");
+    // Replace only the WASM compiler and binding generation, exercising the production transaction and manifest.
+    run_with_bindings(&args(&fixture, &output), |_| Ok(staged_bindings)).unwrap();
+    let indexed: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    let actual: BTreeSet<_> = indexed.files.iter().map(|file| file.path.clone()).collect();
+    assert!(required.is_subset(&actual) && excluded.is_disjoint(&actual));
+    assert_eq!(indexed.files.len(), actual.len());
+    for file in indexed.files.iter().filter(|file| required.contains(&file.path)) {
+        let bytes = &originals[&file.path];
+        assert!(file.required && file.vfs, "{}", file.path);
+        assert_eq!(&fs::read(output.join(&file.path)).unwrap(), bytes);
+        assert_eq!(&fs::read(fixture.project.join(&file.path)).unwrap(), bytes);
+        assert_eq!(file.bytes, bytes.len() as u64);
+        assert_eq!(file.blake3, blake3::hash(bytes).to_hex().as_str());
+    }
+    println!("valid closure: 0, {} original files indexed with byte counts and BLAKE3", required.len());
+
+    let png = fs::read(fixture.project.join(INDIRECT_SPRITE)).unwrap();
+    let idat = png.windows(4).position(|bytes| bytes == b"IDAT").unwrap();
+    let header_only = &png[..idat + 6];
+    for (case, relative, replacement, message) in [
+        ("missing-direct", DIRECT, None, "missing 2D motion"),
+        ("missing-reachable", INDIRECT, None, "missing 2D motion"),
+        ("missing-controller", CONTROLLER, None, "missing 2D motion"),
+        ("missing-controller-meta", "assets/motions/Main.controller.ron.meta", None, "missing 2D motion"),
+        ("missing-sprite", INDIRECT_SPRITE, None, "2D animation Sprite"),
+        ("missing-sprite-meta", "assets/frames/Indirect.png.meta", None, "2D animation Sprite"),
+        ("bad-sprite", INDIRECT_SPRITE, Some(b"invalid image".as_slice()), "2D animation Sprite"),
+        ("truncated-sprite", INDIRECT_SPRITE, Some(header_only), "2D animation Sprite"),
+        ("bad-header", DIRECT, Some(b"(version: 999)".as_slice()), "unsupported 2D clip version"),
+        ("bad-clip-ron", INDIRECT, Some(b"(version: 1,".as_slice()), "invalid 2D clip RON"),
+        ("bad-controller", CONTROLLER, Some(b"(controller_name: 3".as_slice()), "2D animation controller"),
+    ] {
+        let path = fixture.project.join(relative);
+        let original = fs::read(&path).unwrap();
+        match replacement {
+            Some(bytes) => fs::write(&path, bytes).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        if case == "truncated-sprite" { assert_eq!(image::image_dimensions(&path).unwrap(), (4, 4)); }
+        let rejected = fixture.stage.path().join(case);
+        let error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(&args(&fixture, &rejected), |_| panic!("compiler ran for {case}")).unwrap_err();
+        assert_eq!(error.exit, 3, "{case}: {error}");
+        assert!(error.to_string().contains(message) && !rejected.exists(), "{case}: {error}");
+        assert!(output.join("mengine-web-manifest.json").is_file());
+        fs::write(path, original).unwrap();
+        println!("{case}: {} before staging", error.exit);
+    }
+}

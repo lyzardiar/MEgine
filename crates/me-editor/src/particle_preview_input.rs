@@ -14,14 +14,15 @@ pub(crate) const ROOT: &str = "ParticlePreview";
 pub(super) const TITLE: &str = "ParticlePreviewTitle";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Control { Play, Step, Restart, Timeline, Frame, Details }
+pub(super) enum Control { Play, Step, Restart, Timeline, Frame, Details, Contacts }
 
 impl Control {
-    pub(super) const ALL: [Self; 6] = [Self::Play, Self::Step, Self::Restart, Self::Timeline, Self::Frame, Self::Details];
+    pub(super) const ALL: [Self; 7] = [Self::Play, Self::Step, Self::Restart, Self::Contacts, Self::Timeline, Self::Frame, Self::Details];
 
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Play => "ParticlePreviewPlay", Self::Step => "ParticlePreviewStep", Self::Restart => "ParticlePreviewRestart",
+            Self::Contacts => "ParticlePreviewContacts",
             Self::Timeline => "ParticlePreviewTimeline", Self::Frame => "ParticlePreviewFrame", Self::Details => "ParticlePreviewDetails",
         }
     }
@@ -30,6 +31,7 @@ impl Control {
         if !preview.enabled() { return false; }
         match self {
             Self::Timeline | Self::Frame => true,
+            Self::Contacts => preview.target.as_ref().is_some_and(|target| target.config.collision.enabled),
             _ if preview.replay.is_some() => false,
             Self::Step => preview.mode != Playback::Playing,
             Self::Restart => preview.completed.is_some(),
@@ -46,6 +48,7 @@ impl Control {
             Self::Timeline => "Timeline",
             Self::Frame => "Go to Step",
             Self::Details => "Details",
+            Self::Contacts => "Contacts",
         }
     }
 }
@@ -57,13 +60,19 @@ struct Drag {
     mode: Playback,
 }
 
-#[derive(Default)]
 pub(super) struct State {
     pub(super) focus: Option<Control>,
     pub(super) draft: String,
     selected_text: bool,
     drag: Option<Drag>,
     pub(super) details_open: bool,
+    pub(super) contacts: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { focus: None, draft: String::new(), selected_text: false, drag: None, details_open: false, contacts: true }
+    }
 }
 
 impl State {
@@ -86,18 +95,19 @@ pub(super) fn set_focus(preview: &mut ParticlePreview, control: Control) {
     }
 }
 
-fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl FnOnce() -> u32) {
+fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl FnMut() -> u32) {
     match control {
         Control::Play => preview.toggle(random_seed),
         Control::Step => preview.step(random_seed),
         Control::Restart => preview.restart(),
         Control::Frame => submit(preview, random_seed),
         Control::Details => preview.input.details_open = !preview.input.details_open,
+        Control::Contacts => preview.input.contacts = !preview.input.contacts,
         Control::Timeline => {}
     }
 }
 
-fn submit(preview: &mut ParticlePreview, random_seed: impl FnOnce() -> u32) {
+fn submit(preview: &mut ParticlePreview, random_seed: impl FnMut() -> u32) {
     let text = preview.input.draft.trim();
     let digits = text.strip_prefix(['F', 'f']).unwrap_or(text);
     if let Some(frame) = digits.bytes().all(|c| c.is_ascii_digit()).then(|| digits.parse::<u32>().ok()).flatten().filter(|&frame| frame <= MAX_FRAME) {
@@ -109,12 +119,12 @@ fn submit(preview: &mut ParticlePreview, random_seed: impl FnOnce() -> u32) {
     }
 }
 
-fn begin_drag(preview: &mut ParticlePreview, track: UiRect, x: f32, random_seed: impl FnOnce() -> u32) {
+fn begin_drag(preview: &mut ParticlePreview, track: UiRect, x: f32, random_seed: impl FnMut() -> u32) {
     preview.input.drag = Some(Drag { track, axis_end: preview.axis_end, completed: preview.completed.clone(), mode: preview.mode });
     drag_to(preview, x, random_seed);
 }
 
-fn drag_to(preview: &mut ParticlePreview, x: f32, random_seed: impl FnOnce() -> u32) {
+fn drag_to(preview: &mut ParticlePreview, x: f32, random_seed: impl FnMut() -> u32) {
     let Some(drag) = &preview.input.drag else { return };
     let ratio = f64::from((x - drag.track.x) / drag.track.width.max(1.0)).clamp(0.0, 1.0);
     preview.seek((ratio * f64::from(drag.axis_end)).round() as u32, random_seed);
@@ -204,7 +214,7 @@ pub(crate) fn key(state: &mut EditorState, input: crate::keyboard::EditorKeyInpu
     route_key(preview, code, [ctrl, shift, alt], input.repeat, input.text, seed)
 }
 
-pub(super) fn route_key(preview: &mut ParticlePreview, code: KeyCode, [ctrl, shift, alt]: [bool; 3], repeat: bool, text: Option<&str>, random_seed: impl FnOnce() -> u32) -> bool {
+pub(super) fn route_key(preview: &mut ParticlePreview, code: KeyCode, [ctrl, shift, alt]: [bool; 3], repeat: bool, text: Option<&str>, random_seed: impl FnMut() -> u32) -> bool {
     if code == KeyCode::Escape && !ctrl && !alt {
         escape(preview);
         return true;

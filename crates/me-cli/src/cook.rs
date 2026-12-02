@@ -3,7 +3,8 @@
 mod sources;
 
 use crate::audio_assets::{self, CookedAudio};
-use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
+use crate::package_scenes::PackageScenes;
+use crate::sprite_normals::{AuthoredSprites, Collection, SpriteNormals};
 use crate::font_pack::FontPack;
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_sprite,
@@ -104,22 +105,24 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     }
     let failed = |message| ProjectError::new("CookFailed", message);
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
-    let fonts = FontPack::collect(&root, false).map_err(failed)?;
-    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None, None).map_err(failed)?;
+    let scenes = PackageScenes::read(&root, false).map_err(|error| failed(error.into()))?;
+    let fonts = FontPack::collect(&root, false, scenes.iter()).map_err(failed)?;
+    let authored = AuthoredSprites::collect(&root, &sprites, &scenes.startup, scenes.iter(), Collection::Legacy).map_err(|error| failed(error.into()))?;
+    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None).map_err(failed)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(summary)
 }
 
-pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
+pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites) -> Result<CookSummary, String> {
     cook_impl(project_dir, clean_cache, false, sprites, authored, None)
 }
 
 pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, cache: &Path) -> Result<CookSummary, String> {
-    cook_impl(project_dir, false, false, sprites, Some(authored), Some(cache))
+    cook_impl(project_dir, false, false, sprites, authored, Some(cache))
 }
 
-fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>, web_cache: Option<&Path>) -> Result<CookSummary, String> {
+fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let mut tile_report = tiles.check_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
@@ -136,14 +139,6 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     }
     let mut sprite_normals = SpriteNormals::collect(sprites);
     if !sprite_normals.unavailable.is_empty() {
-        let collected;
-        let authored = match authored {
-            Some(authored) => authored,
-            None => {
-                collected = AuthoredSprites::collect_for_cook(project_dir, sprites)?;
-                &collected
-            }
-        };
         let required: BTreeSet<_> = authored.required.iter().copied().chain(tile_report.dependencies.iter().map(|dep| dep.sprite.guid))
             .chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid)).collect();
         sprite_normals.unavailable.retain(|(guid, _)| guid.is_none_or(|guid| !required.contains(&guid)));

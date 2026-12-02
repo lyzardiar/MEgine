@@ -70,6 +70,7 @@ pub struct EditorState {
     pub(crate) font_watcher: crate::font_watcher::Watcher,
     pub(crate) font_ui: crate::inspector_font_ui::FontUi,
     pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
+    pub(crate) script_reload: crate::script_hot_reload::ScriptReloadEditorState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
     pub show_activity_bar: bool,
@@ -83,6 +84,7 @@ pub struct EditorState {
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
+    pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
@@ -255,6 +257,8 @@ pub struct EditorState {
     pub dir_cache: HashMap<PathBuf, Vec<DiskAssetEntry>>,
     pub asset_index: Vec<DiskAssetEntry>,
     pub(crate) asset_index_revision: u64,
+    pub(crate) prefab_asset_inspection: std::cell::RefCell<Option<crate::asset_db::PrefabAssetInspection>>,
+    pub(crate) prefab_asset_focus: bool,
     pub(crate) project_sprite_sources: HashMap<PathBuf, crate::asset_db::ProjectSpriteSource>,
     pub(crate) missing_sprite_references: HashSet<(Option<AssetGuid>, String, u32)>,
     pub asset_children: HashMap<PathBuf, Vec<usize>>,
@@ -326,6 +330,7 @@ impl EditorState {
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
+            graphic_effects: Default::default(),
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
             prefab_drag: None,
@@ -454,6 +459,7 @@ impl EditorState {
             assets_scroll: 0.0,
             project_scroll: 0.0,
             script_debug: Default::default(),
+            script_reload: Default::default(),
             script_ui: Default::default(),
             console_scroll: 0.0,
             insp_scroll: 0.0,
@@ -491,6 +497,8 @@ impl EditorState {
             dir_cache: HashMap::new(),
             asset_index: Vec::new(),
             asset_index_revision: 0,
+            prefab_asset_inspection: Default::default(),
+            prefab_asset_focus: false,
             project_sprite_sources: HashMap::new(),
             missing_sprite_references: HashSet::new(),
             asset_children: HashMap::new(),
@@ -610,6 +618,7 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
         self.tile_asset_draft.picker_anchor = None;
@@ -617,6 +626,7 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;

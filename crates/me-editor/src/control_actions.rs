@@ -84,6 +84,15 @@ pub fn click_asset(
 }
 
 pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
+    if state.selected_asset.as_ref() != Some(&path) && (crate::asset_db::is_prefab_asset(&path)
+        || state.selected_asset.as_deref().is_some_and(crate::asset_db::is_prefab_asset))
+    {
+        state.insp_scroll = 0.0;
+        state.prefab_ui.reveal_scroll.set(None);
+        state.prefab_ui.keyboard = None;
+        state.prefab_ui.focus_fallbacks.clear();
+        state.prefab_asset_focus = false;
+    }
     if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
@@ -120,6 +129,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
@@ -132,6 +142,7 @@ pub fn handle_unity_command(
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
+        || crate::inspector_anim2d::events::command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
         || handle_dock_widget_command(name, state)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
@@ -307,6 +318,9 @@ pub fn handle_unity_command(
         "AssetCreate_Script" => state.create_asset_file("script"),
         "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
+        "AssetCreate_PrefabVariant" => {
+            if let Err(error) = state.create_prefab_variant() { state.log("ERR", format!("Create Prefab Variant failed: {error}")); }
+        }
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset(),
