@@ -1,0 +1,48 @@
+[package]
+name = "me-android-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "MEngine Android NativeActivity runtime"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+me-base.workspace = true
+me-platform.workspace = true
+me-project.workspace = true
+blake3.workspace = true
+ron.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+me-app.workspace = true
+me-asset.workspace = true
+me-gpu.workspace = true
+me-render.workspace = true
+me-scene.workspace = true
+me-script.workspace = true
+me-ecs.workspace = true
+me-ui-bridge.workspace = true
+me-physics.workspace = true
+me-audio.workspace = true
+me-anim.workspace = true
+me-vfx.workspace = true
+image.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+winit = { workspace = true, features = ["android-native-activity"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+ndk-sys = "0.6.0"
+jni = "0.22.4"
+
+[dev-dependencies]
+me-anim.workspace = true
+me-asset.workspace = true
+me-app.workspace = true
+me-scene.workspace = true
+me-ecs.workspace = true
+me-script.workspace = true

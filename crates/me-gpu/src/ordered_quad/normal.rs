@@ -114,11 +114,6 @@ pub(super) fn flat_normal_group(gpu: &GpuDevice, textures: &BindlessTextureTable
     let resource = array.as_deref().map_or(wgpu::BindingResource::TextureView(&view), wgpu::BindingResource::TextureViewArray);
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("me-gpu-flat-sprite-normal"), layout: &textures.layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&textures.sampler) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&textures.linear_clamp) },
-            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&textures.nearest_clamp) },
-        ],
+        entries: &textures.page_entries(resource),
     })
 }

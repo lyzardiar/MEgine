@@ -117,6 +117,15 @@ impl AnimationAssets2D {
 
     pub fn sprite_faults(&self) -> &SpriteFaults2D { &self.sprite_faults }
 
+    /// Packaged Player startup requires all referenced motion data to be usable.
+    pub fn validate_packaged_motions(&self) -> Result<(), String> {
+        fn first_error<T>(motions: &Motions<T>) -> Option<&String> {
+            motions.reference_errors.values().flat_map(BTreeMap::values).next()
+                .or_else(|| motions.by_guid.values().find_map(|motion| motion.as_ref().err()))
+        }
+        first_error(&self.clips).or_else(|| first_error(&self.controllers)).map_or(Ok(()), |error| Err(error.clone()))
+    }
+
     /// Refresh source validation at the host's asset generation boundary. Motion data stays frozen.
     pub fn validate_sprites(&mut self, sprites: &mut SpriteAssets) {
         self.sprite_faults = validate_sprite_references_2d(sprites, self.sprite_references.iter().cloned());
