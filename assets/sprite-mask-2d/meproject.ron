@@ -1,0 +1,4 @@
+(
+    schema_version: 1, name: "Sprite Mask 2D QA", engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D), startup_scene: "assets/scenes/Overlap.mscene.ron",
+)

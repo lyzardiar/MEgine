@@ -4844,6 +4844,12 @@ python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b92
 
 `task_8aa1b31f` 使用上列新 Editor 和本轮定向回执。真实拖放和连续鼠标操作、窗口尺寸与 DPI 继续走原生批次。
 
+## Sprite Mask｜双档图集与像素夹具（`task_6ca2c0c0`）
+
+- `assets/sprite-mask-2d/` 提供固定 GUID 的六个纹理切片、图集、7 个场景、配对侧车和 SM-01～07 真值。用 `python -B scripts/generate-sprite-mask-2d-fixture.py check` 验证 25 个生成文件、6144 个纹素和每档 99 个取样记录，退出 0。四种隔离变异文件操作通过，作者原件指纹保持。
+- 共享基线 Player 无头导入 Legacy／Mixed，320×180 与 640×360 跨档 8 个像素探针通过，Mixed 的 640×360 常规帧与 Frame Debugger 末步最大差为 0 LSB。这里只验证旧档像素及 Canvas／Tilemap／粒子混排夹具。命令、退出码和原始证据见 `tmp/docs-artifacts/sprite-mask-2d/task_6ca2c0c0/`。
+- **待固定候选离屏验证。** 由 `task_310a3af8` 按集成的序列化接口接入无头回放，实测世界遮罩、光照、两档像素、Cook 实际换页、源回退与冻结回放；旧档与 Canvas 同帧检查随该批次执行。
+
 ## Sprite 法线与 Light2D 固定 Release 验收（`task_da4d63c0`）
 
 固定候选 `07c9db03abad2e020ffa5e9358cd1e82ae16ec40`，实现 `d9391c0`，两提交仅差台账。Windows x86_64 MSVC，Rust/Cargo 1.100.1，`--locked`、默认 Release ThinLTO／16 个 codegen units。隔离源码构建前后无暂存、未暂存或未跟踪变更，Cargo 使用主仓共享 `target/`。采用 AMD Radeon RX 6800 XT／Vulkan 执行同机双端对账。实际命令、锁文件与配置指纹见[源码清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/source-inputs.json)和[候选清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/candidate.json)。

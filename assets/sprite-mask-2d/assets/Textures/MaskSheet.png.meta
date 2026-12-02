@@ -1,0 +1,15 @@
+(
+    schema_version: 2,
+    guid: ((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108)),
+    importer: Sprite,
+    sprite: (pixels_per_unit: 32.0, pivot: (0.5, 0.5), filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 7,
+        normal_map_guid: Some(((57, 41, 161, 141, 161, 31, 93, 127, 160, 42, 244, 28, 252, 121, 157, 202))), normal_map_path: "assets/Textures/FlatNormal.png",
+        slices: [
+            (id: 1, name: "M1", rect_px: (0, 0, 32, 32)),
+            (id: 2, name: "M2", rect_px: (32, 0, 32, 32)),
+            (id: 3, name: "LeftHalf", rect_px: (64, 0, 32, 32)),
+            (id: 4, name: "Threshold", rect_px: (96, 0, 32, 32)),
+            (id: 5, name: "TopHalf", rect_px: (128, 0, 32, 32)),
+            (id: 6, name: "Receiver", rect_px: (160, 0, 32, 32), border: Some((4.0, 4.0, 4.0, 4.0))),
+        ],),
+)
