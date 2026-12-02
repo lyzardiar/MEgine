@@ -2,7 +2,7 @@
 
 use super::{ReadyTile, TileAssetState};
 use crate::{sprite_assets::SpriteSampling, tilemap::TileAssetRef};
-use me_asset::{QuadTransform2D, RuleTileAsset, RuleTileMatch, RuleTileNeighbor, RuleTileSpriteRef, SpriteAssetIndex, SpriteKey, TileAssetIndex, TileCollision};
+use me_asset::{QuadTransform2D, ResolvedRuleTileVariant, ResolvedTileSprite, RuleTileAsset, RuleTileMatch, RuleTileNeighbor, RuleTileSpriteRef, SpriteAssetIndex, SpriteKey, TileAssetIndex, TileCollision};
 use me_base::AssetGuid;
 use me_ecs::tilemap::{CellCoord, TileRef, rule_neighbors_with};
 use std::collections::BTreeMap;
@@ -106,7 +106,8 @@ pub enum TileCellStatus {
 }
 
 impl RuleTileState {
-    pub(crate) fn output_slots(&self) -> impl Iterator<Item = (Option<u32>, bool, &TileAssetState)> {
+    /// Default and enabled rules, followed by active variant overrides.
+    pub fn output_slots(&self) -> impl Iterator<Item = (Option<u32>, bool, &TileAssetState)> {
         self.outputs.iter().map(|(id, state)| (*id, false, state)).chain(
             self.overrides.iter().filter_map(|(id, slot)| Some((*id, true, slot.output()?)))
         )
@@ -118,12 +119,10 @@ impl RuleTileState {
         if guid == self.base.0 {
             return Some(super::rule_output_diagnostic(&self.base, id, *sprite, reason));
         }
-        let kind = if is_override { "override" } else { "base" };
-        let slot = id.map_or_else(|| "default Sprite".to_owned(), |id| format!("rule ID {id}"));
         let sprite_path = if is_override { self.overrides.get(&id)?.path.as_str() }
             else { self.asset.sprite_reference(self.asset.rules.iter().position(|rule| Some(rule.id) == id))?.sprite_path };
-        Some(format!("RuleTileVariant {} ({:?}) → base {} ({:?}) {slot} {kind} → Sprite {} #{} ({sprite_path:?}): {reason}",
-            guid, self.tile_path, self.base.0, self.base.1, sprite.guid, sprite.slice_id))
+        let output = RuleTileSpriteRef { rule_id: id, rule_index: None, sprite: *sprite, sprite_path };
+        Some(variant_output_diagnostic((guid, &self.tile_path), (self.base.0, &self.base.1), is_override, output, reason))
     }
 
     pub(crate) fn resolve<'a>(&'a self, tile: &TileRef, cell: CellCoord, tile_at: impl Fn(CellCoord) -> Option<AssetGuid>, groups: &RuleTileGroups) -> ResolvedTileCell<'a> {
@@ -193,13 +192,45 @@ pub struct RuleSpriteValidation {
     decoded: BTreeMap<AssetGuid, Result<(), String>>,
 }
 
+pub struct CheckedVariantSprite<'a> {
+    pub rule_id: Option<u32>,
+    pub is_override: bool,
+    pub sprite: ResolvedTileSprite<'a>,
+}
+
 impl RuleSpriteValidation {
     /// Validate authored slicing and image payload once per source, independently of atlas residency.
     pub fn validate(&mut self, output: RuleTileSpriteRef<'_>, sprites: &SpriteAssetIndex) -> Result<(), String> {
+        self.resolve(output, sprites).map(|_| ())
+    }
+
+    /// Includes every enabled base output and every active override, in that order.
+    pub fn validate_variant<'a>(&'a mut self, tile: ResolvedRuleTileVariant<'a>, sprites: &'a SpriteAssetIndex) -> impl Iterator<Item = Result<CheckedVariantSprite<'a>, String>> + 'a {
+        let base = tile.base.source.asset.sprite_dependencies().map(|output| (false, output));
+        let overrides = tile.source.asset.active_overrides(&tile.base.source.asset).map(|output| (true, output));
+        base.chain(overrides).map(move |(is_override, output)| {
+            let sprite = self.resolve(output, sprites).map_err(|reason| {
+                let variant = (tile.source.meta.guid, tile.source.relative.as_str());
+                let base = (tile.base.source.meta.guid, tile.base.source.relative.as_str());
+                variant_output_diagnostic(variant, base, is_override, output, &reason)
+            })?;
+            Ok(CheckedVariantSprite { rule_id: output.rule_id, is_override, sprite })
+        })
+    }
+
+    fn resolve<'s>(&mut self, output: RuleTileSpriteRef<'_>, sprites: &'s SpriteAssetIndex) -> Result<ResolvedTileSprite<'s>, String> {
         let sprite = output.resolve(sprites).map_err(|error| error.to_string())?;
         self.decoded.entry(sprite.key.guid).or_insert_with(|| {
             let image = std::fs::read(&sprite.source.path).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))?;
             image::load_from_memory(&image).map(|_| ()).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))
-        }).clone()
+        }).as_ref().map_err(Clone::clone)?;
+        Ok(sprite)
     }
+}
+
+fn variant_output_diagnostic(variant: (AssetGuid, &str), base: (AssetGuid, &str), is_override: bool, output: RuleTileSpriteRef<'_>, reason: &str) -> String {
+    let kind = if is_override { "override" } else { "base" };
+    let slot = output.rule_id.map_or_else(|| "default Sprite".to_owned(), |id| format!("rule ID {id}"));
+    format!("RuleTileVariant {} ({:?}) → base {} ({:?}) {slot} {kind} → Sprite {} #{} ({:?}): {reason}",
+        variant.0, variant.1, base.0, base.1, output.sprite.guid, output.sprite.slice_id, output.sprite_path)
 }
