@@ -67,10 +67,30 @@ pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replac
         file.write_all(encode.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        if replace { fs::rename(&temporary, path) } else { rename_exclusive(&temporary, path) }
+        if replace { replace_file(&temporary, path) } else { rename_exclusive(&temporary, path) }
     };
     write().map_err(|err| ProjectError::at("WriteFailed", path, err))
 }
+
+#[cfg(windows)]
+fn replace_file(source: &Path, target: &Path) -> io::Result<()> {
+    use std::{thread, time::Duration};
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+
+    // A short-lived Windows file handle can temporarily block replacement.
+    for _ in 0..5 {
+        match fs::rename(source, target) {
+            Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)) => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(source, target)
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, target: &Path) -> io::Result<()> { fs::rename(source, target) }
 
 #[cfg(windows)]
 pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {

@@ -310,6 +310,29 @@ fn registration_write_failure_restores_only_the_current_publication() {
 
 #[cfg(windows)]
 #[test]
+fn transient_registration_sharing_violation_can_finish_the_same_publication() {
+    use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+    let f = Fixture::new();
+    let a = f.zip("a", "build-a", CompressionMethod::Stored, b"engine A");
+    let mut release = None;
+    let result = execute(&f.store, &a, &AtomicBool::new(false), |event| {
+        if event.checkpoint == Some(Checkpoint::Renamed) {
+            let handle = File::options().read(true).share_mode(3).open(f.store.path()).unwrap();
+            release = Some(thread::spawn(move || {
+                thread::sleep(Duration::from_millis(45));
+                drop(handle);
+            }));
+        }
+    });
+    release.unwrap().join().unwrap();
+    assert_eq!((result.status, result.exit_code()), (Status::Installed, 0), "{:?}", result.error);
+    assert_eq!(f.store.load().unwrap().engines.len(), 2);
+    f.assert_old();
+    assert!(recover(&f.store).unwrap().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
 fn recovery_never_follows_a_junction_inside_an_owned_staging_tree() {
     let f = Fixture::new();
     let a = f.zip("a", "build-a", CompressionMethod::Stored, b"engine A");
