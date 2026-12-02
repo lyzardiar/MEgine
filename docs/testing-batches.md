@@ -26,6 +26,14 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 复核 `b8b7438` 冻结四程序与正式矩阵，HCU-01～10 逐项沿用离屏通过回执。另以同候选准备隔离工程，直接执行重建、检视及后台 Player Ready，三项退出 `0`。重建保持 14 个受保护文件和原时间戳，匹配 Ready 后才更新 `last_opened_at`。首次队列包装超时记录已留档。HCU-DESK-01 的资源管理器定位、真实窗口持锁、窄窗键盘返焦及混合 DPI 未执行，待独立 Windows 桌面复验。本条随 Hub 母任务登记。 [原视觉单](designs/native-hub-project-cache-ue.md#61-缓存诊断与恢复走查回填task_a11ee928) · [证据索引](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/evidence-index.json)
 
+## Hub 离线安装 ZIP 预览与核验（subtask_09d46dc0）
+
+变更范围为 `crates/me-hub/src/engine_package.rs`、`engine_package/`、`install.rs`、`install_probe*.rs`、模块接线及 Cargo 依赖。发行清单沿用 `path`、`size`、`blake3`，预览与目录复核使用发行工具的排序载荷指纹。受管暂存的路径及链接核验、流式解压、来源摘要、可取消的无窗口角色探测由本单提供。
+
+定向测试实测 13 通过、0 失败。用发行工具候选 aa12f2d 的已构建程序生成 A、B，并把 A 改为 Stored 和反序条目。三包的 Hub 预览、暂存目录和工具载荷指纹一致，全部声明角色通过无窗口探测。样本及原始回执位于 `tmp/docs-artifacts/subtask-09d46dc0/packager-dgt320ct/report.json`。以该回执设置 ME_HUB_OFFLINE_FIXTURES、ME_HUB_OFFLINE_FIXTURE_A_HASH、ME_HUB_OFFLINE_FIXTURE_B_HASH 后运行 `cargo test -q -p me-hub --bin me-hub -- engine_package install::probe::tests --include-ignored`。覆盖 HI-04 的路径冲突、重解析点、缺件与多件、等长损坏、限额、角色错配、超时、取消及重压缩。
+
+**待批次验证。** 合流后使用固定 Release Hub 和两套发行包，复核错误回执、登记字节与旧安装指纹保持，以及写入失败或取消后的暂存回收。
+
 ## 矩形动画瓦片 Inspector 与 Palette 走查（`task_11c9133c`）
 
 本轮复核 `e44e3e4` 冻结 Release Editor、复用的 `aa7a412` Player／CLI 和 25 个隔离夹具文件。AT-01～12 沿用 QA 签收的后台回执，覆盖创建、帧表、逐帧预览、混排保层、跨块笔刷、缺帧恢复、三档布局与 200 px 逻辑栏命中。DESK-AT-01～04 的真实拖放和自动滚动、窗口化双预览、中文 IME、混合 DPI 迁移未执行，待独立 Windows 桌面补验并登记实际窗口与 DPI。本条随既有母任务登记。 [原视觉单](designs/tilemap-animated-tiles-ue.md#64-inspector-与-palette-走查回填task_11c9133c) · [QA 台账](https://github.com/lyzardiar/MEgine/commit/6752400efeee154f5bad0ff8bea1379c152cea82) · [证据索引](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json)

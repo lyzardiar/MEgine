@@ -4,6 +4,7 @@ mod catalog;
 mod cache_tx;
 mod cli;
 mod diagnostics_view;
+mod engine_package;
 mod headless_ui;
 mod headless_cache_ui;
 mod install;
