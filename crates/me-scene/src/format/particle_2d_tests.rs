@@ -267,8 +267,9 @@ fn particle_collision_invalid_disabled_values_stay_repairable_and_cannot_be_save
     assert!(!bin.exists());
     let mut world = World::new();
     let prefab = PrefabAsset { schema_version: scene.schema_version, name: scene.name.clone(), entities: scene.entities.clone() };
+    let before = world.entities().len();
     assert!(instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[]).is_empty());
-    assert_eq!(world.entities().len(), 0);
+    assert_eq!(world.entities().len(), before);
 
     let emitter = try_restore_scene_snapshot(&mut world, &scene).unwrap()[&19];
     assert_eq!(world.get::<SerializedParticleSystem2D>(emitter), Some(invalid));

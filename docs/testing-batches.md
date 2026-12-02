@@ -4466,3 +4466,10 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - PowerShell AST、RON 字段读取、扩展路径显示过滤及 UI 回执解析通过。回执解析使用 10 项齐全与缺项两组输入。首轮 target/debug 的 engine add 比对到不同构建 ID，退出 4，驱动退出 1，隔离目录与硬链接已清理。[身份拒绝回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/c1967c784d734f1e8fc3c40667a3ce8b/receipt.ron)
 - 用 `pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir target/debug -FixtureOnly` 运行预建程序，退出 0。Hub 建立 5 个隔离工程，真实 CLI 烘焙得到 327 UTF-16 单元的中文工程根、507 单元的最深图集页。434 单元只读文件和 Junction 的清理探针通过，外部诱饵、宿主 .mengine 与候选程序指纹一致。回执状态为 FixtureOnly，18 个 HC／HCU 用例均为 NotRun。[冒烟回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/receipt.ron) · [操作与文件指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/6ca387f73300427dbbed6cbf850893f7/hub-cache-verify.log)
 - 正式矩阵待 task_8bfe1bd6 接通缓存命令及逐项 UI 回执，再由 task_34e6c02b 使用固定四程序 Release 执行。原生桌面 HCU-DESK-01 留 task_a11ee928。夹具工作随 Hub 功能计数。
+
+## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
+
+- 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。
+- 复用 `ParticleEdit::Replace`。`crates/me-scene/src/particle_2d_transaction.rs` 验证关闭态预配开启后的一次 Undo／Redo，以及同值／非法更新保留 Redo。`format/particle_2d_tests.rs` 核对无效 Prefab 拒绝前后的实体数、关闭态预配 RON／BIN 往返和 Reset 省略 `collision`。
+- 在隔离工作树应用规格 §1.2 作者模型契约补丁后，`cargo test --locked --offline -p me-scene --lib --message-format=short -q format::` 通过 102 项，以同命令运行 `particle_2d_transaction::` 通过 5 项，均退出 0。旧档见证检查 MSCENE22 Canvas、MSCENE23 序列帧与 MSCENE24 相机字段，以及补入的关闭默认。
+- 生产依赖复跑项保留在本批次。当前 `me-vfx` 缺 `ParticleSystem2D::collision`，直接运行候选退出 101（E0560／E0609）。集成正式作者模型后复跑两组命令，再交固定 Release 双端验收 `task_a98d2be4`。[命令、退出码与指纹](../tmp/docs-artifacts/subtask_87ce0810/rework/receipt.json)
