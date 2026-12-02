@@ -6590,6 +6590,13 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 待固定候选验证（`task_9dd47f47`）。同源 Windows Release Editor／Player 各从同一 JSON 回放适用用例，比较规范化语义节点、真实回调和回显，并复用 `python scripts/check-canvas-focus.py` 回归。宿主接线后确认离屏入口及候选命令。重点核对 DPI、同帧确认仲裁、驻留 Alpha 遮罩和窗口／会话迟到请求。证据写入 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/`。Narrator 实测由 `task_2ae2afaf` 承接。
 - 合流复验基线为 `rewrite/v2@af29f1b`，实测合流提交 `1154df5`。原夹具和真值与 `7bc9a36` 字节一致，指定夹具测试再次无头通过 1/1，退出 0。日志位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_486772b9/1154df5/fixture-test.log`。
 
+## Canvas 读屏固定 Windows 双端与语义机测（`task_9dd47f47`）
+
+- **候选已冻结，机器验收未放行。** 从干净的 `6da5723be16d6d72361bd021574317d96674808c` 复用共享 target，执行 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player`，退出 0。两端 `--engine-info` 均为 Windows x64、退出 0。内嵌身份为默认开发 Build ID，候选提交由同次受管构建、构建前后 Git 快照及已冻结产物 SHA-256 关联。夹具及其静态测试与 `e1b16b2` 字节一致。
+- SR-01 基线名称、角色、顺序、初焦、值和节点 ID 双端通过。**P1 放行阻断**为 Editor 物理语义边界偏移。150% DPI 的「开始」「音乐」宽为 150.4 px，Player 与真值均为 150 px。SR-05 图像遮罩「边」的 Editor x 为 350.4 px，Player 与真值均为 350 px。最小复现用冻结两端回放归档的 `sr-controls/tree.ron` 或 `reports/inputs/image-mask.ron` 与同名隔离场景，640×360，程序退出 0，边界断言失败。
+- SR-02 三路径同帧确认、去重、Toggle 及组约束通过。SR-03 夹紧、无变化与非有限值拒绝通过。SR-04 编辑、只读、IME、两种长度密码的规范化树与日志负检通过。SR-05 的禁用、有效轮滚焦点回退与缺图遮罩闭锁通过。SR-06 窗口、视口守卫、换场景和 Editor Pause／冻结／Stop／外壳焦点回放通过。完整动态组件变异、逐回调载荷和原始 UIA TreeUpdate 尚缺正式证据。
+- `python -B scripts/check-canvas-focus.py <冻结 Editor> <冻结 Player> <回执目录>/focus` 退出 0。每端 4＋47 步通过，四对画面差异像素均为 0。保留原回放及经校准的组约束、窗口、外壳及滚轮补跑；实际命令、退出码、候选、原报告和 SHA-256 位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_9dd47f47/release-6da5723/receipt.json`。同一 Editor 待放行后交 `task_2ae2afaf`。
+
 ## Canvas 图像遮罩固定双端候选与 CGE 联验（`task_3f81d152`）
 
 - **验收未通过。** 源码 `ef9d952a0347a3e954c878ff0809894e77653558` 为干净工作树，Windows x64 Release 走共享 Cargo 队列，`cargo build --locked --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0。两端及 CLI 的 `--engine-info` 均退出 0。冻结路径、工具链、配置与三份 SHA-256 见 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/ef9d952/candidate.json`。
