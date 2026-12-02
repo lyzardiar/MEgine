@@ -1,10 +1,12 @@
-use super::{changed_instances, fs, rect, Inspector, MouseButton, KeyCode, SOURCE, GREEN};
-use crate::{controls_ctx::hover_name, inspector_panel::prefab::{apply, prefab_ops}, state::OpenMenu, workspace::find_rect};
-use me_scene::{SceneOp, TransactionBatch};
+use super::{changed_instances, fs, rect, Inspector, MouseButton, KeyCode, SCENE, SOURCE, BLUE, GREEN};
+use crate::{controls_ctx::hover_name, inspector_panel::prefab::{apply, prefab_ops}, state::{FocusPanel, OpenMenu}, workspace::find_rect};
+use me_scene::{PrefabSourceRef, SceneOp, TransactionBatch, TransactionLog, prefab_diff::PrefabFieldValue,
+    prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantOp}, transaction::PrefabApplyScope};
 use me_ui::{UiTree, WidgetKind};
 
 const WIDTH: f32 = 200.0;
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const VARIANT: &str = "Prefabs/Banner Variant.prefab.ron";
 
 fn click(editor: &mut Inspector, id: &str) {
     let tree = editor.tree(WIDTH);
@@ -251,4 +253,195 @@ fn prefab_apply_narrow_long_path_outside_click_and_play_gate() {
     apply::open(&mut editor.state, &mut editor.app, entity, scope);
     assert!(editor.state.prefab_ui.apply.session.is_none());
     assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+fn shared_variant() -> (Inspector, PrefabSourceRef) {
+    let mut editor = Inspector::new();
+    let base = editor.project.asset(SOURCE);
+    let base_path = editor.state.rel_path(&base);
+    let base_meta = me_asset::AssetMeta::read(&base, &base_path, me_asset::ImporterKind::Prefab).unwrap();
+    let mut variant = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name: "Banner Variant".into(),
+        base: PrefabSourceRef { guid: Some(base_meta.guid), path: base_path }, patches: Vec::new() };
+    variant.set_patch(11, &"sprite.color".parse().unwrap(), Some(PrefabVariantOp::set(&PrefabFieldValue::new(&GREEN).unwrap()).unwrap())).unwrap();
+    let asset = editor.project.asset(VARIANT);
+    let location = me_asset::create_prefab_asset(&editor.state.project_root, &editor.state.rel_path(&asset), variant.to_ron().unwrap().as_bytes()).unwrap();
+    let source = PrefabSourceRef::from(&location);
+    editor.project.files.extend([asset.clone(), me_asset::AssetMeta::sidecar_path(&asset)]);
+    let scene_path = editor.project.asset(SCENE);
+    let mut scene = me_scene::load_scene_ron(&scene_path).unwrap();
+    for row in &mut scene.entities {
+        if let Some(link) = &mut row.prefab_link { link.source = source.clone(); }
+    }
+    me_scene::save_scene_ron(&scene_path, &scene).unwrap();
+    editor.state.open_scene_document(&scene_path, &mut editor.app).unwrap();
+    editor.select(101);
+    assert_eq!(editor.sprite(101).color, GREEN);
+    assert_eq!(editor.sprite(201).color, GREEN);
+    (editor, source)
+}
+
+fn history(editor: &Inspector) -> (usize, usize) {
+    let transactions = editor.app.world.resource::<TransactionLog>();
+    (transactions.undo_len(), transactions.redo_len())
+}
+
+#[test]
+fn prefab_apply_variant_revert_write_and_history_conflicts() {
+    let (mut editor, direct) = shared_variant();
+    let base = editor.project.asset(SOURCE);
+    let asset = editor.project.asset(VARIANT);
+    let meta = me_asset::AssetMeta::sidecar_path(&asset);
+    let before = fs::read(&asset).unwrap();
+    let base_before = fs::read(&base).unwrap();
+    let meta_before = fs::read(&meta).unwrap();
+    editor.field(101, "sprite.color", &RED);
+
+    click(&mut editor, "PrefabOverridesBtn");
+    let popup = editor.tree(WIDTH);
+    assert!(text(&popup, "PrefabOvrItem_101_sprite.color::origin").contains("Variant → Instance"));
+    click(&mut editor, "PrefabPopupSelectBaseBtn");
+    assert_eq!(editor.state.selected_asset.as_ref(), Some(&base));
+    click(&mut editor, "PrefabOverridesBtn");
+    click(&mut editor, "PrefabOvrRevert_101_sprite.color");
+    assert_eq!(editor.sprite(101).color, GREEN);
+    let reverted = history(&editor);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.sprite(101).color, RED);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(history(&editor), reverted);
+    assert_eq!(editor.sprite(101).color, GREEN);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+
+    field(&mut editor, "OpenColor_Sprite");
+    let confirmation = editor.tree(WIDTH);
+    narrow_actions(&confirmation, &[apply::CANCEL, apply::CONFIRM]);
+    let details = text(&confirmation, "PrefabApplyDetails::line");
+    for witness in ["Write target", "Base path", "2 linked instances", "Kept"] {
+        assert!(details.contains(witness), "{details}");
+    }
+    for path in [&direct.path, &editor.state.rel_path(&base)] {
+        assert!(details.replace(' ', "").contains(&path.replace(' ', "")), "{details}");
+    }
+    let mut external_base = base_before.clone();
+    external_base.push(b'\n');
+    fs::write(&base, &external_base).unwrap();
+    confirm(&mut editor);
+    assert_eq!(fs::read(&asset).unwrap(), before);
+    assert!(text(&editor.tree(WIDTH), "PrefabApplyFeedback::").contains("Prefab or overrides changed"));
+    click(&mut editor, apply::REVIEW);
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+    confirm(&mut editor);
+    let applied = fs::read(&asset).unwrap();
+    assert_ne!(applied, before);
+    assert_eq!(fs::read(&meta).unwrap(), meta_before);
+    assert_eq!(fs::read(&base).unwrap(), external_base);
+    assert_eq!(editor.sprite(201).color, RED);
+    assert!(!editor.node(101).overridden_fields.contains("sprite.color"));
+
+    let checkpoint = history(&editor);
+    fs::write(&base, &base_before).unwrap();
+    assert!(editor.state.undo(&mut editor.app).is_none());
+    assert!(editor.state.status_message.contains("Review Changes"));
+    assert_eq!(history(&editor), checkpoint);
+    assert_eq!(fs::read(&asset).unwrap(), applied);
+    assert_eq!(editor.sprite(201).color, RED);
+    fs::write(&base, &external_base).unwrap();
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Apply Prefab Variant Overrides"));
+    assert_eq!(fs::read(&asset).unwrap(), before);
+    assert_eq!(editor.sprite(201).color, GREEN);
+    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+
+    let checkpoint = history(&editor);
+    let mut external_variant = before.clone();
+    external_variant.push(b'\n');
+    fs::write(&asset, &external_variant).unwrap();
+    assert!(editor.state.redo(&mut editor.app).is_none());
+    assert_eq!(history(&editor), checkpoint);
+    assert_eq!(fs::read(&asset).unwrap(), external_variant);
+    fs::write(&asset, &before).unwrap();
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(fs::read(&asset).unwrap(), applied);
+
+    editor.state.select_entity(None, &editor.app);
+    editor.state.selected_asset = Some(asset.clone());
+    editor.state.focus_panel = FocusPanel::Project;
+    let scope = PrefabApplyScope::Field("sprite.color".parse().unwrap());
+    apply::open_variant_revert(&mut editor.state, &mut editor.app, direct.clone(), Some(11), scope.clone());
+    let tree = editor.tree(WIDTH);
+    narrow_actions(&tree, &[apply::CANCEL, apply::CONFIRM]);
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+    editor.press(KeyCode::Enter);
+    assert!(editor.state.prefab_ui.apply.session.is_none());
+    assert_eq!(fs::read(&asset).unwrap(), applied);
+
+    apply::open_variant_revert(&mut editor.state, &mut editor.app, direct.clone(), Some(11), scope);
+    assert!(text(&editor.tree(WIDTH), "PrefabApplyConfirm::title").contains("Revert Variant Field"));
+    let checkpoint = history(&editor);
+    apply::fail_next_refresh_after_write(&mut editor.state, "Injected refresh outage");
+    confirm(&mut editor);
+    let saved = fs::read(&asset).unwrap();
+    assert_ne!(saved, applied);
+    assert_eq!(history(&editor), checkpoint);
+    assert_eq!(editor.sprite(201).color, RED);
+    assert!(apply::source_pending_reason(&editor.state, &direct).is_some());
+    narrow_actions(&editor.tree(WIDTH), &[apply::CANCEL, apply::RESCAN]);
+    click(&mut editor, apply::CANCEL);
+    assert!(apply::source_pending_reason(&editor.state, &direct).is_some());
+    let saved_time = fs::metadata(&asset).unwrap().modified().unwrap();
+    apply::rescan_variant_source(&mut editor.state, &mut editor.app, &direct);
+    assert_eq!(fs::metadata(&asset).unwrap().modified().unwrap(), saved_time);
+    assert_eq!(fs::read(&asset).unwrap(), saved);
+    assert_eq!(fs::read(&meta).unwrap(), meta_before);
+    assert_eq!(history(&editor), (checkpoint.0 + 1, 0));
+    assert_eq!(editor.sprite(201).color, BLUE);
+    assert!(apply::source_success(&editor.state, &direct).unwrap().contains("Reverted 1"));
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Revert Prefab Variant Overrides"));
+    assert_eq!(editor.sprite(201).color, RED);
+    assert_eq!(fs::read(&asset).unwrap(), applied);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(editor.sprite(201).color, BLUE);
+    assert_eq!(fs::read(&asset).unwrap(), saved);
+}
+
+#[test]
+fn prefab_apply_variant_rescan_recovers_same_base_and_keeps_local_override() {
+    let (mut editor, direct) = shared_variant();
+    let base = editor.project.asset(SOURCE);
+    let meta = me_asset::AssetMeta::sidecar_path(&base);
+    let base_bytes = fs::read(&base).unwrap();
+    let meta_bytes = fs::read(&meta).unwrap();
+    let variant = editor.project.asset(VARIANT);
+    let variant_bytes = fs::read(&variant).unwrap();
+    fs::remove_file(&base).unwrap();
+    fs::remove_file(&meta).unwrap();
+    editor.state.reload_prefab_sources(&mut editor.app);
+    assert_eq!(editor.sprite(101).color, GREEN);
+    assert_eq!(editor.sprite(201).color, GREEN);
+    assert!(apply::scope_reason(&editor.app, &editor.state, editor.entity(101), &PrefabApplyScope::Instance).is_some());
+    editor.field(101, "sprite.color", &RED);
+    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+
+    let mut changed: me_scene::PrefabAsset = ron::from_str(std::str::from_utf8(&base_bytes).unwrap()).unwrap();
+    changed.entities.iter_mut().find(|row| row.stable_id == 11).unwrap().sprite.as_mut().unwrap().order_in_layer = 9;
+    let changed = ron::to_string(&changed).unwrap();
+    fs::write(&base, &changed).unwrap();
+    me_asset::AssetMeta::for_path("wrong-base.prefab.ron", me_asset::ImporterKind::Prefab).write(&base).unwrap();
+    editor.state.reload_prefab_sources(&mut editor.app);
+    assert_eq!(editor.sprite(201).order_in_layer, 0);
+    assert_eq!(editor.sprite(101).color, RED);
+    assert!(apply::scope_reason(&editor.app, &editor.state, editor.entity(101), &PrefabApplyScope::Instance).is_some());
+
+    fs::write(&meta, &meta_bytes).unwrap();
+    let checkpoint = history(&editor);
+    apply::rescan_variant_source(&mut editor.state, &mut editor.app, &direct);
+    assert_eq!(editor.sprite(101).order_in_layer, 9);
+    assert_eq!(editor.sprite(201).order_in_layer, 9);
+    assert_eq!(editor.sprite(101).color, RED);
+    assert_eq!(editor.sprite(201).color, GREEN);
+    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+    assert_eq!(history(&editor), checkpoint);
+    assert_eq!(fs::read(&variant).unwrap(), variant_bytes);
+    assert_eq!(fs::read(&base).unwrap(), changed.as_bytes());
+    assert_eq!(fs::read(&meta).unwrap(), meta_bytes);
 }

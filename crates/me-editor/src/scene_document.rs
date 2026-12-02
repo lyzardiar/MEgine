@@ -159,6 +159,7 @@ impl EditorState {
         crate::inspector_graphic_effects::cancel(self);
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::inspector_panel::prefab::apply::reset_scene(self);
         self.close_menus();
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);
