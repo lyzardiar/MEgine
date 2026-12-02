@@ -2,6 +2,7 @@ use super::*;
 use crate::inspector_2d::inspector_ui_mask_actions::{self as mask, UiMaskCutoffDragSession};
 use crate::inspector_canvas_group_actions::{AlphaDragSession, SLIDER as GROUP_ALPHA};
 use crate::inspector_image_fill_actions as fills;
+use crate::inspector_sprite_mask::{CUTOFF as SPRITE_MASK_CUTOFF, CutoffDrag};
 use me_scene::transaction::TransactionLog;
 use me_ui::UiRect;
 use std::{cell::RefCell, rc::Rc};
@@ -11,12 +12,13 @@ pub(crate) enum FieldDrag {
     GroupAlpha,
     ImageFill,
     UiMaskCutoff,
+    SpriteMaskCutoff,
     Other(ScalarDrag),
 }
 
 impl std::fmt::Debug for FieldDrag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::Other(drag) => drag.fmt(f) }
+        match self { Self::GroupAlpha => f.write_str("CanvasGroupAlphaDrag"), Self::ImageFill => f.write_str("ImageFillAmountDrag"), Self::UiMaskCutoff => f.write_str("UiMaskCutoffDrag"), Self::SpriteMaskCutoff => f.write_str("SpriteMaskCutoffDrag"), Self::Other(drag) => drag.fmt(f) }
     }
 }
 
@@ -24,22 +26,23 @@ impl FieldDrag {
     pub fn begin(name: &str, rect: UiRect, x: f32, state: &EditorState, app: &App) -> Option<Self> {
         if name == GROUP_ALPHA { AlphaDragSession::begin(state, app, state.inspected_entity()?, rect).map(|_| Self::GroupAlpha) }
         else if name == mask::SLIDER { UiMaskCutoffDragSession::begin(state, app, rect).then_some(Self::UiMaskCutoff) }
+        else if name == SPRITE_MASK_CUTOFF { CutoffDrag::begin(state, app, rect).then_some(Self::SpriteMaskCutoff) }
         else if name == fills::SLIDER { fills::begin_drag(state, app, rect).then_some(Self::ImageFill) }
         else { ScalarDrag::begin(name, rect, x, state, app).map(Self::Other) }
     }
 
     pub fn update(&self, x: f32, shift: bool, state: &EditorState, app: &mut App) {
-        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::Other(drag) => drag.update(x, state, app) }
+        match self { Self::GroupAlpha => AlphaDragSession::update(state, app, x), Self::ImageFill => fills::update_drag(state, app, x, shift), Self::UiMaskCutoff => UiMaskCutoffDragSession::update(state, app, x), Self::SpriteMaskCutoff => CutoffDrag::update(state, app, x), Self::Other(drag) => drag.update(x, state, app) }
     }
 
     pub fn finish(self, x: f32, shift: bool, state: &mut EditorState, app: &mut App, save: bool) {
-        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::Other(drag) => drag.finish(x, state, app, save) }
+        match self { Self::GroupAlpha => AlphaDragSession::finish(state, app, x, save), Self::ImageFill => fills::finish_drag(state, app, x, shift, save), Self::UiMaskCutoff => UiMaskCutoffDragSession::finish(state, app, x, save), Self::SpriteMaskCutoff => CutoffDrag::finish(state, app, x, save), Self::Other(drag) => drag.finish(x, state, app, save) }
     }
 }
 
 impl crate::controls::EditorInputController {
     pub(crate) fn canvas_range_drag(&self, state: &EditorState) -> bool {
-        matches!(self.active_drag, Some(crate::controls::ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::UiMaskCutoff))) || self.image_fill_drag(state)
+        matches!(self.active_drag, Some(crate::controls::ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff))) || self.image_fill_drag(state)
     }
     pub(crate) fn image_fill_drag(&self, state: &EditorState) -> bool {
         matches!(self.active_drag, Some(crate::controls::ActiveDrag::CanvasField(FieldDrag::ImageFill))) && fills::drag_active(state)
@@ -49,7 +52,8 @@ impl crate::controls::EditorInputController {
 pub(crate) fn cancel_range_previews(state: &EditorState, app: &mut App) -> bool {
     AlphaDragSession::cancel(state, app);
     let cutoff = UiMaskCutoffDragSession::cancel(state, app);
-    fills::cancel_drag(state, app) || cutoff
+    let sprite_cutoff = CutoffDrag::cancel(state);
+    fills::cancel_drag(state, app) || cutoff || sprite_cutoff
 }
 
 #[derive(Clone)]

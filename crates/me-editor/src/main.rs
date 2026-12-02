@@ -70,6 +70,7 @@ mod particle_2d_ops;
 mod particle_preview;
 mod inspector_anim2d;
 mod inspector_2d_actions;
+mod inspector_sprite_mask;
 mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;

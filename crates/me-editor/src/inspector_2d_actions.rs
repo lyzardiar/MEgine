@@ -39,6 +39,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_sprite_mask::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
     if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
@@ -102,6 +103,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
         if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
@@ -417,6 +419,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
+    if crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
