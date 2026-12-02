@@ -34,7 +34,7 @@ impl CanvasRuntime {
         frame.fonts.with_draw_text(text_engine, |engine| {
             if !effects.is_empty() {
                 let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects));
-                self.emit_quads(sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                self.emit_quads(world, sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     let image = !matches!(command.primitive, CanvasPrimitive::Text { .. });
                     if (image || command.font_entity() == Some(command.entity))
                         && let Some(effect) = effects.get_mut(&(command.entity, image)) { effect.source(command, quad); }
@@ -74,7 +74,7 @@ impl CanvasRuntime {
                 }
                 let depth = node.stencil_depth;
                 let commands = commands.iter().copied().filter(|command| !command.mask_source);
-                self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }
                     paint.draw(command, quad, depth, out);
                 });
@@ -107,7 +107,7 @@ impl CanvasRuntime {
                 commands.push(CanvasDrawCommand { image_source: false, mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
                     primitive: draw.primitive, projected: true, sectors: draw.sectors, text_source: caption.filter(|_| matches!(draw.primitive, CanvasPrimitive::Text { .. })), authored_font_size: None, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
-            frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
+            frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                 let filled_icon = has_filled_icons && matches!(command.primitive, CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. } | CanvasPrimitive::MissingSprite);
                 if filled_icon && !visible_filled_icons { return; }
                 let clips = if filled_icon { &clips[..] } else { &clips[..1] };

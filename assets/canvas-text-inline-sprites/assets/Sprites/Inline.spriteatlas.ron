@@ -1,6 +1,6 @@
 (
     schema_version: 1,
-    max_page_size: 128,
+    max_page_size: 2048,
     padding_px: 0,
     entries: [Sprite(guid: ((95, 203, 70, 151, 227, 212, 86, 173, 168, 31, 36, 185, 14, 123, 233, 54)), path: "assets/Sprites/Geometry.png", slice_id: 1)],
 )

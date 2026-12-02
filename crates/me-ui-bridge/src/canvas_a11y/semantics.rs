@@ -198,18 +198,18 @@ impl<'a> Labels<'a> {
         labels
     }
 
-    fn name(&self, world: &'a World, frame: &CanvasFrame, target: Target) -> &'a str {
+    fn name<'b>(&self, world: &'b World, frame: &'b CanvasFrame, target: Target) -> &'b str {
         let entity = target.receiver.entity;
         let static_name = |entity| {
             let node = frame.node(entity)?;
             let text = world.get::<UiText>(entity)?;
-            let label = text.text.trim();
-            if node.canvas != target.receiver.canvas || label.is_empty() || text.color[3] <= 0.0 || !text.color[3].is_finite()
+            if node.canvas != target.receiver.canvas || text.color[3] <= 0.0 || !text.color[3].is_finite()
                 || self.dynamic_entities.contains(&entity) || !visible(frame, world, node)
                 || world.get::<SceneName>(entity).is_some_and(|name| self.dynamic_names.contains(name.0.as_str()))
                 || frame.clipped_screen_rect(entity).is_none()
             { return None; }
-            Some(label)
+            let label = frame.text_semantics(entity).unwrap_or_else(|| text.text.trim());
+            (!label.trim().is_empty()).then_some(label)
         };
         static_name(entity)
             .or_else(|| self.children.get(&entity)?.iter().copied().filter_map(|child| {
