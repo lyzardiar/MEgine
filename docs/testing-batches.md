@@ -3859,6 +3859,15 @@ python scripts/verify-canvas-platformer-sample.py
 
 复现使用 `cargo build --release --locked --offline -p me-editor -p me-player`，再执行 `target/release/me-editor.exe --nographics --verify-script-debugger tmp/docs-artifacts/task_fd2cf63a/editor`。真实客户端测试把 `MENGINE_VSCODE_EXE` 与 `MENGINE_DAP_EDITOR_EXE` 指向两程序后执行 `cargo test --locked --offline -p me-script-dap --test vscode_attach -- --ignored --nocapture`。编译指纹、延迟、VS Code 与双端回执位于 `tmp/docs-artifacts/task_fd2cf63a/`。人工视觉、连续拖窗和跨屏 DPI 保活留待独立桌面走查。
 
+### D12 · Editor Bridge 与 VM 事件唤醒（`subtask_797cde81`）
+
+- `crates/me-editor/src/script_debug_ui/{dap.rs,dap/wake_tests.rs}` 将 Play、VM 与 Engine 的入队通知合并为单个唤醒信号。Bridge 仍按 Play、VM、Engine 顺序处理，并在 Play 结束时消费已退栈 VM 的最终回包。VM 暂停心跳沿用 16 ms。
+- `crates/me-script/src/{debug_protocol,debug_hook}.rs` 发出 VM 事件后唤醒 Bridge，`crates/me-script-dap/src/server.rs` 通过 `DapServer::start_with_wake` 在 Engine 入队及输入通道关闭后唤醒。回执由 `crates/me-editor/src/{headless_script_debugger,script_debug_ui}.rs` 接入，`bridge-latency-report.ron` 逐帧记录 VM 命中到事件发出、停点进入 Bridge 和变量转发到 VM 回包由 Bridge 消费的耗时，样本首项为冷样本。
+- 在同一 Debug Editor 和原 TCP 传输下切换 Bridge 等待方式，每组 20 个暖样本。停点发出至 Bridge 消费 p95 从 **13.515 ms** 降至 **0.030 ms**，变量请求转发至 Bridge 收到回包从 **16.020 ms** 降至 **0.788 ms**，命中到客户端读完变量从 **106.152 ms** 降至 **45.189 ms**。1 ms 轮询对照退出 101，触发原 p95 门禁。事件唤醒回放通过 S1–S9，Editor 暂停 Stop 为 4.747 ms。证据位于 `tmp/docs-artifacts/testing-batches/script-debugger/subtask_797cde81/{before-poll-direct,after}/`。
+- 合入同批 TCP 就绪接口的 Debug 候选运行 `cargo run --locked --offline -q -p me-editor --message-format=short --bin me-editor -- --nographics --verify-script-debugger tmp/docs-artifacts/testing-batches/script-debugger/subtask_797cde81/integrated`，退出 0，S1–S9 和暂停横幅离屏断言通过。20 个暖样本的停点消费、变量回包和端到端 p95 分别为 **0.019 ms**、**0.282 ms**、**1.085 ms**，Editor 暂停 Stop 为 **4.072 ms**。该目录的 `bridge-latency-report.ron` SHA-256 为 `09d3da68e4d4e23f333a8144d06b24742b4fe5c93b6ef561b085ab71c70f71c5`。
+- `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor debugger_bridge_` 复跑通过 3 项、失败 0 项，覆盖阻塞前通知合并、空闲时 Play／服务关闭及 Engine 输入关闭。首轮测试夹具通道端接线编译错误由 `92df59e` 修复。日志为同证据根目录下的 `wake-tests-retry.log`。
+- 待集成批次以同批 Release Editor 重跑规格 §5.2–5.3 的 S1–S9 和 20 个暖样本，使用 `--nographics --verify-script-debugger <输出目录>`，核对 `latency-report.ron` 的 p95 < 50 ms、分段报告及独立 Player 的 DAP 隔离。重点复查同批 TCP I/O 唤醒和 Bridge 关闭通知的组合。
+
 ### Editor 与 VS Code 脚本调试会话走查回执（`task_db9a4b1f`）
 
 - **固定候选、复用核查与二进制指纹**：

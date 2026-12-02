@@ -156,10 +156,14 @@ fn verify(output: &Path, project: &Path) {
     assert_frame(&mut app, 0);
 
     assert!(latency_ready.recv_timeout(DEADLINE).is_ok());
+    let bridge_timings = state.script_debug.measure_bridge_latency().unwrap();
     state.enter_play_mode(&mut app);
     for _ in 0..21 { tick(&mut state, &mut app, |_, _| None); }
     let samples = driver.join().expect("DAP verification client");
     state.exit_play_mode(&mut app);
+    let bridge_samples: Vec<ui::BridgeTiming> = bridge_timings.try_iter().collect();
+    assert_eq!(bridge_samples.len(), samples.len());
+    fs::write(output.join("bridge-latency-report.ron"), ron::ser::to_string_pretty(&bridge_samples, Default::default()).unwrap()).unwrap();
     checks::write_latency(output, samples, stop_ms, checks::hook_probe(project));
     checks::faults(project, &mut state, &mut app);
     println!("Script debugger verified S1-S9, paused Editor geometry at three widths, and uninstrumented TS playback");
