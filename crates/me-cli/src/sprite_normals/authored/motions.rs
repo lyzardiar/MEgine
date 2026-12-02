@@ -45,11 +45,14 @@ impl AuthoredSprites {
             self.add(sprites, source, reference.slice_id).map_err(context)?;
             if self.animation_sources.insert(source.relative.clone()) {
                 // Dimensions alone can succeed for a truncated pixel payload.
-                let reader = image::ImageReader::open(&source.path).and_then(|reader| reader.with_guessed_format())
-                    .map_err(|error| context(error.to_string()))?;
-                reader.decode().map_err(|error| context(error.to_string()))?;
+                validate_pixels(&source.path).map_err(context)?;
             }
         }
         Ok(())
     }
+}
+
+pub(super) fn validate_pixels(path: &Path) -> Result<(), String> {
+    image::ImageReader::open(path).and_then(|reader| reader.with_guessed_format()).map_err(|error| error.to_string())?
+        .decode().map(|_| ()).map_err(|error| error.to_string())
 }

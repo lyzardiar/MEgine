@@ -22,6 +22,7 @@ members = [
     "crates/me-anim",
     "crates/me-vfx",
     "crates/me-player",
+    "crates/me-android-player",
     "crates/me-web-player",
     "crates/me-editor",
     "crates/me-cli",

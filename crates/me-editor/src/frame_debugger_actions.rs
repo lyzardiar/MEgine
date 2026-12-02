@@ -1,3 +1,4 @@
+use super::frame_debugger_graph_actions::{RgFocus, RgView};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
 use me_ecs::Entity;
@@ -20,10 +21,10 @@ impl Target {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(usize)]
-pub(crate) enum Attachment { #[default] Color, Depth, Basis0, Basis1, Basis2 }
+pub(crate) enum Attachment { #[default] Color, Depth, Basis0, Basis1, Basis2, Stencil }
 
 impl Attachment {
-    pub(crate) const ALL: [Self; 5] = [Self::Color, Self::Depth, Self::Basis0, Self::Basis1, Self::Basis2];
+    pub(crate) const ALL: [Self; 6] = [Self::Color, Self::Depth, Self::Basis0, Self::Basis1, Self::Basis2, Self::Stencil];
     pub(crate) const LIGHTMAP: [(Self, &'static str, &'static str); 4] = [
         (Self::Color, "Tab_FdAttachColor0", "E_flat"),
         (Self::Basis0, "Tab_FdAttachBasis0", "E_B0"),
@@ -59,7 +60,7 @@ pub(crate) struct Event {
 }
 pub(crate) struct Pass {
     pub(crate) submit: usize, pub(crate) label: String, pub(crate) graph: Option<String>, pub(crate) range: std::ops::Range<usize>,
-    pub(crate) attachments: [Option<AttachmentInfo>; 5], pub(crate) gpu_ms: Option<f64>, pub(crate) reads: Vec<String>, pub(crate) writes: Vec<String>,
+    pub(crate) attachments: [Option<AttachmentInfo>; Attachment::ALL.len()], pub(crate) gpu_ms: Option<f64>, pub(crate) reads: Vec<String>, pub(crate) writes: Vec<String>,
 }
 pub(crate) enum Timing { Hardware { period_ns: f32, total_ms: Option<f64> }, Unsupported, Disabled }
 pub(crate) struct Report {
@@ -101,6 +102,9 @@ impl FrameDebuggerUiState {
     pub(crate) fn live_size(&self) -> [u32; 2] { self.target_size[usize::from(self.target == Target::Scene)] }
     pub(crate) fn frozen(&self, id: u32) -> bool { self.status == Status::Frozen && self.target.id() == id }
     pub(crate) fn attachment(&self, attachment: Attachment) -> Option<&AttachmentInfo> {
+        if attachment == Attachment::Stencil {
+            return self.report()?.passes.iter().find_map(|pass| pass.attachments[attachment as usize].as_ref());
+        }
         self.current()?.1.attachments[attachment as usize].as_ref()
     }
     pub(crate) fn set_step(&mut self, step: usize) {
@@ -126,6 +130,7 @@ impl FrameDebuggerUiState {
     fn prefer(&mut self, attachment: Attachment) {
         if self.attachment(attachment).is_some() && self.preferred != attachment {
             self.preferred = attachment;
+            self.menu = None;
             self.pan = [0.0; 2];
             self.refresh_attachment();
         }
@@ -293,19 +298,19 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
         "Btn_FdStepLast" => fd.set_step(fd.last()),
         "Tab_FdAttachColor0" => fd.prefer(Attachment::Color),
         "Tab_FdAttachDepth" => fd.prefer(Attachment::Depth),
+        "Tab_FdAttachStencil" => fd.prefer(Attachment::Stencil),
         "Tab_FdAttachBasis0" => fd.prefer(Attachment::Basis0),
         "Tab_FdAttachBasis1" => fd.prefer(Attachment::Basis1),
         "Tab_FdAttachBasis2" => fd.prefer(Attachment::Basis2),
         "Btn_FdExposureReset" => { fd.options.exposure = 0.0; fd.preview_dirty = true; }
         "Btn_FdDepthAuto" | "Btn_FdDepthLinear" => { fd.options.depth_linear = name.ends_with("Linear"); fd.preview_dirty = true; }
         "Btn_FdToggleCheckerBg" => {
-            if fd.options.attachment != Attachment::Depth && fd.options.channel == Channel::Rgba {
+            if !matches!(fd.options.attachment, Attachment::Depth | Attachment::Stencil) && fd.options.channel == Channel::Rgba {
                 fd.options.checker = !fd.options.checker;
             }
         }
         "Btn_FdZoomFit" | "Btn_FdZoom1To1" => { fd.zoom_pixel = name.ends_with("1To1"); fd.pan = [0.0; 2]; }
         "Tab_FdPreview" | "Tab_FdState" => {
-            use super::frame_debugger_graph_actions::{RgFocus, RgView};
             fd.details = name == "Tab_FdState";
             fd.graph.focus = if fd.details { RgFocus::State } else { RgFocus::Tree };
             if !fd.details { fd.graph.view = RgView::Preview; }
@@ -387,8 +392,15 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, shift: boo
         }
         KeyCode::BracketLeft | KeyCode::ArrowLeft | KeyCode::ArrowUp => fd.set_step(fd.selected.saturating_sub(1)),
         KeyCode::BracketRight | KeyCode::ArrowRight | KeyCode::ArrowDown => fd.set_step(fd.selected.saturating_add(1)),
+        KeyCode::KeyS if !ctrl && !alt && !shift && fd.attachment(Attachment::Stencil).is_some() => {
+            fd.prefer(Attachment::Stencil);
+            fd.details = false;
+            fd.graph.focus = RgFocus::Tree;
+            if fd.graph.view == RgView::Graph { fd.graph.view = RgView::Preview; }
+        }
         KeyCode::KeyC | KeyCode::KeyD if !ctrl && !alt && !shift => {
-            if fd.attachment(Attachment::Color).is_some() && fd.attachment(Attachment::Depth).is_some() {
+            if fd.attachment(Attachment::Color).is_some() && (fd.attachment(Attachment::Depth).is_some()
+                || code == KeyCode::KeyC && fd.options.attachment == Attachment::Stencil) {
                 fd.prefer(if code == KeyCode::KeyC { Attachment::Color } else { Attachment::Depth });
             }
         }

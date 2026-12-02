@@ -26,6 +26,10 @@ pub(crate) struct AuthoredSprites {
 }
 
 impl AuthoredSprites {
+    pub(crate) fn animation_payload_files(&self) -> Vec<String> {
+        self.motions.iter().flat_map(|path| [path.clone(), format!("{path}.meta")]).collect()
+    }
+
     pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
         Self::collect_impl(project, sprites, true, false).map_err(String::from)
     }
@@ -121,10 +125,21 @@ impl AuthoredSprites {
             match mode {
                 Collection::Legacy => authored.collect_motions(project, sprites, &mut world, &drivers)?,
                 Collection::Windows(_) => authored.collect_strict_motions(project, sprites, &mut world, &drivers).map_err(BuildError::AnimationPreflight)?,
-                Collection::Web => authored.collect_strict_motions(project, sprites, &mut world, &drivers)?,
+                Collection::Web => authored.collect_strict_motions(project, sprites, &mut world, &drivers)
+                    .map_err(|error| format!("AnimationAssetPreflightFailed: {error}"))?,
             }
         }
         Ok(authored)
+    }
+
+    pub(super) fn validate_pixels(&self, sprites: &SpriteAssetIndex) -> Result<(), String> {
+        for &guid in &self.required {
+            let source = sprites.resolve(Some(guid), "").map_err(|error| error.to_string())?;
+            if !self.animation_sources.contains(&source.relative) {
+                motions::validate_pixels(&source.path).map_err(|error| format!("{}: {error}", source.relative))?;
+            }
+        }
+        Ok(())
     }
 
     fn collect_reference(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str, slice: u32, required: bool) -> Result<(), String> {

@@ -88,6 +88,10 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && let Some(code) = code && crate::viewport_tabs::canvas_image_mask_gizmos::shortcut(state, code, repeat, alt && !ctrl && !shift && !modifiers.super_key) {
+            self.editor_shortcut_keys.insert(code);
+            return;
+        }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }

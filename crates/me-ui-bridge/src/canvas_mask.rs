@@ -3,9 +3,9 @@
 use crate::{CanvasFrame, CanvasIssue, CanvasNode, CanvasSprite};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2, sprite_geometry::{SpriteGeometryIssue, SpriteQuadRegion, warn_sprite_geometry}};
-use me_render::{SceneRenderer, sprite_assets::{SpriteAssets, SpriteReference}};
+use me_render::{SceneRenderer, sprite_assets::{SpriteAssets, SpriteReference, SpriteSampling}};
 use me_scene::{MAX_UI_MASK_DEPTH, UiImage, UiMask};
-use me_ui::{UiRect, image_mask::{CpuMaskSampler, canvas_mask_geometry, effective_alpha_cutoff, mask_alpha_passes}, rect_layout::intersect_rect};
+use me_ui::{UiRect, image_mask::{CpuMaskSampler, MaskAlphaSample, canvas_mask_geometry, effective_alpha_cutoff, mask_alpha_passes}, rect_layout::intersect_rect};
 use std::{collections::{BTreeSet, HashMap}, path::Path, sync::{Arc, Mutex}};
 
 #[derive(Default, Resource)]
@@ -17,6 +17,7 @@ struct MaskSprite {
     sprite: CanvasSprite,
     alpha: Arc<[u8]>,
     max_alpha: f32,
+    source_fallback: bool,
 }
 
 impl MaskSprite {
@@ -25,7 +26,7 @@ impl MaskSprite {
         let stride = sprite.texture_size[0] as usize;
         let max = (y..y + h).filter_map(|row| alpha.get(row * stride + x..row * stride + x + w))
             .flat_map(|row| row.iter().copied()).max().unwrap_or(0);
-        Self { sprite, alpha, max_alpha: f32::from(max) / 255.0 }
+        Self { sprite, alpha, max_alpha: f32::from(max) / 255.0, source_fallback: false }
     }
 
     fn matches(&self, sprite: CanvasSprite, alpha: &Arc<[u8]>) -> bool { self.sprite == sprite && Arc::ptr_eq(&self.alpha, alpha) }
@@ -51,18 +52,24 @@ impl CanvasMaskAssets {
                 if let Ok(loaded) = assets.resolve_with_alpha(renderer, &reference) {
                     let sprite = loaded.sprite.texture;
                     let alpha = loaded.alpha;
-                    let data = match current.and_then(|current| current.sprites.get(&reference)).filter(|data| data.matches(sprite, &alpha)) {
-                        Some(data) => MaskSprite { sprite, alpha, max_alpha: data.max_alpha },
+                    let source_fallback = matches!(loaded.sampling, SpriteSampling::SourceFallback { .. });
+                    let mut data = match current.and_then(|current| current.sprites.get(&reference)).filter(|data| data.matches(sprite, &alpha)) {
+                        Some(data) => MaskSprite { sprite, alpha, max_alpha: data.max_alpha, source_fallback },
                         None => MaskSprite::new(sprite, alpha),
                     };
+                    data.source_fallback = source_fallback;
                     sprites.insert(reference, data);
                 }
             }
         }
         let changed = current.is_none_or(|current| current.sprites.len() != sprites.len()
-            || sprites.iter().any(|(key, data)| current.sprites.get(key).is_none_or(|old| !old.matches(data.sprite, &data.alpha))));
+            || sprites.iter().any(|(key, data)| current.sprites.get(key).is_none_or(|old| !old.matches(data.sprite, &data.alpha) || old.source_fallback != data.source_fallback)));
         if changed { world.insert_resource(Self { sprites }); }
         changed
+    }
+
+    pub fn sprite(&self, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> Option<CanvasSprite> {
+        self.sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).map(|data| data.sprite)
     }
 }
 
@@ -82,6 +89,7 @@ pub(crate) struct MaskShape {
     pub regions: Vec<SpriteQuadRegion>,
     pub cutoff: f32,
     pub show_graphic: bool,
+    source_fallback: bool,
     pub parent: Option<usize>,
     /// Legacy quads live in target pixels. Projected quads live in top-down local units.
     plane_to_local: Option<Mat3>,
@@ -109,19 +117,74 @@ impl CanvasMasks {
     }
 
     pub fn contains(&self, index: Option<usize>, plane: Vec2, target: Vec2) -> bool {
-        self.chain(index).all(|shape| {
-            if !shape.has_alpha { return false; }
-            let sample = shape.plane_to_local.map_or(target, |inv| inv.transform_point2(plane) * Vec2::new(1.0, -1.0));
-            // SpriteGeometry emits rows in Y order and each row in X order.
-            let row = &shape.regions[shape.regions.partition_point(|quad| quad.target[3] <= sample.y)..];
-            let row = &row[..row.partition_point(|quad| quad.target[1] <= sample.y)];
-            let col = row.partition_point(|quad| quad.target[2] <= sample.x);
-            row.get(col).is_some_and(|quad| shape.sampler.passes(sample.to_array(), std::slice::from_ref(quad), shape.cutoff))
-        })
+        self.chain(index).all(|shape| shape.has_alpha && shape.observe(plane, target).is_some_and(|sample| mask_alpha_passes(sample.alpha, shape.cutoff)))
+    }
+}
+
+impl MaskShape {
+    fn observe(&self, plane: Vec2, target: Vec2) -> Option<MaskAlphaSample> {
+        let sample = self.plane_to_local.map_or(target, |inv| inv.transform_point2(plane) * Vec2::new(1.0, -1.0));
+        // SpriteGeometry emits rows in Y order and each row in X order.
+        let row = &self.regions[self.regions.partition_point(|quad| quad.target[3] <= sample.y)..];
+        let row = &row[..row.partition_point(|quad| quad.target[1] <= sample.y)];
+        let col = row.partition_point(|quad| quad.target[2] <= sample.x);
+        self.sampler.observe_quad(sample.to_array(), row.get(col)?)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasMaskObservation {
+    pub cutoff: f32,
+    pub sample: Option<MaskAlphaSample>,
+    pub passes: bool,
+}
+
+/// Read-only access to the mask samples pinned to this layout frame.
+#[derive(Clone, Copy)]
+pub struct CanvasMaskSampler<'a>(&'a CanvasFrame);
+
+impl CanvasMaskSampler<'_> {
+    pub fn observe(self, entity: Entity, point: crate::CanvasLocalPoint) -> Option<CanvasMaskObservation> {
+        let shape = self.0.masks.source(self.0.node(entity)?)?;
+        let sample = shape.observe(point.plane.into(), point.target.into());
+        Some(CanvasMaskObservation { cutoff: shape.cutoff, sample, passes: sample.is_some_and(|data| mask_alpha_passes(data.alpha, shape.cutoff)) })
+    }
+
+    pub fn source_fallback(self, entity: Entity) -> bool {
+        self.0.node(entity).and_then(|node| self.0.masks.source(node)).is_some_and(|shape| shape.source_fallback)
+    }
+
+    pub fn fit_target_quad(self, entity: Entity) -> Option<[[f32; 2]; 4]> {
+        let shape = self.0.masks.source(self.0.node(entity)?)?;
+        let [region] = shape.regions.as_slice() else { return None; };
+        let [l, t, r, b] = region.target;
+        let points = [[l, t], [r, t], [r, b], [l, b]];
+        if shape.plane_to_local.is_none() { return Some(points); }
+        let [a, b, c, d] = points.map(|[x, y]| self.0.project_local(entity, [x, -y]));
+        Some([a?, b?, c?, d?])
     }
 }
 
 impl CanvasFrame {
+    pub fn image_mask_sampler(&self) -> CanvasMaskSampler<'_> { CanvasMaskSampler(self) }
+
+    pub fn clipped_out(&self, entity: Entity) -> bool { self.node(entity).is_none_or(|node| node.clipped_out) }
+
+    pub fn own_rect_clip(&self, entity: Entity) -> Option<&me_ui::canvas_clip::ClipRect> {
+        let node = self.node(entity)?;
+        if node.children_clip_chain == node.clip_chain { return None; }
+        self.clips.chain(node.children_clip_chain).next()
+    }
+
+    /// Test coverage before the graphic's own mask for a visible mask-source Image.
+    pub fn before_own_image_mask(&self, node: &CanvasNode, point: crate::CanvasLocalPoint) -> bool {
+        let Some(shape) = self.masks.source(node) else { return false; };
+        let rect = if node.legacy {
+            node.clip.is_some_and(|clip| me_ui::rect_layout::contains_pixel(clip, point.target))
+        } else { self.clips.contains(node.clip_chain, point.plane.into()) };
+        !node.clipped_out && rect && self.masks.contains(shape.parent, point.plane.into(), point.target.into())
+    }
+
     pub(crate) fn build_mask(&mut self, world: &World, node: &CanvasNode, image: Option<&UiImage>, mask: UiMask) -> Result<Option<usize>, CanvasIssue> {
         if node.stencil_depth >= MAX_UI_MASK_DEPTH { return Err(CanvasIssue::MaskDepthExceeded); }
         let inverse = node.local_from_plane.filter(|_| node.local_rect.size().cmpgt(Vec2::ZERO).all()).ok_or(CanvasIssue::InvalidMaskGeometry)?;
@@ -148,7 +211,7 @@ impl CanvasFrame {
         let cutoff = effective_alpha_cutoff(mask.alpha_cutoff);
         self.masks.shapes.push(MaskShape {
             entity: node.entity, sprite, regions: geometry.quads, cutoff,
-            show_graphic: mask.show_mask_graphic, parent: node.hit_mask, plane_to_local: (!node.legacy).then_some(inverse),
+            show_graphic: mask.show_mask_graphic, source_fallback: data.source_fallback, parent: node.hit_mask, plane_to_local: (!node.legacy).then_some(inverse),
             sampler, has_alpha: mask_alpha_passes(data.max_alpha, cutoff), window_bounds,
         });
         Ok(Some(index))

@@ -1,7 +1,7 @@
 use me_gpu::{wgpu, GpuDevice};
 
 pub(crate) fn create_aux_bind_group_layouts(
-    gpu: &GpuDevice,
+    gpu: &GpuDevice, depth_compare: bool,
 ) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout, wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
     let shadow_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("me-render-shadow-bgl"),
@@ -86,7 +86,7 @@ pub(crate) fn create_aux_bind_group_layouts(
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                ty: wgpu::BindingType::Sampler(if depth_compare { wgpu::SamplerBindingType::Comparison } else { wgpu::SamplerBindingType::NonFiltering }),
                 count: None,
             },
             wgpu::BindGroupLayoutEntry {
