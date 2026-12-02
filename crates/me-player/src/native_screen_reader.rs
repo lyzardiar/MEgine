@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
 use accesskit_winit::Adapter;
 use me_app::App;
 use me_ecs::World;
@@ -11,9 +11,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::Window;
 
-use crate::{PlayerUserEvent, canvas::screen_reader_state};
-
-const WINDOW_ROOT: NodeId = NodeId(0);
+use crate::{PlayerUserEvent, canvas::screen_reader_state, screen_reader_tree::window_tree};
 
 pub enum Event {
     Lifecycle,
@@ -82,12 +80,6 @@ impl DeactivationHandler for Callbacks {
     }
 }
 
-fn window_tree() -> TreeUpdate {
-    let mut root = Node::new(Role::Window);
-    root.set_label("MEngine v2 Player");
-    TreeUpdate { nodes: vec![(WINDOW_ROOT, root)], tree: Some(TreeInfo::new(WINDOW_ROOT)), tree_id: TreeId::ROOT, focus: WINDOW_ROOT }
-}
-
 pub struct WindowScreenReader {
     adapter: Adapter,
     ingress: Arc<Mutex<Ingress>>,
@@ -147,7 +139,7 @@ impl WindowScreenReader {
     pub fn suspend_view(&mut self) {
         self.invalidate_requests();
         self.canvas_a11y = CanvasA11y::default();
-        self.update_adapter(window_tree());
+        self.update_adapter(window_tree(None));
     }
 
     pub fn withdraw(&mut self) {
@@ -169,9 +161,8 @@ impl WindowScreenReader {
         if !self.ingress.lock().unwrap().active { return; }
         let runtime = app.world.resource::<CanvasRuntime>();
         let state = self.host_state(window, runtime);
-        let mut tree = window_tree();
         let snapshot = self.canvas_a11y.sync(runtime, &app.world, state);
-        snapshot.attach_to(&mut tree, WINDOW_ROOT);
+        let tree = window_tree(Some(snapshot));
         {
             let mut ingress = self.ingress.lock().unwrap();
             if !ingress.active { return; }
@@ -196,7 +187,7 @@ impl WindowScreenReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use accesskit::{Action, Rect};
+    use accesskit::{Action, Node, NodeId, Rect, Role};
     use me_ui_bridge::CanvasA11ySnapshot;
 
     #[test]
@@ -207,13 +198,12 @@ mod tests {
         button.set_bounds(bounds);
         button.add_action(Action::Click);
         let snapshot = CanvasA11ySnapshot { revision: 1, nodes: vec![(id, button)], focus: Some(id) };
-        let mut tree = window_tree();
-        assert!(snapshot.attach_to(&mut tree, WINDOW_ROOT));
+        let tree = window_tree(Some(&snapshot));
         assert_eq!(tree.nodes[0].1.children(), &[id]);
         assert_eq!(tree.nodes[1].1.bounds(), Some(bounds));
         assert_eq!(tree.focus, id);
-        assert!(CanvasA11ySnapshot::default().attach_to(&mut tree, WINDOW_ROOT));
+        let tree = window_tree(None);
         assert!(tree.nodes[0].1.children().is_empty());
-        assert_eq!(tree.focus, WINDOW_ROOT);
+        assert_eq!(tree.focus, tree.nodes[0].0);
     }
 }

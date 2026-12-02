@@ -25,7 +25,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
 Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
-                 --canvas-screen-reader-script RON --canvas-screen-reader-report JSON
+                 --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -63,7 +63,13 @@ pub struct Options {
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
-    pub screen_reader_replay: Option<(PathBuf, PathBuf)>,
+    pub screen_reader_replay: Option<ScreenReaderReplay>,
+}
+
+pub struct ScreenReaderReplay {
+    pub script: PathBuf,
+    pub report: PathBuf,
+    pub evidence: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +121,7 @@ impl Options {
         let mut joint_report = None;
         let mut screen_reader_script = None;
         let mut screen_reader_report = None;
+        let mut screen_reader_evidence = false;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -168,6 +175,7 @@ impl Options {
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
+                "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
@@ -189,9 +197,10 @@ impl Options {
                 {
                     return Err("Canvas screen reader replay requires its own input and output".into());
                 }
-                options.screen_reader_replay = Some((script, report));
+                options.screen_reader_replay = Some(ScreenReaderReplay { script, report, evidence: screen_reader_evidence });
                 frames = Some(frames.unwrap_or(0));
             }
+            (None, None) if screen_reader_evidence => return Err("--canvas-screen-reader-evidence requires a screen reader replay".into()),
             (None, None) => {}
             _ => return Err("--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together".into()),
         }
@@ -369,10 +378,14 @@ mod tests {
             let options = parse(&[&flags[..], graphics].concat()).unwrap().unwrap();
             assert!(options.is_headless());
             assert_eq!(options.frames, 0);
-            assert_eq!(options.screen_reader_replay, Some(("replay.ron".into(), "report.json".into())));
+            let replay = options.screen_reader_replay.unwrap();
+            assert_eq!(replay.script, PathBuf::from("replay.ron"));
+            assert_eq!(replay.report, PathBuf::from("report.json"));
+            assert!(!replay.evidence);
         }
         assert!(parse(&flags[..2]).is_err());
         assert!(parse(&flags[2..]).is_err());
+        assert!(parse(&["--canvas-screen-reader-evidence"]).is_err());
         assert!(parse(&[&flags[..], &["--canvas-event-script", "input.ron"]].concat()).is_err());
     }
 
