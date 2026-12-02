@@ -397,6 +397,9 @@ impl crate::NativeEditorRunner {
                 if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
                     return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
                 }
+                if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
+                    return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }

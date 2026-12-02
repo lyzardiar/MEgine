@@ -8,17 +8,25 @@ use me_script::{
 use me_script_dap as dap;
 use std::{
     cell::{Cell, RefCell}, collections::{HashMap, HashSet}, io, path::{Path, PathBuf}, rc::Rc,
-    sync::{Arc, Mutex, mpsc}, thread::{self, JoinHandle}, time::{Duration, Instant},
+    sync::{Arc, Mutex, mpsc}, thread::{self, JoinHandle}, time::Instant,
 };
 
-const POLL: Duration = Duration::from_millis(1);
 pub(crate) type HitClock = Arc<Mutex<Option<Instant>>>;
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(serde::Serialize)]
+pub(crate) struct BridgeTiming {
+    hit_to_emit_ms: f64,
+    stop_emit_to_bridge_ms: f64,
+    variables_forward_to_bridge_ms: f64,
+}
 
 #[derive(Default)]
 struct Status {
     client: ClientStatus,
     disconnect: Option<Disconnect>,
     hit: HitClock,
+    timings: Option<mpsc::Sender<BridgeTiming>>,
 }
 
 enum Play {
@@ -32,12 +40,20 @@ struct Service {
     server: dap::DapServer,
     status: Arc<Mutex<Status>>,
     play: mpsc::Sender<Play>,
+    wake: Wake,
     worker: Option<JoinHandle<()>>,
+}
+
+fn bridge_wake() -> (Wake, mpsc::Receiver<()>) {
+    let (tx, rx) = mpsc::sync_channel(1);
+    // The token survives the gap between checking the queues and blocking. One token covers all queued work.
+    (Arc::new(move || { let _ = tx.try_send(()); }), rx)
 }
 
 pub(super) fn bind(root: &Path, port: u16) -> io::Result<Box<dyn DebugService>> {
     let root = root.canonicalize()?;
-    let (server, endpoint) = dap::DapServer::start(port).map_err(|error| match error {
+    let (wake, notified) = bridge_wake();
+    let (server, endpoint) = dap::DapServer::start_with_wake(port, wake.clone()).map_err(|error| match error {
         dap::DapError::PortInUse(_) => io::Error::new(io::ErrorKind::AddrInUse, error),
         dap::DapError::Io(error) => error,
         error => io::Error::other(error),
@@ -45,13 +61,21 @@ pub(super) fn bind(root: &Path, port: u16) -> io::Result<Box<dyn DebugService>> 
     let status = Arc::new(Mutex::new(Status::default()));
     let (play, rx) = mpsc::channel();
     let mut bridge = Bridge::new(root, endpoint, status.clone());
-    let worker = thread::Builder::new().name("me-editor-script-debug".into()).spawn(move || bridge.run(rx))?;
-    Ok(Box::new(Service { server, status, play, worker: Some(worker) }))
+    let worker = thread::Builder::new().name("me-editor-script-debug".into()).spawn(move || bridge.run(rx, notified))?;
+    Ok(Box::new(Service { server, status, play, wake, worker: Some(worker) }))
+}
+
+impl Service {
+    fn send_play(&self, change: Play) -> bool {
+        if self.play.send(change).is_err() { return false; }
+        (self.wake)();
+        true
+    }
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
-        let _ = self.play.send(Play::Shutdown);
+        self.send_play(Play::Shutdown);
         if let Some(worker) = self.worker.take() { let _ = worker.join(); }
     }
 }
@@ -62,18 +86,23 @@ impl DebugService for Service {
     fn detach(&self) { self.server.disconnect_client(); }
     fn take_disconnect(&self) -> Option<Disconnect> { self.status.lock().expect("debug status").disconnect.take() }
     fn last_hit(&self) -> Option<HitClock> { Some(self.status.lock().expect("debug status").hit.clone()) }
+    fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> {
+        let (tx, rx) = mpsc::channel();
+        self.status.lock().expect("debug status").timings = Some(tx);
+        Some(rx)
+    }
 
     fn configure(&self, mut options: ScriptSessionOptions, pause_seen: Rc<Cell<bool>>) -> ScriptSessionOptions {
         let (transport, client) = script_debug_channel();
         let (ready, prepared) = mpsc::sync_channel(0);
-        if self.play.send(Play::Prepare(client, ready)).is_ok() && prepared.recv().is_ok() {
-            options.debug_hook = Some(Rc::new(RefCell::new(editor_hook(transport, pause_seen))));
+        if self.send_play(Play::Prepare(client, ready)) && prepared.recv().is_ok() {
+            options.debug_hook = Some(Rc::new(RefCell::new(editor_hook(transport.with_event_wake(self.wake.clone()), pause_seen))));
         }
         options
     }
 
     fn on_play(&self, playing: bool) {
-        let _ = self.play.send(if playing { Play::Started } else { Play::Stopped });
+        self.send_play(if playing { Play::Started } else { Play::Stopped });
     }
 }
 
@@ -106,6 +135,7 @@ struct Point {
 struct Pending {
     request: dap::RequestId,
     source: Option<(String, Vec<Point>)>,
+    forwarded_at: Option<Instant>,
 }
 
 struct Bridge {
@@ -126,6 +156,7 @@ struct Bridge {
     loaded_sources: HashSet<String>,
     exceptions: DebugExceptionMode,
     stopped: Option<DebugStop>,
+    stop_consumed_at: Option<Instant>,
 }
 
 impl Bridge {
@@ -133,11 +164,11 @@ impl Bridge {
         Self {
             root, endpoint, status, session: None, configured: false, playing: false, vm: None, attach_ack: None, pending: HashMap::new(),
             next_request: 0, next_point: 0, points: HashMap::new(), verified: HashMap::new(), site_points: HashMap::new(), loaded_sources: HashSet::new(),
-            exceptions: DebugExceptionMode::None, stopped: None,
+            exceptions: DebugExceptionMode::None, stopped: None, stop_consumed_at: None,
         }
     }
 
-    fn run(&mut self, play: mpsc::Receiver<Play>) {
+    fn run(&mut self, play: mpsc::Receiver<Play>, wake: mpsc::Receiver<()>) {
         loop {
             while let Ok(change) = play.try_recv() {
                 match change {
@@ -157,7 +188,8 @@ impl Bridge {
                         if self.configured { self.emit(dap::DebugEvent::PlayStarted); }
                     }
                     Play::Stopped => {
-                        self.drain_vm();
+                        // Play has unwound, so flush its final replies before releasing the VM client.
+                        while self.drain_vm() {}
                         self.vm = None;
                         self.attach_ack = None;
                         self.stopped = None;
@@ -182,20 +214,23 @@ impl Bridge {
                     Play::Shutdown => return,
                 }
             }
-            self.drain_vm();
-            match self.endpoint.recv_timeout(POLL) {
+            let vm_backlog = self.drain_vm();
+            match self.endpoint.try_recv() {
                 Ok(message) => self.client_message(message),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::TryRecvError::Empty) if vm_backlog => {}
+                Err(mpsc::TryRecvError::Empty) => if wake.recv().is_err() { return; },
+                Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
     }
 
-    fn drain_vm(&mut self) {
+    // Leave a turn for Engine requests even if the VM is continuously producing events.
+    fn drain_vm(&mut self) -> bool {
         for _ in 0..128 {
-            let Some(event) = self.vm.as_ref().and_then(|vm| vm.events.try_recv().ok()) else { break; };
+            let Some(event) = self.vm.as_ref().and_then(|vm| vm.events.try_recv().ok()) else { return false; };
             self.vm_event(event);
         }
+        true
     }
 
     fn client_message(&mut self, message: dap::EngineMessage) {
@@ -271,7 +306,9 @@ impl Bridge {
             Request::Terminate if self.vm.is_none() => { self.reply(id, Ok(dap::Response::Ack)); return; }
             Request::Terminate => ScriptDebugCommand::Stop,
         };
-        self.send(command, Some(Pending { request: id, source: None }));
+        let forwarded_at = (matches!(command, ScriptDebugCommand::Variables { .. })
+            && self.status.lock().expect("debug status").timings.is_some()).then(Instant::now);
+        self.send(command, Some(Pending { request: id, source: None, forwarded_at }));
     }
 
     fn set_breakpoints(&mut self, id: dap::RequestId, source: dap::Source, requested: Vec<dap::SourceBreakpoint>) {
@@ -303,7 +340,7 @@ impl Bridge {
         let command = set_points(path.clone(), &points);
         if !points.is_empty() { self.points.insert(path.clone(), points.clone()); }
         if self.vm.is_some() {
-            self.send(command, Some(Pending { request: id, source: Some((path, points)) }));
+            self.send(command, Some(Pending { request: id, source: Some((path, points)), forwarded_at: None }));
         } else {
             let bindings = self.preview(&path);
             let points = self.bindings(&path, &points, &bindings);
@@ -360,6 +397,9 @@ impl Bridge {
         match event {
             ScriptDebugEvent::Response { id, .. } if self.attach_ack == Some(id) => self.attach_ack = None,
             ScriptDebugEvent::Response { id, result } => if let Some(pending) = self.pending.remove(&id) {
+                if let Some(forwarded_at) = pending.forwarded_at && matches!(result, Ok(DebugResponse::Variables(_))) {
+                    self.record_variables_timing(forwarded_at);
+                }
                 let result = result.map(|response| match response {
                     DebugResponse::Breakpoints(bindings) => {
                         let (path, points) = pending.source.expect("breakpoint source");
@@ -378,7 +418,11 @@ impl Bridge {
                 }
             }
             ScriptDebugEvent::Stopped(stop) if self.session.is_some() && self.attach_ack.is_none() => {
-                *self.status.lock().expect("debug status").hit.lock().expect("debug hit clock") = Some(stop.hit_at);
+                {
+                    let status = self.status.lock().expect("debug status");
+                    self.stop_consumed_at = status.timings.is_some().then(Instant::now);
+                    *status.hit.lock().expect("debug hit clock") = Some(stop.hit_at);
+                }
                 if self.configured { self.emit(self.stopped_event(&stop)); }
                 self.stopped = Some(stop);
             }
@@ -387,6 +431,19 @@ impl Bridge {
             }
             ScriptDebugEvent::Output(output) => self.emit(dap::DebugEvent::Output { category: dap::OutputCategory::Console, output: format!("{output}\n") }),
             _ => {}
+        }
+    }
+
+    fn record_variables_timing(&self, forwarded_at: Instant) {
+        let returned_at = Instant::now();
+        let (Some(stop), Some(consumed_at)) = (&self.stopped, self.stop_consumed_at) else { return; };
+        if let Some(timings) = &self.status.lock().expect("debug status").timings {
+            let ms = |from: Instant, to: Instant| to.duration_since(from).as_secs_f64() * 1000.0;
+            let _ = timings.send(BridgeTiming {
+                hit_to_emit_ms: ms(stop.hit_at, stop.emitted_at),
+                stop_emit_to_bridge_ms: ms(stop.emitted_at, consumed_at),
+                variables_forward_to_bridge_ms: ms(forwarded_at, returned_at),
+            });
         }
     }
 
@@ -436,3 +493,5 @@ fn dap_source(root: &Path, path: &str) -> dap::Source {
 }
 
 mod convert;
+#[cfg(test)]
+mod wake_tests;

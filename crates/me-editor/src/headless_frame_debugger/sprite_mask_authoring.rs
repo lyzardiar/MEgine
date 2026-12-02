@@ -41,15 +41,24 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).map_or_else(|| Path::new(EVIDENCE).join("authoring"), |arg| Path::new(arg).to_owned());
         let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
-        std::thread::Builder::new().name("sprite-mask-authoring".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&output, no_timestamps).map_err(|error| error.to_string()))?
-            .join().map_err(|_| "Sprite Mask authoring verification thread panicked")??;
-        Ok(())
+        verify_on_worker(std::env::current_dir()?, output, no_timestamps)
     })())
 }
 
-fn verify(output: &Path, no_timestamps: bool) -> Result {
-    let root = std::env::current_dir()?;
+fn verify_on_worker(root: std::path::PathBuf, output: std::path::PathBuf, no_timestamps: bool) -> Result {
+    std::thread::Builder::new().name("sprite-mask-authoring".into()).stack_size(8 * 1024 * 1024)
+        .spawn(move || verify(&root, &output, no_timestamps).map_err(|error| error.to_string()))?
+        .join().map_err(|_| "Sprite Mask authoring verification thread panicked")??;
+    Ok(())
+}
+
+#[test]
+fn sprite_mask_authoring_replay() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    verify_on_worker(root.clone(), root.join(EVIDENCE).join("integration"), false).unwrap();
+}
+
+fn verify(root: &Path, output: &Path, no_timestamps: bool) -> Result {
     let evidence = root.join(EVIDENCE);
     let output = std::path::absolute(output)?;
     require(output.starts_with(&evidence) && !output.components().any(|part| part == Component::ParentDir), format!("output must be under {EVIDENCE}"))?;
@@ -193,6 +202,16 @@ impl Probe {
     }
 
     fn center(&mut self, id: &str) -> Result<[f32; 2]> {
+        let at = self.reveal(id)?;
+        let tree = self.editor.tree();
+        let body = rect(&tree, "InspectorBody")?;
+        let hit = hover_name(&tree, at[0], at[1]);
+        self.steps.push(json!({"control": id, "inspector_width": body.width, "center": at, "hit": hit}));
+        require(hit == id, format!("{id} center {at:?} hit {hit:?} in Inspector width {:.1}, expected {id} at 200 px", body.width))?;
+        Ok(at)
+    }
+
+    fn reveal(&mut self, id: &str) -> Result<[f32; 2]> {
         let tree = self.editor.tree();
         let body = rect(&tree, "InspectorBody")?;
         let at = center(rect(&tree, id)?);
@@ -206,10 +225,8 @@ impl Probe {
         let body = rect(&tree, "InspectorBody")?;
         let bounds = rect(&tree, id)?;
         let [x, y] = center(bounds);
-        let hit = hover_name(&tree, x, y);
-        self.steps.push(json!({"control": id, "inspector_width": body.width, "center": [x, y], "hit": hit}));
-        require((body.width - 200.0).abs() <= 1.0 && bounds.width > 0.0 && bounds.height > 0.0 && body.contains(x, y) && hit == id,
-            format!("{id} center ({x:.1}, {y:.1}) hit {hit:?} in Inspector width {:.1}, expected {id} at 200 px", body.width))?;
+        require((body.width - 200.0).abs() <= 1.0 && bounds.width > 0.0 && bounds.height > 0.0 && body.contains(x, y),
+            format!("{id} center ({x:.1}, {y:.1}) is outside the 200 px Inspector"))?;
         Ok([x, y])
     }
 
@@ -262,10 +279,14 @@ impl Probe {
         Ok(image)
     }
 
-    fn frame(&mut self) -> Result<RgbaImage> {
-        self.editor.frame()?;
-        let target = &self.editor.target;
-        rgba([target.width, target.height], target.readback_rgba8(&self.editor.gpu)?)
+    fn frame(&mut self) -> Result<(UiTree, RgbaImage)> {
+        let editor = &mut self.editor;
+        let size = [editor.target.width, editor.target.height];
+        let (_, paint) = editor.state.build_live_viewport_tree(&mut editor.app, size, |tree| editor.compositor.collect_ui_paint(tree));
+        let (scene, preview, game) = editor.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
+        let (tree, paint) = editor.state.build_live_viewport_tree(&mut editor.app, size, |tree| editor.compositor.collect_ui_paint(tree));
+        editor.draw_frame(&paint, [&scene, &preview, &game])?;
+        Ok((tree, rgba(size, editor.target.readback_rgba8(&editor.gpu)?)?))
     }
 }
 

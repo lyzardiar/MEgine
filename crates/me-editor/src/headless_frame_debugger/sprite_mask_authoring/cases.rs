@@ -4,7 +4,8 @@ use me_render::SpriteMaskIssue;
 use me_ui::WidgetKind;
 
 type Check = fn(&mut Probe) -> Result;
-pub(super) const CHECKS: [(&str, Check); 5] = [
+pub(super) const CHECKS: [(&str, Check); 6] = [
+    ("create standalone mask and attach to existing entity", creation),
     ("200 px range and repair", range),
     ("cutoff drag and draft cancellation", cutoff),
     ("source break, preservation and rebind", source),
@@ -18,15 +19,44 @@ const M1: [([u32; 2], [u8; 4]); 3] = [([40, 40], G), ([42, 48], G), ([48, 48], K
 const EMPTY: [([u32; 2], [u8; 4]); 3] = [([40, 40], K), ([42, 48], K), ([48, 48], K)];
 const OVERLAP: [([u32; 2], [u8; 4]); 5] = [([46, 48], K), ([50, 48], G), ([58, 48], G), ([70, 48], G), ([82, 48], K)];
 
+fn creation(probe: &mut Probe) -> Result {
+    probe.open("Range")?;
+    for id in ["Menu_GameObject", "MenuSub_go-2d", "CreateSpriteMaskBtn"] { probe.editor.click(id)?; }
+    let entity = probe.editor.state.selected.ok_or("Sprite Mask creation did not select the entity")?;
+    require(probe.editor.app.world.get::<SpriteMask2D>(entity) == Some(&SpriteMask2D::default())
+        && probe.editor.app.world.get::<SpriteRenderer>(entity).is_none() && probe.history() == [1, 0], "standalone mask creation did not commit one expected transaction")?;
+    probe.editor.key(KeyCode::KeyZ, CTRL);
+    require(probe.editor.app.world.get_entity(entity).is_err() && probe.history() == [0, 1], "creation Undo did not remove the mask entity")?;
+    probe.editor.key(KeyCode::KeyY, CTRL);
+    let world = &mut probe.editor.app.world;
+    require(world.query::<(&me_scene::SceneName, &SpriteMask2D)>().iter(world).any(|(name, mask)| name.0 == "Sprite Mask" && mask == &SpriteMask2D::default())
+        && probe.history() == [1, 0], "creation Redo did not restore the standalone mask")?;
+    probe.checkpoint("create undo and redo")?;
+    probe.select(RECEIVER)?;
+    let receiver = probe.entity(RECEIVER)?;
+    let sprite = probe.editor.app.world.get::<SpriteRenderer>(receiver).cloned().ok_or("fixture receiver lacks SpriteRenderer")?;
+    probe.control("OpenAddCompBtn")?;
+    for id in ["MenuSub_comp-render-2d", "AddComp_SpriteMask2D"] { probe.editor.click(id)?; }
+    require(probe.editor.app.world.get::<SpriteMask2D>(receiver) == Some(&SpriteMask2D::default())
+        && probe.editor.app.world.get::<SpriteRenderer>(receiver) == Some(&sprite) && probe.history() == [2, 0], "attach did not preserve the renderer and commit exactly one mask edit")?;
+    probe.editor.key(KeyCode::KeyZ, CTRL);
+    require(probe.editor.app.world.get::<SpriteMask2D>(receiver).is_none() && probe.history() == [1, 1], "attach Undo did not remove the mask component")?;
+    probe.editor.key(KeyCode::KeyY, CTRL);
+    require(probe.editor.app.world.get::<SpriteMask2D>(receiver) == Some(&SpriteMask2D::default()) && probe.history() == [2, 0], "attach Redo did not restore the mask component")?;
+    probe.checkpoint("attach undo and redo")
+}
+
 fn range(probe: &mut Probe) -> Result {
     probe.open("Range")?;
     probe.select(MASK)?;
     probe.pixels("Default:-2 through Default:2", SMALL, &M1)?;
-    let lower_y = probe.center(LOWER_LAYER)?[1];
-    let lower_order_y = probe.center(LOWER_ORDER)?[1];
-    let upper_y = probe.center(UPPER_LAYER)?[1];
-    let upper_order_y = probe.center(UPPER_ORDER)?[1];
-    require(lower_y < upper_y && lower_order_y < upper_order_y, "200 px Inspector did not stack lower and upper range rows")?;
+    let tree = probe.editor.tree();
+    let controls = [LOWER_LAYER, LOWER_ORDER, UPPER_LAYER, UPPER_ORDER];
+    let rows = controls.map(|id| rect(&tree, id).map(|row| row.y));
+    let [lower, lower_order, upper, upper_order] = rows;
+    let (lower, lower_order, upper, upper_order) = (lower?, lower_order?, upper?, upper_order?);
+    require(lower < lower_order && lower_order < upper && upper < upper_order, "200 px Inspector did not stack lower and upper range rows")?;
+    for id in controls { probe.center(id)?; }
     for enabled in [false, true] {
         probe.transaction(if enabled { "enable range" } else { "disable range" }, |p| p.control(RANGE), |a| a.mask.range_enabled = enabled)?;
     }
@@ -64,6 +94,23 @@ fn cutoff(probe: &mut Probe) -> Result {
             format!("{name} did not cancel the cutoff draft with zero transactions"))?;
         require((slider_value(probe)? - before.mask.alpha_cutoff).abs() < 1e-5, format!("{name} left a visible cutoff draft"))?;
     }
+    let before = probe.author()?;
+    let history = probe.history();
+    drag_cutoff(probe)?;
+    let receiver = probe.entity(RECEIVER)?;
+    probe.editor.state.select_entity(Some(receiver), &probe.editor.app);
+    probe.edge(ElementState::Released);
+    require(probe.author()? == before && probe.history() == history, "selection change committed a cutoff draft")?;
+    probe.checkpoint("selection change cancels cutoff")?;
+    probe.select(MASK)?;
+    drag_cutoff(probe)?;
+    probe.editor.key(KeyCode::KeyP, CTRL);
+    probe.edge(ElementState::Released);
+    require(probe.editor.state.is_playing && probe.author()? == before, "Play inherited the cutoff draft")?;
+    probe.editor.key(KeyCode::KeyP, CTRL);
+    require(!probe.editor.state.is_playing && probe.author()? == before && probe.history() == history, "Stop restored a cutoff draft or changed history")?;
+    probe.checkpoint("Play cancels cutoff")?;
+    probe.select(MASK)?;
     let before = probe.author()?;
     let draft = drag_cutoff(probe)?;
     require(draft.is_finite() && draft > before.mask.alpha_cutoff + 0.01 && draft <= 1.0, format!("unexpected dragged cutoff {draft}"))?;
@@ -140,7 +187,7 @@ fn scene(probe: &mut Probe) -> Result {
     probe.editor.state.gizmo_mode = me_render::GizmoMode::Translate;
     probe.editor.click(&format!("HierVis_{}", receiver.to_bits()))?;
     require(probe.editor.state.hidden_entities.contains(&receiver.to_bits()), "receiver remained eligible for Scene picking")?;
-    let baseline = probe.frame()?;
+    let (_, baseline) = probe.frame()?;
     let game_small = probe.pixels("SM-03 unselected Game", SMALL, &OVERLAP)?;
     let game_big = probe.pixels("SM-03 unselected Game", BIG, &OVERLAP)?;
     let at = scene_point(probe, [40.5, 40.5])?;
@@ -148,15 +195,14 @@ fn scene(probe: &mut Probe) -> Result {
     probe.editor.click_at(at);
     require(probe.editor.state.selected == Some(mask), format!("Scene pick at {at:?} did not select M1"))?;
     probe.editor.state.gizmo_mode = me_render::GizmoMode::View;
-    let selected = probe.frame()?;
-    let tree = probe.editor.tree();
+    let (tree, selected) = probe.frame()?;
     let range = label(&tree, "SpriteMaskSceneRange")?;
     probe.steps.push(json!({"name": "Scene effective range", "label": range}));
     require(range.contains("Default:-2") && range.contains("Default:2") && range.contains("inclusive"), format!("unexpected Scene range {range:?}"))?;
     let edge = scene_point(probe, [32.0, 39.5])?;
     let body = scene_point(probe, [40.5, 40.5])?;
     let hole_edge = scene_point(probe, [44.0, 46.5])?;
-    let hole = scene_point(probe, [46.5, 46.5])?;
+    let hole = scene_point(probe, [45.5, 45.5])?;
     let edge_delta = patch_delta(&baseline, &selected, edge, 3);
     let body_delta = patch_delta(&baseline, &selected, body, 2);
     let hole_edge_delta = patch_delta(&baseline, &selected, hole_edge, 3);
@@ -172,6 +218,7 @@ fn scene(probe: &mut Probe) -> Result {
     require(composite_delta == 0, format!("Scene selection changed {composite_delta} pixels inside composited Game"))?;
     require(probe.pixels("SM-03 selected Game", SMALL, &OVERLAP)? == game_small
         && probe.pixels("SM-03 selected Game", BIG, &OVERLAP)? == game_big, "Scene selection changed Game output at a fixture size")?;
+    require(!probe.editor.tree().iter().any(|(_, node)| node.name == "SpriteMaskSceneRange"), "formal capture tree contains the Scene mask range guide")?;
 
     without_slice(probe, 1, |probe| {
         probe.select(RECEIVER)?;
@@ -180,7 +227,7 @@ fn scene(probe: &mut Probe) -> Result {
         let marker = scene_point(probe, [48.0, 48.0])?;
         probe.editor.click_at(marker);
         require(probe.editor.state.selected == Some(mask), "M1 with an unavailable source could not be selected from its Scene marker")?;
-        let tree = probe.editor.tree();
+        let (tree, _) = probe.frame()?;
         let status = label(&tree, "SpriteMaskSceneTitle")?;
         probe.steps.push(json!({"name": "Scene pick with missing source", "position": marker, "selected": MASK, "status": status}));
         require(status.contains("Missing Sprite slice") && status.contains("No coverage"), format!("unexpected Scene missing-source status {status:?}"))?;
@@ -231,6 +278,10 @@ fn play(probe: &mut Probe) -> Result {
     for id in [SOURCE, CUTOFF, RANGE, LOWER_LAYER, LOWER_ORDER, UPPER_LAYER, UPPER_ORDER, SWAP] { readonly(probe, id)?; }
     probe.checkpoint("Play author controls read-only")?;
     require(probe.author()? == restorable && probe.game(SMALL)? == game, "Play-mode control clicks changed the runtime mask or Game output")?;
+    probe.editor.click("PauseButton")?;
+    require(probe.editor.state.is_paused, "toolbar did not pause Play")?;
+    readonly(probe, CUTOFF)?;
+    probe.checkpoint("Pause author controls read-only")?;
     probe.editor.click("PlayButton")?;
     require(!probe.editor.state.is_playing, "toolbar did not stop Play")?;
     probe.checkpoint("Stop restored authoring")?;
@@ -244,9 +295,8 @@ fn play(probe: &mut Probe) -> Result {
 }
 
 fn readonly(probe: &mut Probe, id: &str) -> Result {
+    let at = probe.reveal(id)?;
     let tree = probe.editor.tree();
-    let at = center(rect(&tree, id)?);
-    require(rect(&tree, "InspectorBody")?.contains(at[0], at[1]), format!("Play target {id} is outside Inspector"))?;
     let hit = hover_name(&tree, at[0], at[1]);
     let before = probe.author()?;
     let history = probe.history();

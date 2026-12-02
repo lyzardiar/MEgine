@@ -28,6 +28,7 @@ impl EditorState {
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
             crate::inspector_sprite_mask::cancel_authoring(self);
+            crate::inspector_camera_stack_2d::cancel(self);
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
@@ -164,6 +165,7 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::inspector_sprite_mask::cancel_authoring(self);
+        crate::inspector_camera_stack_2d::cancel(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);

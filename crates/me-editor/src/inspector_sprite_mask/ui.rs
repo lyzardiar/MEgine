@@ -1,6 +1,8 @@
 use super::*;
 use crate::{canvas_binding_ui::{property_row, wrapped_label}, insp_widgets as widgets, kit, theme_ext::pk};
+use crate::canvas_preview::SpriteMaskSamplingFeedback;
 use me_render::SpriteMaskIssue;
+use me_render::sprite_assets::SpriteSampling;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
@@ -17,15 +19,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let pad = tree.get(body).unwrap().style.pad.unwrap_or_default();
     let wrap = (width - pad[0] - pad[2]).max(32.0);
 
-    let bound = mask.sprite_guid.is_some() || !mask.sprite_path.is_empty() || mask.sprite_slice_id != 0;
-    let source = bound.then(|| source_caption(state, mask)).flatten();
-    let missing = bound && source.is_none();
-    let caption = source.as_deref().unwrap_or(if missing { "Rebind Sprite…" } else { "None" });
-    pick(tree, state, body, SOURCE, "Source", caption, missing.then_some((ic::CIRCLE_X, pk::ERR)), editable);
-    if missing {
-        let reference = crate::canvas_preview::sprite_reference_label(mask.sprite_guid, &mask.sprite_path);
-        wrapped_label(tree, body, "SpriteMask2D_SourceStatus", &format!("Missing Sprite Slice #{} ({reference})", mask.sprite_slice_id), pk::ERR, wrap);
-    }
+    source(tree, state, body, mask, editable, wrap);
 
     cutoff(tree, state, body, owner, mask, editable);
     let (effective, issue) = mask.effective_cutoff();
@@ -57,6 +51,30 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 pub(crate) fn interaction(tree: &mut UiTree, state: &EditorState, body: UiNodeId, owner: Entity, mode: SpriteMaskInteraction) {
     let caption = MODES.iter().find(|(value, _, _)| *value == mode).map_or("None", |(_, _, caption)| *caption);
     pick(tree, state, body, INTERACTION, "Mask Interaction", caption, None, editable(state, owner));
+}
+
+fn source(tree: &mut UiTree, state: &EditorState, body: UiNodeId, mask: &SpriteMask2D, editable: bool, wrap: f32) {
+    let reference = mask.reference();
+    if reference.is_empty() { pick(tree, state, body, SOURCE, "Source", "None", None, editable); return; }
+    let hint = crate::canvas_preview::sprite_reference_label(mask.sprite_guid, &mask.sprite_path);
+    let feedback = state.sprite_mask_samples.feedback(&reference);
+    if matches!(feedback, SpriteMaskSamplingFeedback::Missing(_)) {
+        pick(tree, state, body, SOURCE, "Source", "Rebind Sprite…", Some((ic::CIRCLE_X, pk::ERR)), editable);
+        wrapped_label(tree, body, "SpriteMask2D_SourceStatus", &format!("Missing Sprite Slice #{} ({hint})", mask.sprite_slice_id), pk::ERR, wrap);
+        return;
+    }
+    let caption = source_caption(state, mask).unwrap_or_else(|| {
+        let name = std::path::Path::new(&hint).file_name().unwrap_or_default().to_string_lossy();
+        format!("{name} #{}", mask.sprite_slice_id)
+    });
+    pick(tree, state, body, SOURCE, "Source", &caption, None, editable);
+    let (status, color) = match feedback {
+        SpriteMaskSamplingFeedback::Resolved { sampling: SpriteSampling::Atlas(_), .. } => ("Atlas".into(), pk::MUTED),
+        SpriteMaskSamplingFeedback::Resolved { sampling: SpriteSampling::Source { .. }, .. } => ("Source texture".into(), pk::MUTED),
+        SpriteMaskSamplingFeedback::Resolved { sampling: SpriteSampling::SourceFallback { reason, .. }, .. } => (format!("Source fallback · {reason}"), pk::WARN),
+        _ => ("Sampling unresolved".into(), pk::MUTED),
+    };
+    wrapped_label(tree, body, "SpriteMask2D_Sampling", &status, color, wrap);
 }
 
 fn source_caption(state: &EditorState, mask: &SpriteMask2D) -> Option<String> {

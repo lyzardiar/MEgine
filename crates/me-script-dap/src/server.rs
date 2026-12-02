@@ -1,5 +1,9 @@
 use crate::{protocol::{self, Decoder}, session::Session, *};
+use polling::{AsRawSource, AsSource, Event, Events, Poller};
 use serde_json::{Value, json};
+#[cfg(test)]
+mod tests;
+
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
@@ -9,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError},
     },
-    thread::{self, JoinHandle, Thread},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -17,8 +21,8 @@ const INBOX_CAPACITY: usize = 48;
 const OUTBOX_CAPACITY: usize = 32;
 const MAX_WRITE_QUEUE: usize = 2 * protocol::MAX_BODY;
 const MAX_WRITE_FRAMES: usize = 128;
-const POLL_INTERVAL: Duration = Duration::from_millis(1);
-const LISTEN_INTERVAL: Duration = Duration::from_millis(8);
+const LISTENER: usize = 0;
+const CLIENT: usize = 1;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const DISCONNECT_FLUSH: Duration = Duration::from_millis(250);
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
@@ -41,12 +45,38 @@ pub enum SendError {
     Closed,
 }
 
-#[derive(Default)]
 struct Control {
+    poller: Poller,
     stop: AtomicBool,
     connected: AtomicU64,
     detach: AtomicU64,
     overflow: AtomicU64,
+}
+
+impl Control {
+    fn wake_transport(&self) { let _ = self.poller.notify(); }
+}
+
+struct Registered<T: AsSource> {
+    socket: T,
+    control: Arc<Control>,
+}
+
+impl<T: AsSource> Registered<T> {
+    fn new(socket: T, control: &Arc<Control>, interest: Event) -> io::Result<Self>
+    where for<'a> &'a T: AsRawSource {
+        // The owned socket outlives its registration. Drop deletes it before closing it.
+        unsafe { control.poller.add(&socket, interest)?; }
+        Ok(Self { socket, control: Arc::clone(control) })
+    }
+
+    fn arm(&self, interest: Event) -> io::Result<()> {
+        self.control.poller.modify(&self.socket, interest)
+    }
+}
+
+impl<T: AsSource> Drop for Registered<T> {
+    fn drop(&mut self) { let _ = self.control.poller.delete(&self.socket); }
 }
 
 /// Owns the loopback listener and I/O thread for an enabled Editor service.
@@ -62,7 +92,17 @@ impl DapServer {
         Self::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
     }
 
+    /// Calls `wake` on the I/O thread after successfully enqueueing an engine
+    /// message and after closing the engine input channel. Use a nonblocking signal.
+    pub fn start_with_wake(port: u16, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(Self, EngineEndpoint), DapError> {
+        Self::bind_with_wake(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), wake)
+    }
+
     pub fn bind(address: SocketAddr) -> Result<(Self, EngineEndpoint), DapError> {
+        Self::bind_with_wake(address, Arc::new(|| {}))
+    }
+
+    fn bind_with_wake(address: SocketAddr, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(Self, EngineEndpoint), DapError> {
         if address.ip() != Ipv4Addr::LOCALHOST {
             return Err(DapError::NonLoopbackForbidden);
         }
@@ -73,12 +113,18 @@ impl DapServer {
         let address = listener.local_addr()?;
         let (in_tx, in_rx) = mpsc::channel();
         let (out_tx, out_rx) = mpsc::sync_channel(OUTBOX_CAPACITY);
-        let control = Arc::new(Control::default());
+        let control = Arc::new(Control { poller: Poller::new()?, stop: AtomicBool::default(), connected: AtomicU64::default(),
+            detach: AtomicU64::default(), overflow: AtomicU64::default() });
+        let listener = Registered::new(listener, &control, Event::readable(LISTENER))?;
         let worker_control = Arc::clone(&control);
-        let inbox = Inbox { tx: in_tx, count: Arc::default() };
+        let wake_on_exit = Arc::clone(&wake);
+        let inbox = Inbox { tx: in_tx, count: Arc::default(), wake };
         let worker = thread::Builder::new().name("me-script-dap".into())
-            .spawn(move || serve(listener, &worker_control, inbox, out_rx))?;
-        let endpoint = EngineEndpoint { rx: in_rx, tx: out_tx, worker: worker.thread().clone(), control: Arc::clone(&control) };
+            .spawn(move || {
+                serve(listener, &worker_control, inbox, out_rx);
+                wake_on_exit();
+            })?;
+        let endpoint = EngineEndpoint { rx: in_rx, tx: Some(out_tx), control: Arc::clone(&control) };
         Ok((Self { address, control, worker: Some(worker) }, endpoint))
     }
 
@@ -101,9 +147,7 @@ impl DapServer {
     pub fn disconnect_client(&self) -> bool {
         let Some(id) = self.connected_client() else { return false };
         self.control.detach.fetch_max(id.0, Ordering::Release);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.control.wake_transport();
         true
     }
 
@@ -112,7 +156,7 @@ impl DapServer {
     pub fn stop(&mut self) {
         if let Some(worker) = self.worker.take() {
             self.control.stop.store(true, Ordering::Release);
-            worker.thread().unpark();
+            self.control.wake_transport();
             let _ = worker.join();
         }
     }
@@ -127,8 +171,7 @@ impl Drop for DapServer {
 /// Pure Rust connection to the engine. No ECS or VM objects cross this boundary.
 pub struct EngineEndpoint {
     rx: Receiver<QueuedMessage>,
-    tx: SyncSender<Output>,
-    worker: Thread,
+    tx: Option<SyncSender<Output>>,
     control: Arc<Control>,
 }
 
@@ -150,7 +193,7 @@ impl EngineEndpoint {
     }
 
     fn send(&self, output: Output) -> Result<(), SendError> {
-        let result = self.tx.try_send(output).map_err(|error| match error {
+        let result = self.tx.as_ref().expect("engine endpoint is live").try_send(output).map_err(|error| match error {
             TrySendError::Full(output) => {
                 // Close a congested session instead of leaving a client waiting
                 // forever for a response or for a state transition.
@@ -163,14 +206,15 @@ impl EngineEndpoint {
             }
             TrySendError::Disconnected(_) => SendError::Closed,
         });
-        self.worker.unpark();
+        self.control.wake_transport();
         result
     }
 }
 
 impl Drop for EngineEndpoint {
     fn drop(&mut self) {
-        self.worker.unpark();
+        drop(self.tx.take());
+        self.control.wake_transport();
     }
 }
 
@@ -199,6 +243,7 @@ impl Drop for QueuedMessage {
 pub(crate) struct Inbox {
     tx: Sender<QueuedMessage>,
     count: Arc<AtomicUsize>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Inbox {
@@ -212,13 +257,16 @@ impl Inbox {
     fn send(&self, message: EngineMessage) -> Result<(), String> {
         self.count.fetch_add(1, Ordering::AcqRel);
         self.tx.send(QueuedMessage { message: Some(message), count: Arc::clone(&self.count) })
-            .map_err(|_| "MEngine debug engine is unavailable".into())
+            .map_err(|_| "MEngine debug engine is unavailable".to_owned())?;
+        (self.wake)();
+        Ok(())
     }
 }
 
-fn serve(listener: TcpListener, control: &Control, inbox: Inbox, outbox: Receiver<Output>) {
+fn serve(listener: Registered<TcpListener>, control: &Arc<Control>, inbox: Inbox, outbox: Receiver<Output>) {
     let mut active: Option<Connection> = None;
-    while !control.stop.load(Ordering::Acquire) {
+    let mut events = Events::new();
+    'server: while !control.stop.load(Ordering::Acquire) {
         if let Some(connection) = &mut active {
             let id = connection.session.id.0;
             if control.detach.load(Ordering::Acquire) == id {
@@ -236,51 +284,58 @@ fn serve(listener: TcpListener, control: &Control, inbox: Inbox, outbox: Receive
                     }
                 }
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    close(active.take(), control, &inbox, DisconnectReason::ServerStopped);
-                    return;
-                }
+                Err(TryRecvError::Disconnected) => break 'server,
             }
         }
 
+        let mut accept = false;
+        let mut ready = Event::none(CLIENT);
+        for event in events.iter() {
+            if event.key == LISTENER { accept = true; }
+            else if event.key == CLIENT {
+                ready.readable |= event.readable;
+                ready.writable |= event.writable;
+            }
+        }
         if let Some(connection) = &mut active {
-            let reason = connection.service(&inbox).err().or_else(|| {
-                connection.session.handshake_expired().then_some(DisconnectReason::ConnectionLost)
-            });
-            if let Some(reason) = reason {
+            if let Err(reason) = connection.service(&inbox, ready).and_then(|()| {
+                connection.stream.arm(connection.interest()).map_err(|_| DisconnectReason::ConnectionLost)
+            }) {
                 close(active.take(), control, &inbox, reason);
-            } else if connection.session.closing {
-                connection.notify_disconnect(&inbox, DisconnectReason::Requested);
             }
         }
 
-        for _ in 0..8 {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    if stream.set_nodelay(true).and_then(|_| stream.set_nonblocking(true)).is_err() {
-                        continue;
+        if accept {
+            for _ in 0..8 {
+                match listener.socket.accept() {
+                    Ok((mut stream, _)) => {
+                        if stream.set_nodelay(true).and_then(|_| stream.set_nonblocking(true)).is_err() { continue; }
+                        if active.is_some() {
+                            reject_busy(&mut stream);
+                        } else if let Ok(stream) = Registered::new(stream, control, Event::readable(CLIENT)) {
+                            let id = SessionId(NEXT_SESSION.fetch_add(1, Ordering::Relaxed));
+                            control.connected.store(id.0, Ordering::Release);
+                            active = Some(Connection::new(stream, id));
+                        }
                     }
-                    if active.is_some() {
-                        reject_busy(&mut stream);
-                    } else {
-                        let id = SessionId(NEXT_SESSION.fetch_add(1, Ordering::Relaxed));
-                        control.connected.store(id.0, Ordering::Release);
-                        active = Some(Connection::new(stream, id));
-                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break 'server,
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => {
-                    close(active.take(), control, &inbox, DisconnectReason::ServerStopped);
-                    return;
-                }
+            }
+            if listener.arm(Event::readable(LISTENER)).is_err() {
+                break;
             }
         }
 
-        if let Some(connection) = &mut active && connection.flush().is_err() {
-            close(active.take(), control, &inbox, DisconnectReason::ConnectionLost);
+        events.clear();
+        let result = match active.as_ref().and_then(Connection::deadline) {
+            Some(deadline) => control.poller.wait_deadline(&mut events, deadline),
+            None => control.poller.wait(&mut events, None),
+        };
+        if result.is_err() {
+            break;
         }
-        thread::park_timeout(if active.is_some() { POLL_INTERVAL } else { LISTEN_INTERVAL });
     }
     close(active, control, &inbox, DisconnectReason::ServerStopped);
 }
@@ -288,7 +343,7 @@ fn serve(listener: TcpListener, control: &Control, inbox: Inbox, outbox: Receive
 fn close(connection: Option<Connection>, control: &Control, inbox: &Inbox, reason: DisconnectReason) {
     if let Some(mut connection) = connection {
         control.connected.store(0, Ordering::Release);
-        let _ = connection.stream.shutdown(Shutdown::Both);
+        let _ = connection.stream.socket.shutdown(Shutdown::Both);
         connection.notify_disconnect(inbox, reason);
     }
 }
@@ -302,7 +357,7 @@ fn reject_busy(stream: &mut TcpStream) {
 }
 
 struct Connection {
-    stream: TcpStream,
+    stream: Registered<TcpStream>,
     session: Session,
     decoder: Decoder,
     frames: VecDeque<Vec<u8>>,
@@ -314,24 +369,39 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(stream: TcpStream, id: SessionId) -> Self {
+    fn new(stream: Registered<TcpStream>, id: SessionId) -> Self {
         Self {
             stream, session: Session::new(id), decoder: Decoder::default(), frames: VecDeque::new(),
             written: 0, buffered: 0, write_progress: None, close_started: None, detached: false,
         }
     }
 
-    fn service(&mut self, inbox: &Inbox) -> Result<(), DisconnectReason> {
-        if let Some(start) = self.close_started {
-            return if self.frames.is_empty() || start.elapsed() >= DISCONNECT_FLUSH {
-                Err(DisconnectReason::Requested)
-            } else {
-                Ok(())
-            };
+    fn interest(&self) -> Event {
+        Event::new(CLIENT, self.close_started.is_none(), !self.frames.is_empty())
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        [self.session.handshake_deadline(), self.write_progress.map(|at| at + WRITE_TIMEOUT), self.close_started.map(|at| at + DISCONNECT_FLUSH)]
+            .into_iter().flatten().min()
+    }
+
+    fn service(&mut self, inbox: &Inbox, ready: Event) -> Result<(), DisconnectReason> {
+        if ready.readable && self.close_started.is_none() {
+            self.read_requests(inbox).map_err(|_| DisconnectReason::ConnectionLost)?;
+            if self.session.closing {
+                self.close_started = Some(Instant::now());
+                self.notify_disconnect(inbox, DisconnectReason::Requested);
+            }
         }
-        self.read_requests(inbox).map_err(|_| DisconnectReason::ConnectionLost)?;
-        if self.session.closing {
-            self.close_started = Some(Instant::now());
+        if self.close_started.is_some_and(|at| self.frames.is_empty() || at.elapsed() >= DISCONNECT_FLUSH) {
+            return Err(DisconnectReason::Requested);
+        }
+        if ready.writable { self.flush().map_err(|_| DisconnectReason::ConnectionLost)?; }
+        if self.close_started.is_some() && self.frames.is_empty() {
+            return Err(DisconnectReason::Requested);
+        }
+        if self.deadline().is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(DisconnectReason::ConnectionLost);
         }
         Ok(())
     }
@@ -339,9 +409,13 @@ impl Connection {
     fn read_requests(&mut self, inbox: &Inbox) -> io::Result<()> {
         let mut bytes = [0; 8192];
         for _ in 0..8 {
-            match self.stream.read(&mut bytes) {
+            match self.stream.socket.read(&mut bytes) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(count) => self.decoder.push(&bytes[..count]),
+                Ok(count) => {
+                    #[cfg(test)]
+                    tests::record_socket_read(&self.stream.socket, count, Instant::now());
+                    self.decoder.push(&bytes[..count]);
+                }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
@@ -404,7 +478,7 @@ impl Connection {
                 self.write_progress = None;
                 return Ok(());
             };
-            match self.stream.write(&frame[self.written..]) {
+            match self.stream.socket.write(&frame[self.written..]) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Ok(count) => {
                     self.written += count;
@@ -420,9 +494,7 @@ impl Connection {
                 Err(error) => return Err(error),
             }
         }
-        if self.write_progress.is_some_and(|progress| progress.elapsed() >= WRITE_TIMEOUT) {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
+        if self.frames.is_empty() { self.write_progress = None; }
         Ok(())
     }
 }

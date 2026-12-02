@@ -65,6 +65,7 @@ mod insp_widgets;
 mod inspector_actions;
 mod prefab_input;
 mod inspector_2d;
+mod inspector_inline_sprite_assets;
 mod inspector_particle_2d;
 mod particle_2d_ops;
 mod particle_preview;
@@ -96,6 +97,7 @@ mod headless_camera_follow_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
+mod inspector_camera_stack_2d;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
 mod lighting_2d_panel;
