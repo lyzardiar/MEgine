@@ -4584,3 +4584,18 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - 独立 DxgKrnl 取证在 C 的 F239 和 F1103 观察到从入队到 DMA 开始约 2.05 ms 和 2.54 ms。F1102 有一次抢占。按每个队列的 1,560 个渲染包对齐，B／C 时钟对账残差 P95 分别为 5.9／5.4 µs。在该取证轮 C 五次槽耗尽。此数据分离了提交返回与内核排队。引发每次停滞的调度原因仍待确认。 [内核时序](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/dxg-context-analysis.json)
 - `python -B replay-four-slots.py` 对真实 F294～F299 在取得 fence 后立即回收的条件下回放，四槽仍在 F298 丢样。最早在失败轮询 2,394.8 µs 后观察到可回收水位，事后观察时点用于估算节奏取舍。五槽只覆盖这六帧的回放，DxgKrnl 取证轮实测积压已到六。留存原失败、两项前轮实验和本轮对照。正式路径保留原四槽、采样协议及零阻塞契约。 [最小回放](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/contract-replay.json)
 - 从干净提交 `0527876` 冻结 Release Player，关闭所有诊断后按原 §3.3 协议连续三轮。耗尽 0／0／1，退出 0／0／1。C 的解析、拷贝、映射请求各自为 1,500／1,500／1,499，每轮 1,500 次轮询、0 次等待及 0 次稳态计时资源创建。直接 CPU P50 6.8–7.2 µs、P95 25.1–26.2 µs，B−A 0.8–3.6 µs、C−B 18.5–49.2 µs。GP-UT-04 在内的 9 项渲染测试、1 项 Player 门槛测试、2 项原生回读测试均退出 0，预热后空闲和有提交各 64 笔回读请求为 0 次分配、0 B。正式门槛仍未通过，交制作人审定四槽、宿主节奏与验收的取舍。 [命令、指纹及完整回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/receipt.json)
+
+## 实时 GPU Profiler 固定 Release 复验 · task_35205c5e
+
+**GP-UT-01～06、GP-01～08 通过。Player 普通采样的首帧时间戳验收未通过，暂缓移交 `task_87127957`。** 同源候选 `b7e02126339a5f26b7e3725fc017db216c6b34de`，Windows x64 Release，AMD Radeon RX 6800 XT／Vulkan。构建 `cargo build --locked --offline --release -p me-editor --bin me-editor --message-format=short` 退出 `0`。Editor 和 Player 身份核验均退出 `0`。
+
+| 产物 | 冻结路径（相对主仓） | SHA-256 |
+| --- | --- | --- |
+| Editor | `target/gpu-profiler-release-b7e0212/bin/me-editor.exe` | `c4fb417d5344b2dad254e1a869193139a9a20dc5ac80a8ad43b61be4ccf2048f` |
+| Player | `target/gp07-task-311ce2b7/budget-v2/me-player.exe` | `8ddf0d60baddf1f9ac977080ad00eecfb3c48ff9231c1a6c852ab468068a3321` |
+
+- **GP-07**。核对原冻结源码树、夹具、Release 命令、目标、Player 与驱动指纹后复用 `task_311ce2b7` 的三轮。每轮 A／B／C 各 1,500 帧，三轮均退出 `0`，C 耗尽 0／0／1（F1043），分别解析、拷贝、映射 1,500／1,500／1,499 次。P50 为 7.4／7.0／7.2 µs，P95 为 26.7／25.3／24.4 µs。A／B GPU 操作和等待均为零。复核驱动退出 `0`。同候选原生堆探针的空闲及提交工况各 64 次均为零分配、0 B，四槽可回收。保留 47a52cd、06d9822、848593e 及旧门槛证据。上游冻结记录含源树、命令和程序指纹，独立 `rustc -vV` 未留档。
+- **双端与捕获**。Editor GP-01 为 179／180 帧 Ready，SSAO 开／关、仅雾效和硬禁用通过。GPU-UE-08 Compute 无查询写入，Render 仍有 2 帧正计时。Frame Debugger 交替捕获零双写，冻结报告和预览一致，恢复后继续采样，双端四组回放像素差均为 0 LSB。Player 禁用态 180 帧 CPU 继续采集且 GPU 流量为零。首跑的两条 Player 抓帧命令因额外 `--nographics` 退出 `1`，保留原日志，仅用 `--headless-capture` 补跑两条，均退出 `0`。定向跨包 16 项和架构检查通过。
+- **Player 普通硬件采样未通过**。运行 `<冻结 Player> --project <b7e0212 检出目录> --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --frames 180 --gpu-profile-report <报告>`，程序退出 `0`，F1 六个实际 Pass 的 `raw_ticks` 均为 `[0,0]`，仍标成 Ready、`gpu_frame_span_ms=0.0`。相同负载交错对照 `b7e0212／848593e／b7e0212`，三次均复现 F1，槽耗尽分别为 `0／3／1`，本轮首次独立采样槽耗尽 `12`，逐帧结算一致。保留完整普通采样报告，GP-07 独立门槛按 §3.3 判定。整单汇总驱动退出 `1`，交制作人处理首帧有效性判据。
+
+实际命令、逐项报告及历史失败指纹见主仓 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/retest-b7e0212/receipt.json`（SHA-256 `d01852a9d5d858a2db7c34c0b6cd243bc3930b70e468843374d9bab97568029f`）。
