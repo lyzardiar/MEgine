@@ -161,6 +161,7 @@ impl From<EntityV6> for EntityRecord {
             ui_canvas_group: None,
             ui_shadow: None,
             ui_outline: None,
+            ui_mask: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

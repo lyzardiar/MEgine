@@ -129,6 +129,7 @@ const CANVAS: &[Component] = &[
     super::graphic_effects::OUTLINE,
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
+    component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),

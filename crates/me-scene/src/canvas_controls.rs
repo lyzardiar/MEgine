@@ -21,6 +21,24 @@ impl Default for RectMask2D {
     fn default() -> Self { Self { enabled: true, padding: [0.0; 4], softness: [0; 2] } }
 }
 
+/// Maximum depth of enabled, valid image masks on one Canvas hierarchy path.
+pub const MAX_UI_MASK_DEPTH: u8 = 8;
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default)]
+/// Authored image mask backed by the same entity's UiImage.
+pub struct UiMask {
+    pub enabled: bool,
+    pub show_mask_graphic: bool,
+    /// Raw author value. The shared runtime evaluates the effective threshold.
+    pub alpha_cutoff: f32,
+}
+
+impl Default for UiMask {
+    fn default() -> Self { Self { enabled: true, show_mask_graphic: true, alpha_cutoff: 0.05 } }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ScrollMovementType {
     #[default]

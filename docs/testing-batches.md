@@ -5608,3 +5608,10 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 | CGE-06 | 关闭组样本、临时显存、效果层和 pass 均为零。压力组 3,830,912 样本，15,323,808 B，8 宿主旁路，原图 ROI 通过 | 同源 Release 按 120 帧预热、300 帧采样执行 CPU／GPU p95 和诊断去重门槛 |
 
 命令、退出码和二进制指纹见 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_6cb0982d/reproduce.md`。从本集成检出的同名证据目录读取 `debug-matrix-r1/debug-comparison.json` 与 `debug-matrix-r2/debug-comparison.json`。确认轮回执 SHA-256 为 `c2e08b5a67633b753601201931dfe10b7ca28e87ce3ac88f6cb08e09068f64db`。夹具复生成对比、35 对资产侧车、对账器正反例、WASM 类型检查、架构、暂存区资产配对及差异检查均完成，退出 0。同源 Release 以同一候选继续执行，保留图像模板遮罩判据和两轮 Debug 回执。
+
+## Canvas 图像遮罩组件与历史归档（`subtask_235ab021`）
+
+- 基于 `42cfd2c`，固定 `docs/designs/canvas-image-mask.md` 至批准 blob `e40626880a43662fa104776def4f5caedd58fcf3`。`crates/me-scene/src/{canvas_controls,canvas_transaction,lib}.rs` 导出 `UiMask`、`MAX_UI_MASK_DEPTH`、`SerializedUiMask`、`EntityRecord::ui_mask` 与 `CanvasComponentEdit::UiMask`。
+- `crates/me-scene/src/format/` 写入 `MSCENE32` 并冻结 `MSCENE31`。历史见证位于 `crates/me-scene/src/format/fixtures/`。`canvas_effects_v30.bin` 沿用 CGE 的旧写入器见证，SHA-256 为 `38c91d8549f2136953aed70f84c9490a6a5bce633efc763baccaeaca16838104`。`canvas_mask_v31.bin` 由 `42cfd2c` 的 `encode_scene_bin` 生成，以旧 RON 为输入并在 Label 上写入 Shadow（禁用、偏移 `[-7, 12]`）和 Outline（宽度 `3.5`），SHA-256 为 `a94a179aab33e91c9bee78f1403b49576aa03a8620466ecb061da252ed41f354`。
+- 本次快检 `cargo test --locked -q -p me-scene --lib format::` 139 通过、0 失败，覆盖历史 BIN／RON、新档往返、链接 Prefab 字段还原、组件与子树撤销重做，以及作者快照的持久 ID、RectTransform 和历史栈恢复。`python -B scripts/check-arch.py` 退出 0，报告 20 条文件行数软警告。
+- 待集成批次在同一候选执行离屏 Editor／Player 遮罩验收，核对 `UI > Mask`、Play／Stop 的 `scene_dirty` 与历史恢复，以及旧版矩形裁剪、CGE 投影描边和双端像素／事件真值。归档风险集中在版本升序及后续共享裁剪接线。

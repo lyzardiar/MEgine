@@ -35,7 +35,7 @@ fn canvas_effects_legacy_mscene30_and_ron_match() {
     assert_eq!(&raw[..8], b"MSCENE30");
     let legacy = binary::decode_scene_bin(raw).unwrap();
     assert_eq!(legacy, decode_scene_ron(LEGACY_RON).unwrap());
-    assert_eq!(legacy.schema_version, 31);
+    assert_eq!(legacy.schema_version, SCENE_SCHEMA_VERSION);
     assert!(legacy.entities.iter().all(|row| row.ui_shadow.is_none() && row.ui_outline.is_none()));
     let label = &legacy.entities[1];
     let text = label.ui_text.as_ref().unwrap();
@@ -44,7 +44,7 @@ fn canvas_effects_legacy_mscene30_and_ron_match() {
     assert_eq!(label.prefab_link.as_ref().unwrap().source_entity_id, 17);
     let ron = ron::to_string(scene_for_save(&legacy).unwrap().as_ref()).unwrap();
     assert!(!ron.contains("ui_shadow") && !ron.contains("ui_outline"));
-    assert_eq!(&encode_scene_bin(&legacy).unwrap()[..8], b"MSCENE31");
+    assert_eq!(&encode_scene_bin(&legacy).unwrap()[..8], binary::SCENE_BIN_MAGIC);
 }
 
 #[test]

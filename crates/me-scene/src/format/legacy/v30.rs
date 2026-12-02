@@ -145,6 +145,7 @@ pub(in crate::format) fn decode_bin_v30(payload: &[u8]) -> Result<SceneAsset, Sc
             prefab_link: row.prefab_link,
             ui_shadow: None,
             ui_outline: None,
+            ui_mask: None,
         }).collect(),
     })
 }
