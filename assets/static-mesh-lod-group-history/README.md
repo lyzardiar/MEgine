@@ -1,0 +1,7 @@
+# LODGroup pre-implementation archive witness
+
+`Legacy41.mscene.ron` and `Legacy41.mscene.bin` describe the same four entities. IDs 10 and 11 are separate, enabled, ungrouped static mesh renderers; ID 11 is the independent control. Both reference built-in mesh slot 0 (Cube), not an imported mesh or a GPU allocation persisted from another run.
+
+The pre-LOD renderer constructs slot 0 through `crates/me-render/src/pbr_pipeline.rs` → `create_cube_mesh(0.5)` in `crates/me-render/src/primitives.rs`; it uploads the generated 24 `CookedVertex` values and 36 `u32` indices through the ordinary MegaBuffer path. The canonical fingerprint stream is each vertex's position, normal, UV and tangent in that order as little-endian IEEE-754 `f32`, followed by the indices as little-endian `u32`: SHA-256 `8e910f3d1398f5dfb1dd36260795cf0e6695cd2a031cb4e2919b2d566474432b`. This is a geometry stream fingerprint, not the hash of an imported asset file.
+
+The binary was produced with `me_scene::save_scene_bin` from source commit `cf3a4ca902a9881d3e0381d671e3e6c7791ff267`; its actual eight-byte magic is `MSCENE41`. The companion `crates/me-scene/tests/lod_legacy41.rs` verifies both archives and the built-in mesh. Explicit regeneration is guarded to that pre-LOD commit so a later writer cannot silently overwrite this historical witness. See `docs/test-records/subtask_81e1a308.md` for command, hashes and observed results.
