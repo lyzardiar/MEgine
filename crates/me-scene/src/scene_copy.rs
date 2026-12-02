@@ -90,6 +90,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_binding_ids.insert(id, record_id(world, target));
             }
         }
+        for member in record.lod_group.iter().flat_map(|group| &group.levels).flat_map(|level| &level.members) {
+            if let crate::SerializedLodMemberRef::Entity(id) = *member && !ids.contains(&id) {
+                let target = Entity::from_bits(id);
+                external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
+            }
+        }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
@@ -150,8 +157,8 @@ impl SceneSubtree {
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
         let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
+        if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some()) { assign_document_ids(world); }
         if particle_bindings {
-            assign_document_ids(world);
             let ids = self.records.iter().map(|record| (record.snapshot_record_id.unwrap_or(record.stable_id), record_id(world, entities[&record.stable_id]))).collect();
             crate::particle_references::remap_live(world, entities.values().copied(), &ids);
         }

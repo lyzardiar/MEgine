@@ -105,7 +105,7 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
                 return Some((id, missing));
             }
             if !missing && ids.contains(&id) { return Some((id, false)); }
-            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect") {
+            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | crate::format::lod_group::LEVELS) {
                 if !missing { overrides.insert(key.to_owned()); }
                 return Some((id, true));
             }
