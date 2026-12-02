@@ -283,3 +283,34 @@ foreach ($f in 0, 1, 2, 3, 4, 5, 6, 10) {
     if ($LASTEXITCODE -ne 0) { throw "me-player LegacyMain F$f failed ($LASTEXITCODE)" }
 }
 ```
+
+### 5.4 固定候选走查回填（task_7609bf88）
+
+固定 Windows x64 Release Editor `target/particles-collision-release-1d6d721/bin/me-editor.exe`，提交 `1d6d721`，SHA-256 `eec3bf3906fde394f4540054bcf9a0912a53bd74d5a40cadc0ecb0104adc05c5`。复算双端指纹并核对正式 QA 回执。冻结资产提取成 `projects/main` 与 `projects/budget-3`，后者只把 T5 查询上限从 4 改为 3。固定 Editor 无窗口分别打开三个主夹具和预算变体，四次退出 `0` 并返回 Ready，预置文件指纹保持。固定 Editor 另跑五组轨迹，两轮各组 JSON 逐字节相同。 [候选与隔离工程][p2dc-visual-index] · [正式 QA 回执][p2dc-visual-qa]
+
+| 编号 | 同候选证据与实际覆盖 | 原生差额 |
+| --- | --- | --- |
+| P2DC-01 | 固定源码架构与资产侧车门禁均退出 0。固定探针在 T1 检查 Scene 碰撞层，Game 局部预览批次为空，切 Contacts 时 Game 像素不变。 | 原生装饰命中与细条外观未测。 |
+| P2DC-02 | QA 默认关闭零查询、旧景及归档通过。关闭状态预配保存重开、Reset 省略 RON 键由同源跨包回执覆盖。 | 原生启停、保存与重新载入未测。 |
+| P2DC-03 | T2 穿过另层墙与同层传感器，只命中 Kill_Wall。同源 Inspector 单测验证 Layer 31 写入掩码高位、Apply 一笔、同值 Apply 与 Esc 零笔。 | 原生 Layer 31、弹层返焦、过滤状态卡和 Include Active Layers 未测。 |
+| P2DC-04 | T1 F2 命中薄墙，落位约 `(0.0999,2.0)`，两次查询、一次命中。T2 F2 即死并复用唯一容量，双端轨迹吻合。 | 原生 Step、Kill 徽章、触点及外法线反馈未测。 |
+| P2DC-05 | T3a／b、T4a／b 轨迹对账通过。同源通用预览测试通过 F3 顺播与回拖的统计及粒子图元比对、舍弃过期请求和发射器变换使旧请求失效。 | 同一快照下顺播 F2 与 `F2→F1→F2` 的原生逐项对账未测。移动 Corner_Right 后的代际刷新与拒绝旧结果仍需现场采证。 |
+| P2DC-06 | T5／T5b F2 的查询／命中／跳过／钳制分别为 `4/2/2/0`、`3/2/2/1`。T5 F3 为 4/0/0/0，达到查询上限且无降级，诊断清空。T5b F3 仍有诊断，F5 才清除。T5b ord 1 的 X 为 `0.39989998936653137`、vx 为 `−30`。 | 原生预算条、横幅、琥珀虚线和恢复时机未测。 |
+| P2DC-07 | 同源 Inspector 测试覆盖启用一笔、拒绝 radius_scale=9、滑轨 Esc 零笔，以及 radius_scale 滑轨松手单笔 Undo／Redo。 | 原生 Bounce 滑轨、Esc／失焦、非法输入与 Repair Parameters 未测。 |
+| P2DC-08 | 固定探针在 T1 F2 验证 Play 挂起、运行态一步及 Stop。同源定向测试通过 Pause、固定步进及通用挂起恢复。核对发射器配置与墙壁位姿、Undo 深度、选中发射器、脏标、F2／seed、碰撞统计与 Contacts 设置，运行粒子资源释放。 | T5 预脏、Playing／Seeking、真实 Pause／两次 Step 及六要素全量原生恢复未测。 |
+| P2DC-09 | 两端各跑两轮，32 个 `320×180` 抓帧检查点通过。未舍入轨迹最大差 `0`，命中顺序、计数、寿命 tick 和图元顺序一致。旧版本 72 组同宿主全帧差 `0`。 | 双端后台证据通过。 |
+| P2DC-10 | 同源 200 px Inspector 单测验证五个控件中心命中、最小 20×20 和数值框／滑轨分行。Scene 预览窄栏测试失败，见下方。 | 三档实际窗口、DPI、`200 px` 实拖、弹层与预算卡点击、Tab／Shift+Tab 待测。 |
+
+同源固定源码自测：Inspector 碰撞测试 2/2 通过，Scene 粒子预览测试 14/15 通过。P2DC-10 相关测试 `tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene` 在 `particle_preview_tests.rs:321` 查找控件时触发 `None.unwrap()`。源码显示测试用关闭碰撞的默认发射器遍历 `Control::ALL`，其中包含仅在碰撞开启时生成的 `ParticlePreviewContacts`。需将碰撞开关两态纳入布局断言，再复验含 Contacts 的停靠布局。定向复现使用固定源码 `1d6d721`。
+
+```powershell
+cargo test --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-physics.debug=1 particle_preview::tests::tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene -- --exact --test-threads=1
+```
+
+首次定向构建因共享缓存中的依赖接口不匹配退出 101。使用上述包级配置重新编译依赖后，按 Rust 模块名完成定向测试。日志及退出码见证据索引。 [候选与隔离工程][p2dc-visual-index]
+
+当前会话仅具备后台无头验收条件。现场用 `projects/main` 验证层与传感器、顺播与 Scrub、快照换代和六要素，用 `projects/budget-3` 对照 T5b。记录固定指纹、实际客户区、DPI、Inspector 逻辑宽、操作及前后字段、帧、种子、统计和历史。原生未执行项保留在表中。 [正式轨迹及预算复核][p2dc-visual-audit]
+
+[p2dc-visual-index]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/evidence-index.json
+[p2dc-visual-qa]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_a98d2be4/receipt.json
+[p2dc-visual-audit]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_a98d2be4/formal-audit.json
