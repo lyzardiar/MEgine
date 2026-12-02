@@ -53,7 +53,12 @@ impl Drop for StagingDir {
 
 pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let stage = StagingDir::new(parent)?;
+    atomic_ron_in(path, parent, value, replace)
+}
+
+/// Atomically publish using a scratch directory on the same volume as `path`.
+pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
+    let stage = StagingDir::new(scratch)?;
     let temporary = stage.path().join("data.ron");
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
         .map_err(|err| ProjectError::at("WriteFailed", path, err))?;

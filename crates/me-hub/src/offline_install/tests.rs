@@ -240,6 +240,31 @@ fn interrupted_checkpoints_recover_idempotently_without_rewriting_catalogue() {
 }
 
 #[test]
+fn recovery_uses_published_records_when_an_atomic_write_is_interrupted() {
+    for point in [Checkpoint::Renamed, Checkpoint::Registered] {
+        let f = Fixture::new();
+        let a = f.zip("a", "build-a", CompressionMethod::Stored, b"engine A");
+        let target = f.target(&a);
+        f.interrupt(&a, point);
+        let layout = Layout::open(&f.store, false).unwrap().unwrap();
+        let scratch = layout.scratch.join(format!(".mengine-stage-{}", unique_id().unwrap()));
+        fs::create_dir(&scratch).unwrap();
+        fs::write(scratch.join("data.ron"), "partial atomic write").unwrap();
+        drop(layout);
+
+        let before = fs::read(f.store.path()).unwrap();
+        let recovered = recover(&f.store).unwrap();
+        let committed = point == Checkpoint::Registered;
+        assert_eq!(recovered[0].status, if committed { RecoveryStatus::Completed } else { RecoveryStatus::RolledBack });
+        assert_eq!(target.exists(), committed);
+        assert_eq!(fs::read(f.store.path()).unwrap(), before);
+        assert!(!scratch.exists());
+        assert!(recover(&f.store).unwrap().is_empty());
+        f.assert_old();
+    }
+}
+
+#[test]
 fn corrupt_state_and_unmatched_directory_or_payload_evidence_are_preserved() {
     for case in 0..3 {
         let f = Fixture::new();
@@ -323,9 +348,26 @@ fn real_import_rejects_equal_length_payload_corruption_and_never_registers_an_in
     let target = f.target(&a);
     let result = import(&f.store, &a, &AtomicBool::new(false), |_| {});
     assert_eq!((result.exit_code(), result.error.unwrap().code.as_str()), (4, "EnginePackageIntegrityMismatch"));
+    assert_eq!(result.path.unwrap().file_name().unwrap(), "editor.exe");
     f.assert_before(&target);
     let a = f.zip("unlaunchable", "build-a", CompressionMethod::Stored, b"engine A");
     let result = import(&f.store, &a, &AtomicBool::new(false), |_| {});
     assert_eq!((result.exit_code(), result.error.unwrap().code.as_str()), (4, "EngineUnavailable"));
+    assert_eq!(result.path.unwrap().file_name().unwrap(), "editor.exe");
     f.assert_before(&target);
+}
+
+#[test]
+fn confirmed_import_rejects_changed_payload_before_staging() {
+    let f = Fixture::new();
+    let original = f.zip("a", "build-a", CompressionMethod::Stored, b"engine A");
+    let confirmed = preview(&f.store, &original).unwrap();
+    let replacement = f.zip("changed", "build-a", CompressionMethod::Stored, b"engine X");
+    fs::copy(&replacement, &original).unwrap();
+    let result = import_confirmed(&f.store, &original, &confirmed, &AtomicBool::new(false), |_| panic!("changed package reached staging"));
+    assert_eq!((result.exit_code(), result.error.unwrap().code.as_str()), (4, "EnginePackageChanged"));
+    assert_eq!(result.path.as_deref(), Some(original.as_path()));
+    assert!(!engine_root(&f.store).unwrap().exists());
+    assert_eq!(fs::read(f.store.path()).unwrap(), f.old_state);
+    f.assert_old();
 }

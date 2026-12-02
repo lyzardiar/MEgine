@@ -6,20 +6,23 @@ use std::{fs::{self, File, Metadata}, io::{self, Read}, path::{Path, PathBuf}};
 
 const CONTROL: &str = ".offline-install";
 const LOCK: &str = "operation.lock";
+const SCRATCH: &str = "writes";
 const STAGE: &str = ".offline-stage-";
 
-pub(super) struct Layout { pub engines: PathBuf, pub control: PathBuf, _pins: Vec<File> }
+pub(super) struct Layout { pub engines: PathBuf, pub control: PathBuf, pub scratch: PathBuf, _pins: Vec<File> }
 
 impl Layout {
     pub fn open(store: &Store, create: bool) -> Result<Option<Self>> {
         let engines = engine_root(store)?;
         let control = engines.join(CONTROL);
-        let pins = match pin_chain(&control, create) {
+        let mut pins = match pin_chain(&control, create) {
             Ok(pins) => pins,
             Err(err) if !create && err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(recovery_error(&control, err)),
         };
-        Ok(Some(Self { engines, control, _pins: pins }))
+        let scratch = control.join(SCRATCH);
+        pins.extend(pin_chain(&scratch, true).map_err(|err| recovery_error(&scratch, err))?);
+        Ok(Some(Self { engines, control, scratch, _pins: pins }))
     }
 
     pub fn lock(&self) -> Result<File> {
@@ -37,7 +40,7 @@ impl Layout {
         for entry in fs::read_dir(&self.control).map_err(|err| recovery_error(&self.control, err))? {
             let entry = entry.map_err(|err| recovery_error(&self.control, err))?;
             let name = entry.file_name();
-            if name == LOCK { continue; }
+            if name == LOCK || name == SCRATCH { continue; }
             let id = name.to_str().and_then(|name| name.strip_suffix(".ron")).filter(|id| valid_tx_id(id))
                 .ok_or_else(|| recovery_error(&entry.path(), "unrecognized transaction entry"))?;
             attempts.push(id.to_owned());
@@ -52,6 +55,26 @@ impl Layout {
             }
         }
         Ok(attempts)
+    }
+
+    pub fn pending_writes(&self) -> Result<Vec<(PathBuf, DirectoryFileId)>> {
+        let mut pending = Vec::new();
+        for entry in fs::read_dir(&self.scratch).map_err(|err| recovery_error(&self.scratch, err))? {
+            let entry = entry.map_err(|err| recovery_error(&self.scratch, err))?;
+            let path = entry.path();
+            if !entry.file_name().to_str().and_then(|name| name.strip_prefix(".mengine-stage-")).is_some_and(valid_tx_id) {
+                return Err(recovery_error(&path, "unrecognized atomic write staging directory"));
+            }
+            let id = directory_file_id(&path).map_err(|err| recovery_error(&path, err))?;
+            let _pin = pin_plain_directory(&path).map_err(|err| recovery_error(&path, err))?;
+            for item in fs::read_dir(&path).map_err(|err| recovery_error(&path, err))? {
+                let item = item.map_err(|err| recovery_error(&path, err))?;
+                if item.file_name() != "data.ron" { return Err(recovery_error(&item.path(), "unexpected atomic write staging file")); }
+                open_plain_file(&item.path(), false, false).map_err(|err| recovery_error(&item.path(), err))?;
+            }
+            pending.push((path, id));
+        }
+        Ok(pending)
     }
 }
 

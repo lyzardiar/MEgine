@@ -46,7 +46,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    pub fn new(error: ProjectError, path: Option<PathBuf>) -> Self { Self { error, path, phase: None } }
+    pub fn new(error: ProjectError, path: Option<PathBuf>) -> Self { Self { path: error.path.clone().or(path), error, phase: None } }
 }
 
 pub type Report = std::result::Result<Outcome, Failure>;

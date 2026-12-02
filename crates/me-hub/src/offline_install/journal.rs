@@ -1,7 +1,7 @@
 use super::{Identity, Phase, Recovery, RecoveryStatus, load_catalog, recovery_error, target_for, tree_fingerprint};
 use super::paths::{Layout, checked_remove, metadata, optional_id, pin_chain, read_plain};
 use crate::catalog::{Catalog, Store};
-use me_project::{DirectoryFileId, Result, atomic_ron, directory_file_id, open_plain_file, same_absolute_path};
+use me_project::{DirectoryFileId, Result, atomic_ron_in, directory_file_id, open_plain_file, same_absolute_path};
 use me_project::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::AtomicBool};
@@ -37,7 +37,7 @@ impl Journal {
     pub fn write(&self, layout: &Layout, replace: bool) -> Result<()> {
         let path = layout.log(&self.attempt_id);
         if replace { open_plain_file(&path, false, false).map_err(|err| recovery_error(&path, err))?; }
-        atomic_ron(&path, self, replace)
+        atomic_ron_in(&path, &layout.scratch, self, replace)
     }
 
     pub fn transition(&mut self, layout: &Layout, phase: Phase) -> Result<()> {
@@ -59,9 +59,12 @@ impl Journal {
 
 pub(super) fn recover_locked(store: &Store, layout: &Layout) -> Result<Vec<Recovery>> {
     let attempts = layout.attempts()?;
+    let pending = layout.pending_writes()?;
     let initial = load_catalog(store)?;
     let logs: Vec<_> = attempts.iter().map(|attempt| Journal::load(layout, attempt)).collect::<Result<_>>()?;
-    logs.iter().map(|log| recover_one(store, layout, log, &initial)).collect()
+    let recovered = logs.iter().map(|log| recover_one(store, layout, log, &initial)).collect::<Result<_>>()?;
+    for (path, id) in pending { checked_remove(&path, id)?; }
+    Ok(recovered)
 }
 
 pub(super) fn recover_one(store: &Store, layout: &Layout, log: &Journal, snapshot: &Catalog) -> Result<Recovery> {

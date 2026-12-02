@@ -1,7 +1,7 @@
 //! Offline installation. Only an atomic catalogue replacement commits an installation.
 
 use crate::{catalog::{Catalog, Store}, engine_package as pkg, install::{self, Install}};
-use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, directory_file_id, rename_exclusive, same_absolute_path, unique_id};
+use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, atomic_ron_in, directory_file_id, rename_exclusive, same_absolute_path, unique_id};
 use me_project::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}};
@@ -74,6 +74,19 @@ pub fn import(store: &Store, path: &Path, cancel: &AtomicBool, progress: impl Fn
     run_import(store, path, cancel, progress, || pkg::OpenPackage::open(path))
 }
 
+pub fn import_confirmed(store: &Store, path: &Path, preview: &Preview, cancel: &AtomicBool, progress: impl FnMut(Event)) -> Report {
+    run_import(store, path, cancel, progress, || {
+        let package = pkg::OpenPackage::open(path)?;
+        let current = package.preview();
+        let target = target_for(&engine_root(store)?, &current.identity);
+        if current.payload_fingerprint != preview.payload_fingerprint || current.identity != preview.identity || current.roles != preview.roles
+            || !same_absolute_path(&target, &preview.target) {
+            return Err(ProjectError::at("EnginePackageChanged", path, "preview the current package before installing"));
+        }
+        Ok(package)
+    })
+}
+
 pub fn recover(store: &Store) -> Result<Vec<Recovery>> {
     let Some(layout) = Layout::open(store, false)? else { return Ok(Vec::new()); };
     let _operation = layout.lock()?;
@@ -141,7 +154,6 @@ fn run_import<P: Package>(store: &Store, path: &Path, cancel: &AtomicBool, progr
             }
             Ok(_) => unreachable!("execute returns only installed outcomes"),
             Err(err) => {
-                if log.phase == Phase::Publishing || err.code == "EnginePackageConflict" { report.path = Some(to_display_path(&target)); }
                 if let Ok(mut record) = Journal::load(&layout, &log.attempt_id) {
                     // In-process rollback can use the ID captured immediately after exclusive mkdir,
                     // even when the following journal update failed. Startup requires durable evidence.
@@ -150,7 +162,6 @@ fn run_import<P: Package>(store: &Store, path: &Path, cancel: &AtomicBool, progr
                         Ok(recovery) => report.recovery.push(recovery),
                         Err(cleanup_err) => {
                             let path = if log.phase == Phase::Publishing { &target } else { &stage };
-                            report.path = Some(to_display_path(path));
                             report.recovery.push(deferred(&log, path, cleanup_err.clone()));
                             return Err(recovery_error(path, format!("{err}; {cleanup_err}")));
                         }
@@ -164,8 +175,11 @@ fn run_import<P: Package>(store: &Store, path: &Path, cancel: &AtomicBool, progr
     })();
     match result {
         Ok(status) => report.status = status,
-        Err(err) if err.code == "Cancelled" => { report.status = Status::Cancelled; report.error = Some(err); }
-        Err(err) => report.error = Some(err),
+        Err(err) => {
+            if err.code == "Cancelled" { report.status = Status::Cancelled; }
+            if err.path.is_some() { report.path.clone_from(&err.path); }
+            report.error = Some(err);
+        }
     }
     report
 }
@@ -222,6 +236,7 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
             self.log.state_was_present |= state_exists(self.store)?;
             check_cancel(self.cancel)?;
             self.log.transition(self.layout, Phase::Publishing)?;
+            check_cancel(self.cancel)?;
             self.event(None);
             rename_exclusive(stage, target).map_err(|err| ProjectError::at("EngineInstallPublishFailed", target, err))?;
             self.event(Some(Checkpoint::Renamed));
@@ -231,7 +246,7 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
                 return Err(recovery_error(&self.store.path(), "catalogue changed during publication"));
             }
             current.engines.push(to_display_path(target));
-            self.store.commit_locked(&current)?;
+            atomic_ron_in(&self.store.path(), &self.layout.scratch, &current, true)?;
             drop(state_lock);
             self.event(Some(Checkpoint::Registered));
             return Ok((Status::Installed, target.to_owned()));

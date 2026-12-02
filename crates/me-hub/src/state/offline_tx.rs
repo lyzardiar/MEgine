@@ -1,9 +1,9 @@
 //! Maps the shared offline transaction service to the Installs worker state.
 
-use crate::{catalog::Store, engine_package::OpenPackage, offline_install as txn,
+use crate::{catalog::Store, offline_install as txn,
     state::offline::{Backend, Event, Failure, Outcome, Phase, Preview, PreviewResult, Report}};
 use me_project::ProjectError;
-use std::{path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(super) struct Transaction;
 
@@ -16,20 +16,11 @@ impl Backend for Transaction {
     }
 
     fn import(&self, store: &Store, confirmed: &Preview, cancel: &AtomicBool, publish: &mut dyn FnMut(Event)) -> Report {
-        if cancel.load(Ordering::Acquire) { return Ok(Outcome::Cancelled); }
-        // Keep the package's read-only handle open while the transaction opens its reader.
-        let pinned = OpenPackage::open(&confirmed.package);
-        if cancel.load(Ordering::Acquire) { return Ok(Outcome::Cancelled); }
-        let pinned = pinned.map_err(|error| Failure::new(error, Some(confirmed.package.clone())))?;
-        let current = pinned.preview();
-        if current.payload_fingerprint != confirmed.fingerprint || current.identity.engine_version != confirmed.engine_version
-            || current.identity.build_id != confirmed.build_id || current.identity.host_os != confirmed.host_os || current.identity.host_arch != confirmed.host_arch
-            || current.roles != confirmed.roles {
-            let error = ProjectError::at("EnginePackageChanged", &confirmed.package, "preview the current package before installing");
-            return Err(Failure::new(error, Some(confirmed.package.clone())));
-        }
+        let preview = txn::Preview { identity: txn::Identity { engine_version: confirmed.engine_version.clone(), build_id: confirmed.build_id.clone(),
+            host_os: confirmed.host_os.clone(), host_arch: confirmed.host_arch.clone() }, roles: confirmed.roles.clone(), target: confirmed.destination.clone(),
+            payload_fingerprint: confirmed.fingerprint.clone() };
         let mut previous = None;
-        let report = txn::import(store, &confirmed.package, cancel, |event| {
+        let report = txn::import_confirmed(store, &confirmed.package, &preview, cancel, |event| {
             let state = (event.phase, event.cancellable);
             if previous != Some(state) {
                 publish(Event::Phase { phase: phase(event.phase), cancellable: event.cancellable });
@@ -39,7 +30,6 @@ impl Backend for Transaction {
                 publish(Event::Bytes { done: event.bytes_read, total: event.total_bytes });
             }
         });
-        drop(pinned);
         let recovery = report.recovery.into_iter().find_map(recovery_error);
         match report.status {
             txn::Status::Installed => Ok(Outcome::Installed { recovery }),
