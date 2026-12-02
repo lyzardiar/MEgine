@@ -165,3 +165,60 @@ impl ContentSizeFitter {
         if self.enabled { [self.horizontal_fit, self.vertical_fit] } else { [ContentFitMode::Unconstrained; 2] }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum AspectRatioFitMode {
+    #[default]
+    None,
+    WidthControlsHeight,
+    HeightControlsWidth,
+    FitInParent,
+    EnvelopeParent,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[require(RectTransform)]
+#[serde(default)]
+pub struct AspectRatioFitter {
+    pub mode: AspectRatioFitMode,
+    /// Authored local width divided by height.
+    pub aspect_ratio: f32,
+}
+
+impl Default for AspectRatioFitter {
+    fn default() -> Self {
+        Self { mode: AspectRatioFitMode::None, aspect_ratio: 1.0 }
+    }
+}
+
+impl AspectRatioFitter {
+    /// Reads the ratio for layout without changing a value loaded from an archive.
+    pub fn validated_ratio(self) -> Option<f64> {
+        (self.aspect_ratio.is_finite() && self.aspect_ratio > 0.0).then_some(f64::from(self.aspect_ratio))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aspect_ratio_fitter_defaults_and_preserves_raw_values_in_codecs() {
+        let default = ron::from_str::<AspectRatioFitter>("()").unwrap();
+        assert_eq!(default, AspectRatioFitter { mode: AspectRatioFitMode::None, aspect_ratio: 1.0 });
+        assert_eq!(default.validated_ratio(), Some(1.0));
+        for aspect_ratio in [f32::from_bits(1), f32::MAX] {
+            assert_eq!(AspectRatioFitter { aspect_ratio, ..default }.validated_ratio(), Some(f64::from(aspect_ratio)));
+        }
+
+        let raw = ron::from_str::<AspectRatioFitter>("(mode: EnvelopeParent, aspect_ratio: -2.0)").unwrap();
+        assert_eq!(raw, AspectRatioFitter { mode: AspectRatioFitMode::EnvelopeParent, aspect_ratio: -2.0 });
+        assert_eq!(raw.validated_ratio(), None);
+        let raw = AspectRatioFitter { aspect_ratio: f32::from_bits(0x7fc0_1234), ..raw };
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&raw).unwrap();
+        let restored = rkyv::from_bytes::<AspectRatioFitter, rkyv::rancor::Error>(&bytes).unwrap();
+        assert_eq!(restored.mode, raw.mode);
+        assert_eq!(restored.aspect_ratio.to_bits(), raw.aspect_ratio.to_bits());
+        assert_eq!(restored.validated_ratio(), None);
+    }
+}
