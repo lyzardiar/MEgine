@@ -6265,6 +6265,14 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 沿用 `a8403cc` 的 14 项定向结果。合流后复算上述五个归档见证的 SHA-256 并与签收回执比对。按上一节命令复跑归档 5/5 通过，Editor、Player 单包检查均退出 `0`。日志及逐条命令在 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/merge-2ceb90d/`。
 - `task_ba011f6d` 以已签收的 `0e41302` 为接线基线，按遮罩 UE §2～5 交付。编辑器接线签收后，由 `task_3f81d152` 冻结同源 Release，沿用已签收夹具与原版 CGE 对账器执行原矩阵和受归档合流影响的旧档复验。
 
+## Hub 离线安装登记提交与重启恢复（`subtask_a0135951`）
+
+- `crates/me-hub/src/{offline_install.rs,offline_install/,catalog.rs,install.rs}` 负责独立操作锁、暂存、包校验接线、身份冲突、登记及恢复。`crates/me-project/src/{publish.rs,publish/guard.rs,paths.rs,lib.rs}` 提供独占重命名、无跟随的文件访问和同卷目录文件 ID。`hub_projects.ron` 原子替换是唯一正式提交点。
+- CLI／UI 共用 `preview`、`import`、`recover`。`check_manual_registration(&Catalog, &Install)` 供 `engine add` 在 Store 锁内复核。检查点 `Extracting`／`Verified` 可取消，`Renamed`／`Registered` 只用于观测。包指纹在流式校验完成时写入回执，载荷指纹在包清单解析完成时可用。
+- 复现命令为 `cargo test --locked --offline -q -p me-hub --bin me-hub --config profile.dev.package.me-hub.debug=1 --config profile.dev.package.me-project.debug=1 offline_install::tests`。测试使用真实 ZIP、解压校验、目录标识和原子登记。成功发布场景注入角色结果，损坏载荷与不可运行的角色文件经过真实导入入口。三处中断使用无窗口测试子进程直接退出，父进程重复调用恢复并比较登记文件字节。
+- **Windows 单包快检通过。** 在包校验候选 `bf57d80` 上 10 通过、0 失败。通过同载荷重压缩幂等、不同构建并存、登记写失败回滚、早到及迟到取消、三个中断点、可疑目录保全和重解析点隔离。主工作区回执 `tmp/docs-artifacts/testing-batches/hub-offline-install/subtask_a0135951/hub-offline-tests.log` 的 SHA-256 为 `47761f34f1d8da7eccab2051eefa5e5b14fd21279ebefdfb5130d1068b7287d9`。架构门禁通过。
+- 待固定双构建候选验证 HI-01～07，重点为真 Editor／CLI／Player 身份、真实包导入与匹配 Ready，以及 UI 进度、取消和恢复回执。
+
 ## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
 
 - 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。

@@ -17,7 +17,11 @@ pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, Pro
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
 #[cfg(any(windows, unix))]
 pub use paths::same_directory;
-pub use publish::{StagingDir, atomic_ron, unique_id};
+pub use publish::{StagingDir, atomic_ron, rename_exclusive, unique_id};
+#[cfg(any(windows, unix))]
+pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+#[cfg(any(windows, unix))]
+pub use paths::same_absolute_path;
 pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, print_engine_info};
 #[cfg(not(target_arch = "wasm32"))]
 pub use startup::StartupReporter;
