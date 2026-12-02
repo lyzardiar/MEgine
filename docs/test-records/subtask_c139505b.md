@@ -9,10 +9,17 @@
 
 ## 本次快速检查
 
+集成输入为几何提交 `30c1565` 和 CO-01～06 探针 `ec7fdf0`。本单将探针注册到 `me-physics` 后补充一例，总计 11 个固定步／零步探针。
+
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | 对 10 个任务 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>` | 语法解析通过，退出码 0。 |
 | `git diff --check` | 通过，退出码 0。 |
+| Git 提交门禁 | 架构检查与资产完整性检查均通过，退出码 0。 |
+| `git merge-tree --write-tree HEAD agentcrew/task_18adf617` | 几何与探针均进入父分支后预检通过，退出码 0。 |
+| 首次 `cargo check --locked --offline -p me-physics --tests --message-format=short` | 退出码 101。测试探针的环顶点转换改为返回自有缓冲后，两处调用仍按可复制的引用使用，产生 3 条编译诊断。已修正为借用缓冲。 |
+
+首检日志 `tmp/docs-artifacts/subtask_c139505b/check-initial.log` 的 SHA-256 为 `8fe524685463dff100e026593eb738f08c6993a1bbd54baab46dcf85fb2a49f0`。
 
 ## 待批次验证
 

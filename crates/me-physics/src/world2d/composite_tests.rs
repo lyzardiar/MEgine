@@ -178,7 +178,7 @@ fn co_01_slides_across_the_shared_edge_for_210_steps() {
         Collider2D { shape: ColliderShape2D::Ball { radius: 0.15 }, friction: 0.0, restitution: 0.0, ..Default::default() })).id();
     f0(&mut app);
     let rings = topology(&app, group, Some(4.0), 1, 0);
-    let ring = rings[0];
+    let ring = &rings[0];
     assert!(ring.len() >= 4);
     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         assert!(!((a.x - 2.0).abs() <= TOL && (b.x - 2.0).abs() <= TOL && (a.y - b.y).abs() > TOL), "published a shared-edge segment from {a:?} to {b:?}");
@@ -380,7 +380,7 @@ fn co_05_circle_and_both_capsule_axes_bound_the_inscribed_error_and_hit_the_pole
     let rings = topology(&app, group, None, 3, 0);
     let filter = QueryFilter2D::default();
     for (center, spine_axis, half_height, _) in fixtures {
-        let ring = rings.iter().copied().find(|ring| ring.iter().all(|p| (p.x - center.x).abs() < 2.0)).expect("outline near its analytic shape");
+        let ring = rings.iter().find(|ring| ring.iter().all(|p| (p.x - center.x).abs() < 2.0)).expect("outline near its analytic shape");
         assert!(ring.len() >= 16);
         let spine_end = spine_axis * half_height;
         let spine = Segment::new(-spine_end, spine_end);
