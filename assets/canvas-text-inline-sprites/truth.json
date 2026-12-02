@@ -18,11 +18,11 @@
     "IS-03": {"scene": "InlineLink", "steps": [
       {"name": "link", "actions": [],
        "expect": {"preferred":[46,48],"line_widths":[36,10],"baselines":[58,82],"sprite_boxes":[[60,46,16,12]],"hit_rects":[{"id":"reward","span":0,"line":0,"rect":[40,40,36,24]},{"id":"reward","span":0,"line":1,"rect":[40,64,10,24]}],"accessible_name":"中金币A","sprite_semantic_nodes":0,"events":[],"button_clicks":0,"pixels":[{"at":[67,52],"rgba":[20,24,32,255]}]}},
-      {"name": "transparent_hit", "actions": [["click",67,52]],
+      {"name": "transparent_hit", "reset_scene": true, "actions": [["click",67,52]],
        "expect": {"events":[{"kind":"click","id":"reward","span":0,"count":1}],"button_clicks":0}},
-      {"name": "outside_second_line", "actions": [["click",51,70]],
-       "expect": {"events":[],"button_clicks":0}},
-      {"name": "clipped_while_pressed", "actions": [["press",67,52],["set_rect_size","ProbeClip",20,96],["refresh"],["release",67,52]],
+      {"name": "outside_second_line", "reset_scene": true, "actions": [["click",51,70]],
+       "expect": {"events":[],"button_clicks":1}},
+      {"name": "clipped_while_pressed", "reset_scene": true, "actions": [["press",67,52],["set_rect_size","ProbeClip",20,96],["refresh"],["release",67,52]],
        "expect": {"events":[{"kind":"cancel","id":"reward","span":0,"reason":"ClippedOrMovedOut"}],"button_clicks":0}}
     ]},
     "IS-04": {"scene": "InlineLink", "steps": [
@@ -133,7 +133,7 @@
       {"name": "scroll_capture", "actions": [["focus_gained"],["press",350,270],["move",350,246],["release",350,246]],
        "expect": {"events":[{"kind":"cancel","id":"scroll_link","span":0,"reason":"ScrollCapture"}],"button_clicks":0}}
     ]},
-    "LK-09": {"scene": "LinkMatrix", "steps": [
+    "LK-09": {"scene": "LinkMatrixLegacy33", "steps": [
       {"name": "legacy", "actions": [["click",50,355],["click",180,355],["roundtrip_ron","Txt_LegacyLiteral"]],
        "expect": {"events":[],"button_clicks":0,"rendered_text":"<link=\"legacy_id\">旧版字面量</link>","hit_rects":[],"diagnostics":[],"ron_unchanged":true}}
     ]},

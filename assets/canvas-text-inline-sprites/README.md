@@ -1,11 +1,11 @@
 # Canvas 内联精灵与链接夹具
 
 内联精灵按 `docs/designs/canvas-text-inline-sprites.md` §5，链接按 `docs/designs/canvas-text-links.md` §4。
-`truth.json` 是离屏回放与断言的共同输入。IS 使用 320×180、640×360，探针物理坐标相同。LK 使用 1280×720、960×540，后一档指针坐标乘 0.75，保留小数；像素采样使用缩放后的整数下取整坐标。矩形和基线保留逻辑坐标。每个用例重置会话，只有同用例同场景或同 `resource_chain` 的步骤连续执行。场景切换重新加载，`refresh` 在下一动作前更新布局及资源。
+`truth.json` 是离屏回放与断言的共同输入。IS 使用 320×180、640×360，探针物理坐标相同。LK 使用 1280×720、960×540，后一档指针坐标乘 0.75，保留小数；像素采样使用缩放后的整数下取整坐标。矩形和基线保留逻辑坐标。每个用例重置会话，同场景或同 `resource_chain` 的步骤连续执行。`reset_scene: true` 要求执行该步骤前重载同一场景并清零事件和按钮计数。IS-03 的透明孔、行外点和按压后裁出各用独立会话。`refresh` 在下一动作前更新布局及资源。
 
 ## 准备与变异
 
-Python 使用 Pillow。准备 LK 副本还使用 fontTools，其中文字形继承 FA 的 `中` 矩形并补足测试文案字符，空格推进改为 10 px。IS 直接复制 FA 拉丁和 CJK 字体、侧车与 FontSettings，空格为 5 px。`meproject.ron` 与场景在复制字体后可供 CLI、Editor 和 Player 共用。
+Python 使用 Pillow。准备 LK 副本还使用 fontTools，其中文字形继承 FA 的 `中` 矩形并补足测试文案字符，空格推进改为 10 px。活跃场景 `LinkMatrix` 写 v34，LK-09 从原始 v33 字节的 `LinkMatrixLegacy33` 加载字面量对照。IS 直接复制 FA 拉丁和 CJK 字体、侧车与 FontSettings，空格为 5 px。`meproject.ron` 与场景在复制字体后可供 CLI、Editor 和 Player 共用。
 
 ```powershell
 $out = 'tmp/docs-artifacts/canvas-text-inline-sprites'
@@ -40,5 +40,3 @@ python -B scripts/verify-canvas-inline-sprites.py mutate $project wrong-guid
 ```powershell
 python -B scripts/verify-canvas-inline-sprites.py verify --editor "$out/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 ```
-
-当前基线 `40474d1` 尚无内联精灵及链接组件接口。场景把待集成字段集中在 `UiText` 的 `inline_sprites_enabled`、`inline_sprite_bindings` 和 `ui_text_links`，候选回放器按最终序列化契约接线。
