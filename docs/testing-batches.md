@@ -99,6 +99,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 定向命令为 `cargo test -q --locked -p me-scene --lib format::`，覆盖 RON／BIN、旧档、Prefab 字段、跨 World 复制粘贴、Play 快照、Undo／Redo 与非法输入零事务。实测 167 通过、0 失败，含共用 `InlineLink` 读回和 LK-09 旧 RON 字节一致。日志 `tmp/docs-artifacts/canvas-text-inline-sprites/scene-format-tests.log` 的 SHA-256 为 `e15167903b5cc58dbc0d09a2d5b6f95cb101baef516ba449ec3be1838eb1353b`。
 - **待固定候选离屏验证。** 由后续任务完成 Inspector、共享布局、读屏语义与 Cook 接线，合流后在固定 Editor、Player 和隔离包复核 IS-06 与 LK-01～10。原始证据存 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
 
+## Canvas 内联精灵｜200 px Inspector 无头输入验收（`subtask_4212d23a`）
+
+- 入口位于 `crates/me-editor/src/headless_canvas.rs`，回放与报告位于 `headless_canvas/inline_sprite_authoring.rs` 及其 `replay.rs`。按 [作者入口规格 §3](designs/canvas-text-inline-sprites.md#3-朗读语义与作者入口) 用真实布局、滚轮、鼠标按放、IME 和快捷键回放。覆盖切片定位与选取、插入及字段的单笔 Undo／Redo、非法及同值零笔、删片后诊断换行与原引用保留、重绑／清空、Play／Pause 只读与 Stop 恢复。
+- 本地复跑用新目录执行 `cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=short -- --nographics --verify-inline-sprite-inspector tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/<run>`。探针复制 `assets/canvas-text-inline-sprites/`，仅变异输出目录内的工程侧车，报告 `inline-sprite-inspector.json` 记录退出码、检查点和命中坐标。需配套 Inspector 表单、命令及资源反馈合流。
+- **待验收**，本单按单包 Debug 验证，固定同源 Release 的 Editor Game／Player／独立包由 `task_57e18577` 验收。
+
 ## 2D 多边形碰撞体顶点编辑 UE（`task_433d9451`）
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
