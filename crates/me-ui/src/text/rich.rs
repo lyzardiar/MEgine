@@ -1,6 +1,6 @@
 use super::{CachedLayout, CanvasRichTextItem, CanvasTextStyle, TextEngine, TextRun, canvas_mode, line_width};
 use crate::{ParsedRichText, RichTextRun};
-use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics};
+use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::{ops::Range, sync::Arc};
 
@@ -31,7 +31,14 @@ impl RichTextGlyph {
 pub(crate) struct RichShape<'a> {
     pub(super) styles: &'a [RichTextRun],
     pub(super) canvas: super::CanvasTextLayout,
-    min_line_height: f32,
+    pub(super) min_line_height: f32,
+    pub(super) explicit_visible: bool,
+}
+
+pub(super) fn canvas_wrap(width_limit: bool, rich: Option<RichShape<'_>>) -> Wrap {
+    // cosmic-text 0.19's unwrapped path drops the leading span when its
+    // direction opposes the paragraph. An unlimited wrap budget keeps it.
+    if width_limit || rich.is_some_and(|rich| rich.explicit_visible) { Wrap::WordOrGlyph } else { Wrap::None }
 }
 
 impl RichShape<'_> {
@@ -60,8 +67,12 @@ impl RichShape<'_> {
 impl TextEngine {
     /// Shape parsed text once for drawing, measurement and visible-scalar geometry.
     pub fn shape_canvas_rich_text(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>) -> Arc<CachedLayout> {
+        self.shape_canvas_rich_text_mode(parsed, run, style, false)
+    }
+
+    pub(super) fn shape_canvas_rich_text_mode(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>, explicit_visible: bool) -> Arc<CachedLayout> {
         let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(run.font_size, style.layout, false, false) else { unreachable!() };
-        let rich = RichShape { styles: parsed.styles(), canvas: style.layout, min_line_height: f32::from_bits(line_height_bits) };
+        let rich = RichShape { styles: parsed.styles(), canvas: style.layout, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
         let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
         self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich), inline)
     }

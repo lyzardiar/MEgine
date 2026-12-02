@@ -1,0 +1,192 @@
+use super::*;
+use crate::{CanvasVisibleAtomKind, CanvasVisibleOverflow::*, CanvasVisibleText, InlineSpriteBinding, ParsedRichText, hit_link, parse_rich_text, parse_rich_text_with_sprites};
+
+fn fixed_fonts() -> TextEngine {
+    let primary = face_key(1, 0);
+    let cjk = face_key(2, 0);
+    canvas_fonts(vec![
+        make_face(primary, "ABCDe. …אבגדהוז1234", 500, 500, 800, 200, 400),
+        make_face(cjk, "中👩💻🇨🇳", 1000, 500, 800, 200, 400),
+    ], vec![primary, cjk])
+}
+
+fn visible(engine: &mut TextEngine, parsed: &ParsedRichText, [width, height]: [f32; 2], overflow: crate::CanvasVisibleOverflow, wrap: bool, align: TextAlign) -> CanvasVisibleText {
+    let mut style = query(&[]);
+    style.layout = CanvasTextLayout { line_height_scale: 1.2, wrap, ..CANVAS };
+    let rect = UiRect { x: 40.0, y: 40.0, width, height };
+    engine.shape_canvas_visible_text(Some(parsed), TextRun { rect, align, ..run(parsed.text(), width) }, style, overflow)
+}
+
+fn atoms(text: &ParsedRichText, visible: &crate::CanvasVisibleLine) -> String {
+    visible.atoms.iter().map(|atom| &text.text()[atom.source_bytes.clone()]).collect()
+}
+
+#[test]
+fn canvas_overflow_to02_clip_and_intrinsic_measurement() {
+    let mut engine = fixed_fonts();
+    let text = parse_rich_text("A中B");
+    let clip = visible(&mut engine, &text, [25.0, 24.0], Clip, false, TextAlign::Left);
+    assert_eq!(clip.intrinsic_size(), [40.0, 24.0]);
+    assert_eq!(atoms(&text, &clip.lines()[0]), "A中B");
+    assert!(clip.lines()[0].marker.is_none());
+    near(clip.layout().metrics.width, 40.0);
+    let repeated = visible(&mut engine, &text, [25.0, 24.0], Clip, false, TextAlign::Left);
+    assert!(std::ptr::eq(clip.lines(), repeated.lines()));
+    let linked = parse_rich_text("<link=a>A</link>中B");
+    let linked = visible(&mut engine, &linked, [25.0, 24.0], Clip, false, TextAlign::Left);
+    assert_eq!(linked.link_segments(1.0).len(), 1);
+    let cut = visible(&mut engine, &text, [25.0, 24.0], Ellipsis, false, TextAlign::Left);
+    assert_eq!(cut.intrinsic_size(), clip.intrinsic_size());
+    let line = &cut.lines()[0];
+    assert_eq!(atoms(&text, line), "A");
+    assert_eq!(line.marker, Some(UiRect { x: 50.0, y: 40.0, width: 10.0, height: 24.0 }));
+    near(line.baseline, 58.0);
+    assert_eq!(cut.layout().runs[0].rich_glyphs.len(), 1);
+    assert_eq!(cut.layout().runs[0].glyphs.len(), 2);
+    let full = visible(&mut engine, &text, [40.0, 24.0], Ellipsis, false, TextAlign::Left);
+    assert_eq!(atoms(&text, &full.lines()[0]), "A中B");
+    assert!(full.lines()[0].marker.is_none());
+    let mut style = query(&[]);
+    style.layout.wrap = false;
+    let plain = engine.shape_canvas_visible_text(None, run(r"\<size=20>", 500.0), style, Clip);
+    assert_eq!(plain.lines()[0].source_bytes, 0..r"\<size=20>".len());
+}
+
+#[test]
+fn canvas_overflow_to03_whole_graphemes_and_partial_links() {
+    let mut engine = fixed_fonts();
+    let text = parse_rich_text("A<link=partial>e</link>\u{301}中");
+    for (width, expected) in [(29.0, "A"), (30.0, "Ae\u{301}")] {
+        let cut = visible(&mut engine, &text, [width, 24.0], Ellipsis, false, TextAlign::Left);
+        assert_eq!(atoms(&text, &cut.lines()[0]), expected);
+        assert!(cut.link_segments(1.0).is_empty());
+    }
+    for cluster in ["👩‍💻", "🇨🇳", "A\u{fe0f}"] {
+        let text = parse_rich_text(&format!("{cluster}AB"));
+        let original = visible(&mut engine, &text, [100.0, 24.0], Clip, false, TextAlign::Left);
+        assert_eq!(original.lines()[0].atoms[0].source_bytes, 0..cluster.len());
+        let boundary = original.lines()[0].atoms[0].rect.width + 10.0;
+        for (width, expected) in [(boundary - 1.0, ""), (boundary + 1.0, cluster)] {
+            let cut = visible(&mut engine, &text, [width, 24.0], Ellipsis, false, TextAlign::Left);
+            assert_eq!(atoms(&text, &cut.lines()[0]), expected);
+            assert!(cut.lines()[0].marker.is_some());
+        }
+    }
+}
+
+#[test]
+fn canvas_overflow_to03_reshapes_crossing_ligature_and_keeps_longest_prefix() {
+    let text = parse_rich_text("fiAB");
+    let key = face_key(1, 0);
+    for (advance, width, expected, first_glyph) in [(1000, 20.0, "f", b'f'), (250, 15.0, "fi", b'F')] {
+        let font = make_face_with_ligature(key, "fiFAB. …", 500, 500, 750, 250, 400, Some(advance));
+        let mut engine = canvas_fonts(vec![font], vec![key]);
+        let original = visible(&mut engine, &text, [100.0, 24.0], Clip, false, TextAlign::Left);
+        assert_eq!(original.layout().runs[0].rich_glyphs[0].char_range, 0..2);
+        let cut = visible(&mut engine, &text, [width, 24.0], Ellipsis, false, TextAlign::Left);
+        assert_eq!(atoms(&text, &cut.lines()[0]), expected);
+        assert_eq!(cut.layout().runs[0].rich_glyphs[0].char_range, 0..expected.len());
+        assert_eq!(cut.layout().runs[0].glyphs[0].0.glyph_id, u16::from(first_glyph) - 31);
+    }
+}
+
+#[test]
+fn canvas_overflow_to04_rtl_digits_and_visual_fragments() {
+    let mut engine = fixed_fonts();
+    for (source, width, expected) in [("אבגד", 30.0, "בא"), ("אב12גד", 50.0, "12בא"), ("12אבגד", 30.0, "12"), ("אב<link=mixed>ג1</link>2דהוז", 80.0, "הד12גבא")] {
+        let text = parse_rich_text(source);
+        let cut = visible(&mut engine, &text, [width, 24.0], Ellipsis, false, TextAlign::Right);
+        let line = &cut.lines()[0];
+        assert!(line.rtl);
+        assert_eq!(atoms(&text, line), expected);
+        assert_eq!(line.marker.unwrap().x, 40.0);
+        if !text.links().is_empty() {
+            let hits = cut.link_segments(1.0);
+            assert_eq!(hits.iter().map(|hit| [hit.rect.x, hit.rect.width]).collect::<Vec<_>>(), [[70.0, 10.0], [90.0, 10.0]]);
+            assert!(hit_link(&hits, [85.0, 52.0]).is_none());
+        }
+    }
+    let text = parse_rich_text("Aאבגדה");
+    let cut = visible(&mut engine, &text, [40.0, 24.0], Ellipsis, false, TextAlign::Left);
+    assert_eq!(atoms(&text, &cut.lines()[0]), "Aבא");
+    near(cut.lines()[0].marker.unwrap().x, 70.0);
+    let text = parse_rich_text("\u{202e}AB\u{202c}中");
+    let cut = visible(&mut engine, &text, [30.0, 24.0], Ellipsis, false, TextAlign::Left);
+    assert_eq!(atoms(&text, &cut.lines()[0]), "BA");
+    assert!(!cut.lines()[0].rtl);
+    near(cut.lines()[0].marker.unwrap().x, 60.0);
+}
+
+#[test]
+fn canvas_overflow_to05_sprite_source_range_and_marker_has_no_link() {
+    let mut engine = fixed_fonts();
+    let source = "A<link=claim>中<sprite=coin>B</link><link=extra>C</link>";
+    let text = parse_rich_text_with_sprites(source, &[InlineSpriteBinding { key: "coin", width_em: 0.8, height_em: 0.6, alt: "金币" }]);
+    for (width, with_sprite, advance) in [(48.0, false, 20.0), (56.0, true, 36.0)] {
+        let cut = visible(&mut engine, &text, [width, 24.0], Ellipsis, false, TextAlign::Left);
+        let line = &cut.lines()[0];
+        assert_eq!(atoms(&text, line), if with_sprite { "A中\u{fffc}" } else { "A中" });
+        assert_eq!(line.atoms.iter().any(|atom| atom.kind == CanvasVisibleAtomKind::InlineSprite(0)), with_sprite);
+        assert_eq!(!cut.layout().runs[0].inline.is_empty(), with_sprite);
+        assert_eq!(cut.link_segments(1.0).iter().map(|hit| (hit.span_index, hit.rect.x, hit.rect.width)).collect::<Vec<_>>(), [(0, 50.0, advance)]);
+        let marker = line.marker.unwrap();
+        assert!(hit_link(&cut.link_segments(1.0), [marker.x + 1.0, 52.0]).is_none());
+        assert_eq!(text.semantic_text(), "A中金币BC");
+        if with_sprite {
+            let sprite = &cut.layout().runs[0].inline[0];
+            let sprite = sprite.aligned(&text, 0, 40.0, 40.0).unwrap();
+            assert_eq!(sprite.rect, UiRect { x: 70.0, y: 46.0, width: 16.0, height: 12.0 });
+            assert_eq!(&source[sprite.source_range], "<sprite=coin>");
+        }
+    }
+}
+
+#[test]
+fn canvas_overflow_to06_whole_lines_aligned_clip_wrap_and_empty() {
+    let mut engine = fixed_fonts();
+    let text = parse_rich_text("A中\n<link=line>B</link>\nC");
+    for (height, expected) in [(48.0, vec!["A中", "B"]), (47.0, vec!["A中"]), (23.0, vec![])] {
+        let cut = visible(&mut engine, &text, [40.0, height], Ellipsis, false, TextAlign::Left);
+        assert_eq!(cut.intrinsic_size(), [30.0, 72.0]);
+        assert_eq!(cut.lines().iter().map(|line| atoms(&text, line)).collect::<Vec<_>>(), expected);
+        if let Some(line) = cut.lines().last() { near(line.marker.unwrap().y, 40.0 + 24.0 * (expected.len() - 1) as f32); }
+    }
+    let clip = visible(&mut engine, &text, [40.0, 30.0], Clip, false, TextAlign::Left);
+    let hits = clip.link_segments(1.0);
+    assert_eq!(hits[0].rect, UiRect { x: 40.0, y: 64.0, width: 10.0, height: 6.0 });
+    assert!(hit_link(&hits, [45.0, 69.0]).is_some());
+    assert!(hit_link(&hits, [45.0, 70.0]).is_none());
+    for width in [0.0, f32::NAN] {
+        let cut = visible(&mut engine, &text, [width, 48.0], Clip, false, TextAlign::Left);
+        assert_eq!(cut.layout().metrics.line_count, 0);
+    }
+    let no_marker = visible(&mut engine, &text, [9.0, 24.0], Ellipsis, false, TextAlign::Left);
+    assert!(no_marker.lines()[0].atoms.is_empty() && no_marker.lines()[0].marker.is_none());
+    let sprite = parse_rich_text_with_sprites("A中<sprite=coin>B", &[InlineSpriteBinding { key: "coin", width_em: 0.8, height_em: 0.6, alt: "" }]);
+    let wrap = visible(&mut engine, &sprite, [45.0, 24.0], Ellipsis, true, TextAlign::Left);
+    assert_eq!(atoms(&sprite, &wrap.lines()[0]), "A中");
+    assert_eq!(wrap.intrinsic_size(), [56.0, 48.0]);
+    let tall = parse_rich_text_with_sprites("A\n<sprite=coin>", &[InlineSpriteBinding { key: "coin", width_em: 0.8, height_em: 2.0, alt: "" }]);
+    let cut = visible(&mut engine, &tall, [45.0, 48.0], Ellipsis, false, TextAlign::Left);
+    assert_eq!(cut.lines().len(), 1);
+    assert!(cut.lines()[0].marker.is_some());
+    assert!(cut.intrinsic_size()[1] > 48.0);
+}
+
+#[test]
+fn canvas_overflow_to06_marker_fallback_and_block_alignment() {
+    let key = face_key(1, 0);
+    let text = parse_rich_text("A  B\nC");
+    for (coverage, marker_width, glyph_count) in [("ABC. ", 30.0, 3), ("ABC ", 10.0, 1)] {
+        let mut engine = canvas_fonts(vec![make_face(key, coverage, 500, 500, 800, 200, 400)], vec![key]);
+        let mut style = query(&[]);
+        style.layout = CanvasTextLayout { line_height_scale: 1.2, vertical: TextAlignV::Bottom, wrap: false, ..CANVAS };
+        let width = marker_width + 10.0;
+        let rect = UiRect { height: 35.0, ..run(text.text(), width).rect };
+        let cut = engine.shape_canvas_visible_text(Some(&text), TextRun { rect, ..run(text.text(), width) }, style, Ellipsis);
+        assert_eq!(atoms(&text, &cut.lines()[0]), "A");
+        assert_eq!(cut.lines()[0].marker, Some(UiRect { x: 10.0, y: 11.0, width: marker_width, height: 24.0 }));
+        assert_eq!(cut.layout().runs[0].glyphs.len(), 1 + glyph_count);
+        assert_eq!(cut.layout().runs[0].rich_glyphs.len(), 1);
+    }
+}
