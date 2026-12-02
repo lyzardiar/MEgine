@@ -16,7 +16,7 @@
 
 - `cargo check -p me-ui-bridge --message-format=short` 退出 `0`。复用共享 `target/`，本地按路由契约临时注册和导出模块。检查报告待接线的路由方法共 4 条未使用警告。
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout <五个 Rust 变更文件>` 语法解析退出 `0`，沿用文件原格式。
-- `cargo test -q -p me-ui-bridge --lib canvas_scrollbar::tests::scrollbar_same_frame_geometry_and_axis_sync -- --exact` 首次退出 `1`，测试模块缺少 `UiImage` 导入。已补齐导入并加 `--message-format=short` 提交同一用例，重跑结果待补录。
-- 单测 `scrollbar_same_frame_geometry_and_axis_sync` 覆盖 SB-01（100／400、25%、位移 150 px）、SB-03（常规与 fitted 容纳／恢复）、互不干扰的轴、镜像、手柄作者字段、半开／裁剪边界与 Missing 稳定 ID。
+- `cargo test -q -p me-ui-bridge --lib canvas_scrollbar::tests::scrollbar_same_frame_geometry_and_axis_sync -- --exact` 首次退出 `1`，测试模块缺少 `UiImage` 导入。补齐后用 `cargo test -q -p me-ui-bridge --message-format=short --lib canvas_scrollbar::tests::scrollbar_same_frame_geometry_and_axis_sync -- --exact` 重跑，退出 `0`，1 通过、0 失败、102 筛除。两次均按路由契约在本地临时注册模块。
+- SB-01 实测视口 `100 px`、内容 `400 px` 时手柄占 `25%`，设为中点后，目标轴位移 `150 px`。SB-03 在常规及 fitted 路径均通过 `400 → 250 → 80 → 400 px` 的缩放、容纳和恢复断言，位移为 `150 → 75 → 0 → 0 px`。同时通过轴隔离、同轴镜像、手柄作者字段、半开边界、旋转裁剪、零长手柄及 Missing 稳定 ID 断言。
 - 批次候选仍需验证真实输入、捕获取消、运行绘制与双端一致性。该测试用例直接调用共享设值入口。
 - 本次局部验证仅产生命令行输出，未生成抓帧或运行产物。
