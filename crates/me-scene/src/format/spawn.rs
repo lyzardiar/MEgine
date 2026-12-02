@@ -172,7 +172,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
     if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
-    if let Some(collider) = rec.collider_2d { cmd.insert(collider); }
+    if let Some(collider) = &rec.collider_2d { cmd.insert(collider.clone()); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d { cmd.insert(collider); }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
