@@ -6245,6 +6245,13 @@ QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应�
 - 合入 `838195f` 后，`cargo check --locked --offline -p me-cli --message-format=short` 退出 0，`cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs --message-format=short` 复跑 1/1 通过。首次单测命中旧的 `me-platform` 增量产物，刷新单包输入时间戳后通过。日志在 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/merge-838195f/`。APK 和设备回执沿用原生候选 `242dcff` 的实测。
 - 主线随后推进到 `17fc6d5`。以最新主线台账为底稿，将完整 Android 章节移至动画生产记录旁，保留主线所有条目。刷新 `me-asset` 和 `me-platform` 的增量输入后，重跑同一 `me-cli` 检查及 Android F0／F1 单测，均退出 0，单测 1/1 通过。日志在 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/merge-17fc6d5/`。
 
+## Prefab 变体｜Android 首帧对照与定向修正（`task_0eb24604`）
+
+- 复用 `task_1437de99` 的 PV-06 Release APK 和两份设备回执。普通对照是在同一 APK 内替换同版 `MSCENE36` 启动场景和对应索引校验值，场景仅含正交 Camera 与普通 Sprite。V1／V2 证书和原生库逐字节等同，16 KB 对齐校验通过。PV-06 APK SHA-256 `8a01056c8e956915072f8dc4965f073091713c216046775d33abcde47291de40`，对照 APK SHA-256 `b21bb0257547419035fd7d8da81f6c276d4a544df191f29368e2cd2b4a839905`。
+- 同一 `MEgine_PV_QA_1437` API 36 x86_64 AVD 用两种无头配置各跑普通场景和 PV-06。每次 `adb -s <serial> install -r -t <apk>`、`adb -s <serial> shell am start -W -n com.mengine.prefab_variant_replay/com.mengine.player.MEngineActivity` 与 `adb -s <serial> logcat -d -s MEnginePlayer:V` 都退出 0，四次首帧门禁均退出 1。两种场景都完成恢复、初始化和表面取得，最后阶段为 `frame_submit`。`-gpu host` 的 Vulkan 在 `vulkan.ranchu.so` 的 `on_vkQueueSubmit` 空指针崩溃，`-gpu host -feature -Vulkan` 的 GLES 由 `me-gpu-ordered-quad-pipeline` 报同纹理多采样器验证失败。未观察到 `Ready` 或成品首帧，失败在各后端内均随同一共享路径复现。
+- `crates/me-gpu/src/ordered_quad.rs` 将 GLES 的 nearest 普通与显式 LOD 采样统一绑定到专用视图。定向测试使用 `cargo test --locked --offline -q -p me-gpu --lib --message-format=short ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_samplers`，用 Naga GLES writer 检查 `fs_main` 和 `fs_mask`。风险集中在 GLES Quad 合成与模板遮罩。原 QA `task_1437de99` 使用包含本修正的正式 APK，在该 AVD 的 `-gpu host -feature -Vulkan` 路径重跑 PV-06，门禁要求 `Ready`、目标启动场景、`rendered_frames >= 1` 及设备截图确认有效画面。宿主 Vulkan 另用可用 arm64 真机或修复后的 AVD 驱动复核。
+- 实际 AVD 启动参数、四组设备回执及阶段／崩溃日志在 `tmp/docs-artifacts/testing-batches/prefab-variants/task_0eb24604/`。对照汇总 `comparison.json` 的 SHA-256 为 `28ab4ac9c098a4a2b8b0cb7a40afa292c3c0bbd89feba87991a381d0463f61b8`。
+
 ## 动画片段事件接入 WebGPU 生产导出（`task_c70de63c`）
 
 - 集成基线 `59977ba` 包含 WebGPU 生产运行时 `85ae498` 及签收 `c370012`。合入 `bbf527e`、`83ebcc8`、`8d91477`、`a83e7c2`，补齐 `crates/me-script/src/loader{.rs,/event_methods.rs}` 的原方法索引。主要路径为 `crates/me-{base,anim,asset,scene,script,editor,player,cli,web-player}/`、`assets/animation-clip-events/` 和 `scripts/verify-webgpu-animation-events.py`。原夹具目录树指纹为 `1d979cc0b57d281d87dee0c894b0d467250468db`。

@@ -347,6 +347,13 @@ pub fn needs_srgb_encoding(format: wgpu::TextureFormat) -> bool {
     matches!(format, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)
 }
 
+fn gles_ordered_quad_shader(shader: &str) -> String {
+    // GLES combines each texture view with one sampler, including explicit LOD samples.
+    let shader = shader.replace("sprite_tex, nearest_clamp,", "sprite_nearest_tex, nearest_clamp,")
+        .replace("normal_tex, nearest_clamp,", "normal_nearest_tex, nearest_clamp,");
+    format!("{DIRECTIONAL_BASIS_WGSL}\n@group(1) @binding(4) var sprite_nearest_tex: texture_2d<f32>;\n@group(3) @binding(4) var normal_nearest_tex: texture_2d<f32>;\n{shader}")
+}
+
 impl OrderedQuadRenderer {
     pub fn new(gpu: &GpuDevice, format: wgpu::TextureFormat, textures: &BindlessTextureTable) -> Self {
         let shader = include_str!("ordered_quad.wgsl");
@@ -360,9 +367,7 @@ impl OrderedQuadRenderer {
                 .replace("textureLoad(normal_tex,", "textureLoad(normal_tex[in.normal_params.x],");
             format!("enable wgpu_binding_array;\n{DIRECTIONAL_BASIS_WGSL}\n{bindless}")
         } else if textures.split_sampler_views {
-            let gl = shader.replace("textureSampleGrad(sprite_tex, nearest_clamp,", "textureSampleGrad(sprite_nearest_tex, nearest_clamp,")
-                .replace("textureSampleGrad(normal_tex, nearest_clamp,", "textureSampleGrad(normal_nearest_tex, nearest_clamp,");
-            format!("{DIRECTIONAL_BASIS_WGSL}\n@group(1) @binding(4) var sprite_nearest_tex: texture_2d<f32>;\n@group(3) @binding(4) var normal_nearest_tex: texture_2d<f32>;\n{gl}")
+            gles_ordered_quad_shader(shader)
         } else {
             format!("{DIRECTIONAL_BASIS_WGSL}\n{shader}")
         };
@@ -547,4 +552,20 @@ fn effect_texture_binding(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::RenderPassTimestampWrites<'_>>, Option<&mut dyn OrderedDrawObserver>) {
     trace.map_or(("me-gpu-quad-batch-pass", None, None), |trace| (trace.label, trace.writes, Some(trace.draws)))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_samplers() {
+    use wgpu::naga::{ShaderStage, back::glsl, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
+
+    let shader = gles_ordered_quad_shader(include_str!("ordered_quad.wgsl"));
+    let module = wgsl::parse_str(&shader).expect("ordered quad WGSL");
+    let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).expect("valid ordered quad shader");
+    let options = glsl::Options::default();
+    for entry in ["fs_main", "fs_mask"] {
+        let pipeline = glsl::PipelineOptions { shader_stage: ShaderStage::Fragment, entry_point: entry.into(), multiview: None };
+        glsl::Writer::new(String::new(), &module, &info, &options, &pipeline, Default::default()).unwrap()
+            .write().unwrap_or_else(|error| panic!("{entry}: {error}"));
+    }
 }
