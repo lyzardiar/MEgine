@@ -4,6 +4,11 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## Canvas 内联精灵｜共享富文本布局（`subtask_1f426e9e`）
+
+- `crates/me-ui/src/{lib,rich_text,text}.rs` 和 `crates/me-ui/src/text/{canvas,rich,inline,inline_tests}.rs` 提供同源解析、原子折行、基线、链接分片和替代朗读。单包定向命令为 `cargo test -q -p me-ui --lib -- inline_sprites canvas_text_links`。
+- **待集成批次验证。** 按[内联精灵规格](designs/canvas-text-inline-sprites.md)联验 IS-01～06 与 LK-01～10。关注 Bridge 裁剪后透明孔命中、掉页／回退恢复时几何与读屏名称、Editor Game／Player／独立包一致性。证据目录为 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
+
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
 
 - 在 `rewrite/v2@9c2f9e3` 上确认四个子单均已合流，涵盖 `crates/me-editor/src/{script_hot_reload,script_debug_ui,script_ui_state,inspector_script,headless_script_hot_reload}*`、Play／Stop 与 Console 接线，以及 `crates/me-script/src/{hot_reload,debug_control,debug_hook,debug_protocol,diagnostics,lib}.rs`。集成 Editor 直接注册 `--verify-script-hot-reload`。
