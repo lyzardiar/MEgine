@@ -4,6 +4,11 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, unix))]
+mod guard;
+#[cfg(any(windows, unix))]
+pub use guard::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+
 pub fn unique_id() -> Result<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|err| ProjectError::new("RandomUnavailable", err.to_string()))?;
@@ -48,7 +53,12 @@ impl Drop for StagingDir {
 
 pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let stage = StagingDir::new(parent)?;
+    atomic_ron_in(path, parent, value, replace)
+}
+
+/// Atomically publish using a scratch directory on the same volume as `path`.
+pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
+    let stage = StagingDir::new(scratch)?;
     let temporary = stage.path().join("data.ron");
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
         .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
@@ -57,13 +67,33 @@ pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<
         file.write_all(encode.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        if replace { fs::rename(&temporary, path) } else { rename_exclusive(&temporary, path) }
+        if replace { replace_file(&temporary, path) } else { rename_exclusive(&temporary, path) }
     };
     write().map_err(|err| ProjectError::at("WriteFailed", path, err))
 }
 
 #[cfg(windows)]
-pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+fn replace_file(source: &Path, target: &Path) -> io::Result<()> {
+    use std::{thread, time::Duration};
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+
+    // A short-lived Windows file handle can temporarily block replacement.
+    for _ in 0..5 {
+        match fs::rename(source, target) {
+            Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)) => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+    fs::rename(source, target)
+}
+
+#[cfg(not(windows))]
+fn replace_file(source: &Path, target: &Path) -> io::Result<()> { fs::rename(source, target) }
+
+#[cfg(windows)]
+pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
@@ -86,7 +116,7 @@ pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let (source, target) = (CString::new(source.as_os_str().as_bytes())?, CString::new(target.as_os_str().as_bytes())?);
@@ -99,7 +129,7 @@ pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
+pub fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "exclusive rename unavailable"))
 }
 
