@@ -296,6 +296,8 @@ flowchart LR
 | DESK-AT-03 | 聚焦 `TileCreateName`，用 Windows 中文输入法进入预编辑。记录候选窗相对字段的位置，按 Esc 检查预编辑取消、弹窗保持，再选字确认。 | 未执行。需要系统中文 IME 与原生焦点。 |
 | DESK-AT-04 | 在 `100%` 与 `150%`／`200%` 显示器之间双向拖移窗口，记录每次迁移前后实际 DPI、窗口大小和 200 px 逻辑栏宽。点击 5 枚预览按钮中心与动画角标处的 Palette 条目，检查裁切及角标清晰度。 | 未执行。需要混合 DPI 显示器与真实窗口迁移。 |
 
+**退回复验准备。** 同指纹 `e44e3e4` Release Editor 用 `--project <隔离工程> --scene assets/tilemap-animated-tiles/scenes/Main.mscene.ron --hub-result <回执> --nographics` 启动，退出 `0` 并返回 Editor Ready，25 个夹具文件指纹保持。AT-01～12 沿用签收回执。当前会话仅具备无头验收条件，真实拖放与滚动、窗口化双预览、中文 IME、混合 DPI 命中四项仍未采证。 [现场准备回执][at-desk-preflight]
+
 [at-native-candidate]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/candidate.json
 [at-native-final]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/receipt.json
 [at-native-at06]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_b6654b4e/retest-e44e3e4/at06-receipt.json
@@ -307,3 +309,4 @@ flowchart LR
 [at-native-fixture]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/native-fixture/meproject.ron
 [at-native-zip]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/native-fixture-e44e3e4.zip
 [at-native-index]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json
+[at-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/producer-recheck/desktop-preflight.json
