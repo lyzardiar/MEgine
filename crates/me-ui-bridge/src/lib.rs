@@ -23,6 +23,8 @@ mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
 mod canvas_inline_sprites;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_inline_sprite_replay;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
@@ -66,6 +68,7 @@ mod canvas_tests;
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 pub mod canvas_stack_probe;
+pub mod canvas_aspect_ratio_probe;
 #[cfg(test)]
 mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;

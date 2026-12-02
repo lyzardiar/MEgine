@@ -192,6 +192,9 @@ pub struct QuadSourceSpan {
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_slice_id: u32,
     pub sprite_sort_key: Option<crate::sprite_pass::SpriteSortKey>,
+    /// Lightmap slice encoded in the submitted instances, when lighting is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightmap_slice: Option<u8>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

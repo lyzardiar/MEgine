@@ -1,6 +1,7 @@
 //! AR-08 / AR-UE-01,04 through the real workspace and offscreen Game view.
 
 mod input;
+mod scene;
 
 use super::auto_layout::{click, history, redo, select, undo};
 use super::content_fit::{frame, set_narrow_inspector, sync};
@@ -50,7 +51,7 @@ fn verify_workspace(output: &Path) -> VerifyResult {
         Ok(result) => result.err().map(|err| err.to_string()),
         Err(panic) => Some(panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("assertion failed").to_owned()),
     };
-    let receipt = json!({ "cases": ["AR-08", "AR-UE-01", "AR-UE-04"], "window": WINDOW, "game": GAME,
+    let receipt = json!({ "cases": ["AR-08", "AR-UE-01", "AR-UE-02", "AR-UE-03", "AR-UE-04"], "window": WINDOW, "game": GAME,
         "inspector_target_px": 200, "passed": error.is_none(), "error": error, "checks": checks });
     fs::write(output.join(REPORT), serde_json::to_vec_pretty(&receipt)?)?;
     if let Some(error) = error { return Err(format!("{error}; see {}", output.join(REPORT).display()).into()); }
@@ -78,22 +79,27 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
 
     let baseline = history(&editor).undo_len();
     input::narrow(&mut editor, output, checks)?;
+    scene::enable(&mut editor);
     state(&mut editor, checks, "Fit", Mode::FitInParent, RATIO, AUTHOR_RECT, FIT_SIZE, baseline);
     input::effective(&mut editor, checks, "Fit", FIT_SIZE, [false; 2]);
     pixels(&mut editor, output, checks, "fit", false)?;
+    scene::record(&mut editor, output, checks, "ar-ue-02-fit", scene::Expected::parent(FIT_SIZE))?;
 
     input::confirm_envelope(&mut editor, checks, baseline);
     state(&mut editor, checks, "Envelope", Mode::EnvelopeParent, RATIO, AUTHOR_RECT, ENVELOPE_SIZE, baseline + 1);
     input::effective(&mut editor, checks, "Envelope", ENVELOPE_SIZE, [false; 2]);
     pixels(&mut editor, output, checks, "envelope", true)?;
+    scene::record(&mut editor, output, checks, "ar-ue-02-envelope", scene::Expected::parent(ENVELOPE_SIZE))?;
     undo(&mut editor);
     state(&mut editor, checks, "Undo", Mode::FitInParent, RATIO, AUTHOR_RECT, FIT_SIZE, baseline);
     input::effective(&mut editor, checks, "Undo", FIT_SIZE, [false; 2]);
     pixels(&mut editor, output, checks, "undo", false)?;
+    scene::record(&mut editor, output, checks, "ar-ue-04-mode-undo", scene::Expected::parent(FIT_SIZE))?;
     redo(&mut editor);
     state(&mut editor, checks, "Redo", Mode::EnvelopeParent, RATIO, AUTHOR_RECT, ENVELOPE_SIZE, baseline + 1);
     input::effective(&mut editor, checks, "Redo", ENVELOPE_SIZE, [false; 2]);
     pixels(&mut editor, output, checks, "redo", true)?;
+    scene::record(&mut editor, output, checks, "ar-ue-04-mode-redo", scene::Expected::parent(ENVELOPE_SIZE))?;
 
     for draft in ["0", "-2", "NaN", "Inf"] {
         input::reject_ratio(&mut editor, checks, draft);
@@ -107,9 +113,15 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     state(&mut editor, checks, "Confirmed ratio", Mode::EnvelopeParent, 2.0, AUTHOR_RECT, [600.0, 300.0], baseline + 2);
     undo(&mut editor);
     state(&mut editor, checks, "Undo ratio", Mode::EnvelopeParent, RATIO, AUTHOR_RECT, ENVELOPE_SIZE, baseline + 1);
+    scene::record(&mut editor, output, checks, "ar-ue-04-ratio-undo", scene::Expected::parent(ENVELOPE_SIZE))?;
+    redo(&mut editor);
+    state(&mut editor, checks, "Redo ratio", Mode::EnvelopeParent, 2.0, AUTHOR_RECT, [600.0, 300.0], baseline + 2);
+    scene::record(&mut editor, output, checks, "ar-ue-04-ratio-redo", scene::Expected::parent([600.0, 300.0]))?;
+    undo(&mut editor);
     play_stop(&mut editor, checks, baseline + 1);
     archives(&mut editor, output, checks)?;
-    Ok(())
+    editor.state.open_scene_document(Path::new(INITIAL), &mut editor.app)?;
+    scene::matrix(&mut editor, output, checks)
 }
 
 fn color(rgb: [u8; 3]) -> [f32; 4] {
@@ -171,7 +183,8 @@ fn pixels(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, ste
     Ok(())
 }
 
-fn aspect_edges(editor: &mut Verification, scene: &mut SceneAsset, checks: &mut Vec<Value>) -> VerifyResult {
+fn aspect_edges(editor: &mut Verification, scene: &mut SceneAsset, output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
+    use me_ui_bridge::{CanvasAspectFitIssue as Issue, CanvasLayoutAxisSource as Source};
     let zero = RectTransform { size_delta: [0.0, 90.0], ..AUTHOR_RECT };
     for (archive, author, ratio, size, writable, reason) in [
         ("Overflow", AUTHOR_RECT, f32::MIN_POSITIVE, AUTHOR_RECT.size_delta, [true; 2], Some("Size is outside the supported range")),
@@ -184,6 +197,14 @@ fn aspect_edges(editor: &mut Verification, scene: &mut SceneAsset, checks: &mut 
         state(editor, checks, archive, Mode::WidthControlsHeight, ratio, author, size, 0);
         input::effective(editor, checks, archive, size, writable);
         input::expect_reason(editor, checks, archive, reason);
+        let mut expected = scene::Expected::ordinary(size);
+        if archive == "LegalZero" {
+            expected.source[1] = Source::AspectRatioFitter;
+            expected.locks = 1;
+            expected.resize = 0;
+            expected.recovery = Some([true, false]);
+        } else { expected.issue = Some(Issue::AspectSizeOutOfRange { axes: [false, true] }); }
+        scene::record(editor, output, checks, &format!("ar-ue-04-{archive}"), expected)?;
     }
 
     for (archive, render_mode, mode, size, reason) in [
@@ -203,6 +224,19 @@ fn aspect_edges(editor: &mut Verification, scene: &mut SceneAsset, checks: &mut 
         checks.push(json!({ "step": archive, "frame_size": actual, "inspector_size": shown, "expected_size": size }));
         assert!(actual.into_iter().zip(size).all(|(a, b)| (a - b).abs() <= 0.001), "{archive} root size {actual:?}");
         input::expect_reason(editor, checks, archive, reason);
+        editor.state.cam_target = me_base::Vec3::ZERO;
+        let mut expected = scene::Expected::ordinary(size);
+        match archive {
+            "ScreenRoot" => {
+                expected.source = [Source::ScreenCanvasRoot; 2];
+                expected.position = Source::ScreenCanvasRoot;
+                expected.issue = Some(Issue::UnsupportedScreenCanvasRoot);
+                expected.resize = 0;
+            }
+            "WorldRoot" => { expected.source[1] = Source::AspectRatioFitter; expected.locks = 2; expected.resize = 2; }
+            _ => { expected.issue = Some(Issue::AspectParentBoundsUnavailable); }
+        }
+        scene::record(editor, output, checks, &format!("ar-ue-04-{archive}"), expected)?;
     }
     Ok(())
 }
@@ -255,7 +289,10 @@ fn archives(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>) -
         state(editor, checks, "Bad archive", Mode::EnvelopeParent, ratio, AUTHOR_RECT, AUTHOR_RECT.size_delta, 0);
         input::effective(editor, checks, "Bad archive", AUTHOR_RECT.size_delta, [true; 2]);
         input::bad_archive(editor, checks, ratio, index == 0);
-        if index == 0 { editor.capture(&output.join("ar-ue-04-bad-archive.png"))?; }
+        if index == 0 {
+            let expected = scene::Expected { issue: Some(me_ui_bridge::CanvasAspectFitIssue::InvalidAspectRatio), ..scene::Expected::ordinary(AUTHOR_RECT.size_delta) };
+            scene::record(editor, output, checks, "ar-ue-04-bad-archive", expected)?;
+        }
     }
-    aspect_edges(editor, &mut scene, checks)
+    aspect_edges(editor, &mut scene, output, checks)
 }

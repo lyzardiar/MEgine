@@ -41,6 +41,7 @@ impl FrameTrace<'_, '_> {
             event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
                 instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
                 sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
+                lightmap_slice: span.lightmap_slice,
             }).collect();
         }
     }

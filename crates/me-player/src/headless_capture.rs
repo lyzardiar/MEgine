@@ -29,6 +29,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             [true, false].map(|pressed| ScriptFrame { events: vec![CanvasEvent::left(position, pressed)], ..Default::default() })
         }).collect()
     };
+    let aspect_probe = frames.first().is_some_and(|frame| frame.aspect.is_some());
+    if aspect_probe && options.canvas_aspect_report.is_none() { return Err("AspectRatioProbe requires --canvas-aspect-report".into()); }
+    if !aspect_probe && options.canvas_aspect_report.is_some() { return Err("--canvas-aspect-report requires an AspectRatioProbe script".into()); }
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
@@ -96,13 +99,18 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     }
     let scripted = options.event_script.is_some();
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
-    for (index, frame) in frames.into_iter().enumerate() {
+    let mut aspect_frames = Vec::new();
+    for (index, mut frame) in frames.into_iter().enumerate() {
         let old_size = canvas.target_size();
-        if !frame.before.is_empty() {
-            for edit in frame.before { edit.apply(&mut app.world)?; }
-            canvas.refresh(app);
+        if let Some(aspect) = &mut frame.aspect {
+            aspect.replay(app, &mut canvas, &mut presentation)?;
+        } else {
+            if !frame.before.is_empty() {
+                for edit in frame.before { edit.apply(&mut app.world)?; }
+                canvas.refresh(app);
+            }
+            canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
         }
-        canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
         if frame.observe_stack {
@@ -113,6 +121,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        if let Some(aspect) = &frame.aspect { aspect_frames.push(aspect.sample(app, &canvas, &mut presentation, &gpu, options, index + 1)?); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
@@ -167,6 +176,12 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         }
         if let Some(path) = &options.platformer_state_report { platformer_capture::write_json(path, &state)?; }
         println!("Platformer Player state: {state}");
+    }
+    if let Some(report) = &options.canvas_aspect_report {
+        let adapter = gpu.adapter.get_info();
+        let document = serde_json::json!({"schema_version": 1, "host": "player", "adapter": format!("{:?} · {}", adapter.backend, adapter.name), "frames": aspect_frames});
+        platformer_capture::write_json(report, &document)?;
+        println!("AspectRatioFitter Player: {} frames; {}", aspect_frames.len(), report.display());
     }
     Ok(())
 }
