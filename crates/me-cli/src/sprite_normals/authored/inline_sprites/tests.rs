@@ -16,7 +16,7 @@ const BADGE: &str = "assets/Badge.png";
 fn stage() -> me_project::StagingDir {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_52b0e6d7");
     fs::create_dir_all(&root).unwrap();
-    me_project::StagingDir::new(&root).unwrap()
+    me_project::StagingDir::new(&root.canonicalize().unwrap()).unwrap()
 }
 
 fn write_sprite(root: &Path, path: &str) -> SpriteKey {
