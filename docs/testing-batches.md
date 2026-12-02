@@ -6570,6 +6570,7 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 合流将归档升至 `MSCENE35`，以字节复编码区分粒子子发射和文本链接各自的旧 `MSCENE34` 布局，保留 `MSCENE33` 及更早的迁移。
 - 合流分支执行 `cargo test --locked --offline -q -p me-ui-bridge --lib --config profile.test.package.me-ui.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 --config profile.test.package.me-ui-bridge.debug=0 -- canvas_text_links_`，2 项通过。内置 CPU 夹具在 1280×720 与 960×540 分别执行 LK-01～10，覆盖命中、失效原因、轨迹、父按钮隔离与单次派发。
 - `cargo test --locked --offline -q -p me-scene --lib --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- canvas_text_links particle_subemitter_tests` 通过 11 项，覆盖两种旧 `MSCENE34` 解码、原版 `MSCENE33`、旧 RON 原字节保存、组件撤销和子发射引用。日志 SHA-256 为 `bridge.log` 的 `1a477f6e4f1e65ed51f7714dfa9f42bf8f6abbd19e0d046e0b38d07ce874b061` 和 `scene.log` 的 `a88c0e77f414b0c5195161163c55273b6666776ee2fb5f87e470a40a77ad9fac`。
+- 合流版 Player 和 Editor 单包类型检查均通过。Editor 默认配置首轮复用了旧分支元数据，复跑对 `me-ecs`、`me-vfx`、`me-scene`、`me-ui`、`me-script` 和 `me-ui-bridge` 添加 `--config profile.dev.package.<crate>.debug=0`，继续使用共享缓存。通过日志为 `editor-check-retest.log` 和 `player-check.log`。
 - 固定字体、正式双端抓帧与像素取样留待 Release 候选批次。定向检查产物写入 `tmp/docs-artifacts/canvas-text-links/task_15412f5c/`。
 
 ## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
