@@ -6140,7 +6140,7 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 
 - 依赖 `ab63bd1` 的作者类型和共享 `me_ecs::SceneRecordId`。归档在 `crates/me-scene/src/format/` 写 `MSCENE34`，用 `17fc6d5` 的实际写入器生成并保留 `fixtures/subemitters_v33.bin`，同时保留 MSCENE31 碰撞读档见证。旧档缺省为空槽与 `trigger_only = false`。
 - `particle_references.rs`、`record_keys.rs`、`scene_copy.rs` 和 Prefab 投影、事务路径共用作者记录 ID。普通场景保留坏槽，目标身份预留。模板拒绝跨边界目标，实例按独立映射投影两槽。跨场景剪贴板遇到复制树外的子发射目标时拒绝粘贴，防止相同数值的记录 ID 在目标场景误绑。
-- 在同一源码组合上复跑 `cargo test --locked --offline -p me-scene --lib --message-format=short -q format::`、`particle_2d_transaction::` 和 `prefab_transaction::`。覆盖保存重开、复制与重做、Play／Stop 快照、模板封闭、双实例隔离和同一会话中删除后恢复原身份。固定 Release 双端与旧轨迹归入 `task_d35f1849`。[命令与实测回执](../tmp/docs-artifacts/subtask_04a19e38/receipt.json)
+- 在同一源码组合上复跑 `cargo test --locked --offline -p me-scene --lib --message-format=short -q format::`、`particle_2d_transaction::` 和 `prefab_transaction::`，分别通过 150、5、7 项，均退出 0。覆盖保存重开、复制与重做、Play／Stop 快照、模板封闭、双实例隔离和同一会话中删除后恢复原身份。固定 Release 双端与旧轨迹归入 `task_d35f1849`。[命令与实测回执](../tmp/docs-artifacts/subtask_04a19e38/receipt.json)
 
 ## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
 
