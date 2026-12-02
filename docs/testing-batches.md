@@ -6458,3 +6458,10 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `crates/me-cli/src/sprite_normals/authored/sprite_masks.rs` 从选中场景和可解析的 Prefab 模板收集 Sprite Mask 切片，复用图集清单、页、源图及侧车的打包流程。已引用的无效切片按 Cook 依赖错误报告。
 - `crates/me-render/src/sprite_assets/world_mask.rs`、`crates/me-editor/src/canvas_preview.rs`、`crates/me-player/src/presentation.rs` 接入原生实时和离屏帧。定向命令 `cargo test -q -p me-render --lib world_mask_stable_slice_republishes_and_recovers` 通过 1 项，覆盖稳定 GUID／切片从第 0 页移至第 1 页、缺页 Alpha 回退、缺片撤销与去重、资源放回后恢复。
 - **待合入验证。** 本隔离分支的 Cook、Editor 和 Player 入口依赖并行的 `subtask_f9b63819` 归档字段与 `subtask_be75a010` 世界绑定接口。合入后执行 `cargo test -q -p me-cli world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices`，分别快检 `cargo check -p me-editor --message-format=short` 和 `cargo check -p me-player --message-format=short`。由 `task_310a3af8` 复验 SM-05 的固定双端探针、Cook 独立包和冻结回放。风险覆盖共享图集换页时的旧捕获、同 GUID 放回和 Prefab 专用图集。实采产物写入 `tmp/docs-artifacts/sprite-mask-2d/`。
+
+## Sprite Mask 场景归档与历史迁移（`subtask_f9b63819`）
+
+- [Sprite Mask 规格 §1、SM-07](designs/sprite-mask-2d.md)。`crates/me-scene/src/format.rs`、`format/{binary.rs,legacy/,spawn.rs,prefab_edit.rs}`、`prefab_diff/fields.rs` 和 `canvas_transaction.rs` 保存 `sprite_mask_2d`、`sprite.mask_interaction` 和原始范围／切片身份，复用记录的快照、Prefab、复制粘贴和撤销重做路径。此分支以 `MSCENE33` 为前版并写 `MSCENE34`。
+- 固定见证 `crates/me-scene/src/format/fixtures/sprite_mask_v33.{ron,bin}` 由 `a6e3ecc` 的旧写入器生成，BIN 为 6,888 字节，SHA-256 `aa0904e545ac86e8c7d9b1cfebc57fc6a9315d035ad170eae9536a91adeb4422`。独立见证 Canvas 遮罩、碰撞配置和旧 Sprite 仍可读取，世界遮罩缺省、接收模式为 `None`。
+- 复现命令为 `cargo test -q -p me-scene --lib --message-format=short -- format:: --test-threads=1`。合流后的 SM-07 双端实测由 `task_310a3af8` 汇总，核对旧档成品画面、无 World Mask 事件／附件，以及共帧 Canvas IM-06、IM-12 和效果零模板写入。若其他业务先写入同一 schema，合流时按实际布局顺延并保留对应历史读取路径。
+- 在本单源码与 `subtask_be75a010` 当时的 `me-render` 快照上使用共享缓存执行，148/148 通过，包含 3 项新增用例。命令输出和 15 个依赖文件的指纹存于 `tmp/docs-artifacts/subtask_f9b63819/`。依赖清单 SHA-256 为 `0eacd91d6c3e717667c3b7aad168f2ab80e0cb069ba0cfe3604d5c84767639dd`。渲染快照已从本单工作区撤下，正式合流后复跑同命令。
