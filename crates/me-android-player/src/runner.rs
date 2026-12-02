@@ -65,7 +65,7 @@ impl Runner<'_> {
         gpu.device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             let code = if matches!(error, wgpu::Error::OutOfMemory { .. }) { ErrorCode::GpuOutOfMemory }
                 else { ErrorCode::GpuDeviceRequestFailed };
-            *issue.lock().unwrap() = Some((code, error.to_string()));
+            issue.lock().unwrap().get_or_insert_with(|| (code, error.to_string()));
         }));
         let issue = Arc::clone(&self.issue);
         gpu.device.set_device_lost_callback(move |reason, message| {
