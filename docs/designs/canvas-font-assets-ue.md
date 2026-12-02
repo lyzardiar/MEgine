@@ -210,9 +210,12 @@
 | 局部拾取、调序、失效恢复 | 真实点击拾取与重排，单次撤销；移走／放回字体和侧车，采集 `!Font`、缺字横幅、状态恢复及诊断去重。 |
 | 输入与窄栏 | 真实中文 IME 测样张和搜索框预编辑、候选锚点、提交及 Esc。实拖分栏至 `200 px`，登记 DPI 与实际栏宽、控件中心和文字截断情况。 |
 
+**退回复验准备。** 从 22 文件的 FA ZIP 分别提取确定性基准（B）、TTC 字面越界（仅 `face_index: 2`）、旧工程缺省（A）、显式系统回退（C）和配置版本隔离（D）五个独立项目。每份变异仅改动或移除目标配置文件。固定 `ef9ce8a` Editor 以 `--nographics` 打开五份 Main，均退出 `0` 并返回 Editor Ready，预置文件指纹保持。当前会话仅具备无头验收条件，实际 Apply 与错误卡恢复、四态徽章与返焦、拾取调序撤销、缺字、IME 候选窗及 `200 px` 栏宽命中仍待 Windows 桌面实测。 [复验项目、注入点及启动回执][fa-desk-preflight]
+
 [fa-visual-log]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/offscreen/canvas-font-editor.txt
 [fa-visual-index]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/evidence-index.json
 [fa-visual-zip]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/native-fixture-ef9ce8a.zip
 [fa-visual-qa]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json
 [fa-visual-settings]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/settings-tests.log
 [fa-visual-ledger]: https://github.com/lyzardiar/MEgine/commit/e07ce09bfd6ae04d62d09b040cf17a7c8fff210b
+[fa-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/producer-recheck/desktop-preflight.json
