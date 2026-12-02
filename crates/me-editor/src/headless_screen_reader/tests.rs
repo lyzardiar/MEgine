@@ -1,0 +1,136 @@
+use super::*;
+use accesskit::{Action, Node, NodeId, Rect, Role, TreeUpdate};
+use me_ui_bridge::CanvasA11ySnapshot;
+use std::fs;
+
+const FIXTURE: &str = "assets/canvas-screen-reader";
+const MOVED: &str = r#"SetViewport(size: (960, 540), dpi: 1.5, content_origin_px: (36.0, 24.0), client_origin_px: (80.0, 40.0))"#;
+
+fn replay(root: &Path, name: &str, scene: &str, input: &str) -> Value {
+    let scene_path = root.join(format!("{FIXTURE}/scenes/{name}.mscene.ron"));
+    let script = root.join(format!("{name}.ron"));
+    let report = root.join(format!("{name}.json"));
+    fs::write(&scene_path, scene).unwrap();
+    fs::write(&script, input).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.to_owned(), root.join("assets"));
+    state.open_scene_document(&scene_path, &mut app).unwrap();
+    app.tick_edit_only();
+    let args = ["--width", "640", "--height", "360", "--canvas-screen-reader-evidence"].map(OsString::from);
+    run(&mut app, &mut state, &Options::new(&args, script, report.clone()).unwrap()).unwrap();
+    let saved = fs::read_to_string(report).unwrap();
+    for private in ["SR_PRIVATE_A17", "SR_Z4", "SR_PREEDIT_M6", "SR_REPLACEMENT_B29", "SR_COMMIT_P8", "••", "**"] {
+        assert!(!saved.contains(private), "private payload reached the report");
+        assert!(state.console_logs.iter().all(|entry| !entry.message.contains(private)), "private payload reached the Editor console");
+    }
+    serde_json::from_str(&saved).unwrap()
+}
+
+fn raw(frame: &Value) -> TreeUpdate { serde_json::from_value(frame["evidence"]["tree_update"].clone()).unwrap() }
+
+fn node<'a>(tree: &'a TreeUpdate, label: &str) -> (NodeId, &'a Node) {
+    tree.nodes.iter().find(|(id, node)| CanvasA11ySnapshot::owns_id(*id) && node.label() == Some(label))
+        .map(|(id, node)| (*id, node)).unwrap()
+}
+
+#[test]
+fn sr_editor_physical_semantics_and_private_evidence() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = repo.join(format!("tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_62f14019/editor-{nonce}"));
+    for directory in ["scenes", "textures"] { fs::create_dir_all(root.join(FIXTURE).join(directory)).unwrap(); }
+    for file in ["Hole.png", "Hole.png.meta"] {
+        let path = format!("{FIXTURE}/textures/{file}");
+        fs::copy(repo.join(&path), root.join(path)).unwrap();
+    }
+    let source = fs::read_to_string(repo.join(format!("{FIXTURE}/scenes/Main.mscene.ron"))).unwrap();
+    let geometry = replay(&root, "tree", &source, &format!(r#"EditorReplay(frames: [
+        (input: "[A11y(Queue(1, Label(\"开始\"), Click))]"),
+        (host: [{MOVED}], input: "[A11y(Dispatch)]"),
+        (input: "[Frame([A11y(Queue(2, Label(\"开始\"), Click)), A11y(Dispatch)])]"),
+        (input: "[Frame([A11y(Queue(3, Label(\"音乐\"), Click)), A11y(Queue(4, Label(\"音量\"), Increment)), A11y(Dispatch)])]"),
+    ])"#));
+    let base = raw(&geometry["frames"][0]);
+    let moved = raw(&geometry["frames"][2]);
+    for (label, initial, final_rect) in [
+        ("开始", Rect::new(56.0, 56.0, 156.0, 88.0), Rect::new(120.0, 108.0, 270.0, 156.0)),
+        ("音乐", Rect::new(56.0, 104.0, 156.0, 136.0), Rect::new(120.0, 180.0, 270.0, 228.0)),
+        ("音量", Rect::new(56.0, 152.0, 216.0, 184.0), Rect::new(120.0, 252.0, 360.0, 300.0)),
+        ("昵称", Rect::new(56.0, 200.0, 216.0, 224.0), Rect::new(120.0, 324.0, 360.0, 360.0)),
+    ] {
+        let (id, a) = node(&base, label);
+        let (moved_id, b) = node(&moved, label);
+        assert_eq!(id, moved_id);
+        assert_eq!(a.bounds(), Some(initial));
+        assert_eq!(b.bounds(), Some(final_rect));
+    }
+    assert_eq!(moved.focus, base.focus);
+    let anchor = moved.nodes.iter().find(|(_, node)| node.children().contains(&moved.focus)).unwrap().1.bounds();
+    assert_eq!(anchor, Some(Rect::new(36.0, 24.0, 996.0, 564.0)));
+    assert_eq!(geometry["frames"][2]["nodes"][0]["bounds"], json!([200.0, 148.0, 150.0, 48.0]));
+    assert_eq!(geometry["frames"][2]["evidence"]["callbacks"], json!([]));
+    assert_eq!(geometry["frames"][2]["receipts"][0]["outcome"]["status"], "stale");
+    assert_eq!(geometry["frames"][2]["evidence"]["tree_diff"]["focus_after"], json!(base.focus));
+    let callbacks = &geometry["frames"][3]["evidence"]["callbacks"];
+    assert_eq!(callbacks.as_array().unwrap().len(), 1);
+    assert_eq!(callbacks[0]["kind"], "click");
+    assert_eq!(callbacks[0]["count"], 1);
+    let callbacks = &geometry["frames"][4]["evidence"]["callbacks"];
+    assert_eq!(callbacks[0]["kind"], "toggle_value_changed");
+    assert_eq!(callbacks[0]["value"], true);
+    assert_eq!(callbacks[1]["kind"], "slider_value_changed");
+    assert_eq!(callbacks[1]["value"], 6.0);
+
+    let (before_mask, mask) = source.split_once("stable_id: 32,").unwrap();
+    let mask = format!("{before_mask}stable_id: 32,{}", mask.replacen("active: false", "active: true", 1));
+    let replay_mask = r#"[Frame([A11y(Queue(1, Label("边"), Focus)), A11y(Dispatch)])]"#;
+    let masked = replay(&root, "image-mask", &mask, replay_mask);
+    let tree = raw(&masked["frames"][1]);
+    let (edge, opaque) = node(&tree, "边");
+    assert_eq!(opaque.bounds(), Some(Rect::new(350.0, 144.0, 358.0, 152.0)));
+    assert_eq!(tree.focus, edge);
+    assert!(!tree.nodes.iter().any(|(id, n)| CanvasA11ySnapshot::owns_id(*id) && n.label() == Some("孔")));
+    let missing_mask = mask.replace("sprite_guid: Some(((170, 255, 162, 199, 174, 55, 78, 248, 132, 156, 250, 179, 95, 238, 133, 106)))", "sprite_guid: None")
+        .replace("textures/Hole.png", "textures/Missing.png");
+    let missing = replay(&root, "image-mask-missing", &missing_mask, replay_mask);
+    let tree = raw(&missing["frames"][1]);
+    assert!(!tree.nodes.iter().any(|(id, n)| CanvasA11ySnapshot::owns_id(*id) && matches!(n.label(), Some("边" | "孔"))));
+    assert_eq!(tree.focus, node(&tree, "开始").0);
+
+    let scroll = replay(&root, "scroll", &source, r#"EditorReplay(frames: [
+        (host: [SetViewport(size: (640, 360), dpi: 1.0, content_origin_px: (300.0, 120.0), client_origin_px: (0.0, 0.0))]),
+        (input: "[Frame([A11y(Queue(1, Label(\"音乐\"), Focus)), A11y(Dispatch)])]"),
+        (input: "[Press(80.0, 120.0)]"),
+        (input: "[Frame([A11y(Queue(2, Label(\"音乐\"), Click)), Wheel(80.0, 120.0, 0.0, -16.0)])]"),
+        (input: "[Frame([Release(80.0, 120.0), A11y(Dispatch)])]"),
+    ])"#);
+    let focused = raw(&scroll["frames"][2]);
+    assert_eq!(focused.focus, node(&focused, "音乐").0);
+    let after = raw(&scroll["frames"][5]);
+    assert_eq!(after.focus, node(&focused, "音量").0);
+    assert!(!after.nodes.iter().any(|(id, _)| *id == focused.focus));
+    assert!(scroll["frames"][4]["evidence"]["tree_diff"]["removed"].as_array().unwrap().contains(&json!(focused.focus)));
+    assert_eq!(scroll["frames"][5]["evidence"]["callbacks"], json!([]));
+
+    for (name, private) in [("password", "SR_PRIVATE_A17"), ("password-short", "SR_Z4")] {
+        let password = source.replace("text: \"小雨\", character_limit: 8", &format!("text: \"{private}\", content_type: Password, character_limit: 64"));
+        let report = replay(&root, name, &password, r#"[
+            Frame([A11y(Queue(1, Label("昵称"), Focus)), A11y(Dispatch)]),
+            Frame([A11y(Queue(2, Label("昵称"), Click)), A11y(Dispatch)]),
+            ImePreedit("SR_PREEDIT_M6", None),
+            Frame([A11y(Queue(3, Label("昵称"), SetText("SR_REPLACEMENT_B29"))), A11y(Dispatch)]),
+            ImeCommit("SR_COMMIT_P8"), Key(Enter),
+        ]"#);
+        let frames = report["frames"].as_array().unwrap();
+        assert_eq!(frames[4]["receipts"][0]["outcome"]["kind"], "rejected");
+        for frame in frames {
+            let tree = raw(frame);
+            let (_, field) = node(&tree, "昵称");
+            assert_eq!(field.role(), Role::PasswordInput);
+            assert!(field.value().is_none() && field.text_selection().is_none() && !field.supports_action(Action::SetValue));
+        }
+        let callbacks: Vec<_> = frames.iter().flat_map(|frame| frame["evidence"]["callbacks"].as_array().unwrap()).collect();
+        assert_eq!(callbacks.iter().map(|event| event["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["text_value_changed", "text_submitted"]);
+        assert!(callbacks.iter().all(|event| event.get("value").is_none()));
+    }
+}

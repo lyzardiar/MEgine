@@ -1,5 +1,8 @@
 //! No-window host for the shared Canvas screen reader replay protocol.
 
+#[cfg(test)]
+mod tests;
+
 use crate::{game_input::GameViewportMetrics, screen_reader::EditorScreenReader, state::{ActiveModal, EditorState, FocusPanel}};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
@@ -7,14 +10,16 @@ use me_platform::{GamepadId, GamepadState};
 use me_project::ProjectError;
 use me_ui::{DockTab, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasMaskAssets, CanvasNavOutput, CanvasRuntime, CanvasWheelDelta, canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, KeyPhase, parse_a11y_event_script}};
+use me_ui_bridge::canvas_a11y::replay::CanvasA11yCallbackTrace;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::{Path, PathBuf}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, ffi::OsString, path::{Path, PathBuf}, sync::Arc};
 
 pub(crate) struct Options {
     script: PathBuf,
     pub(crate) report: PathBuf,
     size: [u32; 2],
+    evidence: bool,
 }
 
 impl Options {
@@ -29,7 +34,8 @@ impl Options {
             args.get(index + 1).and_then(|value| value.to_str()?.parse::<u32>().ok()).filter(|value| (1..=16384).contains(value))
                 .ok_or_else(|| error("Canvas screen reader viewport dimensions must be positive integers up to 16384"))
         };
-        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?] })
+        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?],
+            evidence: args.iter().any(|arg| arg == "--canvas-screen-reader-evidence") })
     }
 }
 
@@ -93,9 +99,10 @@ fn load(path: &Path) -> Result<Vec<Frame>, String> {
 
 pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> Result<(), String> {
     let commands = load(&options.script)?;
+    if options.evidence { app.world.init_resource::<CanvasA11yCallbackTrace>(); }
     let mut replay = Replay {
         app, state, reader: EditorScreenReader::default(), playback: CanvasA11yReplay::default(), size: options.size,
-        origin: [0.0; 2], client_origin: [0.0; 2], dpi: 1.0, foreground: true, pads: GamepadState::default(), assets: None, tree: UiTree::new(),
+        origin: [0.0; 2], client_origin: [0.0; 2], dpi: 1.0, foreground: true, pads: GamepadState::default(), assets: None, tree: UiTree::new(), previous_tree: None,
     };
     replay.start();
     let mut frames = Vec::with_capacity(commands.len() + 1);
@@ -138,6 +145,7 @@ struct Replay<'a> {
     pads: GamepadState,
     assets: Option<MaskAssets>,
     tree: UiTree,
+    previous_tree: Option<accesskit::TreeUpdate>,
 }
 
 impl Replay<'_> {
@@ -199,6 +207,17 @@ impl Replay<'_> {
             "shell_nodes": tree.nodes.iter().filter(|(id, _)| !me_ui_bridge::CanvasA11ySnapshot::owns_id(*id)).count(),
             "panel": format!("{:?}", self.state.focus_panel), "shell_focus": shell_focus,
         });
+        if self.app.world.contains_resource::<CanvasA11yCallbackTrace>() {
+            let viewport = canvas.frame().view().map(|view| {
+                let slot = view.viewport.window_slot;
+                json!({ "slot_px": [slot.x, slot.y, slot.width, slot.height], "target_size": view.viewport.target_size, "dpi": view.viewport.dpi_scale })
+            });
+            let diff = self.previous_tree.as_ref().map(|previous| tree_diff(previous, tree));
+            let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
+            value["evidence"] = json!({ "tree_update": tree, "tree_diff": diff, "callbacks": callbacks,
+                "viewport": viewport, "client_origin_px": self.client_origin });
+            self.previous_tree = Some(tree.clone());
+        }
         Ok(value)
     }
 
@@ -340,4 +359,12 @@ impl Replay<'_> {
         }
         Ok(())
     }
+}
+
+fn tree_diff(previous: &accesskit::TreeUpdate, current: &accesskit::TreeUpdate) -> Value {
+    let before: HashMap<_, _> = previous.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let after: HashSet<_> = current.nodes.iter().map(|(id, _)| *id).collect();
+    let changed: Vec<_> = current.nodes.iter().filter(|(id, node)| before.get(id).copied() != Some(node)).collect();
+    let removed: Vec<_> = previous.nodes.iter().filter_map(|(id, _)| (!after.contains(id)).then_some(id)).collect();
+    json!({ "changed": changed, "removed": removed, "focus_before": previous.focus, "focus_after": current.focus })
 }

@@ -6401,6 +6401,12 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` 与 `python scripts/check-arch.py` 通过，结构检查有 20 项行数软提示。复用子单 Debug 双端执行[无窗口烟测](designs/canvas-screen-reader-bridge.md)，均退出 0，四类角色一致，昵称裁后高 `24 px`，点击 `0 → 1 → 2 → 2`，末值 `10`。历史 Debug 回执在 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_06544e33/baseline/`。
 - 待批次验证由 `task_9dd47f47` 固定同源 Windows 候选，从共享真值执行 SR-01～06 和焦点回归。使用 [双端 CLI 与 RON 协议](designs/canvas-screen-reader-bridge.md)，重点核对 UIA 客户区坐标、Game 捕获与撤树、两种确认顺序、场景模态过滤及密码原始树／差分负检。Narrator 双端语音由 `task_2ae2afaf` 复用候选取证。
 
+### Editor 物理语义边界修正（`task_62f14019`）
+
+- 范围为 `crates/me-editor/src/{screen_reader.rs,headless_screen_reader.rs,headless_screen_reader/tests.rs}`、`crates/me-editor/Cargo.toml`、`Cargo.lock` 和 `crates/me-ui-bridge/src/{canvas_a11y/,canvas_mask.rs,canvas_actions.rs,canvas_standard_controls.rs,canvas_input_field.rs}`。语义树使用 Game 内容槽的客户区物理像素，裁后 Pixel Perfect 边缘落在客户区像素网格。纹理遮罩沿用驻留 Alpha、矩形裁剪和闭锁判定。Editor 增加[原始树、差分和逐回调证据开关](designs/canvas-screen-reader-bridge.md#ron-扩展)。
+- 冻结 `release-6da5723` 的 SR-01／05 Editor 离屏重放均退出 0，报告 SHA-256 与原 QA 一致。`cargo check -p me-editor --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-editor --bin me-editor sr_editor_physical_semantics_and_private_evidence -- --nocapture` 退出 0，1 通过、0 失败。开始／音乐在 150% DPI 下的宽由 `150.4 → 150 px`，遮罩边缘 `x=350.4 → 350 px`。原始节点 ID 与焦点在视口移位后保持，昵称裁后高度 `24 → 36 px`，旧请求返回 `stale`，滚动后焦点从音乐移到音量。两种密码长度均通过原始树、差分、逐回调载荷、控制台和日志负检。报告、退出码与指纹在 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_62f14019/receipt.json` 所在目录。
+- 待 `task_9dd47f47` 在新同源 Windows Release 候选上，复用原始 RON、遮罩资产和既有对账器复验 SR-01／05，并为 Editor 命令追加 `--canvas-screen-reader-evidence`。同时核对 SR-04 两种密码长度、原始树／差分／日志，以及已覆盖的 SR-02／03 回调计数和载荷。确认非 1:1 目标下的遮罩开孔、Game 视口移动后的请求失效和焦点恢复。
+
 ## Canvas 图像遮罩 Inspector、Scene 探针与模板检视（`task_ba011f6d`）
 
 - 在已签收共享实现 `6545a06` 的后继 `84a0a54` 上合入 Inspector／Hierarchy `54f3822`、Scene 探针 `e7ecc37`、Frame Debugger `10e8a40`。保留 `canvas_ops.rs` 的创建补建 EventSystem 与 Scene 调色函数。按 `docs/designs/canvas-image-mask-ue.md` §2～5 接入 `crates/me-editor/src/{inspector_ui_mask*,canvas_image_mask_*,frame_debugger_*,keyboard.rs}`。共享裁剪观测在 `crates/me-ui-bridge/src/canvas_mask.rs`，独立模板预览在 `crates/me-render/src/{frame_debugger*,frame_debug_preview.rs,shaders/frame_debug_preview.wgsl}`。

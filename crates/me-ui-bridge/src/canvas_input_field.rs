@@ -2,6 +2,7 @@
 
 use crate::canvas_actions::named_target;
 use crate::canvas_font::CanvasTextGeometry;
+use crate::canvas_a11y::replay::{CanvasA11yCallbackPayload, CanvasA11yCallbackTrace};
 use crate::{CanvasFrame, CanvasNode, CanvasReceiver, CanvasRuntime};
 use bevy_ecs::prelude::*;
 use me_base::Vec2;
@@ -430,6 +431,11 @@ impl CanvasInputFields {
             let count = if changed { &mut history.value_changed } else { &mut history.submitted };
             *count = count.saturating_add(1);
             history.last_value = (!password).then(|| shown.clone());
+            CanvasA11yCallbackTrace::record(world, owner, || {
+                let value = (!password).then(|| shown.clone());
+                if changed { CanvasA11yCallbackPayload::TextValueChanged { count: *count, value } }
+                else { CanvasA11yCallbackPayload::TextSubmitted { count: *count, value } }
+            });
             dispatch(world, owner, binding, &shown, *count);
         }
         self.refresh(frame, world);
