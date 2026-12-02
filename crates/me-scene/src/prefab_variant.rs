@@ -1,0 +1,236 @@
+//! Authoring-only sparse Prefab documents. Scene and runtime archives use materialized records.
+
+use crate::{EntityRecord, PrefabAsset, PrefabSourceRef, format::SCENE_SCHEMA_VERSION, prefab_diff::{self, PrefabDiffError, PrefabFieldId, PrefabFieldValue}, prefab_instance::{map_references, upgrade_prefab}};
+use ron::value::RawValue;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+pub const PREFAB_VARIANT_SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrefabVariantDocument {
+    pub schema_version: u32,
+    pub name: String,
+    pub base: PrefabSourceRef,
+    pub patches: Vec<PrefabVariantPatch>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrefabVariantPatch {
+    pub source_entity_id: u64,
+    pub fields: Vec<PrefabVariantField>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrefabVariantField {
+    pub key: String,
+    pub op: PrefabVariantOp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum PrefabVariantOp {
+    Set(Box<RawValue>),
+    Remove,
+}
+
+impl PrefabVariantOp {
+    /// The value must already be projected to template-local member IDs.
+    pub fn set(value: &PrefabFieldValue) -> Result<Self, PrefabVariantError> {
+        Ok(Self::Set(RawValue::from_ron(value.as_ron())?.to_owned()))
+    }
+}
+
+pub type PrefabVariantKeys = BTreeMap<u64, BTreeSet<PrefabFieldId>>;
+
+#[derive(Clone, Debug)]
+pub struct MaterializedPrefabVariant {
+    pub template: PrefabAsset,
+    pub effective_keys: PrefabVariantKeys,
+    pub dormant_keys: PrefabVariantKeys,
+    pub orphan_keys: PrefabVariantKeys,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrefabVariantError {
+    #[error("unsupported Prefab variant schema version {0}")]
+    UnsupportedVersion(u32),
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Parse(#[from] ron::error::SpannedError),
+    #[error(transparent)]
+    Serialize(#[from] ron::Error),
+}
+
+impl PrefabVariantDocument {
+    pub fn from_ron(text: &str) -> Result<Self, PrefabVariantError> {
+        let text = text.trim_start_matches('\u{feff}');
+        let mut document: Self = ron::from_str(text).or_else(|error| {
+            #[derive(Deserialize)]
+            struct Version { schema_version: u32 }
+            if let Ok(version) = ron::from_str::<Version>(text) && version.schema_version > PREFAB_VARIANT_SCHEMA_VERSION {
+                return Err(PrefabVariantError::UnsupportedVersion(version.schema_version));
+            }
+            Err(PrefabVariantError::Parse(error))
+        })?;
+        document.sort_and_validate()?;
+        Ok(document)
+    }
+
+    pub fn to_ron(&self) -> Result<String, PrefabVariantError> {
+        let mut document = self.clone();
+        document.sort_and_validate()?;
+        Ok(ron::ser::to_string_pretty(&document, ron::ser::PrettyConfig::default())?)
+    }
+
+    /// Replace one authored operation, or remove the key so it inherits the base again.
+    pub fn set_patch(&mut self, source_entity_id: u64, key: &PrefabFieldId, op: Option<PrefabVariantOp>) -> Result<(), PrefabVariantError> {
+        let mut next = self.clone();
+        if let Some(patch) = next.patches.iter_mut().find(|patch| patch.source_entity_id == source_entity_id) {
+            patch.fields.retain(|field| field.key != key.as_str());
+            if let Some(op) = op { patch.fields.push(PrefabVariantField { key: key.as_str().into(), op }); }
+        } else if let Some(op) = op {
+            next.patches.push(PrefabVariantPatch { source_entity_id, fields: vec![PrefabVariantField { key: key.as_str().into(), op }] });
+        }
+        next.patches.retain(|patch| patch.source_entity_id != source_entity_id || !patch.fields.is_empty());
+        next.sort_and_validate()?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Apply presence before fields and keep authored keys even when the base has the same value.
+    pub fn materialize(&self, base: &PrefabAsset) -> Result<MaterializedPrefabVariant, PrefabVariantError> {
+        let mut document = self.clone();
+        document.sort_and_validate()?;
+        let mut template = upgrade_prefab(base.clone()).map_err(|error| invalid(error.to_string()))?;
+        template.name.clone_from(&self.name);
+        let root = template.entities[0].stable_id;
+        let positions: BTreeMap<_, _> = template.entities.iter().enumerate().map(|(index, record)| (record.stable_id, index)).collect();
+        let ids = positions.keys().copied().collect::<HashSet<_>>();
+        let mut effective_keys = PrefabVariantKeys::new();
+        let mut dormant_keys = PrefabVariantKeys::new();
+        let mut orphan_keys = PrefabVariantKeys::new();
+        for patch in document.patches {
+            let id = patch.source_entity_id;
+            let position = positions.get(&id).copied();
+            let mut record = template.entities[position.unwrap_or(0)].clone();
+            for field in &patch.fields {
+                let key = parse_key(field)?;
+                if key.is_root_placement(id == root) || (id == root && field.key == "rect_transform" && matches!(field.op, PrefabVariantOp::Remove)) {
+                    return Err(field_error(id, &field.key, "protected root placement"));
+                }
+                let value = match &field.op {
+                    PrefabVariantOp::Set(raw) => Some(PrefabFieldValue::from_variant_ron(raw)),
+                    PrefabVariantOp::Remove => None,
+                };
+                let applied = apply_field(&mut record, &key, value.as_ref(), position.map(|_| &ids)).map_err(|error| field_error(id, &field.key, error))?;
+                let keys = match (position, applied) {
+                    (None, _) => &mut orphan_keys,
+                    (_, false) => &mut dormant_keys,
+                    (_, true) => &mut effective_keys,
+                };
+                keys.entry(id).or_default().insert(key);
+            }
+            if let Some(position) = position {
+                prefab_diff::normalize(&mut record);
+                if id == root && let Some(rect) = &mut record.rect_transform {
+                    rect.anchored_position = template.entities[position].rect_transform.map_or([0.0; 2], |rect| rect.anchored_position);
+                }
+                template.entities[position] = record;
+            }
+        }
+        let template = upgrade_prefab(template).map_err(|error| invalid(error.to_string()))?;
+        Ok(MaterializedPrefabVariant { template, effective_keys, dormant_keys, orphan_keys })
+    }
+
+    fn sort_and_validate(&mut self) -> Result<(), PrefabVariantError> {
+        if self.schema_version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(PrefabVariantError::UnsupportedVersion(self.schema_version)); }
+        if self.schema_version < 2 { return Err(invalid(format!("invalid Prefab variant schema version {}", self.schema_version))); }
+        self.patches.sort_unstable_by_key(|patch| patch.source_entity_id);
+        if self.patches.windows(2).any(|pair| pair[0].source_entity_id == pair[1].source_entity_id) {
+            return Err(invalid("duplicate Prefab variant member patch"));
+        }
+        for patch in &mut self.patches {
+            let id = patch.source_entity_id;
+            let mut removals = BTreeSet::new();
+            let mut keys = BTreeMap::new();
+            for field in &patch.fields {
+                let key = parse_key(field).map_err(|error| field_error(id, &field.key, error))?;
+                if key.is_variant_presence() && matches!(field.op, PrefabVariantOp::Remove) { removals.insert(field.key.as_str()); }
+                if keys.insert(field.key.as_str(), key).is_some() { return Err(field_error(id, &field.key, "duplicate key")); }
+            }
+            for key in keys.values() {
+                if key.component_key().is_some_and(|host| host != key.as_str() && removals.contains(host)) {
+                    return Err(field_error(id, key.as_str(), "component removal conflicts with its field patch"));
+                }
+            }
+            patch.fields.sort_unstable_by(|left, right| left.key.cmp(&right.key));
+        }
+        Ok(())
+    }
+}
+
+fn parse_key(field: &PrefabVariantField) -> Result<PrefabFieldId, PrefabVariantError> {
+    let key = field.key.parse::<PrefabFieldId>().map_err(|error| invalid(error.to_string()))?;
+    if matches!(key.as_str(), "parent_id" | "sibling_index" | "transform") {
+        return Err(invalid("protected Prefab topology or transform"));
+    }
+    if matches!(field.op, PrefabVariantOp::Remove) && !key.supports_variant_remove() { return Err(invalid("key requires a value")); }
+    Ok(key)
+}
+
+fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, ids: Option<&HashSet<u64>>) -> Result<bool, PrefabDiffError> {
+    match prefab_diff::write_raw(record, key.as_str(), value) {
+        Err(PrefabDiffError::ComponentMissing) => {
+            if let (Some(value), Some(ids)) = (value, ids) { validate_dormant_reference(key, value, ids)?; }
+            return Ok(false);
+        }
+        result => result?,
+    }
+    prefab_diff::validate_authored_variant_field(record, key)?;
+    if let Some(ids) = ids {
+        let mut outside = None;
+        map_references(record, |reference, id, missing| {
+            let selected = reference == key.as_str() || key.is_variant_presence() && reference.strip_prefix(key.as_str()).is_some_and(|suffix| suffix.starts_with('.'));
+            if selected && (missing || !ids.contains(&id)) { outside = Some(id); }
+            Some((id, missing))
+        });
+        if let Some(id) = outside { return Err(outside_reference(id)); }
+    }
+    Ok(true)
+}
+
+fn invalid(reason: impl Into<String>) -> PrefabVariantError { PrefabVariantError::Invalid(reason.into()) }
+fn field_error(id: u64, key: &str, reason: impl std::fmt::Display) -> PrefabVariantError { invalid(format!("member {id}, {key}: {reason}")) }
+
+fn outside_reference(id: u64) -> PrefabDiffError { PrefabDiffError::InvalidValue(format!("reference to {id} is outside the base Prefab")) }
+
+fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids: &HashSet<u64>) -> Result<(), PrefabDiffError> {
+    use crate::{AnimationTarget2D, CanvasEntityBinding};
+    use me_render::SceneEntityBinding;
+    use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+    let target = match key.as_str() {
+        "ui_canvas.camera_binding" | "ui_canvas.first_selected" | "ui_navigation.select_on_up" | "ui_navigation.select_on_down"
+        | "ui_navigation.select_on_left" | "ui_navigation.select_on_right" | "ui_scroll_rect.viewport" | "ui_scroll_rect.content"
+        | "ui_input_field.text_entity" | "ui_input_field.placeholder_entity" | "ui_slider.fill_rect" | "ui_slider.handle_rect"
+        | "ui_slider.target_graphic" | "ui_toggle.group" | "ui_toggle.graphic" | "ui_toggle.target_graphic"
+        | "ui_dropdown.caption_text" | "ui_dropdown.caption_image" | "ui_dropdown.target_graphic" => match value.decode()? {
+            CanvasEntityBinding::Entity(id) => Some((id, false)), CanvasEntityBinding::Missing(id) => Some((id, true)), _ => None,
+        },
+        "camera_follow_2d.target" => match value.decode()? {
+            SceneEntityBinding::Entity(id) => Some((id, false)), SceneEntityBinding::Missing(id) => Some((id, true)), _ => None,
+        },
+        key if key.starts_with("animation_player_2d.bindings.") => match value.decode()? {
+            AnimationTarget2D::Entity(id) => Some((id, false)), AnimationTarget2D::Missing(id) => Some((id, true)),
+        },
+        key if key.starts_with("scripts.") && !key.contains(".@") => match value.decode()? {
+            ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. }) => Some((id, false)),
+            ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some((id, true)), _ => None,
+        },
+        _ => None,
+    };
+    match target.filter(|(id, missing)| *missing || !ids.contains(id)) { Some((id, _)) => Err(outside_reference(id)), None => Ok(()) }
+}

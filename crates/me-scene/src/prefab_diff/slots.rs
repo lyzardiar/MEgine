@@ -36,8 +36,8 @@ pub(super) fn read_binding(record: &EntityRecord, slot: u32) -> Result<Option<Va
 }
 
 pub(super) fn write_binding(record: &mut EntityRecord, slot: u32, value: Option<&Value>) -> Result<(), Error> {
-    let player = record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?;
     let target = value.map(Value::decode).transpose()?;
+    let player = record.animation_player_2d.as_mut().ok_or(Error::ComponentMissing)?;
     if let Some(index) = player.bindings.iter().position(|entry| entry.slot == slot) {
         if let Some(target) = target { player.bindings[index].target = target; } else { player.bindings.remove(index); }
     } else if let Some(target) = target {
@@ -97,12 +97,20 @@ pub(super) fn write_script(record: &mut EntityRecord, id: u32, field: ScriptFiel
         record.scripts_next_slot_id = (previous_next > inferred).then_some(previous_next);
         return Ok(());
     }
-    let slot = &mut record.scripts[index.ok_or(Error::ComponentMissing)?];
+    let missing = Error::ComponentMissing;
     match field {
-        ScriptField::Enabled => slot.enabled = fields::required(value)?.decode()?,
-        ScriptField::Asset => (slot.script_guid, slot.script_path) = fields::required(value)?.decode()?,
+        ScriptField::Enabled => {
+            let value = fields::required(value)?.decode()?;
+            record.scripts[index.ok_or(missing)?].enabled = value;
+        }
+        ScriptField::Asset => {
+            let value = fields::required(value)?.decode()?;
+            let slot = &mut record.scripts[index.ok_or(missing)?];
+            (slot.script_guid, slot.script_path) = value;
+        }
         ScriptField::Export(name) => {
             let value = value.map(Value::decode).transpose()?;
+            let slot = &mut record.scripts[index.ok_or(missing)?];
             let index = slot.fields.iter().position(|entry| entry.name == name);
             match (index, value) {
                 (Some(index), Some(value)) => slot.fields[index].value = value,

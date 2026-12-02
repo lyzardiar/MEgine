@@ -1,19 +1,19 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
 use crate::{audio_assets, cook::CookSummary};
-use crate::sprite_normals::{SpritePayload, scene_paths};
+use crate::sprite_normals::SpritePayload;
+use crate::package_scenes::{PackageScenes, is_scene};
 use crate::font_pack::{FontPack, is_loose_font};
 use crate::package_output::stage_package;
 use me_app::App;
-use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAssetIndex, SpriteAtlasCatalog, is_script_asset};
+use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAtlasCatalog, is_script_asset};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
-use me_render::sprite_assets::SpriteReference;
-use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, load_scene_bin, load_scene_ron, save_scene_bin};
+use me_scene::{SceneName, capture_scene_snapshot};
 use me_script::generate_sdk_dts;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
@@ -128,14 +128,15 @@ impl From<BuildError> for String {
 
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
-    let fonts = FontPack::collect(project_dir, true)?;
-    let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir)?;
+    let scenes = PackageScenes::read(project_dir, true)?;
+    let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
+    let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts))?)
+    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes))?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -144,10 +145,9 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded)?;
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
-    let scene_dir = payload.authored.scene_dir.as_path();
-    copy_scene_assets(&project_dir.join(scene_dir), &out_dir.join(scene_dir))?;
-    if project_dir.join("scripts").is_dir() {
-        copy_dir_recursive(&project_dir.join("scripts"), &out_dir.join("scripts"), &BTreeSet::new())?;
+    let scripts = project_dir.join("scripts");
+    if scripts.is_dir() {
+        copy_dir_recursive(&scripts, &out_dir.join("scripts"), &BTreeSet::new())?;
     }
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
@@ -158,13 +158,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         }
     }
 
-    let mut archive = SceneArchive { project: project_dir, output: out_dir, sprites: None, copied_sprites: HashSet::new() };
-    archive.archive_dir(scene_dir)?;
-    for scene in &payload.authored.extra_scenes {
-        copy_asset_with_meta(&project_dir.join(scene), &out_dir.join(scene))?;
-        archive.archive_scene(scene)?;
-    }
-    let mut startup = payload.authored.startup.clone();
+    scenes.archive(project_dir, out_dir)?;
+    let mut startup = scenes.startup.clone();
     if project_dir.join(me_project::PROJECT_FILE).is_file() {
         let project = me_project::Project::open(project_dir).map_err(|err| err.to_string())?;
         let mut manifest = project.manifest;
@@ -229,23 +224,6 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     Ok((summary, manifest_path))
 }
 
-fn copy_scene_assets(source: &Path, output: &Path) -> Result<(), String> {
-    if !source.is_dir() { return Ok(()); }
-    for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        if !me_project::asset_entry_visible(&entry) { continue; }
-        let kind = entry.file_type().map_err(|error| error.to_string())?;
-        let path = entry.path();
-        let target = output.join(entry.file_name());
-        if kind.is_dir() {
-            copy_scene_assets(&path, &target)?;
-        } else if kind.is_file() && [".mscene", ".mscene.bin", ".mscene.ron"].iter().any(|suffix| is_scene_file(&path, suffix)) {
-            copy_asset_with_meta(&path, &target)?;
-        }
-    }
-    Ok(())
-}
-
 fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
@@ -263,69 +241,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Re
 
 fn packaged_scene(output: &Path, relative: PathBuf) -> PathBuf {
     let binary = relative.with_extension("bin");
-    if is_scene_file(&relative, ".mscene.ron") && output.join(&binary).is_file() { binary } else { relative }
-}
-
-fn is_scene_file(path: &Path, suffix: &str) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix))
-}
-
-struct SceneArchive<'a> {
-    project: &'a Path,
-    output: &'a Path,
-    sprites: Option<SpriteAssetIndex>,
-    copied_sprites: HashSet<String>,
-}
-
-impl SceneArchive<'_> {
-    fn archive_dir(&mut self, relative: &Path) -> Result<(), String> {
-        let mut paths = BTreeSet::new();
-        scene_paths(self.project, relative, &mut paths)?;
-        for path in paths { self.archive_scene(&path)?; }
-        Ok(())
-    }
-
-    fn archive_scene(&mut self, relative: &Path) -> Result<(), String> {
-        let source = self.project.join(relative);
-        let scene_error = |err| format!("{}: {err}", relative.display());
-        if is_scene_file(relative, ".mscene.ron") {
-            let scene = load_scene_ron(&source).map_err(scene_error)?;
-            self.copy_scene_sprites(relative, &scene)?;
-            save_scene_bin(&self.output.join(relative).with_extension("bin"), &scene).map_err(scene_error)?;
-        } else if is_scene_file(relative, ".mscene.bin") {
-            let scene = load_scene_bin(&source).map_err(scene_error)?;
-            self.copy_scene_sprites(relative, &scene)?;
-        }
-        Ok(())
-    }
-
-    fn copy_scene_sprites(&mut self, relative: &Path, scene: &SceneAsset) -> Result<(), String> {
-        for record in &scene.entities {
-            if let Some(dropdown) = &record.ui_dropdown {
-                for (index, option) in dropdown.options.iter().enumerate() {
-                    if option.sprite_guid.is_none() && option.sprite_path.is_empty() { continue; }
-                    let reference = SpriteReference { guid: option.sprite_guid, path: option.sprite_path.clone(), slice_id: option.sprite_slice_id };
-                    self.copy_scene_sprite(&reference, |err| format!("{}: entity {} ({}) UiDropdown option {index} Sprite {:?} #{}: {err}",
-                        relative.display(), record.stable_id, record.name, reference.path, reference.slice_id))?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn copy_scene_sprite(&mut self, reference: &SpriteReference, context: impl Fn(String) -> String) -> Result<(), String> {
-        if self.sprites.is_none() {
-            self.sprites = Some(SpriteAssetIndex::scan(self.project).map_err(|err| context(err.to_string()))?);
-        }
-        let sprites = self.sprites.as_ref().expect("Sprite index was loaded");
-        let source = sprites.resolve(reference.guid, &reference.path).map_err(|err| context(err.to_string()))?;
-        source.meta.sprite.region(source.dimensions().map_err(|err| context(err.to_string()))?, reference.slice_id)
-            .map_err(|err| context(err.to_string()))?;
-        if self.copied_sprites.insert(source.relative.clone()) {
-            copy_asset_with_meta(&source.path, &self.output.join(&source.relative))?;
-        }
-        Ok(())
-    }
+    if is_scene(&relative, ".mscene.ron") && output.join(&binary).is_file() { binary } else { relative }
 }
 
 pub(crate) fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result<(), String> {
