@@ -4,6 +4,7 @@ use crate::canvas_input_field::CanvasInputFields;
 use crate::canvas_content_fit::{CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 use crate::canvas_fit_scroll::{FittedScrolls, ScrollBindings};
+use crate::canvas_scrollbar::{CanvasScrollbarStatus, ScrollbarBindings, ScrollbarLegacyLayout, sync_scrollbar_sizes};
 use crate::canvas_projection::{CanvasProjection, ScreenMap};
 use crate::CanvasControlDiagnostic;
 use bevy_ecs::prelude::*;
@@ -141,6 +142,7 @@ pub struct CanvasNode {
     pub(crate) pixel_perfect: bool,
     authored_preferred: [f32; 2],
     pub(crate) raycast_target: bool,
+    scrollbar_ancestor: Option<Entity>,
     pub effective_group: me_ui::EffectiveCanvasGroup,
     button: Option<Entity>,
     receiver_interactable: Option<bool>,
@@ -203,6 +205,10 @@ pub struct CanvasFrame {
     auto_layout: CanvasAutoLayout,
     pub(crate) fonts: CanvasFrameFonts,
     pub(crate) fitted_scrolls: FittedScrolls,
+    pub(crate) scrollbars: HashMap<Entity, CanvasScrollbarStatus>,
+    pub(crate) scrollbar_handles: HashMap<Entity, Entity>,
+    pub(crate) scrollbar_visual_subpass: bool,
+    scrollbar_legacy_layouts: HashMap<Entity, ScrollbarLegacyLayout>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
 }
 
@@ -306,7 +312,9 @@ impl CanvasFrame {
         let mut current_root = None;
         let mut sample = None;
         self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
-            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out).find_map(|node| {
+            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
+            if let Some(status) = node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
+                && self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -320,6 +328,7 @@ impl CanvasFrame {
                 }
                 self.local_at(node, target, old_target, sample?)?
             };
+            if let Some(status) = self.scrollbar_status(node.entity).filter(|status| status.adjustable) && !self.scrollbar_contains(status, point) { return None; }
             (point.in_view && point.in_frustum && point.in_rect && point.in_clip
                 && (node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some())).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button, input: node.input,
@@ -337,7 +346,36 @@ impl CanvasFrame {
     }
 
     pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>) {
-        if self.view.is_some_and(|previous| previous.id != view.id) { self.fitted_scrolls.clear(); }
+        if self.view.is_some_and(|previous| previous.id != view.id) {
+            self.fitted_scrolls.clear();
+            self.scrollbar_legacy_layouts.clear();
+        }
+        let bindings = ScrollbarBindings::collect(world);
+        self.rebuild_geometry(world, view, inputs, &bindings);
+        if !self.scrollbar_visual_subpass && view.world_preview.is_none() && view.overlay_preview.is_none() {
+            let mut layouts = std::mem::take(&mut self.scrollbar_legacy_layouts);
+            if sync_scrollbar_sizes(self, world, &bindings, &mut layouts) {
+                self.rebuild_geometry(world, view, inputs, &bindings);
+                // Measure the applied geometry for the next resize, after clamping and projection.
+                layouts.clear();
+                sync_scrollbar_sizes(self, world, &bindings, &mut layouts);
+            }
+            self.scrollbar_legacy_layouts = layouts;
+        } else {
+            self.scrollbar_legacy_layouts.clear();
+        }
+        self.rebuild_scrollbars(world, bindings);
+        for status in self.scrollbars.values().filter(|status| status.adjustable) {
+            let node = &mut self.nodes[self.node_indices[&status.receiver.entity]];
+            node.raycast_target = true;
+            node.receiver_interactable = Some(true);
+            node.receiver_accepts_pointer = node.effective_group.effective_blocks_raycasts;
+            node.button = None;
+            node.input = None;
+        }
+    }
+
+    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
@@ -372,7 +410,7 @@ impl CanvasFrame {
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
-        let scrolls = ScrollBindings::collect(world, &hierarchy);
+        let scrolls = ScrollBindings::collect(world, &hierarchy, &scrollbars.axes);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
         self.fonts.resolve_nodes(world, &entities);
@@ -380,7 +418,7 @@ impl CanvasFrame {
         self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
             self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_inputs, &slider_rects);
-            self.append_root(world, &hierarchy, view, index, &scrolls, &slider_rects);
+            self.append_root(world, &hierarchy, view, index, &scrolls, scrollbars, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
