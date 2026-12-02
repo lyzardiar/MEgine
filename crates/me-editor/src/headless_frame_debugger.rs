@@ -7,6 +7,7 @@ mod graph_checks;
 #[path = "headless_canvas_image_mask.rs"]
 mod image_mask;
 mod stencil_checks;
+mod sprite_mask_authoring;
 mod workspace_checks;
 
 use crate::compositor::{EditorCompositor, GameFrameStats};
@@ -29,6 +30,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = camera_stack_inspector::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_probe::run_if_requested(args) { return Some(result); }
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
+    if let Some(result) = sprite_mask_authoring::run_if_requested(args) { return Some(result); }
     let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil"))?;
     Some((|| {
         let flag = &args[index];
@@ -168,10 +170,14 @@ impl Editor {
         let paint = self.compositor.collect_ui_paint(&tree);
         let (mut scene, preview, mut game) = crate::collect_active_views(&mut self.app, &self.state, &paint);
         self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
-        let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
+        self.draw_frame(&paint, [&scene, &preview, &game])
+    }
+
+    fn draw_frame(&mut self, paint: &me_ui::paint::PaintOutput, slots: [&crate::ViewportSceneSlot; 3]) -> Result {
+        let views: Vec<_> = slots.into_iter().map(Option::as_ref).enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let overlay = crate::overlay_cfg(&self.app, &self.state);
-        let stats = self.compositor.render_frame_with_debugger(&views, overlay, &mut self.state, &paint,
+        let stats = self.compositor.render_frame_with_debugger(&views, overlay, &mut self.state, paint,
             &self.target.view, [self.target.width, self.target.height]);
         self.app.world.insert_resource(GameFrameStats(stats));
         if let Some(error) = &self.state.tools.frame_dbg.error { return Err(error.clone().into()); }

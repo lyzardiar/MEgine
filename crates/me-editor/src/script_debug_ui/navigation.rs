@@ -38,7 +38,7 @@ pub(crate) fn open_source(state: &mut EditorState, location: &SourceLocation) {
     open_source_with(state, location, spawn_code, open_associated, script_console::copy_clipboard);
 }
 
-pub(super) fn open_source_with(
+pub(crate) fn open_source_with(
     state: &mut EditorState, location: &SourceLocation, code: impl FnOnce(&[&std::ffi::OsStr]) -> io::Result<()>,
     fallback: impl FnOnce(&Path) -> bool, copy: impl FnOnce(&str) -> bool,
 ) {
