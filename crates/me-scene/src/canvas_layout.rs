@@ -176,13 +176,19 @@ pub enum AspectRatioFitMode {
     EnvelopeParent,
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(RectTransform)]
 #[serde(default)]
 pub struct AspectRatioFitter {
     pub mode: AspectRatioFitMode,
     /// Authored local width divided by height.
     pub aspect_ratio: f32,
+}
+
+impl PartialEq for AspectRatioFitter {
+    fn eq(&self, other: &Self) -> bool {
+        self.mode == other.mode && self.aspect_ratio.to_bits() == other.aspect_ratio.to_bits()
+    }
 }
 
 impl Default for AspectRatioFitter {

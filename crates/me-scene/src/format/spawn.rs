@@ -185,6 +185,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
     if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }
+    if let Some(fitter) = rec.aspect_ratio_fitter { cmd.insert(fitter); }
     if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
     if let Some(tilemap) = tilemap {
         cmd.insert(tilemap);
