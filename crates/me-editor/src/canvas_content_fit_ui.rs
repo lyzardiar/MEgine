@@ -19,6 +19,7 @@ pub(crate) fn source_label(source: Source) -> &'static str {
         Source::ScreenCanvasRoot => "🖥 Viewport",
         Source::ParentGroup => "🔗 Group",
         Source::SelfFitter => "📐 Fit",
+        Source::AspectRatioFitter => "📐 Aspect Ratio Fitter",
         Source::AuthoredRect => "✎ Authored",
     }
 }

@@ -1,7 +1,7 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
 use crate::canvas_input_field::CanvasInputFields;
-use crate::canvas_content_fit::{CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
+use crate::canvas_content_fit::{CanvasAspectFitStatus, CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 use crate::canvas_fit_scroll::{FittedScrolls, ScrollBindings};
 use crate::canvas_scrollbar::{CanvasScrollbarStatus, ScrollbarBindings, ScrollbarLegacyLayout, sync_scrollbar_sizes};
@@ -118,6 +118,8 @@ pub struct CanvasNode {
     pub canvas: Entity,
     /// The solved rect in parent space, in root coordinates along the legacy path.
     pub logical_rect: CanvasRect,
+    /// Placement in the direct parent's Y-up space after ScrollRect translation and before rotation or snapping.
+    pub effective_parent_rect: CanvasRect,
     pub parent_rect: CanvasRect,
     pub parent_local_rect: CanvasRect,
     pub target_rect: UiRect,
@@ -232,10 +234,20 @@ impl CanvasFrame {
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     /// Per-axis logical layout values for this frame. X is 0 and Y is 1.
     pub fn layout_axis(&self, entity: Entity, axis: usize) -> Option<CanvasLayoutAxis> { self.auto_layout.axes.get(&entity)?.get(axis).copied() }
+    pub fn aspect_fit_status(&self, entity: Entity) -> Option<CanvasAspectFitStatus> { self.auto_layout.aspect.get(&entity).copied() }
     /// Pass 2/4 placement in parent-local coordinates, before ScrollRect translation.
     pub fn unscrolled_layout_rect(&self, entity: Entity) -> Option<CanvasRect> {
         self.node(entity)?;
         self.auto_layout.placements.get(&entity).copied()
+    }
+    /// Final placement in the same coordinate space as `unscrolled_layout_rect`.
+    pub fn effective_layout_rect(&self, entity: Entity) -> Option<CanvasRect> { Some(self.node(entity)?.effective_parent_rect) }
+    /// Solved Aspect ownership and fallback in draw order. Status rectangles are before scrolling.
+    pub fn aspect_fit_statuses(&self) -> impl Iterator<Item = CanvasAspectFitStatus> + '_ {
+        self.nodes.iter().filter_map(|node| self.aspect_fit_status(node.entity))
+    }
+    pub(crate) fn aspect_fit_active(&self, entity: Entity) -> bool {
+        self.aspect_fit_status(entity).is_some_and(|status| status.size_sources.contains(&crate::CanvasLayoutAxisSource::AspectRatioFitter))
     }
     /// Natural width and line metrics after horizontal arrangement, before element overrides.
     pub fn text_intrinsic(&self, entity: Entity) -> Option<CanvasTextIntrinsic> { self.auto_layout.text.get(&entity).copied() }
@@ -351,11 +363,11 @@ impl CanvasFrame {
             self.scrollbar_legacy_layouts.clear();
         }
         let bindings = ScrollbarBindings::collect(world);
-        self.rebuild_geometry(world, view, inputs, &bindings);
+        let mut legacy = self.rebuild_geometry(world, view, inputs, &bindings);
         if !self.scrollbar_visual_subpass && view.world_preview.is_none() && view.overlay_preview.is_none() {
             let mut layouts = std::mem::take(&mut self.scrollbar_legacy_layouts);
             if sync_scrollbar_sizes(self, world, &bindings, &mut layouts) {
-                self.rebuild_geometry(world, view, inputs, &bindings);
+                legacy = self.rebuild_geometry(world, view, inputs, &bindings);
                 // Measure the applied geometry for the next resize, after clamping and projection.
                 layouts.clear();
                 sync_scrollbar_sizes(self, world, &bindings, &mut layouts);
@@ -363,6 +375,10 @@ impl CanvasFrame {
             self.scrollbar_legacy_layouts = layouts;
         } else {
             self.scrollbar_legacy_layouts.clear();
+        }
+        if view.viewport.is_valid() {
+            let legacy = legacy.into_iter().filter_map(|owner| crate::canvas_scroll::legacy_scroll_snapshot(self, world, owner).map(|entry| (owner, entry))).collect();
+            self.fitted_scrolls.update_legacy(legacy);
         }
         self.rebuild_scrollbars(world, bindings);
         for status in self.scrollbars.values().filter(|status| status.adjustable) {
@@ -375,7 +391,7 @@ impl CanvasFrame {
         }
     }
 
-    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) {
+    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
@@ -388,11 +404,11 @@ impl CanvasFrame {
         self.control_diagnostics.clear();
         self.input_text_owners.clear();
         self.view = Some(view);
-        if !view.viewport.is_valid() { self.text_links.clear(); return; }
+        if !view.viewport.is_valid() { self.text_links.clear(); return Vec::new(); }
         if world.query::<&UiCanvas>().iter(world).next().is_none() {
             self.fitted_scrolls.clear();
             self.text_links.clear();
-            return;
+            return Vec::new();
         }
         let hierarchy = CanvasHierarchy::extract(world);
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
@@ -410,19 +426,22 @@ impl CanvasFrame {
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
-        let scrolls = ScrollBindings::collect(world, &hierarchy, &scrollbars.axes);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
         self.fonts.resolve_nodes(world, &entities);
         let text_inputs = crate::canvas_font::layout_text_inputs(world, &entities, inputs, &self.fonts);
-        self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
             self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_inputs, &slider_rects);
+        }
+        let scrolls = ScrollBindings::collect(world, &hierarchy, self, &scrollbars.axes);
+        self.fitted_scrolls.begin_frame(scrolls.fitted.keys().copied());
+        for index in 0..self.roots.len() {
             self.append_root(world, &hierarchy, view, index, &scrolls, scrollbars, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
         self.rebuild_text_links(world, text_inputs.markup);
+        scrolls.legacy_owners
     }
 
     fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {
