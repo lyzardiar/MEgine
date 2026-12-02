@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::{UiOutline, UiShadow, format::font, joint_bindings};
+use crate::{UiMask, UiOutline, UiShadow, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -41,6 +41,7 @@ pub enum CanvasComponentEdit {
     LayoutElement(Option<UiLayoutElement>),
     ContentSizeFitter(Option<ContentSizeFitter>),
     RectMask2D(Option<RectMask2D>),
+    UiMask(Option<UiMask>),
     ScrollRect(Option<ScrollRect>),
     InputField(Option<UiInputField>),
     Slider(Option<UiSlider>),
@@ -105,6 +106,7 @@ impl CanvasComponentEdit {
             Self::LayoutElement(value) => Self::LayoutElement(swap(&mut entity, value)),
             Self::ContentSizeFitter(value) => Self::ContentSizeFitter(swap(&mut entity, value)),
             Self::RectMask2D(value) => Self::RectMask2D(swap(&mut entity, value)),
+            Self::UiMask(value) => Self::UiMask(swap(&mut entity, value)),
             Self::ScrollRect(value) => Self::ScrollRect(swap(&mut entity, value)),
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
             Self::Slider(value) => Self::Slider(swap(&mut entity, value)),
@@ -117,7 +119,7 @@ impl CanvasComponentEdit {
     }
 
     fn attaches_control(&self) -> bool {
-        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
+        matches!(self, Self::ContentSizeFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_)))
     }
 

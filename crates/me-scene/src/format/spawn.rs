@@ -185,6 +185,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         if let Some(map) = &rec.tilemap && !map.light_mode.is_lit() { cmd.insert(map.light_mode); }
     }
     if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
+    if let Some(mask) = rec.ui_mask { cmd.insert(mask); }
     if let Some(group) = rec.ui_canvas_group { cmd.insert(group.normalized()); }
     cmd.id()
 }
