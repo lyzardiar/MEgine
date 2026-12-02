@@ -1,5 +1,8 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
+#[cfg(test)]
+mod tests;
+
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -123,6 +126,7 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
+        self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), scene.name.clone()));
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
             self.select_by_name(app, &record.name);
@@ -254,8 +258,10 @@ impl EditorState {
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
+        let title = self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
+            .map_or(stem, |(_, title)| title.as_str());
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
-        let mut snapshot = capture_scene_document(&mut app.world, stem);
+        let mut snapshot = capture_scene_document(&mut app.world, title);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
@@ -266,6 +272,7 @@ impl EditorState {
         match save_scene_document(&path, &relative, &snapshot) {
             Ok(()) => {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.active_scene_path = Some(path);
                 self.scene_dirty = false;
                 self.refresh_assets();
@@ -315,9 +322,9 @@ fn available_scene_path(folder: &Path, stem: &str) -> PathBuf {
 
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
     let bytes = if is_binary_scene(path) {
-        me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?
+        Some(me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?)
     } else {
-        ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?.into_bytes()
+        me_scene::format::prepare_scene_ron_save(path, scene).map_err(io::Error::other)?.map(String::into_bytes)
     };
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
@@ -327,7 +334,8 @@ pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsse
         let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
         atomic_write(&meta, text.as_bytes())?;
     }
-    atomic_write(path, &bytes)
+    if let Some(bytes) = bytes { atomic_write(path, &bytes)?; }
+    Ok(())
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
