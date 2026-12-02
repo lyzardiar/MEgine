@@ -6,7 +6,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## 2D 相机堆叠｜场景引用、事务与归档（`subtask_ac2e0676`）
 
-- 相机数据契约位于 `crates/me-render/src/camera_stack_data.rs`。场景存盘、快照及旧档读取位于 `crates/me-scene/src/format/`。复制与 Prefab 复用文档 ID 和第二遍解析，涉及 `scene_copy.rs`、`record_keys.rs`、`prefab_instance/references.rs`、`prefab_diff/fields.rs`、`prefab_variant.rs` 和 `prefab_transaction.rs`。删除记录保存在 `removed_entity.rs`，仅 Undo 显式重连由该操作断开的行。
+- 合入父分支 `74f567d` 后，`cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_stack` 通过 7 项，退出 0。受管复跑使用共享 `target/`，日志位于 `tmp/docs-artifacts/subtask_ac2e0676/parent-merge/me-scene.log`。
+- 相机数据契约由 `crates/me-render/src/camera_stack_2d.rs` 提供，场景与主屏呈现共用同一组组件类型。场景存盘、快照及旧档读取位于 `crates/me-scene/src/format/`。复制与 Prefab 复用文档 ID 和第二遍解析，涉及 `scene_copy.rs`、`record_keys.rs`、`prefab_instance/references.rs`、`prefab_diff/fields.rs`、`prefab_variant.rs` 和 `prefab_transaction.rs`。删除记录保存在 `removed_entity.rs`，仅 Undo 显式重连由该操作断开的行。
 - 给 `task_7647a467` 的入口为 `TransactionBatch::set_camera_stack_2d(base: Entity, stack: Option<me_render::CameraStack2D>) -> TransactionBatch`，对应 `SceneOp::SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> }`。用 `camera_stack_overlay_binding(world: &World, base: Entity, target: Entity) -> Option<RuntimeEntityBinding>` 取得拾取绑定，释放时由 `TransactionLog::apply` 复核当前绑定和资格。整栈更新、移除均为一笔，同值返回 `NOOP_TRANSACTION_ID`。参考 [稳定引用及 Inspector 规格](designs/camera-stack-2d.md#4-inspector快照与归档)。
 - 以 `ea11309759b1e479e95fe4d8cbbfa17f7fad14cf` 为集成基线。粒子子发射已使用 schema 34，本单写 schema **35**／`MSCENE35`。`format/legacy/v34.rs` 的 61 个记录字段与该基线的顺序一致，33 及更早格式沿用旧解码器。旧档的相机堆叠默认为空缺。
 - CS-08 的 `crates/me-scene/src/format/fixtures/camera_stack_v33.{ron,bin}` 使用基线 `30992639b0c35141be859bb88f6ec7cdd6036357` 的场景写入器。一次性 `cs08_baseline` 示例断言 `SCENE_SCHEMA_VERSION == 33`，用 `load_scene_ron` 读取固定 RON，再以 `save_scene_bin` 写入同名 BIN。执行命令为 `cargo run --locked --offline -q -p me-scene --example cs08_baseline -- crates/me-scene/src/format/fixtures/camera_stack_v33.ron`，退出 0。提交版 RON 行尾使用 LF。SHA-256 为 RON `23348811fc0d5ec5edece7a5ff0032999cc2736db5638f3666dbb0428c41ea21`，BIN `975ab845871c7a24333c03168b8de0af9cd95fe1fedd5e6fee9e81a1da31990e`。
@@ -6569,3 +6570,11 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 ## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
 
 [Inspector 行布局、状态与离屏布置](designs/camera-stack-2d-ue.md)已交付。按系统 §1／§4 校对选择资格、稳定引用、整行重排、掩码事务及 Play 只读。待固定 Release 通过系统 §6 的后台驱动复验 CS-01／02／04／07，证据存 `tmp/docs-artifacts/camera-stack-2d/`。本条随相机堆叠登记。
+
+## 2D 相机堆叠主屏计划、世界合成与帧调试（`subtask_85f507a2`）
+
+- `crates/me-render/src/camera_stack_2d.rs` 和 `camera_stack_2d/` 提供运行时组件、主屏计划、诊断及提交接口。调用方提供候选实体的文档稳定 ID、层级顺序、活动状态和目标分类，提供世界及光照实体的场景层，并按计划顺序准备各相机的 WorldSpace／ScreenSpaceCamera 画布包及一个全局 Overlay 包。由 `plan_camera_stack_2d` 使用设备限制构建计划，常规渲染和 `capture_camera_stack_2d` 共用 `CameraStackDrawInput2D`。
+- `frame_2d.rs`、`frame_camera.rs` 和 `pixel_perfect.rs` 复用 2D 有序世界流、画布效果及整数视口。`frame_debugger.rs` 使用同一计划逐步回放。`FrameCaptureReport::camera_stack_pass` 从已序列化的提交标签读取稳定相机身份、次序和阶段，附件字段保留实际 Load／Clear 及无深度附件状态。
+- 单包定向 7 通过、0 失败，退出 0。命令 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- camera_stack_ frame_debug_2d_ pixel_perfect --test-threads=1`。覆盖 CS-01／03／04 的渲染与计划侧条件、CS-06 的辅助目标排除及按成员提交、CS-09 的离屏截断回放。320×180 和 400×240 的常规帧与末步回放最大通道差均为 0，并核对 UNORM 目标、三段中间色、全局 Canvas 前后颜色、混合世界流顺序及逐相机光照。Base 一次颜色 Clear，Overlay 均 Load。有深度时逐相机清除到 1.0，无深度时报告无附件。
+- 主工作区证据 `tmp/docs-artifacts/testing-batches/camera-stack-2d/subtask_85f507a2/me-render.log` 的 SHA-256 为 `9f14cccf987a8ff0575ebb2e91a54c1bd6cbd870a284fea494c0ab31cca22ac4`。同目录 `verify-managed.ps1` 复用共享 `target/` 在受管队列内执行定向命令。
+- 集成批次需接入 Editor／Player 主屏与输入归属、场景往返，并在同一 Release 候选复验 CS-01～09。重点核对宿主在 Resize、零尺寸和成员恢复后共同更新计划与输入，以及辅助生产前序和 Base 回退时的画布筛选。

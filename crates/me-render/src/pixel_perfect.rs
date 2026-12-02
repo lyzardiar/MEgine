@@ -62,13 +62,7 @@ impl ExtractedScene {
     /// The authored camera remains unchanged. The selected active camera is tested against the current frame and device.
     pub fn pixel_perfect_layout(&self, output: [u32; 2], max_texture_side: u32) -> Result<Option<PixelPerfectLayout>, &'static str> {
         if output.contains(&0) || self.active_camera.is_none() { return Ok(None); }
-        let Some(settings) = self.camera.pixel_perfect_settings(max_texture_side, !self.draws.is_empty())? else { return Ok(None); };
-        let [rw, rh] = settings.reference_resolution;
-        let [width, height] = output;
-        let scale = (width / rw).min(height / rh).max(1);
-        let world_size = [rw * scale, rh * scale];
-        let offset = [(i64::from(width) - i64::from(world_size[0])).div_euclid(2), (i64::from(height) - i64::from(world_size[1])).div_euclid(2)];
-        Ok(Some(PixelPerfectLayout { scale, offset, world_size, reference_resolution: [rw, rh], output_size: output }))
+        self.camera.pixel_perfect_layout_for_target(output, max_texture_side, !self.draws.is_empty())
     }
 
     /// The unscaled picture bounds used by the Scene camera guide.
@@ -84,6 +78,16 @@ impl ExtractedScene {
 }
 
 impl ExtractedCamera {
+    pub(crate) fn pixel_perfect_layout_for_target(self, output: [u32; 2], max_texture_side: u32, has_3d: bool) -> Result<Option<PixelPerfectLayout>, &'static str> {
+        let Some(settings) = self.pixel_perfect_settings(max_texture_side, has_3d)? else { return Ok(None); };
+        let [rw, rh] = settings.reference_resolution;
+        let [width, height] = output;
+        let scale = (width / rw).min(height / rh).max(1);
+        let world_size = [rw * scale, rh * scale];
+        let offset = [(i64::from(width) - i64::from(world_size[0])).div_euclid(2), (i64::from(height) - i64::from(world_size[1])).div_euclid(2)];
+        Ok(Some(PixelPerfectLayout { scale, offset, world_size, reference_resolution: [rw, rh], output_size: output }))
+    }
+
     pub(crate) fn pixel_perfect_settings(self, max_texture_side: u32, has_3d_draws: bool) -> Result<Option<PixelPerfectCamera2D>, &'static str> {
         let Some(settings) = self.pixel_perfect_2d else { return Ok(None) };
         let [rw, rh] = settings.reference_resolution;
@@ -175,7 +179,7 @@ impl PixelPerfectRenderer {
         debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
         self.blit(gpu, encoder, inter, target, format, CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 },
-            "pixel_perfect_upscale", "pixel_perfect_blit", &["Integer offset and scale", "pixel-perfect reference color"], debug);
+            "pixel_perfect_upscale", "pixel_perfect_blit", &["Integer offset and scale", "pixel-perfect reference color"], wgpu::LoadOp::Clear(wgpu::Color::BLACK), debug);
     }
 
     /// Render in an sRGB view for linear-light blending, then read the encoded bytes through its UNORM view.
@@ -198,15 +202,15 @@ impl PixelPerfectRenderer {
     }
 
     pub(crate) fn resolve_srgb_world(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, encoded: &wgpu::TextureView,
-        target: &wgpu::TextureView, format: wgpu::TextureFormat, debug: &mut Option<&mut dyn FrameDebug3d>,
+        target: &wgpu::TextureView, format: wgpu::TextureFormat, load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
         self.blit(gpu, encoder, encoded, target, format, CompositeUniform { offset: [0, 0], scale: 1, padding: 0 },
-            "world_srgb_resolve", "world_srgb_blit", &["Integer offset and scale", "encoded world color"], debug);
+            "world_srgb_resolve", "world_srgb_blit", &["Integer offset and scale", "encoded world color"], load, debug);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn blit(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, format: wgpu::TextureFormat,
-        uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], debug: &mut Option<&mut dyn FrameDebug3d>,
+        uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
         use wgpu::util::DeviceExt;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| CompositePipeline::new(gpu, format));
@@ -220,12 +224,12 @@ impl PixelPerfectRenderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
             ],
         });
-        let info = debug.is_some().then(|| crate::frame_2d::color_pass(label, "target_color", target, wgpu::LoadOp::Clear(wgpu::Color::BLACK)));
+        let info = debug.is_some().then(|| crate::frame_2d::color_pass(label, "target_color", target, load));
         let mut pass = begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target, depth_slice: None, resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
         }, info.as_ref());
