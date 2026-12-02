@@ -147,6 +147,7 @@ const CANVAS: &[Component] = &[
     component!(layout_group: enabled, padding, child_alignment, kind;),
     component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
     component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),
+    super::aspect_ratio::FITTER,
     component!(ui_slider: interactable, direction, min_value, max_value, whole_numbers, value, step_size, fill_rect, handle_rect,
         target_graphic, normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed;),
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,

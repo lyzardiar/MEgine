@@ -130,6 +130,7 @@ pub(crate) fn apply_record_patch(
     component!(layout_group);
     component!(layout_element);
     component!(content_size_fitter);
+    component!(aspect_ratio_fitter);
     if before.grid_2d != after.grid_2d { put(&mut owner, after.grid_2d.map(Grid2D::from)); }
     if let Some(tilemap) = tilemap {
         put(&mut owner, tilemap);
