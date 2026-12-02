@@ -309,6 +309,8 @@ export type ScriptFieldSchema = {
 }[keyof ScriptFieldTypes];
 export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record<string, ScriptFieldSchema>> = {
   fields?: F;
+  /** Own runtime data properties eligible for migration during Editor Play reload. */
+  reloadState?: Record<string, "boolean" | "number" | "string">;
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;
   onStart?(ctx: ScriptContext): void;

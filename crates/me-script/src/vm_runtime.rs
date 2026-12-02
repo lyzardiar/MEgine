@@ -1,3 +1,6 @@
+#[allow(dead_code, reason = "consumed by the companion hot-reload slot swap")]
+pub(crate) mod reload;
+
 pub(crate) use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
 use crate::{
     CanvasControlValue, LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
@@ -32,6 +35,9 @@ pub(crate) struct VmRuntime {
     pub debug: Option<Rc<DebugRuntime>>,
     bridge: Option<Persistent<Object<'static>>>,
     clone_behavior: Option<Persistent<Function<'static>>>,
+    reload_intrinsics: Option<Persistent<Object<'static>>>,
+    reload_source: Option<Arc<dyn ScriptSourceLoader>>,
+    reload_rejected: Cell<bool>,
     sources: ModuleSources,
     modules: HashMap<String, Result<Behavior, ScriptFault>>,
     imported: Rc<Cell<bool>>,
@@ -39,22 +45,24 @@ pub(crate) struct VmRuntime {
 
 impl QuickJsVm {
     pub(crate) fn install_host(&mut self) -> Result<(), ScriptError> {
-        let (bridge, clone_behavior) = self.context.with(|ctx| {
+        let (bridge, clone_behavior, reload_intrinsics) = self.context.with(|ctx| {
             let result = || {
                 let bridge = self.script.host.install(&ctx)?;
                 let clone_behavior: Function = ctx.eval(include_str!("clone_behavior.js"))?;
-                Ok((bridge, Persistent::save(&ctx, clone_behavior)))
+                let reload_intrinsics: Object = ctx.eval(include_str!("vm_runtime/reload_state.js"))?;
+                Ok((bridge, Persistent::save(&ctx, clone_behavior), Persistent::save(&ctx, reload_intrinsics)))
             };
             result().map_err(|error| js_fault(&ctx, error, "mengine:host", ScriptFaultKind::RuntimeException))
         })?;
         self.script.bridge = Some(bridge);
         self.script.clone_behavior = Some(clone_behavior);
+        self.script.reload_intrinsics = Some(reload_intrinsics);
         Ok(())
     }
 
     pub(crate) fn enable_debugger(&mut self, hook: Rc<RefCell<dyn crate::ScriptDebugHook>>, mapper: Option<Rc<dyn crate::StackFrameMapper>>) -> Result<(), ScriptError> {
         self.script.debug = Some(self.context.with(|ctx| {
-            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag())
+            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag(), None)
                 .map_err(|error| js_fault(&ctx, error, "mengine:debugger", ScriptFaultKind::ModuleEval))
         })?);
         Ok(())
