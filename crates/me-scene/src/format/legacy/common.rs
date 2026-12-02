@@ -156,7 +156,7 @@ impl From<TextV4> for UiText {
         Self {
             text: old.text, font_size: old.font_size, line_height_scale: old.line_height_scale, color: old.color,
             h_align: old.h_align.into(), v_align: old.v_align.into(), wrap: old.wrap, raycast_target: old.raycast_target,
-            font: None, fallback_fonts: Vec::new(),
+            font: None, fallback_fonts: Vec::new(), rich_text: false,
         }
     }
 }

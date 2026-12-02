@@ -1,0 +1,189 @@
+//! Frozen MSCENE33 layout, including the font stack, particle collision and image masks.
+
+use crate::{UiTextAlignH, UiTextAlignV};
+use me_base::FontAssetRef;
+use crate::format::*;
+use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
+
+#[derive(Archive, Deserialize, Serialize)]
+pub(super) struct TextV33 {
+    text: String,
+    font: Option<FontAssetRef>,
+    fallback_fonts: Vec<FontAssetRef>,
+    font_size: f32,
+    line_height_scale: f32,
+    color: [f32; 4],
+    h_align: UiTextAlignH,
+    v_align: UiTextAlignV,
+    wrap: bool,
+    raycast_target: bool,
+}
+
+impl From<TextV33> for UiText {
+    fn from(old: TextV33) -> Self {
+        Self {
+            text: old.text,
+            font: old.font,
+            fallback_fonts: old.fallback_fonts,
+            font_size: old.font_size,
+            line_height_scale: old.line_height_scale,
+            color: old.color,
+            h_align: old.h_align,
+            v_align: old.v_align,
+            wrap: old.wrap,
+            raycast_target: old.raycast_target,
+            rich_text: false,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize)]
+struct EntityV33 {
+    stable_id: u64,
+    name: String,
+    tag: String,
+    active: bool,
+    layer: u8,
+    is_static: bool,
+    parent_id: Option<u64>,
+    sibling_index: u32,
+    translation: [f32; 3],
+    rotation: [f32; 4],
+    scale: [f32; 3],
+    mesh: Option<SerializedMeshRenderer>,
+    camera: Option<SerializedCamera3D>,
+    dir_light: Option<SerializedDirLight>,
+    point_light: Option<SerializedPointLight>,
+    sprite: Option<SerializedSpriteRenderer>,
+    rect_transform: Option<SerializedRectTransform>,
+    ui_canvas: Option<SerializedUiCanvas>,
+    /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
+    canvas_scaler: Option<CanvasScaler>,
+    ui_image: Option<SerializedUiImage>,
+    ui_text: Option<TextV33>,
+    ui_shadow: Option<UiShadow>,
+    ui_outline: Option<UiOutline>,
+    ui_button: Option<SerializedUiButton>,
+    rigid_body_2d: Option<RigidBody2D>,
+    collider_2d: Option<Collider2D>,
+    tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
+    animation_player_2d: Option<SerializedAnimationPlayer2D>,
+    layout_group: Option<UiLayoutGroup>,
+    layout_element: Option<UiLayoutElement>,
+    grid_2d: Option<SerializedGrid2D>,
+    tilemap: Option<SerializedTilemap>,
+    ui_rect_mask_2d: Option<SerializedRectMask2D>,
+    ui_scroll_rect: Option<SerializedScrollRect>,
+    ui_input_field: Option<SerializedUiInputField>,
+    ui_navigation: Option<SerializedUiNavigation>,
+    scripts: Vec<ScriptSlot>,
+    /// Omitted if the next ID can be inferred from the surviving slots.
+    scripts_next_slot_id: Option<u32>,
+    light_2d: Option<SerializedLight2D>,
+    shadow_caster_2d: Option<SerializedShadowCaster2D>,
+    particle_system_2d: Option<SerializedParticleSystem2D>,
+    content_size_fitter: Option<ContentSizeFitter>,
+    ui_slider: Option<SerializedUiSlider>,
+    ui_toggle: Option<SerializedUiToggle>,
+    ui_toggle_group: Option<UiToggleGroup>,
+    ui_dropdown: Option<SerializedUiDropdown>,
+    ui_canvas_group: Option<SerializedCanvasGroup>,
+    fixed_joint_2d: Option<SerializedFixedJoint2D>,
+    hinge_joint_2d: Option<SerializedHingeJoint2D>,
+    skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
+    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    camera_follow_2d: Option<SerializedCameraFollow2D>,
+    rigid_body_3d: Option<RigidBody3D>,
+    collider_3d: Option<Collider3D>,
+    fixed_joint_3d: Option<SerializedFixedJoint3D>,
+    hinge_joint_3d: Option<SerializedHingeJoint3D>,
+    audio_source: Option<SerializedAudioSource>,
+    audio_listener: Option<SerializedAudioListener>,
+    /// Authored ID for an in-memory snapshot keyed by ECS handles.
+    #[doc(hidden)]
+    #[rkyv(with = rkyv::with::Skip)]
+    snapshot_record_id: Option<u64>,
+    prefab_link: Option<crate::SerializedPrefabLink>,
+    ui_mask: Option<SerializedUiMask>,
+}
+
+#[derive(Archive, Deserialize)]
+struct SceneV33 {
+    schema_version: u32,
+    name: String,
+    physics_2d: PhysicsSettings2D,
+    physics_3d: PhysicsSettings3D,
+    entities: Vec<EntityV33>,
+}
+
+pub(in crate::format) fn decode_bin_v33(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV33, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 33 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        entities: scene.entities.into_iter().map(|row| EntityRecord {
+            stable_id: row.stable_id,
+            name: row.name,
+            tag: row.tag,
+            active: row.active,
+            layer: row.layer,
+            is_static: row.is_static,
+            parent_id: row.parent_id,
+            sibling_index: row.sibling_index,
+            translation: row.translation,
+            rotation: row.rotation,
+            scale: row.scale,
+            mesh: row.mesh,
+            camera: row.camera,
+            dir_light: row.dir_light,
+            point_light: row.point_light,
+            sprite: row.sprite,
+            rect_transform: row.rect_transform,
+            ui_canvas: row.ui_canvas,
+            canvas_scaler: row.canvas_scaler,
+            ui_image: row.ui_image,
+            ui_text: row.ui_text.map(Into::into),
+            ui_shadow: row.ui_shadow,
+            ui_outline: row.ui_outline,
+            ui_button: row.ui_button,
+            rigid_body_2d: row.rigid_body_2d,
+            collider_2d: row.collider_2d,
+            tilemap_collider_2d: row.tilemap_collider_2d,
+            animation_player_2d: row.animation_player_2d,
+            layout_group: row.layout_group,
+            layout_element: row.layout_element,
+            grid_2d: row.grid_2d,
+            tilemap: row.tilemap,
+            ui_rect_mask_2d: row.ui_rect_mask_2d,
+            ui_scroll_rect: row.ui_scroll_rect,
+            ui_input_field: row.ui_input_field,
+            ui_navigation: row.ui_navigation,
+            scripts: row.scripts,
+            scripts_next_slot_id: row.scripts_next_slot_id,
+            light_2d: row.light_2d,
+            shadow_caster_2d: row.shadow_caster_2d,
+            particle_system_2d: row.particle_system_2d,
+            content_size_fitter: row.content_size_fitter,
+            ui_slider: row.ui_slider,
+            ui_toggle: row.ui_toggle,
+            ui_toggle_group: row.ui_toggle_group,
+            ui_dropdown: row.ui_dropdown,
+            ui_canvas_group: row.ui_canvas_group,
+            fixed_joint_2d: row.fixed_joint_2d,
+            hinge_joint_2d: row.hinge_joint_2d,
+            skinned_mesh_3d: row.skinned_mesh_3d,
+            sprite_skin_2d: row.sprite_skin_2d,
+            camera_follow_2d: row.camera_follow_2d,
+            rigid_body_3d: row.rigid_body_3d,
+            collider_3d: row.collider_3d,
+            fixed_joint_3d: row.fixed_joint_3d,
+            hinge_joint_3d: row.hinge_joint_3d,
+            audio_source: row.audio_source,
+            audio_listener: row.audio_listener,
+            snapshot_record_id: row.snapshot_record_id,
+            prefab_link: row.prefab_link,
+            ui_mask: row.ui_mask,
+            ui_text_links: None,
+        }).collect(),
+    })
+}
