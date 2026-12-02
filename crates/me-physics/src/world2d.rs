@@ -1,6 +1,7 @@
 use crate::{
     BodyKind, ComputedTileColliderChunks2D, PhysicsEvents2D, PhysicsSettings2D, SceneLayer, TilemapCollider2D,
     colliders2d::{ColliderBinding, ColliderSlot, collider_specs},
+    composite2d_geometry::CompositeGeometry2D,
     events2d::{Overlaps, order_key},
     one_way2d::OneWayState,
     transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform, local_from_pose, pose_changed},
@@ -12,12 +13,17 @@ use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+mod composite;
+#[cfg(test)]
+mod composite_tests;
 mod joints;
 mod one_way;
 pub(crate) mod polygon;
 mod report;
 mod step;
 use joints::JointState;
+use composite::CompositeState;
+pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
 pub use report::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
@@ -86,8 +92,10 @@ pub struct PhysicsWorld2D {
     entity_to_colliders: HashMap<Entity, BTreeMap<ColliderSlot, ColliderBinding>>,
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner>,
     pub(crate) polygon_colliders: HashMap<ColliderHandle, Arc<PolygonGeometry>>,
+    pub(crate) composite_colliders: HashMap<ColliderHandle, CompositeGeometry2D>,
     polygon_cache: HashMap<Entity, CachedPolygon>,
     polygon_diagnostic_counts: HashMap<Entity, u64>,
+    composites: CompositeState,
     pub(crate) orders: HashMap<Entity, u32>,
     overlaps: Overlaps,
     fixed_steps: u64,
@@ -119,8 +127,10 @@ impl Default for PhysicsWorld2D {
             entity_to_colliders: HashMap::new(),
             collider_to_entity: HashMap::new(),
             polygon_colliders: HashMap::new(),
+            composite_colliders: HashMap::new(),
             polygon_cache: HashMap::new(),
             polygon_diagnostic_counts: HashMap::new(),
+            composites: CompositeState::default(),
             orders: HashMap::new(),
             overlaps: Overlaps::default(),
             fixed_steps: 0,
@@ -196,6 +206,7 @@ impl PhysicsWorld2D {
 
     pub fn collider_handles(&self, entity: Entity) -> impl Iterator<Item = ColliderHandle> + '_ {
         self.entity_to_colliders.get(&entity).into_iter().flat_map(|bindings| bindings.values().map(|binding| binding.handle))
+            .chain(self.composite_snapshot(entity).into_iter().flat_map(|snapshot| snapshot.handles.iter().copied()))
     }
 
     pub fn chunk_collider_handle(&self, entity: Entity, coord: [i32; 2]) -> Option<ColliderHandle> {
@@ -256,7 +267,12 @@ impl PhysicsWorld2D {
         self.changed_sensors.remove(&handle);
         self.one_way.colliders.remove(&handle);
         self.one_way.dirty_colliders.remove(&handle);
-        if let Some(slot) = replacement.filter(|_| self.overlaps.has_collider(handle)) {
+        let composite = self.composite_colliders.remove(&handle).is_some();
+        let touches_composite = self.overlaps.has_neighbor(handle, |other| self.composite_colliders.contains_key(&other) || self.composites.retired.contains(&other));
+        let consumed = owner.slot == ColliderSlot::Single && self.composites.consumes(owner.entity);
+        if (composite || touches_composite || consumed) && self.overlaps.has_collider(handle) {
+            self.composites.retired.insert(handle);
+        } else if let Some(slot) = replacement.filter(|_| self.overlaps.has_collider(handle)) {
             // The solver can report contact on the replacement in this substep.
             self.replaced_colliders.push(ColliderReplacement { handle, owner, slot });
         } else {
@@ -306,7 +322,7 @@ impl PhysicsWorld2D {
         let group = 1u32 << world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
         let particle_enabled = step::particle_body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
-        let collider = world.get::<Collider2D>(entity);
+        let collider = world.get::<Collider2D>(entity).filter(|_| !self.composites.consumes(entity));
         let specs = collider_specs(frame, matrix, parent.is_some(), group, collider,
             world.get::<TilemapCollider2D>(entity).copied(), computed, polygon);
         let mut previous = self.entity_to_colliders.remove(&entity).unwrap_or_default();
@@ -447,6 +463,7 @@ impl PhysicsWorld2D {
             }
         }
         let pending_joints = self.prepare_joints(world, &mut hierarchy);
+        self.sync_composites(world, &mut hierarchy, events);
         self.cleanup(world, &active, events);
         for &(entity, frame) in &frames {
             let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
