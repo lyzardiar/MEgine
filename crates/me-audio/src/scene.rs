@@ -62,6 +62,7 @@ impl AudioEngine {
         self.totals.device_retry_count += 1;
         let mixer = open().map_err(AudioError::PlayFailed)?;
         self.switch_mixer(mixer);
+        #[cfg(not(target_arch = "wasm32"))]
         if let Err(error) = self.streams.start_worker() {
             let error = error.to_string();
             self.switch_mixer(Mixer::mock(AudioDeviceStatus::NoDevice, &self.buses, self.editor_mute));

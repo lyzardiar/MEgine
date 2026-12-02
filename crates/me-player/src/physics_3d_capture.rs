@@ -92,7 +92,7 @@ impl FixedStepHost for PlayerReplay {
 fn sample(options: &Options, report: &Path) -> Result<usize> {
     let project = me_project::Project::open(&options.project).map_err(|err| err.to_string())?;
     let scene = project.scene(Some(Path::new(SCENE)), me_project::Role::Player, false).map_err(|err| err.to_string())?;
-    let mut app = crate::load_app(&project.root, Some(&scene.absolute))?;
+    let mut app = crate::load_app(&project.root, Some(&scene.absolute), true)?;
     let gpu = options.png.as_ref().map(|_| GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|err| err.to_string())).transpose()?;
     let texture_limit = gpu.as_ref().map_or(4096, |gpu| gpu.device.limits().max_texture_dimension_2d);
     let [width, height] = DIMENSIONS;

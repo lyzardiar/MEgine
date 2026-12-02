@@ -48,17 +48,17 @@ fn layout(atlas: &PreparedAtlas) -> Result<Vec<Page>, AssetError> {
 
 pub(super) fn validate_layout(atlas: &PreparedAtlas) -> Result<(), AssetError> { layout(atlas).map(|_| ()) }
 
-pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path) -> Result<SpriteAtlasManifest, AssetError> {
+pub(super) fn pack(atlas: &PreparedAtlas, dir: &Path, raw: bool) -> Result<SpriteAtlasManifest, AssetError> {
     let pages = layout(atlas)?;
     let mut manifest = SpriteAtlasManifest { magic: MANIFEST_MAGIC.into(), schema_version: VERSION, atlas_guid: atlas.guid, content_key: atlas.content_key.clone(), pages: Vec::new(), entries: Vec::new(), normal_summary: atlas.normal_summary, linear_page_version: atlas.linear_page_version };
     for (index, page) in pages.into_iter().enumerate() {
-        encode_page(atlas, dir, &mut manifest, index as u32, page).map_err(|err| invalid(format!("Encode page_index {index}: {err}")))?;
+        encode_page(atlas, dir, &mut manifest, index as u32, page, raw).map_err(|err| invalid(format!("Encode page_index {index}: {err}")))?;
     }
     manifest.entries.sort_unstable_by_key(|entry| entry.key);
     Ok(manifest)
 }
 
-fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasManifest, page_index: u32, page: Page) -> Result<(), AssetError> {
+fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasManifest, page_index: u32, page: Page, raw: bool) -> Result<(), AssetError> {
     let [width, height] = page.used;
     let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or_else(|| invalid("page byte size overflow"))?;
     let mut data = vec![0; bytes as usize];
@@ -86,7 +86,7 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
         });
     }
     let payload_hash = blake3::hash(&data).to_hex().to_string();
-    crate::cooker::write_atlas_page(&page_path(dir, page_index), [width, height], page.srgb, &data)?;
+    crate::cooker::write_atlas_page(&page_path(dir, page_index), [width, height], page.srgb, &data, raw)?;
     manifest.pages.push(SpriteAtlasPage { page_index, width, height, srgb: page.srgb, payload_hash, occupied_pixels });
     Ok(())
 }

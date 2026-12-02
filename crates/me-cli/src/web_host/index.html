@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MEngine Web Player</title>
+  <style>
+    :root { color-scheme: dark; font: 14px system-ui, sans-serif; color: #f0f0f0; }
+    body { margin: 0; overflow: hidden; background: #000; }
+    #me-canvas { display: block; width: 100vw; height: 100vh; background: #000; touch-action: none; }
+    #me-ime-proxy { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #181818; }
+    .overlay[hidden], #me-hud[hidden] { display: none; }
+    .card { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); padding: 20px; background: #1f1f1f; border: 1px solid #38383e; border-radius: 8px; }
+    #me-boot-overlay { z-index: 30; }
+    #me-boot-bar { height: 3px; background: #38383e; margin-block: 12px; }
+    #me-boot-fill { height: 100%; width: 5%; background: #f0507a; }
+    #me-boot-pct { float: right; }
+    #me-boot-bytes-label { font: 11px monospace; color: #8b8b8b; }
+    #me-error-overlay { z-index: 40; visibility: visible; }
+    #me-error-overlay .card { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; border-color: #f04d58; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    #me-error-detail-box { padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; background: #181818; border: 1px solid #2b2b2b; font: 11.5px monospace; }
+    #me-error-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+    button { background: #2b2b2b; color: inherit; border: 1px solid #38383e; border-radius: 4px; padding: 7px 12px; }
+    button:focus-visible { outline: 2px solid #f0507a; }
+    #me-hud { z-index: 20; position: fixed; right: 12px; top: 12px; pointer-events: none; padding: 6px 10px; border-radius: 4px; background: #181818; font: 12px monospace; }
+  </style>
+</head>
+<body>
+  <input id="me-ime-proxy" aria-label="游戏文字输入" tabindex="-1" autocomplete="off">
+  <canvas id="me-canvas" aria-label="游戏画布"></canvas>
+  <output id="me-hud" hidden></output>
+  <section id="me-boot-overlay" class="overlay" role="status">
+    <div class="card">
+      <span id="me-boot-pct">5%</span>
+      <span id="me-boot-stage-label">正在检测浏览器 WebGPU 环境</span>
+      <div id="me-boot-bar" role="progressbar" aria-label="启动进度" aria-valuenow="5"><div id="me-boot-fill"></div></div>
+      <div id="me-boot-bytes-label"></div>
+    </div>
+  </section>
+  <section id="me-error-overlay" class="overlay" role="alert" hidden>
+    <div class="card">
+      <h1 id="me-error-title"></h1>
+      <p id="me-error-guide"></p>
+      <pre id="me-error-detail-box"></pre>
+      <div id="me-error-actions">
+        <button id="me-error-copy-btn" type="button">复制诊断 JSON</button>
+        <button id="me-error-reload-btn" type="button">重新加载页面</button>
+      </div>
+    </div>
+  </section>
+  <script>
+/* ME_WEB_REPORT */
+  </script>
+</body>
+</html>

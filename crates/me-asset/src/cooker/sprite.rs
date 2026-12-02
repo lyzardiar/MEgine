@@ -49,13 +49,18 @@ fn cook_imported_sprite(cache: &CookCache, source: &[u8], meta: AssetMeta, rel_p
     Ok((meta, texture))
 }
 
-pub(crate) fn write_atlas_page(path: &Path, [width, height]: [u32; 2], srgb: bool, data: &[u8]) -> Result<(), AssetError> {
+pub(crate) fn write_atlas_page(path: &Path, [width, height]: [u32; 2], srgb: bool, data: &[u8], raw: bool) -> Result<(), AssetError> {
     let byte_len = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))
         .filter(|&len| len as usize == data.len()).ok_or_else(|| AssetError::InvalidSpriteAtlas("invalid page payload size".into()))?;
     let format = if srgb { CookedTextureFormat::Rgba8Srgb } else { CookedTextureFormat::Rgba8Unorm };
     let header = CookedTextureHeader { width, height, format, mips: vec![MipSlice { width, height, offset: 0, byte_len }] };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
-    write_mcook(path, &bytes, data)
+    if raw {
+        let encoded = super::envelope::encode_raw(&bytes, data)?;
+        crate::file::atomic_write(path, &encoded)
+    } else {
+        write_mcook(path, &bytes, data)
+    }
 }
 
 #[cfg(test)]

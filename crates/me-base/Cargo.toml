@@ -10,10 +10,18 @@ description = "MEngine v2 foundation: math, GUID/handles, flat generational pool
 glam.workspace = true
 bytemuck.workspace = true
 slotmap.workspace = true
-blake3.workspace = true
 rkyv.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+blake3.workspace = true
 puffin.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+blake3 = { workspace = true, features = ["pure"] }
+puffin = { workspace = true, features = ["web"] }
+web-time = "=1.1.0"
+web-sys = { version = "=0.3.107", features = ["console"] }

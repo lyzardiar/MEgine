@@ -47,26 +47,35 @@ pub struct GpuDevice {
 }
 
 impl GpuDevice {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_headless(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {
-        pollster::block_on(Self::new_async(config, None))
+        pollster::block_on(Self::new_headless_async(config))
     }
 
+    pub async fn new_headless_async(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {
+        Self::init_with_instance(create_instance(config), config, None).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_for_surface(
         config: GpuDeviceConfig,
         window: Arc<winit::window::Window>,
     ) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
-        let backends = select_backends(config);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| GpuError::Surface(e.to_string()))?;
-        let gpu = pollster::block_on(Self::init_with_instance(instance, config, Some(&surface)))?;
+        pollster::block_on(Self::new_for_surface_async(config, window))
+    }
+
+    /// On the browser main thread, pass `wgpu::SurfaceTarget::Canvas(canvas)` and await the result.
+    pub async fn new_for_surface_async<'window>(
+        config: GpuDeviceConfig,
+        target: impl Into<wgpu::SurfaceTarget<'window>>,
+    ) -> Result<(Arc<Self>, wgpu::Surface<'window>), GpuError> {
+        let instance = create_instance(config);
+        let surface = instance.create_surface(target).map_err(|error| GpuError::Surface(error.to_string()))?;
+        let gpu = Self::init_with_instance(instance, config, Some(&surface)).await?;
         Ok((gpu, surface))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn create_surface(
         &self,
         window: Arc<winit::window::Window>,
@@ -76,44 +85,35 @@ impl GpuDevice {
             .map_err(|e| GpuError::Surface(e.to_string()))
     }
 
-    async fn new_async(
-        config: GpuDeviceConfig,
-        compatible_surface: Option<&wgpu::Surface<'_>>,
-    ) -> Result<Arc<Self>, GpuError> {
-        let backends = select_backends(config);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        Self::init_with_instance(instance, config, compatible_surface).await
-    }
-
     async fn init_with_instance(
         instance: wgpu::Instance,
         config: GpuDeviceConfig,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Result<Arc<Self>, GpuError> {
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: config.force_software_warp,
-                compatible_surface,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|_| GpuError::NoAdapter)?;
+        let browser = cfg!(target_arch = "wasm32");
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: !browser && config.force_software_warp,
+            compatible_surface,
+            apply_limit_buckets: false,
+        };
+        let adapter = match instance.request_adapter(&options).await {
+            Ok(adapter) => Ok(adapter),
+            Err(_) if browser => instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::None, ..options }).await,
+            Err(error) => Err(error),
+        }.map_err(|_| GpuError::NoAdapter)?;
 
         let info = adapter.get_info();
         let avail = adapter.features();
         let adapter_limits = adapter.limits();
 
-        let want_bindless = avail.contains(wgpu::Features::TEXTURE_BINDING_ARRAY);
-        let want_non_uniform = avail.contains(
+        let want_bindless = !browser && avail.contains(wgpu::Features::TEXTURE_BINDING_ARRAY);
+        let want_non_uniform = !browser && avail.contains(
             wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
         );
-        let want_bc = avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let want_bc = !browser && avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
         let want_ts = !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
-        let want_mdi = avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
+        let want_mdi = !browser && avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
         let mut required_features = wgpu::Features::empty();
         if want_bindless {
@@ -137,11 +137,13 @@ impl GpuDevice {
             adapter_limits
                 .max_sampled_textures_per_shader_stage
                 .min(4096)
+        } else if browser {
+            1
         } else {
             16
         };
 
-        let mut required_limits = wgpu::Limits {
+        let mut required_limits = if browser { webgpu_limits(&adapter_limits) } else { wgpu::Limits {
             max_texture_dimension_2d: adapter_limits.max_texture_dimension_2d.min(8192),
             max_texture_array_layers: adapter_limits.max_texture_array_layers.min(512),
             max_storage_buffer_binding_size: adapter_limits
@@ -149,7 +151,7 @@ impl GpuDevice {
                 .min(256 * 1024 * 1024),
             max_buffer_size: adapter_limits.max_buffer_size.min(512 * 1024 * 1024),
             ..Default::default()
-        };
+        }};
         if want_bindless {
             required_limits.max_sampled_textures_per_shader_stage = max_binding_array;
             required_limits.max_binding_array_elements_per_shader_stage = max_binding_array;
@@ -199,10 +201,49 @@ impl GpuDevice {
     }
 }
 
+fn create_instance(config: GpuDeviceConfig) -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor { backends: select_backends(config), ..wgpu::InstanceDescriptor::new_without_display_handle() })
+}
+
+fn webgpu_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    let mut limits = wgpu::Limits {
+        max_texture_dimension_2d: 8192,
+        max_texture_array_layers: 256,
+        max_storage_buffer_binding_size: 128 * 1024 * 1024,
+        max_buffer_size: 256 * 1024 * 1024,
+        ..wgpu::Limits::default().using_alignment(adapter.clone())
+    }.or_worse_values_from(adapter);
+    limits.zero_native_only();
+    limits
+}
+
+#[cfg(target_arch = "wasm32")]
+fn select_backends(_: GpuDeviceConfig) -> wgpu::Backends { wgpu::Backends::BROWSER_WEBGPU }
+
+#[cfg(not(target_arch = "wasm32"))]
 fn select_backends(config: GpuDeviceConfig) -> wgpu::Backends {
     if config.prefer_dx12 {
         wgpu::Backends::DX12 | wgpu::Backends::VULKAN
     } else {
         wgpu::Backends::PRIMARY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webgpu_limits_clamp_to_adapter_and_disable_native_limits() {
+        let adapter = wgpu::Limits { max_texture_dimension_2d: 4096, max_texture_array_layers: 128,
+            max_storage_buffer_binding_size: 64 << 20, max_buffer_size: 96 << 20, max_bind_groups: 3,
+            min_uniform_buffer_offset_alignment: 512, min_storage_buffer_offset_alignment: 128,
+            max_binding_array_elements_per_shader_stage: 32, ..Default::default() };
+        let limits = webgpu_limits(&adapter);
+        assert!(limits.check_limits(&adapter));
+        assert_eq!((limits.max_texture_dimension_2d, limits.max_texture_array_layers, limits.max_bind_groups), (4096, 128, 3));
+        assert_eq!((limits.max_buffer_size, limits.max_storage_buffer_binding_size), (96 << 20, 64 << 20));
+        assert_eq!((limits.min_uniform_buffer_offset_alignment, limits.min_storage_buffer_offset_alignment), (512, 128));
+        assert_eq!(limits.max_binding_array_elements_per_shader_stage, 0);
     }
 }

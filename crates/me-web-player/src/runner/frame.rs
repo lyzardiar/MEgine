@@ -1,0 +1,132 @@
+use std::{path::Path, sync::Arc};
+
+use me_app::{App, CorePlugin};
+use me_asset::FontAssetIndex;
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
+use me_platform::Vfs;
+use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings};
+use me_render::{CanvasDraw, ExtractedScene, FrameTarget, RenderPlugin, SceneRenderer};
+use me_scene::SceneScriptHost;
+use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin};
+use wasm_bindgen::JsValue;
+
+use super::{BootFailure, evidence};
+
+pub(super) struct GameFrame {
+    pub app: App,
+    pub font_epoch: u64,
+    pub mounted_fonts: Vec<String>,
+    pub fonts: Arc<FontAssetIndex>,
+    pub settings: ProjectFontSettings,
+    renderer: SceneRenderer,
+    sprites: super::sprites::SpriteSamples,
+    atlas: GlyphAtlas,
+    primitives: Vec<OrderedPrimitive>,
+    gpu: Arc<GpuDevice>,
+}
+
+impl GameFrame {
+    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], scene_path: &str,
+        script_entry: Option<String>, prelinked_scripts: JsValue) -> Result<Self, BootFailure> {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
+            .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
+            .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
+            .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
+            .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D);
+        me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
+
+        let settings = read_font_settings(&vfs)?;
+        let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?);
+        let mounted_fonts = mounted_paths.iter().filter(|path| {
+            let source = path.strip_suffix(".meta").unwrap_or(path);
+            (source == PROJECT_FONT_SETTINGS_REL_PATH || me_asset::is_font_asset(Path::new(source))) && vfs.exists(path)
+        }).cloned().collect();
+        let mut atlas = GlyphAtlas::new(&gpu, 2048);
+        let publication = me_ui_bridge::CanvasFontAssets::new(Arc::clone(&fonts), settings.clone(), &gpu, &mut atlas);
+        let font_epoch = publication.epoch();
+        app.world.insert_resource(publication);
+
+        let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
+        app.world.insert_non_send(modules);
+        let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
+        me_script::begin_play_session(&mut app.world, options).map_err(|error| {
+            let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
+            failure.detail["script_entry"] = serde_json::json!(script_entry);
+            failure
+        })?;
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+        me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+
+        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        let sprites = super::sprites::load(&mut app.world, &mut renderer, vfs, mounted_paths)?;
+        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu })
+    }
+
+    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) {
+        let max_texture_side = self.configure_view(size);
+        if steps == 0 { self.app.tick_edit_only(); }
+        for _ in 0..steps { self.app.tick_fixed_once(); }
+        self.layout(size, dpr, max_texture_side);
+    }
+
+    pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) {
+        let max_texture_side = self.configure_view(size);
+        self.app.tick(seconds);
+        self.layout(size, dpr, max_texture_side);
+    }
+
+    fn configure_view(&mut self, size: [u32; 2]) -> u32 {
+        let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
+        if let Some(mut follow) = self.app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+            follow.target_size = size;
+            follow.max_texture_side = max_texture_side;
+        }
+        self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+        max_texture_side
+    }
+
+    fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) {
+        let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+        let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), max_texture_side);
+        self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+            canvas.layout_frame(world, view);
+        });
+    }
+
+    pub fn draw(&mut self, target: FrameTarget<'_>) {
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        let frame = canvas.frame();
+        self.primitives.clear();
+        frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
+        frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
+            |guid, path, slice| self.sprites.get(guid, path, slice), &mut self.primitives));
+        self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
+            CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+    }
+
+    pub fn first_frame_evidence(&self, fixed_steps: u32, mount_seq: u32, snapshot_seq: u32, frame_seq: u32) -> serde_json::Value {
+        evidence::canvas(self, fixed_steps, mount_seq, snapshot_seq, frame_seq)
+    }
+
+    pub fn click_count(&self) -> u64 {
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
+    }
+}
+
+fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {
+    let path = PROJECT_FONT_SETTINGS_REL_PATH;
+    let bytes = match vfs.read_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(me_platform::VfsError::NotFound(_)) => return Ok(ProjectFontSettings::legacy_default()),
+        Err(error) => return Err(BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path)),
+    };
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path))?;
+    ProjectFontSettings::from_ron(text)
+        .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path))
+}

@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering::Relaxed;
 
 impl AudioEngine {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new_auto() -> Self { Self::new_auto_using(|| Mixer::hardware(&[BusState::default(); 4], false)) }
 
     fn new_auto_using(open: impl FnOnce() -> Result<Mixer, String>) -> Self {
@@ -21,6 +22,13 @@ impl AudioEngine {
             Err(error) => Self::device_fallback(error),
         }
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn new_auto() -> Self { Self::new_headless() }
+
+    /// Called from a browser gesture to request a WebAudio output device.
+    #[cfg(target_arch = "wasm32")]
+    pub fn try_activate_web_audio(&mut self) -> Result<(), AudioError> { self.retry_audio_device() }
 
     pub fn new_headless() -> Self { Self::new_mock(AudioDeviceStatus::Headless) }
 

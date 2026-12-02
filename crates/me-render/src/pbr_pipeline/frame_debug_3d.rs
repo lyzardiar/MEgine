@@ -2,7 +2,7 @@
 
 use me_ecs::Entity;
 use me_gpu::{CompiledGraph, GpuDevice, GraphInspection, RenderGraph, graph::GraphNodeInfo, wgpu};
-use std::time::Instant;
+use me_gpu::time::Instant;
 
 #[cfg(test)]
 #[path = "frame_debug_3d_tests.rs"]

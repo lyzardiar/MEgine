@@ -5,8 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) fn unique_name() -> String {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    format!("{}-{nanos:x}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed))
+    let nanos = me_base::time::SystemTime::now().duration_since(me_base::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    #[cfg(not(target_arch = "wasm32"))]
+    let pid = std::process::id();
+    #[cfg(target_arch = "wasm32")]
+    let pid = 0;
+    format!("{pid}-{nanos:x}-{}", SERIAL.fetch_add(1, Ordering::Relaxed))
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {

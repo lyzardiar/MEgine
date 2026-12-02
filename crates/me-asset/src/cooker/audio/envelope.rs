@@ -1,6 +1,6 @@
 use super::{AUDIO_SEEK_CHUNK_FRAMES, AudioClipHeader, AudioLoadType, AudioPayloadCompression, AudioPayloadEncoding, CookedAudioClip,
     MAX_DECOMPRESSED_BYTES, MAX_SEEK_POINTS, peak_dbfs, payload_format};
-use crate::{AssetError, cooker::MCOOK_MAGIC};
+use crate::{AssetError, cooker::envelope::NATIVE_MAGIC as MCOOK_MAGIC};
 use std::{fs::{self, File, OpenOptions}, io::{self, Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}};
 
 const PREFIX_BYTES: usize = 44;

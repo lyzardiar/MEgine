@@ -244,7 +244,7 @@ impl Probe<'_> {
             (path, scene, "authored")
         } else {
             // Deployments that publish only the startup scene still exercise normal scene replacement.
-            let empty = SceneAsset { schema_version: self.scene.schema_version, name: "Switch".into(), physics_2d: Default::default(), entities: Vec::new() };
+            let empty = SceneAsset { schema_version: self.scene.schema_version, name: "Switch".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: Vec::new() };
             (self.path.with_file_name("Switch.mscene.ron"), empty, "empty_scene_document")
         };
         require(scene.entities.iter().all(|record| record.audio_source.is_none()), "Switch must have no audio source")?;

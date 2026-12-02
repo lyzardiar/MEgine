@@ -10,12 +10,19 @@ description = "MEngine v2 Layer-2 GPU kernel (single GpuDevice, executable DAG R
 me-base.workspace = true
 me-asset.workspace = true
 wgpu.workspace = true
-winit.workspace = true
-pollster.workspace = true
+futures-channel = "0.3"
 bytemuck.workspace = true
 etagere.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit.workspace = true
+pollster.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1.1.0"
+wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 
 [dev-dependencies]
 me-jobs.workspace = true

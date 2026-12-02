@@ -57,9 +57,12 @@ fn shadow_vout(world: vec4<f32>, uv: vec2<f32>, inst: u32, uv_st: vec4<f32>) -> 
 fn fs_shadow(in: ShadowVsOut) {
     let obj = objects[in.obj_idx];
     let cutoff = obj.tex_extra.z;
+    // Derivatives must be evaluated before the material-dependent alpha branch.
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
     if (cutoff > 0.001) {
         let albedo_layer = i32(obj.mr_model.w + 0.5);
-        let alpha = obj.base_color.a * textureSample(albedo_array, mat_sampler, in.uv, albedo_layer).a;
+        let alpha = obj.base_color.a * textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, uv_dx, uv_dy).a;
         if (alpha < cutoff) {
             discard;
         }

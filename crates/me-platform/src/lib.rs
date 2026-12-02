@@ -12,5 +12,7 @@ pub mod window;
 
 pub use gamepad::{DirectionRepeatState, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};
 pub use input::{ImeState, InputState, KeyCode, Modifiers, MouseButton};
-pub use vfs::{FileStamp, MemoryMount, OsDirectoryMount, Vfs, VfsError, VfsMount};
+pub use vfs::{FileStamp, MemoryMount, Vfs, VfsError, VfsMount};
+#[cfg(not(target_arch = "wasm32"))]
+pub use vfs::OsDirectoryMount;
 pub use window::{PlatformEvent, WindowConfig, WindowId};

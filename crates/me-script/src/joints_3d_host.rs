@@ -1,7 +1,9 @@
 //! Native QuickJS values and validated, staged 3D joint commands.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::{array, entity_object};
 use me_ecs::Entity;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, Object, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +17,7 @@ pub struct ScriptJoint3DState {
     pub is_active: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ScriptJoint3DState {
     fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = Object::new(ctx.clone())?;
@@ -36,6 +39,7 @@ pub struct ScriptFixedJoint3D {
     pub reference_rotation: [f32; 4],
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ScriptFixedJoint3D {
     pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = self.joint.to_js(ctx)?;
@@ -60,6 +64,7 @@ pub struct ScriptHingeJoint3D {
     pub current_speed_deg: Option<f32>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ScriptHingeJoint3D {
     pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = self.joint.to_js(ctx)?;
@@ -100,16 +105,19 @@ impl ScriptJoint3DCommand {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_write(op: &str) -> bool {
     matches!(op, "setFixedJoint3DEnabled" | "setFixedJoint3DConnectedBody" | "setFixedJoint3DCollideConnected"
         | "setHingeJoint3DEnabled" | "setHingeJoint3DConnectedBody" | "setHingeJoint3DCollideConnected"
         | "setHingeJoint3DLimits" | "setHingeJoint3DMotor")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn boolean(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<bool> {
     value.as_bool().ok_or_else(|| Exception::throw_range(ctx, "expected a boolean 3D joint flag"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn entity_ref(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<Entity> {
     let invalid = || Exception::throw_range(ctx, "invalid 3D joint entity reference");
     let object = value.as_object().ok_or_else(invalid)?;
@@ -121,6 +129,7 @@ pub(crate) fn entity_ref(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<En
     Entity::try_from_bits(u64::from(half("lo")?) | u64::from(half("hi")?) << 32).ok_or_else(invalid)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>, owner: Option<Entity>, stable_id: impl Fn(Entity) -> Option<u64>) -> rquickjs::Result<ScriptJoint3DCommand> {
     use ScriptJoint3DCommand::*;
     let binding = |value: Value| -> rquickjs::Result<Option<(Entity, u64)>> {

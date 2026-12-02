@@ -1,0 +1,71 @@
+use std::{collections::{BTreeMap, BTreeSet, HashMap, HashSet}, path::Path};
+
+use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
+use me_ui_bridge::{CanvasPrimitive, CanvasRuntime};
+use serde_json::{Value, json};
+
+use super::frame::GameFrame;
+
+pub(super) fn canvas(frame: &GameFrame, fixed_steps: u32, mount_seq: u32, snapshot_seq: u32, frame_seq: u32) -> Value {
+    let world = &frame.app.world;
+    let runtime = world.resource::<CanvasRuntime>();
+    let solved = runtime.frame();
+    let input_owners: HashMap<_, _> = solved.nodes.iter().filter_map(|node| {
+        world.get::<UiInputField>(node.entity)?;
+        let text = CanvasBindingSlot::InputText.resolve(world, node.entity).ok()?;
+        Some((text, node.entity))
+    }).collect();
+    let faces: HashMap<_, _> = frame.fonts.sources().map(|source| ((source.key.guid, source.key.face_index), source)).collect();
+    let project_stack: Vec<_> = frame.settings.ordered_refs().filter_map(|reference| frame.fonts.resolve(reference).ok())
+        .map(|source| (source.key.guid, source.key.face_index)).collect();
+
+    let mut nodes = BTreeMap::new();
+    for command in runtime.draw_commands(world, |_, _, _| None) {
+        let CanvasPrimitive::Text { .. } = command.primitive else { continue; };
+        let Some(source) = command.font_entity() else { continue; };
+        let Some(node) = solved.node(source) else { continue; };
+        let Some(metrics) = solved.text_command_metrics(&command) else { continue; };
+        let Some(preferred) = metrics.preferred else { continue; };
+        let Some(shaped) = solved.shape_command_text(&command) else { continue; };
+        let owner = input_owners.get(&source);
+        let display_node = owner.and_then(|entity| solved.node(*entity)).unwrap_or(node);
+        let Some(name) = world.get::<SceneName>(display_node.entity) else { continue; };
+        let local = solved.font_query(Some(source));
+        let mut seen = HashSet::new();
+        let selected: Vec<_> = local.stack.iter().map(|key| (key.guid, key.face_index)).chain(project_stack.iter().copied())
+            .filter(|key| seen.insert(*key)).filter_map(|key| faces.get(&key)).collect();
+        let stack: Vec<_> = selected.iter().map(|font| {
+            let stem = Path::new(&font.path).file_stem().and_then(|stem| stem.to_str()).unwrap_or(&font.path);
+            format!("{}#{}", stem.strip_prefix("MeTest").unwrap_or(stem), font.key.face_index)
+        }).collect();
+        let selected_faces: Vec<_> = selected.iter().map(|font| json!({
+            "path": font.path, "guid": font.key.guid.to_string(), "face_index": font.key.face_index, "family": font.summary.family_name,
+        })).collect();
+        let lines: Vec<_> = metrics.lines.iter().map(|line| (&line.text, line.width)).collect();
+        let line_faces: Vec<_> = metrics.lines.iter().map(|line| line.project_faces.iter().map(|face| json!({
+            "guid": face.guid.to_string(), "face_index": face.face_index,
+        })).collect::<Vec<_>>()).collect();
+        let missing: BTreeSet<_> = shaped.missing_codepoints().iter().map(|&ch| u32::from(ch)).collect();
+        let rect = display_node.target_rect;
+        nodes.insert(name.0.clone(), json!({
+            "stack": stack, "resolved_faces": selected_faces, "lines": lines, "line_faces": line_faces,
+            "line_height": preferred.line_height, "preferred": [preferred.preferred_width, preferred.preferred_height],
+            "rect": [rect.x, rect.y, rect.width, rect.height], "node_missing_codepoints": missing,
+        }));
+    }
+
+    let missing_assets: HashSet<_> = solved.missing_font_assets().iter().filter_map(|diagnostic| {
+        let reference = diagnostic.reference.as_ref()?;
+        Some(match reference.guid.filter(|guid| !guid.is_zero()) {
+            Some(guid) => (Some(guid), None),
+            None => (None, Some(reference.path.as_str())),
+        })
+    }).collect();
+    let missing: BTreeSet<_> = solved.missing_glyphs().into_iter().map(|diagnostic| diagnostic.codepoint).collect();
+    json!({
+        "frame_no": fixed_steps, "mount_seq": mount_seq, "snapshot_seq": snapshot_seq, "frame_seq": frame_seq,
+        "font_epoch": frame.font_epoch, "frame_font_epoch": solved.font_epoch(),
+        "mounted_assets": frame.mounted_fonts, "nodes": nodes,
+        "font_diagnostics": { "missing_font_asset_count": missing_assets.len(), "missing_codepoints": missing },
+    })
+}

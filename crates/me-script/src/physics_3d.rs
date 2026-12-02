@@ -1,6 +1,11 @@
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{ScriptHostAdapter, host_api::{array, entity_object, finite_vector, parse_target}};
-use me_ecs::{Entity, World};
+use me_ecs::Entity;
+#[cfg(not(target_arch = "wasm32"))]
+use me_ecs::World;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, ptr::NonNull};
 
 /// Distances are world units along the normalized direction.
@@ -46,6 +51,7 @@ impl ScriptPhysicsEvent3D {
         match self { Self::Collision { kind, .. } | Self::Trigger { kind, .. } => kind }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>, freeze: &Function<'js>, sequence: usize) -> rquickjs::Result<Object<'js>> {
         let object = Object::new(ctx.clone())?;
         let (first, second) = self.endpoints();
@@ -72,12 +78,15 @@ pub struct ScriptPhysicsEventCursor3D {
     pub ordered: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct RaycastView<'a> { world: &'a World, adapter: &'a dyn ScriptHostAdapter }
 
 /// Scoped, read-only access for the synchronous native function held by QuickJS.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct RaycastScope(Cell<Option<NonNull<()>>>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RaycastScope {
     pub(crate) fn run<R>(&self, world: &World, adapter: &dyn ScriptHostAdapter, run: impl FnOnce() -> R) -> R {
         struct Restore<'a>(&'a Cell<Option<NonNull<()>>>, Option<NonNull<()>>);
@@ -112,6 +121,7 @@ impl RaycastScope {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unsigned_mask<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<u32> {
     let number = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected an unsigned 32-bit mask"))?;
     if !((0.0..=f64::from(u32::MAX)).contains(&number) && number.fract() == 0.0) {
@@ -120,6 +130,7 @@ pub(crate) fn unsigned_mask<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs:
     Ok(number as u32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<ScriptRayQuery3D> {
     let request = Object::from_js(ctx, value)?;
     let origin = finite_vector(ctx, request.get("origin")?, "non-finite ray origin")?;

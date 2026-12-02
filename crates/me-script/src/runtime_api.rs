@@ -1,8 +1,10 @@
 //! Typed runtime commands shared by script callbacks and host adapters.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::host_api::{array, entity_object, finite_vector, parse_target};
 use me_ecs::{Component, Entity, Resource, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Value};
 
 #[derive(Clone, Copy, Default)]
@@ -24,6 +26,7 @@ pub struct ScriptFixedJoint2D {
 }
 
 impl ScriptFixedJoint2D {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("enabled", self.enabled)?;
@@ -52,6 +55,7 @@ pub struct ScriptHingeJoint2D {
 }
 
 impl ScriptHingeJoint2D {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = self.joint.to_js(ctx)?;
         object.set("useLimits", self.use_limits)?;
@@ -141,12 +145,13 @@ impl ScriptGameInput {
     }
 }
 
-const PAD_BUTTONS: [GamepadButton; 12] = {
+pub(crate) const PAD_BUTTONS: [GamepadButton; 12] = {
     use GamepadButton::*;
     [South, East, West, North, DPadUp, DPadDown, DPadLeft, DPadRight, LeftShoulder, RightShoulder, Start, Select]
 };
 
 impl ScriptInputSample {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn to_js<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let input = Object::new(ctx.clone())?;
         let keys = |values: &[KeyCode]| {
@@ -172,10 +177,12 @@ impl ScriptInputSample {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn optional_entity<'js>(ctx: &Ctx<'js>, entity: Option<Entity>) -> rquickjs::Result<Value<'js>> {
     entity.map_or_else(|| Ok(Value::new_null(ctx.clone())), |entity| entity_object(ctx, entity).map(Object::into_value))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>) -> rquickjs::Result<ScriptRuntimeCommand> {
     use ScriptRuntimeCommand::*;
     let boolean = |v: &Value| v.as_bool().ok_or_else(|| Exception::throw_type(ctx, "expected a boolean"));
@@ -227,6 +234,7 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn joint_number<'js>(ctx: &Ctx<'js>, value: &Object<'js>, key: &str, message: &str) -> rquickjs::Result<f64> {
     value.get::<_, Value>(key)?.as_number().filter(|number| (*number as f32).is_finite())
         .ok_or_else(|| Exception::throw_range(ctx, message))

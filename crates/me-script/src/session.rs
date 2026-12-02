@@ -1,13 +1,17 @@
 use crate::{
-    CachedTsTranspileLoader, CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, QuickJsVm, ScriptDebugHook, ScriptError, ScriptFault, ScriptFaultKind,
+    CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, NoScriptHostAdapter, PlatformScriptVm, ScriptError, ScriptFault, ScriptFaultKind,
     ScriptCanvasState, ScriptGameInput, ScriptHost, ScriptHostAdapter, ScriptInputSample, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
     runtime_api::ScriptCanvasInputClaim,
-    vm_runtime::SlotArgs,
+    callback::SlotArgs,
 };
 use me_ecs::{Entity, World};
-use std::{cell::RefCell, collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ScriptDebugHook;
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::RefCell;
+use std::{collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
 use crate::canvas_group::missing_group_message;
 
 const LEGACY_PATH: &str = "mengine:legacy";
@@ -23,6 +27,7 @@ pub struct ScriptSessionOptions {
     pub adapter: Rc<dyn ScriptHostAdapter>,
     pub loader: Option<Arc<dyn ScriptSourceLoader>>,
     pub stack_mapper: Option<Rc<dyn StackFrameMapper>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub debug_hook: Option<Rc<RefCell<dyn ScriptDebugHook>>>,
 }
 
@@ -30,12 +35,20 @@ impl ScriptSessionOptions {
     pub fn editor(project_root: impl Into<PathBuf>, script_entry: Option<String>) -> Self {
         Self {
             project_root: project_root.into(), script_entry, mode: ScriptSessionMode::Editor,
-            adapter: Rc::new(NoScriptHostAdapter), loader: None, stack_mapper: None, debug_hook: None,
+            adapter: Rc::new(NoScriptHostAdapter), loader: None, stack_mapper: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            debug_hook: None,
         }
     }
 
     pub fn player(project_root: impl Into<PathBuf>, script_entry: Option<String>) -> Self {
         Self { mode: ScriptSessionMode::Player, ..Self::editor(project_root, script_entry) }
+    }
+
+    /// The browser passes the same mount used to restore the scene.
+    #[cfg(target_arch = "wasm32")]
+    pub fn web_player(loader: crate::VfsScriptSourceLoader, script_entry: Option<String>) -> Self {
+        Self { loader: Some(Arc::new(loader)), ..Self::player(PathBuf::new(), script_entry) }
     }
 
     pub fn with_adapter(mut self, adapter: impl ScriptHostAdapter + 'static) -> Self {
@@ -45,7 +58,10 @@ impl ScriptSessionOptions {
 
     fn source_loader(&self) -> Result<Arc<dyn ScriptSourceLoader>, ScriptError> {
         if let Some(loader) = &self.loader { return Ok(loader.clone()); }
-        Ok(Arc::new(CachedTsTranspileLoader::new(&self.project_root)?))
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(Arc::new(crate::CachedTsTranspileLoader::new(&self.project_root)?));
+        #[cfg(target_arch = "wasm32")]
+        Err(ScriptError::Js("browser sessions require a VFS source loader".into()))
     }
 }
 
@@ -97,6 +113,8 @@ fn preflight_with(world: &mut World, options: &ScriptSessionOptions, loader: &dy
     }
     for (key, slot) in slots {
         if is_unassigned(&slot) { continue; }
+        #[cfg(target_arch = "wasm32")]
+        if !slot.enabled { continue; }
         if let Err(error) = loader.preflight(slot.script_guid, &slot.script_path) {
             failures.push(fault_log(origin(&slot.script_path, Some(key.0), Some(key.1)), &to_fault(error, &slot.script_path)));
         }
@@ -111,6 +129,9 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     if options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
     let mapper = options.stack_mapper.clone().or_else(|| Some(Rc::new(loader.clone())));
     let mut next = ScriptHost::new()?;
+    #[cfg(target_arch = "wasm32")]
+    next.vm.attach_modules(world, loader.as_ref(), options.script_entry.as_deref())?;
+    #[cfg(not(target_arch = "wasm32"))]
     if options.mode == ScriptSessionMode::Editor {
         if let Some(hook) = options.debug_hook { next.vm.enable_debugger(hook, mapper.clone())?; }
     }
@@ -119,11 +140,15 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
         next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
     }
     next.enabled = true;
+    #[cfg(not(target_arch = "wasm32"))]
     next.vm.configure_loader(loader.clone());
     world.init_resource::<ScriptGameInput>();
-    next.diagnostics.mapper = mapper.map(|mapper| match &next.vm.script.debug {
-        Some(runtime) => Rc::new(crate::debug_hook::InstrumentedStackMapper::new(runtime, mapper)) as Rc<dyn StackFrameMapper>,
-        None => mapper,
+    next.diagnostics.mapper = mapper.map(|mapper| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(runtime) = &next.vm.script.debug {
+            return Rc::new(crate::debug_hook::InstrumentedStackMapper::new(runtime, mapper)) as Rc<dyn StackFrameMapper>;
+        }
+        mapper
     });
     options.adapter.prepare_physics_3d(world);
     let mut session = PlaySession::new(options.adapter, loader, world);
@@ -142,6 +167,11 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     }
     session.synchronize(world, &mut next.vm, &mut next.diagnostics);
     next.session = Some(session);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(fault) = next.initialization_fault().cloned() {
+        shutdown(world, &mut next);
+        return Err(ScriptError::Fault(fault).into());
+    }
     world.insert_non_send(next);
     Ok(())
 }
@@ -154,7 +184,7 @@ pub fn end_play_session(world: &mut World) {
         return;
     }
     shutdown(world, &mut host);
-    match QuickJsVm::new() {
+    match PlatformScriptVm::new() {
         Ok(vm) => {
             host.vm = vm;
             host.enabled = false;
@@ -168,6 +198,7 @@ pub fn end_play_session(world: &mut World) {
 
 fn shutdown(world: &mut World, host: &mut ScriptHost) {
     host.vm.script.host.invalidate_snapshot();
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(debug) = &host.vm.script.debug { debug.quiesce(); }
     if let Some(mut session) = host.session.take() {
         session.stop(world, &mut host.vm, &mut host.diagnostics);
@@ -271,7 +302,7 @@ fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, args:
 
 fn invoke_canvas_global(
     host: &mut ScriptHost, world: &mut World, entity: Entity, fn_name: &str,
-    call: impl FnOnce(&QuickJsVm, &str) -> Result<(), ScriptFault>,
+    call: impl FnOnce(&PlatformScriptVm, &str) -> Result<(), ScriptFault>,
 ) -> Result<(), ScriptError> {
     let adapter: &dyn ScriptHostAdapter = host.session.as_ref().map_or(&NoScriptHostAdapter as &dyn ScriptHostAdapter, |session| session.adapter.as_ref());
     let path = host.session.as_ref().map_or(LEGACY_PATH, |session| session.global_path.as_str());
@@ -401,7 +432,7 @@ impl ScriptDiagnostics {
 }
 
 pub(crate) fn finish_callback(
-    world: &mut World, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics,
+    world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics,
     adapter: &dyn ScriptHostAdapter, origin: ScriptLogOrigin, mut invocation: Invocation,
     result: Result<(), ScriptFault>, pause: bool,
 ) -> Result<bool, ScriptFault> {

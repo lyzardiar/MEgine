@@ -1,7 +1,13 @@
-use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptFault, ScriptFieldEntry, ScriptFieldValue, ScriptSourceLoader, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path, vm::QuickJsVm};
+use crate::{ScriptFieldEntry, ScriptFieldValue, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptFault, ScriptSourceLoader, vm::QuickJsVm};
+#[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Exception, Object, Value};
-use std::{collections::HashMap, path::Path, str::FromStr, sync::Arc};
+use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{path::Path, str::FromStr, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScriptFieldType { Bool, I32, F32, Vec2, Vec3, Color, String, Entity, Asset }
@@ -82,14 +88,17 @@ impl ScriptSchema {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type CachedSchema = ([u8; 32], Result<ScriptSchema, ScriptFault>);
 
 /// A project-scoped inspector cache. Queries always read the current source before using the cache.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct ScriptSchemaCache {
     loader: Arc<dyn ScriptSourceLoader>,
     entries: HashMap<String, CachedSchema>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ScriptSchemaCache {
     pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
         Ok(Self::with_loader(Arc::new(CachedTsTranspileLoader::new(project_root)?)))
@@ -122,10 +131,12 @@ impl ScriptSchemaCache {
     pub fn clear(&mut self) { self.entries.clear(); }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn query_script_schema(project_root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<ScriptSchema, ScriptError> {
     ScriptSchemaCache::new(project_root)?.query(guid, path)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &LoadedScriptModule) -> rquickjs::Result<ScriptSchema> {
     let exported: Value = behavior.get("fields")?;
     let mut fields = Vec::new();
@@ -151,6 +162,7 @@ pub fn is_valid_script_field_name(name: &str) -> bool {
     name.len() <= 64 && chars.next().is_some_and(identifier) && chars.all(|value| identifier(value) || value.is_ascii_digit())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_default<'js>(ctx: &Ctx<'js>, kind: &str, value: Value<'js>) -> rquickjs::Result<(ScriptFieldType, ScriptFieldValue)> {
     use ScriptFieldValue as Field;
     let absent = value.is_undefined();
@@ -196,6 +208,7 @@ fn parse_default<'js>(ctx: &Ctx<'js>, kind: &str, value: Value<'js>) -> rquickjs
     Ok((ScriptFieldType::of(&default), default))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn default_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, fallback: [f32; N]) -> rquickjs::Result<[f32; N]> {
     if value.is_undefined() { return Ok(fallback); }
     let array: Array = value.into_array().ok_or_else(|| Exception::throw_type(ctx, "field default must be an array"))?;

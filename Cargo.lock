@@ -712,8 +712,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
 dependencies = [
  "bitflags 2.13.2",
+ "core_maths",
  "fontdb",
  "harfrust",
+ "hashbrown 0.17.2",
+ "libm",
  "linebender_resource_handle",
  "log",
  "rangemap",
@@ -1800,6 +1803,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -1883,12 +1888,14 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "bytemuck",
  "etagere",
+ "futures-channel",
  "me-asset",
  "me-base",
  "me-jobs",
  "pollster",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
  "wgpu",
  "winit",
 ]
@@ -2023,6 +2030,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-platform",
  "me-vfx",
  "rkyv",
  "ron",
@@ -2042,6 +2050,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-physics",
+ "me-platform",
  "me-render",
  "me-script",
  "me-ui",
@@ -2051,6 +2060,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -2060,6 +2070,7 @@ dependencies = [
  "bevy_ecs",
  "blake3",
  "bytemuck",
+ "js-sys",
  "me-app",
  "me-asset",
  "me-base",
@@ -2072,6 +2083,7 @@ dependencies = [
  "tracing",
  "tree-sitter",
  "tree-sitter-javascript",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2122,7 +2134,9 @@ dependencies = [
  "ron",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -2137,6 +2151,38 @@ dependencies = [
  "ron",
  "serde",
  "tracing",
+]
+
+[[package]]
+name = "me-web-player"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "futures-channel",
+ "image",
+ "js-sys",
+ "me-anim",
+ "me-app",
+ "me-asset",
+ "me-base",
+ "me-ecs",
+ "me-gpu",
+ "me-physics",
+ "me-platform",
+ "me-project",
+ "me-render",
+ "me-scene",
+ "me-script",
+ "me-ui",
+ "me-ui-bridge",
+ "me-vfx",
+ "ron",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -3058,7 +3104,9 @@ dependencies = [
  "byteorder",
  "cfg-if",
  "itertools",
+ "js-sys",
  "parking_lot",
+ "web-time",
 ]
 
 [[package]]
@@ -3204,6 +3252,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
 dependencies = [
  "bytemuck",
+ "core_maths",
  "font-types 0.12.7",
  "once_cell",
 ]
@@ -3608,6 +3657,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7fbdfe3d2475fbd7ddd1f3e5cf8288a30eb3e5f95832829570cd88115a7434ac"
 dependencies = [
  "bytemuck",
+ "core_maths",
  "read-fonts 0.37.0",
 ]
 
@@ -3618,6 +3668,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
+ "core_maths",
  "read-fonts 0.41.0",
 ]
 
@@ -3742,6 +3793,7 @@ version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e"
 dependencies = [
+ "core_maths",
  "skrifa 0.44.0",
  "yazi",
  "zeno",
@@ -3873,7 +3925,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4976,6 +5031,9 @@ name = "zeno"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "zerocopy"

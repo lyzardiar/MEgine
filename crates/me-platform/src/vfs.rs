@@ -1,10 +1,15 @@
 //! Priority-layered overlay Virtual Filesystem (VFS) with strict path-traversal protection.
 
+use me_base::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::RwLock;
-use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod os;
+#[cfg(not(target_arch = "wasm32"))]
+pub use os::OsDirectoryMount;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FileStamp {
@@ -24,8 +29,11 @@ pub enum VfsError {
 
 pub trait VfsMount: Send + Sync {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError>;
+    fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> { self.read_bytes(rel_path).map(Arc::from) }
     fn exists(&self, rel_path: &str) -> bool;
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError>;
+    /// Mounts with a discoverable file set return normalized project-relative keys.
+    fn list_paths(&self) -> Result<Vec<String>, VfsError> { Ok(Vec::new()) }
     fn resolve_os_path(&self, _rel_path: &str) -> Option<PathBuf> {
         None
     }
@@ -34,20 +42,13 @@ pub trait VfsMount: Send + Sync {
 /// Normalize a virtual path (`Assets/foo/bar.png`) and reject any `..` or root traversal.
 pub fn normalize_virtual_path(path: &str) -> Result<String, VfsError> {
     let cleaned = path.replace('\\', "/");
-    let p = Path::new(&cleaned);
+    if cleaned.starts_with('/') || cleaned.contains([':', '\0']) { return Err(VfsError::InvalidPath(path.to_owned())); }
     let mut parts = Vec::new();
-    for comp in p.components() {
-        match comp {
-            Component::Normal(seg) => {
-                let s = seg
-                    .to_str()
-                    .ok_or_else(|| VfsError::InvalidPath(path.to_owned()))?;
-                parts.push(s);
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(VfsError::InvalidPath(path.to_owned()));
-            }
+    for part in cleaned.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => return Err(VfsError::InvalidPath(path.to_owned())),
+            _ => parts.push(part),
         }
     }
     if parts.is_empty() {
@@ -56,68 +57,10 @@ pub fn normalize_virtual_path(path: &str) -> Result<String, VfsError> {
     Ok(parts.join("/"))
 }
 
-pub struct OsDirectoryMount {
-    root: PathBuf,
-}
-
-impl OsDirectoryMount {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
-    }
-
-    fn full_path(&self, rel_path: &str) -> Result<PathBuf, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        Ok(self.root.join(norm))
-    }
-}
-
-impl VfsMount for OsDirectoryMount {
-    fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
-        let path = self.full_path(rel_path)?;
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(VfsError::NotFound(rel_path.to_owned()))
-            }
-            Err(e) => Err(VfsError::Io(e)),
-        }
-    }
-
-    fn exists(&self, rel_path: &str) -> bool {
-        self.full_path(rel_path).is_ok_and(|p| p.is_file())
-    }
-
-    fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
-        let path = self.full_path(rel_path)?;
-        let meta = match std::fs::metadata(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(VfsError::NotFound(rel_path.to_owned()))
-            }
-            Err(e) => return Err(VfsError::Io(e)),
-        };
-        let modified_ns = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        Ok(FileStamp {
-            modified_ns,
-            len: meta.len(),
-        })
-    }
-
-    fn resolve_os_path(&self, rel_path: &str) -> Option<PathBuf> {
-        let path = self.full_path(rel_path).ok()?;
-        path.is_file().then_some(path)
-    }
-}
-
-/// In-memory mount for unit tests, embedded default shaders, and synthetic assets.
+/// In-memory mount for embedded files and verified browser payloads.
 #[derive(Default)]
 pub struct MemoryMount {
-    files: RwLock<HashMap<String, (Vec<u8>, FileStamp)>>,
+    files: RwLock<HashMap<String, (Arc<[u8]>, FileStamp)>>,
 }
 
 impl MemoryMount {
@@ -131,17 +74,20 @@ impl MemoryMount {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let stamp = FileStamp {
-            modified_ns: now_ns,
-            len: bytes.len() as u64,
-        };
-        self.files.write().insert(norm, (bytes, stamp));
+        let mut files = self.files.write();
+        let modified_ns = files.get(&norm).map_or(now_ns, |(_, old)| now_ns.max(old.modified_ns.saturating_add(1)));
+        let stamp = FileStamp { modified_ns, len: bytes.len() as u64 };
+        files.insert(norm, (bytes.into(), stamp));
         Ok(())
     }
 }
 
 impl VfsMount for MemoryMount {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
+        self.read_shared_bytes(rel_path).map(|bytes| bytes.to_vec())
+    }
+
+    fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
         let norm = normalize_virtual_path(rel_path)?;
         self.files
             .read()
@@ -163,6 +109,12 @@ impl VfsMount for MemoryMount {
             .get(&norm)
             .map(|(_, s)| *s)
             .ok_or(VfsError::NotFound(norm))
+    }
+
+    fn list_paths(&self) -> Result<Vec<String>, VfsError> {
+        let mut paths: Vec<_> = self.files.read().keys().cloned().collect();
+        paths.sort_unstable();
+        Ok(paths)
     }
 }
 
@@ -194,6 +146,27 @@ impl Vfs {
         Err(VfsError::NotFound(norm))
     }
 
+    pub fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
+        let norm = normalize_virtual_path(rel_path)?;
+        for (_, mount) in &self.mounts {
+            match mount.read_shared_bytes(&norm) {
+                Ok(bytes) => return Ok(bytes),
+                Err(VfsError::NotFound(_)) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(VfsError::NotFound(norm))
+    }
+
+    /// Enumerate the overlay's visible keys once in sorted order.
+    pub fn list_paths(&self) -> Result<Vec<String>, VfsError> {
+        let mut paths = BTreeSet::new();
+        for (_, mount) in &self.mounts {
+            for path in mount.list_paths()? { paths.insert(normalize_virtual_path(&path)?); }
+        }
+        Ok(paths.into_iter().collect())
+    }
+
     pub fn exists(&self, rel_path: &str) -> bool {
         let Ok(norm) = normalize_virtual_path(rel_path) else {
             return false;
@@ -216,9 +189,7 @@ impl Vfs {
     pub fn resolve_os_path(&self, rel_path: &str) -> Option<PathBuf> {
         let norm = normalize_virtual_path(rel_path).ok()?;
         for (_, mount) in &self.mounts {
-            if let Some(p) = mount.resolve_os_path(&norm) {
-                return Some(p);
-            }
+            if mount.exists(&norm) { return mount.resolve_os_path(&norm); }
         }
         None
     }
@@ -244,5 +215,28 @@ mod tests {
             vfs.read_bytes("../secret.txt"),
             Err(VfsError::InvalidPath(_))
         ));
+    }
+
+    #[test]
+    fn memory_overlay_enumerates_once_and_retains_shares_across_replacement() {
+        let low = Arc::new(MemoryMount::new());
+        low.insert("assets/fonts/main.ttc", vec![1]).unwrap();
+        low.insert("assets/fonts/fallback.ttf", vec![2]).unwrap();
+        let high = Arc::new(MemoryMount::new());
+        high.insert(r"assets\fonts\main.ttc", vec![3]).unwrap();
+        let mut vfs = Vfs::new();
+        vfs.mount(0, low);
+        vfs.mount(1, high.clone());
+        assert_eq!(vfs.list_paths().unwrap(), ["assets/fonts/fallback.ttf", "assets/fonts/main.ttc"]);
+        let share = vfs.read_shared_bytes("assets/fonts/main.ttc").unwrap();
+        assert!(Arc::ptr_eq(&share, &high.read_shared_bytes("assets/fonts/main.ttc").unwrap()));
+        let stamp = vfs.stamp("assets/fonts/main.ttc").unwrap();
+        high.insert("assets/fonts/main.ttc", vec![4]).unwrap();
+        assert!(vfs.stamp("assets/fonts/main.ttc").unwrap().modified_ns > stamp.modified_ns);
+        assert_eq!(&*share, &[3]);
+        assert_eq!(vfs.read_bytes("assets/fonts/main.ttc").unwrap(), [4]);
+        for invalid in ["C:relative", "http://host/file", "/asset", "a/../bad", "nul\0key"] {
+            assert!(matches!(vfs.read_bytes(invalid), Err(VfsError::InvalidPath(_))));
+        }
     }
 }

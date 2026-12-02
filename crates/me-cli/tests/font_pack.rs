@@ -50,6 +50,7 @@ impl Fixture {
         scene.schema_version = SCENE_SCHEMA_VERSION;
         scene.entities[0].ui_text = Some(UiText { font: Some(inactive), fallback_fonts: vec![FontAssetRef { guid: default_font.guid, path: "assets/Fonts/Old name.ttf".into() }], ..Default::default() });
         save_scene_ron(&project.join(MAIN), &scene).unwrap();
+        AssetMeta::for_path(MAIN, ImporterKind::Scene).write(&project.join(MAIN)).unwrap();
         scene.entities[0].stable_id = 99;
         scene.entities[0].ui_text = Some(UiText { font: Some(prefab), ..Default::default() });
         let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Panel".into(), entities: scene.entities };
@@ -57,17 +58,19 @@ impl Fixture {
         Self { _stage: stage, project, out, settings }
     }
 
-    fn command(&self, command: &str, extra: &[&str], success: bool) -> (String, String) {
+    fn command(&self, command: &str, extra: &[&str], exit: i32) -> (String, String) {
         let cli = std::env::var_os("MENGINE_QA_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_me-cli").into());
         let result = Command::new(cli).arg(command).arg(&self.project).args(extra).output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
-        assert_eq!(result.status.code(), Some(if success { 0 } else { 1 }), "{command} {extra:?}\n{stdout}\n{stderr}");
+        assert_eq!(result.status.code(), Some(exit), "{command} {extra:?}\n{stdout}\n{stderr}");
         (stdout, stderr)
     }
 
-    fn build(&self, target: &str, output: &Path, success: bool) -> String {
-        self.command("build", &["--target", target, "--out", output.to_str().unwrap()], success).1
+    fn build(&self, target: &str, output: &Path, exit: i32) -> String {
+        let mut extra = vec!["--target", target, "--out", output.to_str().unwrap()];
+        if target == "web-wasm" { extra.push("--debug"); }
+        self.command("build", &extra, exit).1
     }
 
     fn clean_staging(&self) {
@@ -156,11 +159,11 @@ fn font_closure_keeps_four_origins_and_original_files_in_desktop_and_web() {
             (file, bytes)
         }).collect();
     let expected_bytes = REQUIRED.iter().map(|path| published_files[*path].len() as u64).sum::<u64>();
-    let (stdout, _) = fixture.command("cook", &[], true);
+    let (stdout, _) = fixture.command("cook", &[], 0);
     assert!(stdout.contains(&format!("Font dependencies: 4 file(s), {expected_bytes} bytes")), "{stdout}");
     for target in TARGETS {
         let output = fixture.out.join(target);
-        fixture.build(target, &output, true);
+        fixture.build(target, &output, 0);
         for (path, original) in &published_files {
             assert_eq!(fs::read(output.join(path)).unwrap(), *original);
             assert_eq!(fs::read(fixture.project.join(path)).unwrap(), *original);
@@ -194,12 +197,12 @@ fn font_closure_keeps_four_origins_and_original_files_in_desktop_and_web() {
         if target == "web-wasm" {
             let obsolete = output.join(FALLBACK);
             fs::write(&obsolete, b"user-modified file").unwrap();
-            assert!(fixture.build(target, &output, false).contains("FontPackageFileChanged"));
+            assert!(fixture.build(target, &output, 5).contains("FontPackageFileChanged"));
             assert_eq!(fs::read(&obsolete).unwrap(), b"user-modified file");
             assert!(output.join(PROJECT_FONT_SETTINGS_REL_PATH).is_file());
             fs::write(&obsolete, &published_files[FALLBACK]).unwrap();
         }
-        fixture.build(target, &output, true);
+        fixture.build(target, &output, 0);
         assert!(!output.join(PROJECT_FONT_SETTINGS_REL_PATH).exists());
         assert!(!output.join(FALLBACK).exists());
         assert!(!AssetMeta::sidecar_path(&output.join(FALLBACK)).exists());
@@ -227,13 +230,13 @@ fn font_preflight_blocks_invalid_inputs_before_touching_published_output() {
     let fresh = fixture.out.join("fresh");
     let reject = |label, code| {
         if code != "FontEmbeddingRestricted" {
-            assert!(fixture.command("cook", &[], false).1.contains(code));
+            assert!(fixture.command("cook", &[], 1).1.contains(code));
         }
         for target in TARGETS {
-            let stderr = fixture.build(target, &fresh, false);
+            let stderr = fixture.build(target, &fresh, if target == "web-wasm" { 3 } else { 1 });
             assert!(stderr.contains(code), "{label} {target}: {stderr}");
             assert!(!fresh.exists());
-            assert!(fixture.build(target, &old_package, false).contains(code));
+            assert!(fixture.build(target, &old_package, if target == "web-wasm" { 3 } else { 1 }).contains(code));
         }
         assert_eq!(fs::read(old_package.join("sentinel")).unwrap(), b"keep old package");
         assert_eq!(fs::read_dir(&old_package).unwrap().count(), 1);
@@ -299,7 +302,7 @@ fn font_preflight_blocks_invalid_inputs_before_touching_published_output() {
     fs::write(&fallback_meta, &fallback_meta_bytes).unwrap();
     assert_eq!(fs::read(&config).unwrap(), config_bytes);
     fs::write(&fresh, b"not a directory").unwrap();
-    assert!(fixture.build("web-wasm", &fresh, false).contains("regular package output directory"));
+    assert!(fixture.build("web-wasm", &fresh, 5).contains("regular package output directory"));
     assert_eq!(fs::read(&fresh).unwrap(), b"not a directory");
     fixture.clean_staging();
 }

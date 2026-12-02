@@ -6,12 +6,19 @@
 mod canvas_controls;
 mod canvas_group;
 pub mod codegen;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_control;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_eval;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_hook;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_inspect;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_protocol;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_rewrite;
+#[cfg(not(target_arch = "wasm32"))]
 mod debug_watchdog;
 mod diagnostics;
 mod camera_follow;
@@ -19,48 +26,86 @@ mod host_api;
 mod image_fill;
 mod physics_3d;
 mod lifecycle;
+#[cfg(not(target_arch = "wasm32"))]
+mod loader;
+#[cfg(target_arch = "wasm32")]
+#[path = "web_source.rs"]
 mod loader;
 pub mod model;
 mod runtime_api;
 mod schema;
 mod session;
 mod sourcemap;
+#[cfg(not(target_arch = "wasm32"))]
 mod ts_strip;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod vm;
+mod vm_contract;
+mod callback;
+#[cfg(target_arch = "wasm32")]
+mod web_vm;
+#[cfg(target_arch = "wasm32")]
+mod web_value;
+#[cfg(target_arch = "wasm32")]
+mod web_schema;
+#[cfg(target_arch = "wasm32")]
+pub use web_vm::{WebJsModules, WebJsVm};
+#[cfg(target_arch = "wasm32")]
+pub use loader::VfsScriptSourceLoader;
+#[cfg(not(target_arch = "wasm32"))]
 mod vm_runtime;
+#[cfg(target_arch = "wasm32")]
+#[path = "web_runtime.rs"]
+mod vm_runtime;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod watcher;
 
 pub use canvas_controls::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, CanvasValueEvent, MAX_SCRIPT_DROPDOWN_OPTIONS, MAX_UI_CALLBACK_DEPTH, ScriptDropdownOption};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
 pub use codegen::generate_sdk_dts;
+#[cfg(not(target_arch = "wasm32"))]
 pub use debug_protocol::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite, rewrite_script_module};
-pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook, ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
+pub use diagnostics::{ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
+#[cfg(not(target_arch = "wasm32"))]
+pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
 pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
 pub use lifecycle::ScriptSlotStatus;
-pub use loader::{CachedTsTranspileLoader, LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader};
+pub use loader::{LoadedScriptModule, ScriptSourceLoader};
+#[cfg(not(target_arch = "wasm32"))]
+pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
-pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, ScriptSchemaCache, is_valid_script_field_name, query_script_schema};
+pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
+#[cfg(not(target_arch = "wasm32"))]
+pub use schema::{ScriptSchemaCache, query_script_schema};
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use sourcemap::{SourceMapError, SourceMapV3};
-pub use vm::{QuickJsVm, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+pub use vm::QuickJsVm;
+pub use vm_contract::{ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+pub type PlatformScriptVm = QuickJsVm;
+#[cfg(target_arch = "wasm32")]
+pub type PlatformScriptVm = WebJsVm;
+#[cfg(not(target_arch = "wasm32"))]
 pub use watcher::ScriptWatcher;
 
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::{Entity, IntoScheduleConfigs, World, bevy_ecs::schedule::SystemSet};
 use session::{ScriptDiagnostics, with_host};
 
-/// Non-Send QuickJS runtime host stored on the main simulation thread.
+/// Non-Send script runtime host stored on the main simulation thread.
 pub struct ScriptHost {
     // Drop persistent slot objects before their QuickJS runtime.
     pub(crate) session: Option<lifecycle::PlaySession>,
-    pub vm: QuickJsVm,
+    pub vm: PlatformScriptVm,
     pub last_metrics: ScriptTickMetrics,
     pub enabled: bool,
     pub(crate) diagnostics: ScriptDiagnostics,
@@ -70,7 +115,7 @@ pub struct ScriptHost {
 impl ScriptHost {
     pub fn new() -> Result<Self, ScriptError> {
         Ok(Self {
-            session: None, vm: QuickJsVm::new()?, last_metrics: ScriptTickMetrics::default(),
+            session: None, vm: PlatformScriptVm::new()?, last_metrics: ScriptTickMetrics::default(),
             enabled: false, diagnostics: ScriptDiagnostics::default(), mode: ScriptSessionMode::Editor,
         })
     }
@@ -91,12 +136,19 @@ impl ScriptHost {
         self.session.as_ref()?.status(entity, slot_id)
     }
 
+    /// Read after the first scheduled step to gate Ready on deferred onStart callbacks.
+    #[cfg(target_arch = "wasm32")]
+    pub fn initialization_fault(&self) -> Option<&ScriptFault> {
+        self.session.as_ref()?.initialization_fault()
+    }
+
     pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
 
     /// The play owner can now finish Stop and restore its authoring snapshot.
     pub fn debugger_stopped(&self) -> bool { self.vm.debugger_stopped() }
 
     pub fn poll_debugger(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(debug) = &self.vm.script.debug { debug.poll(); }
         self.debugger_stopped()
     }
@@ -153,20 +205,20 @@ impl Plugin for ScriptPlugin {
                 app.add_systems(Stage::FixedUpdate, script_physics_events_system.in_set(ScriptPhysicsEvents).after(me_app::PhysicsFixedUpdate));
                 app.add_systems(Stage::ScriptUpdate, script_update_system);
             }
-            Err(err) => tracing::error!(error = %err, "failed to initialize QuickJsVm"),
+            Err(err) => tracing::error!(error = %err, "failed to initialize script VM"),
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod lifecycle_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod debug_tests;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod debug_rewrite_tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use me_app::AppTypeRegistry;

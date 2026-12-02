@@ -1,15 +1,16 @@
 //! Shared desktop, Web and Android runtime Sprite dependency staging.
 
 use super::AuthoredSprites;
-use crate::cook::{CookSummary, cook_with_sprites};
+use crate::cook::{CookSummary, cook_web_sprites, cook_with_sprites};
 use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 
 pub(crate) struct SpritePayload {
     pub(crate) authored: AuthoredSprites,
     sprites: SpriteAssetIndex,
+    web_cache: Option<PathBuf>,
 }
 
 // Preserve the asset cooker's published metadata while selecting the needed generations.
@@ -32,10 +33,22 @@ impl SpritePayload {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
         let authored = AuthoredSprites::collect(project, &sprites)?;
         let summary = cook_with_sprites(project, false, &sprites, Some(&authored))?;
-        Ok((summary, Self { authored, sprites }))
+        Ok((summary, Self { authored, sprites, web_cache: None }))
+    }
+
+    pub(crate) fn cook_for_web(project: &Path, startup: &Path, scenes: &[PathBuf]) -> Result<(CookSummary, Self), String> {
+        let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
+        let authored = AuthoredSprites::collect_for_web(project, &sprites, startup, scenes)?;
+        let root = crate::web_cook::web_cache_root(project)?;
+        let summary = cook_web_sprites(project, &sprites, &authored, &root)?;
+        Ok((summary, Self { authored, sprites, web_cache: Some(root) }))
     }
 
     pub(crate) fn stage(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<(), String> {
+        self.stage_assets(project, output, summary).map(|_| ())
+    }
+
+    pub(crate) fn stage_assets(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<BTreeMap<String, String>, String> {
         let mut keys = self.authored.keys.clone();
         keys.extend(summary.tile_dependencies.iter().map(|dep| dep.sprite));
         keys.extend(summary.rule_tile_dependencies.iter().map(|dep| dep.sprite));
@@ -48,7 +61,12 @@ impl SpritePayload {
             normal_keys.extend(summary.sprite_normals.include(key, &mut sources));
         }
 
-        let catalog = SpriteAtlasCatalog::open(project, &self.sprites).map_err(|error| error.to_string())?;
+        let atlas_dir = self.web_cache.as_ref().map(|cache| cache.join("sprite-atlas"));
+        let (catalog, index_path) = match atlas_dir {
+            Some(dir) => (SpriteAtlasCatalog::open_in(project, &self.sprites, &dir), dir.join("catalog.ron")),
+            None => (SpriteAtlasCatalog::open(project, &self.sprites), SpriteAtlasCatalog::index_path(project)),
+        };
+        let catalog = catalog.map_err(|error| error.to_string())?;
         let mut atlases: BTreeSet<_> = keys.into_iter().chain(normal_keys).filter_map(|key| catalog.lookup(key).map(|(manifest, _)| manifest.atlas_guid)).collect();
         let mut pending: Vec<_> = atlases.iter().copied().collect();
         while let Some(guid) = pending.pop() {
@@ -64,18 +82,26 @@ impl SpritePayload {
                 }
             }
         }
+        let cache = self.web_cache.as_ref().map(|root| me_asset::CookCache::new(root, 4 * 1024 * 1024 * 1024))
+            .transpose().map_err(|error| error.to_string())?;
+        let mut web_textures = BTreeMap::new();
         for relative in sources {
             let source = project.join(&relative);
             let target = output.join(&relative);
             copy_file(&source, &target)?;
             copy_file(&AssetMeta::sidecar_path(&source), &AssetMeta::sidecar_path(&target))?;
+            if let Some(cache) = &cache && let Ok(sprite) = self.sprites.resolve(None, &relative) {
+                let cooked = crate::web_cook::stage_sprite(cache, output, &target, sprite.meta.sprite.srgb)
+                    .map_err(|error| format!("{relative}: {error}"))?;
+                web_textures.insert(relative, cooked);
+            }
         }
-        stage_catalog(project, output, &catalog, &atlases)
+        stage_catalog(&index_path, output, &catalog, &atlases)?;
+        Ok(web_textures)
     }
 }
 
-fn stage_catalog(project: &Path, output: &Path, catalog: &SpriteAtlasCatalog, atlases: &BTreeSet<AssetGuid>) -> Result<(), String> {
-    let input = SpriteAtlasCatalog::index_path(project);
+fn stage_catalog(input: &Path, output: &Path, catalog: &SpriteAtlasCatalog, atlases: &BTreeSet<AssetGuid>) -> Result<(), String> {
     let target = SpriteAtlasCatalog::index_path(output);
     if atlases.is_empty() && !target.is_file() { return Ok(()); }
     let mut published = if input.is_file() {

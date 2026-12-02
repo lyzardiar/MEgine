@@ -124,7 +124,7 @@ impl InstanceBuffer {
             let normal = run.normal.filter(|_| normals.directional);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
             normals.bind(gpu, textures, pass, normal);
-            let started = observer.as_ref().map(|_| std::time::Instant::now());
+            let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..4, range.clone());
             stats.batches += 1;
             stats.quads += range.len();
@@ -187,7 +187,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
             let end = runs.get(i + 1).map_or(instances.len() as u32, |next| next.start);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
             normals.bind(gpu, textures, pass, run.normal);
-            let started = observer.as_ref().map(|_| std::time::Instant::now());
+            let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
             if let Some(observer) = observer.as_deref_mut() {

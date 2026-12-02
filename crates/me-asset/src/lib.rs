@@ -29,6 +29,7 @@ mod prefab_index;
 pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};
 mod rule_tile;
 mod script_index;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
@@ -36,19 +37,25 @@ pub mod sprite_rig;
 mod tile;
 
 pub use cooker::{
-    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_bc7, cook_texture_bc5_normal, import_sprite, import_sprite_readonly,
+    cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, cook_texture_rgba8, import_sprite, import_sprite_readonly,
+    decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes,
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
+#[cfg(not(target_arch = "wasm32"))]
+pub use cooker::audio::{cook_audio, import_audio};
 pub use cooker::audio::{AUDIO_SEEK_CHUNK_FRAMES, AudioClipHeader, AudioImportError, AudioPayloadCompression, AudioPayloadEncoding,
-    AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, cook_audio, import_audio, load_cooked_audio_header, probe_audio_file};
+    AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, load_cooked_audio_header, probe_audio_file};
 pub use meta::{AudioImportSettings, AudioLoadType};
 pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, import_font, is_font_asset};
-pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource};
+pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_project_font_settings_from_vfs};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
+#[cfg(not(target_arch = "wasm32"))]
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
 pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};

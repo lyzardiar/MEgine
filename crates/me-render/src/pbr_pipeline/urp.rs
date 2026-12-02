@@ -436,6 +436,7 @@ impl SceneRenderer {
                 pipelines: Arc::clone(&self.pipelines),
                 ldr_id,
                 out_id,
+                output_format,
             }),
             &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
         );

@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod catalog_index;
 mod normal_slices;
 mod packing;
 mod draft_validation;
+use catalog_index::load_published;
 pub use draft_validation::validate_atlas_draft;
 #[cfg(test)]
 mod tests;
@@ -183,8 +185,13 @@ impl SpriteAtlasCatalog {
 
     /// Check published metadata against current authoring inputs. Pages are loaded lazily by callers.
     pub fn open(project: &Path, index: &SpriteAssetIndex) -> Result<Self, AssetError> {
-        let mut catalog = Self { root: project.join(CACHE_PATH), ..Self::default() };
-        let published = load_published(project)?;
+        Self::open_in(project, index, &project.join(CACHE_PATH))
+    }
+
+    /// Check a catalog stored in a separate target cache using the same project sources.
+    pub fn open_in(project: &Path, index: &SpriteAssetIndex, cache: &Path) -> Result<Self, AssetError> {
+        let mut catalog = Self { root: cache.to_owned(), ..Self::default() };
+        let published = load_published(&cache.join("catalog.ron"))?;
         if published.atlases.is_empty() { return Ok(catalog); }
         let (authors, warnings) = read_authors(project)?;
         catalog.warnings = warnings;
@@ -286,29 +293,33 @@ pub fn bake_sprite_atlases_for_cook(project: &Path, clean: bool, unavailable_nor
 
 /// Leave atlases with deleted optional Tile animation slices on source sampling until repaired.
 pub fn bake_sprite_atlases_for_cook_with_tile_fallbacks(project: &Path, clean: bool, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>, missing_tile_slices: &BTreeSet<SpriteKey>) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    bake_with_inputs(project, clean, || snapshot_for_cook(project, unavailable_normals, missing_tile_slices), || {})
+    bake_with_inputs(&project.join(CACHE_PATH), clean, false, || snapshot_for_cook(project, unavailable_normals, missing_tile_slices), || {})
 }
 
 fn bake(project: &Path, clean: bool, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    bake_with_inputs(project, clean, || snapshot_for_cook(project, &BTreeSet::new(), &BTreeSet::new()), before_recheck)
+    bake_with_inputs(&project.join(CACHE_PATH), clean, false, || snapshot_for_cook(project, &BTreeSet::new(), &BTreeSet::new()), before_recheck)
 }
 
-fn bake_with_inputs(project: &Path, clean: bool, snapshot: impl Fn() -> Result<Vec<PreparedAtlas>, AssetError>, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
-    let index_path = SpriteAtlasCatalog::index_path(project);
-    let root = project.join(CACHE_PATH);
-    std::fs::create_dir_all(&root).map_err(|err| invalid(format!("Open atlas cache {}: {err}", root.display())))?;
+/// Publish Web atlas pages with an uncompressed texture envelope under the supplied cache.
+pub fn bake_sprite_atlases_for_web(project: &Path, cache: &Path, unavailable_normals: &BTreeSet<(Option<AssetGuid>, String)>, missing_tile_slices: &BTreeSet<SpriteKey>) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
+    bake_with_inputs(cache, false, true, || snapshot_for_cook(project, unavailable_normals, missing_tile_slices), || {})
+}
+
+fn bake_with_inputs(root: &Path, clean: bool, raw: bool, snapshot: impl Fn() -> Result<Vec<PreparedAtlas>, AssetError>, before_recheck: impl FnOnce()) -> Result<Vec<SpriteAtlasManifest>, AssetError> {
+    let index_path = root.join("catalog.ron");
+    std::fs::create_dir_all(root).map_err(|err| invalid(format!("Open atlas cache {}: {err}", root.display())))?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("publish.lock"))
         .map_err(|err| invalid(format!("Open atlas publication lock: {err}")))?;
     lock.try_lock().map_err(|err| invalid(format!("Atlas publication is busy or unavailable: {err}. Retry Pack.")))?;
     let prepared = snapshot().map_err(|err| invalid(format!("Validate pack inputs: {err}")))?;
     if prepared.is_empty() && !index_path.exists() { return Ok(Vec::new()); }
-    let previous = load_published(project).unwrap_or_default();
+    let previous = load_published(&index_path).unwrap_or_default();
     let mut next = PublishedCatalog::default();
     let mut manifests = Vec::new();
     let mut pending = Vec::new();
     for atlas in &prepared {
         let existing = previous.atlases.iter().find(|record| record.guid == atlas.guid && record.content_key == atlas.content_key)
-            .and_then(|record| complete_manifest(&generation_dir(&root, record), atlas).ok().map(|manifest| (record, manifest)));
+            .and_then(|record| complete_manifest(&generation_dir(root, record), atlas).ok().map(|manifest| (record, manifest)));
         if !clean && let Some((record, manifest)) = &existing {
             next.atlases.push((*record).clone());
             manifests.push(manifest.clone());
@@ -317,7 +328,7 @@ fn bake_with_inputs(project: &Path, clean: bool, snapshot: impl Fn() -> Result<V
         let id = crate::file::unique_name();
         let stage = TempGeneration(root.join("generations").join(format!(".stage-{id}")));
         std::fs::create_dir_all(&stage.0).map_err(|err| invalid(format!("Stage atlas {}: {err}", atlas.guid)))?;
-        let manifest = packing::pack(atlas, &stage.0).map_err(|err| invalid(format!("Pack atlas {}: {err}", atlas.guid)))?;
+        let manifest = packing::pack(atlas, &stage.0, raw).map_err(|err| invalid(format!("Pack atlas {}: {err}", atlas.guid)))?;
         write_ron(&stage.0.join("manifest.ron"), &manifest).map_err(|err| invalid(format!("Write atlas {} manifest: {err}", atlas.guid)))?;
         let manifest = complete_manifest(&stage.0, atlas).map_err(|err| invalid(format!("Verify staged atlas {}: {err}", atlas.guid)))?;
         if let Some((record, old)) = existing && old == manifest {
@@ -325,7 +336,7 @@ fn bake_with_inputs(project: &Path, clean: bool, snapshot: impl Fn() -> Result<V
         } else {
             let generation = format!("{}-{}-{id}", atlas.guid, atlas.content_key);
             let record = PublishedAtlas { guid: atlas.guid, content_key: atlas.content_key.clone(), generation };
-            pending.push((stage, generation_dir(&root, &record)));
+            pending.push((stage, generation_dir(root, &record)));
             next.atlases.push(record);
         }
         manifests.push(manifest);
@@ -499,23 +510,6 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
     Ok(PreparedAtlas { guid, max_page_size: atlas.max_page_size, padding_px: atlas.padding_px, content_key: hasher.finalize().to_hex().to_string(),
         sources, entries, derived_normal_rects: derived.entries.into_iter().map(|(key, region)| (key, region.rect_px)).collect(),
         normal_summary: derived.summary, linear_page_version })
-}
-
-fn load_published(project: &Path) -> Result<PublishedCatalog, AssetError> {
-    let path = SpriteAtlasCatalog::index_path(project);
-    let bytes = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(PublishedCatalog::default()),
-        Err(err) => return Err(err.into()),
-    };
-    let published: PublishedCatalog = ron::from_str(&bytes)?;
-    if published.magic != INDEX_MAGIC || published.schema_version != VERSION
-        || !published.atlases.windows(2).all(|pair| pair[0].guid < pair[1].guid)
-        || published.atlases.iter().any(|record| !is_hash(&record.content_key) || record.generation.is_empty() || !record.generation.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-    {
-        return Err(invalid("invalid published catalog header or records"));
-    }
-    Ok(published)
 }
 
 fn read_manifest(dir: &Path, guid: AssetGuid, content_key: &str) -> Result<SpriteAtlasManifest, AssetError> {

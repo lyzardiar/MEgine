@@ -234,7 +234,7 @@ fn fs_ssao_blur(in: VsOut) -> @location(0) vec4<f32> {
     for (var dy = -2; dy <= 2; dy++) {
         for (var dx = -2; dx <= 2; dx++) {
             let uv = clamp(in.uv + vec2<f32>(f32(dx), f32(dy)) * t, vec2<f32>(0.001), vec2<f32>(0.999));
-            let s = textureSample(src_tex, src_sampler, uv);
+            let s = textureSampleLevel(src_tex, src_sampler, uv, 0.0);
             if (s.a < 0.2) { continue; }
             let spatial = exp(-f32(dx * dx + dy * dy) * 0.32);
             let dz = (s.g - center_z) / z_thresh;
@@ -283,10 +283,10 @@ fn sample_fxaa_quality(uv: vec2<f32>, t: vec2<f32>) -> vec3<f32> {
         return rgb_m;
     }
 
-    let l_nw = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>(-t.x, -t.y)).rgb);
-    let l_ne = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>( t.x, -t.y)).rgb);
-    let l_sw = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>(-t.x,  t.y)).rgb);
-    let l_se = luma_rec709(textureSample(src_tex, src_sampler, uv + vec2<f32>( t.x,  t.y)).rgb);
+    let l_nw = luma_rec709(textureSampleLevel(src_tex, src_sampler, uv + vec2<f32>(-t.x, -t.y), 0.0).rgb);
+    let l_ne = luma_rec709(textureSampleLevel(src_tex, src_sampler, uv + vec2<f32>( t.x, -t.y), 0.0).rgb);
+    let l_sw = luma_rec709(textureSampleLevel(src_tex, src_sampler, uv + vec2<f32>(-t.x,  t.y), 0.0).rgb);
+    let l_se = luma_rec709(textureSampleLevel(src_tex, src_sampler, uv + vec2<f32>( t.x,  t.y), 0.0).rgb);
 
     let dir_x = -((l_nw + l_ne) - (l_sw + l_se));
     let dir_y =  ((l_nw + l_sw) - (l_ne + l_se));
@@ -295,12 +295,12 @@ fn sample_fxaa_quality(uv: vec2<f32>, t: vec2<f32>) -> vec3<f32> {
     let dir = clamp(vec2<f32>(dir_x, dir_y) * rcp_dir, vec2<f32>(-6.0), vec2<f32>(6.0)) * t;
 
     let rgb_a = 0.5 * (
-        textureSample(src_tex, src_sampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
-        textureSample(src_tex, src_sampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+        textureSampleLevel(src_tex, src_sampler, uv + dir * (1.0 / 3.0 - 0.5), 0.0).rgb +
+        textureSampleLevel(src_tex, src_sampler, uv + dir * (2.0 / 3.0 - 0.5), 0.0).rgb
     );
     let rgb_b = rgb_a * 0.5 + 0.25 * (
-        textureSample(src_tex, src_sampler, uv + dir * -0.5).rgb +
-        textureSample(src_tex, src_sampler, uv + dir *  0.5).rgb
+        textureSampleLevel(src_tex, src_sampler, uv + dir * -0.5, 0.0).rgb +
+        textureSampleLevel(src_tex, src_sampler, uv + dir *  0.5, 0.0).rgb
     );
     let l_b = luma_rec709(rgb_b);
     if (l_b < l_min || l_b > l_max) {

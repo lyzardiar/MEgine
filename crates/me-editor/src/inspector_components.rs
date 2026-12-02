@@ -2,11 +2,11 @@
 //! - Real `RigidBody3D`, `Collider3D`, `AudioSource`, `AudioListener`, `TimelinePlayer` components (with `⋮` menu)
 //! - Asset Inspector (delegates `.glb`/`.gltf` models to `mesh_inspector::build_glb_model_inspector`).
 
-use crate::insp_widgets::{checkbox_row, component_header, picker_field, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
 use crate::kit;
 use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
-use crate::state::{EditorState, OpenMenu};
+use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;

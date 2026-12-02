@@ -9,7 +9,6 @@ description = "MEngine v2 Layer-2 cooked asset pipeline (.meta GUIDs, dependency
 [dependencies]
 me-project.workspace = true
 me-base.workspace = true
-me-jobs.workspace = true
 me-platform.workspace = true
 bytemuck.workspace = true
 blake3.workspace = true
@@ -21,11 +20,14 @@ ttf-parser = "0.25.1"
 thiserror.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
-intel_tex_2.workspace = true
-zstd.workspace = true
-memmap2.workspace = true
 gltf.workspace = true
 urlencoding = "2"
 image.workspace = true
 etagere.workspace = true
 symphonia.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+me-jobs.workspace = true
+intel_tex_2.workspace = true
+zstd.workspace = true
+memmap2.workspace = true

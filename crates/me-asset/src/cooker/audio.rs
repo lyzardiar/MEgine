@@ -199,6 +199,7 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
 }
 
 /// Validate, cook, and publish a first-time sidecar. Authored sidecar bytes are preserved on reimport.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
     let mut source = Source::open(path)?;
     let sidecar = AssetMeta::sidecar_path(path);
@@ -217,14 +218,15 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
         }
         return Err(io::Error::other(err.to_string()).into());
     }
-    crate::audio_index::publish_locator(&cache.root, meta.guid, key)?;
+    crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
     Ok((meta, clip))
 }
 
 /// Cook with supplied settings. Callers that author settings own the sidecar write.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
     let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta)?;
-    crate::audio_index::publish_locator(&cache.root, meta.guid, key)?;
+    crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
     Ok(clip)
 }
 
@@ -238,6 +240,7 @@ pub(crate) fn read_sidecar(path: &Path, relative: &str) -> Result<Option<AssetMe
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta) -> Result<(CookKey, CookedAudioClip), AssetError> {
     if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) {
         return Err(decode_error("invalid audio sidecar GUID or importer"));
@@ -260,7 +263,7 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta) -> Resu
         return Ok((key, clip));
     }
 
-    let (_temporary, mut payload) = envelope::stage(&cache.root)?;
+    let (_temporary, mut payload) = envelope::stage(cache.root())?;
     let mut writer = PcmWriter::new(layout.channels, channels, encoding, compression == AudioPayloadCompression::None);
     let (setup_len, seek_table) = if encoding == AudioPayloadEncoding::OggVorbis {
         source.decode(|samples| writer.consume(samples, &mut io::sink()))?;
@@ -305,6 +308,7 @@ fn payload_format(source: AudioSourceFormat, load: AudioLoadType) -> (AudioPaylo
     (encoding, AudioPayloadCompression::None)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PcmWriter {
     source_channels: usize,
     channels: usize,
@@ -317,6 +321,7 @@ struct PcmWriter {
     raw: Vec<u8>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PcmWriter {
     fn new(source: u16, effective: u16, encoding: AudioPayloadEncoding, indexed: bool) -> Self {
         Self { source_channels: usize::from(source), channels: usize::from(effective), encoding, indexed, peak: 0., frame: 0,

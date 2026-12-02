@@ -81,6 +81,38 @@ pub struct ProjectManifest {
 fn schema_version() -> u32 { SCHEMA_VERSION }
 
 impl ProjectManifest {
+    pub fn from_ron_bytes(bytes: &[u8]) -> Result<Self> {
+        let path = Path::new(PROJECT_FILE);
+        let text = std::str::from_utf8(bytes).map_err(|error| ProjectError::at("InvalidManifest", path, error))?;
+        Self::parse(text, path)
+    }
+
+    fn parse(source: &str, path: &Path) -> Result<Self> {
+        // Check the header first so future schemas keep their dedicated diagnostic.
+        #[derive(Deserialize)]
+        struct Header {
+            #[serde(default = "schema_version")]
+            schema_version: u32,
+        }
+        let source = source.trim_start_matches('\u{feff}');
+        let invalid = |err| ProjectError::at("InvalidManifest", path, err);
+        let header: Header = ron::from_str(source).map_err(invalid)?;
+        if header.schema_version != SCHEMA_VERSION {
+            return Err(ProjectError::at("UnsupportedProjectSchema", path, header.schema_version));
+        }
+        let mut manifest: ProjectManifest = ron::from_str(source).map_err(invalid)?;
+        manifest.name = manifest.name.trim().into();
+        if manifest.name.is_empty() || Version::parse(&manifest.engine_version).is_err()
+            || manifest.engine_build.as_ref().is_some_and(|build| build.trim().is_empty())
+        {
+            return Err(ProjectError::at("InvalidManifest", path, "invalid name, engine_version or engine_build"));
+        }
+        for value in std::iter::once(manifest.startup_scene.as_str()).chain((!manifest.script_entry.is_empty()).then_some(manifest.script_entry.as_str())) {
+            relative_path(Path::new(value)).map_err(|err| ProjectError::at("InvalidManifest", path, err))?;
+        }
+        Ok(manifest)
+    }
+
     pub fn matches(&self, version: &str, build: &str) -> bool {
         matches!((Version::parse(&self.engine_version), Version::parse(version)), (Ok(required), Ok(installed)) if required == installed)
             && self.engine_build.as_deref().is_none_or(|required| required == build)
@@ -120,27 +152,7 @@ impl Project {
             let code = if err.kind() == std::io::ErrorKind::NotFound { "ManifestMissing" } else { "InvalidManifest" };
             ProjectError::at(code, &path, err)
         })?;
-        // Read the header first so future schemas receive a version error even when their fields differ.
-        #[derive(Deserialize)]
-        struct Header {
-            #[serde(default = "schema_version")]
-            schema_version: u32,
-        }
-        let invalid = |err| ProjectError::at("InvalidManifest", &path, err);
-        let header: Header = ron::from_str(&source).map_err(invalid)?;
-        if header.schema_version != SCHEMA_VERSION {
-            return Err(ProjectError::at("UnsupportedProjectSchema", &path, header.schema_version));
-        }
-        let mut manifest: ProjectManifest = ron::from_str(&source).map_err(invalid)?;
-        manifest.name = manifest.name.trim().into();
-        if manifest.name.is_empty() || Version::parse(&manifest.engine_version).is_err()
-            || manifest.engine_build.as_ref().is_some_and(|build| build.trim().is_empty())
-        {
-            return Err(ProjectError::at("InvalidManifest", &path, "invalid name, engine_version or engine_build"));
-        }
-        for value in std::iter::once(manifest.startup_scene.as_str()).chain((!manifest.script_entry.is_empty()).then_some(manifest.script_entry.as_str())) {
-            relative_path(Path::new(value)).map_err(|err| ProjectError::at("InvalidManifest", &path, err))?;
-        }
+        let manifest = ProjectManifest::parse(&source, &path)?;
         let assets = asset_mount(&root);
         Ok(Self { root, assets, manifest })
     }
@@ -253,6 +265,7 @@ fn is_reparse_point(entry: &fs::DirEntry) -> bool {
 #[cfg(not(windows))]
 fn is_reparse_point(_entry: &fs::DirEntry) -> bool { false }
 
+#[cfg(any(windows, unix))]
 pub fn same_directory(a: &Path, b: &Path) -> bool {
     if a == b { return true; }
     match (directory_id(a), directory_id(b)) {
@@ -283,7 +296,7 @@ fn missing_path_eq(a: &Path, b: &Path) -> bool {
     unsafe { CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) == 2 }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn missing_path_eq(a: &Path, b: &Path) -> bool {
     matches!((std::path::absolute(a), std::path::absolute(b)), (Ok(a), Ok(b)) if a == b)
 }

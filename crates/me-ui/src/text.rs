@@ -12,7 +12,7 @@ use self::raster::RasterCache;
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontRegistry};
 use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -148,7 +148,7 @@ fn attrs_for(font: FontKind) -> Attrs<'static> {
 
 impl TextEngine {
     pub fn new() -> Self {
-        let mut font_system = FontSystem::new();
+        let mut font_system = crate::font_loader::font_system();
         {
             let db = font_system.db_mut();
             db.load_font_data(LUCIDE_TTF.to_vec());

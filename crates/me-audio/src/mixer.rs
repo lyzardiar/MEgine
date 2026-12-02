@@ -117,7 +117,10 @@ impl Mixer {
 
     pub fn poll_error(&mut self) -> Option<String> {
         match &mut self.output {
+            #[cfg(not(target_arch = "wasm32"))]
             Output::Hardware(manager) => manager.backend_mut().pop_error().map(|e| e.to_string()),
+            #[cfg(target_arch = "wasm32")]
+            Output::Hardware(_) => None,
             Output::Mock(_) => None,
         }
     }

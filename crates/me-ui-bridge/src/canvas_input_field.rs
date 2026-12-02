@@ -13,7 +13,10 @@ use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditDisplay, TextE
 use me_ui::{CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 use std::collections::HashMap;
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CanvasKeySample {

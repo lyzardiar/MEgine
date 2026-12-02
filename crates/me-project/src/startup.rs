@@ -1,7 +1,10 @@
-use crate::{BUILD_ID, ENGINE_VERSION, Project, ProjectError, Result, SCHEMA_VERSION, SceneLocation, active_lock::{ActiveRole, SharedProjectLock}, atomic_ron};
+use crate::{BUILD_ID, ENGINE_VERSION, SCHEMA_VERSION, active_lock::ActiveRole};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{Project, ProjectError, Result, SceneLocation, active_lock::SharedProjectLock, atomic_ron};
 use crate::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize, Serializer};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 pub const HUB_READY_ACK: &str = "MENGINE_HUB_READY_ACK";
@@ -111,12 +114,14 @@ fn serialize_display_path<S: Serializer>(path: &Path, serializer: S) -> std::res
     to_display_path(path).serialize(serializer)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
     activity: Option<SharedProjectLock>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl StartupReporter {
     pub fn new(path: Option<PathBuf>, role: Role, project: &Path, scene: Option<&Path>) -> Result<Self> {
         if let Some(path) = &path && !path.is_absolute() {

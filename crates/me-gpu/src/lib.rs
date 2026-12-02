@@ -6,6 +6,7 @@
 //! and `etagere` incremental `GlyphAtlas`.
 
 pub mod device;
+mod capture;
 mod draw_truncate;
 pub mod glyph_atlas;
 pub mod graph;
@@ -16,6 +17,7 @@ mod timestamp;
 pub mod quad_batch;
 pub mod resources;
 pub mod sdf_ui;
+mod surface;
 pub mod ui_text;
 pub mod viewport_blit;
 
@@ -36,14 +38,20 @@ pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
+pub use surface::SrgbSurfaceConfig;
 pub use timestamp::{GpuTimestampCollector, GpuTimestampFrame, GpuTimestampReadback, MAX_TIMESTAMP_PASSES};
 pub use ui_text::{TextQuadInstance, UiTextRenderer};
 pub use viewport_blit::{BlitParams, ViewportBlitRenderer};
 pub use wgpu;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time;
+#[cfg(target_arch = "wasm32")]
+pub use web_time as time;
+
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
-    #[error("no suitable GPU adapter found (DX12 / Vulkan / WARP)")]
+    #[error("no suitable GPU adapter found")]
     NoAdapter,
     #[error("failed to request GPU device: {0}")]
     RequestDevice(String),

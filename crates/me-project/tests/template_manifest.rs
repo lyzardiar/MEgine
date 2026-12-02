@@ -1,7 +1,19 @@
-use me_project::{PROJECT_FILE, Project, ProjectTemplate, SCHEMA_VERSION, StagingDir};
+use me_project::{PROJECT_FILE, Project, ProjectManifest, ProjectTemplate, SCHEMA_VERSION, StagingDir};
 use std::fs;
 
 const LEGACY: &str = r#"(schema_version: 1, name: "Legacy", engine_version: "1.0.0", startup_scene: "assets/scenes/Main.mscene.ron")"#;
+
+#[test]
+fn mounted_manifest_bytes_share_disk_validation() {
+    let source = format!("\u{feff}{LEGACY}");
+    let parsed = ProjectManifest::from_ron_bytes(source.as_bytes()).unwrap();
+    assert_eq!(parsed.name, "Legacy");
+    assert_eq!(parsed.startup_scene, "assets/scenes/Main.mscene.ron");
+    assert_eq!(ProjectManifest::from_ron_bytes(b"(schema_version: 2)").unwrap_err().code, "UnsupportedProjectSchema");
+    assert_eq!(ProjectManifest::from_ron_bytes(&[255]).unwrap_err().code, "InvalidManifest");
+    let escape = LEGACY.replace("assets/scenes", "../outside");
+    assert_eq!(ProjectManifest::from_ron_bytes(escape.as_bytes()).unwrap_err().code, "InvalidManifest");
+}
 
 #[test]
 fn cli_template_flags_are_exact() {

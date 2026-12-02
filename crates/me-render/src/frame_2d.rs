@@ -366,7 +366,7 @@ fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut
     info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None,
         ops: wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store } });
     let writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&info));
-    let started = std::time::Instant::now();
+    let started = me_gpu::time::Instant::now();
     OrderedQuadRenderer::clear_target_with_timing(encoder, view, color, depth, label, writes);
     record_clear(debug, label, elapsed_us(Some(started)));
     if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }

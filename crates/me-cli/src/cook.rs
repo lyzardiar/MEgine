@@ -105,17 +105,21 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     let failed = |message| ProjectError::new("CookFailed", message);
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
     let fonts = FontPack::collect(&root, false).map_err(failed)?;
-    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None).map_err(failed)?;
+    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None, None).map_err(failed)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(summary)
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
-    cook_impl(project_dir, clean_cache, false, sprites, authored)
+    cook_impl(project_dir, clean_cache, false, sprites, authored, None)
 }
 
-fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
+pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, cache: &Path) -> Result<CookSummary, String> {
+    cook_impl(project_dir, false, false, sprites, Some(authored), Some(cache))
+}
+
+fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>, web_cache: Option<&Path>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let mut tile_report = tiles.check_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
@@ -146,7 +150,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         sprite_normals.broken_sources.retain(|_, guid| !required.contains(guid));
     }
     me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
-    let cache_dir = project_dir.join("Library").join("Cache");
+    let cache_dir = web_cache.map(Path::to_owned).unwrap_or_else(|| project_dir.join("Library/Cache"));
     if clean_cache {
         let index = SpriteAtlasCatalog::index_path(project_dir);
         clean_cache_except_atlases(&cache_dir, index.parent().expect("atlas index has a parent")).map_err(|err| err.to_string())?;
@@ -172,7 +176,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
 
     let pool = me_jobs::compute_pool();
     pool.scope(|s| {
-        for item in &items {
+        for item in items.iter().filter(|_| web_cache.is_none()) {
             match item {
                 SourceItem::Sprite { relative, .. } if sprite_normals.broken_sources.contains_key(relative) => continue,
                 SourceItem::Texture { relative, .. } if sprite_normals.skip_generic.contains(relative) => continue,
@@ -333,7 +337,10 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     let tile_animation_frame_warnings = tile_report.frame_warnings;
     for warning in &tile_animation_frame_warnings { eprintln!("warning: {warning}"); }
     let missing_tile_slices = tile_animation_frame_warnings.iter().map(|warning| warning.sprite).collect();
-    let atlases = bake_sprite_atlases_for_cook_with_tile_fallbacks(project_dir, clean_cache, &sprite_normals.unavailable, &missing_tile_slices).map_err(|error| error.to_string())?;
+    let atlases = match web_cache {
+        Some(cache) => me_asset::sprite_atlas::bake_sprite_atlases_for_web(project_dir, &cache.join("sprite-atlas"), &sprite_normals.unavailable, &missing_tile_slices),
+        None => bake_sprite_atlases_for_cook_with_tile_fallbacks(project_dir, clean_cache, &sprite_normals.unavailable, &missing_tile_slices),
+    }.map_err(|error| error.to_string())?;
     // A skipped atlas can contain an unavailable optional normal. Baking still
     // validates every required atlas and the Hub verifies the published catalog.
     if delegated && sprite_normals.unavailable.is_empty() && atlases.len() != items.iter().filter(|item| matches!(item, SourceItem::Atlas { .. })).count() {

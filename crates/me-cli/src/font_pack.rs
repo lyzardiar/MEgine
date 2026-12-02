@@ -21,6 +21,14 @@ struct PackedFont {
 
 impl FontPack {
     pub(crate) fn collect(project: &Path, for_distribution: bool) -> Result<Self, String> {
+        Self::collect_from(project, for_distribution, None)
+    }
+
+    pub(crate) fn collect_for_web(project: &Path, scenes: &[PathBuf]) -> Result<Self, String> {
+        Self::collect_from(project, true, Some(scenes))
+    }
+
+    fn collect_from(project: &Path, for_distribution: bool, selected: Option<&[PathBuf]>) -> Result<Self, String> {
         let root = project.canonicalize().map_err(|error| format!("{}: {error}", project.display()))?;
         let settings_path = Path::new(PROJECT_FONT_SETTINGS_REL_PATH);
         let mut pack = Self::default();
@@ -36,7 +44,8 @@ impl FontPack {
         if fs::symlink_metadata(&assets).is_ok_and(|metadata| reparse(&metadata)) {
             return Err(format!("InvalidPath: project assets cross a reparse point at {}", assets.display()));
         }
-        for relative in build_scenes(&root, &assets)? {
+        let scenes = match selected { Some(paths) => paths.iter().cloned().collect(), None => build_scenes(&root, &assets)? };
+        for relative in scenes {
             let path = root.join(&relative);
             let scene = if relative.extension().is_some_and(|ext| ext == "bin") { load_scene_bin(&path) } else { load_scene_ron(&path) }
                 .map_err(|error| format!("{}: {error}", relative.display()))?;

@@ -15,4 +15,6 @@ me-asset   = { workspace = true }
 symphonia  = { workspace = true }
 serde      = { workspace = true }
 rkyv       = { workspace = true }
-zstd       = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zstd.workspace = true
