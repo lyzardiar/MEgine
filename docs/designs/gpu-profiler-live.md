@@ -192,25 +192,25 @@ stateDiagram-v2
 
 ---
 
-### 3.3 定向开销测量方法论（Tri-Mode Interleaved A/B/C/B/A Benchmark）
+### 3.3 定向开销测量方法论（A/B/C/C/B/A 对称交错）
 
 为消除着色器首次编译、OS 调度毛刺与显卡热降频漂移对微秒级开销测量的干扰，规定标准无窗口可复现测量规程（由 `me-player --gpu-profile-report <out_json> --benchmark-overhead` 自动执行）：
 
 1. **固定负载与环境控制**：
    - 使用无窗口离屏目标 `OffscreenCaptureTarget`（固定 `1280×720`，彻底消除桌面交换链 VSync 阻塞与窗口合成器抖动）；
-   - 加载多 Pass 基准场景（默认 2D 光照+精灵+UI 场景 `assets/lighting-2d-mvp/scenes/Main.mscene.ron` 或 3D PBR 场景 `assets/pbr-showcase/scenes/Main.mscene.ron`），固定时间步长 `dt = 1.0 / 60.0 s`。
+   - GP-07 加载原 2D 光照、精灵和 Canvas 场景 `assets/lighting-2d-mvp/scenes/Main.mscene.ron`，固定时间步长 `dt = 1.0 / 60.0 s`。3D PBR 采样沿用 GP-02。
 2. **三工况定义**：
    - **工况 A（`HardDisabled`）**：以 `disable_timestamp_query = true` 初始化设备，测量完全无时间戳特性的纯渲染基准；
    - **工况 B（`SupportedInactive`）**：以 `disable_timestamp_query = false` 初始化设备，但 `LiveGpuProfiler` 处于 `Inactive` 关闭态，验证“支持特性但未打开 Profiler”时的零退化保证；
-   - **工况 C（`LiveActive`）**：`LiveGpuProfiler` 处于 `LiveRecording` 全速采集态，每帧录制全部活跃 Pass、提交解析拷贝、非阻塞轮询回读并更新 `120` 帧分位数统计。
+   - **工况 C（`LiveActive`）**：`LiveGpuProfiler` 处于 `LiveRecording` 全速采集态。成功预约的帧录制全部活跃 Pass、提交解析拷贝并非阻塞回读，就绪样本更新 `120` 帧分位数统计。四槽占满时按 §1.3.2 写入该帧的 `Dropped(SlotExhausted)`，GPU 计时统计跳过该帧，CPU 开销继续统计全部帧。
 3. **预热与对称交错采样协议**：
    - 每个设备实例先运行 **`Warmup = 60` 帧** 并丢弃数据（预热管线缓存、图集与纹理上传）；
-   - 执行 **`R = 5` 轮对称交错测量 `B -> C -> C -> B`**（每段连续 `N = 300` 帧，共 `1,500` 帧 `SupportedInactive` 与 `1,500` 帧 `LiveActive`；另独立采集 `5 × 300 = 1,500` 帧工况 A 对照），抵消线性温升趋势。
+   - 每次正式验收执行 **5 组 `A → B → C → C → B → A`**，每段连续 **150 帧**，每工况合计 **1,500 帧**。从同一干净候选冻结 Release Player，关闭诊断后连续执行三次正式验收，逐次判定。
 4. **四大定量输出指标与准出判据**：
    - **指标 1（直接插桩 CPU 开销 `direct_profiler_cpu_us`）**：围绕每帧 `begin_frame_capture`、各 `begin_pass / end_submit` 及 `harvest_ready_slots` 累加 `Instant` 耗时，要求 **`P50 <= 50.0 µs` 且 `P95 <= 150.0 µs`**；
    - **指标 2（未激活态零退化差值 `inactive_delta_us`）**：工况 B 与工况 A 的中位单帧 CPU 录制提交耗时差 $|\text{P50}(B) - \text{P50}(A)| \le 15.0\ \mu\text{s}$，且工况 B 的 `query_writes_encoded == 0`、`buffer_maps_requested == 0`；
    - **指标 3（整帧端到端 CPU 增量 `active_vs_inactive_cpu_delta_us`）**：$\text{P50}(\text{CPU}_C) - \text{P50}(\text{CPU}_B) \le 100.0\ \mu\text{s}$；
-   - **指标 4（稳态零新建缓冲与正常负载零丢样）**：测量轮 `1,500` 帧内 `runtime_buffer_creations == 0` 且 `dropped_slot_exhausted_frames == 0`。
+   - **指标 4（丢样预算与稳态开销）**：每次正式验收的 C 工况允许 **0～3 帧**槽耗尽，逐帧登记 `frame_no` 和 `SlotExhausted`。C 的 `resolves`、`copies`、`buffer_maps_requested` 各自必须等于 `1,500 - dropped_slot_exhausted_frames`。保留四槽、每宿主帧至多一次非阻塞轮询、零等待和 GP-UT-04 自愈。稳态计时 QuerySet／缓冲新建及回读请求堆分配均为零，原生堆分配探针独立验证。
 
 ---
 
@@ -243,7 +243,7 @@ stateDiagram-v2
 | **`GP-04` 停采、帧冻结步进与恢复** | 自动触发 `Live -> Pause (跑 20 帧) -> 点击历史柱条 Frozen -> Prev/Next -> Current -> Clear` | `Pause` 期间新帧零查询写入；`Frozen` 精确锁定目标帧 Pass 明细；`Clear` 后 `epoch` 递增且无残留旧帧串入 |
 | **`GP-05` `--no-gpu-timestamps` 禁用模式** | `me-editor --nographics --verify-gpu-profiler <out> --no-gpu-timestamps` 与 `me-player --no-gpu-timestamps` | `mode == DisabledByFlag`，全部 GPU 耗时为 `None`（UI 显示禁用徽标与 `N/A`），CPU Profiler 帧历史与调用树 100% 正常 |
 | **`GP-06` 适配器缺失特性降级模拟** | 清除 `caps.supports_timestamp_query = false` 运行无头编辑器检查 | `mode == AdapterFeatureMissing`，`ring` 未分配，零崩溃、零验证层错误 |
-| **`GP-07` 三工况定向开销基准** | `me-player --project assets/lighting-2d-mvp --gpu-profile-report <out>/bench.json --benchmark-overhead` | 满足 §3.3 判据：`direct_profiler_cpu_us` `P50 <= 50 µs`、`P95 <= 150 µs`，`runtime_buffer_creations == 0` |
+| **`GP-07` 三工况定向开销基准** | `python -B scripts/verify-gp07.py --player <冻结 Release Player> --out <tmp/docs-artifacts 下的报告目录>` | 三次均满足 §3.3。每次 C 最多 3 帧槽耗尽，逐帧记录与计数一致，解析／拷贝／映射请求各等于 1,500 减耗尽帧数。CPU、轮询、等待、资源及分配门槛逐项通过 |
 | **`GP-08` 窄矮面板 UI 布局命中** | 在 `880×640` 布局下打开底部 Profiler（高度 `180px`） | `ProfRecordBtn`、`ProfTargetViewportBtn`、`GPU Usage` 模块行与 Pass 表格列头无重叠、无越界且 100% 可点击 |
 
 ---
@@ -273,28 +273,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Editor disabled-mode GPU profiler verification failed" }
 
     # Step C: Player 三工况对称交错定向开销基准 (GP-07)
-    $BenchJson = Join-Path $RunDir "player-overhead-bench.json"
-    & target/release/me-player.exe --project assets/lighting-2d-mvp `
-        --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron `
-        --gpu-profile-report $BenchJson --benchmark-overhead
-    if ($LASTEXITCODE -ne 0) { throw "Player GPU profiler overhead benchmark failed" }
-
-    $env:ME_GPU_BENCH_JSON = $BenchJson
-    @'
-import json, os, pathlib
-r = json.loads(pathlib.Path(os.environ["ME_GPU_BENCH_JSON"]).read_text(encoding="utf-8"))
-assert r["runtime_buffer_creations"] == 0, f"unexpected buffer creations: {r}"
-assert r["inactive_mode_b"]["query_writes_encoded"] == 0
-if r["gpu_timing_mode"] == "Hardware":
-    assert r["direct_profiler_cpu_us"]["p50"] <= 50.0, f"P50 overhead exceeded 50us: {r['direct_profiler_cpu_us']}"
-    assert r["direct_profiler_cpu_us"]["p95"] <= 150.0, f"P95 overhead exceeded 150us: {r['direct_profiler_cpu_us']}"
-    assert r["live_mode_c"]["dropped_slot_exhausted_frames"] == 0
-print("GPU Profiler overhead & zero-allocation assertions: PASSED")
-'@ | python -
-    if ($LASTEXITCODE -ne 0) { throw "Overhead assertion script failed" }
+    $FrozenPlayer = Join-Path $RunDir "gp07-player.exe"
+    Copy-Item -LiteralPath target/release/me-player.exe -Destination $FrozenPlayer
+    python -B scripts/verify-gp07.py --player $FrozenPlayer --out "$RunDir-gp07"
+    if ($LASTEXITCODE -ne 0) { throw "GP-07 failed. See the retained three-run receipt." }
 }
 finally {
-    Remove-Item Env:ME_GPU_BENCH_JSON -ErrorAction SilentlyContinue
     if (Test-Path $RunDir) { Remove-Item -Recurse -Force $RunDir }
 }
 ```

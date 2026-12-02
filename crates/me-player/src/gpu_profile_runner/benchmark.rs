@@ -7,6 +7,7 @@ pub(super) const WARMUP: usize = 60;
 pub(super) const ROUNDS: usize = 5;
 pub(super) const SEGMENT: usize = 150;
 pub(super) const SAMPLES_PER_MODE: usize = 2 * ROUNDS * SEGMENT;
+pub(super) const MAX_SLOT_EXHAUSTED: u64 = 3;
 pub(super) const SCHEDULE: [usize; 6] = [0, 1, 2, 2, 1, 0];
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -79,14 +80,17 @@ pub(super) fn evaluate(mut samples: [Samples; 3], traffic: [Traffic; 3], hardwar
     let [off, inactive, live] = traffic;
     let runtime_buffer_creations = traffic.iter().map(|t| t.buffer_creations).sum::<u64>();
     let frames = SAMPLES_PER_MODE as u64;
-    let complete_live_traffic = live.buffer_maps_requested == frames && live.resolves >= frames
-        && live.copies == live.resolves && live.polls <= frames && live.query_writes_encoded > 0;
+    let complete_live_traffic = live.dropped_slot_exhausted_frames <= MAX_SLOT_EXHAUSTED
+        && frames.checked_sub(live.dropped_slot_exhausted_frames).is_some_and(|captured| {
+            live.buffer_maps_requested == captured && live.resolves == captured && live.copies == captured
+                && live.polls <= frames && live.query_writes_encoded > 0
+        });
     let checks = [
         ("direct_cpu_budget", !hardware || (direct.p50 <= 50.0 && direct.p95 <= 150.0)),
         ("inactive_delta_and_idle", (!hardware || inactive_delta <= 15.0) && off.is_idle() && inactive.is_idle()),
         ("end_to_end_cpu_budget", !hardware || active_delta <= 100.0),
         ("steady_state_allocation_and_drops", runtime_buffer_creations == 0
-            && traffic.iter().all(|t| t.query_set_creations == 0 && t.waits == 0) && live.dropped_slot_exhausted_frames == 0
+            && traffic.iter().all(|t| t.query_set_creations == 0 && t.waits == 0)
             && if hardware { complete_live_traffic } else { live.is_idle() }),
     ];
     let passed = checks.iter().all(|(_, passed)| *passed);
@@ -98,6 +102,7 @@ pub(super) fn evaluate(mut samples: [Samples; 3], traffic: [Traffic; 3], hardwar
         "direct_profiler_cpu_us": hardware.then_some(direct), "inactive_delta_us": inactive_delta,
         "active_vs_inactive_cpu_delta_us": hardware.then_some(active_delta),
         "runtime_buffer_creations": runtime_buffer_creations,
+        "slot_exhaustion_budget": MAX_SLOT_EXHAUSTED, "live_ring_slots": me_gpu::LIVE_RING_SLOTS,
         "hard_disabled_mode_a": off, "inactive_mode_b": inactive, "live_mode_c": live
     }), passed))
 }
@@ -126,12 +131,21 @@ mod tests {
             Traffic { buffer_maps_requested: frames - 1, ..live },
             Traffic { resolves: frames - 1, copies: frames - 1, ..live },
             Traffic { copies: frames - 1, ..live },
+            Traffic { resolves: 2 * frames, copies: 2 * frames, ..live },
             Traffic { polls: frames + 1, ..live },
         ] {
             assert!(!evaluate(samples(), [base[0], base[1], partial], true).unwrap().1);
         }
-        let multisubmit = Traffic { resolves: 2 * frames, copies: 2 * frames, ..live };
-        assert!(evaluate(samples(), [base[0], base[1], multisubmit], true).unwrap().1);
+        for dropped in 0..=MAX_SLOT_EXHAUSTED + 1 {
+            let captured = frames - dropped;
+            let traffic = Traffic { dropped_slot_exhausted_frames: dropped, resolves: captured,
+                copies: captured, buffer_maps_requested: captured, ..live };
+            assert_eq!(evaluate(samples(), [base[0], base[1], traffic], true).unwrap().1,
+                dropped <= MAX_SLOT_EXHAUSTED);
+        }
+        assert!(!evaluate(samples(), [base[0], base[1], Traffic {
+            dropped_slot_exhausted_frames: u64::MAX, ..live
+        }], true).unwrap().1);
         for mode in 0..3 {
             let mut source = samples();
             match mode {

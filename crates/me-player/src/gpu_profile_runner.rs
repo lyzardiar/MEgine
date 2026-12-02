@@ -8,7 +8,7 @@ use crate::{args::Options, begin_player_session, canvas::PlayerCanvas, load_app,
 use benchmark::{Samples, Traffic};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
-use me_render::{FrameTarget, gpu_profiler::{LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
+use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
 use serde_json::json;
 use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -131,6 +131,12 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
         return Err("GPU overhead modes selected different adapters".into());
     }
     let mut diagnostics = slot_diagnostics::BenchmarkSlotDiagnostics::enable(modes)?;
+    let mut samples: [Samples; 3] = std::array::from_fn(|_| Samples {
+        render_submit_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+        cpu_frame_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+        direct_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+    });
+    let mut exhausted_frames = Vec::with_capacity(benchmark::SAMPLES_PER_MODE);
     for (mode, run) in modes.iter_mut().enumerate() {
         for _ in 0..benchmark::WARMUP {
             if let Some(diagnostics) = &mut diagnostics { diagnostics.frame(mode, run)?; }
@@ -140,7 +146,6 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     if let Some(diagnostics) = &mut diagnostics { diagnostics.measured_start(modes); }
     let hardware = matches!(modes[2].profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
     let initial = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
-    let mut samples: [Samples; 3] = std::array::from_fn(|_| Samples::default());
     for round in 0..benchmark::ROUNDS {
         for (segment, mode) in benchmark::SCHEDULE.into_iter().enumerate() {
             let first_frame = modes[mode].frame_no + 1;
@@ -150,6 +155,14 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
                 samples[mode].render_submit_us.push(micros(sample.render_submit));
                 samples[mode].cpu_frame_us.push(micros(sample.frame));
                 samples[mode].direct_us.push(sample.direct_us.unwrap_or_default());
+                if mode == 2 {
+                    let run = &modes[mode];
+                    if run.profiler.frame(run.frame_no).is_some_and(|frame| {
+                        frame.gpu_state == FrameGpuState::Dropped(GpuDropReason::SlotExhausted)
+                    }) {
+                        exhausted_frames.push(run.frame_no);
+                    }
+                }
             }
             if let Some(diagnostics) = &mut diagnostics {
                 diagnostics.segment(round, segment, mode, first_frame, modes[mode].frame_no);
@@ -161,10 +174,15 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     let (mut result, mut passed) = benchmark::evaluate(samples, traffic, hardware)?;
     let active_features = modes[1].gpu.device.features() == modes[2].gpu.device.features();
     let init_idle = initial[0].is_idle() && initial[1].is_idle();
-    passed &= init_idle && active_features;
+    let complete_drops = traffic[2].dropped_slot_exhausted_frames == exhausted_frames.len() as u64;
+    passed &= init_idle && active_features && complete_drops;
     if !passed { result["status"] = json!("failed"); }
     result["checks"]["matching_active_device_features"] = json!(active_features);
     result["checks"]["inactive_initialization_is_idle"] = json!(init_idle);
+    result["checks"]["complete_slot_exhaustion_records"] = json!(complete_drops);
+    result["slot_exhausted_frames"] = json!(exhausted_frames.into_iter().map(|frame_no| {
+        json!({ "frame_no": frame_no, "reason": "SlotExhausted" })
+    }).collect::<Vec<_>>());
     result["schema_version"] = json!(1);
     result["gpu_timing_mode"] = json!(report::timing_name(&modes[2].profiler));
     result["device_modes"] = json!(modes.each_ref().map(|mode| report::device(&mode.gpu)));
