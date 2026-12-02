@@ -114,6 +114,9 @@ mod scene_camera;
 mod scene_document;
 mod scene_ops;
 mod script_debug_ui;
+mod script_hot_reload;
+#[cfg(script_hot_reload_verifier)]
+mod headless_script_hot_reload;
 mod sprite_importer;
 #[cfg(test)]
 mod sprite_normal_tests;
@@ -381,10 +384,12 @@ impl NativeEditorRunner {
                 event_loop.exit();
             }
             WindowEvent::Focused(true) => {
+                script_hot_reload::focus_changed(&mut self.editor_state);
                 self.editor_state.game_window_focus(&mut self.app, true);
                 self.editor_state.reload_prefab_sources(&mut self.app);
             }
             WindowEvent::Focused(false) => {
+                script_hot_reload::focus_changed(&mut self.editor_state);
                 self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
                 if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
                     crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -498,6 +503,8 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
+                    script_debug_ui::frame_unwound(&mut self.editor_state, &mut self.app);
+                    script_hot_reload::poll(&mut self.editor_state, &mut self.app);
                     crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                     self.editor_state.tile_preview_clock.hold();
                     return;
@@ -623,6 +630,13 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    #[cfg(script_hot_reload_verifier)]
+    if headless_script_hot_reload::run_if_requested(&args) { return; }
+    #[cfg(not(script_hot_reload_verifier))]
+    if args.iter().any(|arg| arg == "--verify-script-hot-reload") {
+        eprintln!("--verify-script-hot-reload requires the integrated Editor verifier");
+        std::process::exit(2);
+    }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
         return;

@@ -1,8 +1,9 @@
 use super::{DebugAction, PausedSite, PlayRequest};
-use crate::{EditorCompositor, state::EditorState};
+use crate::{EditorCompositor, script_hot_reload, state::EditorState};
 use me_app::App;
 use me_gpu::{GpuDevice, wgpu};
-use std::{cell::Cell, ptr, time::Instant};
+use me_script::{ScriptReloadGate, ScriptReloadWatch};
+use std::{cell::{Cell, RefCell}, ptr, sync::Arc, time::Instant};
 use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::Window};
 
 #[cfg(windows)]
@@ -15,6 +16,7 @@ struct Callback {
 }
 
 thread_local! { static ACTIVE: Cell<Option<Callback>> = const { Cell::new(None) }; }
+thread_local! { static RELOAD_WATCH: RefCell<Option<Arc<ScriptReloadWatch>>> = const { RefCell::new(None) }; }
 
 struct Reset(Option<Callback>);
 impl Drop for Reset {
@@ -31,6 +33,22 @@ pub(crate) fn with_pause_callback<F: FnMut(&PausedSite) -> Option<DebugAction>, 
 }
 
 pub(crate) fn route_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent) {
+    let watch = runner.editor_state.script_reload.pause_watch();
+    with_reload_watch(watch, || dispatch_window_event(runner, event_loop, event));
+}
+
+fn with_reload_watch<T>(watch: Option<Arc<ScriptReloadWatch>>, dispatch: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Arc<ScriptReloadWatch>>);
+    impl Drop for Restore { fn drop(&mut self) { RELOAD_WATCH.replace(self.0.take()); } }
+    let _restore = Restore(RELOAD_WATCH.replace(watch));
+    dispatch()
+}
+
+fn reload_gate(gate: ScriptReloadGate) {
+    RELOAD_WATCH.with_borrow(|watch| { if let Some(watch) = watch { watch.set_gate(gate); } });
+}
+
+fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent) {
     #[cfg(windows)]
     if runner.editor_state.script_debug.port().is_some()
         && let Some(window) = runner.window.clone()
@@ -62,19 +80,30 @@ pub(crate) struct NativePauseFrame<'a> {
 // The VM hook invokes this on the same thread from its 16 ms paused wait.
 // Stop must be delivered to the VM interrupt path before frame_unwound restores the world.
 pub(crate) fn keep_alive(site: &PausedSite) -> Option<DebugAction> {
-    if let Some(callback) = ACTIVE.take() {
+    // No World access is possible while the callback owns the live JS stack.
+    reload_gate(ScriptReloadGate::DebuggerPaused);
+    let action = if let Some(callback) = ACTIVE.take() {
         let _restore = Reset(Some(callback));
         // The slot is empty during the call, so recursive dispatch cannot borrow it again.
-        return unsafe { (callback.call)(callback.data, site) };
+        unsafe { (callback.call)(callback.data, site) }
+    } else {
+        #[cfg(windows)]
+        { windows::fallback_keep_alive() }
+        #[cfg(not(windows))]
+        { let _ = site; None }
+    };
+    if matches!(action, Some(DebugAction::StepInto | DebugAction::StepOver | DebugAction::StepOut)) {
+        reload_gate(ScriptReloadGate::DebuggerStep);
     }
-    #[cfg(windows)]
-    { windows::fallback_keep_alive() }
-    #[cfg(not(windows))]
-    { let _ = site; None }
+    action
 }
 
 impl NativePauseFrame<'_> {
     pub(crate) fn advance(&mut self, state: &mut EditorState, app: &mut App, now: Instant) -> bool {
+        if state.script_debug.action == Some(DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::poll_debugger) {
+            return super::frame_unwound(state, app);
+        }
+        script_hot_reload::poll(state, app);
         if let Some(request) = state.script_debug.take_play_request() {
             if !state.is_playing {
                 use crate::scene_ops::PlayStartup;
@@ -100,14 +129,18 @@ impl NativePauseFrame<'_> {
             app.tick_edit_only();
         }
         let waited = super::frame_unwound(state, app);
+        if waited { script_hot_reload::poll(state, app); }
         crate::inspector_panel::script_ui::consume_diagnostics(state, app);
         waited
     }
 
     pub(crate) fn run<T>(&mut self, state: &mut EditorState, tick: impl FnOnce() -> T) -> T {
-        #[cfg(windows)]
-        { windows::run(self, state, tick) }
-        #[cfg(not(windows))]
-        { let _ = (self, state); tick() }
+        let watch = state.script_reload.pause_watch();
+        with_reload_watch(watch, || {
+            #[cfg(windows)]
+            { windows::run(self, state, tick) }
+            #[cfg(not(windows))]
+            { let _ = (self, state); tick() }
+        })
     }
 }
