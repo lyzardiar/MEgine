@@ -59,6 +59,7 @@ pub fn attach_active_popover(
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::CameraStack2D => return crate::inspector_camera_stack_2d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::ParticleCollisionLayers => return crate::inspector_particle_2d::collision::popup::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {

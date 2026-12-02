@@ -117,7 +117,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
-        if crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
+        if crate::inspector_camera_stack_2d::motion(state, self.cursor_px) || crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
         if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
         if crate::inspector_panel::tile_inspector_actions::input::motion(state, tree, self.cursor_px) { return; }
         if crate::state::audio::input::update_drag(state, app, x) { return; }
@@ -346,6 +346,7 @@ impl EditorInputController {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
+        if crate::inspector_camera_stack_2d::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
         if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
@@ -685,7 +686,7 @@ impl EditorInputController {
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
         ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, &name) && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
-            && !crate::inspector_camera_follow_2d::input::same_field(state, &name)
+            && !crate::inspector_camera_follow_2d::input::same_field(state, &name) && !crate::inspector_sprite_mask::keep_number_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         {
@@ -921,7 +922,7 @@ impl EditorInputController {
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon");
-        if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) { state.close_menus(); }
+        if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

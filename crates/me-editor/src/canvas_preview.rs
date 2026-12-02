@@ -12,7 +12,7 @@ use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
-use me_render::SceneRenderer;
+use me_render::{SceneRenderer, SpriteMask2D, SpriteMaskPreviewSample};
 use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteMaskAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
@@ -72,6 +72,38 @@ pub(crate) enum SpriteAssetProblem {
     SourceFallback(String),
 }
 
+/// The native resolver's last published result for the exact authored reference.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum SpriteMaskSamplingFeedback {
+    #[default]
+    Unresolved,
+    Resolved { sampling: SpriteSampling, generation: u64 },
+    Missing(String),
+}
+
+#[derive(Default)]
+pub(crate) struct SpriteMaskAuthoringSamples(Vec<(SpriteReference, SpriteMaskSamplingFeedback, Option<SpriteMaskPreviewSample>)>);
+
+impl SpriteMaskAuthoringSamples {
+    pub(crate) fn references(app: &App, state: &EditorState) -> Vec<SpriteReference> {
+        let mut references = Vec::new();
+        for entity in [state.selected, state.inspected_entity()].into_iter().flatten() {
+            let Some(mask) = app.world.get::<SpriteMask2D>(entity) else { continue; };
+            let reference = mask.reference();
+            if !reference.is_empty() && !references.contains(&reference) { references.push(reference); }
+        }
+        references
+    }
+
+    pub(crate) fn feedback(&self, reference: &SpriteReference) -> &SpriteMaskSamplingFeedback {
+        self.0.iter().find(|(key, ..)| key == reference).map_or(&SpriteMaskSamplingFeedback::Unresolved, |(_, status, _)| status)
+    }
+
+    pub(crate) fn sample(&self, reference: &SpriteReference) -> Option<&SpriteMaskPreviewSample> {
+        self.0.iter().find(|(key, ..)| key == reference)?.2.as_ref()
+    }
+}
+
 struct SourcePreview {
     path: PathBuf,
     stamp: SpriteStamp,
@@ -107,7 +139,7 @@ impl CanvasPreview {
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
     }
 
-    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
+    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>) {
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
@@ -152,7 +184,10 @@ impl CanvasPreview {
             state.tile_brush.cancel("Scene view closed");
             state.tile_brush.pointer_left();
         }
-        if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
+        if !scenes.iter().flatten().any(|scene| scene.is_some()) {
+            self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
+            return;
+        }
         let brush_animation = if self.tile_brush_active && !state.is_playing && state.scene_is_2d && !state.tools.frame_dbg.frozen(0) {
             state.tile_brush.tile().and_then(|tile| BrushAnimation::for_tile(state, tile))
         } else { None };
@@ -180,11 +215,7 @@ impl CanvasPreview {
                     .expect("Editor particle assets use the missing Sprite fallback"));
             }
         }
-        let references = app.world.resource::<me_render::ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
-        let mut mask_warnings = Vec::new();
-        self.sprite_masks.sync(&state.project_root, resources.renderer, &mut self.assets, references, SceneRenderer::bind_sprite_mask_sample,
-            |warning| mask_warnings.push(warning));
-        for warning in mask_warnings { state.log("WARN", warning); }
+        self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
         for warning in resources.renderer.take_particle_sprite_warnings() { state.log("WARN", warning); }
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
@@ -276,6 +307,23 @@ impl CanvasPreview {
             }
         }
         if let Some(restore) = restore_effect { restore.restore(&mut app.world); }
+    }
+
+    fn sync_world_sprite_masks(&mut self, app: &App, state: &mut EditorState, renderer: &mut SceneRenderer, authoring: Vec<SpriteReference>) {
+        let references = app.world.resource::<me_render::ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
+        let mut warnings = Vec::new();
+        self.sprite_masks.sync(&state.project_root, renderer, &mut self.assets, references.chain(authoring.iter().cloned()),
+            SceneRenderer::bind_sprite_mask_sample, |warning| warnings.push(warning));
+        for warning in warnings { state.log("WARN", warning); }
+        state.sprite_mask_samples.0 = authoring.into_iter().map(|reference| {
+            let preview = renderer.sprite_mask_preview_sample(&reference);
+            let status = if let Some(sample) = self.sprite_masks.get(&reference) && let Some(generation) = renderer.sprite_mask_sample_generation(&reference) {
+                SpriteMaskSamplingFeedback::Resolved { sampling: sample.sampling.clone(), generation }
+            } else if let Some(reason) = self.sprite_masks.missing(&reference) {
+                SpriteMaskSamplingFeedback::Missing(reason.into())
+            } else { SpriteMaskSamplingFeedback::Unresolved };
+            (reference, status, preview)
+        }).collect();
     }
 
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {

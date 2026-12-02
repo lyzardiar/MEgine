@@ -16,6 +16,8 @@ use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
+pub(crate) mod inline_sprites;
+
 #[path = "inspector_ui_mask.rs"]
 pub(crate) mod inspector_ui_mask;
 #[path = "inspector_ui_mask_actions.rs"]
@@ -23,7 +25,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 11] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD];
+pub(crate) const FOLDS: [&str; 12] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -68,6 +70,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let row = field(tree, state, body, "OrderInLayer", "Order in Layer", &sprite.order_in_layer.to_string(), 24.0);
         action(tree, state, row, "OrderDecBtn", "−");
         action(tree, state, row, "OrderIncBtn", "+");
+        crate::inspector_sprite_mask::interaction(tree, state, body, entity, sprite.mask_interaction);
         crate::inspector_lighting_2d::renderer_mode(tree, app, state, body, sprite);
         if let GamePixelStatus::Active(_) = live_game_pixel_status(world)
             && let Some(settings) = world.resource::<me_render::ExtractedScene>().camera.pixel_perfect_2d
@@ -88,6 +91,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             action(tree, state, body, "SpriteSizeNaturalBtn", "Use Natural Size");
         }
     }
+    crate::inspector_sprite_mask::build(tree, app, state, parent, entity);
     if let Some(canvas) = world.get::<UiCanvas>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[2], "Canvas", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
@@ -125,7 +129,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(value) = world.get::<UiText>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[5], "UI Text", ic::FILE_TEXT, pk::IC_UI_WIDGET)
     {
-        field(tree, state, body, "UiText", "Text", &value.text, 54.0);
+        let text_row = field(tree, state, body, "UiText", "Text", &value.text, 54.0);
+        inline_sprites::apply_source_read_only(tree, state, value, text_row);
         let outer_width = tree.get(parent).and_then(|node| node.style.width).unwrap_or(200.0);
         crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
@@ -135,6 +140,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         picker(tree, state, body, "UiAlignVPickBtn", "Vertical", &format!("{:?}", value.v_align));
         checkbox_row(tree, body, "UiTextWrapToggle", "Word Wrap", value.wrap);
         checkbox_row(tree, body, "UiTextRaycastToggle", "Raycast Target", value.raycast_target);
+        inline_sprites::build(tree, app, state, body, entity, value);
         crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
     }
     crate::inspector_graphic_effects::build(tree, app, state, parent, entity);

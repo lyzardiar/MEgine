@@ -51,6 +51,7 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::polygon_vertices::blur(state);
+        crate::inspector_camera_stack_2d::cancel(state);
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);
@@ -59,6 +60,7 @@ impl EditorInputController {
         self.cancel_bone_drag(state);
         if crate::timeline_2d_actions::events::cancel_drag(state) { self.active_drag = None; }
         self.cancel_canvas_field_drag(state, app);
+        crate::inspector_sprite_mask::cancel_authoring(state);
         self.cancel_prefab_transform_drag(state, app);
         crate::inspector_panel::tile_inspector_actions::input::cancel(state);
         crate::inspector_image_fill_actions::cancel_drag(state, app);
@@ -86,6 +88,7 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
         crate::polygon_vertices::blur(state);
+        crate::inspector_camera_stack_2d::cancel(state);
         if crate::inspector_graphic_effects::dragging(state) || matches!(state.color_target, Some(crate::state::ColorTarget::GraphicEffect(_)))
             && matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) {
             crate::inspector_graphic_effects::cancel(state);

@@ -222,13 +222,12 @@ impl EditorState {
     }
 
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
-        let theme = crate::theme_ext::build_ide_theme();
         let [width, height] = size.map(|axis| axis as f32);
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
-        let mut tree = crate::workspace::build_editor_ui_tree(&theme, app, self, width, height);
+        let mut tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
         if crate::inspector_skin2d::scroll_to_issue(&tree, self) {
-            tree = crate::workspace::build_editor_ui_tree(&theme, app, self, width, height);
+            tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
         }
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
@@ -238,7 +237,7 @@ impl EditorState {
         let current = app.world.get_resource::<GameContentSlot>().and_then(|slot| slot.0);
         if reference_changed || slot.and_then(physical_game_slot) != current || (self.game_input.captured && next.is_none()) {
             self.sync_game_slot(app, slot.unwrap_or_default());
-            tree = crate::workspace::build_editor_ui_tree(&theme, app, self, width, height);
+            tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
             paint = collect(&tree);
         }
         (tree, paint)
@@ -397,6 +396,9 @@ impl crate::NativeEditorRunner {
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
                 if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
                     return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
+                }
+                if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
+                    return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);

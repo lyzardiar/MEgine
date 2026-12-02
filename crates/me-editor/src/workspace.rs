@@ -27,9 +27,18 @@ pub fn build_editor_ui_tree(
     width: f32,
     height: f32,
 ) -> UiTree {
+    build_workspace(app, state, width, height, false)
+}
+
+pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
+    build_workspace(app, state, width, height, true)
+}
+
+fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool) -> UiTree {
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession::cancel_if_stale(state, app);
+    crate::inspector_sprite_mask::CutoffDrag::cancel_if_stale(state, app);
     if app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().is_none()
         && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).next().is_some()
     {
@@ -105,6 +114,7 @@ pub fn build_editor_ui_tree(
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
     if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -127,6 +137,7 @@ pub fn build_editor_ui_tree(
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
+            if node.style.hit_test_transparent && (field == "UiText" || field.starts_with("InlineSprite")) { return None; }
             if field.starts_with("Lighting2dIntensity@") { return None; }
             if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor")) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
@@ -159,12 +170,15 @@ pub fn build_editor_ui_tree(
     let atlas_tooltip = crate::sprite_atlas_ui::attach_tooltip(&mut tree, root, state, [width, height]);
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
-    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
+    let camera_stack_feedback = crate::inspector_camera_stack_2d::decorate(&mut tree, root, app, state, [width, height]);
+    if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
     }
-    if crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let canvas_mask = crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state);
+    let sprite_mask = live && crate::scene_sprite_mask_overlay::attach(&mut tree, app, state);
+    if canvas_mask || sprite_mask { tree.compute_layout(width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);

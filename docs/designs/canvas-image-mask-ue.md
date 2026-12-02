@@ -180,3 +180,32 @@ v [x] [⬚] Mask                                            [⋮]   v [x] [⬚] 
 | **`IM-13`** | `200 px` 极窄栏、细线 `corner_radius: 0.0` 与全树 `"::"` 门禁 | 设窗口 `880×640`、Inspector 宽 `iw = 200 px`，遍历 `Fold_UiMask`、第 9 层诊断卡与 `SceneBreadcrumb`。 | `200 px` 下 `184 px` 滑轨与 `170..172 px` 单列按钮零截断零重叠、全按钮中心可命中；全树 `<= 4 px` 节点 `corner_radius == 0.0`，装饰子节点均含 `"::"`。 |
 | **`IM-14`** | `repros/mask_flow.ron` 21 步双分辨率对账与旧档兼容 | 加载 `v2..vN` 历史归档；在 `1280×720` 与 `960×540` 双端运行 `mask_flow.ron` 21 步与 `WorldTilt`。 | 旧档 `ui_mask == None` 零回归；Editor 与 Player 21 步终态均精确为 **`17` `Clicks`、`2` `Cancels`、`Btn_LeakedIfOpen == 0`、`Btn_CancelTarget == 0`**，双端像素误差 `<= 1`。 |
 | **`IM-DESK-01..02`** | 原生桌面会话人工复验边界（随集成批次记录） | 1) 有窗口聚焦遮罩内文本框唤起系统中文候选窗，触发祖先 Fail-Closed 目视候选窗当帧收起；<br/>2) 拖 `UiMaskCutoffSlider` 移出宿主窗口外松手。 | 在 [docs/testing-batches.md](../testing-batches.md) 中如实区分无头离屏已验证项（`IM-01 ~ IM-14`）与原生桌面会话复验项（`IM-DESK-01..02`）。 |
+
+### 5.1 固定候选走查回填（task_0400124b）
+
+复用 `task_3f81d152` 交接的 Windows x64 Release Editor。验收提交 `f926fc8` 与构建提交 `6da5723` 仅有台账差异。Editor SHA-256 为 `5cea83aa678ffcfac89b09f141d8cfb7c055dfc4809b3566c32f79cf540b8318`。当前检出的资产与验收提交一致，离屏入口从该检出生成隔离工程并烘焙遮罩图集。另从 QA 工程复制原生复验夹具，补项目清单后用同一 Editor 打开 Main，`--nographics` 启动检查退出 `0` 并返回 Ready。用 `crew-build -- <Editor> --nographics --verify-canvas-image-mask <out>` 复跑，10/10 组检查通过并退出 `0`。四张抓帧的 SHA-256 与 QA 同候选一致。实际命令及证据见索引。[Editor 交接][im-author-handoff] · [本轮证据索引][im-author-index]
+
+| 用例 | 同候选离屏操作与判定 |
+| --- | --- |
+| IM-01 创建与组件操作 | 共用 `Menu_CreateUiMask` 创建 `160×160` 未绑图 Mask，缺 Canvas 时同笔创建 Canvas／EventSystem，撤销同撤、重做恢复。空实体 Add 单笔补 RectTransform，重复 Add 零笔并显示 Already added。Reset 和移除经组件命令验证，移除保留 UiImage、RectMask2D 与子节点，Stop 恢复阈值与入场脏标。四处创建入口按共用菜单接线核对，共用命令实跑一次。 |
+| IM-02 阈值与取消 | 滑轨到 `0.75` 后 Esc 回到 `0.05`，迟到释放零笔。正常释放一笔，Undo 回到 `0.05`。`0.00` 保持全透明像素拒绝，UiImage tint alpha 不改孔径。A1／A2 对照使用同候选像素及输入真值。 |
+| IM-03 显隐与作者点选 | A1 显示、A2 隐藏的颜色探针通过。离屏调用矩形工具拾取 `(568,176)`，命中 `Mask_HideGraphic`，执行拖动后一次 Undo 复位，隐藏遮罩仍裁剪子树。 |
+| IM-08 微章与重绑 | 五态微章核对宽窄布局，196 px Hierarchy 边界内可见。`slice_id=9999` 原值保留，Relink 改到 1 且一笔 Undo 回到 9999，Full Rect 改到 0。QA 沿用已复验的断链孔径及隐藏颜色结果。图集缺页回退与缺图补图按钮未在本轮探针单独触发。 |
+| IM-09 超限恢复 | 第九层 `MaskDepthExceeded`，诊断显示八个祖先。选祖先不写事务，转换 RectMask2D 和越过第八层各一笔，Undo 恢复。转换保持隐藏底图，降深保持画布位姿。 |
+| IM-10 失效与输入取消 | 零尺寸修复为 `100×100`，零缩放修复为 1；非法数值拒绝提交，NaN 诊断保持原始位模式，规范化和 Undo 可往返。21 步回放复现 Step 05 零 Click／Cancel，Step 15 Wheel Cancel、Step 16 Host Cancel，Step 17 变更为 `960×540`。滚动区拖动触发 `ScrollCapture` 取消。失效注入以 `ReceiverInvalid` 取消，进程内 `preedit="遮罩"` 清除，已提交 `Keep` 保留，释放零 Click。 |
+| IM-11 Scene 探针 | 五个指定点的探针赢家与运行时点击匹配，包含透明孔、阈值边缘、嵌套及缺图穿透。拒绝域三点显示虚影，115,636 个可见像素采样保持原值，开关前后 Game 全帧最大差 0 LSB。Player 零污染沿用双端对账。 |
+| IM-12 模板页签与回放 | Stencil 页签通过 Push／MaskedDraw／Pop 检查。三步 Color0 变化像素数 `0／9860／0`，Zone C 深度 `1／2／1／0`，末步模板余量为零。无遮罩捕获页签禁用。 |
+| IM-13 200 px 窄栏 | `880×640` 布局中 `184 px` 滑轨和 `64 px` 数值框中心命中，常态动作 `172 px`，重绑及超限恢复动作 `170 px`，八个祖先按钮 `54 px`，共核对 17 个控件中心。检查所覆盖树的横向边界、节点 ID 唯一性和细装饰圆角，Scene 孔径开关在 380／520／720 px 三档宽度均命中。 |
+
+QA 同候选双端 21 步各 `17 Click／2 Cancel`，IM 四对全帧最大差 `0 LSB`。CGE 联验 `124/124` 通过，30 对全帧最大差 `0 LSB`。历史缺失索引及失败／取消记录继续引用原 QA 总回执。[双端及历史证据][im-author-qa]
+
+| 原生用例 | 本轮判定 | 恢复原生走查时的记录 |
+| --- | --- | --- |
+| IM-DESK-01 | 未执行。后台覆盖内部 preedit 清除，系统候选窗无实测。 | 交互式 Windows 用同指纹 Editor 及证据目录的 `native-fixture` 独立副本，打开 Main。在遮罩内文本框以系统中文 IME 唤起候选窗，触发祖先 Fail-Closed。记 IME、DPI、实际窗口、候选窗收起时机、已提交文本与释放事件。 |
+| IM-DESK-02 | 未执行。后台覆盖滑轨事务及 Esc，宿主窗口外松手无实测。 | 交互式 Windows 拖 `UiMaskCutoffSlider` 移出宿主后松手。记 DPI、窗口和栏宽、阈值和 Undo 深度前后值、捕获解除与是否发生迟到提交。 |
+
+本轮仅可通过后台无窗口入口验收。原生证据将写入 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_0400124b/`。
+
+[im-author-handoff]: ../../tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/f926fc8/editor-handoff.json
+[im-author-qa]: ../../tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/f926fc8/receipt.json
+[im-author-index]: ../../tmp/docs-artifacts/testing-batches/canvas-image-mask/task_0400124b/evidence-index.json

@@ -11,6 +11,7 @@ use me_ui::icons::lucide as ic;
 
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
     let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", ""),
+        item_ex(crate::inspector_sprite_mask::CREATE, Some(crate::inspector_sprite_mask::ICON), "Sprite Mask", "", !playing, false),
         item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Tilemap", "", !playing, false)];
     entries.push(crate::particle_2d_ops::creation_entry(playing));
     entries.extend(crate::physics_2d::creation_entries(playing));
@@ -69,7 +70,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     };
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
-            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE)];
+            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled)];
             let has_skin = entity.is_some_and(|e| app.world.get::<me_render::SpriteSkin2D>(e).is_some());
             entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
             entries.push(crate::inspector_camera_follow_2d::actions::entry(state, app, group_target));

@@ -25,7 +25,7 @@ pub(crate) const DEAD: [f32; 4] = [34.0 / 255.0, 188.0 / 255.0, 232.0 / 255.0, 0
 pub(crate) struct State {
     pub(crate) pinned: Option<Entity>,
     folded: HashSet<&'static str>,
-    focus: Option<&'static str>,
+    pub(crate) focus: Option<&'static str>,
     order: RefCell<Vec<&'static str>>,
     reveal: Cell<Option<&'static str>>,
     pub(crate) picker: Option<picker::Picker>,

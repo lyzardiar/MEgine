@@ -131,6 +131,7 @@ pub struct EditorState {
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
     pub(crate) canvas_picker_page: usize,
+    pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
     pub(crate) standard_dropdown_page: Option<(Entity, usize)>,
     pub(crate) canvas_nav: crate::canvas_nav_actions::CanvasNavView,
     pub(crate) canvas_pick_modifiers: [bool; 2],
@@ -152,8 +153,10 @@ pub struct EditorState {
     pub(crate) rect_tool: bool,
     pub(crate) scene_lighting_2d: bool,
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
+    pub(crate) camera_stack: crate::inspector_camera_stack_2d::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
+    pub(crate) sprite_mask_samples: crate::canvas_preview::SpriteMaskAuthoringSamples,
     pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
@@ -377,6 +380,7 @@ impl EditorState {
             nested_submenu_id: None,
             canvas_picker: None,
             canvas_picker_page: 0,
+            inline_sprite_inspector: Default::default(),
             standard_dropdown_page: None,
             canvas_nav: Default::default(),
             canvas_pick_modifiers: [false; 2],
@@ -399,7 +403,9 @@ impl EditorState {
             rect_tool: false,
             scene_lighting_2d: true,
             camera_follow: Default::default(),
+            camera_stack: Default::default(),
             camera_follow_gizmo: Default::default(),
+            sprite_mask_samples: Default::default(),
             lighting_gizmo: Default::default(),
             lighting_slider: None,
             lighting_number: None,
@@ -630,11 +636,13 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
+        crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
