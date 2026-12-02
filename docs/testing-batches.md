@@ -4599,6 +4599,7 @@ CIFU-01 四项均通过，分别为架构、已暂存资产侧车、五文件零
 - `crates/me-render/src/{sprite_mask.rs,sprite_mask/,sprite_pass.rs,extract.rs,frame_2d.rs,tilemap/pass.rs,frame_debugger.rs,frame_debugger/ordered.rs,shaders/world_sprite_mask*.wgsl}` 提供组件、闭区间、原画家序混排、原始 Alpha 二值并集和截断事件。遮罩段把同格式的当前世界色复制到绘制暂存，使用原颜色管线，按只读 R8 覆盖挑选写回像素。Light2D 与 Canvas Stencil8 保持各自的附件生命周期。无接收者沿原路径。
 - `crates/me-render/src/sprite_assets{.rs,/vfs.rs}` 复用稳定切片和上传，`SceneRenderer::bind_sprite_mask_sample` 接受 `SpriteReference` 与不可变 Alpha 样本，空样本即时撤回。在同一引用的源、图集、源回退或页代际变化时更新采样代际。Frame Debugger 记录建立附件、范围、采样和接收模式，遮罩捕获保留颜色、法线、Tilemap 与遮罩的原绑定，并允许旧页重建。
 - 按 `docs/designs/sprite-mask-2d.md` §1–3、SM-01～04 与 SM-06 定向检查。复现为 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- sprite_mask canvas_stencil8`。固定双档 Release Editor／Player、Cook 与归档迁移留父单和 `task_310a3af8` 汇总。父单接线需为 `me-scene` 旧版 SpriteRenderer 转换填 `mask_interaction: None`，并沿合流时实际版本保留旧 BIN 见证。
+- Windows 共享缓存单包离屏复测通过 4 项、失败 0 项。覆盖闭区间和同序裁决、透明孔和 Alpha 127／128、X／Y 镜像及负缩放和旋转、父级失活、无效范围及缺片诊断去重。Lit 通过点与控制色一致，拒绝点为黑，Tilemap、粒子及 Canvas 模板混排可见。截断可检查 R8 覆盖和接收结果，采样重绑后旧捕获仍能重建，同帧常规和冻结末步全帧最大通道差为 0。回执 `tmp/docs-artifacts/sprite-mask-2d/subtask_be75a010/me-render-final.log` 的 SHA-256 为 `6831de82e7e2743d00aeafe17e627a6c3099cac3497935d2c4c1ba83caadbe35`。
 
 ## Sprite 法线与 Light2D 方向光场集成（`task_49e1fe62`）
 
