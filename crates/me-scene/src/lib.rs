@@ -9,6 +9,7 @@ mod audio;
 pub use audio::{SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
+mod canvas_graphic_effects;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
@@ -39,6 +40,7 @@ pub mod tilemap_physics;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
+pub use canvas_graphic_effects::{UiOutline, UiShadow};
 pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,
     ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
