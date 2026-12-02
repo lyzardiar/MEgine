@@ -108,7 +108,19 @@ fn screen_rect(rect: UiRect) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height]
 }
 
+fn report_layout(frame: &CanvasFrame, entity: Entity) {
+    let status = frame.aspect_fit_status(entity).unwrap();
+    let view = frame.view().unwrap().id;
+    let effective = frame.effective_layout_rect(entity).unwrap();
+    let target = frame.node(entity).unwrap().target_rect;
+    println!(
+        "frame view={view} entity={entity:?} mode={:?} size={:?} position={:?} issue={:?} unscrolled={:?} effective={:?} target={:?}",
+        status.mode, status.size_sources, status.position_sources, status.issue, local_rect(status.unscrolled_rect), local_rect(effective), screen_rect(target),
+    );
+}
+
 fn assert_layout(frame: &CanvasFrame, entity: Entity, expected: [f32; 4], sources: [Source; 2]) {
+    report_layout(frame, entity);
     near(local_rect(frame.unscrolled_layout_rect(entity).unwrap()), expected);
     let status = frame.aspect_fit_status(entity).unwrap();
     assert_eq!((status.entity, status.canvas), (entity, frame.node(entity).unwrap().canvas));
@@ -419,10 +431,13 @@ fn ar06_width_resize_updates_fitted_scroll_bounds_draw_and_hits_on_the_first_fra
         );
         assert!(wheel.consumed && wheel.layout_changed);
         near(wheel.scroll.unwrap().offset, [0.0, 180.0]);
+        assert_layout(runtime.frame(), content, [0.0, -360.0, 640.0, 360.0], [Source::AuthoredRect, Source::AspectRatioFitter]);
+        near(local_rect(runtime.frame().effective_layout_rect(content).unwrap()), [0.0, -180.0, 640.0, 360.0]);
 
         world.get_mut::<RectTransform>(content).unwrap().size_delta[0] = 320.0;
         let frame = runtime.layout_frame(&mut world, view);
         assert_layout(frame, content, [0.0, -180.0, 320.0, 180.0], [Source::AuthoredRect, Source::AspectRatioFitter]);
+        near(local_rect(frame.effective_layout_rect(content).unwrap()), [0.0, -180.0 + offset, 320.0, 180.0]);
         near(screen_rect(frame.node(content).unwrap().target_rect), [60.0, 90.0 - offset, 320.0, 180.0]);
         let inside = [80.0, visible_y];
         let outside = [80.0, exterior_y];
@@ -434,6 +449,7 @@ fn ar06_width_resize_updates_fitted_scroll_bounds_draw_and_hits_on_the_first_fra
         assert!(status.fitted);
         near(status.overflow, [0.0, 80.0]);
         near(status.offset, [0.0, offset]);
+        println!("scroll movement={movement:?} overflow={:?} offset={:?}", status.overflow, status.offset);
         let draws = runtime.draw_commands(&world, |_, _, _| None);
         let draw = draws.iter().find(|draw| draw.entity == tail && draw.is_image_source()).unwrap();
         assert_eq!(draw.color, FILL);
@@ -518,6 +534,7 @@ fn ar07_screen_root_retains_viewport_while_world_root_can_fit_about_its_pivot() 
     app.tick(0.0);
     let mut runtime = CanvasRuntime::default();
     let frame = runtime.layout_frame(&mut app.world, viewport(800, 600));
+    report_layout(frame, root);
     near(frame.layout(root).unwrap().logical_size, [800.0, 600.0]);
     for axis in 0..2 {
         assert_eq!(frame.layout_axis(root, axis).unwrap().source, Source::ScreenCanvasRoot);
