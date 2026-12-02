@@ -11,6 +11,9 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 mod polish;
 #[path = "headless_templates.rs"]
 pub(crate) mod templates;
+#[path = "headless_offline.rs"]
+mod offline;
+pub use offline::verify_offline;
 
 pub fn verify(store: Store, output: &Path) -> Result<()> {
     let error = |err: std::io::Error| ProjectError::at("UiVerificationFailed", output, err);

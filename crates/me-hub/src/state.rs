@@ -6,6 +6,8 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, th
 mod new_project;
 mod retry;
 mod cache;
+pub(crate) mod offline;
+mod offline_tx;
 
 pub use new_project::Draft;
 
@@ -17,7 +19,7 @@ mod retry_tests;
 pub enum Page { Projects, Installs, Scans }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Prompt { ImportFolder, ImportManifest, Scan, Engine, Relocate, Scene, Remove }
+pub enum Prompt { ImportFolder, ImportManifest, Scan, Engine, OfflinePackage, Relocate, Scene, Remove }
 
 impl Prompt {
     pub fn title(self) -> &'static str {
@@ -25,10 +27,11 @@ impl Prompt {
             Self::ImportFolder => "Add Project Folder", Self::ImportManifest => "Add meproject.ron",
             Self::Scan => "Add Scan Folder", Self::Engine => "Locate Engine Installation", Self::Relocate => "Relocate Project",
             Self::Scene => "Choose Startup Scene", Self::Remove => "Remove Project Record",
+            Self::OfflinePackage => "Import Offline Package",
         }
     }
 
-    pub fn picks_folder(self) -> bool { !matches!(self, Self::ImportManifest | Self::Scene | Self::Remove) }
+    pub fn picks_folder(self) -> bool { !matches!(self, Self::ImportManifest | Self::Scene | Self::Remove | Self::OfflinePackage) }
 }
 
 pub enum Modal {
@@ -100,7 +103,7 @@ impl Snapshot {
     }
 }
 
-pub enum Effect { Browse(bool), Reveal(PathBuf), Minimize, Maximize, Close, Drag }
+pub enum Effect { Browse(bool), BrowseOfflinePackage, Reveal(PathBuf), Minimize, Maximize, Close, Drag }
 
 enum RetryEngine { Rebound(PathBuf), Verified }
 
@@ -126,6 +129,7 @@ pub struct State {
     pub headless: bool,
     pub active: HashSet<PathBuf>,
     pub cache: cache::Cache,
+    pub offline: offline::Offline,
     pub timeouts: HashSet<PathBuf>,
     pub diagnostics: HashMap<PathBuf, Failure>,
     requests: HashMap<PathBuf, Request>,
@@ -147,6 +151,7 @@ enum Update {
     Attempt(PathBuf, u64, Box<std::result::Result<Attempt, Failure>>),
     Engine(Result<Install>),
     Cache(Box<cache::Event>),
+    Offline(Box<offline::Message>),
 }
 
 impl State {
@@ -156,10 +161,11 @@ impl State {
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
             row_menu: None, state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
-            active: HashSet::new(), cache: cache::Cache::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
+            active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
         state.refresh_snapshot();
+        if !headless && state.state_error.is_none() { state.recover_offline(); }
         state
     }
 
@@ -211,6 +217,7 @@ impl State {
                 }
                 Update::Engine(Err(error)) => self.notice = error.to_string(),
                 Update::Cache(event) => self.accept_cache(*event),
+                Update::Offline(message) => self.accept_offline(*message),
             }
         }
 
@@ -297,6 +304,7 @@ impl State {
 
     pub fn open_prompt(&mut self, kind: Prompt) {
         if kind == Prompt::Remove && self.selected.as_deref().is_some_and(|root| self.cache.is_running(root)) { return; }
+        if kind == Prompt::OfflinePackage && !self.offline.may_choose() { return; }
         self.add_menu = false;
         self.scene_prompt_root = if kind == Prompt::Scene { self.selected.clone() } else { None };
         self.modal = Some(Modal::Path { kind, value: String::new(), duplicate: false });
@@ -309,6 +317,7 @@ impl State {
         let path = PathBuf::from(value.trim());
         let result = match *kind {
             Prompt::ImportFolder | Prompt::ImportManifest => self.import_path(&path),
+            Prompt::OfflinePackage => { if !path.as_os_str().is_empty() { self.preview_offline(path); } return; }
             Prompt::Scan => add_scan(&self.store, &path),
             Prompt::Engine => {
                 let (store, tx) = (self.store.clone(), self.tx.clone());
