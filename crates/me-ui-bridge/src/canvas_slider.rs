@@ -113,6 +113,14 @@ fn enabled_slider<'a>(frame: &CanvasFrame, world: &'a World, receiver: CanvasRec
     (frame.active_in_world(world, receiver.entity, receiver.canvas) && frame.clipped_screen_rect(receiver.entity).is_some()).then_some(slider)
 }
 
+pub(crate) fn slider_semantic_change(frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, value: Option<f64>, step_direction: f64) -> Option<SliderValueChange> {
+    let slider = enabled_slider(frame, world, receiver)?;
+    let values = slider.effective_values();
+    let raw = value.unwrap_or_else(|| f64::from(values.effective_value) + f64::from(values.effective_step) * step_direction);
+    let raw = raw.clamp(f64::from(values.effective_min), f64::from(values.effective_max));
+    change(receiver, slider, values, raw as f32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SliderProjection {
     receiver: CanvasReceiver,

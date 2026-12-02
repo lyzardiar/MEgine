@@ -215,9 +215,10 @@ pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool {
 
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
-    let interactable = node.effective_group.effective_interactable && crate::canvas_group::own_interactable(world, entity) == Some(true);
+    let interactable = node.effective_group.effective_interactable && node.effective_group.effective_alpha > 0.0
+        && crate::canvas_group::own_interactable(world, entity) == Some(true);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
-    if let Some(panel) = world.get::<ScriptCanvasState>(node.canvas).and_then(|state| state.modal)
+    if let Some(panel) = modal_panel(frame, world)
         && !within_panel(world, entity, panel) { return None; }
     if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
         || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }
@@ -225,7 +226,14 @@ fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: boo
     Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits()) })
 }
 
-fn within_panel(world: &World, mut entity: Entity, panel: Entity) -> bool {
+pub(crate) fn modal_panel(frame: &CanvasFrame, world: &World) -> Option<Entity> {
+    frame.roots.iter().rev().find_map(|root| {
+        let panel = world.get::<ScriptCanvasState>(root.entity)?.modal?;
+        frame.active_in_world(world, panel, root.entity).then_some(panel)
+    })
+}
+
+pub(crate) fn within_panel(world: &World, mut entity: Entity, panel: Entity) -> bool {
     for _ in 0..world.entities().len() {
         if entity == panel { return true; }
         let Some(parent) = world.get::<ParentEntity>(entity) else { return false; };
