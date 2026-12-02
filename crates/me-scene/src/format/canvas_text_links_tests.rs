@@ -93,7 +93,7 @@ fn canvas_text_links_bindings_and_style_roundtrip_through_world_ron_and_bin() {
     let scene = capture_scene_document(&mut world, "links");
     let authored: Vec<_> = authored.into_iter().map(|(entity, links)| (scene_record_id(&world, entity).unwrap(), links)).collect();
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE36");
+    assert_eq!(&bytes[..8], binary::SCENE_BIN_MAGIC);
     save_scene_ron(&path, &scene).unwrap();
     for decoded in [binary::decode_scene_bin(&bytes).unwrap(), load_scene_ron(&path).unwrap()] {
         assert_eq!(decoded, scene);
