@@ -131,6 +131,10 @@ impl GameInput {
 
 impl EditorState {
     pub(crate) fn flush_game_pointer(&mut self, app: &mut App) {
+        self.flush_game_pointer_observed(app, |_, _| {});
+    }
+
+    pub(crate) fn flush_game_pointer_observed(&mut self, app: &mut App, mut observe: impl FnMut(&me_ecs::World, &CanvasPointerEvent)) {
         self.sync_game_lifecycle(app);
         for (action, position, slot) in std::mem::take(&mut self.game_input.pointer) {
             if action == PointerAction::Cancel {
@@ -139,6 +143,7 @@ impl EditorState {
                 self.game_input.last_hit = None;
             } else if self.game_live() {
                 let event = self.route_game_pointer(app, slot, position, action);
+                observe(&app.world, &event);
                 if !self.game_captured() { continue; }
                 let input = &mut self.game_input;
                 if let Some(position) = position {
@@ -250,6 +255,7 @@ impl EditorState {
             layout_game_canvas(world, &mut canvas, view);
             canvas.route_pointer(world, sample)
         });
+        me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, false);
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
         if let Some(click) = event.click { self.log_canvas_click(app, click); }
         if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
@@ -273,6 +279,7 @@ impl EditorState {
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
             else { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
         }
