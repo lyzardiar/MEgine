@@ -9,9 +9,10 @@
 ## 验证范围
 
 - `git diff --cached --check` 通过，退出码 0。
-- 单包命令为 `cargo test -q -p me-ui-bridge --test canvas_scrollbar_runtime`。本地整合使用几何单 `subtask_ac82f7f9`、焦点与语义单 `subtask_12f8738d` 和夹具单 `subtask_16af528d` 的工作稿，补跑宿主取消和暂停后的旧 Release。首提时命令已进入共享构建队列，等待实测退出码。
-- 本地证据目录为 `tmp/docs-artifacts/subtask_daa35070/`，源码指纹文件为 `sources.sha256`，命令日志为 `scrollbar-runtime.log`。
+- `cargo test -q -p me-ui-bridge --test canvas_scrollbar_runtime` 实测 9 通过、1 失败，退出码 101。通过项包含补测的宿主取消及暂停后的旧 Release。本地整合使用几何单 `subtask_ac82f7f9`、焦点与语义单 `subtask_12f8738d`、夹具单 `subtask_16af528d` 的工作稿和共享 `target/`。
+- 首次 SB-05 失败于动作拒绝码断言。断链节点的动作授权随语义刷新撤回，`CanvasA11yGate::prepare` 返回 `Stale`，原夹具只接受 `Blocked` 和 `Unsupported`。本地将断言改为精确检查 `Stale` 后，用 `cargo test -q -p me-ui-bridge --test canvas_scrollbar_runtime sb05_` 定向重跑，1 通过、0 失败，退出码 0。覆盖停用和删除、单次取消、禁用语义、旧 Release 零写入、同名替代与 Undo 恢复。
+- 本地证据目录为 `tmp/docs-artifacts/subtask_daa35070/`。首次源码指纹文件为 `sources.sha256`，命令日志 `scrollbar-runtime.log` 的 SHA-256 为 `a4473d00724c25ac3a845f77420e9f80ad0295310446cc23b5bcb13e36387521`。SB-05 校正夹具为 `canvas_scrollbar_runtime.accept-stale.rs`，重跑日志 `sb05-stale-retest.log` 的 SHA-256 为 `452aae00b4ab70b4ee83891996213f2d7acb05e170f059cc99afcde5fed35a7c`。
 
 ## 待批次验证
 
-本提交依赖几何单的 `CanvasFrame::scrollbar_status` 和单轴设值入口。合入版本复跑共用夹具，正式 Editor／Player 候选按主规格 §6 取证。
+本提交依赖几何单的 `CanvasFrame::scrollbar_status` 和单轴设值入口。父分支已合入夹具提交 `acb5e50`，其中 SB-05 检查动作确实被拒绝。全部子单合入后复跑共用夹具，正式 Editor／Player 候选按主规格 §6 取证。
