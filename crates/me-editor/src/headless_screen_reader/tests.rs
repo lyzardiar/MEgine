@@ -97,20 +97,39 @@ fn sr_editor_physical_semantics_and_private_evidence() {
     assert!(!tree.nodes.iter().any(|(id, n)| CanvasA11ySnapshot::owns_id(*id) && matches!(n.label(), Some("边" | "孔"))));
     assert_eq!(tree.focus, node(&tree, "开始").0);
 
-    let scroll = replay(&root, "scroll", &source, r#"EditorReplay(frames: [
-        (host: [SetViewport(size: (640, 360), dpi: 1.0, content_origin_px: (300.0, 120.0), client_origin_px: (0.0, 0.0))]),
-        (input: "[Frame([A11y(Queue(1, Label(\"音乐\"), Focus)), A11y(Dispatch)])]"),
-        (input: "[Press(80.0, 120.0)]"),
-        (input: "[Frame([A11y(Queue(2, Label(\"音乐\"), Click)), Wheel(80.0, 120.0, 0.0, -16.0)])]"),
-        (input: "[Frame([Release(80.0, 120.0), A11y(Dispatch)])]"),
-    ])"#);
-    let focused = raw(&scroll["frames"][2]);
-    assert_eq!(focused.focus, node(&focused, "音乐").0);
-    let after = raw(&scroll["frames"][5]);
-    assert_eq!(after.focus, node(&focused, "音量").0);
-    assert!(!after.nodes.iter().any(|(id, _)| *id == focused.focus));
-    assert!(scroll["frames"][4]["evidence"]["tree_diff"]["removed"].as_array().unwrap().contains(&json!(focused.focus)));
-    assert_eq!(scroll["frames"][5]["evidence"]["callbacks"], json!([]));
+    for (name, [x, y], host) in [
+        ("scroll", [0.0, 0.0], ""),
+        ("scroll-moved", [300.0, 120.0], "(host: [SetViewport(size: (640, 360), dpi: 1.0, content_origin_px: (300.0, 120.0), client_origin_px: (0.0, 0.0))]),"),
+    ] {
+        let scroll = replay(&root, name, &source, &format!(r#"EditorReplay(frames: [
+            {host}
+            (input: "[Frame([A11y(Queue(1, Label(\"音乐\"), Focus)), A11y(Dispatch)])]"),
+            (input: "[Press(80.0, 120.0)]"),
+            (before_input: "[A11y(Queue(2, Label(\"音乐\"), Click))]", input: "[Wheel(80.0, 120.0, 0.0, -16.0)]"),
+            (input: "[Frame([Release(80.0, 120.0), A11y(Dispatch)])]"),
+        ])"#));
+        let offset = usize::from(!host.is_empty());
+        let focused = raw(&scroll["frames"][1 + offset]);
+        let music = node(&focused, "音乐").0;
+        let volume = node(&focused, "音量").0;
+        assert_eq!(focused.focus, music);
+        let after_wheel = &scroll["frames"][3 + offset];
+        assert_eq!(after_wheel["receipts"][0]["outcome"]["kind"], "queued");
+        let wheel = &after_wheel["evidence"]["game_wheel"][0];
+        assert_eq!(wheel["hover"], "game_view");
+        assert_eq!(wheel["slot_px"], json!([x, y, 640.0, 360.0]));
+        assert_eq!(wheel["game_handled"], true);
+        assert_eq!(wheel["canvas_consumed"], true);
+        assert_eq!(wheel["layout_changed"], true);
+        assert_eq!(raw(after_wheel).focus, volume);
+        assert!(after_wheel["evidence"]["tree_diff"]["removed"].as_array().unwrap().contains(&json!(music)));
+        let after_release = &scroll["frames"][4 + offset];
+        let after = raw(after_release);
+        assert_eq!(after.focus, volume);
+        assert!(!after.nodes.iter().any(|(id, _)| *id == music));
+        assert_eq!(after_release["receipts"][0]["outcome"]["status"], "stale");
+        assert_eq!(after_release["evidence"]["callbacks"], json!([]));
+    }
 
     for (name, private) in [("password", "SR_PRIVATE_A17"), ("password-short", "SR_Z4")] {
         let password = source.replace("text: \"小雨\", character_limit: 8", &format!("text: \"{private}\", content_type: Password, character_limit: 64"));
