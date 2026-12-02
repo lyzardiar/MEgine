@@ -23,6 +23,8 @@ pub(crate) mod anim2d;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 mod auto_layout;
+mod aspect_ratio_fitter_authoring;
+pub(crate) use aspect_ratio_fitter_authoring::verify as verify_aspect_ratio_fitter_authoring;
 mod canvas_group;
 mod content_fit;
 mod image_fill;
@@ -60,6 +62,15 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-aspect-ratio-fitter-authoring") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-aspect-ratio-fitter-authoring requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-aspect-ratio-fitter-authoring requires an output directory");
+        if let Err(error) = verify_aspect_ratio_fitter_authoring(Path::new(output)) {
+            eprintln!("Aspect Ratio Fitter authoring: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-content-fit requires an output directory");
