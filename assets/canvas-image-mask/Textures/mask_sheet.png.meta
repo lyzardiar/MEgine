@@ -1,0 +1,12 @@
+(
+    schema_version: 2,
+    guid: ((100, 56, 18, 57, 89, 131, 82, 236, 174, 240, 248, 238, 157, 32, 61, 137)),
+    importer: Sprite,
+    sprite: (filter_mode: Linear, srgb: true, mode: Multiple, next_slice_id: 4,
+        slices: [
+            (id: 1, name: "RingFrame", rect_px: (0, 0, 128, 128)),
+            (id: 2, name: "BleedNeighbor", rect_px: (128, 0, 64, 128)),
+            (id: 3, name: "DiamondMask", rect_px: (192, 0, 64, 64)),
+        ],
+    ),
+)

@@ -1,0 +1,10 @@
+(
+    schema_version: 1,
+    max_page_size: 2048,
+    padding_px: 0,
+    entries: [
+        Sprite(guid: ((100, 56, 18, 57, 89, 131, 82, 236, 174, 240, 248, 238, 157, 32, 61, 137)), path: "assets/canvas-image-mask/Textures/mask_sheet.png", slice_id: 1),
+        Sprite(guid: ((100, 56, 18, 57, 89, 131, 82, 236, 174, 240, 248, 238, 157, 32, 61, 137)), path: "assets/canvas-image-mask/Textures/mask_sheet.png", slice_id: 2),
+        Sprite(guid: ((100, 56, 18, 57, 89, 131, 82, 236, 174, 240, 248, 238, 157, 32, 61, 137)), path: "assets/canvas-image-mask/Textures/mask_sheet.png", slice_id: 3),
+    ],
+)
