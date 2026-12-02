@@ -13,7 +13,8 @@
 ## 检查与待测
 
 - `git diff --check` 通过，退出码 0。使用平台共享 `target/`，所有检查为后台进程。
-- 首次 `cargo check -p me-editor --message-format=short` 退出码 1，报告 `FrameTarget` 移动后被读取（E0382）。已随实现修正为直接复用目标尺寸。`cargo check -q -p me-editor --bins --tests --message-format=short` 已进入共享队列，退出码待补。
+- `cargo check -q -p me-editor --bins --tests --message-format=short` 通过，退出码 0。已检查正式二进制和测试目标。普通二进制报告 author 接线前的 LOD 访问接口未使用警告，另有既有 `polygon_vertices.rs` 字段未读警告。首次检查发现的 `FrameTarget` 移动后读取（E0382）已修正。
+- 实现提交 `299b6b71742fcf1445b381843812ac4725e9ed3b` 的架构和资产 sidecar 提交钩子通过，退出码 0。
 - `crates/me-editor/src/lod_viewport/tests.rs` 新增离屏回归 `lod_viewport_scene_preview_and_frozen_report_share_selection`，覆盖强制缺失级回退、与 Game 同帧隔离、冻结 Forward 实际索引、辅助线计数排除、Cull／Auto、Play／Pause 防护、零面积暂停和 Undo 深度。批次复跑命令为 `cargo test -q -p me-editor lod_viewport_scene_preview_and_frozen_report_share_selection`。
 - 待批次执行同候选双端 LD-01／04／05、冻结末步与正常 Scene 帧对照，以及 LD-UE-01～03 实际输入和离屏视觉验证。关注 LD-04 窄视口 Forward 为 0 时，主光仍提交 LOD1 的 48 三角。Inspector 值域的接线及命中由 author/probe 集成。
 - 本次证据为差异审查及类型检查退出码。批次原始证据写入 `tmp/docs-artifacts/static-mesh-lod/`。
