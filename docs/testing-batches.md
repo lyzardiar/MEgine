@@ -4542,3 +4542,9 @@ CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>`
 - 修正 Editor 的 `--nographics --verify-canvas-font-assets <输出> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收的宽体>` 退出 `0`，独立校验也退出 `0`。两档共 10 例、34 帧、86 个像素探针通过。FA-02 TTC 首发布帧、FA-04 调序与 Undo、FA-05 输入与 Stop、FA-06 失效顺延和恢复、FA-07 半写延期及 150×50 到 180×75 的首发布帧均按真值通过，源工程指纹一致。
 - Player、CLI、共享渲染、夹具与锁文件未变，构建工具链和配置与 `0a0a2c7` 匹配。复算原冻结程序和 469 份留档，复用已签收的固定状态、两档 Windows 独立包、旧档、字体闭包、打包负例和 WebGPU 清单。证据根 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/retest-ef9ce8a/` 记录实际命令、各退出码和指纹。汇总退出 `0`，`receipt.json` SHA-256 `23130b5913ac00da3ad533d396f9858d1ed08789f002fbac208b88c44220779c`。
 - 桌面修正门禁已通过。已查到 Web 启动和挂载组件提交、Debug 原始 WASM 及合成驱动回执，生产导出包的实际 Web Canvas 帧 0 报告和 PNG 尚缺。FA-08 Web 首帧结论未验证，`task_fdf19896` 整体移交条件仍待 `task_8c24640e` 的生产证据。
+
+### FA-08 生产 Web 首帧补验签收（task_4bbc6c87）
+
+接续 `e5008f6` 桌面门禁，签收 `task_8c24640e` 的同源 Release WebGPU 候选 `85ae498` 以及已推送台账 `c370012`。生产无头 Edge 两档帧 0 和四项故障注入均通过，浏览器驱动退出 `0`。四字体／侧车／设置的 BLAKE3 与 `0a0a2c7` 原清单一致。独立 Windows WGP-05 四组和受影响 PBR 五组均 0 LSB。回执 `tmp/docs-artifacts/testing-batches/webgpu-player/task_8c24640e/receipt.json` SHA-256 `c60b85cdf51fd521886d05d1fe203bc68f38be30fc34c0e6bad1e150ca230adb`。
+
+FA-08 Web 首帧门禁结案，`task_fdf19896` 复用原签收桌面 Editor `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，已复算 SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。
