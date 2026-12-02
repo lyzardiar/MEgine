@@ -117,7 +117,7 @@ fn retired(app: &App, old: &[ColliderHandle]) {
 }
 
 #[track_caller]
-fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: usize) -> Vec<&[Vec2]> {
+fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: usize) -> Vec<Vec<Vec2>> {
     let snapshot = physics(app).composite_snapshot(group).expect("published composite snapshot");
     if let Some(area) = area { assert!((snapshot.area - area).abs() <= f64::from(TOL), "expected area {area}, got {}", snapshot.area); }
     let outlines: Vec<_> = snapshot.rings.iter().filter(|ring| !ring.is_hole).collect();
@@ -126,7 +126,45 @@ fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: 
     assert_eq!(island_ids.len(), islands);
     assert_eq!(snapshot.rings.len() - outlines.len(), holes);
     assert!(snapshot.rings.iter().all(|ring| island_ids.contains(&ring.island)));
-    outlines.into_iter().map(|ring| ring.vertices.as_slice()).collect()
+    outlines.into_iter().map(|ring| ring.vertices.iter().copied().map(Vec2::from_array).collect()).collect()
+}
+
+#[test]
+fn co_06_surface_updates_and_zero_step_replacements_keep_logical_overlap() {
+    let mut app = app([0.0; 2]);
+    let (group, a, _) = overlap(&mut app, u32::MAX);
+    let sensor = sensor(&mut app, Vec2::new(2.5, 0.5), u32::MAX);
+    f0(&mut app);
+    app.tick_fixed_once();
+    let enter = TriggerEvent2D { kind: Enter, sensor, other: group };
+    triggers(&app, &[enter]);
+    let published = physics(&app).composite_snapshot(group).unwrap().clone();
+
+    app.world.entity_mut(group).insert((SceneLayer(5), CompositeCollider2D { friction: 0.7, restitution: 0.3, collision_mask: 0, ..Default::default() }));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let world = physics(&app);
+    let same = world.composite_snapshot(group).unwrap();
+    assert_eq!((same.generation, &same.handles), (published.generation, &published.handles));
+    let collider = &world.collider_set[same.handles[0]];
+    close(collider.friction(), 0.7);
+    close(collider.restitution(), 0.3);
+    let point = Vec2::new(2.5, 0.5);
+    assert!(world.intersect_point(point, QueryFilter2D { layer_mask: 1 << GROUP_LAYER, ..Default::default() }).is_empty());
+    assert_eq!(world.intersect_point(point, QueryFilter2D { layer_mask: 1 << 5, ..Default::default() }), [group]);
+    app.tick_fixed_once();
+    triggers(&app, &[TriggerEvent2D { kind: Exit, ..enter }]);
+
+    app.world.get_mut::<CompositeCollider2D>(group).unwrap().collision_mask = u32::MAX;
+    app.tick_fixed_once();
+    triggers(&app, &[enter]);
+    app.world.resource_mut::<PhysicsEvents2D>().clear();
+    move_to(&mut app, a, Vec2::new(11.5, 0.5));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    retired(&app, &published.handles);
+    owners(&app, point, &[group]);
+    triggers(&app, &[]);
+    app.tick_fixed_once();
+    triggers(&app, &[]);
 }
 
 #[test]
@@ -140,7 +178,7 @@ fn co_01_slides_across_the_shared_edge_for_210_steps() {
         Collider2D { shape: ColliderShape2D::Ball { radius: 0.15 }, friction: 0.0, restitution: 0.0, ..Default::default() })).id();
     f0(&mut app);
     let rings = topology(&app, group, Some(4.0), 1, 0);
-    let ring = rings[0];
+    let ring = &rings[0];
     assert!(ring.len() >= 4);
     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         assert!(!((a.x - 2.0).abs() <= TOL && (b.x - 2.0).abs() <= TOL && (a.y - b.y).abs() > TOL), "published a shared-edge segment from {a:?} to {b:?}");
@@ -342,7 +380,7 @@ fn co_05_circle_and_both_capsule_axes_bound_the_inscribed_error_and_hit_the_pole
     let rings = topology(&app, group, None, 3, 0);
     let filter = QueryFilter2D::default();
     for (center, spine_axis, half_height, _) in fixtures {
-        let ring = rings.iter().copied().find(|ring| ring.iter().all(|p| (p.x - center.x).abs() < 2.0)).expect("outline near its analytic shape");
+        let ring = rings.iter().find(|ring| ring.iter().all(|p| (p.x - center.x).abs() < 2.0)).expect("outline near its analytic shape");
         assert!(ring.len() >= 16);
         let spine_end = spine_axis * half_height;
         let spine = Segment::new(-spine_end, spine_end);
