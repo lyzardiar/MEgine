@@ -176,9 +176,9 @@ All crates strictly obey `scripts/check-arch.py`: `me-asset` and `me-gpu` remain
    - `CachedBlock` 在解析本块 `chunk.references` 时计算布尔标志 `has_animated_cells`（仅当块内存在至少 1 个 `ReadyTile` 满足 `animation.is_some_and(|a| a.enabled && a.speed > 0.0 && a.frames.len() > 1)` 且当前视口开启运行或预览时钟时为 `true`）。
    - **预算硬指标**：凡 `has_animated_cells == false` 的纯静态块（含全部旧静态瓦片块、单帧动画块、`enabled=false` 块及编辑态未开预览的全部块），在初始上传后只要 `chunk.revision`、网格变换、层颜色与图集绑定代际未变，后续每帧 **`uploaded_chunks` 贡献恒为 `0`**。
 3. **第 3 级 — 可见动画块的帧签名门控（非切帧刻度零上传）**：
-   - 对通过视锥测试且 `has_animated_cells == true` 的可见块，遍历块内非空格算出本帧各格解析后的帧下标序列，用快速确定性哈希（`FxHash` / `SplitMix64` 折叠，同时对比帧数以防碰撞，或直接缓存 `Box<[u8]>` 块内帧号表，每块最多 `256` 字节！）与 `block.cached_frame_indices` 比较：
-     - **若本块全部格的命中帧下标与上一渲染帧完全一致**（例如 `duration_ticks = 10` 时每 10 个固定步中间的连续 9 步，或 `Once` 瓦片全部播完进入终态后）：**直接复用既有 `OrderedQuadBuffer`，本块 `uploaded_chunks` 增量为 `0`**！
-     - **仅当块内至少 1 个占用格的命中帧下标（或关联图集代际）发生实际改变时**：仅重建并上传这一个 `16×16` 块的 `OrderedQuadBuffer`（上限 `256 × 128 B = 32 KiB`），`stats.uploaded_chunks += 1`。
+   - 通过视锥测试后为可见动画块选帧，按通常的局部索引顺序比较各格有效采样签名，包含回退后实际使用的切片、UV、纹理绑定及其代际。按格帧下标可供 UI 和快速比较。用哈希时仍须在等值判断中消除碰撞风险，例如复用 `CachedBlock` 的 `same_geometry` 逐项核对。
+   - 有效签名不变时复用既有 `OrderedQuadBuffer`。同一切片重复配置，或从有效基底切至同一基底回退时，帧号和诊断可变，上传增量仍为零。
+   - 有效签名或既有网格、作者块修订、层颜色等几何输入变化时，只重建受影响的可见块。当前每实例 `128 B`，每块每个实例流上限 `256 × 128 B = 32 KiB`。`uploaded_chunks` 按实际重建并上传的 `(layer, chunk_x, chunk_y)` 去重计一次，另记实际上传字节数供预算核验。
 
 ### 4.2 图集重烘焙、静态回退与缺帧回退（Missing-Frame Fallback）五态矩阵
 
@@ -300,6 +300,7 @@ if ($LASTEXITCODE -ne 0) { throw "me-editor --verify-animated-tiles failed ($LAS
 $project = "$proof/editor/project"
 $scene = 'assets/tilemap-animated-tiles/scenes/Main.mscene.ron'
 
+# 单帧进程只补冷启动像素对照。连续上传以 §5.4 报告为准。
 foreach ($f in @(0, 5, 10, 20, 25, 30, 40, 60)) {
     & $player --project $project --scene $scene --frames $f --width 320 --height 180 `
         --headless-capture "$proof/source-f$f.png" 2>&1 | Tee-Object -FilePath "$proof/source-f$f.log"
@@ -325,3 +326,17 @@ if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath "$proof/expect-fail.png")) {
     throw "Expected player preflight failure when base static sprite is invalid"
 }
 ```
+
+### 5.4 当前接线与固定候选判据（`task_2f7bd767`）
+
+核验点为 `rewrite/v2@746624d`。下列提交均可读且尚未进入 HEAD，按差异迁移，保留当前 Tilemap、RuleTile、图集以及静态资产行为。
+
+| 范围 | 复用与集成差额 |
+| --- | --- |
+| 共享资产、时钟与局部上传 | 先复用 `8ee8902` 的 TileAsset 动画模型、采样和 Cook 依赖。接入 `crates/me-render/src/tile_assets.rs` 的解析、`tilemap/pass.rs` 的视锥与持久块缓存，以及双端固定步。图集页失效沿用原 Sprite 回源。碰撞与阴影继续读逻辑格和物理输入，动画时钟、帧表和图集代际均不进入其失效键。 |
+| Inspector、Palette 与画笔 | `5d2695d` 和 `bd5cc0d` 同以 `8ee8902` 为父。分别移植帧表和 Palette／Scene 预览，合并资产选择、输入、视口与 Play／Stop 共用文件时保留两条入口。按 UE §6 验证预览、刷图、拾取逻辑 GUID、双轨撤销和窄栏。 |
+| 夹具与双端测量 | 复用 `77419ec` 的九对夹具资产、`scripts/verify-animated-tiles.py` 和 Editor 验收驱动。历史 Player 路径只在 `--frames N` 末尾渲染一次，所得上传计数属于冷缓存。保留该入口，在 Player 增加验收专用 `--animated-tiles-report <out>`，在单进程复用设备、视口与缓存，按 F00→F60 每步恰好渲染和采样一次。两端按实际上传点记录层名、块坐标、数量和字节。Editor 逐块诊断及 Player 单帧冷抓可作为辅助证据。 |
+
+- **主轨迹。** 同候选 Editor Game 与 Player 均从各自空渲染缓存渲染 F00，此后连续对账 F01～F60。F00 的 AnimLayer 上传 8 块，ConveyorLayer 上传 2 块，全图 10 块。逐步比对两层的实际上传集合、像素和独立预言机，AnimLayer 的 F05／F10／F30 为 3／6／4，重复渲染同一步增量为零。屏外 `(20,0)` 在主轨迹中零相位求值、构建与上传，重新入屏当帧命中当前帧。静态 `(1,0)` 在 F01～F60 零重传。缺步、重步、仅有冷缓存计数、错块或越差均失败。固定源图路径双端逐帧全量 RGBA 差为零，图集重烘焙和缺页回源按 §5.3 的四个检查点最大通道差 ≤1 LSB。
+- **故障和稳定性。** 缺切片 #3 时 F00 的 φ25 组和 F30 的 φ30 组回退红，其他能解析的帧继续正常前进。缺基底时 Player 预检非零且无 PNG。为零重建对账冻结 F00 之后的碰撞块修订、轮廓内容及 Rapier 句柄，逐步核对 F01～F60 与缺帧隔离控制组。记录阴影轮廓等值、CrateBox 位移容差、额外接触事件零与场景／瓦片及侧车指纹。
+- **交付与走查。** 实现和夹具就绪后，由独立候选单从同一集成提交一次构建 Release Editor／Player／CLI。执行系统 §4～5 与 [UE §6](tilemap-animated-tiles-ue.md)，记录 AT-01～12、候选、三程序指纹、实际命令和证据位置到 `docs/testing-batches.md`。视觉用同一 Editor 和双端回执复查 AT 与 DESK-AT，原始证据留在 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/`。

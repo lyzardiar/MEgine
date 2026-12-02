@@ -51,7 +51,9 @@ impl Presentation {
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
 
+        tracing::info!(stage = "renderer_init", "Android startup progress");
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, vfs, &paths, boot.texture_payload).map_err(scene_error)?;
         Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: BTreeSet::new(), primary_touch: None,
             audio_retry_attempted: false, format })

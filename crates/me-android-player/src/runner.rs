@@ -18,6 +18,7 @@ pub fn run(app: AndroidApp, report: &mut LaunchReport) -> Result<(), BootError> 
     let mut runner = Runner {
         app, report, window: None, gpu: None, player: None, surface: None,
         issue: Arc::new(Mutex::new(None)), failure: None, last_frame: None, active: false, resumed: false, resized: false,
+        first_acquire_logged: false,
     };
     events.run_app(&mut runner).map_err(|error| BootError::new(runner.report.stage, ErrorCode::GpuDeviceRequestFailed, error))?;
     runner.failure.map_or(Ok(()), Err)
@@ -36,6 +37,7 @@ struct Runner<'a> {
     active: bool,
     resumed: bool,
     resized: bool,
+    first_acquire_logged: bool,
 }
 
 impl Runner<'_> {
@@ -83,6 +85,7 @@ impl Runner<'_> {
         self.report.startup_scene.clone_from(&boot.index.startup_scene);
         if !boot.build_id.is_empty() { self.report.build_id.clone_from(&boot.build_id); }
         self.report.stage = BootStage::SceneRestore;
+        tracing::info!(stage = "scene_restore", backend = %self.report.graphics_backend, "Android startup progress");
         let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk)?;
         self.report.audio_backend = if player.audio().is_headless() { "Mock" } else { "AAudio" };
         self.player = Some(player);
@@ -90,6 +93,7 @@ impl Runner<'_> {
         self.surface = Some(surface);
         self.update_geometry();
         self.report.stage = BootStage::FirstFrame;
+        tracing::info!(stage = "request_redraw", "Android startup progress");
         self.window().request_redraw();
         Ok(())
     }
@@ -141,6 +145,10 @@ impl Runner<'_> {
             issue.lock().unwrap().take().map(|(code, message)| BootError::new(stage, code, message))
         };
         if let Some(error) = gpu_issue(&self.issue) { return Err(error); }
+        let first_frame = self.report.rendered_frames == 0;
+        if first_frame && !std::mem::replace(&mut self.first_acquire_logged, true) {
+            tracing::info!(stage = "surface_acquire", "Android startup progress");
+        }
         let (frame, reconfigure) = match surface.raw.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -156,12 +164,15 @@ impl Runner<'_> {
         let now = Instant::now();
         let dt = self.last_frame.map(|last| (now - last).as_secs_f32().min(0.1));
         let size = self.report.target_size;
+        if first_frame { tracing::info!(stage = "frame_submit", "Android startup progress"); }
         surface.draw(gpu, &frame, |color| player.draw(FrameTarget { color, depth: None, size, format: surface.render_format },
             self.report.scale_factor as f32, dt));
         if let Some(error) = gpu_issue(&self.issue) { return Err(error); }
+        if first_frame { tracing::info!(stage = "frame_present", "Android startup progress"); }
         self.window.as_ref().expect("foreground window").pre_present_notify();
         gpu.queue.present(frame);
-        if self.report.rendered_frames == 0 {
+        if first_frame {
+            tracing::info!(stage = "gpu_wait", "Android startup progress");
             gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(2)) })
                 .map_err(|error| BootError::new(stage, ErrorCode::GpuDeviceRequestFailed, error))?;
         }

@@ -208,7 +208,14 @@ fn main() {
                     }
                     Err(err) => return Err(err.to_string()),
                 };
-                let (s, manifest) = build_cmd::build_project(&root, &out_dir)?;
+                let (s, manifest) = match build_cmd::build_project(&root, &out_dir) {
+                    Ok(package) => package,
+                    Err(build_cmd::BuildError::AnimationPreflight(message)) => {
+                        drop(_cache_lock);
+                        fail_web_build(web_build::WebBuildError::new(3, "AnimationAssetPreflightFailed", message, "Inspect the referenced motion, Sprite and sidecars."));
+                    }
+                    Err(build_cmd::BuildError::Other(message)) => return Err(message),
+                };
                 println!(
                     "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",
                     target,

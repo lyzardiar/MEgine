@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Deserialize)]
-struct Settings { #[serde(default)] scenes: Option<Vec<SceneSetting>> }
+pub(crate) struct SceneSettings { #[serde(default)] pub(crate) scenes: Option<Vec<SceneSetting>> }
 
 #[derive(Deserialize)]
-struct SceneSetting {
+pub(crate) struct SceneSetting {
     guid: AssetGuid,
-    path: String,
+    pub(crate) path: String,
     #[serde(default = "enabled")]
-    enabled: bool,
+    pub(crate) enabled: bool,
 }
 
 fn enabled() -> bool { true }
@@ -49,7 +49,7 @@ impl ScenePlan {
         let (mut project, settings) = if manifest.is_file() {
             let project = Project::open(root).map_err(scene_error)?;
             let text = fs::read_to_string(&manifest).map_err(scene_error)?;
-            let settings: Settings = ron::from_str(&text).map_err(scene_error)?;
+            let settings: SceneSettings = ron::from_str(&text).map_err(scene_error)?;
             (project.manifest, settings.scenes)
         } else {
             let mount = me_project::asset_mount(root);

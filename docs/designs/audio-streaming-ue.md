@@ -318,7 +318,7 @@ flowchart LR
 | **AUD-04** | **创建、挂载防重、拖放绑定与单事务撤销**：通过 `CreateAudioBtn`、`CreateAudioListenerBtn`、`AddComp_AudioSrc` 及从 Project 拖放 `.wav`/`.ogg` 到 Inspector 槽、已有实体与空白 Hierarchy，逐步执行 `Ctrl+Z / Ctrl+Y`。 | 已挂组件实体菜单项置灰提示 `"Already added"`；每次创建、挂载或拖放均精确产生 `1` 笔 `TransactionBatch`，`1` 次 `Ctrl+Z` 干净回退组件与实体，无孤立组件残留。 |
 | **AUD-05** | **`AudioSource` 字段边界、滑条拖拽合并与 `Esc` 取消**：连续拖动 `Slider_AudioVol` 经过 10 个中间值后松手；再次拖动中途按 `Esc`；分别输入 `Volume = 3.5`、`Pitch = 0.01`、`Pitch = "abc"`，以及勾选 `Custom Loop Region` 输入 `Start = 20000, End = 10000`。 | 松手合并为 `1` 笔事务；中途 `Esc` 恢复初值且 `0` 事务；数值钳制为 `Volume = 2.00`、`Pitch = 0.05`，`"abc"` 失焦回退原值零脏标；逆序循环区间显示琥珀回退告警并在运行期安全按 `[0, 24000)` 回绕。 |
 | **AUD-06** | **短循环 WAV 精确回绕与静态缓存预算**：绑定 `sfx_pulse_loop.wav`（`Loop = true, Bus = Sfx`），进入运行态以 `60 Hz` 推进 `96` 步（`1.600 s = 76,800` 帧）。 | `cached_bytes()` 精确增加 `192,000 B`（`187.5 KiB`）；帧末 `PlaybackState == Playing`、`loop_count == 3`、`position_frames == 4,800`（`0.100 s`），Inspector 运行态读数与底层一致。 |
-| **AUD-07** | **长流式 OGG `S0..S5` 生命周期、`<= 512 KiB` 红线与 `Play / Pause / Step / Stop`**：绑定 `bgm_horizon_stream.ogg`（`Loop = true, Bus = Music, PlayOnAwake = true`），执行 `Play` -> 推进 `10 s` -> 顶栏 `Pause` 维持 -> 顶栏 `Step` 单步 -> `Resume` `2 s` -> `Seek(62.0 s)` 推进 `5 s` -> 顶栏 `Stop`。 | 全程 `cached_bytes() == 0`、`stream_pool_reserved_bytes() <= 524,288 B`；`Pause` 冻结在 `480,000` 帧且磁盘零新读，`Step` 精确推进至 `480,800` 帧（`+800`），跨 `64 s` 尾界后 `loop_count == 1, position_frames == 144,000`；`Stop` 同帧清空流槽、解锁文件并 `100%` 还原场景脏标与撤销栈。 |
+| **AUD-07** | **长流式 OGG `S0..S5` 生命周期、`<= 512 KiB` 红线与 `Play / Pause / Step / Stop`**：按系统 §5.4 使用仅保留 Horizon 的隔离副本，执行 `Play` -> 推进 `10 s` -> 顶栏 `Pause` -> `Step` 单步 -> `Resume` `2 s` -> `Seek(62.0 s)` 推进 `5 s` -> `Stop`。 | 全程 `cached_bytes() == 0`、`stream_pool_reserved_bytes() <= 524,288 B`；`Pause` 保持 `480,000` 帧且稳定后零新读，`Step` 到 `480,800`，`Resume` 两秒到 `576,800`。跨 `64 s` 后回绕 1 次、游标 `144,000` 帧；`Stop` 同帧清槽并解锁，Editor 恢复脏标与撤销栈。 |
 | **AUD-08** | **四总线混音与 `GameMuteBtn` 非破坏门控**：同时播放 `Music` 与 `Sfx` 音源，调节 `Slider_AudioBus_Music = 0.50`、静音 `Sfx`，再开关两次 `GameMuteBtn`。 | 各子轨增益与静音独立生效；开启 `GameMuteBtn` 时总输出归零且 `Fold_AudioMixer` 显示 `"Muted by Game Bar"`，但 `Music = 0.50` 与 `Sfx` 静音位不被篡改，关闭 `GameMuteBtn` 后精确恢复。 |
 | **AUD-09** | **多 `AudioListener` 确定性仲裁与一键定位移除**：在场景中创建 2 个活动 `AudioListener` 并调整层级顺序，核查双实体 Inspector 与 Console，点击被遮蔽者的 `AudioLstSelectWinnerBtn` 与 `AudioLstRemoveSelfBtn` 后 `Ctrl+Z`。 | 层级靠前者显示 `Primary`，靠后者显示 `Shadowed` 并指明优胜者名称，Console 仅输出 `1` 条去重 `WARN`；定位与单事务移除／撤销重算均在同帧完成。 |
 | **AUD-10** | **场景切换同帧清零、缺失资产保留与中途坏流保护**：`bgm_horizon_stream.ogg` 播放中切换至另一场景；打开含缺失 `AssetGuid` 的场景并重存；注入中途页 CRC 损坏流播放。 | 切场景入口同帧 `active_voice_count() == 0` 且零跨场景残留 BGM；缺失资产显示红色 `Missing Audio` 且重存后 `guid` 与 `path` 原样保留；中途坏流 `32` 样本衰减停播、释放文件锁并在 Inspector 显示具体损坏帧偏移，零 `panic`。 |
@@ -331,20 +331,59 @@ flowchart LR
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$proof = 'tmp/docs-artifacts/testing-batches/audio-streaming'
-New-Item -ItemType Directory -Force -Path $proof | Out-Null
-
-python scripts/check-arch.py
-npm run check:asset-meta
-cargo test --offline -p me-asset -p me-audio -p me-scene -p me-editor -p me-player
-cargo build --offline --release -p me-editor -p me-player -p me-cli
-
-.\target\release\me-editor.exe --nographics --verify-audio-streaming-editor "$proof/editor" | Tee-Object "$proof/editor.log"
-.\target\release\me-player.exe --nographics --project . --scene assets/audio-streaming-mvp/scenes/Main.mscene.ron | Tee-Object "$proof/player.log"
+$candidate = (git rev-parse HEAD).Trim()
+$bin = 'target/release'
+# 从已构建并冻结三程序的集成检出执行。
+crew-build -- python -B scripts/verify-audio-streaming.py --candidate $candidate --bin-dir $bin
+if ($LASTEXITCODE -ne 0) { throw "Audio streaming verification failed ($LASTEXITCODE)" }
 ```
 
-实现完成后的走查阶段，若当前主机仅具备单一活动控制台会话，须将以下 4 项原生硬件／窗口交互作为独立桌面待测项登记至 [docs/testing-batches.md](../testing-batches.md)：
+以下四项使用同一固定候选独立登记至 [docs/testing-batches.md](../testing-batches.md)，逐项记录设备、复现步骤和现场结果。缺少设备或独立桌面条件时写明未执行原因：
 1. `DESK-AUD-01`（物理声卡／耳机实听走查）：实听 `sfx_pulse_loop.wav` 循环过零接缝、`bgm_horizon_stream.ogg` 跨 `64 s` MDCT 预卷回绕、`Seek` 32 样本交叉淡化及 3D 左右声像平移零咔哒爆音。
 2. `DESK-AUD-02`（物理音频设备热拔插）：播放期间拔出 USB／蓝牙耳机确认零崩溃切入 `"Mock 48kHz (Device Lost)"`，重新插入后点击 `AudioRetryDeviceBtn` 恢复物理输出。
 3. `DESK-AUD-03`（有窗口跨边界拖拽与外部热替换）：物理鼠标拖出波形条／音量滑条边界释放单事务合并，以及编辑器打开期间在资源管理器直接覆盖／重命名 `.ogg` 文件验证零文件锁冲突。
 4. `DESK-AUD-04`（`150% / 200%` 高 DPI 缩放目视检查）：核验 64 柱峰值包络、`2 px` 播放游标与 `200 px` 窄栏停靠布局在高缩放倍率下的清晰度与命中精度。
+
+### Importer／Inspector 走查回填（`task_b5dee2bf`）
+
+固定 `72379da0d700584688f285141c4794478a23fc94` Windows x64 Release。`target/audio-streaming-release-72379da/bin/me-editor.exe` 实算 SHA-256 `9d6d94ded9944aa2db3b8b167da6ff8666f36fe833839a0223f8b5c57dc8462b`，Player、CLI 也匹配清单。复用 `task_2593f37f` 的 AUD-01～12 通过回执，Editor 测试后端为 `MockBackend`、`48 kHz`，QA 隔离工程的无头打开退出 `0`。本轮核对其 10 个文件，生成可独立解压的夹具 ZIP。无本轮原生窗口、物理输入、声卡或 DPI 实测。 [候选清单](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/candidate.json) · [隔离夹具](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/native-fixture-72379da.zip)
+
+| 覆盖 | 固定候选已测结果 | 原生差额 |
+| --- | --- | --- |
+| 草稿、Apply／Revert（AUD-02） | `Stay`／Revert 草稿流程通过；Revert 保留侧车，Apply 保留 GUID 并更新为单声道，实测峰值 `-6.603823 dBFS`。 | 资源切换时草稿提示、实点 Apply／Revert、点击后的焦点和摘要可读性待查。 |
+| 资产／组件试听及播控（AUD-03／06～08） | 资产波形跳至 `768,000` 帧（16 s），切组件试听时最多 1 路流，Stop 释放；固定步播放、暂停、单步、跳转及停止恢复已在 Mock 验证。预脏 Stop 后历史 `1/1`。 | 真实鼠标切换两个入口、拖过边界和工具栏播控待查。物理声音及设备热拔插由 `task_5f9e0128` 登记。 |
+| 场景编辑和清理（AUD-05／10） | 音量／Pitch 钳制为 `2.00`／`0.05`，离屏松手合为一笔、Esc 零笔；切场景同栈清掉流和语音，隔离文件覆盖／删除通过。 | 真实跨窗口捕获、放开和资源管理器操作留 DESK-AUD-03。 |
+| 窄栏（AUD-12） | `1600×900`、`1024×720`、`880×640` 离屏通过，Inspector `200 px`，波形 64 柱，220 px Game 栏的静音按钮为 `22×22 px`。 | 原生真实停靠、触点与 150%／200% 缩放留 DESK-AUD-04。 |
+
+### DESK-AUD-03～04 原生差额
+
+| 用例 | 原生操作与记录 | 判定 |
+| --- | --- | --- |
+| DESK-AUD-03 | 在解压副本打开 `Main.mscene.ron`。先在 Importer 上按住左键拖波形，移出控件／窗口后松手，记录试听游标、脏标和历史，波形定位预期零场景事务。再从 `Slider_AudioVol` 实拖出窗口，保留窗口焦点时松手应合并一笔，单次撤销回起点；分别记录实际失焦或 Esc 时的值、捕获和栈变化。在 Editor 保持打开时，用资源管理器对副本 `bgm_horizon_stream.ogg` 执行替换与重命名，记录试听／Stop 状态、文件操作结果、GUID、重导入诊断和句柄释放。 | **未执行。** 需可交互 Windows 桌面、真实鼠标和资源管理器。程序内文件覆盖或删除不计外部热替换。 |
+| DESK-AUD-04 | 在 Windows 显示缩放 `150%` 和 `200%` 各走一轮，记录物理客户区、系统 DPI 和实际 Inspector `200 px` 逻辑栏宽。打开 Importer 与场景 AudioSource，逐个点中播控、波形、音量滑条与 Apply／Revert，核对 64 柱、2 px 游标、长信息折行和右缘裁切。 | **未执行。** 需人工调整显示缩放和停靠栏，现有离屏尺寸不计原生 DPI 证据。 |
+
+本轮证据位于 `tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/`。索引 SHA-256 `f85b0850630a259500ab407c0cdce034fb417d8aea1c4a6242f442198fa24048`。 [QA Editor 结果](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/release/editor/audio-ue.json) · [QA 总回执](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/receipt.json) · [本轮证据索引](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/evidence-index.json)
+
+#### 制作人退回复验准备（`task_b5dee2bf`）
+
+从原隔离 ZIP 各解压一份项目给 DESK-AUD-03 与 DESK-AUD-04，避免热替换和重命名改变高 DPI 走查初态。复算 `72379da` 冻结三程序、QA 回执及每份工程的 10 个文件。以固定 Editor 在无窗口模式分别打开 Main，两次退出 `0` 并返回 Editor Ready，文件散列保持。 [两套隔离项目、命令与启动回执][aud-desk-preflight]
+
+本轮会话仅具备无头验收条件。波形及音量拖出窗口后的捕获、松手与撤销，资源管理器覆盖／重命名，以及 `150%`／`200%` DPI 下 `200 px` 停靠栏的实际命中和显示均未执行。实际 DPI、窗口、栏宽与输入结果待交互式 Windows 桌面记录。
+
+[aud-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/producer-recheck/desktop-preflight.json
+
+### 物理听测与热拔插回执（`task_5f9e0128`）
+
+固定 `72379da0d700584688f285141c4794478a23fc94` Windows x64 Release，Editor `target/audio-streaming-release-72379da/bin/me-editor.exe`，实算 SHA-256 `9d6d94ded9944aa2db3b8b167da6ff8666f36fe833839a0223f8b5c57dc8462b`。Editor／Player／CLI 指纹和 AUD-01～12 回执全部匹配。隔离副本直接解压下列夹具 ZIP，10 个文件均与 QA `native-fixture` 一致。源 WAV 实查 48 kHz／2 声道／16-bit／24,000 帧；源 OGG 实查单一 Vorbis 逻辑流、48 kHz／2 声道、末页 granule `3,072,000`（64 s）。 [冻结候选](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/candidate.json) · [隔离夹具](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/native-fixture-72379da.zip)
+
+只读设备枚举显示 `USB-Audio-1.0` 扬声器、S/PDIF 和 `U27P10` 音频输出端点可见。未启动原生窗口，实际 Cpal 输出、听测用耳机／声卡、设备支持的采样率及窗口 DPI 均未测。固定 QA Editor 运行使用 `MockBackend` 48 kHz。 [本机端点枚举](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/endpoint-inventory.json)
+
+| 项目 | 已核对的后台证据 | 物理实测判定及取证 |
+| --- | --- | --- |
+| DESK-AUD-01 · 短 WAV 接缝 | `Wav96` 回绕 3 次、游标 `4,800`、欠载 `0`，归一化 PCM 接缝差 `0.009521484375`。 | **未执行。** 用物理耳机／声卡单独循环短 WAV，记录监听端点、回绕次数及每次是否可闻爆音或断续。 |
+| DESK-AUD-01 · 长 OGG 跨 64 s | QA 先 Seek `62 s` 再推进 `5 s`。S4 回绕 1 次、游标 `144,000`、欠载 `0`，归一化 PCM 接缝差约 `2.59e-5`。 | **未执行。** 分别监听自然越过 64 s 与跳至 62 s 后的回绕，记录回绕前后游标及听感。 |
+| DESK-AUD-01 · Seek 淡化 | AUD 播控和跳转完成。同一流程的 PCM RMS 双端差为 `0`。 | **未执行。** 持续播放时反复前后 Seek，记录跳转点和有无可闻爆音／断续。32 样本交叉淡化的听感待真机核验。 |
+| DESK-AUD-01 · 左右声像 | 固定回执提供立体声 PCM，对照未覆盖移动声源的原生输出。 | **未执行。** 将 3D 音源从监听器左侧连续移到右侧，记录双耳方向、过中线时的连续性及是否有爆音。 |
+| DESK-AUD-02 · 播放中拔出／重连 Retry | 设备丢失注入切至 48 kHz Mock，游标 `576,000 → 576,000`、循环 `0 → 0`，下一步推进到 `576,800`。 | **未执行。** 先确认 Cpal 正向待拔耳机／USB 声卡实际出声，播放中拔出或断开该设备，记录存活状态、`Mock 48kHz (Device Lost)` 徽章、警告次数、游标与循环。重连同一设备后点 `AudioRetryDeviceBtn`，记录恢复 Cpal、实际可闻输出、点击前后游标及端点名。 |
+
+两项均需人工操作交互式 Windows 桌面、使用可断开的物理输出设备并实际监听。端点清单和 Mock 数字证据仅覆盖枚举与逻辑回退。证据目录 `tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/`，索引 SHA-256 为 `9ed65a9fdbdc8998ac610ed5678e9ef36d35ca96796e57a67e6b867d82e208c3`。 [QA 音频数据](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/release/editor/audio-ue.json) · [本轮证据索引](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/evidence-index.json)

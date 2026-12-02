@@ -131,7 +131,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
-        let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.motions, options.profile)?;
+        let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
         Ok((summary, manifest))
     })?;
     println!("Built WebGpu package at {} ({} fonts, {} bytes, manifest: {})",
