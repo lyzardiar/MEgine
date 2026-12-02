@@ -135,14 +135,20 @@ impl PlayerCanvas {
         self.report_focus(app);
     }
 
-    pub fn tick(&self, app: &mut App, delta_seconds: f32) {
+    pub fn tick(&self, app: &mut App, delta_seconds: f32, prepare_canvas: impl FnOnce(&mut App)) {
         if self.viewport.is_valid() { app.tick(delta_seconds); }
+        prepare_canvas(app);
         self.finish_frame(app);
     }
 
     pub fn tick_fixed(&self, app: &mut App) -> bool {
+        self.tick_fixed_preparing_canvas(app, |_| {})
+    }
+
+    pub fn tick_fixed_preparing_canvas(&self, app: &mut App, prepare_canvas: impl FnOnce(&mut App)) -> bool {
         let stepped = self.viewport.is_valid();
         if stepped { app.tick_fixed_once(); }
+        prepare_canvas(app);
         self.finish_frame(app);
         stepped
     }

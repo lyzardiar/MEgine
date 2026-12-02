@@ -1,0 +1,39 @@
+// Authored against scene schema 30 and the additive UiMask RON contract in §1.2 and §5.
+(
+    schema_version: 30,
+    name: "Canvas Image Mask World Tilt",
+    entities: [
+        (
+            stable_id: 1, name: "Main Camera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Perspective, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.09411765, 0.10980392, 0.14117647, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "World_TiltCanvas", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.258819045103, 0.0, 0.965925826289), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.5), anchor_max: (0.5, 0.5), pivot: (0.5, 0.5), anchored_position: (0, 0), size_delta: (256, 256), rotation_degrees: 0.0)),
+            ui_canvas: Some((render_mode: WorldSpace, camera_binding: Entity(1), world_pixels_per_unit: 50.0)),
+        ),
+        (
+            stable_id: 3, name: "Btn_TiltUnderHole", tag: "", parent_id: Some(2), sibling_index: 3,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (80, -80), size_delta: (96, 96), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 0.0, 0.50196078, 1.0), raycast_target: true)),
+            ui_button: Some((interactable: true, normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 4, name: "Mask_Tilt", tag: "", parent_id: Some(2), sibling_index: 4,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0, 0), size_delta: (256, 256), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), raycast_target: true, sprite_guid: Some(((100, 56, 18, 57, 89, 131, 82, 236, 174, 240, 248, 238, 157, 32, 61, 137))), sprite_path: "assets/canvas-image-mask/Textures/mask_sheet.png", sprite_slice_id: 1, preserve_aspect: false)),
+            ui_mask: Some((enabled: true, show_mask_graphic: false, alpha_cutoff: 0.05)),
+        ),
+        (
+            stable_id: 5, name: "Btn_TiltMasked", tag: "", parent_id: Some(4), sibling_index: 5,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0, 0), size_delta: (256, 256), rotation_degrees: 0.0)),
+            ui_image: Some((color: (0.0, 1.0, 0.4, 1.0), raycast_target: true)),
+            ui_button: Some((interactable: true, normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+    ],
+)

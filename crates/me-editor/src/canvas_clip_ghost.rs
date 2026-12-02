@@ -28,7 +28,7 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
     let frame = ghost.frame();
     let mut glyphs = Vec::new();
     'commands: for mut command in ghost.draw_commands(world, resolve) {
-        let Some(original) = clipped.node(command.entity).filter(|n| n.clip_chain.is_some()) else { continue; };
+        let Some(original) = clipped.node(command.entity).filter(|n| n.clip_chain.is_some() && n.stencil_depth() == 0) else { continue; };
         let node = frame.node(command.entity).unwrap();
         let mut project = None;
         let mut view_clips = Vec::new();

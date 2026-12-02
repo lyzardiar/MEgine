@@ -173,7 +173,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider);
+    let editable = !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_));
     let reason = if !editable { "Read-only while playing" } else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_copy = matches!(kind, CompKind::Transform | CompKind::MeshRenderer | CompKind::Material);

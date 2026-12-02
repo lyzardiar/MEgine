@@ -21,6 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
     if crate::state::audio::input::text_input(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
@@ -111,6 +112,10 @@ impl EditorInputController {
         if pressed && ctrl && code == Some(KeyCode::KeyZ) && self.image_fill_drag(state) {
             self.cancel_canvas_field_drag(state, app);
             self.editor_shortcut_keys.insert(KeyCode::KeyZ);
+            return;
+        }
+        if pressed && let Some(code) = code && crate::inspector_graphic_effects::key(code, ctrl, shift, alt, state, app) {
+            if code == KeyCode::Escape && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
             return;
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
@@ -467,6 +472,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
     crate::state::audio::input::finish_number(state, app, false);
     if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }

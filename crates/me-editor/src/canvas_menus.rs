@@ -84,6 +84,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
                 control(crate::inspector_canvas_control_actions::Control::Input),
             ];
+            entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
             entries.extend(StandardControl::ALL.into_iter().map(|kind| {
                 let added = entity.is_some_and(|e| kind.present(&app.world, e));
                 item_ex(kind.add_id(), Some(kind.icon()), kind.title(), if added { "Already added" } else { "" }, enabled && !added, false)

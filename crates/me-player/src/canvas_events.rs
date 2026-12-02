@@ -474,7 +474,7 @@ mod tests {
         let fixed_dt = app.world.resource::<Time>().fixed_dt;
         for event in events {
             canvas.apply_frame(&mut app, event, 0.0, &[], None).unwrap();
-            canvas.tick(&mut app, fixed_dt);
+            canvas.tick(&mut app, fixed_dt, |_| {});
             assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 1);
         }
         let runtime = app.world.resource::<CanvasRuntime>();

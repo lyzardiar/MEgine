@@ -23,13 +23,25 @@ impl OrientedClip {
 
 #[derive(Clone, Debug)]
 pub struct ProjectedQuad {
-    material: QuadMaterial,
+    pub(super) material: QuadMaterial,
     polygon: Vec<ProjectedCorner>,
     pub(super) source: Option<OrderedQuadSource>,
 }
 
 impl ProjectedQuad {
     pub(super) fn uses_glyph_atlas(&self) -> bool { self.material.is_glyph() }
+    /// Bounding rectangle of the surviving polygon in the uncut quad's unit space.
+    pub fn unit_bounds(&self) -> [Vec2; 2] {
+        let first = Vec2::from_array(self.polygon[0].corner);
+        self.polygon.iter().skip(1).fold([first; 2], |[min, max], corner| {
+            let point = Vec2::from_array(corner.corner);
+            [min.min(point), max.max(point)]
+        })
+    }
+    pub(super) fn with_effect_atlas(mut self, edges: [u32; 4], size: [u32; 2], outline: bool) -> Self {
+        self.material.use_effect_atlas(edges, size, outline);
+        self
+    }
     /// Build from a local-pixel quad (solid, sprite, missing sprite or glyph).
     /// The quad's origin is the UV origin, and increasing local X/Y follow its UV axes.
     /// `local_to_plane` and the clip rectangles' transforms are affine. `plane_to_clip`

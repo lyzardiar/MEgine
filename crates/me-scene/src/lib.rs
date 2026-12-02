@@ -38,9 +38,11 @@ pub mod transaction;
 pub mod tilemap_physics;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+mod canvas_effects;
+pub use canvas_effects::{UiOutline, UiShadow};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
 pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
-pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,
+pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
     ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
@@ -55,7 +57,7 @@ pub use format::{
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
     SerializedFixedJoint3D, SerializedHingeJoint3D,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
-    SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiText,
+    SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;

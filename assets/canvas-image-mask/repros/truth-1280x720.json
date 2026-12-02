@@ -1,0 +1,805 @@
+{
+  "schema_version": 1,
+  "spec": {
+    "path": "docs/designs/canvas-image-mask.md",
+    "section": "6",
+    "base_commit": "ac3d1cd0af90fe87d5ab7f156e04e60bfb8f3d8f",
+    "reviewed_sha256": "d1d95c79cc222fbcb5c64547bacf5febf9a4a6b214c9006b2d4a4723823c8179"
+  },
+  "resolution": [
+    1280,
+    720
+  ],
+  "pixel_format": "Rgba8UnormSrgb",
+  "channel_error": {
+    "endpoints": 0,
+    "intermediate": 1,
+    "editor_vs_player_same_adapter": 1
+  },
+  "main": {
+    "scene": "scenes/Main.mscene.ron",
+    "pixel_phase": "initial",
+    "pixels": [
+      {
+        "id": "A1.Hole",
+        "at": [
+          176,
+          176
+        ],
+        "rgba": [
+          255,
+          0,
+          128,
+          255
+        ]
+      },
+      {
+        "id": "A1.Band",
+        "at": [
+          112,
+          176
+        ],
+        "rgba": [
+          0,
+          255,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "A1.Graphic",
+        "at": [
+          280,
+          176
+        ],
+        "rgba": [
+          255,
+          200,
+          0,
+          255
+        ]
+      },
+      {
+        "id": "A1.Rightmost",
+        "at": [
+          303,
+          176
+        ],
+        "rgba": [
+          255,
+          200,
+          0,
+          255
+        ]
+      },
+      {
+        "id": "A2.Band",
+        "at": [
+          400,
+          176
+        ],
+        "rgba": [
+          255,
+          102,
+          0,
+          255
+        ]
+      },
+      {
+        "id": "A2.Outer",
+        "at": [
+          360,
+          176
+        ],
+        "rgba": [
+          0,
+          255,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "A2.HiddenGraphic",
+        "at": [
+          568,
+          176
+        ],
+        "rgba": [
+          24,
+          28,
+          36,
+          255
+        ]
+      },
+      {
+        "id": "B.Wing",
+        "at": [
+          800,
+          184
+        ],
+        "rgba": [
+          24,
+          28,
+          36,
+          255
+        ]
+      },
+      {
+        "id": "B.Tip",
+        "at": [
+          856,
+          184
+        ],
+        "rgba": [
+          0,
+          255,
+          255,
+          255
+        ]
+      },
+      {
+        "id": "B.Corner",
+        "at": [
+          876,
+          100
+        ],
+        "rgba": [
+          51,
+          68,
+          85,
+          255
+        ]
+      },
+      {
+        "id": "B.Hole",
+        "at": [
+          960,
+          184
+        ],
+        "rgba": [
+          51,
+          68,
+          85,
+          255
+        ]
+      },
+      {
+        "id": "B.Top",
+        "at": [
+          960,
+          96
+        ],
+        "rgba": [
+          153,
+          51,
+          255,
+          255
+        ]
+      },
+      {
+        "id": "C.L1",
+        "at": [
+          216,
+          536
+        ],
+        "rgba": [
+          68,
+          85,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "C.L2",
+        "at": [
+          320,
+          536
+        ],
+        "rgba": [
+          68,
+          85,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "C.L3",
+        "at": [
+          320,
+          424
+        ],
+        "rgba": [
+          68,
+          85,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "C.L4",
+        "at": [
+          256,
+          456
+        ],
+        "rgba": [
+          68,
+          85,
+          102,
+          255
+        ]
+      },
+      {
+        "id": "C.Intersection",
+        "at": [
+          256,
+          536
+        ],
+        "rgba": [
+          255,
+          238,
+          0,
+          255
+        ]
+      },
+      {
+        "id": "D1.Closed",
+        "at": [
+          800,
+          528
+        ],
+        "rgba": [
+          0,
+          128,
+          255,
+          255
+        ]
+      },
+      {
+        "id": "D2.BeforeWheel",
+        "at": [
+          1088,
+          620
+        ],
+        "rgba": [
+          51,
+          255,
+          204,
+          255
+        ]
+      }
+    ]
+  },
+  "world_tilt": {
+    "scene": "scenes/WorldTilt.mscene.ron",
+    "pixel_phase": "initial",
+    "probes": [
+      {
+        "id": "Hole",
+        "at": [
+          640,
+          360
+        ],
+        "rgba": [
+          255,
+          0,
+          128,
+          255
+        ],
+        "hit": "Btn_TiltUnderHole"
+      },
+      {
+        "id": "Near",
+        "at": [
+          520,
+          360
+        ],
+        "rgba": [
+          0,
+          255,
+          102,
+          255
+        ],
+        "hit": "Btn_TiltMasked"
+      },
+      {
+        "id": "NearEdge",
+        "at": [
+          500,
+          360
+        ],
+        "rgba": [
+          0,
+          255,
+          102,
+          255
+        ],
+        "hit": "Btn_TiltMasked"
+      },
+      {
+        "id": "Far",
+        "at": [
+          736,
+          360
+        ],
+        "rgba": [
+          0,
+          255,
+          102,
+          255
+        ],
+        "hit": "Btn_TiltMasked"
+      },
+      {
+        "id": "FarOutside",
+        "at": [
+          780,
+          360
+        ],
+        "rgba": [
+          24,
+          28,
+          36,
+          255
+        ],
+        "hit": null
+      }
+    ]
+  },
+  "replay": {
+    "path": "repros/mask_flow.ron",
+    "steps": [
+      {
+        "step": 1,
+        "events": [
+          [
+            "Press",
+            176,
+            176
+          ],
+          [
+            "Release",
+            176,
+            176
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 1,
+            "target": "Btn_UnderHole",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 2,
+        "events": [
+          [
+            "Press",
+            112,
+            176
+          ],
+          [
+            "Release",
+            112,
+            176
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 2,
+            "target": "Btn_MaskedA1",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 3,
+        "events": [
+          [
+            "Press",
+            400,
+            176
+          ],
+          [
+            "Release",
+            400,
+            176
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 3,
+            "target": "Btn_UnderBandA2",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 4,
+        "events": [
+          [
+            "Press",
+            360,
+            176
+          ],
+          [
+            "Release",
+            360,
+            176
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 4,
+            "target": "Btn_MaskedA2",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 5,
+        "events": [
+          [
+            "Press",
+            360,
+            176
+          ],
+          [
+            "Move",
+            464,
+            176
+          ],
+          [
+            "Release",
+            464,
+            176
+          ]
+        ],
+        "clicks": [],
+        "cancels": []
+      },
+      {
+        "step": 6,
+        "events": [
+          [
+            "Press",
+            876,
+            100
+          ],
+          [
+            "Release",
+            876,
+            100
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 6,
+            "target": "Btn_UnderCornerB",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 7,
+        "events": [
+          [
+            "Press",
+            960,
+            184
+          ],
+          [
+            "Release",
+            960,
+            184
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 7,
+            "target": "Btn_UnderCornerB",
+            "target_count": 2
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 8,
+        "events": [
+          [
+            "Press",
+            960,
+            96
+          ],
+          [
+            "Release",
+            960,
+            96
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 8,
+            "target": "Btn_RotClippedSquare",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 9,
+        "events": [
+          [
+            "Press",
+            216,
+            536
+          ],
+          [
+            "Release",
+            216,
+            536
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 9,
+            "target": "Btn_UnderNestC",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 10,
+        "events": [
+          [
+            "Press",
+            320,
+            536
+          ],
+          [
+            "Release",
+            320,
+            536
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 10,
+            "target": "Btn_UnderNestC",
+            "target_count": 2
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 11,
+        "events": [
+          [
+            "Press",
+            320,
+            424
+          ],
+          [
+            "Release",
+            320,
+            424
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 11,
+            "target": "Btn_UnderNestC",
+            "target_count": 3
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 12,
+        "events": [
+          [
+            "Press",
+            256,
+            456
+          ],
+          [
+            "Release",
+            256,
+            456
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 12,
+            "target": "Btn_UnderNestC",
+            "target_count": 4
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 13,
+        "events": [
+          [
+            "Press",
+            256,
+            536
+          ],
+          [
+            "Release",
+            256,
+            536
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 13,
+            "target": "Btn_DeepTarget",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 14,
+        "events": [
+          [
+            "Press",
+            800,
+            528
+          ],
+          [
+            "Release",
+            800,
+            528
+          ]
+        ],
+        "clicks": [
+          {
+            "step": 14,
+            "target": "Btn_SafeUnderMissing",
+            "target_count": 1
+          }
+        ],
+        "cancels": []
+      },
+      {
+        "step": 15,
+        "events": [
+          [
+            "Press",
+            1088,
+            620
+          ],
+          [
+            "Wheel",
+            1088,
+            620,
+            0,
+            -1
+          ],
+          [
+            "Release",
+            1088,
+            544
+          ]
+        ],
+        "clicks": [],
+        "cancels": [
+          {
+            "step": 15,
+            "ordinal": 1,
+            "target": "Btn_CancelTarget",
+            "reason": "Wheel"
+          }
+        ]
+      },
+      {
+        "step": 16,
+        "events": [
+          [
+            "Press",
+            256,
+            536
+          ],
+          [
+            "FocusLost"
+          ],
+          [
+            "Release",
+            256,
+            536
+          ]
+        ],
+        "clicks": [],
+        "cancels": [
+          {
+            "step": 16,
+            "ordinal": 2,
+            "target": "Btn_DeepTarget",
+            "reason": "Host"
+          }
+        ]
+      }
+    ],
+    "through_step": 16,
+    "cumulative": {
+      "clicks": 13,
+      "cancels": 2,
+      "button_clicks": {
+        "Btn_LeakedIfOpen": 0,
+        "Btn_CancelTarget": 0,
+        "Btn_UnderHole": 1,
+        "Btn_MaskedA1": 1,
+        "Btn_UnderBandA2": 1,
+        "Btn_MaskedA2": 1,
+        "Btn_UnderCornerB": 2,
+        "Btn_RotClippedSquare": 1,
+        "Btn_UnderNestC": 4,
+        "Btn_DeepTarget": 1,
+        "Btn_SafeUnderMissing": 1
+      }
+    }
+  },
+  "separate_drag_probe": {
+    "phase": "fresh_scene",
+    "events": [
+      [
+        "Press",
+        1088,
+        620
+      ],
+      [
+        "Move",
+        1088,
+        608
+      ],
+      [
+        "Move",
+        1088,
+        552
+      ],
+      [
+        "Release",
+        1088,
+        552
+      ]
+    ],
+    "clicks": 0,
+    "cancels": [
+      {
+        "target": "Btn_CancelTarget",
+        "reason": "ScrollCapture"
+      }
+    ]
+  },
+  "separate_editor_probe": {
+    "id": "IM-RuntimeInvalidationCancel",
+    "mask": "Mask_CancelBench",
+    "button": "Btn_CancelTarget",
+    "input_field": "Input_RuntimeInvalidation",
+    "preedit": "遮罩",
+    "mutations": [
+      {
+        "sprite_slice_id": 9999
+      },
+      {
+        "size_delta": [
+          0,
+          0
+        ]
+      }
+    ],
+    "expect": {
+      "cancel_reason": "ReceiverInvalid",
+      "ime_preedit": "",
+      "release_clicks": 0
+    }
+  }
+}

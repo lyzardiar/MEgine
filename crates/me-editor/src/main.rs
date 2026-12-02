@@ -39,6 +39,7 @@ mod game_nav_bridge;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_canvas_graphic_effects;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -69,6 +70,7 @@ mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
+mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
@@ -566,6 +568,10 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
         return;

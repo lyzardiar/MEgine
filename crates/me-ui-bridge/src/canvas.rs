@@ -58,6 +58,17 @@ pub enum CanvasIssue {
     InvalidProjection,
     InvalidCanvasTransform,
     InvalidPlaneDistance,
+    InvalidMaskCutoff,
+    MissingMaskImage,
+    MissingMaskSprite,
+    InvalidMaskGeometry,
+    MaskDepthExceeded,
+}
+
+impl CanvasIssue {
+    pub fn is_image_mask(self) -> bool {
+        matches!(self, Self::InvalidMaskCutoff | Self::MissingMaskImage | Self::MissingMaskSprite | Self::InvalidMaskGeometry | Self::MaskDepthExceeded)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +117,8 @@ pub struct CanvasNode {
     pub(crate) children_clip_chain: Option<ClipChainId>,
     pub(crate) children_clipped_out: bool,
     pub(crate) clipped_out: bool,
+    pub(crate) hit_mask: Option<usize>,
+    pub(crate) stencil_depth: u8,
     pub local_rect: CanvasRect,
     /// Unsnapped transform, for authoring relative to the parent.
     pub plane_from_parent: Mat3,
@@ -124,6 +137,11 @@ pub struct CanvasNode {
     receiver_interactable: Option<bool>,
     receiver_accepts_pointer: bool,
     input: Option<Entity>,
+}
+
+impl CanvasNode {
+    /// Image-mask depth for this node's color and hit geometry.
+    pub fn stencil_depth(&self) -> u8 { self.stencil_depth }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +180,7 @@ pub struct CanvasFrame {
     pub nodes: Vec<CanvasNode>,
     pub(crate) view: Option<CanvasView>,
     pub(crate) clips: CanvasClip,
+    pub(crate) masks: crate::canvas_mask::CanvasMasks,
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
@@ -249,7 +268,7 @@ impl CanvasFrame {
         Some(node.plane_from_parent.try_inverse()?.transform_point2(point.plane.into()).to_array())
     }
 
-    fn local_at(&self, node: &CanvasNode, target: [f32; 2], old_target: Option<[f32; 2]>, (plane, in_frustum): (Vec2, bool)) -> Option<CanvasLocalPoint> {
+    pub(crate) fn local_at(&self, node: &CanvasNode, target: [f32; 2], old_target: Option<[f32; 2]>, (plane, in_frustum): (Vec2, bool)) -> Option<CanvasLocalPoint> {
         let root = self.roots[node.root_index];
         let projection = root.projection;
         let in_frustum = in_frustum && (!root.is_projected_overlay() || root.local_rect.contains(plane));
@@ -261,6 +280,7 @@ impl CanvasFrame {
         } else {
             (contains_pixel(projection.visible, target), node.local_rect.contains(local), !node.clipped_out && self.clips.contains(node.clip_chain, plane))
         };
+        let in_clip = in_clip && !node.clipped_out && self.masks.contains(node.hit_mask, plane, target.into());
         Some(CanvasLocalPoint { target, plane: plane.to_array(), local: local.to_array(), in_view, in_frustum, in_rect, in_clip })
     }
 
@@ -306,6 +326,7 @@ impl CanvasFrame {
         self.owners.clear();
         self.group_states.clear();
         self.clips.clear();
+        self.masks.clear();
         self.node_indices.clear();
         self.diagnostics.clear();
         self.auto_layout.clear();

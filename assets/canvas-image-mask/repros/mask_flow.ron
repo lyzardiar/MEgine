@@ -1,0 +1,24 @@
+// Start at 1280 x 720. Each top-level item is one replay frame.
+[
+    Frame([Press(176.0, 176.0), Release(176.0, 176.0)]), // Step 01
+    Frame([Press(112.0, 176.0), Release(112.0, 176.0)]), // Step 02
+    Frame([Press(400.0, 176.0), Release(400.0, 176.0)]), // Step 03
+    Frame([Press(360.0, 176.0), Release(360.0, 176.0)]), // Step 04
+    Frame([Press(360.0, 176.0), Move(464.0, 176.0), Release(464.0, 176.0)]), // Step 05
+    Frame([Press(876.0, 100.0), Release(876.0, 100.0)]), // Step 06
+    Frame([Press(960.0, 184.0), Release(960.0, 184.0)]), // Step 07
+    Frame([Press(960.0, 96.0), Release(960.0, 96.0)]), // Step 08
+    Frame([Press(216.0, 536.0), Release(216.0, 536.0)]), // Step 09
+    Frame([Press(320.0, 536.0), Release(320.0, 536.0)]), // Step 10
+    Frame([Press(320.0, 424.0), Release(320.0, 424.0)]), // Step 11
+    Frame([Press(256.0, 456.0), Release(256.0, 456.0)]), // Step 12
+    Frame([Press(256.0, 536.0), Release(256.0, 536.0)]), // Step 13
+    Frame([Press(800.0, 528.0), Release(800.0, 528.0)]), // Step 14
+    Frame([Press(1088.0, 620.0), Wheel(1088.0, 620.0, 0.0, -1.0), Release(1088.0, 544.0)]), // Step 15
+    Frame([Press(256.0, 536.0), FocusLost, Release(256.0, 536.0)]), // Step 16
+    Resize(960, 540), // Step 17
+    Frame([Press(132.0, 132.0), Release(132.0, 132.0)]), // Step 18
+    Frame([Press(720.0, 72.0), Release(720.0, 72.0)]), // Step 19
+    Frame([Press(192.0, 402.0), Release(192.0, 402.0)]), // Step 20
+    Frame([Press(600.0, 396.0), Release(600.0, 396.0)]), // Step 21
+]
