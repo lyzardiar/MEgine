@@ -3,6 +3,7 @@
 use crate::canvas_focus::{self, FocusMove};
 use crate::canvas_dropdown::DropdownNav;
 use crate::canvas_slider::{SliderNavInput, slider_nav};
+use crate::canvas_scrollbar_input::{CanvasScrollbarChangeSource, actionable_status, direction_step};
 use crate::canvas_toggle::ToggleActivation;
 use crate::{CanvasClick, CanvasFocusDiagnostic, CanvasFocusState, CanvasImeEvent, CanvasKeySample, CanvasRuntime, CanvasTextResult};
 use bevy_ecs::prelude::*;
@@ -330,6 +331,25 @@ impl CanvasRuntime {
             self.refresh_after_nav_callback(world, false);
             self.inputs.refresh(&self.frame, world);
             return;
+        }
+        if !editing && self.standard.playing && let Some(entity) = self.focused_entity()
+            && canvas_focus::focusable(self.frame(), world, entity)
+            && let Some(status) = actionable_status(self.frame(), world, entity)
+        {
+            let adjustment = match movement {
+                Some(FocusMove::Direction(direction)) => direction_step(status.axis, direction).map(|step| {
+                    let keyboard = DIRECTIONS.iter().any(|&(key, _, nav)| nav == NavMove::from(direction) && input.key_active(key));
+                    let source = if keyboard { CanvasScrollbarChangeSource::Keyboard } else { CanvasScrollbarChangeSource::Gamepad };
+                    (status.progress + step, source)
+                }),
+                Some(FocusMove::Tab { .. }) => None,
+                None => consume_home_end(input, &mut output.consumption)
+                    .map(|home| (if home { 0.0 } else { 1.0 }, CanvasScrollbarChangeSource::Keyboard)),
+            };
+            if let Some((progress, source)) = adjustment {
+                output.layout_changed |= self.set_scrollbar_progress(world, entity, progress, source);
+                return;
+            }
         }
         if !editing && self.standard.playing && let Some(entity) = self.focused_entity()
             && world.get::<UiSlider>(entity).is_some() && canvas_focus::focusable(self.frame(), world, entity)

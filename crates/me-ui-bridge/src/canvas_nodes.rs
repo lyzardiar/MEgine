@@ -5,6 +5,7 @@ use crate::canvas_content_fit::CanvasLayoutAxisSource;
 use crate::canvas_fit_scroll::ScrollBindings;
 use crate::canvas_layout::authored_preferred_size;
 use crate::canvas_projection::{CanvasProjection, bounds, paint_geometry};
+use crate::canvas_scrollbar::ScrollbarBindings;
 use crate::{CanvasControlDiagnostic, CanvasControlIssue};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2};
@@ -15,13 +16,14 @@ use me_ui::rect_layout::{CanvasRect, intersect_rect};
 use me_ui::scroll_math::padded_mask_rect;
 
 impl CanvasFrame {
-    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>) {
+    pub(super) fn append_root(&mut self, world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, root_index: usize, scrolls: &ScrollBindings, scrollbars: &ScrollbarBindings, slider_rects: &std::collections::HashMap<Entity, RectTransform>) {
         let root = self.roots[root_index];
         let authored = *world.get::<UiCanvas>(root.entity).unwrap();
         let overlay = root.mode == CanvasRenderMode::ScreenSpaceOverlay;
         let mut stack = vec![Branch {
             entity: root.entity, parent_local: root.local_rect, parent_logical: root.local_rect, plane_from_parent: Mat3::IDENTITY,
-            clip: Some(root.projection.visible), chain: None, hit_mask: None, depth: 0, button: None, input: None, receiver: None, legacy: overlay, clipped_out: false, plane_clip: None,
+            clip: Some(root.projection.visible), chain: None, hit_mask: None, depth: 0, button: None, input: None, receiver: None, scrollbar: None,
+            legacy: overlay, clipped_out: false, plane_clip: None,
         }];
         while let Some(branch) = stack.pop() {
             let entity = branch.entity;
@@ -35,7 +37,8 @@ impl CanvasFrame {
             let rect_spec = |rect| rect_spec(slider_rects.get(&entity).unwrap_or(rect));
             let receiver = crate::canvas_group::own_interactable(world, entity).map(|_| entity).or(branch.receiver);
             let effective_group = self.group_states.get(&entity).copied().unwrap_or_default();
-            let mut child = Branch { button, input, receiver, ..branch };
+            let scrollbar = scrollbars.is_receiver(entity).then_some(entity).or(branch.scrollbar);
+            let mut child = Branch { button, input, receiver, scrollbar, ..branch };
             if is_root || authored_rect.is_some() {
                 let angle = authored_rect.map_or(0.0, |rect| rect.rotation_degrees % 360.0);
                 if authored_rect.is_some_and(|rect| !rect_is_finite(rect)) {
@@ -82,7 +85,8 @@ impl CanvasFrame {
                 let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
-                let raycast_target = is_input || crate::canvas_standard_controls::interactable(world, entity).is_some() || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target);
+                let raycast_target = !scrollbars.handles.contains_key(&entity) && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
+                    || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);
@@ -111,7 +115,8 @@ impl CanvasFrame {
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
-                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
+                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, scrollbar_ancestor: branch.scrollbar,
+                    effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
                 if !self.scene_ghost_layout && !node.clipped_out && let Some(mask) = world.get::<UiMask>(entity).filter(|mask| mask.enabled) {
@@ -160,6 +165,7 @@ struct Branch {
     button: Option<Entity>,
     input: Option<Entity>,
     receiver: Option<Entity>,
+    scrollbar: Option<Entity>,
     legacy: bool,
     clipped_out: bool,
     plane_clip: Option<UiRect>,
