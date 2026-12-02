@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
 use me_ecs::propagate_transforms_system;
-use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 
 use me_physics::PhysicsWorld2D;
@@ -11,6 +11,7 @@ use crate::ParticleSystem2D;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
+type RecordQuery<'w, 's> = Query<'w, 's, (Entity, &'static SceneRecordId)>;
 
 /// Refresh the emitter pose after fixed scripts and physics before advancing particles.
 pub struct ParticlePlugin2D;
@@ -36,14 +37,14 @@ impl ParticleRuntime2D {
     pub fn simulation(&self) -> &ParticleSimulation2D { &self.simulation }
     pub fn simulation_mut(&mut self) -> &mut ParticleSimulation2D { &mut self.simulation }
 
-    fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>) {
-        self.simulation.sync_inputs(emitters.iter().map(|(entity, config, hierarchy_order, transform)| EmitterInput2D {
+    fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, records: &RecordQuery<'_, '_>) {
+        self.simulation.sync_inputs_with_record_ids(emitters.iter().map(|(entity, config, hierarchy_order, transform)| EmitterInput2D {
             key: entity.to_bits(),
             hierarchy_order: hierarchy_order.map_or(u32::MAX, |order| order.0),
             hierarchy_active: hierarchy.is_active(entity),
             config,
             world_transform: transform.to_mat4(),
-        }));
+        }), records.iter().map(|(entity, id)| (id.0, entity.to_bits())));
     }
 
     fn report_diagnostics(&mut self) {
@@ -72,8 +73,8 @@ pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), Invali
     reset_particle_simulation_2d(world);
     let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
     world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
-    world.run_system_once(|mut runtime: ResMut<ParticleRuntime2D>, emitters: EmitterQuery, hierarchy: SceneHierarchy| {
-        runtime.sync(&emitters, &hierarchy);
+    world.run_system_once(|mut runtime: ResMut<ParticleRuntime2D>, emitters: EmitterQuery, hierarchy: SceneHierarchy, records: RecordQuery| {
+        runtime.sync(&emitters, &hierarchy, &records);
         runtime.report_diagnostics();
     }).expect("particle initialization has the ParticleRuntime2D resource");
     Ok(())
@@ -83,9 +84,9 @@ pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), Invali
 pub fn reset_particle_simulation_2d(world: &mut World) { world.remove_resource::<ParticleRuntime2D>(); }
 
 /// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
-pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>) {
+pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>, records: RecordQuery) {
     let Some(mut runtime) = runtime else { return };
-    runtime.sync(&emitters, &hierarchy);
+    runtime.sync(&emitters, &hierarchy, &records);
     if let Some(physics) = physics { runtime.simulation.step_with_collision(&*physics); } else { runtime.simulation.step(); }
     runtime.report_diagnostics();
 }

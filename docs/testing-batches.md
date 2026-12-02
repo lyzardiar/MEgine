@@ -6127,6 +6127,15 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 沿用 `a8403cc` 的 14 项定向结果。合流后复算上述五个归档见证的 SHA-256 并与签收回执比对。按上一节命令复跑归档 5/5 通过，Editor、Player 单包检查均退出 `0`。日志及逐条命令在 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/merge-2ceb90d/`。
 - `task_ba011f6d` 以已签收的 `0e41302` 为接线基线，按遮罩 UE §2～5 交付。编辑器接线签收后，由 `task_3f81d152` 冻结同源 Release，沿用已签收夹具与原版 CGE 对账器执行原矩阵和受归档合流影响的旧档复验。
 
+## 2D CPU 子发射固定步、出生与预算（`subtask_de09fe6b`）
+
+- `crates/me-vfx/src/{config.rs,sub_emitters.rs,runtime.rs,simulation.rs,simulation/}` 增加稳定记录引用、`trigger_only`、固定步出生及预算。`collision.rs` 保留首个有效命中，致死回退沿用碰撞求解器发布的终止点。普通出生先占容量，子请求按父层级和出生序号消费，预算尾部只推进目标序号。
+- `crates/me-ecs/src/{lib.rs,scene_hierarchy.rs}` 公开 `SceneRecordId`。`crates/me-scene/src/record_keys.rs` 沿用同一组件，使运行时按当前场景记录投影。旧 `EmitterInput2D` 调用保持可用，独立预览使用 `sync_inputs_with_record_ids(inputs, [(record_id, key), …])`。对账使用 `capture_sub_emitter_trace(true)`、`sub_emitter_step()`、`sub_emitter_requests()`、`sub_emitter_births()` 与 `set_max_sub_emitter_births_per_step()`。每步回执中的 `alive` 为存活子粒子数，`rejected` 统计拒绝批次，`requested` 统计目标和位姿校验通过后的粒子数。没有稳定记录的临时来源在跟踪中以 `parent_id = None` 表示。
+- 快检命令为 `cargo test --locked --offline -q -p me-vfx --lib -- --nocapture` 与 `python -B scripts/check-arch.py`。定向模块 `crates/me-vfx/src/simulation/sub_emitter_tests.rs` 覆盖二次命中致死、首击与终止点、初始重叠、查询截断、层级与 ordinal、Local／World 形状偏移、容量原因、普通发射优先、无补发、目标失效、单层、Stop 和 ECS 记录投影。无槽路径复用原碰撞、PCG 和旧轨迹测试。
+- **单包快检通过。** `me-vfx` 39 通过、0 失败，包含新增定向用例 10 项。架构检查通过，有 19 项既有行数提示。主工作区回执 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/subtask_de09fe6b/me-vfx.log` 的 SHA-256 为 `4c1a6a7e7fb78cf1938440c019a59faf348ff1d17853cb92128b8f1653ede2a8`。
+- **归档合流门禁失败。** `cargo check --locked --offline -q -p me-scene --message-format=short` 退出 101。`crates/me-scene/src/format/legacy/{v14.rs,v14/particle_v17.rs,v14/particle_v23.rs}` 的三处旧档转换器缺 `trigger_only` 和 `sub_emitters`，均报 E0063。由归档单补旧档默认值，并与冻结 MSCENE33 布局一起合入。回执 `me-scene-check.log` 位于同一证据目录，SHA-256 为 `d8df3d7955d2808780dcb219804b294cff5ce6149036d1ec8df8b818db3f94c6`。
+- 合入时与粒子归档候选一起验证 MSCENE33 前序冻结、新版存盘和 Prefab 引用映射。待固定版本 Editor／Player 验证 SE-01～06 及预览 Stop 恢复，重点是两端逐步序号、会话预算和源记录重映射。
+
 ## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
 
 - 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{ParticleSimulationSpace, sampling::sample_birth};
 use crate::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
 use crate::ParticleBurst;
 use crate::sampling::sample_unit;

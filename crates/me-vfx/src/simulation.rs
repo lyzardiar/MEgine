@@ -6,8 +6,12 @@ use me_base::{Mat4, Vec2, Vec3};
 use crate::collision::{CollisionStep, Motion, MotionResult, QueryBudget, DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D,
     ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleMotionSample2D};
 
-use crate::sampling::sample_birth;
-use crate::{ParticleSeed, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
+use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleSeed, ParticleSortMode, ParticleSubEmitterBirth2D, ParticleSubEmitterRequest2D,
+    ParticleSubEmitterStep2D, ParticleSystem2D, ParticleValidationError};
+mod particle;
+mod sub_emitters;
+use particle::{Particle, Plane2D};
+use sub_emitters::{SubEmitterRuntime, TriggerCapture};
 
 pub const MAX_PARTICLES_PER_SESSION_2D: usize = 262_144;
 const EMISSION_PHASE_UNIT: u64 = 1 << 32;
@@ -89,30 +93,42 @@ pub struct EmitterSnapshot2D<'a> {
 pub struct ParticleSimulation2D {
     fixed_dt: f64,
     seed_source: Box<dyn FnMut() -> u32 + Send + Sync>,
+    sub_emitter_seed_source: Box<dyn FnMut() -> u32 + Send + Sync>,
     emitters: HashMap<u64, Emitter>,
     order: Vec<u64>,
     sync_generation: u64,
     capacity: usize,
     query_budget: QueryBudget,
     capture_collision_trace: bool,
+    sub_emitters: SubEmitterRuntime,
 }
+
+fn random_seed() -> u32 { RandomState::new().build_hasher().finish() as u32 }
 
 impl ParticleSimulation2D {
     pub fn new(fixed_dt: f64) -> Result<Self, InvalidParticleFixedStep2D> {
-        Self::with_seed_source(fixed_dt, || RandomState::new().build_hasher().finish() as u32)
+        Self::with_seed_source(fixed_dt, random_seed)
     }
 
     pub fn with_seed_source(fixed_dt: f64, seed_source: impl FnMut() -> u32 + Send + Sync + 'static) -> Result<Self, InvalidParticleFixedStep2D> {
+        Self::with_seed_sources(fixed_dt, seed_source, random_seed)
+    }
+
+    /// Independent sources keep RandomOnPlay targets from advancing the ordinary emitter stream.
+    pub fn with_seed_sources(fixed_dt: f64, seed_source: impl FnMut() -> u32 + Send + Sync + 'static,
+        sub_emitter_seed_source: impl FnMut() -> u32 + Send + Sync + 'static) -> Result<Self, InvalidParticleFixedStep2D> {
         if !(0.0001..=0.25).contains(&fixed_dt) { return Err(InvalidParticleFixedStep2D(fixed_dt)); }
         Ok(Self {
             fixed_dt,
             seed_source: Box::new(seed_source),
+            sub_emitter_seed_source: Box::new(sub_emitter_seed_source),
             emitters: HashMap::new(),
             order: Vec::new(),
             sync_generation: 0,
             capacity: MAX_PARTICLES_PER_SESSION_2D,
             query_budget: QueryBudget { used: 0, limit: DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D },
             capture_collision_trace: false,
+            sub_emitters: SubEmitterRuntime::default(),
         })
     }
 
@@ -123,34 +139,51 @@ impl ParticleSimulation2D {
         self.emitters.clear();
         self.order.clear();
         self.query_budget.used = 0;
+        self.sub_emitters.stats.step = 0;
+        self.sub_emitters.clear_reports();
+        self.sub_emitters.sync_records(false, []);
     }
 
     /// Synchronize inputs at initialization or just before a fixed step. Use unique session keys.
     /// The current transforms and F0 session records are available immediately.
     pub fn sync_inputs<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput2D<'a>>) {
+        self.sync_inputs_with_record_ids(inputs, []);
+    }
+
+    /// Project stable scene record IDs onto current session keys. Include non-emitter records to distinguish
+    /// missing targets from ineligible ones. Input and record iteration order never controls birth order.
+    pub fn sync_inputs_with_record_ids<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput2D<'a>>, record_ids: impl IntoIterator<Item = (u64, u64)>) {
         self.sync_generation = self.sync_generation.wrapping_add(1);
         let generation = self.sync_generation;
         self.order.clear();
+        let mut reset = false;
+        let mut has_sources = false;
         for input in inputs {
             let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt));
             if emitter.generation != generation { self.order.push(input.key); }
-            emitter.sync(input, generation, self.fixed_dt);
+            reset |= emitter.sync(input, generation, self.fixed_dt);
+            has_sources |= !input.config.trigger_only && !input.config.sub_emitters.is_empty();
         }
+        reset |= self.emitters.len() != self.order.len();
         self.emitters.retain(|_, emitter| emitter.generation == generation);
         self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
+        self.sub_emitters.sync_records(has_sources, record_ids);
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
             if emitter.awake {
                 emitter.awake = false;
-                emitter.start(&mut *self.seed_source);
+                emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source);
+                reset = true;
             }
         }
+        if reset { self.reset_sub_emitter_reports(); }
     }
 
     pub fn play(&mut self, key: u64) -> bool {
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         if !emitter.eligible() || emitter.running() { return false; }
-        emitter.start(&mut *self.seed_source);
+        emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source);
+        self.reset_sub_emitter_reports();
         true
     }
 
@@ -161,16 +194,19 @@ impl ParticleSimulation2D {
             let seed = session.seed;
             emitter.open_session(seed);
         } else {
-            emitter.start(&mut *self.seed_source);
+            emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source);
         }
         emitter.dynamic_diagnostic = None;
+        self.reset_sub_emitter_reports();
         true
     }
 
     pub fn stop(&mut self, key: u64) -> bool {
         let Some(emitter) = self.emitters.get_mut(&key) else { return false };
         emitter.dynamic_diagnostic = None;
-        emitter.session.take().is_some()
+        let removed = emitter.session.take().is_some();
+        if removed { self.reset_sub_emitter_reports(); }
+        removed
     }
 
     /// Advance every emitter once. Reclaim particles globally before distributing any birth capacity.
@@ -180,6 +216,27 @@ impl ParticleSimulation2D {
     pub fn max_collision_queries_per_step(&self) -> u32 { self.query_budget.limit }
     pub fn step_collision_queries_used(&self) -> u32 { self.query_budget.used }
     pub fn capture_collision_trace(&mut self, capture: bool) { self.capture_collision_trace = capture; }
+
+    pub fn set_max_particles_per_session(&mut self, count: usize) { self.capacity = count.min(MAX_PARTICLES_PER_SESSION_2D); }
+    pub fn set_max_sub_emitter_births_per_step(&mut self, count: u32) { self.sub_emitters.max_births = count.min(MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D); }
+    pub fn max_sub_emitter_births_per_step(&self) -> u32 { self.sub_emitters.max_births }
+    pub fn sub_emitter_step(&self) -> ParticleSubEmitterStep2D { self.sub_emitters.stats }
+    pub fn sub_emitter_requests(&self) -> &[ParticleSubEmitterRequest2D] { &self.sub_emitters.requests }
+    pub fn sub_emitter_births(&self) -> &[ParticleSubEmitterBirth2D] { &self.sub_emitters.births }
+
+    pub fn capture_sub_emitter_trace(&mut self, capture: bool) {
+        self.sub_emitters.capture = capture;
+        if !capture { self.sub_emitters.requests.clear(); self.sub_emitters.births.clear(); }
+    }
+
+    fn reset_sub_emitter_reports(&mut self) {
+        let had_children = self.sub_emitters.stats.alive != 0;
+        self.sub_emitters.clear_reports();
+        if had_children {
+            self.sub_emitters.stats.alive = self.emitters.values().filter(|emitter| emitter.config.trigger_only)
+                .filter_map(|emitter| emitter.session.as_ref()).map(|session| session.particles.len()).sum();
+        }
+    }
 
     pub fn collision_trace(&self, key: u64) -> &[ParticleCollisionTrace2D] {
         self.emitters.get(&key).and_then(|emitter| emitter.session.as_ref()).map_or(&[], |session| &session.trace)
@@ -201,21 +258,28 @@ impl ParticleSimulation2D {
 
     pub fn step_with_collision(&mut self, query: &dyn ParticleCollisionQuery2D) {
         self.query_budget.used = 0;
+        self.sub_emitters.stats.step = self.sub_emitters.stats.step.wrapping_add(1);
+        self.sub_emitters.clear_reports();
         let mut alive = 0;
+        let mut child_alive = 0;
         let mut active_colliders = None;
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
             let collision = emitter.config.collision;
-            if emitter.running() && collision.enabled && collision.collides_with != 0 && *active_colliders.get_or_insert_with(|| query.has_active_colliders()) {
-                alive += emitter.advance_collisions(self.fixed_dt as f32, query, &mut self.query_budget, self.capture_collision_trace);
+            let mut events = self.sub_emitters.source(*key, emitter);
+            let survivors = if emitter.running() && collision.enabled && collision.collides_with != 0 && *active_colliders.get_or_insert_with(|| query.has_active_colliders()) {
+                emitter.advance_collisions(self.fixed_dt as f32, query, &mut self.query_budget, self.capture_collision_trace, events.as_mut())
             } else {
-                alive += emitter.advance_particles(self.fixed_dt as f32);
-            }
+                emitter.advance_particles(self.fixed_dt as f32, events.as_mut())
+            };
+            alive += survivors;
+            if emitter.config.trigger_only { child_alive += survivors; }
         }
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
-            alive += emitter.emit(self.fixed_dt, self.capacity - alive);
+            alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive));
         }
+        self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
     }
 
     pub fn emitter(&self, key: u64) -> Option<EmitterSnapshot2D<'_>> {
@@ -317,7 +381,7 @@ impl Emitter {
     fn eligible(&self) -> bool { self.active && self.schedule.is_ok() && self.plane.is_some() }
     fn running(&self) -> bool { self.session.as_ref().is_some_and(|session| session.running) }
 
-    fn sync(&mut self, input: EmitterInput2D<'_>, generation: u64, fixed_dt: f64) {
+    fn sync(&mut self, input: EmitterInput2D<'_>, generation: u64, fixed_dt: f64) -> bool {
         let was_eligible = self.eligible();
         let was_running = self.running();
         let config_changed = &self.config != input.config;
@@ -329,16 +393,19 @@ impl Emitter {
             self.config.clone_from(input.config);
             self.schedule = Self::schedule(input.config, fixed_dt);
         }
-        if !self.eligible() || config_changed {
+        let reset = config_changed || self.session.is_some() && !self.eligible();
+        if reset {
             self.session = None;
             self.dynamic_diagnostic = None;
         }
         self.awake = self.eligible() && ((!was_eligible || config_changed) && self.config.play_on_awake || config_changed && was_running);
+        reset
     }
 
-    fn start(&mut self, seed_source: &mut dyn FnMut() -> u32) {
+    fn start(&mut self, seed_source: &mut dyn FnMut() -> u32, sub_emitter_seed_source: &mut dyn FnMut() -> u32) {
         let seed = match self.config.seed {
             ParticleSeed::Fixed(seed) => seed,
+            ParticleSeed::RandomOnPlay if self.config.trigger_only => sub_emitter_seed_source(),
             ParticleSeed::RandomOnPlay => seed_source(),
         };
         self.open_session(seed);
@@ -366,12 +433,13 @@ impl Emitter {
         }
     }
 
-    fn advance_particles(&mut self, fixed_dt: f32) -> usize {
+    fn advance_particles(&mut self, fixed_dt: f32, mut events: Option<&mut TriggerCapture<'_>>) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
         session.particles.retain_mut(|particle| {
             particle.age += 1;
             if particle.age >= particle.life {
+                if let Some(events) = &mut events && particle.is_finite(&self.config, plane) { events.lifetime_end(particle.ordinal, particle.center(plane)); }
                 session.stats.expired += 1;
                 return false;
             }
@@ -385,29 +453,40 @@ impl Emitter {
         session.stats.alive
     }
 
-    fn advance_collisions(&mut self, dt: f32, query: &dyn ParticleCollisionQuery2D, budget: &mut QueryBudget, capture: bool) -> usize {
+    fn advance_collisions(&mut self, dt: f32, query: &dyn ParticleCollisionQuery2D, budget: &mut QueryBudget, capture: bool, mut events: Option<&mut TriggerCapture<'_>>) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
         let mut step = CollisionStep { stats: &mut session.stats.collision, budget, trace: capture.then_some(&mut session.trace) };
         session.particles.retain_mut(|particle| {
             particle.age += 1;
             if particle.age >= particle.life {
+                if let Some(events) = &mut events && particle.is_finite(&self.config, plane) { events.lifetime_end(particle.ordinal, particle.center(plane)); }
                 session.stats.expired += 1;
                 return false;
             }
             particle.velocity += particle.acceleration * dt;
             let sample = particle.motion_sample(&self.config, plane);
             let mut motion = Motion { ordinal: particle.ordinal, age: particle.age, life: particle.life, center: sample.center.truncate(),
-                velocity: sample.velocity.truncate(), radius: sample.radius };
+                velocity: sample.velocity.truncate(), radius: sample.radius, first_hit: None };
             let result = step.advance(&mut motion, self.config.collision, query, dt);
             particle.age = motion.age;
             match result {
-                MotionResult::Killed => { session.stats.expired += 1; return false; }
+                MotionResult::Killed => {
+                    if let Some(events) = &mut events {
+                        let terminal = Vec2::from_array(step.stats.last_hit.unwrap().hit_point).extend(sample.center.z);
+                        events.collision(particle.ordinal, motion.first_hit.unwrap().extend(sample.center.z), Some(terminal));
+                    }
+                    session.stats.expired += 1;
+                    return false;
+                }
                 MotionResult::Adjusted => particle.apply_world_motion(&motion, plane),
                 MotionResult::Free => particle.position += particle.velocity * dt,
                 MotionResult::Unchanged | MotionResult::Invalid => {}
             }
-            if result != MotionResult::Invalid && particle.is_finite(&self.config, plane) { return true; }
+            if result != MotionResult::Invalid && particle.is_finite(&self.config, plane) {
+                if let (Some(events), Some(first)) = (&mut events, motion.first_hit) { events.collision(particle.ordinal, first.extend(sample.center.z), None); }
+                return true;
+            }
             self.dynamic_diagnostic = Some(ParticleDiagnostic2D::NonFiniteState);
             session.stats.expired += 1;
             false
@@ -423,6 +502,7 @@ impl Emitter {
         let (Some(session), Ok(schedule), Some(plane)) = (&mut self.session, &self.schedule, self.plane) else { return 0 };
         if !session.running { return 0; }
         session.frame += 1;
+        if self.config.trigger_only { return 0; }
         let requests = schedule.requests(session, self.config.looping);
         let available = available.min(self.config.max_particles as usize - session.particles.len());
         let accepted = requests.min(available as u64);
@@ -460,115 +540,18 @@ struct Session {
     stats: ParticleStats2D,
     particles: Vec<Particle>,
     trace: Vec<ParticleCollisionTrace2D>,
+    sub_rejections: [u8; 2],
+    sub_drops: u8,
 }
 
 impl Session {
     fn new(seed: u32, generation: u64) -> Self {
-        Self { generation, frame: 0, seed, phase: 0, running: true, stats: ParticleStats2D::default(), particles: Vec::new(), trace: Vec::new() }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Plane2D {
-    origin: Vec3,
-    basis: [Vec3; 2],
-}
-
-impl Plane2D {
-    fn from_matrix(matrix: Mat4) -> Option<Self> {
-        if !matrix.is_finite() || matrix.x_axis.w != 0.0 || matrix.y_axis.w != 0.0 || matrix.z_axis.w != 0.0 || matrix.w_axis.w != 1.0 { return None; }
-        let [x, y] = [matrix.x_axis.truncate().as_dvec3(), matrix.y_axis.truncate().as_dvec3()];
-        if x.z.abs() > 1e-5 * x.x.hypot(x.y) || y.z.abs() > 1e-5 * y.x.hypot(y.y) || x.x * y.y - x.y * y.x == 0.0 { return None; }
-        let basis = [Vec3::new(x.x as f32, x.y as f32, 0.0), Vec3::new(y.x as f32, y.y as f32, 0.0)];
-        Some(Self { origin: matrix.w_axis.truncate(), basis })
-    }
-
-    fn vector(self, vector: Vec3) -> Vec3 { self.basis[0] * vector.x + self.basis[1] * vector.y }
-    fn point(self, point: Vec3) -> Vec3 { self.origin + self.vector(point) }
-
-    fn inverse_vector(self, [u, v]: [f64; 2]) -> Vec2 {
-        let [x, y] = self.basis.map(|axis| axis.truncate().as_dvec2());
-        let det = x.x * y.y - x.y * y.x;
-        Vec2::new(((u * y.y - v * y.x) / det) as f32, ((x.x * v - x.y * u) / det) as f32)
-    }
-}
-
-struct Particle {
-    ordinal: u64,
-    age: u64,
-    life: u64,
-    start_offset: u8,
-    size: f32,
-    position: Vec3,
-    velocity: Vec3,
-    acceleration: Vec3,
-    birth_basis: Option<[Vec3; 2]>,
-}
-
-impl Particle {
-    fn new(config: &ParticleSystem2D, plane: Plane2D, seed: u32, ordinal: u64, fixed_dt: f64) -> Self {
-        let sample = sample_birth(config, seed, ordinal);
-        let acceleration = Vec3::new(config.acceleration[0], config.acceleration[1], 0.0);
-        let (position, velocity, acceleration, birth_basis) = if matches!(config.simulation_space, ParticleSimulationSpace::World) {
-            (plane.point(sample.position), plane.vector(sample.velocity), plane.vector(acceleration), Some(plane.basis))
-        } else {
-            (sample.position, sample.velocity, acceleration, None)
-        };
-        Self {
-            ordinal,
-            age: 0,
-            life: quantize_ticks(sample.lifetime, fixed_dt).max(1),
-            start_offset: config.flipbook.sample_start_offset(seed, ordinal),
-            size: sample.size,
-            position,
-            velocity,
-            acceleration,
-            birth_basis,
-        }
-    }
-
-    fn normalized_age(&self) -> f32 { self.age as f32 / self.life as f32 }
-
-    fn geometry(&self, config: &ParticleSystem2D, plane: Plane2D) -> (Vec3, [Vec3; 2], f32) {
-        let size = self.size * config.sample_size_curve(self.normalized_age());
-        let (center, basis) = self.birth_basis.map_or_else(|| (plane.point(self.position), plane.basis), |basis| (self.position, basis));
-        (center, basis.map(|axis| axis * size), size)
-    }
-
-    fn motion_sample(&self, config: &ParticleSystem2D, plane: Plane2D) -> ParticleMotionSample2D {
-        let (center, [edge_x, edge_y], _) = self.geometry(config, plane);
-        let narrow = edge_x.x.hypot(edge_x.y).min(edge_y.x.hypot(edge_y.y));
-        let radius = 0.5 * config.collision.radius_scale * narrow;
-        let velocity = if self.birth_basis.is_some() { self.velocity } else { plane.vector(self.velocity) };
-        ParticleMotionSample2D { ordinal: self.ordinal, age_ticks: self.age, life_ticks: self.life, center, velocity, radius }
-    }
-
-    fn apply_world_motion(&mut self, motion: &Motion, plane: Plane2D) {
-        if self.birth_basis.is_some() {
-            self.position = motion.center.extend(self.position.z);
-            self.velocity = motion.velocity.extend(self.velocity.z);
-        } else {
-            self.position = plane.inverse_vector((motion.center.as_dvec2() - plane.origin.truncate().as_dvec2()).to_array()).extend(0.0);
-            self.velocity = plane.inverse_vector(motion.velocity.as_dvec2().to_array()).extend(0.0);
-        }
-    }
-
-    fn is_finite(&self, config: &ParticleSystem2D, plane: Plane2D) -> bool {
-        let (center, [edge_x, edge_y], _) = self.geometry(config, plane);
-        center.is_finite() && edge_x.is_finite() && edge_y.is_finite() && self.velocity.is_finite() && self.acceleration.is_finite()
-    }
-
-    fn quad(&self, config: &ParticleSystem2D, plane: Plane2D, fixed_dt: f64) -> Option<ParticleQuad2D> {
-        let (center, [edge_x, edge_y], size) = self.geometry(config, plane);
-        let gradient = config.sample_color_gradient(self.normalized_age());
-        let color = std::array::from_fn(|i| config.start_color[i] * gradient[i]);
-        (size > 0.0 && color[3] > 0.0 && center.is_finite() && edge_x.is_finite() && edge_y.is_finite()).then(|| ParticleQuad2D {
-            ordinal: self.ordinal, center, edge_x, edge_y, color,
-            frame_index: config.flipbook.frame_index(self.start_offset, self.age, self.life, fixed_dt),
-        })
+        Self { generation, frame: 0, seed, phase: 0, running: true, stats: ParticleStats2D::default(), particles: Vec::new(), trace: Vec::new(), sub_rejections: [0; 2], sub_drops: 0 }
     }
 }
 
 #[cfg(test)]
 #[path = "simulation_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod sub_emitter_tests;
