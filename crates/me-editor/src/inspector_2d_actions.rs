@@ -48,6 +48,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_2d::inspector_ui_mask_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = groups::picker_entries(state, app, picker).or_else(|| fills::picker_entries(state, app, picker)) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
@@ -101,7 +102,7 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if crate::inspector_camera_follow_2d::actions::command(name, state, app) { return true; }
+    if crate::inspector_camera_follow_2d::actions::command(name, state, app) || crate::inspector_2d::inspector_ui_mask_actions::command(name, state, app) { return true; }
     if let Some(&id) = crate::inspector_2d::FOLDS.iter().find(|&&id| id == name) {
         if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
         return true;
@@ -421,6 +422,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
+    if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
     if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
         if let Some((_, Edit::Camera(Some(camera)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
             if app.world.get::<Camera3D>(entity).and_then(|original| original.pixel_perfect_2d) != camera.pixel_perfect_2d {

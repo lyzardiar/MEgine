@@ -20,10 +20,13 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
-    let source = source(state, image);
+    let mut source = source(state, image);
+    if mask_enabled && image.sprite_guid.is_none() && image.sprite_path.is_empty() {
+        source.label = "None (Unassigned — Mask Fail-Closed)".into();
+    }
     let row = canvas_binding_ui::property_row(tree, body, "UiImgSpritePickBtnRow", "Source Image");
     let chip = picker_field(tree, state, SPRITE, source.missing.then_some((ic::CIRCLE_X, pk::ERR)), &source.label,
         state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(SPRITE));
