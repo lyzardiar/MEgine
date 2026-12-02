@@ -5,6 +5,7 @@ use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::AnimatorController};
 use me_asset::{AnimationAssetIndex, ImporterKind};
 use me_base::AssetGuid;
+use me_platform::Vfs;
 use me_render::{SceneRenderer, sprite_assets::{LoadedSprite, SpriteAssets, SpriteReference}};
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
@@ -15,11 +16,11 @@ struct Motions<T> {
 }
 
 impl<T> Motions<T> {
-    fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, parse: impl FnOnce(&str) -> Result<T, String>) {
+    fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, read: impl FnOnce(&Path) -> Result<String, String>, parse: impl FnOnce(&str) -> Result<T, String>) {
         match index.resolve(guid, hint, importer) {
             Ok(path) => {
                 self.by_guid.entry(guid).or_insert_with(|| {
-                    let source = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+                    let source = read(path).map_err(|error| format!("{}: {error}", path.display()))?;
                     parse(&source)
                 });
             }
@@ -51,21 +52,35 @@ impl AnimationAssets2D {
     /// Load every configured motion and all states reachable from the default state. Asset
     /// failures remain attached to the frozen session so other motions can still run.
     pub fn load(world: &mut World, project: &Path) -> Result<Self, String> {
+        Self::load_with(world, || AnimationAssetIndex::scan(project), |path| std::fs::read_to_string(path).map_err(|error| error.to_string()))
+    }
+
+    /// Read Timeline clips and reachable Animator clips from a mounted payload.
+    /// Use sprite_references to preflight all current and future frame Sprites with the host resolver.
+    pub fn load_from_vfs(world: &mut World, vfs: &Vfs, mounted_paths: &[String]) -> Result<Self, String> {
+        Self::load_with(world, || AnimationAssetIndex::from_vfs(vfs, mounted_paths), |path| {
+            let path = path.to_str().ok_or("VFS 2D motion path is not UTF-8")?;
+            let bytes = vfs.read_bytes(path).map_err(|error| error.to_string())?;
+            String::from_utf8(bytes).map_err(|error| error.to_string())
+        })
+    }
+
+    fn load_with(world: &mut World, index: impl FnOnce() -> Result<AnimationAssetIndex, String>, read: impl Fn(&Path) -> Result<String, String>) -> Result<Self, String> {
         let drivers: Vec<_> = world.query::<&AnimationPlayer2D>().iter(world).map(|player| &player.driver)
             .filter(|driver| **driver != AnimationDriver2D::Unassigned).cloned().collect();
         if drivers.is_empty() { return Ok(Self::default()); }
-        let index = AnimationAssetIndex::scan(project)?;
+        let index = index()?;
         let mut assets = Self::default();
         for driver in drivers {
             match driver {
                 AnimationDriver2D::Unassigned => {}
-                AnimationDriver2D::Timeline(reference) => assets.load_clip(&index, &reference),
+                AnimationDriver2D::Timeline(reference) => assets.load_clip(&index, &reference, &read),
                 AnimationDriver2D::Animator(reference) => {
-                    assets.controllers.load(&index, reference.guid, &reference.path, ImporterKind::AnimatorController, |source| {
+                    assets.controllers.load(&index, reference.guid, &reference.path, ImporterKind::AnimatorController, &read, |source| {
                         ron::from_str::<AnimatorController>(source).map_err(|error| error.to_string())
                     });
                     if let Ok(controller) = assets.controller(&reference) {
-                        for clip in reachable_clips(controller) { assets.load_clip(&index, &clip); }
+                        for clip in reachable_clips(controller) { assets.load_clip(&index, &clip, &read); }
                     }
                 }
             }
@@ -73,11 +88,11 @@ impl AnimationAssets2D {
         Ok(assets)
     }
 
-    fn load_clip(&mut self, index: &AnimationAssetIndex, reference: &ClipRef) {
-        self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, |source| {
+    fn load_clip(&mut self, index: &AnimationAssetIndex, reference: &ClipRef, read: impl FnOnce(&Path) -> Result<String, String>) {
+        self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, read, |source| {
             let (clip, diagnostics) = AnimationClip2D::from_ron(source).map_err(|error| error.to_string())?;
             for diagnostic in diagnostics {
-                tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation track");
+                tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation clip entry");
             }
             Ok(clip)
         });
@@ -92,6 +107,10 @@ impl AnimationAssets2D {
 
     pub fn controller(&self, reference: &ControllerRef) -> Result<&AnimatorController, &str> {
         self.controllers.get(reference.guid, &reference.path)
+    }
+
+    pub(super) fn has_events(&self) -> bool {
+        self.clips.by_guid.values().any(|clip| clip.as_ref().is_ok_and(|clip| !clip.events.is_empty()))
     }
 
     pub fn sprite_references(&self) -> &BTreeSet<SpriteReference> { &self.sprite_references }
@@ -117,7 +136,9 @@ pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: imp
     references.into_iter().filter_map(|reference| sprites.validate_source(&reference).err().map(|error| (reference, error))).collect()
 }
 
-fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
+/// Enumerate clip references reachable from the default state by ordinary or Any State links.
+/// Path hints stay attached to each reference so build and runtime resolve the same inputs.
+pub fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
     let mut stack = vec![controller.default_state.as_str()];
     let mut reached = BTreeSet::new();
     let mut clips = Vec::new();
@@ -129,3 +150,6 @@ fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
     }
     clips
 }
+
+#[cfg(test)]
+mod vfs_tests;

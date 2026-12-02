@@ -5561,3 +5561,14 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+
+## 动画片段事件共享运行时与原夹具（`subtask_c108cf8a`）
+
+- 在 `59977ba` 上移植 `2b0d06e` 的 `crates/me-base/src/script_hooks.rs`、`crates/me-anim/src/anim2d/`、`crates/me-scene/src/animation_2d/`、Editor Timeline／Inspector／无头入口与原生 Player 事件入口。共享保留名覆盖基线已有的 3D 碰撞及触发器回调。场景归档文件未改动，仍为 `MSCENE30`。
+- `crates/me-asset/src/animation_index.rs` 按显式挂载清单索引动画侧车，沿用 GUID 优先级和冲突诊断。浏览器使用 `AnimationAssets2D::load_from_vfs(world: &mut World, vfs: &Vfs, mounted_paths: &[String]) -> Result<Self, String>`，再通过 `sprite_references()` 预检 Timeline 和 Animator 可达片段中的未来帧。缺失片段错误留在对应引用，其他片段仍可加载。
+- `assets/animation-clip-events/` 的 23 对资产与侧车逐文件一致，目录树为 `1d979cc0b57d281d87dee0c894b0d467250468db`。保留 `scripts/{animation_event_truth,verify-animation-events,run-animation-event-verification}.py` 原有离屏对账入口。
+- 本次快检中，`cargo test --locked -q -p me-anim --lib anim2d` 37 项通过，`cargo test --locked -q -p me-asset --test animation_index_vfs` 1 项通过。对账器 `python -B scripts/verify-animation-events.py --self-test`、资产配对检查、架构检查和暂存差异检查均退出 0。用 `8d91477` 的脚本增量及源方法索引临时组合，`cargo check --locked -q -p me-editor --message-format=short` 与 `cargo check --locked -q -p me-player --message-format=short` 均退出 0。
+- 基线独立故障可用 `cargo test --locked -q -p me-asset --lib animation_index` 复现。音频测试 `crates/me-asset/src/cooker/audio/tests.rs:299` 读取私有字段 `CookCache::root`，编译报 E0616，需用现有 `root()` 访问器。动画索引的独立集成用例已通过。
+- Editor 方法拾取还依赖 `RawJsSourceLoader::{event_methods,event_source_path}`。截至 `8d91477`，脚本候选已有事件派发。脚本负责人需补入 `2b0d06e` 的 `crates/me-script/src/loader.rs` 增量与 `crates/me-script/src/loader/event_methods.rs`，合并后用 `cargo check --locked -p me-editor --message-format=short` 复核。
+- 待集成批次合并同批脚本、浏览器和 CLI 接线，在同一固定候选用 `crew-build -- python -B scripts/run-animation-event-verification.py --editor <Editor> --player <Player>` 执行九类场景、Edit 零副作用及 G1／G2 双端逐行对账。另验三端打包与浏览器未来帧预载，风险点是事件派发接口、场景启动顺序和构建载荷完整性。

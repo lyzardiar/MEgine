@@ -1,0 +1,10 @@
+(
+    version: 1,
+    name: "CombatAttack", ticks_per_second: 60, duration_ticks: 30, wrap_mode: Once,
+    tracks: [],
+    events: [
+        (tick: 0, slot: 0, function: "onAttackStart", param: None),
+        (tick: 12, slot: 2, function: "onAttackHit", param: None),
+        (tick: 30, slot: 0, function: "onAttackEnd", param: None),
+    ],
+)

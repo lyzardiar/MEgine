@@ -149,6 +149,11 @@ impl EditorInputController {
             }
             if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
+            if ctrl && code == Some(KeyCode::KeyS) && crate::timeline_2d_actions::events::has_field_focus(state) {
+                crate::inspector_2d_actions::commit_field(state, app);
+                crate::timeline_2d_actions::command("Btn_Tl2dSave", state, app);
+                return;
+            }
             match code {
                 Some(KeyCode::KeyA) if ctrl && state.focused_input == FocusedInput::InspectorCanvas => {
                     state.canvas_replace_draft = true;
@@ -414,6 +419,7 @@ impl EditorInputController {
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
+        if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
         if self.cancel_scene_handles(state, app) { return true; }

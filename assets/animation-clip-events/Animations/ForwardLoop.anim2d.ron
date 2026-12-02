@@ -1,0 +1,21 @@
+(
+    version: 1,
+    name: "ForwardLoop", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1)),
+            (tick: 15, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 2)),
+            (tick: 30, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 3)),
+            (tick: 45, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 4)),
+        ])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.25), (tick: 30, value: 0.75), (tick: 60, value: 1.0)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (0.0, 0.0)), (tick: 30, value: (24.0, 12.0)), (tick: 60, value: (48.0, 24.0))])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "onClipStart", param: String("boot")),
+        (tick: 15, slot: 0, function: "onComboWindow", param: Int(2)),
+        (tick: 15, slot: 0, function: "onComboWeight", param: Float(0.75)),
+        (tick: 30, slot: 2, function: "onBannerPulse", param: Bool(true)),
+        (tick: 60, slot: 0, function: "onClipTail", param: None),
+    ],
+)

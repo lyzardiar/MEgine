@@ -1,0 +1,57 @@
+(
+    schema_version: 24,
+    name: "LargeStepSpeed4",
+    entities: [
+        (
+            stable_id: 490, name: "Camera", tag: "", parent_id: None, sibling_index: 0, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.055, 0.070, 0.100, 1.0), active: true,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 20)),
+            )),
+        ),
+        (
+            stable_id: 501, name: "PlayerHost", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            animation_player_2d: Some((
+                driver: Timeline((guid: ((178, 172, 47, 193, 69, 23, 90, 12, 133, 83, 46, 109, 105, 56, 189, 129)), path: "assets/animation-clip-events/Animations/ForwardLoop.anim2d.ron")),
+                enabled: true, play_on_awake: true, speed: 4.0,
+                bindings: [(slot: 1, target: Entity(510)), (slot: 2, target: Entity(520))],
+            )),
+            scripts: [
+                (slot_id: 1, enabled: true, script_guid: Some(((216, 119, 241, 117, 121, 67, 88, 64, 188, 52, 32, 254, 105, 69, 92, 66))), script_path: "assets/animation-clip-events/Scripts/PlayerEvents.js", fields: [(name: "pause_on_combo", value: Bool(false))]),
+                (slot_id: 2, enabled: true, script_guid: Some(((233, 102, 248, 186, 47, 255, 91, 168, 143, 254, 32, 218, 132, 147, 80, 244))), script_path: "assets/animation-clip-events/Scripts/EventControl.js", fields: [(name: "replay_step", value: I32(-1)), (name: "resume_step", value: I32(-1)), (name: "force_attack_step", value: I32(-1))]),
+            ],
+        ),
+        (
+            stable_id: 510, name: "HeroSprite", tag: "", parent_id: Some(501), sibling_index: 0, active: true,
+            translation: (-2.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 2.0, 1.0),
+            sprite: Some((sprite_guid: Some(((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49))), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1, draw_mode: Simple, light_mode: Unlit)),
+        ),
+        (
+            stable_id: 500, name: "HudCanvas", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ScaleWithScreenSize, reference_resolution: (320.0, 180.0), match_width_or_height: 0.5)),
+        ),
+        (
+            stable_id: 520, name: "HudBanner", tag: "", parent_id: Some(500), sibling_index: 0, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.65), anchor_max: (0.5, 0.65), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (72.0, 18.0))),
+            ui_image: Some((sprite_guid: Some(((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49))), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0), raycast_target: false)),
+            scripts: [(slot_id: 1, enabled: true, script_guid: Some(((15, 35, 40, 149, 203, 210, 82, 240, 149, 249, 252, 101, 13, 55, 243, 118))), script_path: "assets/animation-clip-events/Scripts/BannerEvents.js", fields: [])],
+        ),
+        (
+            stable_id: 598, name: "Guard_StatusText", tag: "", parent_id: Some(500), sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.86), anchor_max: (0.5, 0.86), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (288.0, 20.0))),
+            ui_text: Some((text: "Guard:CleanInit", font_size: 12.0, h_align: Center, wrap: false, raycast_target: false)),
+        ),
+        (
+            stable_id: 599, name: "Status_EventText", tag: "", parent_id: Some(500), sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.5, 0.13), anchor_max: (0.5, 0.13), pivot: (0.5, 0.5), anchored_position: (0.0, 0.0), size_delta: (288.0, 20.0))),
+            ui_text: Some((text: "Edit:Ready", font_size: 12.0, h_align: Center, wrap: false, raycast_target: false)),
+        ),
+    ],
+)
