@@ -51,6 +51,8 @@ pub enum ScriptAnimationEventSlotOutcome {
 pub struct ScriptAnimationEventSlotResult {
     pub slot_index: usize,
     pub slot_id: u32,
+    /// The generation resolved for this dispatch, when the slot is tracked in Play.
+    pub generation: Option<u64>,
     pub outcome: ScriptAnimationEventSlotOutcome,
 }
 
