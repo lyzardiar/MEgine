@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn canvas_link_dispatches_root_then_entity_once_in_slot_id_order() {
+fn canvas_link_dispatches_root_then_entity_once_in_slot_order() {
     let project = Project::new();
     project.write("assets/root.js", r#"
         export default { recordLink(ctx, id, span, count) {
@@ -27,12 +27,12 @@ fn canvas_link_dispatches_root_then_entity_once_in_slot_id_order() {
 
     assert!(!dispatch_canvas_link_click(&mut app.world, canvas, entity, "Quest_北", 0, u32::MAX, Some("recordLink")));
     assert_eq!(trace(&mut app.world), [
-        "root:2:Quest_北:0:4294967295", "root:7:Quest_北:0:4294967295",
-        "entity:3:Quest_北:0:4294967295", "entity:9:Quest_北:0:4294967295",
+        "root:7:Quest_北:0:4294967295", "root:2:Quest_北:0:4294967295",
+        "entity:9:Quest_北:0:4294967295", "entity:3:Quest_北:0:4294967295",
     ]);
 
     assert!(!dispatch_canvas_link_click(&mut app.world, entity, entity, "Quest_北", 1, 2, Some("onCanvasLinkClick")));
-    assert_eq!(trace(&mut app.world), ["entity:3:Quest_北:1:2", "entity:9:Quest_北:1:2"]);
+    assert_eq!(trace(&mut app.world), ["entity:9:Quest_北:1:2", "entity:3:Quest_北:1:2"]);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn canvas_link_rolls_back_faulting_slots_and_continues_to_healthy_slots() {
     let mut app = app();
     let canvas = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/bad_root.js")], 2)).id();
     let entity = app.world.spawn((TestScene::new("Link", 10), LocalTransform::IDENTITY, ScriptComponents::from_slots(
-        vec![slot(2, "assets/healthy.js"), slot(1, "assets/bad_link.js")], 3,
+        vec![slot(2, "assets/bad_link.js"), slot(1, "assets/healthy.js")], 3,
     ))).id();
     app.world.get_mut::<TestScene>(entity).unwrap().text = "original".into();
     begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
@@ -69,7 +69,7 @@ fn canvas_link_rolls_back_faulting_slots_and_continues_to_healthy_slots() {
     assert_eq!(entries[0].fault_kind, Some(ScriptFaultKind::RuntimeException));
     assert!(entries[0].message.contains("root failed"));
     assert_eq!(entries[1].origin.hook, "onCanvasLinkClick");
-    assert_eq!(entries[1].origin.slot_id, Some(1));
+    assert_eq!(entries[1].origin.slot_id, Some(2));
     assert!(entries[1].message.contains("link failed"));
     assert_eq!(entries[2].message, "quest:original:0");
     assert_eq!(app.world.get::<TestScene>(entity).unwrap().text, "original");

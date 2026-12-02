@@ -348,9 +348,7 @@ impl PlaySession {
     fn call_entity_hooks(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         let mut handled = false;
         let hook = args.hook();
-        let mut keys: Vec<_> = self.order.iter().copied().filter(|key| key.0 == entity).collect();
-        if matches!(args, SlotArgs::LinkClick { .. }) { keys.sort_unstable_by_key(|key| key.1); }
-        for key in keys {
+        for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
             let slot = &self.slots[&key];
             if !slot.status.currently_enabled || hook.is_some_and(|hook| !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(hook))) { continue; }
             handled = true;
