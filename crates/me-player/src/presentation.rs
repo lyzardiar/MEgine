@@ -10,7 +10,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::UiImage;
-use me_ui_bridge::CanvasRuntime;
+use me_ui_bridge::{CanvasFontAssets, CanvasRuntime};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,7 +24,7 @@ pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm
 pub struct Presentation {
     renderer: SceneRenderer,
     sprites: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>,
-    text: Option<GlyphAtlas>,
+    text: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
     assets: Option<Result<SpriteAssets, String>>,
     project: PathBuf,
@@ -37,7 +37,7 @@ pub struct SpriteSample {
 
 impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
-        let mut renderer = SceneRenderer::new(gpu, format);
+        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
         me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, Some(&mut renderer)).map_err(|error| error.to_string())?;
         SpriteRigAssets2D::prepare_player(&mut app.world, project, me_scene::scene_record_id).map_err(|faults| {
@@ -92,7 +92,15 @@ impl Presentation {
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
         AnimationRuntime2D::begin(&mut app.world, animations);
-        Ok(Self { renderer, sprites, text: None, primitives: Vec::new(), assets, project: project.to_path_buf() })
+        let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
+        if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
+        let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Player Canvas font index is unavailable");
+            me_asset::FontAssetIndex::default()
+        });
+        let mut text = GlyphAtlas::new(&gpu, 2048);
+        app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
+        Ok(Self { renderer, sprites, text, primitives: Vec::new(), assets, project: project.to_path_buf() })
     }
 
     /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
@@ -107,13 +115,14 @@ impl Presentation {
 
     fn prepare_canvas(&mut self, app: &App, gpu: &GpuDevice) {
         let canvas = app.world.resource::<CanvasRuntime>();
+        let frame = canvas.frame();
         self.primitives.clear();
-        if canvas.frame().nodes.is_empty() {
+        if frame.nodes.is_empty() {
             return;
         }
-        let atlas = self.text.get_or_insert_with(|| GlyphAtlas::new(gpu, 2048));
+        frame.prepare_font_atlas(gpu, &mut self.text);
         let sprites = &self.sprites;
-        canvas.frame().with_layout_text(|text| canvas.append_primitives(&app.world, gpu, atlas, text, |guid, path, slice_id| {
+        frame.with_layout_text(|text| canvas.append_primitives(&app.world, gpu, &mut self.text, text, |guid, path, slice_id| {
             sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).map(|sample| sample.sprite.texture)
         }, &mut self.primitives));
     }
@@ -137,13 +146,13 @@ impl Presentation {
 
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         Ok(self.renderer.render_frame_with_draws(app.world.resource::<ExtractedScene>(), target, canvas))
     }
 
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         self.renderer.render_headless_capture_with_draws(app.world.resource::<ExtractedScene>(), width, height, canvas)
             .map_err(|err| format!("capture {width}x{height}: {err}"))
     }
@@ -164,7 +173,7 @@ impl Presentation {
     pub fn freeze_frame(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2]) -> Result<FrozenFrameSession, String> {
         if size.contains(&0) { return Err(format!("Frame Debugger requires a nonzero render target ({}x{})", size[0], size[1])); }
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.text.as_ref() };
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         FrozenFrameSession::capture(FrameCaptureInput {
             gpu, renderer: &mut self.renderer, overlay_renderer: None, overlay: None, scene: app.world.resource::<ExtractedScene>(),
             canvas, target: FrameDebugTarget::GameView, size, format: HEADLESS_FORMAT,

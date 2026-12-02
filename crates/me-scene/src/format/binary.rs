@@ -3,7 +3,8 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE29";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE30";
+const SCENE_BIN_MAGIC_V29: &[u8; 8] = b"MSCENE29";
 const SCENE_BIN_MAGIC_V28: &[u8; 8] = b"MSCENE28";
 const SCENE_BIN_MAGIC_V27: &[u8; 8] = b"MSCENE27";
 pub(super) const SCENE_BIN_MAGIC_V26: &[u8; 8] = b"MSCENE26";
@@ -49,6 +50,9 @@ pub fn encode_scene_bin(scene: &SceneAsset) -> Result<Vec<u8>, SceneFormatError>
 
 pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
     let bytes = std::fs::read(path)?;
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V29) {
+        return upgrade_scene(legacy::decode_bin_v29(payload)?);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V28) {
         return upgrade_scene(legacy::decode_bin_v28(payload)?);
     }
@@ -59,12 +63,14 @@ pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
         return upgrade_scene(legacy::decode_bin_v26(payload)?);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V25) {
-        let scene = match (legacy::decode_bin_v25(payload), legacy::decode_bin_v25_audio(payload)) {
-            (Ok(scene), Err(_)) | (Err(_), Ok(scene)) => scene,
-            (Ok(scene), Ok(audio)) if scene == audio => scene,
-            (Ok(_), Ok(_)) => return Err(SceneFormatError::Binary("ambiguous MSCENE25 scene layout".into())),
-            (Err(original), Err(_)) => return Err(original),
-        };
+        let original = legacy::decode_bin_v25(payload);
+        let audio = legacy::decode_bin_v25_audio(payload).ok();
+        let fonts = legacy::decode_bin_v25_font(payload).ok();
+        let mut variants = audio.into_iter().chain(fonts).chain(original.as_ref().ok().cloned());
+        let Some(scene) = variants.next() else { return upgrade_scene(original?); };
+        if variants.any(|other| other != scene) {
+            return Err(SceneFormatError::Binary("ambiguous MSCENE25 scene layout".into()));
+        }
         return upgrade_scene(scene);
     }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V24) {

@@ -84,6 +84,7 @@ struct HierNode {
     type_tags: &'static str,
     badge: Option<(String, [f32; 4])>,
     camera_follow_badge: bool,
+    font_issue: bool,
     lighting_badges: crate::lighting_2d_panel::Badges,
     group_badge: Option<(String, [u32; 3])>,
     controls: Vec<(&'static str, [u32; 3])>,
@@ -177,7 +178,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -454,6 +455,7 @@ fn build_entity_row(
         tree.add_child(r, t);
         if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
         for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
+        if n.font_issue { crate::inspector_canvas_controls::badge(tree, r, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
         if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, r); }
         crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);
         if n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
@@ -497,6 +499,7 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
             "hdr" | "exr" => (ic::SUN, pk::IC_LIGHT),
             "rs" | "js" | "mjs" | "ts" => (ic::FILE_CODE_2, pk::OK),
             "ron" | "json" | "toml" | "md" => (ic::FILE_TEXT, pk::TEXT),
+            "ttf" | "otf" | "ttc" | "otc" => ('\u{e197}', pk::IC_FONT),
             "wav" | "ogg" => (ic::MUSIC, pk::IC_AUDIO),
             _ => (ic::FILE, pk::MUTED),
         }

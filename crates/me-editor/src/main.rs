@@ -29,6 +29,11 @@ mod control_actions;
 mod controls;
 mod controls_ctx;
 mod dock_host;
+mod font_importer;
+mod font_settings_ui;
+mod font_watcher;
+mod headless_font_assets;
+mod inspector_font_ui;
 mod game_input;
 mod game_nav_bridge;
 mod gizmo_drag;
@@ -163,6 +168,7 @@ pub(crate) use viewport_scene::{ViewportSceneSlot, build_viewport_scene, collect
 pub(crate) fn build_editor_app(headless_audio: bool) -> App {
     let mut app = build_editor_shell_app(headless_audio);
     populate_default_scene(&mut app);
+    font_watcher::mount(&mut app);
     app
 }
 
@@ -463,6 +469,7 @@ impl NativeEditorRunner {
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
                     let cpu_t0 = Instant::now();
+                    font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
                     self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
@@ -490,6 +497,7 @@ impl NativeEditorRunner {
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     let (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
+                    comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
@@ -558,6 +566,10 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_font_assets::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_frame_debugger::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Frame Debugger verification failed: {error}");

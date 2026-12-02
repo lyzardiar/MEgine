@@ -1,16 +1,18 @@
 //! Focused text editing, callbacks and caret geometry shared by both hosts.
 
 use crate::canvas_actions::named_target;
-use crate::{CanvasFrame, CanvasNode, CanvasReceiver};
+use crate::canvas_font::CanvasTextGeometry;
+use crate::{CanvasFrame, CanvasNode, CanvasReceiver, CanvasRuntime};
 use bevy_ecs::prelude::*;
 use me_base::Vec2;
 use me_platform::{KeyCode, Modifiers};
-use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText, UiTextAlignV};
+use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText};
 use me_script::call_canvas_global_input;
 use me_ui::rect_layout::{clip_bounds, intersect_rect};
-use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditLayout, TextEditOptions, TextMove};
-use me_ui::{CanvasTextLayout, FontKind, TextAlign, TextAlignV, TextEngine, TextRun, UiRect};
+use me_ui::text_edit::{CARET_BLINK_INTERVAL_MS, TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
+use me_ui::{CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +48,32 @@ pub struct CanvasTextResult {
     pub clipboard: Option<String>,
 }
 
+/// Current input geometry and committed value for host checkpoints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasInputState {
+    pub text_entity: Entity,
+    pub placeholder_entity: Option<Entity>,
+    pub focused: bool,
+    pub composing: bool,
+    pub password: bool,
+    pub mask: Option<char>,
+    /// Password values are omitted.
+    pub committed_text: Option<String>,
+    pub caret_index: Option<usize>,
+    pub selection: Option<Range<usize>>,
+    /// Stable window-pixel bounds, independent of the caret blink phase.
+    pub caret: Option<UiRect>,
+    pub selection_rects: Vec<UiRect>,
+    pub preedit_underlines: Vec<UiRect>,
+    pub scroll_x: f32,
+}
+
+impl CanvasRuntime {
+    pub fn input_state(&self, world: &World, owner: Entity) -> Option<CanvasInputState> {
+        self.inputs.state(self.frame(), world, owner)
+    }
+}
+
 struct FocusedInput {
     receiver: CanvasReceiver,
     snapshot: String,
@@ -59,10 +87,12 @@ struct FocusedInput {
 pub(crate) struct InputVisual {
     pub owner: Entity,
     pub password: bool,
+    mask: Option<char>,
     pub text: String,
     pub layout: CanvasTextLayout,
     pub scroll_x: f32,
     geometry: Option<TextEditLayout>,
+    text_space: CanvasTextGeometry,
     rect: UiRect,
     caret: Option<UiRect>,
     pub selections: Vec<UiRect>,
@@ -72,28 +102,27 @@ pub(crate) struct InputVisual {
 impl InputVisual {
     fn new(frame: &CanvasFrame, owner: Entity, node: &CanvasNode, text: &UiText, field: &UiInputField, focus: Option<&mut FocusedInput>, engine: &mut TextEngine) -> Self {
         let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
-        let single_line = field.line_type == InputLineType::SingleLine;
-        let vertical = match text.v_align {
-            UiTextAlignV::Top => TextAlignV::Top,
-            UiTextAlignV::Middle => TextAlignV::Middle,
-            UiTextAlignV::Bottom => TextAlignV::Bottom,
-        };
-        let layout = CanvasTextLayout { line_height_scale: text.line_height_scale, vertical, wrap: !single_line, pixel_perfect: node.pixel_perfect };
+        let text_space = CanvasTextGeometry::new(frame, node, rect);
+        let layout = input_text_layout(text, field, node.pixel_perfect);
         let password = field.content_type == InputContentType::Password;
-        let bullet = password && engine.supports_password_bullet(FontKind::Sans);
-        let default_edit = TextEdit::default();
-        let edit = focus.as_ref().map_or(&default_edit, |focus| &focus.edit);
-        let display = edit.display(&field.text, options(field).content_type, bullet);
-        let mut visual = Self { owner, password, text: display.text, layout, scroll_x: 0.0, geometry: None, rect, caret: None, selections: Vec::new(), underlines: Vec::new() };
+        let query = frame.font_query(Some(node.entity));
+        let (display, mask) = input_display(field, focus.as_ref().map(|focus| &focus.edit), engine, query);
+        let mut visual = Self { owner, password, mask, text: display.text, layout, scroll_x: 0.0, geometry: None, text_space, rect, caret: None, selections: Vec::new(), underlines: Vec::new() };
         if let Some(focus) = focus {
-            let run = TextRun { text: &visual.text, font_size: text.font_size * node.target_scale_y, font: FontKind::Sans, color: text.color, rect, clip: clip_bounds(rect), align: TextAlign::Left, ellipsis: false };
-            let geometry = engine.layout_canvas_edit_text(run, layout);
-            focus.scroll_x = if single_line { geometry.horizontal_scroll(display.caret, focus.scroll_x, rect) } else { 0.0 };
+            let font_size = if text_space.logical { text.font_size } else { text.font_size * node.target_scale_y };
+            let shape = text_space.shape;
+            let run = TextRun { text: &visual.text, font_size, font: FontKind::Sans, color: text.color, rect: shape, clip: clip_bounds(shape), align: TextAlign::Left, ellipsis: false };
+            let geometry = engine.layout_canvas_edit_text_with_fonts(run, CanvasTextStyle { layout, fonts: query });
+            let scale_x = text_space.scale[0];
+            focus.scroll_x = if !layout.wrap { geometry.horizontal_scroll(display.caret, focus.scroll_x / scale_x, shape) * scale_x } else { 0.0 };
             visual.scroll_x = focus.scroll_x;
-            let scale_x = if node.legacy { frame.roots[node.root_index].layout.target_scale()[0] } else { 1.0 };
-            let shift = |mut decoration: UiRect| { decoration.x -= focus.scroll_x; decoration };
+            let shift = |decoration| {
+                let mut rect = text_space.to_paint(decoration);
+                rect.x -= focus.scroll_x;
+                rect
+            };
             visual.caret = geometry.caret_rect(display.caret).map(|mut caret| {
-                caret.width *= scale_x;
+                if node.legacy && !text_space.logical { caret.width *= frame.roots[node.root_index].layout.target_scale()[0]; }
                 shift(caret)
             });
             visual.selections = geometry.selection_rects(display.selection).into_iter().map(shift).collect();
@@ -116,7 +145,6 @@ pub(crate) struct CanvasInputFields {
     history: HashMap<Entity, CanvasInputHistory>,
     pub visuals: HashMap<Entity, InputVisual>,
     pub placeholder_opacity: HashMap<Entity, f32>,
-    engine: Option<TextEngine>,
 }
 
 impl CanvasInputFields {
@@ -127,6 +155,28 @@ impl CanvasInputFields {
         let display = focus.edit.display(text, me_ui::text_edit::InputContentType::Standard, false);
         let preedit: String = display.text.chars().skip(display.preedit.start).take(display.preedit.len()).collect();
         (Some(focus.edit.caret()), preedit)
+    }
+
+    pub(crate) fn layout_display(&self, owner: Entity, field: &UiInputField, engine: &mut TextEngine, query: CanvasFontQuery<'_>) -> String {
+        let edit = self.focus.as_ref().filter(|focus| focus.receiver.entity == owner && field.interactable && !field.read_only).map(|focus| &focus.edit);
+        input_display(field, edit, engine, query).0.text
+    }
+
+    fn state(&self, frame: &CanvasFrame, world: &World, owner: Entity) -> Option<CanvasInputState> {
+        let field = world.get::<UiInputField>(owner)?;
+        let text_entity = CanvasBindingSlot::InputText.resolve(world, owner).ok()?;
+        let visual = self.visuals.get(&text_entity).filter(|visual| visual.owner == owner)?;
+        let node = frame.node(text_entity)?;
+        let focus = self.focus.as_ref().filter(|focus| focus.receiver.entity == owner);
+        let project = |rect| intersect_rect(rect, visual.rect).and_then(|rect| frame.clipped_paint_rect(node, rect));
+        Some(CanvasInputState {
+            text_entity, placeholder_entity: CanvasBindingSlot::InputPlaceholder.resolve(world, owner).ok(),
+            focused: focus.is_some(), composing: focus.is_some_and(|focus| focus.edit.is_composing()), password: visual.password, mask: visual.mask,
+            committed_text: (!(visual.password || field.content_type == InputContentType::Password)).then(|| field.text.clone()),
+            caret_index: focus.map(|focus| focus.edit.caret()), selection: focus.map(|focus| focus.edit.selection()),
+            caret: visual.caret.and_then(project), selection_rects: visual.selections.iter().copied().filter_map(project).collect(),
+            preedit_underlines: visual.underlines.iter().copied().filter_map(project).collect(), scroll_x: visual.scroll_x,
+        })
     }
 
     pub fn composing(&self) -> bool { self.focus.as_ref().is_some_and(|focus| focus.edit.is_composing()) }
@@ -176,8 +226,7 @@ impl CanvasInputFields {
             }
             let Ok(entity) = CanvasBindingSlot::InputText.resolve(world, node.entity) else { continue };
             let (Some(text_node), Some(text)) = (frame.node(entity), world.get::<UiText>(entity)) else { continue };
-            let engine = self.engine.get_or_insert_with(TextEngine::new);
-            let visual = InputVisual::new(frame, node.entity, text_node, text, field, focus, engine);
+            let visual = frame.with_layout_text(|engine| InputVisual::new(frame, node.entity, text_node, text, field, focus, engine));
             self.visuals.insert(entity, visual);
         }
     }
@@ -219,7 +268,7 @@ impl CanvasInputFields {
             let node = frame.node(text_entity)?;
             let point = frame.window_to_local(text_entity, position)?;
             let [x, y] = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
-            visual.geometry.as_ref()?.hit_test([x + scroll, y])
+            visual.geometry.as_ref()?.hit_test(visual.text_space.to_shape([x + scroll, y]))
         })();
         if let Some(focus) = self.focus.as_mut().filter(|focus| focus.receiver == receiver) {
             focus.scroll_x = scroll;
@@ -410,6 +459,16 @@ pub(crate) fn input_valid(frame: &CanvasFrame, world: &World, receiver: CanvasRe
 
 pub(crate) fn input_text_opacity(field: &UiInputField, enabled: bool) -> f32 {
     if enabled { 1.0 } else { field.disabled_color[3].clamp(0.0, 1.0) }
+}
+
+pub(crate) fn input_text_layout(text: &UiText, field: &UiInputField, pixel_perfect: bool) -> CanvasTextLayout {
+    CanvasTextLayout { wrap: field.line_type != InputLineType::SingleLine, ..crate::canvas_content_fit::canvas_text_layout(text, pixel_perfect) }
+}
+
+pub(crate) fn input_display(field: &UiInputField, edit: Option<&TextEdit>, engine: &mut TextEngine, query: CanvasFontQuery<'_>) -> (TextEditDisplay, Option<char>) {
+    let mask = (field.content_type == InputContentType::Password).then(|| if engine.supports_canvas_password_bullet(FontKind::Sans, query) { '•' } else { '*' });
+    let display = edit.unwrap_or(&TextEdit::default()).display(&field.text, options(field).content_type, mask == Some('•'));
+    (display, mask)
 }
 
 fn options(field: &UiInputField) -> TextEditOptions {

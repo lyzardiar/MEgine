@@ -12,6 +12,7 @@ use winit::window::Window;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextOwner {
     Editor(FocusedInput),
+    FontPanel(&'static str),
     Game(Entity),
 }
 
@@ -61,7 +62,8 @@ impl EditorState {
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
-        (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input))
+        crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel)
+            .or_else(|| (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input)))
     }
 
     pub(crate) fn game_window_focus(&mut self, app: &mut App, focused: bool) {
@@ -101,7 +103,7 @@ impl EditorState {
                     Ime::Enabled => unreachable!(),
                 }
             }
-            Some(TextOwner::Editor(_)) => match event {
+            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
                 Ime::Preedit(text, _) => self.ime_preedit = text,
                 Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),
                 Ime::Disabled => self.ime_preedit.clear(),
@@ -139,8 +141,8 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::Editor(_)) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::Editor(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
+            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) if editor_anchor.is_some() => editor_anchor,
+            Some(TextOwner::Editor(_) | TextOwner::FontPanel(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));

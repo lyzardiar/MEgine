@@ -191,6 +191,7 @@ impl EditorState {
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene",
             Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
+            Some(AssetFavorite::AllFonts) => crate::font_importer::supported(&e.ext),
             Some(AssetFavorite::AllScripts) => script(e),
             Some(AssetFavorite::AllAudio) => audio(e),
             None => true,
@@ -203,6 +204,7 @@ impl EditorState {
             AssetTypeFilter::Scenes => !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"),
             AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
+            AssetTypeFilter::Fonts => !e.is_dir && crate::font_importer::supported(&e.ext),
             AssetTypeFilter::Audio => !e.is_dir && audio(e),
         };
         if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
@@ -237,6 +239,8 @@ impl EditorState {
         self.focused_input = FocusedInput::None;
         let Some(old_path) = self.rename_asset_path.take() else { return };
         let mut new_name = self.asset_rename_draft.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        if let Some(ext) = old_path.extension().and_then(|ext| ext.to_str()).filter(|ext| crate::font_importer::supported(ext))
+            && !new_name.is_empty() && Path::new(&new_name).extension().is_none() { new_name.push('.'); new_name.push_str(ext); }
         if new_name.is_empty() {
             return;
         }
@@ -274,6 +278,7 @@ impl EditorState {
                     self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     self.active_scene_path = Some(path);
                 }
+                if crate::font_importer::recognizes(&old_path) { self.font_import.renamed(&old_path, &new_path); self.font_watcher.request(); }
                 self.selected_asset = Some(new_path.clone());
                 self.refresh_assets();
                 if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }

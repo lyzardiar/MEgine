@@ -105,7 +105,7 @@ impl From<ScalerV4> for CanvasScaler {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum TextAlignHV4 {
     Left,
     Center,
@@ -122,7 +122,7 @@ impl From<TextAlignHV4> for UiTextAlignH {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) enum TextAlignVV4 {
     Top,
     Middle,
@@ -139,7 +139,7 @@ impl From<TextAlignVV4> for UiTextAlignV {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) struct TextV4 {
     text: String,
     font_size: f32,
@@ -156,6 +156,7 @@ impl From<TextV4> for UiText {
         Self {
             text: old.text, font_size: old.font_size, line_height_scale: old.line_height_scale, color: old.color,
             h_align: old.h_align.into(), v_align: old.v_align.into(), wrap: old.wrap, raycast_target: old.raycast_target,
+            font: None, fallback_fonts: Vec::new(),
         }
     }
 }

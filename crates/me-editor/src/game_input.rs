@@ -353,6 +353,9 @@ impl crate::NativeEditorRunner {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }

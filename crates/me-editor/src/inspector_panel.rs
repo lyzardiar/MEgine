@@ -84,6 +84,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if me_asset::TileAsset::is_asset_path(asset_path) {
             return crate::sprite_importer::tile_normal::build(tree, state, asset_path, w, h);
         }
+        if crate::font_importer::recognizes(asset_path) { return crate::font_importer::build(tree, app, state, asset_path, w, h); }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 

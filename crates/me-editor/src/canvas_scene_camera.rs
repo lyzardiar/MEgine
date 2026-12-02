@@ -6,8 +6,7 @@ use me_ecs::World;
 use me_gpu::{OrderedPrimitive, OrderedQuad, OrientedClip};
 use me_render::FrameCamera;
 use me_scene::{CanvasRenderMode, UiCanvas};
-use me_ui::rect_layout::clip_bounds;
-use me_ui::{FontKind, TextRun, UiRect};
+use me_ui::UiRect;
 use me_ui_bridge::{CanvasFrame, CanvasPrimitive, CanvasRoot, CanvasRuntime, CanvasSprite};
 
 #[derive(Clone, Copy, Debug)]
@@ -136,9 +135,8 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
                 emit(sprite.isolate_sampling(quad, source, sample));
             }
             CanvasPrimitive::MissingSprite => emit(OrderedQuad::missing_sprite(rect, clip).with_opacity(node.effective_group.effective_alpha)),
-            CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
-                let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
-                resources.text.emit_canvas_text(resources.gpu, resources.atlas, run, layout, &mut glyphs);
+            CanvasPrimitive::Text { .. } => {
+                frame.emit_command_text(resources.gpu, resources.atlas, &command, &mut glyphs);
                 for glyph in glyphs.drain(..) { emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip)); }
             }
         }

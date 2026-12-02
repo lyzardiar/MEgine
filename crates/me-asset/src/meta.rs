@@ -26,9 +26,10 @@ pub enum ImporterKind {
     RuleTile,
     SpriteRig2D,
     Prefab,
+    Font,
 }
 
-pub(crate) const ASSET_META_SCHEMA_VERSION: u32 = 2;
+pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[rkyv(compare(PartialEq), derive(Debug))]
@@ -248,6 +249,8 @@ pub struct AssetMeta {
     pub sprite: SpriteImportSettings,
     #[serde(default, skip_serializing_if = "AudioImportSettings::is_default")]
     pub audio: AudioImportSettings,
+    #[serde(default, skip_serializing_if = "crate::FontImportSettings::is_default")]
+    pub font: crate::FontImportSettings,
 }
 
 impl AssetMeta {
@@ -264,6 +267,7 @@ impl AssetMeta {
             texture,
             sprite: SpriteImportSettings::default(),
             audio: AudioImportSettings::default(),
+            font: crate::FontImportSettings::default(),
         }
     }
 
@@ -278,6 +282,7 @@ impl AssetMeta {
     }
 
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if importer == ImporterKind::Font { return Ok(crate::font::import_path(asset_path, rel_path, None)?.0); }
         let sidecar = Self::sidecar_path(asset_path);
         if sidecar.is_file() {
             return Self::read(asset_path, rel_path, importer);
@@ -289,6 +294,7 @@ impl AssetMeta {
 
     /// Read an existing sidecar while retaining the old GUID-only formats.
     pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if importer == ImporterKind::Font { return Ok(crate::font::read_sidecar(asset_path, rel_path)?); }
         let text = std::fs::read_to_string(Self::sidecar_path(asset_path))?;
         Self::parse(&text, rel_path, importer)
     }

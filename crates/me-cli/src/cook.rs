@@ -4,6 +4,7 @@ mod sources;
 
 use crate::audio_assets::{self, CookedAudio};
 use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
+use crate::font_pack::FontPack;
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_sprite,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite_readonly, load_cooked_mesh, load_cooked_texture,
@@ -23,6 +24,10 @@ use sources::{SourceItem, collect_sources};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct CookSummary {
+    #[serde(default)]
+    pub fonts_packaged: usize,
+    #[serde(default)]
+    pub font_bytes: u64,
     pub textures_cooked: usize,
     pub meshes_cooked: usize,
     pub audio_clips_cooked: usize,
@@ -99,7 +104,11 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     }
     let failed = |message| ProjectError::new("CookFailed", message);
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
-    cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None).map_err(failed)
+    let fonts = FontPack::collect(&root, false).map_err(failed)?;
+    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None).map_err(failed)?;
+    summary.fonts_packaged = fonts.count();
+    summary.font_bytes = fonts.bytes();
+    Ok(summary)
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
@@ -391,6 +400,8 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     }).collect();
 
     Ok(CookSummary {
+        fonts_packaged: 0,
+        font_bytes: 0,
         textures_cooked: tex_count.load(Ordering::Relaxed),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
         audio_clips_cooked: audio.len(),

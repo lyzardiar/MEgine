@@ -10,6 +10,7 @@
 
 pub mod auto_layout;
 pub mod canvas_clip;
+pub mod canvas_font;
 pub mod canvas_group_math;
 pub mod dock;
 mod dock_presets;
@@ -24,12 +25,14 @@ pub mod text;
 pub mod text_edit;
 pub mod tree;
 pub mod widgets;
+mod font_fallback;
 
+pub use canvas_font::{CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, MissingGlyphDiagnostic};
 pub use canvas_group_math::{CanvasGroupSpec, EffectiveCanvasGroup, normalize_group_alpha, resolve_effective_group};
 pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;
-pub use text::{CanvasTextLayout, FontKind, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
+pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
 pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};
 

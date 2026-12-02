@@ -1,5 +1,6 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
+use crate::canvas_input_field::CanvasInputFields;
 use crate::canvas_content_fit::{CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 use crate::canvas_fit_scroll::{FittedScrolls, ScrollBindings};
@@ -14,7 +15,7 @@ use me_ui::{TextEngine, UiRect};
 use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasLayout, CanvasRect, CanvasScaleSpec, CanvasViewport, RectTransformSpec, contains_pixel};
 use std::collections::{HashMap, HashSet};
-use parking_lot::Mutex;
+use crate::canvas_font::CanvasFrameFonts;
 
 #[path = "canvas_nodes.rs"]
 mod nodes;
@@ -168,7 +169,7 @@ pub struct CanvasFrame {
     pub(crate) input_text_owners: HashMap<Entity, Entity>,
     pub(crate) node_indices: HashMap<Entity, usize>,
     auto_layout: CanvasAutoLayout,
-    layout_text: Mutex<Option<Box<TextEngine>>>,
+    pub(crate) fonts: CanvasFrameFonts,
     pub(crate) fitted_scrolls: FittedScrolls,
 }
 
@@ -179,10 +180,9 @@ impl CanvasRoot {
 impl CanvasFrame {
     pub fn view(&self) -> Option<CanvasView> { self.view }
 
-    /// Share the default layout shaping cache with hosts that draw from an immutable World.
+    /// Borrow the engine pinned to this frame's fonts. Append methods accept that same borrowed engine.
     pub fn with_layout_text<R>(&self, use_text: impl FnOnce(&mut TextEngine) -> R) -> R {
-        let mut engine = self.layout_text.lock();
-        use_text(engine.get_or_insert_with(|| Box::new(TextEngine::new())))
+        self.fonts.with_text(use_text)
     }
     pub fn node(&self, entity: Entity) -> Option<&CanvasNode> { self.nodes.get(*self.node_indices.get(&entity)?) }
     pub fn root(&self, entity: Entity) -> Option<&CanvasRoot> { self.roots.iter().find(|root| root.entity == entity) }
@@ -299,9 +299,7 @@ impl CanvasFrame {
         self.hit_test_detail(window).map(|hit| CanvasHit { entity: hit.entity, button: hit.button })
     }
 
-    pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView) { self.rebuild_with_text(world, view, None); }
-
-    pub(crate) fn rebuild_with_text(&mut self, world: &mut World, view: CanvasView, mut text: Option<&mut TextEngine>) {
+    pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>) {
         if self.view.is_some_and(|previous| previous.id != view.id) { self.fitted_scrolls.clear(); }
         self.nodes.clear();
         self.roots.clear();
@@ -337,9 +335,12 @@ impl CanvasFrame {
         self.roots = roots;
         let scrolls = ScrollBindings::collect(world, &hierarchy);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
+        let entities = hierarchy.canvas_entities(world, &self.roots);
+        self.fonts.resolve_nodes(world, &entities);
+        let text_overrides = crate::canvas_font::layout_text_overrides(world, &entities, inputs, &self.fonts);
         self.fitted_scrolls.begin_frame();
         for index in 0..self.roots.len() {
-            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, text.as_deref_mut(), self.layout_text.get_mut(), &slider_rects);
+            self.auto_layout.solve_root(world, &hierarchy, &mut self.roots[index], view.id, &self.fonts, &text_overrides, &slider_rects);
             self.append_root(world, &hierarchy, view, index, &scrolls, &slider_rects);
         }
         self.fitted_scrolls.end_frame();
@@ -365,14 +366,14 @@ fn mode_order(mode: CanvasRenderMode) -> u8 {
 /// Build a standalone frame for drawing, tool guides and hit testing.
 pub fn layout_frame(world: &mut World, view: CanvasView) -> CanvasFrame {
     let mut frame = CanvasFrame::default();
-    frame.rebuild(world, view);
+    frame.fonts.begin(world);
+    frame.rebuild(world, view, None);
     frame
 }
 
-pub fn layout_frame_with_text(world: &mut World, view: CanvasView, text: &mut TextEngine) -> CanvasFrame {
-    let mut frame = CanvasFrame::default();
-    frame.rebuild_with_text(world, view, Some(text));
-    frame
+/// Compatibility entry point for hosts holding an Editor shell text engine.
+pub fn layout_frame_with_text(world: &mut World, view: CanvasView, _text: &mut TextEngine) -> CanvasFrame {
+    layout_frame(world, view)
 }
 
 fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, entity: Entity, canvas: UiCanvas) -> Result<Option<CanvasRoot>, CanvasIssue> {
@@ -465,6 +466,19 @@ impl CanvasHierarchy {
     pub fn is_active(&self, entity: Entity) -> bool { self.active.contains(&entity) }
 
     pub fn in_canvas(&self, world: &World, entity: Entity) -> bool { self.is_active(entity) && world.get::<UiCanvas>(entity).is_none() }
+
+    fn canvas_entities(&self, world: &World, roots: &[CanvasRoot]) -> Vec<Entity> {
+        let mut entities = Vec::new();
+        let mut pending = Vec::new();
+        for root in roots {
+            pending.push(root.entity);
+            while let Some(entity) = pending.pop() {
+                entities.push(entity);
+                pending.extend(self.children_of(entity).rev().filter(|&child| self.in_canvas(world, child)));
+            }
+        }
+        entities
+    }
 
     fn extract(world: &mut World) -> Self {
         let mut roots = Vec::new();

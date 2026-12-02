@@ -4,10 +4,16 @@
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
 //! sans for headers, italic sans for secondary labels, monospace for data, and Lucide icons (ISC).
 
+mod canvas;
+mod raster;
+
+pub use canvas::CanvasTextStyle;
+use self::raster::RasterCache;
+use crate::canvas_font::{CanvasFontCatalog, CanvasFontRegistry};
 use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight, Wrap};
-use me_gpu::{GlyphAtlas, GlyphRegion, GpuDevice, TextQuadInstance};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
+use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -78,18 +84,6 @@ pub struct TextRun<'a> {
     pub ellipsis: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-struct GlyphCacheKey {
-    cache_key: cosmic_text::CacheKey,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct CachedGlyph {
-    region: GlyphRegion,
-    left: i32,
-    top: i32,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct LayoutKey {
     text: String,
@@ -98,6 +92,7 @@ struct LayoutKey {
     max_height_q: u32,
     font: FontKind,
     mode: LayoutMode,
+    canvas_stack: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -111,20 +106,27 @@ enum LayoutMode {
 struct CachedRun {
     line_y: f32,
     line_w: f32,
+    source_bytes: std::ops::Range<usize>,
     glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
     edit_line: Option<TextEditLine>,
 }
 
 #[derive(Debug)]
-struct CachedLayout {
+pub struct CachedLayout {
     metrics: ShapedTextMetrics,
     runs: Vec<CachedRun>,
+    missing: Vec<char>,
+    registered_fonts: bool,
 }
 
 pub struct TextEngine {
-    font_system: FontSystem,
-    swash_cache: SwashCache,
-    glyph_cache: HashMap<GlyphCacheKey, CachedGlyph>,
+    editor_font_system: FontSystem,
+    legacy_canvas_font_system: FontSystem,
+    canvas_registry: CanvasFontRegistry,
+    registry_epoch: u64,
+    editor_raster: RasterCache,
+    legacy_canvas_raster: RasterCache,
+    canvas_raster: RasterCache,
     layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
 }
 
@@ -166,10 +168,16 @@ impl TextEngine {
                 }
             }
         }
+        let legacy_canvas_font_system = FontSystem::new_with_locale_and_db(font_system.locale().into(), font_system.db().clone());
+        let canvas_registry = CanvasFontRegistry::new(CanvasFontCatalog { allow_system_fallback: true, ..Default::default() }, font_system.db());
         Self {
-            font_system,
-            swash_cache: SwashCache::new(),
-            glyph_cache: HashMap::new(),
+            editor_font_system: font_system,
+            legacy_canvas_font_system,
+            canvas_registry,
+            registry_epoch: 0,
+            editor_raster: RasterCache::new(),
+            legacy_canvas_raster: RasterCache::new(),
+            canvas_raster: RasterCache::new(),
             layout_cache: HashMap::new(),
         }
     }
@@ -180,10 +188,10 @@ impl TextEngine {
 
     pub fn measure_with(&mut self, text: &str, font_size: f32, font: FontKind, max_width: f32) -> ShapedTextMetrics {
         let line_height = (font_size * 1.35).max(font_size + 2.0);
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
+        let mut buffer = Buffer::new(&mut self.editor_font_system, Metrics::new(font_size, line_height));
         buffer.set_size(Some(max_width.max(16.0)), None);
         buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.font_system, false);
+        buffer.shape_until_scroll(&mut self.editor_font_system, false);
 
         let mut max_w = 0.0f32;
         let mut lines = 0usize;
@@ -211,59 +219,14 @@ impl TextEngine {
         self.shape_canvas_cached(text, font_size, FontKind::Sans, layout, max_width, false).metrics
     }
 
-    fn fetch_or_upload(
-        &mut self,
-        gpu: &GpuDevice,
-        atlas: &mut GlyphAtlas,
-        cache_key: cosmic_text::CacheKey,
-    ) -> Option<CachedGlyph> {
-        let key = GlyphCacheKey { cache_key };
-        if let Some(&cached) = self.glyph_cache.get(&key) {
-            return Some(cached);
-        }
-        let img = self
-            .swash_cache
-            .get_image(&mut self.font_system, cache_key)
-            .as_ref()?;
-        let w = img.placement.width;
-        let h = img.placement.height;
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let rgba = match img.content {
-            cosmic_text::SwashContent::Mask => {
-                let mut out = Vec::with_capacity((w * h * 4) as usize);
-                for &a in &img.data {
-                    out.extend_from_slice(&[255, 255, 255, a]);
-                }
-                out
-            }
-            cosmic_text::SwashContent::Color => img.data.clone(),
-            cosmic_text::SwashContent::SubpixelMask => {
-                let mut out = Vec::with_capacity((w * h * 4) as usize);
-                for rgb in img.data.as_chunks::<3>().0 {
-                    let a = ((rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3) as u8;
-                    out.extend_from_slice(&[255, 255, 255, a]);
-                }
-                out
-            }
-        };
-        let region = atlas.allocate_and_upload(gpu, w, h, &rgba)?;
-        let cached = CachedGlyph {
-            region,
-            left: img.placement.left,
-            top: img.placement.top,
-        };
-        self.glyph_cache.insert(key, cached);
-        Some(cached)
-    }
-
     fn shape_raw(&mut self, text: &str, font_size: f32, font: FontKind, max_w: f32, max_h: f32, mode: LayoutMode) -> CachedLayout {
         let line_height = match mode {
             LayoutMode::Canvas { line_height_bits, .. } => f32::from_bits(line_height_bits),
             _ => (font_size * 1.35).max(font_size + 2.0),
         };
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_height));
+        let canvas = matches!(mode, LayoutMode::Canvas { .. });
+        let font_system = if canvas { &mut self.legacy_canvas_font_system } else { &mut self.editor_font_system };
+        let mut buffer = Buffer::new(font_system, Metrics::new(font_size, line_height));
         match mode {
             LayoutMode::Ellipsis => {
                 buffer.set_wrap(Wrap::None);
@@ -276,7 +239,7 @@ impl TextEngine {
             }
         }
         buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.font_system, false);
+        buffer.shape_until_scroll(font_system, false);
 
         let edit_maps = matches!(mode, LayoutMode::Canvas { edit: true, .. }).then(|| {
             let mut offset = 0;
@@ -290,6 +253,14 @@ impl TextEngine {
         });
         let mut runs = Vec::new();
         let mut metrics = ShapedTextMetrics { line_height, ..Default::default() };
+        let canvas_offsets = canvas.then(|| {
+            let mut offset = 0;
+            buffer.lines.iter().map(|line| {
+                let start = offset;
+                offset += line.text().len() + line.ending().as_str().len();
+                start
+            }).collect::<Vec<_>>()
+        });
         for run in buffer.layout_runs() {
             metrics.width = metrics.width.max(run.line_w);
             metrics.glyph_count += run.glyphs.len();
@@ -301,6 +272,7 @@ impl TextEngine {
             runs.push(CachedRun {
                 line_y: run.line_y,
                 line_w: run.line_w,
+                source_bytes: canvas_offsets.as_ref().map_or(0..0, |offsets| canvas::source_bytes(&run, offsets[run.line_i])),
                 glyphs,
                 edit_line: edit_maps.as_ref().map(|maps| edit_line(&run, &maps[run.line_i])),
             });
@@ -310,7 +282,7 @@ impl TextEngine {
         }
         metrics.line_count = runs.len();
         metrics.height = metrics.line_count as f32 * line_height;
-        CachedLayout { metrics, runs }
+        CachedLayout { metrics, runs, missing: Vec::new(), registered_fonts: false }
     }
 
     fn shape_cached(
@@ -330,13 +302,12 @@ impl TextEngine {
             max_height_q: if mode == LayoutMode::Widget { max_h.round() as u32 } else { 0 },
             font,
             mode,
+            canvas_stack: canvas.then_some((0, self.registry_epoch)),
         };
         if let Some(hit) = self.layout_cache.get(&key) {
             return hit.clone();
         }
-        if self.layout_cache.len() >= MAX_LAYOUT_CACHE_ENTRIES {
-            self.layout_cache.clear();
-        }
+        self.make_layout_cache_room(canvas);
 
         let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, mode);
         if mode == LayoutMode::Ellipsis && layout.runs.first().is_some_and(|r| r.line_w > max_w) {
@@ -360,12 +331,6 @@ impl TextEngine {
         let layout = Arc::new(layout);
         self.layout_cache.insert(key, layout.clone());
         layout
-    }
-
-    fn shape_canvas_cached(&mut self, text: &str, font_size: f32, font: FontKind, canvas: CanvasTextLayout, max_width: Option<f32>, edit: bool) -> Arc<CachedLayout> {
-        let max_width = max_width.filter(|_| canvas.wrap).map(|width| width.max(1.0)).filter(|width| width.is_finite());
-        let mode = canvas_mode(font_size, canvas, max_width.is_some(), edit);
-        self.shape_cached(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode)
     }
 
     /// Legacy entry point (sans font, `center_in_rect` → Center, otherwise Auto-left with 6px inset).
@@ -405,66 +370,54 @@ impl TextEngine {
     }
 
     pub fn emit_canvas_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, layout: CanvasTextLayout, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, Some(layout), false, out_quads);
+        self.emit_canvas_text_with_fonts(gpu, atlas, run, layout.into(), false, out_quads);
     }
 
     /// Shape editable text via the same cache used by the caret and hit-test geometry.
     /// Pass an already-masked display string for password values.
     pub fn emit_canvas_edit_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, layout: CanvasTextLayout, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, Some(layout), true, out_quads);
+        self.emit_canvas_text_with_fonts(gpu, atlas, run, layout.into(), true, out_quads);
     }
 
     /// Metrics share the draw call's text, origin, wrapping and alignment. Empty
     /// text still has one line so an empty focused field can position its caret.
     pub fn layout_canvas_edit_text(&mut self, run: TextRun<'_>, canvas: CanvasTextLayout) -> TextEditLayout {
-        if ![run.rect.x, run.rect.y, run.rect.width, run.rect.height, run.font_size].into_iter().all(f32::is_finite)
-            || run.rect.width < 1.0 || run.rect.height < 1.0 || run.font_size <= 0.0 {
-            return TextEditLayout::default();
-        }
-        let layout = self.shape_canvas_cached(run.text, run.font_size, run.font, canvas, Some(line_width(run)), true);
-        let y = block_y(run, &layout, Some(canvas));
-        let lines = layout.runs.iter().filter_map(|line| {
-            let x = line_x(run, line.line_w, true);
-            let mut edit = line.edit_line.clone()?;
-            edit.x += x;
-            edit.top += y;
-            edit.baseline += y;
-            for span in &mut edit.spans {
-                span.leading += x;
-                span.trailing += x;
-            }
-            Some(edit)
-        }).collect();
-        TextEditLayout { lines }
+        self.layout_canvas_edit_text_with_fonts(run, canvas.into())
     }
 
     pub fn supports_password_bullet(&mut self, font: FontKind) -> bool {
-        let mode = LayoutMode::Canvas { line_height_bits: 16.0_f32.to_bits(), wrap: false, edit: false };
-        self.shape_cached("•", 16.0, font, 64.0, 32.0, mode).runs.iter()
-            .any(|line| line.glyphs.iter().any(|(key, _, _)| key.glyph_id != 0))
+        self.supports_canvas_password_bullet(font, Default::default())
     }
 
-    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, edit: bool, out_quads: &mut Vec<TextQuadInstance>) {
+    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, style: Option<CanvasTextStyle<'_>>, edit: bool, out_quads: &mut Vec<TextQuadInstance>) {
+        let canvas = style.map(|style| style.layout);
         let rect = run.rect;
         let min_size = if canvas.is_some() { 1.0 } else { 4.0 };
         if run.text.is_empty() || rect.width < min_size || rect.height < min_size || !run.font_size.is_finite() || run.font_size <= 0.0 {
             return;
         }
         let width = line_width(run);
-        let layout = match canvas {
-            Some(canvas) => self.shape_canvas_cached(run.text, run.font_size, run.font, canvas, Some(width), edit),
+        let layout = match style {
+            Some(style) => self.shape_canvas_text(run.text, run.font_size, run.font, style, Some(width), edit),
             None => {
                 let mode = if run.ellipsis { LayoutMode::Ellipsis } else { LayoutMode::Widget };
                 self.shape_cached(run.text, run.font_size, run.font, width, rect.height, mode)
             }
         };
         let base_y = block_y(run, &layout, canvas);
+        let (raster, fonts) = if layout.registered_fonts {
+            (&mut self.canvas_raster, &mut self.canvas_registry.system)
+        } else if canvas.is_some() {
+            (&mut self.legacy_canvas_raster, &mut self.legacy_canvas_font_system)
+        } else {
+            (&mut self.editor_raster, &mut self.editor_font_system)
+        };
 
         let snap = canvas.is_none_or(|layout| layout.pixel_perfect);
         for line in &layout.runs {
             let base_x = line_x(run, line.line_w, canvas.is_some());
             for &(cache_key, gx, gy) in &line.glyphs {
-                if let Some(cached) = self.fetch_or_upload(gpu, atlas, cache_key) {
+                if let Some(cached) = raster.fetch_or_upload(fonts, gpu, atlas, cache_key) {
                     let x = base_x + gx + cached.left as f32;
                     let y = base_y + line.line_y + gy - cached.top as f32;
                     out_quads.push(TextQuadInstance {
@@ -543,6 +496,9 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
 #[cfg(test)]
 #[path = "text/canvas_tests.rs"]
 mod canvas_tests;
+
+#[cfg(test)]
+mod canvas_font_tests;
 
 #[cfg(test)]
 mod tests {

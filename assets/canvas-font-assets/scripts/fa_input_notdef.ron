@@ -1,0 +1,39 @@
+CanvasAcceptance(
+    frames: [
+        (checks: [(
+            id: "FA05-input-start",
+            roots: [("Canvas", (1280.0, 720.0))],
+            rects: [("Input_FA05_EditableNotdef", (200.0, 270.0, 160.0, 32.0))],
+            text_metrics: [("Input_FA05_EditableNotdef", 1, 30.0, 25.0)],
+            font_diagnostics: Some((0, [40856])),
+            input_state: [("Input_FA05_EditableNotdef", "A龘B", None)],
+        )]),
+        (input: "[Press(235, 283), Release(235, 283), Key(Home)]", checks: [(
+            id: "FA05-input-home",
+            input_state: [("Input_FA05_EditableNotdef", "A龘B", Some(0))],
+        )]),
+        (input: "[Key(ArrowRight)]", checks: [(
+            id: "FA05-input-before-notdef",
+            input_state: [("Input_FA05_EditableNotdef", "A龘B", Some(1))],
+        )]),
+        (input: "[Key(ArrowRight)]", checks: [(
+            id: "FA05-input-after-notdef",
+            input_state: [("Input_FA05_EditableNotdef", "A龘B", Some(2))],
+        )]),
+        (input: "[Key(Backspace)]", checks: [(
+            id: "FA05-input-backspace",
+            rects: [("Input_FA05_EditableNotdef", (200.0, 270.0, 160.0, 32.0))],
+            text_metrics: [("Input_FA05_EditableNotdef", 1, 20.0, 25.0)],
+            // The field has no missing glyph after deletion. The FA05 label still has U+9F98.
+            font_diagnostics: Some((0, [40856])),
+            input_state: [("Input_FA05_EditableNotdef", "AB", Some(1))],
+            // Sample inside B beyond the blinking caret at x=220..222.
+            pixels: [(224, 280, (255, 255, 255)), (231, 280, (20, 24, 32))],
+        )]),
+        (input: "[FocusLost]", checks: [(
+            id: "FA05-input-blur",
+            input_state: [("Input_FA05_EditableNotdef", "AB", None)],
+            pixels: [(221, 280, (255, 255, 255)), (231, 280, (20, 24, 32))],
+        )]),
+    ],
+)

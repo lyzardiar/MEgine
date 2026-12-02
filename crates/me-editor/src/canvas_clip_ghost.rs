@@ -4,9 +4,9 @@ use crate::canvas_preview::CanvasResources;
 use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_ecs::{DetectChangesMut, Entity, World};
 use me_gpu::{OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip};
-use me_scene::{CanvasBindingSlot, CanvasRenderMode, RectMask2D, UiImage, UiInputField};
-use me_ui::rect_layout::{clip_bounds, intersect_rect};
-use me_ui::{FontKind, TextRun, UiRect};
+use me_scene::{CanvasRenderMode, RectMask2D, UiImage};
+use me_ui::rect_layout::intersect_rect;
+use me_ui::UiRect;
 use me_ui_bridge::{CanvasFrame, CanvasPrimitive, CanvasRuntime, CanvasSprite};
 
 pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &mut World, resources: &mut CanvasResources<'_>,
@@ -26,8 +26,6 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
     for e in images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = true; }
 
     let frame = ghost.frame();
-    let edit_texts: std::collections::HashSet<_> = frame.nodes.iter().filter(|n| world.get::<UiInputField>(n.entity).is_some())
-        .filter_map(|n| CanvasBindingSlot::InputText.resolve(world, n.entity).ok()).collect();
     let mut glyphs = Vec::new();
     'commands: for mut command in ghost.draw_commands(world, resolve) {
         let Some(original) = clipped.node(command.entity).filter(|n| n.clip_chain.is_some()) else { continue; };
@@ -92,10 +90,8 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
             CanvasPrimitive::SpriteTile { sprite, source, sample } =>
                 emit(command.rect, &mut |clip| sprite.isolate_sampling(OrderedQuad::sprite(rect, sprite.uv_for_source(source), command.color, sprite.texture, sprite.filter, clip), source, sample)),
             CanvasPrimitive::MissingSprite => emit(command.rect, &mut |clip| OrderedQuad::solid(rect, [0.85, 0.15, 0.7, 0.25], 0.0, clip)),
-            CanvasPrimitive::Text { text, font_size, horizontal, layout } => {
-                let run = TextRun { text, font_size, font: FontKind::Sans, color: command.color, rect: command.rect, clip: clip_bounds(command.clip), align: horizontal, ellipsis: false };
-                if edit_texts.contains(&command.entity) { resources.text.emit_canvas_edit_text(resources.gpu, resources.atlas, run, layout, &mut glyphs); }
-                else { resources.text.emit_canvas_text(resources.gpu, resources.atlas, run, layout, &mut glyphs); }
+            CanvasPrimitive::Text { .. } => {
+                frame.emit_command_text(resources.gpu, resources.atlas, &command, &mut glyphs);
                 for glyph in glyphs.drain(..) {
                     let [x, y, width, height] = glyph.bounds;
                     emit(UiRect { x, y, width, height }, &mut |clip| OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip));

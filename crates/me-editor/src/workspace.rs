@@ -111,6 +111,7 @@ pub fn build_editor_ui_tree(
     crate::inspector_components::physics_3d::register_focus(&mut tree, state);
     crate::physics_2d::register_focus(&mut tree, app, state);
     crate::inspector_skin2d::register_focus(&tree, state);
+    crate::inspector_font_ui::register_focus(&tree, state);
     let mut tab_order = state.canvas_tab_order.borrow_mut();
     let (viewport, fields) = &mut *tab_order;
     fields.clear();

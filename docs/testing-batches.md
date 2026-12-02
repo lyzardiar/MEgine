@@ -5378,3 +5378,80 @@ Editor 对开发 Player Horizon／Windows 包 Horizon／Player Pulse 的最高�
 
 完整回执 SHA-256 `233f3e827001c48958ad511142b153d5bc70bbc88f2cee35160cb9bfd2866dc1`。保留原始夹具的 `native-fixture/` 可作为下游工程。
 `task_b5dee2bf` 与 `task_5f9e0128` 从本单复用冻结 Editor／Player 和夹具，执行原生交互、实听与物理设备热拔插。此次为后台离屏和注入验证。
+## Canvas 字体帧内布局与输入共享（`subtask_1dd49fce`）
+
+代码位于 `crates/me-ui-bridge/`。桥接以 `CanvasFontAssets` 发布字体索引及工程设置，`CanvasFrame` 固定目录纪元和节点局部栈。Fitter、绘制和输入使用同一个排版引擎。宿主在帧首以 Canvas 图集发布，使用 `shape_command_text`、`missing_font_assets`、`missing_glyphs` 和 `input_state` 读取证据。项目字体在缩放视口按逻辑单位排版，再将几何映射到绘制目标。
+
+定向检查使用 `cargo check --locked --offline -p me-ui-bridge --message-format=short`，以及 `cargo test --locked --offline -q -p me-ui-bridge --lib -- canvas_font canvas_controls_text canvas_controls_password canvas_content_fit_tests`。组合依赖为字体资源 `41cece8`、场景字段 `42c61b7` 与排版 `ff303aa`。 锁定依赖类型检查与 12 项定向测试均退出 0。架构检查退出 0，软限行数告警与基线均为 17 项。[命令、退出码及日志指纹](../tmp/docs-artifacts/subtask-1dd49fce/receipt.json)
+
+宿主需在布局前安装同一字体发布资源，并将辅助 Scene 绘制接到 `emit_command_text`。待集成批次验证 Editor／Player 双端像素、诊断对账和旧场景截图。重点检查热发布是否早于所有 Canvas 文本提交，以及多个视口是否使用当帧目录纪元。本条随 Canvas 项目字体母任务计数。
+
+## Canvas 字体 Editor 导入、字体栈与热发布（`subtask_3bb8a532`）
+
+- 以共享候选 `4161924` 为验证基线。Editor 复用 `FontAssetIndex`、`ProjectFontSettings`、`CanvasComponentEdit::Text` 和 `CanvasFontAssets`。代码位于 `crates/me-editor/src/{font_importer,font_settings_ui,font_watcher,inspector_font_ui,headless_font_assets}.rs` 及其子模块，现有 Inspector、模态窗和合成器转发到这些入口。`controls.rs` 行数净增 0。
+- Font Importer 使用真实 TTC 验证字面 0→1、GUID 不变及失败 Apply 侧车字节一致。工程配置撤销与场景历史独立，首次写盘后撤销恢复无文件。局部主槽和回退调序经单笔事务，原值重选保持空脏标。200 px 的 Importer 与 UiText 控件共 18 个中心命中，横向溢出 0 px。880×640 下 16 项满栈滚动行程为 527 px，滚到底仍能命中系统回退开关。
+- 共用字体快照在 Scene／Game 前发布。真实 GPU 离屏见证在半写期保留相同 RGBA 和光标，发布帧两视图读取纪元 2，拟合宽 48.00→74.00 px，光标 x 129.00→154.60 px，584 个像素变化。重复输入保持纪元，Editor 外壳图集代际稳定。样张使用单字面独立图集。样张与拾取器均通过原生 IME 事件路由回放，覆盖预编辑和中文提交。缺字卡按当前字面链筛选，局部回退改动后排除历史链诊断。
+- 定向命令为 `me-editor --nographics --verify-canvas-font-assets <out>`、`cargo test --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q font_ -- --nocapture` 与 `python -B scripts/check-arch.py`。实际退出码和离屏回执位于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3bb8a532/`。
+- 固定 FA-01～08、双端 Release 和 Windows／Web 独立包对账由 `task_4bbc6c87` 验收，原生操作由 `task_fdf19896` 复用同一候选。本条随 Canvas 字体母任务计数。
+
+## Canvas 项目字体共享回退与编辑入口（`task_94a94082`）
+
+集成基线为 `746624d`。以 Editor 候选 `5cd4169` 为第一父提交，保留其已合入的字体资产 `41cece8`、逐簇排版 `ff303aa`、场景归档 `42c61b7`、桥接 `1e28827` 和 Player `9863273`，合入 CLI `8cfadab`。
+
+- `crates/me-asset/src/{font,font_index}.rs` 和 `crates/me-project/src/font_settings.rs` 提供保 GUID 的字面选择、索引冲突诊断和工程字体配置。场景与 Prefab 经 `crates/me-scene/src/format/` 和 Canvas 事务保存，新增 `MSCENE25`，保留 `MSCENE22～24` 读取见证。
+- `crates/me-ui/src/{canvas_font,font_fallback}.rs` 和 `crates/me-ui-bridge/src/canvas_font.rs` 共享逐字素簇回退、主字面基线、缺字几何和帧内目录。Scene、Game 与 Player 以同一布局入口供 Fitter、绘制和编辑。Editor 在帧首处理热重导入和工程设置变更。
+- `crates/me-editor/src/{canvas_scene_camera,canvas_clip_ghost}.rs` 将相机平面和遮罩外文字绘制接到帧快照。离屏热发布探针使用 Scene 和 Game 的生产绘制命令，对比发布前后两视图的文字 RGBA。
+- `crates/me-editor/src/{font_importer,font_watcher,font_settings_ui,inspector_font_ui,headless_font_assets}.rs` 接通导入、工程字体栈、局部事务和离屏验证。`crates/me-player/src/canvas_events.rs` 新增默认空值的 `text_metrics`、`font_diagnostics`、`input_state` 检查字段，兼容原回放。
+- `crates/me-cli/src/{font_pack,build_cmd,export}.rs` 共用字体引用闭包，复制 Windows 载荷，登记 WebGPU 的 `required`、`vfs`、字节数及 BLAKE3。Windows 与 WebGPU 的最终启动验证跟随固定候选。当前仓库 Web 导出入口只生成启动壳，首帧 Canvas/VFS 运行见证依赖实际 Web 运行器。
+
+离屏入口 `me-editor --project <隔离工程> --nographics --verify-canvas-font-assets <out>` 读取工程启动场景，并生成 `game-1280x720.png` 和 `game-1024x768.png`。Player 使用已有 `--canvas-event-script` 与 `--headless-capture` 消费 FA 回放。正式批次待 `task_47d99a79` 提供 FA 夹具与度量真值，由 `task_4bbc6c87` 按系统规格 §4.3.2～4.4 固定 Release Editor／Player／CLI，核对 FA-01～08、旧场景像素和独立包。Importer 与字体栈原生走查交 `task_fdf19896`。
+
+本次 Editor 离屏运行退出 `0`，实测 TTC 字面 0→1 保持 GUID，失败 Apply 保留原侧车字节。200 px 两面板共 18 个中心命中，横向溢出 0 px。半写期 RGBA 保持一致，正式发布当帧拟合宽度 48→74 px、光标 x 129→154.60 px、文字 RGBA 变化 528 像素。Scene 与 Game 在发布前后两点分别逐字节相等。隔离冒烟工程产生的两档 Game PNG 通过 IHDR 尺寸核对。[候选定向回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_94a94082/receipt.json)
+
+| 定向范围 | 判定 |
+| --- | --- |
+| `cargo test --locked --offline -q -p me-asset --lib font` 与 `-p me-project --lib font_settings` | 4＋2 通过，退出 0。覆盖 GUID、冲突、VFS 索引和四态工程配置。 |
+| `cargo test --locked --offline -q -p me-scene --lib format::font_tests`，以及 `-p me-ui --lib canvas_font`、`-p me-ui-bridge --lib canvas_font` | 4＋4＋2 通过，退出 0。覆盖旧档、Prefab、整簇回退、基线、缺字编辑几何和帧内发布。 |
+| `cargo test --locked --offline -q -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 font_ -- --nocapture` | 3 通过，退出 0。 |
+| `cargo test --locked --offline -q -p me-player --bin me-player canvas_events::tests -- --test-threads=1` | 首轮退出 101，命中缺少字体类型的旧共享缓存。刷新工作树源码时间戳后原命令 6 通过，退出 0。 |
+| `cargo test --locked --offline -q -p me-cli --test font_pack -- --nocapture` | 2 通过，退出 0。Windows／WebGPU 的四类引用闭包、载荷指纹及拒绝时输出守恒通过。 |
+| `python -B scripts/check-arch.py`、`npm run check:asset-meta` 和暂存差异检查 | 均退出 0。架构检查有 17 条既有软告警。 |
+
+## Canvas 字体几何夹具与 FA-07 宽体（`subtask_3d281ac9`）
+
+- 在 `crates/me-asset/src/font_fixture_builder.rs` 增加显式调用的 Rust 生成入口，`font_fixture_builder/geometry.rs` 写入确定性 SFNT／TTC 和整数轮廓。基线四个字体、固定侧车及 CC0-1.0／MIT 双许可位于 `assets/canvas-font-assets/assets/Fonts/`。
+- 设置 `ME_CANVAS_FONT_FIXTURE_OUTPUT` 为新的空目录，再运行 `cargo test --locked -q -p me-asset font_fixture_builder::generate_canvas_font_fixtures -- --exact --ignored --nocapture`。默认 `baseline` 生成四套字体。设置 `ME_CANVAS_FONT_FIXTURE_VARIANT=wide` 仅生成同名 `MeTestLatin.ttf`；热重导入仅替换隔离项目的字体文件并保留项目副本侧车。
+- 单包验证逐文件对账独立输出的 SHA-256，解析两个 TTC 字面、固定 GUID／默认字面、嵌入标志、完整字符覆盖、轮廓绕向与推进。FA 场景装配、热重导入的双端同帧发布和打包归入 Canvas 字体集成批次。
+
+- 本次 `cargo check --locked -p me-asset --message-format=short`、`font_fixture_builder::font_import_summary_and_ordered_failures` 定向测试、四次生成和 `npm run check:asset-meta` 均退出 `0`。基线两次的九个文件及宽体两次的单个文件逐项同 SHA-256。最大字体 TTC 为 11,712 B，默认字面 1。FA-07 隔离替换保留原侧车，FA-01 宽度 100→130 px，FA-03 宽体断行推进为 85／60／30 px。[命令和指纹回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_3d281ac9/commands.json)
+
+## Canvas 字体几何与闭包夹具（`task_9f8c1edc`）
+
+- 以 `15de481` 为基线汇合 `0271542` 与 `fa9f73d`，主夹具字体位于 `assets/canvas-font-assets/assets/Fonts/`。合入树用 Rust 入口分别生成两批基线和两批 FA-07 宽体，四次退出 0。独立解析检查退出 0，核对基线四文件五字面、9 个发布文件和宽体的逐字节一致性、固定 GUID、轮廓和推进、`fsType=0` 及 TTC 0 窄／1 宽。宽体隔离替换保留侧车，基线指纹一致。[生成命令](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/generator-commands.json) · [生成指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/font-sha256.json)
+- `assets/canvas-font-assets-closure/font-closure.json` 逐文件标明工程默认与回退、非激活实体 41、仅 Prefab 实体 99、游离字体及两端纳入预期。复用已核对指纹的集成 Debug CLI，在隔离副本实跑 Cook、Windows Build 与 WebGPU Build，均退出 0。两端各纳入 4 对字体及侧车（字体 57,568 B）和一份配置，游离字体与侧车均排除。侧车检查退出 0。[闭包实测回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/closure-check.json)
+- 候选交 `task_dfdcaa33` 汇合 FA 场景与度量真值，正式双端固定 Release 与包验收由 `task_4bbc6c87` 执行。[集成回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_9f8c1edc/receipt.json)
+
+## Canvas 字体 FA 场景、双档真值与隔离变异（`task_dfdcaa33`）
+
+- 以 `a87c24d` 汇合场景 `848e8a6`、回放真值 `9a65a51` 和变异工具 `5a16955`。`assets/canvas-font-assets/` 提供主场景、项目字体栈、固定实体绑定、1280×720／1024×768 回放及 FA-01～08 独立真值。逐文件 SHA-256 核对 21 项通过，涵盖字体、许可、侧车、主场景和回放。复用同输入的三次 Debug Player 回放与 3 项 RON 契约检查，均退出 0。
+- 运行 `python -B <前置回执目录>/derive_truth.py assets/canvas-font-assets/scripts/fa_truth.json`，33 个几何探针及折行真值通过，退出 0。定宽 85 px 下标准体首选 150×50，宽体首选 180×75。FA-05b 焦点态像素取字形内部，失焦后复核规范探针，避免光标覆盖。
+- 运行 `python -B scripts/prepare-canvas-font-mutations.py --wide-font <前置宽体>/MeTestLatin.ttf`，真实夹具七个隔离状态生成成功，退出 0。基线、FA-04 调序还原、FA-06 字体恢复三者指纹相同，FA-07 只替换字体并保留 Latin GUID 与侧车字节。`python -B scripts/test-canvas-font-mutations.py` 退出 0，固定样本退出 0，七个非法输入各退出 1。`npm run check:asset-meta`、`git diff --cached --check` 均退出 0。
+- 交 `task_47d99a79` 复核夹具。由 `task_4bbc6c87` 固定 Release 后验证字面切换、撤销、缺失恢复、热重导入发布帧和 FA-08 双端像素与独立包。当前风险集中在这些运行时状态转换。[命令、退出码和指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_dfdcaa33/receipt.json)
+
+## Canvas 字体候选的旧 Editor 复合抓帧（`subtask_13aea16e`）
+
+- 在 `0a0a2c7` 应用与旧基线 `746624d` 相同的捕获修正。旧 `--verify-canvas-editor` 夹具以日志序号和稳定根路径、耗时占位值构建 UI 树。保留真实编辑器日志、状态变化、旧夹具断言和 1600×900 全窗口合成。
+- `python -B scripts/verify-canvas-editor-legacy.py --baseline <旧端两次目录> --candidate <候选两次目录> --report <新回执>` 核对 16 个完整 RGBA 帧，包含原失败的 00、05、10～15。两端各自复抓和两轮跨版本均以最大通道差 `0` 为门槛。旧冻结四轮复算退出 `1`，8 组失败与原指纹一致；修正后的首轮跨版本 16／16 达到 `0`。完整复抓结论、原图指纹和命令保存在回执中。[定向复抓与逐组回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_13aea16e/commands.json)
+
+## Canvas 字体正式夹具动态取证（`subtask_d1c19e82`）
+
+- 基于 `0a0a2c7`，在 `crates/me-editor/src/headless_font_assets.rs` 与 `headless_font_assets/formal{.rs,/truth.rs}` 增加显式 `--fa-dynamics` 模式。按 `assets/canvas-font-assets/scripts/fa_truth.json`，在独立工程副本回放生产 Importer、字体帧首发布、Inspector 事务和 Game 输入。原工程与宽体输入指纹保持一致。
+- 定向命令为 `cargo run --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-base.debug=1 --message-format=short -q -- --nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>/MeTestLatin.ttf`。最终退出 0，1280×720／1024×768 共 10 项通过，采集 34 帧、核对 86 个像素。架构检查和暂存差异检查退出 0。
+- 两档均实测 TTC 字面 1→0 保持 GUID，首帧 130→100 px。调序增加一笔事务，一次 Undo 恢复 40 px 和基线像素。输入由 `A龘B` 改为 `AB`，退格后光标索引为 1，Stop 恢复原文本、字体链、作者历史、脏标和基线像素。移除／恢复 Latin 帧的纪元为 2／3，宽体替换首帧 150×50→180×75，半写与重复写入保持纪元、图集和像素。
+- 固定 Release 双端、旧档和独立包回归由 `task_4bbc6c87` 验收。本条随 Canvas 字体母任务计数。[命令、退出码与报告指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/subtask_d1c19e82/receipt.json)
+
+## Canvas 旧 Editor 复合帧与正式字体取证汇合（`task_07beb6da`）
+
+- 以 `0a0a2c7` 汇合 `462fb9f` 与 `e6a6a9b`。旧基线使用 `origin/codex/subtask-13aea16e-legacy` 的 `613c6a3`。`headless_canvas{.rs,/legacy_composite.rs}` 在构建取证树时固定 Play／载入耗时、Console 时间和两种机器路径，保留完整 1600×900 RGBA 复合帧及事件语义。用 `scripts/verify-canvas-editor-legacy.py` 重算原冻结 PNG，原始八组失败，退出 1。修正后的两次自复抓与两次跨版本共 64 项比较全部零差，退出 0。
+- `headless_font_assets{.rs,/formal.rs,/formal/truth.rs}` 对正式 FA 场景执行生产发布和事务。两档均记录 TTC Face 1→0 的首发布帧（130→100 px）、调序一笔事务和单步 Undo（40→50→40 px）、`A龘B` 退格后索引 1 与 Stop 恢复、Latin 移除／恢复帧（纪元 2／3），以及宽体首发布帧（150×50→180×75）。半写和重复通知保持像素与纪元。`docs/designs/canvas-font-assets.md` 的 FA-07 宽度已同步为批准的 180 px。
+- 集成 Debug Editor 单包构建退出 0，验证程序使用 16 MiB Windows 主线程栈。复跑 `--nographics --verify-canvas-editor <out>` 和 `--nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>`。原夹具和引用闭包未改动。候选交 `task_4bbc6c87` 固定同源 Release 复跑两条入口及受影响回归。[命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_07beb6da/receipt.json)

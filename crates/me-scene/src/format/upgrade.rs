@@ -1,6 +1,6 @@
 //! Convert older scene versions and prepare canonical archive values.
 
-use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, joints_3d, lighting_2d, particle_record_error, tilemap};
+use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage};
 use std::borrow::Cow;
@@ -54,6 +54,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             record.audio_source = None;
             record.audio_listener = None;
         }
+        record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
@@ -67,6 +68,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
 pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
+        || record.ui_text.as_ref().is_some_and(font::needs_normalization)
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()

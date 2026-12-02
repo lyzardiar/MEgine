@@ -8,10 +8,12 @@ mod cache_platform;
 pub mod cache_verify;
 #[cfg(test)]
 mod cache_tests;
+pub mod font_settings;
 mod paths;
 mod publish;
 mod startup;
 
+pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path, same_directory};
 pub use publish::{StagingDir, atomic_ron, unique_id};
 pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};

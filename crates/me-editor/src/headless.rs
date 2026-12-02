@@ -367,9 +367,11 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
     editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
 
+    crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;
     let (tree, paint, view_count, game_stats) = loop {
         let (tree, paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
+        compositor.prepare_font_specimen(&mut editor_state, &tree);
         let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
         compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
         let ov = overlay_cfg(&app, &editor_state);

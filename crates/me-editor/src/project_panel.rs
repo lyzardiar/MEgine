@@ -68,6 +68,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId
         ("Fav_Textures", "All Textures", AssetFavorite::AllTextures),
         ("Fav_Scenes", "All Scenes", AssetFavorite::AllScenes),
         ("Fav_Materials", "All Materials", AssetFavorite::AllMaterials),
+        ("Fav_Fonts", "All Fonts", AssetFavorite::AllFonts),
         ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
         ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
     ] {
@@ -190,6 +191,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                 AssetFavorite::AllTextures => "All Textures",
                 AssetFavorite::AllScenes => "All Scenes",
                 AssetFavorite::AllMaterials => "All Materials",
+                AssetFavorite::AllFonts => "All Fonts",
                 AssetFavorite::AllScripts => "All Scripts",
                 AssetFavorite::AllAudio => "All Audio",
             };

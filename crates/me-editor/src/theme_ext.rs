@@ -21,6 +21,7 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
 pub mod pk {
     pub const PREFAB_BLUE: [f32; 4] = hex(0x4CA6FF);
     pub const PREFAB_BG: [f32; 4] = with_alpha(PREFAB_BLUE, 0.14);
+    pub const IC_FONT: [f32; 4] = hex(0xA78BFA);
     pub const IC_CANVAS: [f32; 4] = hex(0x38BDF8);
     pub const IC_UI_WIDGET: [f32; 4] = [0.38, 0.65, 0.98, 1.0];
     pub const RECT_OUTLINE: [f32; 4] = [1.0, 0.56, 0.15, 1.0];
@@ -294,6 +295,7 @@ pub enum ActiveModal {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SettingsCategory {
+    TextFonts,
     #[default]
     QualityUrp,
     Physics,
@@ -368,6 +370,7 @@ pub fn layer_name(layer: u8) -> &'static str {
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AssetFavorite {
+    AllFonts,
     AllModels,
     AllTextures,
     AllScenes,
@@ -378,6 +381,7 @@ pub enum AssetFavorite {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AssetTypeFilter {
+    Fonts,
     #[default]
     All,
     Models,
@@ -400,6 +404,7 @@ impl AssetTypeFilter {
             Self::Materials => "Materials",
             Self::Scripts => "Scripts",
             Self::Audio => "Audio",
+            Self::Fonts => "Fonts",
         }
     }
 }

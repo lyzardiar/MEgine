@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::joint_bindings;
+use crate::{format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -50,6 +50,13 @@ pub enum CanvasComponentEdit {
 }
 
 impl CanvasComponentEdit {
+    fn canonical_text(&self) -> Cow<'_, Self> {
+        if let Self::Text(Some(value)) = self && font::needs_normalization(value) {
+            return Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone()))));
+        }
+        Cow::Borrowed(self)
+    }
+
     pub(crate) fn exchange(&self, mut entity: EntityWorldMut<'_>) -> Self {
         fn swap<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: &Option<T>) -> Option<T> {
             let before = entity.get::<T>().cloned();
@@ -159,6 +166,10 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
+    let component = component.canonical_text();
+    if let CanvasComponentEdit::Text(value) = component.as_ref() && live.get::<UiText>() == value.as_ref() {
+        return Ok(InverseOp::Noop);
+    }
     let added_rect = component.attaches_control() && !live.contains::<RectTransform>();
     let missing_body = component.attaches_joint() && !live.contains::<RigidBody2D>();
     let before = component.exchange(live);
@@ -272,7 +283,7 @@ impl CanvasSpawn {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
         for component in &self.components {
-            component.resolve_joint(world).exchange(world.entity_mut(entity));
+            component.resolve_joint(world).canonical_text().exchange(world.entity_mut(entity));
         }
     }
 }

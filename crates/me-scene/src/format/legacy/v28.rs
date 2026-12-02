@@ -1,5 +1,6 @@
 //! Frozen MSCENE28 layout from 923aa66.
 
+use super::common::TextV4;
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
@@ -26,7 +27,7 @@ struct EntityV28 {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<TextV4>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
     collider_2d: Option<Collider2D>,
@@ -103,7 +104,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d,
