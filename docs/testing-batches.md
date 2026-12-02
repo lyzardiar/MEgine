@@ -7050,6 +7050,30 @@ APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e173
 - 旧实现 `05a3a49` 加同一测试打点后，`cargo test --locked --offline -q -p me-script-dap --lib loopback_request_write_to_server_read -- --nocapture` 通过 1 项，退出 0。合入实现后，`cargo test --locked --offline -q -p me-script-dap --lib --test loopback --message-format=short -- --nocapture --test-threads=1` 通过 8 项，退出 0。覆盖入队唤醒、静默连接上的 Engine 输出、主动断开及端点释放，并复验单槽占用、异常帧和重连。
 - 主工作区 `tmp/docs-artifacts/script-debugger/subtask_a6ce0372/` 的 `before.log` SHA-256 为 `28ad21804561ff3957782da1f6d55741598c94b1e5f7019cda7f16e7b79ec00d`，`after.log` 为 `c5549a75ac76062be6f203ee7fdd12c4c7bd57474635130426ec3d5ff666fb77`。Editor Bridge 集成后按 [调试器规格 §5.2–5.3](designs/script-debugger.md) 复验 S1–S9 与 Release 断点到变量可读门禁，重点覆盖暂停时断开及停止。
 
+## 组件脚本热重载反馈走查（`task_7b760de8`）
+
+按 [热重载规格 §3–4](designs/script-play-hot-reload.md) 走查 Console 和 Inspector，并核对 DAP 暂停条。复用 QA 台账 `6c7b586` 与交接的 Windows x64 Release Editor `559eb68`，Editor、候选清单、Release 回执、原 HR 步级回执的 SHA-256 均与交接相符。当前工作树的 17 个热重载夹具文件逐字节对应候选。走查涉及 `assets/script-play-hot-reload/`、`crates/me-editor/src/headless_script_hot_reload.rs`、`crates/me-editor/src/headless_script_hot_reload/debugger.rs`、`crates/me-editor/src/inspector_script.rs`、`crates/me-editor/src/inspector_script_input.rs`、`crates/me-editor/src/script_ui_state.rs` 和 `crates/me-editor/src/script_debug_ui/`。
+
+| 检查项 | 判定与证据 |
+| --- | --- |
+| HR-06 暂停与恢复 | 通过。Editor 暂停原因为 `Gate(EditorPaused)`，手动 F3 仍为 Rev1，正常 F4 发布 Rev2。DAP F2 Pending 零提交，保留 `B.ts:14:5` 的栈及变量，单步沿用旧代，Continue 后 F3 发布一次并重绑断点，`sharedDelta=10`。Inspector 和 DAP 暂停条分别使用 `Pending · Editor paused` 和 `Pending · Debugger breakpoint`。Frame Debugger 冻结提示 `Pending · Frame Debugger frozen` 已核对源码，固定候选该状态缺单独抓帧。 |
+| HR-02 TS 语法与初始化异常 | 通过。语法拒绝主位置为 `step.ts:2:21`，受影响组含槽 #11／#12。直接 `onStart` 抛错主位置为 `B.ts:12:49`，定位槽 #12。三类失败分支在 F4 均为 `x=22, counter=4`，A／B 留在 Rev2，U 连续运行。 |
+| HR-02 不支持的宿主操作 | **主源码定位失败。** `replay-rejected / rejected_f4` 的主位置为 `eval_script:111:82`，栈内的原始调用位置为 `B.ts:12:63`。Inspector 的 Open Source 读取主位置，导航器要求工程资产内存在的脚本，因此主按钮无法跳转。Console 将同一主位置置顶，首选 IDE 动作禁用，作者帧仍可通过堆栈行访问。修复后复验主按钮与首条 Console 堆栈均以 `B.ts:12:63` 为目标，并保留原始堆栈供诊断。 |
+| HR-03 成功与恢复 | 通过。正常换代为 `Applied`。三个失败分支修复后 F5 都返回 `Applied · Generation 2 · Recovered` 对应的回执，`x=122, counter=5`，同指纹再次通知零提交。 |
+| HR-04 重新 Play 提示 | 通过。共享全局入口依赖返回 `Rejected / SharedGlobal`，提示「停止后重新 Play 生效」，F3 仍执行 Rev1。 |
+| HR-06 Stop | 通过。DAP Pending 下 Stop 零提交，旧观察票据失效，运行时状态为空，Editor 退出会话时清空 Inspector 热重载状态。作者位置恢复为 `x=0`，速度为 `7`，选中 A，恢复原脏标及 Undo／Redo。再次 Play 读取磁盘 Rev2，从计数 0 初始化。 |
+
+从仓库根运行，`$editor` 取 QA 交接里的 `editor.path`。复现缺陷时查看生成的 `steps.jsonl` 中 `replay-rejected / rejected_f4` 的 `observed.reload[0].state.failure`。
+
+```powershell
+& $editor --nographics --verify-script-hot-reload tmp/docs-artifacts/hr7b76
+& $editor --nographics --verify-script-ui tmp/docs-artifacts/hr7b76/lifecycle-ui
+```
+
+- 两条固定候选命令均退出 0。热重载回放包含 37 条 JSONL 记录。原断言未覆盖宿主操作拒绝的主位置。脚本 UI 命令在 1600×900、1024×720、880×640 通过，抽检生命周期夹具的错误／Console 堆栈帧与 Stop 帧。该命令绑定生命周期夹具，固定候选的热重载回放只输出状态回执。上述截图作为同候选的界面参考。
+- 共享验证后续目标为 Windows x64 Release `me-editor`，复用热重载夹具和生产 UI 树，为普通／DAP／Frame Debugger 暂停、拒绝、恢复、需重开 Play 和 Stop 增加离屏状态捕获及源码导航断言。程序先修复主源码选择，再按本轮复现定向复验。
+- 主工作区 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_7b760de8/` 保留逐步回执、命令日志、抽检图和复核脚本。逐步回执 SHA-256 为 `7dcf1af042aa9d45f198f7bc7838442eb54ab98e663f559fb7c64a80d14f3bfe`。[本轮回执](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_7b760de8/receipt.json)
+
 ## Canvas 图像遮罩作者操作与窄栏走查（`task_0400124b`）
 
 复用 `f926fc8` 冻结 Editor、隔离夹具及同候选双端证据。Editor 离屏 10/10 组通过，退出 `0`，四张抓帧指纹与 QA 一致。`native-fixture` 无窗口启动返回 Ready。逐项记录 IM-01～03、IM-08～13 的作者操作、Scene 探针、Stencil 回放和 `200 px` 中心命中。IM-DESK-01 系统 IME、IM-DESK-02 跨窗释放均未执行，待独立交互式 Windows 会话补证。[UE 回填](designs/canvas-image-mask-ue.md#51-固定候选走查回填task_0400124b) · [证据索引](../tmp/docs-artifacts/testing-batches/canvas-image-mask/task_0400124b/evidence-index.json)
