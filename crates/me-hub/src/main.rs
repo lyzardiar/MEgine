@@ -12,6 +12,7 @@ mod launch_runner;
 mod installs_view;
 mod input;
 mod new_project_modal;
+mod offline_install;
 mod path_fmt;
 mod projects_view;
 mod renderer;

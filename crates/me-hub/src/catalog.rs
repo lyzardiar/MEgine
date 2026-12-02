@@ -1,8 +1,8 @@
 //! Hub user state and read-only discovery.
 
-use me_project::{Project, ProjectError, ProjectTemplate, Result, SCHEMA_VERSION, asset_entry_visible, atomic_ron, same_directory, unique_id};
+use me_project::{Project, ProjectError, ProjectTemplate, Result, SCHEMA_VERSION, asset_entry_visible, atomic_ron, open_plain_file, same_directory, unique_id};
 use serde::{Deserialize, Serialize};
-use std::{fs::{self, File}, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, File}, io::Read, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -37,11 +37,13 @@ pub struct Catalog {
     pub entries: Vec<Entry>,
     pub scan_dirs: Vec<PathBuf>,
     pub engines: Vec<PathBuf>,
+    #[serde(skip)]
+    pub(crate) state_dir: Option<PathBuf>,
 }
 
 impl Default for Catalog {
     fn default() -> Self {
-        Self { schema_version: SCHEMA_VERSION, entries: vec![], scan_dirs: vec![], engines: vec![] }
+        Self { schema_version: SCHEMA_VERSION, entries: vec![], scan_dirs: vec![], engines: vec![], state_dir: None }
     }
 }
 
@@ -107,23 +109,26 @@ impl Store {
 
     pub fn load(&self) -> Result<Catalog> {
         let path = self.path();
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Catalog::default()),
+        let mut file = match open_plain_file(&path, false, false) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Catalog { state_dir: Some(self.dir.clone()), ..Catalog::default() }),
             Err(err) => return Err(ProjectError::at("StateUnreadable", &path, err)),
         };
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(|err| ProjectError::at("StateUnreadable", &path, err))?;
         let invalid = |err| ProjectError::at("StateCorrupt", &path, err);
-        let state: Catalog = ron::from_str(&text).map_err(invalid)?;
+        let mut state: Catalog = ron::from_str(&text).map_err(invalid)?;
         if state.schema_version != SCHEMA_VERSION {
             return Err(ProjectError::at("StateCorrupt", &path, format!("unsupported schema {}", state.schema_version)));
         }
+        state.state_dir = Some(self.dir.clone());
         Ok(state)
     }
 
-    fn lock(&self) -> Result<File> {
+    pub(crate) fn lock(&self) -> Result<File> {
         fs::create_dir_all(&self.dir).map_err(|err| ProjectError::at("StateWriteFailed", &self.dir, err))?;
         let path = self.dir.join("hub_projects.lock");
-        let file = File::options().read(true).write(true).create(true).truncate(false).open(&path)
+        let file = open_plain_file(&path, true, true)
             .map_err(|err| ProjectError::at("StateWriteFailed", &path, err))?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -136,12 +141,18 @@ impl Store {
     }
 
     pub fn update<T>(&self, update: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
+        self.update_if_changed(|state| update(state).map(|value| (value, true)))
+    }
+
+    pub(crate) fn update_if_changed<T>(&self, update: impl FnOnce(&mut Catalog) -> Result<(T, bool)>) -> Result<T> {
         let _lock = self.lock()?;
         let mut state = self.load()?;
-        let value = update(&mut state)?;
-        atomic_ron(&self.path(), &state, true)?;
+        let (value, changed) = update(&mut state)?;
+        if changed { self.commit_locked(&state)?; }
         Ok(value)
     }
+
+    pub(crate) fn commit_locked(&self, state: &Catalog) -> Result<()> { atomic_ron(&self.path(), state, true) }
 
     pub fn reset_corrupt(&self) -> Result<PathBuf> {
         let _lock = self.lock()?;

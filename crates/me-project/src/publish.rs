@@ -4,6 +4,11 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, unix))]
+mod guard;
+#[cfg(any(windows, unix))]
+pub use guard::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory};
+
 pub fn unique_id() -> Result<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|err| ProjectError::new("RandomUnavailable", err.to_string()))?;
@@ -63,7 +68,7 @@ pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<
 }
 
 #[cfg(windows)]
-pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
@@ -86,7 +91,7 @@ pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let (source, target) = (CString::new(source.as_os_str().as_bytes())?, CString::new(target.as_os_str().as_bytes())?);
@@ -99,7 +104,7 @@ pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
+pub fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "exclusive rename unavailable"))
 }
 

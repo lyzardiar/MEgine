@@ -62,13 +62,15 @@ impl Install {
 
 pub fn roots(store: &Store) -> Result<Vec<PathBuf>> {
     let mut roots = store.load()?.engines;
-    if let Ok(exe) = std::env::current_exe() && let Some(root) = exe.parent()
-        && root.join(ENGINE_FILE).is_file() && !roots.iter().any(|known| same_directory(known, root))
+    if let Some(root) = bundled_root()
+        && root.join(ENGINE_FILE).is_file() && !roots.iter().any(|known| same_directory(known, &root))
     {
-        roots.push(root.to_owned());
+        roots.push(root);
     }
     Ok(roots)
 }
+
+pub(crate) fn bundled_root() -> Option<PathBuf> { std::env::current_exe().ok()?.parent().map(Path::to_owned) }
 
 pub fn select(store: &Store, project: &Project, explicit: Option<&Path>, role: Role) -> Result<(Install, PathBuf)> {
     let mismatch = |installed: String| ProjectError::at("VersionMismatch", &project.root,
