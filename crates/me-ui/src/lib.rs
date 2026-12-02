@@ -23,6 +23,8 @@ pub mod pointer;
 pub mod scroll_math;
 pub mod slider_math;
 pub mod text;
+pub mod rich_text;
+pub mod text_links;
 mod font_loader;
 pub mod text_edit;
 pub mod tree;
@@ -34,7 +36,10 @@ pub use canvas_group_math::{CanvasGroupSpec, EffectiveCanvasGroup, normalize_gro
 pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;
-pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
+pub use rich_text::{MAX_LINK_ID_BYTES, ParsedLinkSpan, ParsedRichText, RichTextDiagnostic, RichTextDiagnosticCode, RichTextRun, RichTextStyle, escape_rich_text, parse_rich_text};
+pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, RichTextGlyph, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
+pub use text_edit::{CharSpan, TextEditLayout, TextEditLine};
+pub use text_links::{LinkHitSegment, hit_link, link_hit_segments};
 pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};
 
