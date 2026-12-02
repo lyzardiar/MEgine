@@ -166,10 +166,7 @@ impl WindowScreenReader {
     }
 
     pub fn publish(&mut self, window: &Window, app: &App) {
-        if !self.ingress.lock().unwrap().active {
-            self.canvas_a11y = CanvasA11y::default();
-            return;
-        }
+        if !self.ingress.lock().unwrap().active { return; }
         let runtime = app.world.resource::<CanvasRuntime>();
         let state = self.host_state(window, runtime);
         let mut tree = window_tree();

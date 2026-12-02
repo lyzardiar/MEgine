@@ -6238,6 +6238,12 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 待固定候选验证（`task_9dd47f47`）。同源 Windows Release Editor／Player 各从同一 JSON 回放适用用例，比较规范化语义节点、真实回调和回显，并复用 `python scripts/check-canvas-focus.py` 回归。宿主接线后确认离屏入口及候选命令。重点核对 DPI、同帧确认仲裁、驻留 Alpha 遮罩和窗口／会话迟到请求。证据写入 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/`。Narrator 实测由 `task_2ae2afaf` 承接。
 - 合流复验基线为 `rewrite/v2@af29f1b`，实测合流提交 `1154df5`。原夹具和真值与 `7bc9a36` 字节一致，指定夹具测试再次无头通过 1/1，退出 0。日志位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_486772b9/1154df5/fixture-test.log`。
 
+## Canvas 读屏共享语义与 Windows 宿主集成（`task_06544e33`）
+
+- 合流范围为 `crates/me-ui-bridge`、`crates/me-editor`、`crates/me-player`、`Cargo.lock` 和 [Canvas 读屏规格](designs/canvas-screen-reader.md)。四类 Overlay 控件共享语义、焦点和动作通道。Windows Player 挂窗口根，Editor Game Play 挂现有 Game 分支。合流补足控件重新显现后的 ID 稳定性、旧授权失效以及 Editor 离屏回放的语义先发阶段。
+- `cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc` 与 `python scripts/check-arch.py` 通过，结构检查有 20 项行数软提示。复用子单 Debug 双端执行[无窗口烟测](designs/canvas-screen-reader-bridge.md)，均退出 0，四类角色一致，昵称裁后高 `24 px`，点击 `0 → 1 → 2 → 2`，末值 `10`。历史 Debug 回执在 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_06544e33/baseline/`。
+- 待批次验证由 `task_9dd47f47` 固定同源 Windows 候选，从共享真值执行 SR-01～06 和焦点回归。使用 [双端 CLI 与 RON 协议](designs/canvas-screen-reader-bridge.md)，重点核对 UIA 客户区坐标、Game 捕获与撤树、两种确认顺序、场景模态过滤及密码原始树／差分负检。Narrator 双端语音由 `task_2ae2afaf` 复用候选取证。
+
 ## Canvas 图像遮罩 Inspector、Scene 探针与模板检视（`task_ba011f6d`）
 
 - 在已签收共享实现 `6545a06` 的后继 `84a0a54` 上合入 Inspector／Hierarchy `54f3822`、Scene 探针 `e7ecc37`、Frame Debugger `10e8a40`。保留 `canvas_ops.rs` 的创建补建 EventSystem 与 Scene 调色函数。按 `docs/designs/canvas-image-mask-ue.md` §2～5 接入 `crates/me-editor/src/{inspector_ui_mask*,canvas_image_mask_*,frame_debugger_*,keyboard.rs}`。共享裁剪观测在 `crates/me-ui-bridge/src/canvas_mask.rs`，独立模板预览在 `crates/me-render/src/{frame_debugger*,frame_debug_preview.rs,shaders/frame_debug_preview.wgsl}`。

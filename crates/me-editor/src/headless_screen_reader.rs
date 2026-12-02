@@ -6,7 +6,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_platform::{GamepadId, GamepadState};
 use me_project::ProjectError;
 use me_ui::{DockTab, UiRect, UiTree, WidgetKind};
-use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime, CanvasWheelDelta, canvas_replay::{CanvasA11yReplay, CanvasA11yReplayFrame, CanvasEvent, KeyPhase, parse_a11y_event_script}};
+use me_ui_bridge::{CanvasMaskAssets, CanvasNavOutput, CanvasRuntime, CanvasWheelDelta, canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, KeyPhase, parse_a11y_event_script}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::{Path, PathBuf}, sync::Arc};
@@ -44,11 +44,14 @@ struct HostFrame {
     #[serde(default)]
     host: Vec<HostEvent>,
     #[serde(default)]
+    before_input: String,
+    #[serde(default)]
     input: String,
 }
 
 struct Frame {
     host: Vec<HostEvent>,
+    before_input: Vec<CanvasA11yReplayEvent>,
     input: CanvasA11yReplayFrame,
 }
 
@@ -72,18 +75,19 @@ enum HostEvent {
 fn load(path: &Path) -> Result<Vec<Frame>, String> {
     let source = std::fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
-    let parse_error = |error: ron::error::SpannedError| format!("parse {} at {}", path.display(), error.span);
-    let frames = if source.starts_with("PlayerReplay(") {
-        ron::from_str::<PlayerReplay>(source).map_err(parse_error)?.frames
-    } else if source.starts_with("EditorReplay(") {
-        ron::from_str::<EditorReplay>(source).map_err(parse_error)?.frames
-    } else {
-        return Ok(parse_a11y_event_script(source, path)?.into_iter().map(|input| Frame { host: Vec::new(), input }).collect());
+    let frames = match ron::from_str::<EditorReplay>(source).map(|script| script.frames).or_else(|_| ron::from_str::<PlayerReplay>(source).map(|script| script.frames)) {
+        Ok(frames) => frames,
+        Err(_) => return Ok(parse_a11y_event_script(source, path)?.into_iter().map(|input| Frame { host: Vec::new(), before_input: Vec::new(), input }).collect()),
     };
     frames.into_iter().enumerate().map(|(index, frame)| {
-        let mut input = if frame.input.trim().is_empty() { Vec::new() } else { parse_a11y_event_script(&frame.input, path)? };
-        if input.len() > 1 { return Err(format!("Canvas screen reader host frame {} must contain one shared input frame", index + 1)); }
-        Ok(Frame { host: frame.host, input: input.pop().unwrap_or_default() })
+        let parse_input = |input: &str| {
+            let mut frames = if input.trim().is_empty() { Vec::new() } else { parse_a11y_event_script(input, path)? };
+            if frames.len() > 1 { return Err(format!("Canvas screen reader host frame {} must contain one shared input frame per phase", index + 1)); }
+            Ok(frames.pop().unwrap_or_default())
+        };
+        let before_input = parse_input(&frame.before_input)?;
+        if !before_input.input.is_empty() { return Err(format!("Canvas screen reader host frame {} before_input accepts only A11y events", index + 1)); }
+        Ok(Frame { host: frame.host, before_input: before_input.accessibility, input: parse_input(&frame.input)? })
     }).collect()
 }
 
@@ -102,7 +106,7 @@ pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> 
             replay.host_event(event)?;
             replay.layout()?;
         }
-        replay.frame(frame.input)?;
+        replay.frame(frame.before_input, frame.input)?;
         replay.layout()?;
         frames.push(replay.sample()?);
     }
@@ -198,11 +202,16 @@ impl Replay<'_> {
         Ok(value)
     }
 
-    fn frame(&mut self, frame: CanvasA11yReplayFrame) -> Result<(), String> {
+    fn frame(&mut self, before_input: Vec<CanvasA11yReplayEvent>, frame: CanvasA11yReplayFrame) -> Result<(), String> {
         self.pads.begin_frame();
         let mut elapsed = 0.0;
         let focus_lost = frame.input.iter().any(|event| matches!(event, CanvasEvent::FocusLost));
         if focus_lost { self.set_foreground(false); }
+        if !before_input.is_empty() {
+            self.app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                self.reader.replay(self.state, &mut canvas, world, &self.tree, self.foreground, &CanvasNavOutput::default(), &mut self.playback, before_input);
+            });
+        }
         for event in frame.input {
             match event {
                 CanvasEvent::Resize(width, height) => { self.size = [width, height]; self.layout()?; }

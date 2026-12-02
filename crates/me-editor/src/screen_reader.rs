@@ -25,16 +25,6 @@ fn game_anchor(state: &EditorState, canvas: &CanvasRuntime, world: &me_ecs::Worl
     (view.id == GAME_VIEW && view.viewport.is_valid() && view.viewport.window_slot == live && live == slot).then_some(anchor)
 }
 
-fn canvas_modal(canvas: &CanvasRuntime, world: &me_ecs::World) -> bool {
-    if canvas.open_dropdown().is_some() { return true; }
-    let frame = canvas.frame();
-    frame.roots.iter().any(|root| {
-        let panel = world.get::<me_script::ScriptCanvasState>(root.entity)
-            .filter(|state| state.input_enabled).and_then(|state| state.modal);
-        panel.is_some_and(|panel| frame.node(panel).is_some_and(|node| node.canvas == root.entity) && frame.clipped_screen_rect(panel).is_some())
-    })
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Presentation {
     mode: CanvasA11yHostState,
@@ -47,7 +37,7 @@ fn presentation(state: &EditorState, canvas: &CanvasRuntime, world: &me_ecs::Wor
         .and_then(|_| canvas.frame().view().map(|view| view.viewport));
     let mode = if viewport.is_none() { Mode::Withdrawn }
         else if state.active_modal != ActiveModal::None || !state.game_live() { Mode::FROZEN }
-        else if foreground && state.game_captured() && state.focused_input == crate::state::FocusedInput::None && !canvas_modal(canvas, world) { Mode::OPERABLE }
+        else if foreground && state.game_captured() && state.focused_input == crate::state::FocusedInput::None { Mode::OPERABLE }
         else { Mode::READABLE };
     Presentation { mode, viewport }
 }

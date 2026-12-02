@@ -161,7 +161,7 @@ pub struct CanvasA11y {
     session: Option<Session>,
     base: Vec<(NodeId, Node)>,
     base_focus: Option<NodeId>,
-    ids: HashMap<CanvasReceiver, NodeId>,
+    ids: HashMap<Entity, (NodeId, Entity)>,
 }
 
 impl CanvasA11y {
@@ -179,32 +179,31 @@ impl CanvasA11y {
             self.base.clear();
             self.base_focus = None;
         }
+        self.ids.retain(|&entity, _| world.get_entity(entity).is_ok());
         let refresh = current.is_some() && (!matches!(state, Frozen { .. }) || new_session);
         let visible = if refresh { collect(runtime, world) } else { Vec::new() };
         let operable = current.is_some() && matches!(state, Operable { .. }) && runtime.standard.playing && !runtime.nav.paused;
         let mut targets = HashMap::new();
         if refresh {
             self.base_focus = None;
-            let mut ids = HashMap::with_capacity(visible.len());
             self.base = visible.into_iter().map(|(target, node)| {
-                let id = self.ids.get(&target.receiver).copied().unwrap_or_else(|| {
+                let (id, canvas) = self.ids.entry(target.receiver.entity).or_insert_with(|| {
                     let id = NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed);
                     assert!(id >= CANVAS_ID_BIT, "Canvas accessibility node ID space exhausted");
-                    NodeId(id)
+                    (NodeId(id), target.receiver.canvas)
                 });
-                ids.insert(target.receiver, id);
+                *canvas = target.receiver.canvas;
+                let id = *id;
                 if action_supported(target, Action::Focus) {
                     if operable { targets.insert(id, target); }
                     if runtime.focused_entity() == Some(target.receiver.entity) { self.base_focus = Some(id); }
                 }
                 (id, node)
             }).collect();
-            self.ids = ids;
         } else if current.is_some() {
-            let valid: HashSet<_> = self.ids.iter().filter_map(|(receiver, &id)| {
-                world.get::<me_scene::UiCanvas>(receiver.canvas)?;
-                world.get_entity(receiver.entity).ok()?;
-                let protected = world.get::<UiInputField>(receiver.entity)
+            let valid: HashSet<_> = self.ids.iter().filter_map(|(&entity, &(id, canvas))| {
+                world.get::<me_scene::UiCanvas>(canvas)?;
+                let protected = world.get::<UiInputField>(entity)
                     .is_some_and(|field| field.content_type == InputContentType::Password);
                 Some((id, protected))
             }).collect();
@@ -212,7 +211,6 @@ impl CanvasA11y {
                 valid.contains(&(*id, false)) || (node.role() == accesskit::Role::PasswordInput && valid.contains(&(*id, true)))
             });
             let retained: HashSet<_> = self.base.iter().map(|(id, _)| *id).collect();
-            self.ids.retain(|_, id| retained.contains(id));
             self.base_focus = self.base_focus.filter(|id| retained.contains(id));
         }
         let publish_focus = match state {

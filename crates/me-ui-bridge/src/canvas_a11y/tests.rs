@@ -359,15 +359,20 @@ fn a11y_clipping_modal_disabling_focus_recovery_and_lifecycle() {
     f.world.entity_mut(f.toggle).insert(UiNavigation { mode: NavigationMode::None, ..Default::default() });
     f.sync(LIVE);
     assert!(!f.node("音乐").1.is_disabled() && !f.node("音乐").1.supports_action(Action::Click));
+    f.world.entity_mut(f.toggle).remove::<UiNavigation>();
+    f.layout();
+    f.sync(LIVE);
+    let before_hidden = f.prepare(5, "音乐", Action::Click, None).unwrap();
     f.world.entity_mut(f.toggle).insert(CanvasGroup { alpha: 0.0, ..Default::default() });
     f.layout();
     f.sync(LIVE);
     assert!(f.find("音乐").is_none());
     f.world.entity_mut(f.toggle).remove::<CanvasGroup>();
-    f.world.entity_mut(f.toggle).remove::<UiNavigation>();
     f.layout();
     f.sync(LIVE);
-    assert_ne!(f.node("音乐").0, original_toggle);
+    assert_eq!(f.node("音乐").0, original_toggle);
+    assert_eq!(f.dispatch(before_hidden), Stale);
+    assert!(!f.world.get::<UiToggle>(f.toggle).unwrap().is_on);
 
     assert_eq!(f.run(3, "昵称", Action::Click, None), Applied);
     f.runtime.route_ime(&mut f.world, CanvasImeEvent::Preedit("preedit", None), 1);
