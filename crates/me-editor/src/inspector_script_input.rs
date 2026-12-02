@@ -4,6 +4,7 @@ use super::{script_actions as actions, script_assets as assets, script_console, 
 use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
+use me_script::SourceLocation;
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::path::PathBuf;
 use winit::keyboard::KeyCode;
@@ -259,14 +260,7 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
-            "ScriptReloadSource" => {
-                let location = script_ui::reload_for_slot(state, key).and_then(|receipt| match &receipt.state {
-                    me_script::ScriptReloadState::Rejected(failure) => failure.fault.location.clone(),
-                    _ => None,
-                });
-                if let Some(location) = location { crate::script_debug_ui::open_source(state, &location); }
-                return;
-            }
+            "ScriptReloadSource" => { open_reload_source(state, entity, slot, crate::script_debug_ui::open_source); return; }
             "ScriptOpenIde" => {
                 let location = actions::slot(app, entity, slot).and_then(|slot| match state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.err()? {
                     me_script::ScriptError::Fault(fault) => fault.location,
@@ -283,6 +277,15 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
         }
     }
     actions::trigger_field(state, app, entity, id);
+}
+
+pub(crate) fn open_reload_source(state: &mut EditorState, entity: Entity, slot: u32, open: impl FnOnce(&mut EditorState, &SourceLocation)) {
+    if let Some(receipt) = script_ui::reload_for_slot(state, (entity, slot))
+        && let me_script::ScriptReloadState::Rejected(failure) = &receipt.state
+        && let Some(location) = failure.fault.location.clone()
+    {
+        open(state, &location);
+    }
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {

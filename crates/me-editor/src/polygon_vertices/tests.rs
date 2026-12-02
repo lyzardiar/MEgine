@@ -74,10 +74,30 @@ fn assert_point(actual: [f32; 2], expected: [f32; 2]) {
     assert!(Vec2::from_array(actual).distance(expected.into()) <= 1e-4, "{actual:?} vs {expected:?}");
 }
 
+fn assert_intersection(tree: &UiTree, [x, y]: [f32; 2], indices: [&str; 2]) {
+    let strokes: Vec<_> = tree.iter().filter(|(_, n)| n.name == "scene_view::polygon_error_intersection").map(|(_, n)| n).collect();
+    assert!(strokes.iter().all(|n| n.style.hit_test_transparent));
+    for [dx, dy] in [[0., 0.], [-4., -4.], [4., 4.], [-4., 4.], [4., -4.]] {
+        assert!(strokes.iter().any(|n| n.computed_rect.contains(x + dx, y + dy)), "missing cross sample at {x}+{dx}, {y}+{dy}");
+    }
+    let mut labels: Vec<_> = tree.iter().filter_map(|(_, n)| match &n.kind {
+        WidgetKind::Label { text, .. } if n.name == "scene_view::polygon_label"
+            && text.strip_prefix('E').is_some_and(|index| !index.is_empty() && index.bytes().all(|ch| ch.is_ascii_digit())) => Some(text.as_str()),
+        _ => None,
+    }).collect();
+    labels.sort_unstable();
+    assert_eq!(labels, indices);
+}
+
+fn assert_no_intersection(tree: &UiTree) {
+    assert!(!tree.iter().any(|(_, n)| matches!(n.name.as_str(), "scene_view::polygon_error_intersection" | "scene_view::polygon_intersection_backdrop")));
+}
+
 #[test]
 fn polygon_vertices_pc06_real_route_draft_transaction_and_invalid_rollback() {
     let mut editor = Editor::new(&U);
     let tree = editor.scene();
+    assert_no_intersection(&tree);
     let before = editor.history();
     editor.begin(&tree, HandleId::Vertex(5));
     assert_eq!(editor.status().selected, Some(5));
@@ -110,6 +130,8 @@ fn polygon_vertices_pc06_real_route_draft_transaction_and_invalid_rollback() {
     assert_eq!(editor.points(), committed);
     let invalid = editor.scene();
     assert!(invalid.iter().any(|(_, n)| n.name == "scene_view::polygon_error_edge" && n.style.hit_test_transparent));
+    let crossing = editor.world_point([4.0, 1.5]);
+    assert_intersection(&invalid, crossing, ["E1", "E4"]);
     editor.button(&tree, ElementState::Released);
     assert_eq!(editor.history(), before);
     assert_eq!(editor.model().vertices, committed);
@@ -117,9 +139,11 @@ fn polygon_vertices_pc06_real_route_draft_transaction_and_invalid_rollback() {
     assert_eq!(rejected.error, error);
     assert_point(rejected.vertices[5], [5.0, 2.0]);
     assert!(editor.status().messages.iter().any(|text| text == RESTORED));
+    assert_intersection(&editor.scene(), crossing, ["E1", "E4"]);
 
     editor.begin(&tree, HandleId::Vertex(5));
     editor.motion(&tree, editor.world_point([1.0, 1.7]));
+    assert_no_intersection(&editor.scene());
     editor.motion(&tree, editor.world_point(committed[5]));
     editor.button(&tree, ElementState::Released);
     assert_eq!(editor.history(), before);
@@ -130,12 +154,14 @@ fn polygon_vertices_pc03_repairs_authored_indices_and_hides_degenerate_handles()
     let mut editor = Editor::new(&[[0., 0.], [2., 2.], [0., 2.], [2., 0.]]);
     let tree = editor.scene();
     assert_eq!(editor.status().error, Some(PolygonError::IntersectingEdges { edges: [0, 2] }));
+    assert_intersection(&tree, editor.world_point([1.0, 1.0]), ["E0", "E2"]);
     assert!(editor.status().active && editor.status().can_toggle);
     editor.begin(&tree, HandleId::Vertex(1));
     editor.motion(&tree, editor.world_point([-1., 1.]));
     editor.button(&tree, ElementState::Released);
     assert_point(editor.points()[1], [-1., 1.]);
     assert!(editor.status().error.is_none());
+    assert_no_intersection(&editor.scene());
     assert_eq!(editor.history().0, 1);
     editor.app.world.get_mut::<me_ecs::LocalTransform>(editor.entity).unwrap().scale[0] = 0.0;
     let model = editor.model();

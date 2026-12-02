@@ -95,7 +95,7 @@ pub(super) fn decoration(pixels: &[u8], [w, h]: [u32; 2], x: u32, y: u32) -> u8 
 }
 
 /// Merge disjoint pixel runs vertically when their bounds and class agree.
-pub(super) fn runs([l, t, r, b]: [u32; 4], class: impl Fn(u32, u32) -> u8) -> Vec<(u8, UiRect)> {
+pub(crate) fn runs([l, t, r, b]: [u32; 4], class: impl Fn(u32, u32) -> u8) -> Vec<(u8, UiRect)> {
     let mut rects: Vec<(u8, UiRect)> = Vec::new();
     let mut previous = HashMap::new();
     let mut current = HashMap::new();
