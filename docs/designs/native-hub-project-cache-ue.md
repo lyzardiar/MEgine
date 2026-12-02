@@ -327,8 +327,11 @@
 | 窄窗键盘返焦 | 实拖窗口到 `640×480`，经行菜单进入 Manage Cache，展开确认后按 Esc，记录返焦 Clean、Tab 环与滚动后命中。 | 未执行。需真实窗口缩放与键盘输入。离屏 Esc 与 Tab 分别见 HCU-02、HCU-10。 |
 | 混合 DPI | 在 `100%`／`150%` 显示器之间双向移动窗口，记录迁移前后 DPI，复点 Clean、Retry 与 Open Logs，检查裁切和命中。 | 未执行。需可切换的混合 DPI 显示器及桌面输入。离屏比例为 1.0 和 1.5。 |
 
+**退回复验准备。** 保留的隔离工程通过同指纹 Hub 的后台 `project cache-inspect`，退出 `0`，状态为 `ReadyNonEmpty`。已核对现存事务目录及 stdout／stderr 日志的指纹，14 个受保护文件和工程列表均保持原字节。实际资源管理器定位、Editor 窗口持锁与释放、窄窗键盘返焦及跨 DPI 结果仍待交互式 Windows 桌面记录。本轮会话仅具备无头验收条件。 [现场准备回执][hub-visual-desk-preflight]
+
 [hub-visual-candidate]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/candidate.json
 [hub-visual-qa]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/receipt.json
 [hub-visual-log]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/formal/hub-cache-verify.log
 [hub-visual-batch]: https://github.com/lyzardiar/MEgine/commit/24299eb6b3e3dd34913bf27de8a829d09fcf0188
 [hub-visual-index]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/evidence-index.json
+[hub-visual-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/producer-recheck/desktop-preflight.json
