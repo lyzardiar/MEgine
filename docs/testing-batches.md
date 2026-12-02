@@ -19,7 +19,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 变更集中在 `crates/me-scene/src/format.rs` 和 `crates/me-scene/src/format/`。冻结 `MSCENE33` 的实体布局，历史归档统一使用四变体碰撞体。当前分支写 `MSCENE34`。与 Sprite Mask 同批首次发档时，组合布局只分配一个新编号。若独立布局已占用 `MSCENE34`，合流保留其解码器，组合布局使用下一可用编号。
 - 夹具位于 `crates/me-scene/tests/fixtures/`，魔数均为 `MSCENE33`。`polygon-collider-pc08-v33.mscene.bin` 的 SHA-256 为 `8cb3611549c972abe0b6433f01f69c4128431071543fb34b2b1ca0c781998e43`。`polygon-collider-fields-v33.mscene.bin` 的 SHA-256 为 `ffe53145423564ccf6d92a91c739f65b6d8398ec188391bc2898a3038c62753b`。
 - 生成源为 `a6e3eccaeb9a6273b1c63d89103fe0dccef26e13`。在该提交用临时 `me-scene` 测试调用 `load_scene_ron` 读取同名 `.mscene.ron`，继而调用 `save_scene_bin` 输出同名 `.mscene.bin`。实际生成命令为 `cargo test -q -p me-scene --test generate_pc08_original`。
-- 定向命令为 `cargo test -q -p me-scene --lib format::`。归档回归覆盖 PC-08 第 0 帧射线、两组旧夹具、Prefab payload 和覆盖值、历史读取、当前格式往返及损坏输入。独立归档分支实测 148 通过。基线求解包缺少 `Polygon`，新版轮廓用例在该组合解析失败。完整定向检查以合流后的求解模型为输入。
+- 定向命令为 `cargo test -q -p me-scene --lib format::`。归档回归覆盖 PC-08 第 0 帧射线、两组旧夹具、Prefab payload 和覆盖值、历史读取、当前格式往返及损坏输入。独立归档分支实测 148 通过，基线求解包缺少 `Polygon`，新版轮廓用例解析失败。使用求解提交 `bbab53d8d8a87d5996be047f3d3a8a58eeed6c83` 联测，149 通过、0 失败。PC-08 的 TOI 为 `[2.5, 2.5, 2.5, 2.0]`。实际联测命令为 `cargo test -q --locked -p me-scene --features me-physics/polygon-archive-validation --lib format::`。临时空 feature 隔离共享增量缓存中的求解库，联测后已移除。日志 `tmp/docs-artifacts/polygon-collider-2d/archive-final-format-tests.log` 的 SHA-256 为 `312de574aea4b47699ca312634bd640f636fcdb1cde039ce74a4d8d99f6c560e`。
 - **待固定候选离屏验证。** 合流后按规格 §6 对同一提交的 Editor／Player 执行 PC-08，并核对组合版本的写入编号和历史分支可读性。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
 
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
