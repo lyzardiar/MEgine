@@ -30,6 +30,33 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
 
+## 2D 多边形碰撞体｜共享几何（`subtask_9bb1c19e`）
+
+- 路径为 `crates/me-physics/src/{components2d,lib,polygon2d,colliders2d,transforms2d,world2d,world2d/step}.rs` 及 `crates/me-physics/src/{polygon2d,queries2d_sweep}/tests.rs`。单包快检命令为 `cargo test -q -p me-physics --lib polygon2d::tests`，覆盖 PC-02／03 的共享几何与变换。
+- **待集成批次验证。** 按[系统规格 §6](designs/polygon-collider-2d.md)复跑双端 PC-02／03，检查镜像附属体的偏移、退化诊断与恢复，以及 Inspector 诊断的作者边索引。归档迁移与实际碰撞注册由下游接入。
+
+## 多边形碰撞体场景归档（`subtask_5463fc63`）
+
+- 变更集中在 `crates/me-scene/src/format.rs` 和 `crates/me-scene/src/format/`。冻结 `MSCENE33` 的实体布局，历史归档统一使用四变体碰撞体。最终写入编号见下方模块合流记录。
+- 夹具位于 `crates/me-scene/tests/fixtures/`，魔数均为 `MSCENE33`。`polygon-collider-pc08-v33.mscene.bin` 的 SHA-256 为 `8cb3611549c972abe0b6433f01f69c4128431071543fb34b2b1ca0c781998e43`。`polygon-collider-fields-v33.mscene.bin` 的 SHA-256 为 `ffe53145423564ccf6d92a91c739f65b6d8398ec188391bc2898a3038c62753b`。
+- 生成源为 `a6e3eccaeb9a6273b1c63d89103fe0dccef26e13`。在该提交用临时 `me-scene` 测试调用 `load_scene_ron` 读取同名 `.mscene.ron`，继而调用 `save_scene_bin` 输出同名 `.mscene.bin`。实际生成命令为 `cargo test -q -p me-scene --test generate_pc08_original`。
+- 定向命令为 `cargo test -q -p me-scene --lib format::`。归档回归覆盖 PC-08 第 0 帧射线、两组旧夹具、Prefab payload 和覆盖值、历史读取、当前格式往返及损坏输入。独立归档分支实测 148 通过，基线求解包缺少 `Polygon`，新版轮廓用例解析失败。使用求解提交 `bbab53d8d8a87d5996be047f3d3a8a58eeed6c83` 联测，149 通过、0 失败。PC-08 的 TOI 为 `[2.5, 2.5, 2.5, 2.0]`。实际联测命令为 `cargo test -q --locked -p me-scene --features me-physics/polygon-archive-validation --lib format::`。临时空 feature 隔离共享增量缓存中的求解库，联测后已移除。日志 `tmp/docs-artifacts/polygon-collider-2d/archive-final-format-tests.log` 的 SHA-256 为 `312de574aea4b47699ca312634bd640f636fcdb1cde039ce74a4d8d99f6c560e`。
+- **待固定候选离屏验证。** 合流后按规格 §6 对同一提交的 Editor／Player 执行 PC-08，并核对组合版本的写入编号和历史分支可读性。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
+
+## 2D 多边形碰撞体｜求解、查询与逐步采样（`subtask_45137b19`）
+
+- `crates/me-physics/src/{colliders2d,events2d,lib,queries2d,transforms2d,world2d}.rs` 与 `world2d/{one_way,polygon,report,step}.rs` 接入有符号凸片缓存、约束前内边过滤、轮廓查询、动态质量和实体事件。定向夹具在 `crates/me-physics/src/world2d/polygon/tests.rs`。
+- **单包无头通过。** `cargo test --locked --offline -p me-physics --lib polygon -- --nocapture` 共 12 通过、0 失败，覆盖 PC-01～05 及 CCD、传感器分类切换、祖先失活与移除。PC-04 在 210 步后 `x=3.749986`，全程 `y=[2.149813,2.149986]`、`vx=1.000000`，最低支撑法线 Y 分量为 `1.000000`，仅 F1 发出一次碰撞 Enter。PC-05 双向掩码开放时 F2 Enter、F38 Exit，停用分支 F11 补发一条 Exit，任一侧遮罩拒绝时事件为零。
+- QA 在同一套 Editor／Player 候选先完成 `sync_bodies_and_colliders_2d`，逐个 `tick_fixed_once` 后调用 `me_physics::world2d::sample_physics_2d`。报告返回步号、步长、射线、点查询、刚体状态、求解接触、当前多边形诊断与帧事件。
+- **待集成批次验证。** 由 `task_5c14ac13` 按[系统规格 §6](designs/polygon-collider-2d.md)执行 PC-01～08。重点对账双端 F0、PC-04 支撑法线与跨缝、PC-05 事件时序，以及 PC-03 的手写 RON 恢复。宿主证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
+
+## 多边形碰撞体求解与归档合流（`task_a77f2499`）
+
+- 合入共享几何 `bbab53d`、求解与报告 `057aac5`、归档及回执 `d693f09`／`7d1e9d8`，并同步 `rewrite/v2@6da5723`。该主线已用 `MSCENE34` 保存粒子子发射，当前候选写 `MSCENE35`。`format/legacy/v31.rs` 的历史记录沿用四变体碰撞体，分别读取 `MSCENE33` 的碰撞配置和 `MSCENE34` 的粒子子发射引用。新增构造回归把预变更夹具中的四种碰撞体与子发射引用组入旧布局，核对迁移字段和稳定 ID。Sprite Mask 后续合流以实际发布布局顺延。
+- 共享作者接口为 `me_physics::polygon2d::{validate_polygon, PolygonMapping}`。宿主同步后可在 F0 调用 `me_physics::world2d::sample_physics_2d`，随后每个固定步重新采样。现有 Editor 碰撞体调用和 Scene 线框已适配带顶点数组的组件。顶点作者交互由 `task_895ce8e9` 承接。
+- 局部复现命令为 `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- polygon --nocapture`、`cargo test --locked --offline -q -p me-scene --lib --message-format=short -- format::` 和 `cargo check --locked --offline -q -p me-editor --bin me-editor --message-format=short`。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/integrated/`。固定 Release 双端 PC-01～08 及离屏走查仍由对应验收任务执行。
+- 三项最终均退出 0。物理 12 通过，覆盖 PC-01～05。PC-04 的 F210 为 `x=3.749986`，最低支撑法线 Y 分量为 `1.000000`，接触只在 F1 发出一次 Enter。场景归档 156 通过，PC-08 的 F0 TOI 为 `[2.5, 2.5, 2.5, 2.0]`，四种形状全字段等值。Editor 首轮命中旧 ECS／VFX 元数据，刷新当前工作树的包入口时间戳后复检通过。物理与场景日志 SHA-256 分别为 `4afe428ee706c8a7477fecc352e568bb38e327ed06ef1de2db09b7f4f15666fd`、`83be3afd7bffb4a2d1460d713a9fa9de86a6efc00276fe9b41d0c5e04464c2a4`。
+
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
 - 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。

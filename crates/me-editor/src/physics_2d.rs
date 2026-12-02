@@ -167,7 +167,7 @@ impl Field {
             }
             return Some(Edit::RigidBody2D(Some(rb)));
         }
-        let mut co = *world.get::<Collider2D>(entity)?;
+        let mut co = world.get::<Collider2D>(entity)?.clone();
         match self {
             Self::Offset => co.offset = v,
             Self::Extents => co.shape = ColliderShape2D::Cuboid { half_extents: v },
@@ -390,22 +390,22 @@ fn shape_for(name: &str) -> Option<ColliderShape2D> {
     })
 }
 
-fn collider_edit(name: &str, current: Option<Collider2D>) -> Option<Edit> {
+fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
     if name == "P2RemoveCollider" { return current.map(|_| Edit::Collider2D(None)); }
-    let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current? };
+    let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current?.clone() };
     if name == "P2ColliderEnabled" { co.enabled ^= true; }
     else if co.enabled {
         if let Some(shape) = shape_for(name) {
-            let same = matches!((co.shape, shape),
+            let same = matches!((&co.shape, &shape),
                 (ColliderShape2D::Cuboid { .. }, ColliderShape2D::Cuboid { .. }) | (ColliderShape2D::Ball { .. }, ColliderShape2D::Ball { .. })
                     | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. }));
             if same && current.is_some() { return None; }
             co.shape = shape;
         } else {
-            match (name, co.shape) {
+            match (name, &co.shape) {
                 ("P2Trigger", _) => co.is_sensor ^= true,
-                ("P2DirectionX", ColliderShape2D::CapsuleY { half_height, radius }) => co.shape = ColliderShape2D::CapsuleX { half_height, radius },
-                ("P2DirectionY", ColliderShape2D::CapsuleX { half_height, radius }) => co.shape = ColliderShape2D::CapsuleY { half_height, radius },
+                ("P2DirectionX", ColliderShape2D::CapsuleY { half_height, radius }) => co.shape = ColliderShape2D::CapsuleX { half_height: *half_height, radius: *radius },
+                ("P2DirectionY", ColliderShape2D::CapsuleX { half_height, radius }) => co.shape = ColliderShape2D::CapsuleY { half_height: *half_height, radius: *radius },
                 _ => return None,
             }
         }
@@ -430,7 +430,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(e) = state.inspected_entity() else { return true; };
     let body = app.world.get::<RigidBody2D>(e).copied();
-    let collider = app.world.get::<Collider2D>(e).copied();
+    let collider = app.world.get::<Collider2D>(e);
     let pickable = match name {
         "P2BodyMenu" => body.is_some(),
         "P2ColliderMenu" => collider.is_some(),
