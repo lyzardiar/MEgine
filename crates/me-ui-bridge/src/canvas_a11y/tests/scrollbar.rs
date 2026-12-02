@@ -20,7 +20,7 @@ impl ScrollbarFixture {
         let canvas = canvas(&mut world, 0);
         let scroll = world.spawn((ParentEntity(canvas), rect(40.0, 40.0, 100.0, 100.0), RectMask2D::default(),
             UiButton { interactable: false, ..Default::default() }, SceneName("Scroll target".into()))).id();
-        let content = world.spawn((ParentEntity(scroll), rect(-75.0, 0.0, 400.0, 400.0))).id();
+        let content = world.spawn((ParentEntity(scroll), rect(0.0, 0.0, 400.0, 400.0))).id();
         world.entity_mut(scroll).insert(ScrollRect { horizontal: true, viewport: Binding::bind(scroll), content: Binding::bind(content), ..Default::default() });
         let (bar, handle) = scrollbar(&mut world, canvas, scroll, ScrollbarAxis::Vertical, "Vertical");
         label(&mut world, bar, 1, "Vertical position", 1.0);
@@ -76,6 +76,9 @@ fn a11y_scrollbar_axis_adjusts_once_and_links_only_published_target() {
     let mut f = ScrollbarFixture::new();
     let (horizontal, _) = scrollbar(&mut f.world, f.canvas, f.scroll, ScrollbarAxis::Horizontal, "Horizontal position");
     f.layout();
+    assert!(f.runtime.set_scrollbar_progress(&mut f.world, horizontal, 0.25, CanvasScrollbarChangeSource::Keyboard));
+    assert_eq!(f.runtime.take_scrollbar_changes().len(), 1);
+    f.sync();
     let target_id = f.node("Scroll target").0;
     let (bar_id, node) = f.node("Vertical position");
     assert_eq!(node.role(), Role::ScrollBar);

@@ -16,6 +16,8 @@
 
 路由子单复用本单首版运行时代码执行 `cargo test -q -p me-ui-bridge --test canvas_scrollbar_runtime`。其 9 项通过、1 项失败，退出 101。SB-05 断链节点仍可读却收到 `Stale`。本单为可见 Scrollbar 保留准入记录，禁用、零行程和断链的动作预备返回 `Unsupported`，排队后失效的请求仍会重验并拒绝。初次集成回执保存在 `companion-sb05-before.log`，本单语义用例补齐拒绝类型断言。
 
+与父分支 `3fc4c30` 试合入通过。合流树 `c7671d64669ffe7f1cf6f061eba48e3830929b7b` 的十个联编依赖文件与末轮快照逐个匹配。语义用例首次运行 8 项通过、1 项失败，退出 101。轴隔离用例使用作者偏移推断水平初始进度，实际布局值与断言不符。已改为用统一入口建立水平 25% 前置值，再读取并验证纵向调整前后的水平值。修正后执行同一条定向命令，日志为 `semantic-tests-fixture.log`。
+
 ## 待批次验证
 
 - 同提交 Editor／Player Release 按 [Scrollbar 规格 §6](../designs/canvas-scrollbar.md#6-候选与证据) 和 [UE SB-05～07](../designs/canvas-scrollbar-ue.md#sb-0507-离屏验收交接) 验证重绑、键盘与手柄输入、焦点轮廓和同帧语义发布。
