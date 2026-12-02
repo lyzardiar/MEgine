@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(row.collider_2d.as_ref(), Some(&collider));
         assert_eq!(row.particle_system_2d.as_ref(), Some(&particles));
         assert!(!row.ui_text.as_ref().unwrap().rich_text && row.ui_text_links.is_none());
-        assert_eq!(upgraded.schema_version, 36);
+        assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
         assert_eq!(super::super::super::binary::decode_scene_bin(&encode_scene_bin(&upgraded).unwrap()).unwrap(), upgraded);
     }
 }
