@@ -118,14 +118,16 @@ impl EditorCompositor {
             let Some((scene, size)) = active else { state.frame_debug_missed(); return };
             let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos)
                 .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
-            let primitives = self.canvas.primitives(target.id());
             let captured = if target == Target::Game && let Some(result) = self.freeze_game_stack(scene) {
-                result.map(|session| crate::frame_debugger_capture::from_session(session, &self.scene_renderer))
-            } else { (self.frame_debug_capture)(FrameCaptureInput {
-                gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
-                target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
-                size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
-            }) };
+                result.map(|session| super::frame_debugger_capture::from_session(session, &self.scene_renderer))
+            } else {
+                let primitives = self.canvas.primitives(target.id());
+                (self.frame_debug_capture)(FrameCaptureInput {
+                    gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
+                    target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
+                    size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
+                })
+            };
             match captured.and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
                 Err(err) => { state.frame_debug_unavailable(Some(err)); return; }

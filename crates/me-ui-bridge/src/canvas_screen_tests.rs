@@ -159,6 +159,26 @@ fn camera_stack_canvas_keeps_world_ownership_and_single_keyboard_focus_with_auxi
 }
 
 #[test]
+fn camera_stack_canvas_cancels_an_open_dropdown_press_on_owner_change() {
+    use me_scene::{DropdownOption, UiDropdown};
+
+    let mut f = Fixture::new();
+    let host = f.world.spawn((ParentEntity(f.roots[1]), RectTransform { size_delta: [60.0, 20.0], ..Default::default() }, UiImage::default(),
+        UiDropdown { options: vec![DropdownOption { text: "Choice".into(), ..Default::default() }], ..Default::default() })).id();
+    f.runtime.begin_play(&mut f.world);
+    f.layout([320, 180]);
+    assert!(f.runtime.open_dropdown_control(&mut f.world, host));
+    assert!(f.pointer(PointerAction::Press(Left), 160.0, 110.0).consumed);
+    f.world.get_mut::<UiCanvas>(f.roots[1]).unwrap().camera_binding = RuntimeCanvasCameraBinding::bind(f.cameras[2]);
+    f.layout([320, 180]);
+    f.layout([320, 180]);
+    f.assert_cancel(CanvasCancelReason::CameraOwnerChanged);
+    assert!(f.runtime.open_dropdown().is_none());
+    assert!(f.pointer(PointerAction::Release(Left), 160.0, 110.0).click.is_none());
+    assert!(f.runtime.take_pointer_cancels().is_empty());
+}
+
+#[test]
 fn camera_stack_canvas_offscreen_packets_match_hit_order_and_final_replay() {
     use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, wgpu};
     use me_render::{SceneRenderer, frame_debugger::PreviewOptions};

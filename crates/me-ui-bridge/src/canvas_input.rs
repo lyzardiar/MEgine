@@ -232,6 +232,10 @@ impl CanvasRuntime {
             self.frame.owner(canvas).filter(|&current| current != old).map(|_| canvas)
         }).collect();
         self.refresh_pointers_after_layout(world, view.id, &changed_owners);
+        if self.open_dropdown().is_some_and(|popup| changed_owners.contains(&popup.host.canvas)) {
+            let result = self.standard.dropdown.close(false, Default::default());
+            self.apply_dropdown(world, result);
+        }
         if track_owners && old_focus.is_some_and(|(entity, canvas)| changed_owners.contains(&canvas)
             || self.frame.node(entity).is_none_or(|node| node.canvas != canvas) || self.frame.clipped_screen_rect(entity).is_none())
         {
@@ -469,10 +473,19 @@ impl CanvasRuntime {
     }
 
     fn cancel_all(&mut self, reason: CanvasCancelReason) {
+        let view_id = self.frame.view().map_or(0, |view| view.id);
+        if self.frame.screen.is_some() {
+            for (id, receiver) in self.standard.dropdown.take_capture_presses() {
+                let pointer = self.pointers.entry(id).or_default();
+                let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
+                pointer.suppress();
+            }
+        }
         for (id, mut pointer) in self.pointers.drain() {
             if pointer.capture().is_none() { continue; }
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.push(pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, reason));
+            self.cancels.push(pointer.cancel(view_id, sample, reason));
         }
     }
 

@@ -3,7 +3,7 @@ use crate::canvas_input::{CanvasInput, GameInputState};
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
-use me_ecs::{Mut, World};
+use me_ecs::{Mut, World, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 use me_render::{CameraStackTarget2D, ExtractedScene};
 use me_scene::{UiDropdown, UiSlider, UiToggle};
