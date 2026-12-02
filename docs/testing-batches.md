@@ -4578,3 +4578,7 @@ Editor 对开发 Player Horizon／Windows 包 Horizon／Player Pulse 的最高�
 
 完整回执 SHA-256 `233f3e827001c48958ad511142b153d5bc70bbc88f2cee35160cb9bfd2866dc1`。保留原始夹具的 `native-fixture/` 可作为下游工程。
 `task_b5dee2bf` 与 `task_5f9e0128` 从本单复用冻结 Editor／Player 和夹具，执行原生交互、实听与物理设备热拔插。此次为后台离屏和注入验证。
+
+## WAV／OGG 物理听测与热拔插（`task_5f9e0128`）
+
+复核 `72379da` 冻结三程序、QA 音频回执及隔离副本，枚举到 USB 音频、S/PDIF 和显示器音频端点。`DESK-AUD-01` 的 WAV／OGG 接缝、Seek 和声像听感，以及 `DESK-AUD-02` 的物理拔出、Mock 徽章与重连 Retry 后实际出声均未执行。需人工在交互式 Windows 桌面监听并操作可断开的物理输出设备，记录实际端点、DPI、游标和结果。本条随已有母任务登记。 [物理设备回执](designs/audio-streaming-ue.md#物理听测与热拔插回执task_5f9e0128) · [证据索引](../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/evidence-index.json)

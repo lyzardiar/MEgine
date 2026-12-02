@@ -348,3 +348,19 @@ cargo build --offline --release -p me-editor -p me-player -p me-cli
 2. `DESK-AUD-02`（物理音频设备热拔插）：播放期间拔出 USB／蓝牙耳机确认零崩溃切入 `"Mock 48kHz (Device Lost)"`，重新插入后点击 `AudioRetryDeviceBtn` 恢复物理输出。
 3. `DESK-AUD-03`（有窗口跨边界拖拽与外部热替换）：物理鼠标拖出波形条／音量滑条边界释放单事务合并，以及编辑器打开期间在资源管理器直接覆盖／重命名 `.ogg` 文件验证零文件锁冲突。
 4. `DESK-AUD-04`（`150% / 200%` 高 DPI 缩放目视检查）：核验 64 柱峰值包络、`2 px` 播放游标与 `200 px` 窄栏停靠布局在高缩放倍率下的清晰度与命中精度。
+
+### 物理听测与热拔插回执（`task_5f9e0128`）
+
+固定 `72379da0d700584688f285141c4794478a23fc94` Windows x64 Release，Editor `target/audio-streaming-release-72379da/bin/me-editor.exe`，实算 SHA-256 `9d6d94ded9944aa2db3b8b167da6ff8666f36fe833839a0223f8b5c57dc8462b`。Editor／Player／CLI 指纹和 AUD-01～12 回执全部匹配。隔离副本直接解压下列夹具 ZIP，10 个文件均与 QA `native-fixture` 一致。源 WAV 实查 48 kHz／2 声道／16-bit／24,000 帧；源 OGG 实查单一 Vorbis 逻辑流、48 kHz／2 声道、末页 granule `3,072,000`（64 s）。 [冻结候选](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/candidate.json) · [隔离夹具](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/native-fixture-72379da.zip)
+
+只读设备枚举显示 `USB-Audio-1.0` 扬声器、S/PDIF 和 `U27P10` 音频输出端点可见。未启动原生窗口，实际 Cpal 输出、听测用耳机／声卡、设备支持的采样率及窗口 DPI 均未测。固定 QA Editor 运行使用 `MockBackend` 48 kHz。 [本机端点枚举](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/endpoint-inventory.json)
+
+| 项目 | 已核对的后台证据 | 物理实测判定及取证 |
+| --- | --- | --- |
+| DESK-AUD-01 · 短 WAV 接缝 | `Wav96` 回绕 3 次、游标 `4,800`、欠载 `0`，归一化 PCM 接缝差 `0.009521484375`。 | **未执行。** 用物理耳机／声卡单独循环短 WAV，记录监听端点、回绕次数及每次是否可闻爆音或断续。 |
+| DESK-AUD-01 · 长 OGG 跨 64 s | QA 先 Seek `62 s` 再推进 `5 s`。S4 回绕 1 次、游标 `144,000`、欠载 `0`，归一化 PCM 接缝差约 `2.59e-5`。 | **未执行。** 分别监听自然越过 64 s 与跳至 62 s 后的回绕，记录回绕前后游标及听感。 |
+| DESK-AUD-01 · Seek 淡化 | AUD 播控和跳转完成。同一流程的 PCM RMS 双端差为 `0`。 | **未执行。** 持续播放时反复前后 Seek，记录跳转点和有无可闻爆音／断续。32 样本交叉淡化的听感待真机核验。 |
+| DESK-AUD-01 · 左右声像 | 固定回执提供立体声 PCM，对照未覆盖移动声源的原生输出。 | **未执行。** 将 3D 音源从监听器左侧连续移到右侧，记录双耳方向、过中线时的连续性及是否有爆音。 |
+| DESK-AUD-02 · 播放中拔出／重连 Retry | 设备丢失注入切至 48 kHz Mock，游标 `576,000 → 576,000`、循环 `0 → 0`，下一步推进到 `576,800`。 | **未执行。** 先确认 Cpal 正向待拔耳机／USB 声卡实际出声，播放中拔出或断开该设备，记录存活状态、`Mock 48kHz (Device Lost)` 徽章、警告次数、游标与循环。重连同一设备后点 `AudioRetryDeviceBtn`，记录恢复 Cpal、实际可闻输出、点击前后游标及端点名。 |
+
+两项均需人工操作交互式 Windows 桌面、使用可断开的物理输出设备并实际监听。端点清单和 Mock 数字证据仅覆盖枚举与逻辑回退。证据目录 `tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/`，索引 SHA-256 为 `9ed65a9fdbdc8998ac610ed5678e9ef36d35ca96796e57a67e6b867d82e208c3`。 [QA 音频数据](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_2593f37f/release/editor/audio-ue.json) · [本轮证据索引](../../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/evidence-index.json)
