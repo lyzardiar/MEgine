@@ -3,7 +3,7 @@
 use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, ImeEvent, KeyPhase};
 use me_app::App;
-use me_ecs::Entity;
+use me_ecs::{Entity, World};
 use me_platform::{GamepadButtonSet, GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
 use me_platform::text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area};
 use me_ui_bridge::{CanvasRuntime, CanvasWheelDelta, PointerAction};
@@ -108,7 +108,9 @@ impl NativeCanvasInput {
         self.pending.push(event);
     }
 
-    pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32) -> Result<(), String> {
+    pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32,
+        dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<(), String>
+    {
         if !self.focused && self.pending.is_empty() { return Ok(()); }
         let events = std::mem::take(&mut self.pending);
         let paste = events.iter().any(|event| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
@@ -123,7 +125,7 @@ impl NativeCanvasInput {
             pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
             self.awaiting_neutral.retain(|id| samples.iter().any(|(present, state)| present == id && state.connected && !neutral(state)));
         }
-        if let Some(text) = canvas.apply_frame(app, events, dt, &pads, paste)? { clipboard::write(window, &text); }
+        if let Some(text) = canvas.apply_frame_with_a11y(app, events, dt, &pads, paste, dispatch)? { clipboard::write(window, &text); }
         self.sync_window(window, app);
         Ok(())
     }
