@@ -5561,3 +5561,19 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## Canvas 投影与描边夹具与对账器（subtask_d57edb48）
+
+- 基于 `02f46e205`，提交 `assets/canvas-graphic-effects/` 与 `scripts/{canvas-graphic-effects-fixture,verify-canvas-graphic-effects}.py`。包含 35 对资产／侧车、28 个 RON 场景、30 个捕获任务及 51 个任务／尺寸组合。像素真值使用 320×180 与 1280×720，Inspector 使用 880×640／200 px。固定 GUID、稳定节点 ID、共享输入回放、旧 MSCENE30 RON／BIN 和双实例用于集成接线。
+- 证据根为 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask-d57edb48/`。生成器字节核对、Python AST、配对检查和 `--fixture-only` 均退出 0。`--self-test` 退出 0，其中正例退出 0，10 个负例各退出 1。负例覆盖整数像素、半透明与纯 Alpha 差、Scene ROI、Gizmos、图集邻片、预算越界、负零、漏交旧档和合成证据误交。合成回执 SHA-256 为 `69fc47a2a8a8d23a12df1d67c61177711fcf1d916aeb4fd375a123072141801e`。
+- 固定基线 Debug Player 实际离屏冒烟退出 0。12 次捕获各退出 0，两档旧 RON／BIN RGBA 零差，四组按钮回放、四处投影内点通过。首轮因夹具按钮未启用射线命中退出 1。更正后复跑回执 SHA-256 为 `fddf4469e54d1da0030a2ccbfdf33c3978d7f168793d01756d195c4c721547cf`。旧归档 SHA-256 为 `099ccd7e86ae7716e0e8d20790a955f0caec2507e468b7f468b4395bca1a6d11`。
+
+| 定向命令（`$e` 指证据根） | 退出码 | 证据 |
+| --- | ---: | --- |
+| `python -B scripts/canvas-graphic-effects-fixture.py` | 0 | `generator-final.log` |
+| `python -B scripts/verify-canvas-graphic-effects.py --fixture-only --out "$e/delivery-fixture"` | 0 | `delivery-fixture/receipt.json` |
+| `python -B scripts/verify-canvas-graphic-effects.py --self-test --out "$e/delivery-self-test"` | 0 | `delivery-self-test/receipt.json` |
+| `npm run check:asset-meta` | 0 | `asset-meta-final.log` |
+| `crew-build -- python -B "$e/baseline-smoke.py" . <冻结DebugPlayer> "$e/baseline-smoke-confirm"` | 0 | `baseline-smoke-confirm/receipt.json` |
+
+待集成批次用同一候选冻结 Release Editor／Player，按夹具 README 生成 `captures.json`，执行 `python -B scripts/verify-canvas-graphic-effects.py --compare <captures.json> --candidate <完整SHA> --out <证据根下的新目录>`。CGE-UE-01～06 各自登记实测结果，覆盖 Inspector 窄栏和事务、Prefab 往返、遮罩模板、文本链接、Scene ROI 与双端 RGBA。预算组另录 120 帧预热、300 帧采样、关闭基线、峰值与压力旁路。运行风险集中在双端投影和图集一致性、遮罩显隐以及压力组接纳顺序。

@@ -1,0 +1,8 @@
+CanvasAcceptance(
+    frames: [
+        (input: "[Press(60, 55), Release(60, 55)]", checks: [(id: "CGE-04-Host", clicks: [("UnderButton", 0), ("EffectButton", 1), ("GroupUnder", 0), ("PassThroughEffect", 0), ("ZeroFillButton", 0)], rects: [("EffectButton", (40, 40, 40, 24)), ("ZeroFillButton", (182, 40, 36, 24))])]),
+        (input: "[Press(86, 69), Release(86, 69)]", checks: [(id: "CGE-04-EffectOnly", clicks: [("UnderButton", 1), ("EffectButton", 1), ("GroupUnder", 0), ("PassThroughEffect", 0), ("ZeroFillButton", 0)], rects: [("EffectButton", (40, 40, 40, 24)), ("ZeroFillButton", (182, 40, 36, 24))])]),
+        (input: "[Press(114, 50), Release(114, 50)]", checks: [(id: "CGE-04-GroupPassThrough", clicks: [("UnderButton", 1), ("EffectButton", 1), ("GroupUnder", 1), ("PassThroughEffect", 0), ("ZeroFillButton", 0)], rects: [("EffectButton", (40, 40, 40, 24)), ("ZeroFillButton", (182, 40, 36, 24))])]),
+        (input: "[Press(190, 50), Release(190, 50)]", checks: [(id: "CGE-04-ZeroFillRect", clicks: [("UnderButton", 1), ("EffectButton", 1), ("GroupUnder", 1), ("PassThroughEffect", 0), ("ZeroFillButton", 1)], rects: [("EffectButton", (40, 40, 40, 24)), ("ZeroFillButton", (182, 40, 36, 24))])]),
+    ],
+)
