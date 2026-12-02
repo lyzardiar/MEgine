@@ -7,7 +7,7 @@ use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_render::{FrozenFrameSession, SceneRenderer, frame_debugger::PreviewOptions};
 use me_ui::UiRect;
-use shared::{EVIDENCE, Host, display};
+use shared::{Case, EVIDENCE, Host, display};
 use std::{ffi::OsString, path::{Path, PathBuf}, sync::Arc};
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
@@ -15,17 +15,17 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
     let args: Vec<_> = args.iter().map(OsString::from).collect();
     let options = shared::options(&args)?;
     Some((|| {
-        let (output, no_timestamps) = options?;
+        let (output, no_timestamps, case) = options?;
         let output = crate::headless_physics_3d::evidence::output_directory_under(&output, EVIDENCE)?;
-        run(std::env::current_dir()?, output, no_timestamps)
+        run(std::env::current_dir()?, output, no_timestamps, case)
     })())
 }
 
-fn run(root: PathBuf, output: PathBuf, no_timestamps: bool) -> Result {
+fn run(root: PathBuf, output: PathBuf, no_timestamps: bool, case: Option<Case>) -> Result {
     std::thread::Builder::new().name("sprite-mask-editor-evidence".into()).stack_size(8 * 1024 * 1024).spawn(move || {
         let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: no_timestamps, ..Default::default() }).map_err(display)?;
         let adapter = crate::gpu_label(&gpu);
-        shared::run(&mut EditorHost { gpu, editor: None, size: [0; 2] }, "editor", &adapter, &root, &output)
+        shared::run(&mut EditorHost { gpu, editor: None, size: [0; 2] }, "editor", &adapter, &root, &output, case)
     })?.join().map_err(|_| "Editor Sprite Mask evidence thread panicked")??;
     Ok(())
 }
@@ -35,7 +35,7 @@ fn sprite_mask_evidence_offscreen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let output = root.join(EVIDENCE).join("task_5d7116b4").join("editor-test");
     std::fs::create_dir_all(&output).unwrap();
-    run(root, output, true).unwrap();
+    run(root, output, true, None).unwrap();
 }
 
 struct EditorHost {
@@ -76,6 +76,14 @@ impl Host for EditorHost {
         let editor = self.editor();
         editor.app.tick_edit_only();
         editor.state.sync_game_slot(&mut editor.app, slot);
+    }
+
+    fn tick_fixed(&mut self) -> shared::Result {
+        let slot = self.slot();
+        let editor = self.editor();
+        editor.app.tick_fixed_once();
+        editor.state.sync_game_slot(&mut editor.app, slot);
+        Ok(())
     }
 
     fn capture(&mut self) -> shared::Result<Vec<u8>> {
