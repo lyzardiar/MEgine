@@ -16,6 +16,7 @@ LEGACY = ("assets/scenes/Legacy39.mscene.ron", "assets/scenes/Legacy39.mscene.bi
 ROLES = ("editor", "player")
 POSITION = 0.01
 PROGRESS = 1e-5
+TARGET_SIZE = [400, 300]
 H, V, MIRROR = 30, 40, 42
 LABELS = {H: "Horizontal Scrollbar", V: "Vertical Scrollbar", MIRROR: "Vertical Mirror"}
 TRACKS = {H: [40, 160, 200, 24], V: [260, 40, 24, 200], MIRROR: [320, 40, 24, 200]}
@@ -67,6 +68,7 @@ class Step:
     scroll_capture: int | None = None
     pointer: tuple | None = None
     cancel: tuple | None = None
+    suppressed_release: bool = False
     changes: tuple = ()
     focus: int | None = None
     receipt: tuple | None = None
@@ -173,13 +175,13 @@ def cases():
             Step(), *midpoint(V, 272, 140, (0, 150), (change("Vertical", 0, 0.5, "TrackClick"),)),
             press(272, 140, V, capture=V, offset=(0, 150)),
             Step(edit=f"{edit}(22, 250.0)", offset=(0, 75), height=250, focus=V, cancel=(V, "ReceiverInvalid")),
-            Step("Release(272.0, 140.0)", offset=(0, 75), height=250, focus=V, pointer=("Cancel", None, True)),
+            release(272, 140, offset=(0, 75), height=250, focus=V, suppressed_release=True),
             release(272, 140, V, offset=(0, 75), height=250, focus=V),
-            Step(edit=f"{edit}(22, 80.0)", height=80, focus=H),
-            Step("Wheel(80.0, 80.0, 0.0, -2.0)", height=80, focus=H),
-            Step("Wheel(272.0, 140.0, 0.0, -2.0)", height=80, focus=H),
-            Step("Press(272.0, 140.0)", height=80),
-            Step("Release(272.0, 140.0)", height=80),
+            Step(edit=f"{edit}(22, 80.0)", height=80),
+            Step("Wheel(80.0, 80.0, 0.0, -2.0)", height=80),
+            Step("Wheel(272.0, 140.0, 0.0, -2.0)", height=80),
+            Step("Press(272.0, 140.0)", height=80, pointer=("Press(Left)", V, True)),
+            release(272, 140, V, height=80),
             Step(edit=f"{edit}(22, 400.0)"),
         ], variant="fitted" if fitted else None, fitted=fitted)
     for deleted in (False, True):
@@ -190,8 +192,8 @@ def cases():
             press(272, 140, V, capture=V, offset=(0, 150)),
             Step(edit="Delete(20)" if deleted else "Active(20, false)", cancel=(V, "ReceiverInvalid"), **broken),
             Step(action(1, "SetNumber(50.0)"), receipt=(1, "rejected"), **broken),
-            Step("Release(272.0, 140.0)", pointer=("Cancel", None, True), **broken),
-            Step("Release(272.0, 140.0)", **broken),
+            release(272, 140, suppressed_release=True, **broken),
+            release(272, 140, V, **broken),
         ]
         if not deleted:
             steps.append(Step(edit="Active(20, true)", offset=(0, 150)))
@@ -354,6 +356,7 @@ def check_unchanged(actual, expected, previous, where):
     if previous is None:
         return
     before, before_truth = previous
+    resized_axes = set()
     for field in ("scroll_rects", "bars"):
         before_by_id = {row["id"]: row for row in before[field]}
         before_truth_by_id = {row["id"]: row for row in before_truth[field]}
@@ -363,12 +366,17 @@ def check_unchanged(actual, expected, previous, where):
             if old_row is None or old_truth is None:
                 continue
             if field == "scroll_rects":
-                for name in ("offset", "normalized_position"):
-                    for axis, value in enumerate(truth_row[name]):
-                        if old_truth[name][axis] == value:
+                for axis in range(2):
+                    if any(old_truth[name][axis] != truth_row[name][axis] for name in ("content_size", "viewport_size")):
+                        resized_axes.add((row["id"], axis))
+                        continue
+                    for name in ("offset", "normalized_position"):
+                        if old_truth[name][axis] == truth_row[name][axis]:
                             exact(row[name][axis], old_row[name][axis], f"{where}.{row['id']}.{name}[{axis}] unchanged")
-            elif old_truth["issue"] == truth_row["issue"] and old_truth["progress"] == truth_row["progress"]:
-                exact(row["progress"], old_row["progress"], f"{where}.{row['id']}.progress unchanged")
+            else:
+                axis = int(truth_row["axis"] == "Vertical")
+                if (truth_row["target"], axis) not in resized_axes and all(old_truth[name] == truth_row[name] for name in ("issue", "target", "progress")):
+                    exact(row["progress"], old_row["progress"], f"{where}.{row['id']}.progress unchanged")
 
 
 def check_frames(report, case):
@@ -381,7 +389,7 @@ def check_frames(report, case):
         where = f"sample {i} ({step.event or step.edit or 'initial'})"
         evidence = frame["evidence"]
         raw = evidence["scrollbar"]
-        exact(evidence["viewport"]["target_size"], [400, 300], f"{where} viewport")
+        exact(evidence["viewport"]["target_size"], TARGET_SIZE, f"{where} viewport")
         exact(evidence["viewport"]["dpi"], 1.0, f"{where} DPI")
         bars, scrolls = truth(case, step)
         expected = dict(bars=bars, scroll_rects=scrolls)
@@ -415,7 +423,7 @@ def check_frames(report, case):
             last_step = case.steps[i - 1]
             capture = step.capture or step.scroll_capture or last_step.capture or last_step.scroll_capture
             exact(pointer["capture"], capture, f"{where} routed capture")
-            if capture:
+            if capture or step.suppressed_release:
                 exact(pointer["receiver"], capture, f"{where} receiver")
         compare(frame["events"], dict(clicks=0, slider_value_changes=0, toggle_value_changes=0,
                                       text_value_changes=0, text_submits=0), f"{where} callbacks")
@@ -455,12 +463,10 @@ def check_frames(report, case):
 
 def compare_hosts(editor, player, case, name):
     compare(player, editor, f"{name} cross-host")
-    previous_truth = None
-    for index, (first, second, step) in enumerate(zip(editor, player, case.steps, strict=True)):
-        bars, scrolls = truth(case, step)
-        current_truth = dict(bars=bars, scroll_rects=scrolls)
-        check_unchanged(second, current_truth, (first, previous_truth or current_truth), f"{name} cross-host sample {index}")
-        previous_truth = current_truth
+    bars, scrolls = truth(case, case.steps[0])
+    initial = dict(bars=bars, scroll_rects=scrolls)
+    # Both hosts keep unchanged axes exact against their own previous sample in check_frames.
+    check_unchanged(player[0], initial, (editor[0], initial), f"{name} cross-host initial sample")
 
 
 def validate_authoring(data, output):
@@ -555,14 +561,17 @@ def run(args, receipt):
         for role, binary in roles.items():
             log = args.output / f"{name}-{role}.log"
             report = log.with_suffix(".json")
-            scene_args = ["--mscene", scene] if role == "editor" else ["--project", ".", "--scene", scene]
-            row = native([binary, "--nographics", *scene_args, "--width", "400", "--height", "300",
+            scene_args = ["--mscene", scene, "--canvas-screen-reader-render-scale", "1"] if role == "editor" else ["--project", ".", "--scene", scene]
+            row = native([binary, "--nographics", *scene_args, "--width", str(TARGET_SIZE[0]), "--height", str(TARGET_SIZE[1]),
                           "--canvas-screen-reader-script", script, "--canvas-screen-reader-report", report,
                           "--canvas-screen-reader-evidence"], project, log, report)
             row.update(case=name, role=role, scene_sha256=digest(project / scene), input_sha256=digest(script))
             if "failure" not in row:
                 try:
-                    observed[role] = check_frames(json.loads(report.read_bytes()), case)
+                    data = json.loads(report.read_bytes())
+                    if data["frames"]:
+                        row["viewport"] = data["frames"][0]["evidence"]["viewport"]
+                    observed[role] = check_frames(data, case)
                     row.update(samples=len(observed[role]), verdict="pass")
                 except (ValueError, KeyError, TypeError, OSError) as error:
                     row.update(verdict="fail", failure=str(error))

@@ -20,6 +20,7 @@ pub(crate) struct Options {
     script: PathBuf,
     pub(crate) report: PathBuf,
     size: [u32; 2],
+    render_scale: Option<f32>,
     evidence: bool,
 }
 
@@ -35,7 +36,13 @@ impl Options {
             args.get(index + 1).and_then(|value| value.to_str()?.parse::<u32>().ok()).filter(|value| (1..=16384).contains(value))
                 .ok_or_else(|| error("Canvas screen reader viewport dimensions must be positive integers up to 16384"))
         };
-        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?],
+        let flag = "--canvas-screen-reader-render-scale";
+        let render_scale = if let Some(index) = args.iter().position(|arg| arg == flag) {
+            if args[index + 1..].iter().any(|arg| arg == flag) { return Err(error("duplicate screen reader render scale")); }
+            Some(args.get(index + 1).and_then(|value| value.to_str()?.parse::<f32>().ok()).filter(|scale| (0.5..=2.0).contains(scale))
+                .ok_or_else(|| error("Canvas screen reader render scale must be between 0.5 and 2.0"))?)
+        } else { None };
+        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?], render_scale,
             evidence: args.iter().any(|arg| arg == "--canvas-screen-reader-evidence") })
     }
 }
@@ -101,6 +108,7 @@ fn load(path: &Path) -> Result<Vec<Frame>, String> {
 
 pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> Result<(), String> {
     let commands = load(&options.script)?;
+    if let Some(scale) = options.render_scale { app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = scale; }
     if options.evidence {
         app.world.init_resource::<CanvasA11yCallbackTrace>();
         app.world.init_resource::<GameWheelTrace>();
