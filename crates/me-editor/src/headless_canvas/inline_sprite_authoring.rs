@@ -4,7 +4,7 @@ mod replay;
 
 use super::{Verification, VerifyResult, copy_fixture};
 use me_asset::{AssetMeta, ImporterKind};
-use me_scene::{InlineSpriteRef, UiText, is_valid_inline_sprite_key};
+use me_scene::{InlineSpriteRef, is_valid_inline_sprite_key};
 use replay::{Replay, expect};
 use serde_json::{Value, json};
 use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path};
@@ -153,8 +153,11 @@ fn verify_project(project: &Path, report: &mut Report) -> VerifyResult {
     replay.refresh_assets();
     replay.sample(&coin, true)?;
     replay.missing_label()?;
+    replay.click(LOCATE)?;
+    replay.verify_location(&geometry, 0)?;
     replay.unchanged(&fields, history)?;
-    replay.checkpoint("missing_preserves_identity", json!({"reference": coin, "mutation": "slice 1 removed from isolated Geometry.png.meta"}));
+    replay.select()?;
+    replay.checkpoint("missing_preserves_identity", json!({"reference": coin, "mutation": "slice 1 removed from isolated Geometry.png.meta", "located_owner": true}));
 
     replay.phase("rebind_and_clear");
     let mut rebound = fields.clone();
