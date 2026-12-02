@@ -297,11 +297,13 @@ fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> Ui
 
 pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = pixel != GamePixelStatus::Disabled;
-    let compact = width < if has_pixel_status && hidden == 0 { 660.0 } else if has_pixel_status { 780.0 } else if hidden == 0 { 520.0 } else { 640.0 };
+    let compact = width < if has_pixel_status && hidden == 0 { 660.0 } else if has_pixel_status { 720.0 } else if hidden == 0 { 520.0 } else { 640.0 };
     let narrow = width < 360.0;
     let tight = width < 250.0 && has_pixel_status;
-    let gap = if tight { 3.0 } else if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
-    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, if tight { [6.0, 6.0] } else { [8.0, 8.0] });
+    let dense_diagnostics = width < 240.0 && hidden > 0;
+    let gap = if dense_diagnostics { 2.0 } else if tight { 3.0 } else if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
+    let padding = if tight || dense_diagnostics { [6.0, 6.0] } else { [8.0, 8.0] };
+    let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, padding);
     if !compact {
         let disp = kit::text(tree, "GameDisplayLbl", "Display 1", 11.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(bar, disp);
@@ -312,7 +314,7 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         "GameAspectBtn",
         None,
         if narrow && state.game_aspect.ratio().is_none() { "Free" } else { state.game_aspect.label() },
-        true,
+        !dense_diagnostics,
         22.0,
         true,
         state.open_menu == OpenMenu::GameAspect,
@@ -322,39 +324,45 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
     if hidden > 0 {
         let caption = if width < 440.0 { format!("⚠ {hidden}") } else if compact { format!("⚠ {hidden} Hidden") } else { format!("⚠ {hidden} Canvas Hidden") };
         let badge = kit::text_btn(tree, state, "GameCanvasDiagBtn", None, &caption, false, 22.0, true, false, pk::WARN);
+        if narrow { tree.get_mut(badge).unwrap().style.flex_shrink = 1.0; }
         tree.add_child(bar, badge);
     }
-    let compact_pixel = width < if hidden > 0 { 615.0 } else { 520.0 };
-    let badge = match pixel {
-        GamePixelStatus::Active(layout) => {
-            let status = if compact_pixel && layout.crop() != [0; 4] { "Crop" } else { pixel.label() };
-            let prefix = if compact_pixel { "" } else { "Pixel Perfect · " };
-            Some((format!("{prefix}{status} {}×", layout.scale), pk::IC_CANVAS))
+    let actions = [
+        ("GameMaxOnPlayBtn", if compact { "Max" } else { "Maximize On Play" }, narrow.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
+        ("GameMuteBtn", "Mute Audio", compact.then_some(ic::BELL), state.game_mute_audio),
+        ("GameStatsBtn", "Stats", narrow.then_some(ic::ACTIVITY), state.game_show_stats),
+        ("GameGizmosBtn", "Gizmos", narrow.then_some(ic::EYE), state.game_show_gizmos),
+    ].into_iter().map(|(id, label, icon, active)| {
+        let color = if active { pk::PINK } else { pk::TEXT };
+        if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
+        else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) }
+    }).collect::<Vec<_>>();
+    if lit && let GamePixelStatus::Active(layout) = pixel { state.lighting_game_tooltip.set(Some(layout.reference_resolution)); }
+    if has_pixel_status && (hidden == 0 || width >= 380.0) {
+        let (full, short, color) = match pixel {
+            GamePixelStatus::Active(layout) => {
+                let prefix = if layout.crop() != [0; 4] { "Crop " } else { "" };
+                (format!("Pixel Perfect · {} {}×", pixel.label(), layout.scale), format!("{prefix}{}×", layout.scale), pk::IC_CANVAS)
+            }
+            GamePixelStatus::Unavailable(_) => (pixel.label().into(), if tight { "PP error" } else { "PP unavailable" }.into(), pk::WARN),
+            GamePixelStatus::NoCamera => (pixel.label().into(), "No camera".into(), pk::WARN),
+            GamePixelStatus::Paused => (pixel.label().into(), "Paused".into(), pk::MUTED),
+            GamePixelStatus::Disabled => unreachable!(),
+        };
+        let leading = &tree.get(bar).unwrap().children;
+        let controls_width = leading.iter().chain(&actions).map(|&id| tree.get(id).unwrap().style.width.unwrap_or(0.0)).sum::<f32>();
+        // A status plus the flexible spacer adds two children to the fixed controls.
+        let available = width - padding.iter().sum::<f32>() - controls_width - gap * (leading.len() + actions.len() + 1) as f32;
+        let compact_pixel = width < if hidden > 0 { 720.0 } else { 520.0 };
+        if let Some(caption) = [(!compact_pixel).then_some(full.as_str()), Some(short.as_str())].into_iter().flatten()
+            .find(|caption| kit::measure(caption, 11.0, FontKind::SansSemibold) + 2.0 <= available) {
+            let label = kit::text(tree, "GamePixelPerfectStatus", caption, 11.0, color, FontKind::SansSemibold, None);
+            tree.add_child(bar, label);
         }
-        GamePixelStatus::Unavailable(_) => Some((if tight { "PP error" } else if compact_pixel { "PP unavailable" } else { pixel.label() }.into(), pk::WARN)),
-        GamePixelStatus::NoCamera => Some((if compact_pixel { "No camera" } else { pixel.label() }.into(), pk::WARN)),
-        GamePixelStatus::Paused => Some((if compact_pixel { "Paused" } else { pixel.label() }.into(), pk::MUTED)),
-        GamePixelStatus::Disabled => None,
-    };
-    if let Some((caption, color)) = badge {
-        let label = kit::text(tree, "GamePixelPerfectStatus", &caption, 11.0, color, FontKind::SansSemibold, None);
-        if lit && let GamePixelStatus::Active(layout) = pixel { state.lighting_game_tooltip.set(Some(layout.reference_resolution)); }
-        tree.add_child(bar, label);
     }
     let sp = kit::spacer(tree, "GameToolbar::sp");
     tree.add_child(bar, sp);
-    let icon_only = width < if hidden > 0 || has_pixel_status { 360.0 } else { 220.0 };
-    for (id, label, icon, active) in [
-        ("GameMaxOnPlayBtn", if compact { "Max" } else { "Maximize On Play" }, narrow.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
-        ("GameMuteBtn", "Mute Audio", compact.then_some(ic::BELL), state.game_mute_audio),
-        ("GameStatsBtn", "Stats", icon_only.then_some(ic::ACTIVITY), state.game_show_stats),
-        ("GameGizmosBtn", "Gizmos", icon_only.then_some(ic::EYE), state.game_show_gizmos),
-    ] {
-        let color = if active { pk::PINK } else { pk::TEXT };
-        let b = if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
-            else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
-        tree.add_child(bar, b);
-    }
+    for button in actions { tree.add_child(bar, button); }
     bar
 }
 
