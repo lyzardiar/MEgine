@@ -204,7 +204,8 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     let section = form.section(tree, parent, "P2ColliderSection");
     if body.is_none_or(|b| !b.enabled) { form.message(tree, section, "P2Standalone", "Standalone static collider", pk::MUTED); }
     if !EditorState::is_entity_active(form.app, entity) { form.message(tree, section, "P2Inactive", "Inactive in Hierarchy", pk::MUTED); }
-    let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle", _ => "Capsule" };
+    let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
+        ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
     form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
     if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);

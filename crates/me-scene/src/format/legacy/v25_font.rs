@@ -1,6 +1,7 @@
 //! Frozen MSCENE25 layout from ef9ce8a.
 
 use super::{v12::LightV12, v22::SpriteV22};
+use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -31,7 +32,7 @@ struct EntityFontV25 {
     ui_text: Option<SerializedUiText>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
-    collider_2d: Option<Collider2D>,
+    collider_2d: Option<ColliderV6>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
@@ -104,7 +105,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
             ui_text: row.ui_text,
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
-            collider_2d: row.collider_2d,
+            collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,

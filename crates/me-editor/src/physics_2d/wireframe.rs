@@ -46,6 +46,7 @@ fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
     match shape {
         ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
         ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
+        ColliderShape2D::Polygon { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
         ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
             let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
             let mut points = Vec::with_capacity(66);

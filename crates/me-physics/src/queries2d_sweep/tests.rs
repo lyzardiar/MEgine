@@ -23,9 +23,9 @@ fn particle_sweep_hits_thin_wall_and_filters_sensor_layer_and_disabled_body() {
     let mut world = World::new();
     reset_physics_2d(&mut world, Default::default());
     let thin_wall = Collider2D { shape: ColliderShape2D::Cuboid { half_extents: [0.02, 2.0] }, collision_mask: 0, ..Default::default() };
-    let sensor = world.spawn((local(2.0, 0.0), SceneLayer(31), Collider2D { is_sensor: true, ..thin_wall })).id();
-    let wrong_layer = world.spawn((local(3.0, 0.0), SceneLayer(1), thin_wall)).id();
-    let disabled = world.spawn((local(4.0, 0.0), SceneLayer(31), thin_wall, RigidBody2D { enabled: false, ..Default::default() })).id();
+    let sensor = world.spawn((local(2.0, 0.0), SceneLayer(31), Collider2D { is_sensor: true, ..thin_wall.clone() })).id();
+    let wrong_layer = world.spawn((local(3.0, 0.0), SceneLayer(1), thin_wall.clone())).id();
+    let disabled = world.spawn((local(4.0, 0.0), SceneLayer(31), thin_wall.clone(), RigidBody2D { enabled: false, ..Default::default() })).id();
     let target = world.spawn((local(5.0, 0.0), SceneLayer(40), thin_wall)).id();
     sync_bodies_and_colliders_2d(&mut world);
     let physics = world.resource::<PhysicsWorld2D>();

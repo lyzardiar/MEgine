@@ -52,7 +52,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                 APPLY => {
                     let (entity, mask) = (popup.entity, popup.mask);
                     state.close_menus();
-                    if let (Some(mask), Some(mut collider)) = (mask, app.world.get::<Collider2D>(entity).copied())
+                    if let (Some(mask), Some(mut collider)) = (mask, app.world.get::<Collider2D>(entity).cloned())
                         && collider.enabled && collider.collision_mask != mask {
                         collider.collision_mask = mask;
                         edit_components(state, app, entity, "Edit Collision Mask", [Edit::Collider2D(Some(collider))]);
