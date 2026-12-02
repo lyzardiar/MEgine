@@ -101,6 +101,7 @@ const CORE: &[Component] = &[
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max;),
     component!(camera_stack_2d: enabled, base_layer_mask, overlays;),
+    component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
     component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),

@@ -1,6 +1,7 @@
 //! Incremental ECS -> RenderWorld extraction (`Camera3D`, `MeshRenderer`, lights, `DebugViewMode`).
 
 use crate::pbr_resources::MAX_DRAWS;
+use crate::lod_group::{ExtractedLodGroups, LodQueries};
 use crate::skinning_3d::{extract_skin, ExtractedSkin, SkinAssetIdentity, SkinnedMesh3D};
 use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
 
@@ -367,6 +368,8 @@ pub struct ExtractedScene {
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
     pub draws: Vec<ExtractedMeshDraw>,
+    /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
+    pub lod_groups: ExtractedLodGroups,
     pub sprites: Vec<ExtractedSprite>,
     pub sprite_masks: Vec<crate::ExtractedSpriteMask2D>,
     pub sprite_mask_receivers: std::collections::HashMap<Entity, crate::SpriteMaskInteraction>,
@@ -382,7 +385,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
+            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
         }
@@ -482,6 +485,7 @@ impl ExtractedScene {
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
+            lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
                 mesh_id,
@@ -514,7 +518,12 @@ impl ExtractedScene {
 
 }
 
-type MeshQuery<'w, 's> = Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>)>;
+#[derive(me_ecs::bevy_ecs::system::SystemParam)]
+#[doc(hidden)]
+pub struct MeshQueries<'w, 's> {
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>)>,
+    lod: LodQueries<'w, 's>,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn extract_scene_system(
@@ -524,7 +533,7 @@ pub fn extract_scene_system(
     q_cams: Query<(Entity, &Camera3D, &WorldTransform, Option<&crate::CameraFollow2D>)>,
     q_dir: Query<(&DirectionalLight, &WorldTransform)>,
     q_pts: Query<(&PointLight, &WorldTransform)>,
-    q_meshes: MeshQuery,
+    meshes: MeshQueries,
     q_sprites: SpriteQuery,
     q_masks: crate::sprite_mask::SpriteMaskQuery,
     q_skins: Query<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>,
@@ -569,18 +578,21 @@ pub fn extract_scene_system(
         });
     }
 
+    out.lod_groups = meshes.lod.extract(&hierarchy);
     out.draws.clear();
     out.skin_matrices.clear();
     out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
-    for (entity, mr, wt, skin, matrices, skeleton) in &q_meshes {
+    let mut ordinary_draws = 0;
+    for (entity, mr, wt, skin, matrices, skeleton) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
-        let skin = skin.filter(|_| out.draws.len() < MAX_DRAWS).map(|binding| {
+        let skin = skin.filter(|_| ordinary_draws < MAX_DRAWS).map(|binding| {
             let palette = matrices.map_or(&[][..], |matrices| matrices.palette.as_slice());
             let asset = SkinAssetIdentity::new(binding.model_guid, &binding.model_path);
             extract_skin(&mut out.skin_matrices, asset, binding.enabled, palette, skeleton.map(|skeleton| skeleton.joints.len()))
         });
+        ordinary_draws += usize::from(!out.lod_groups.owns(entity));
         out.draws.push(ExtractedMeshDraw {
             entity,
             mesh_id: mr.mesh_id,
