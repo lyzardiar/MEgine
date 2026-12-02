@@ -149,7 +149,7 @@
 
 ### 5.1 视口确定性 `.notdef` 框、基线锚定与双层诊断卡片
 
-1. **视口与 `UiInputField` 对齐**：未覆盖可见码位优先绘首有效字面 $F_0$ 的正宽非空 `GlyphId(0)`，否则绘 `TOFU_SENTINEL_TTF`（**推进宽恒为 `0.50 * font_size`**，外框 `[50,0]..[450,800]`、中心透明内孔 `[150,100]..[350,700]`）；混排行基线恒锚定 $F_0$（增删中文时同行英文垂直跳变 `0.0 px`）；`UiInputField` 中每个 `.notdef` 拥有独立正宽 `CharSpan`，支持左右半侧点击落点、方向键跨越、选区高亮与单次 `Backspace` 完整删除 4 字节 UTF-8 生僻字（如 `"A龘B" -> "AB"`）。
+1. **视口与 `UiInputField` 对齐**：未覆盖可见码位优先绘首有效字面 $F_0$ 的正宽非空 `GlyphId(0)`，否则绘 `TOFU_SENTINEL_TTF`（**推进宽恒为 `0.50 * font_size`**，外框 `[50,0]..[450,800]`、中心透明内孔 `[150,100]..[350,700]`）；混排行基线恒锚定 $F_0$（增删中文时同行英文垂直跳变 `0.0 px`）；`UiInputField` 中每个 `.notdef` 拥有独立正宽 `CharSpan`，支持左右半侧点击落点、方向键跨越、选区高亮与单次 `Backspace` 完整删除一个 Unicode 标量（此例占 3 个 UTF-8 字节）（如 `"A龘B" -> "AB"`）。
 2. **第一层（缺字 · 琥珀非阻塞）**：Console 按 `(font_stack_hash, codepoint)` 在当前纪元内**仅输出 1 条** `MissingGlyph` 告警（多帧与多实体同栈零刷屏）；选中该实体时 Inspector 渲染琥珀卡 `UiTextMissingGlyphBanner`（列明缺失 `U+XXXX` 并提供 `[+ Add Local Fallback]` 与 `[Open Project Fonts]`），补齐回退字体当帧自动消失。
 3. **第二层（缺字体资产 · 红色 `!Font`）**：局部槽解析失败时原样保留 `FontAssetRef { guid, path }`，Hierarchy 行尾挂载红色 `!Font` 胶囊微章，Inspector 槽位描红并展开 `UiTextBrokenFontCard`（提供 `[Restore Project Default]` 及 `GuidConflict` 下的显式 `[Rebind to Current File]`）；外部放回原字体与 `.meta` 后**当帧**自动清除 `!Font` 与红框并恢复原度量。
 
@@ -164,7 +164,7 @@
 
 ### 6.1 夹具基准与隔离副本变异铁律
 
-走查基于 `assets/canvas-font-assets/` 程序化几何子集字体夹具（单文件 `< 16 KB`，`OS/2.fsType = 0x0000`，含 `FONTS-LICENSE.txt`；画布 `BG = [20, 24, 32]`、`FG = [255, 255, 255]`、`font_size = 20.0`：`MeTestLatin` 宽 `10 px` 上半块、`MeTestCjk` 宽 `20 px` 下半块、`MeTestCollection` `#0` 宽 `10 px` 上半块 / `#1` 宽 `15 px` 全高块、`MeTestExtra` `'！'` 宽 `30 px` 上半块 / ASCII 宽 `15 px` 下半块）。**凡涉及改 `.meta`、移走放回或同名覆盖字体的用例（`FA-02b / FA-06 / FA-07`），必须先复制到系统临时目录 `$stageDir` 内执行，严禁修改受 Git 跟踪的源夹具文件。**
+走查基于 `assets/canvas-font-assets/` 程序化几何子集字体夹具（单文件 `< 16 KB`，`OS/2.fsType = 0x0000`，含 `FONTS-LICENSE.txt`；画布 `BG = [20, 24, 32]`、`FG = [255, 255, 255]`、`font_size = 20.0`：`MeTestLatin` 宽 `10 px` 上半块、`MeTestCjk` 宽 `20 px` 下半块、`MeTestCollection` `#0` 宽 `10 px` 上半块 / `#1` 宽 `15 px` 全高块、`MeTestExtra` `'！'` 宽 `30 px` 上半块 / ASCII 宽 `15 px` 下半块）。**凡涉及改 `.meta`、移走放回或同名覆盖字体的用例（`FA-02b / FA-06 / FA-07`），必须先复制到`tmp/docs-artifacts/` 下的隔离暂存目录 `$stageDir` 内执行，严禁修改受 Git 跟踪的源夹具文件。**
 
 ### 6.2 `FA-01 ~ FA-08` 逐项走查映射总表
 
@@ -173,12 +173,49 @@
 | **`FA-01a`**<br/>默认栈混排与标准行高 | 选中 `Label_FA01_ProjectDefault`（`"UI中文Test"`, `scale=1.25`），核对主槽显示 `"Project Default (MeTestLatin #0)"` 并双端抓帧。 | `lines = 1`, `lh = 25.0`, `pref = 100 × 25`, `rect =` **`(40, 40, 100, 25)`** | `'U'` 上半 `(45,46)->FG, (45,56)->BG`；`'中'` 下半 `(70,46)->BG, (70,56)->FG`；同基线零跳变，`Asset=0, Glyph=[]`。 |
 | **`FA-01b`**<br/>紧凑行高钳制 | 选中 `Label_FA01_TightScale`（`"UI中文Test"`, `scale=1.0`）核对 `max(20×1.0, 22) = 22.0`。 | `lines = 1`, **`lh = 22.0`**, `pref = 100 × 22`, `rect =` **`(200, 40, 100, 22)`** | `(205,45)->FG`、`(230,55)->FG`；`Asset=0, Glyph=[]`，`scene_dirty == false`。 |
 | **`FA-02a/b`**<br/>`.ttc` 字面切换与同帧 `Apply` | 在隔离副本选中 `Label_FA02_TtcWide` 核对 `#1` 宽体（`FA-02a`） $\to$ 点 `[Locate]` 在 Font Importer 将 `Collection Face` 由 `#1` 改 `#0` 点 `[Apply]`（`FA-02b`）。 | `face=1`: **`130 × 25`** `(40, 90, 130, 25)` $\to$ `face=0`: 同帧缩至 **`100 × 25`** `(40, 90, 100, 25)` | `face=1` 全高块 `(47,96)->FG` 且 `(47,106)->FG`；切 `0` 当帧 `(47,106)->BG, (162,96)->BG`；`.ttc.meta` `guid` 恒为 `4d3a8322-…` 不变，`GlyphAtlas::reset` 无残影。 |
-| **`FA-03`**<br/>定宽 `85 px` 混排断行 | 选中 `Wrap_FA03_Mixed85`（`"Play 按钮测试 OK"`, `w=85, wrap=true`, 垂直 `PreferredSize`）核对双端断行与 `Fitter`。 | `L0:"Play 按钮"(85)` + `L1:"测试 OK"(65)`，**`lines = 2`**, `pref = 150 × 50`, `rect =` **`(40, 140, 85, 50)`** | `L0`: `(45,146)->FG, (115,156)->FG`；`L1`: `(50,181)->FG, (100,171)->FG`；第 3 行 `(45,196)->BG`；三路共享同一 `Arc<CachedLayout>`。 |
+| **`FA-03`**<br/>定宽 `85 px` 混排断行 | 选中 `Wrap_FA03_Mixed85`（`"Play 按钮测试 OK"`, `w=85, wrap=true`, 垂直 `PreferredSize`）核对双端断行与 `Fitter`。 | `L0:"Play 按钮"(85)` + `L1:"测试 OK"(65)`，**`lines = 2`**, `pref = 150 × 50`, `rect =` **`(40, 140, 85, 50)`** | `L0`: `(45,146)->FG, (115,156)->FG`；`L1`: `(50,181)->FG, (100,171)->FG`；第 3 行 `(45,196)->BG`；同帧使用同一字体解析快照，等价布局键复用同一 `Arc<CachedLayout>`。 |
 | **`FA-04a/b/c`**<br/>局部回退调序与单步撤销 | 选中 `Label_FA04_SharedSymbol`（`"OK！"`, `[Cjk, Extra]`），点击 `UiTextFbUp_1` 上移 `Extra`（`04b`），再按 **`1` 次 `Ctrl+Z`**（`04c`）。 | `04a`: **`40 × 25`** `(40,220,40,25)` $\to$ `04b`: **`50 × 25`** `(40,220,50,25)` $\to$ `04c`: **`40 × 25`** | `04a` 命中 `Cjk` 下半 `(70,226)->BG, (70,236)->FG`；`04b` 命中 `Extra` 上半 `(70,226)->FG, (85,226)->FG`；精确记 **1 笔** `"Reorder UI Text Fallback Fonts"`，单次 `Ctrl+Z` 完整还原。 |
 | **`FA-05a`**<br/>缺字 `.notdef` 空心框与琥珀提示 | 选中 `Label_FA05_MissingGlyph`（`"测龘试"`）检查视口空心框、Inspector `UiTextMissingGlyphBanner` 与 Console 去重。 | `20 + 10 + 20 =` **`50 × 25`**，`rect =` **`(40, 270, 50, 25)`** | `'龘'` 左壁 `(62,281)->FG`、**透明内孔 `(65,281)->BG`**、右壁 `(68,281)->FG`；`Glyph=[0x9F98]` 单次告警零刷屏。 |
 | **`FA-05b`**<br/>`UiInputField` 可编辑 `.notdef` | 运行态聚焦 `Input_FA05_EditableNotdef`（`"A龘B"`），按 `Home -> ArrowRight×2 -> Backspace` 删 `'龘'`，Editor 再点 `Stop`。 | `"A龘B"(30)` $\to$ **`"AB"(20, caret=1)`**，外框 `(200, 270, 160, 32)` | `'B'` 左移点亮 `(221,280)->FG` 且 `(231,280)->BG`；与 `FA-05a` 共享去重全场景共 `1` 条告警；`Stop` 恢复 `"A龘B"` 且 `scene_dirty == false`。 |
-| **`FA-06`**<br/>缺字体 `!Font` 降级与放回自愈 | 在隔离副本移走 `MeTestLatin.ttf(.meta)` 观察 `Label_FA06_ExplicitLatin` 与 `!Font` 微章，再放回（含移入新子目录）观察当帧恢复。 | 缺失期顺延 `Extra`：**`130 × 25`** `(40,330,130,25)` $\to$ 放回当帧恢复 `Latin`：**`100 × 25`** `(40,330,100,25)` | 缺失期 `(47,346)->FG`、`Asset=1`（`FileMissing`）、显示 `!Font` 且原 `guid` 保全；放回当帧 `(45,336)->FG, (45,346)->BG`、`Asset=0`、`!Font` 自动消失。 |
-| **`FA-07`**<br/>宽体覆盖单帧 7 步热重导入 | 在隔离副本用宽体 `15 px` 版同名覆盖 `MeTestLatin.ttf`，核对下一帧 `FA-01a`、`Wrap_FA03_Mixed85` 与 Font Importer 样张。 | `FA-01a`: `(40,40,130,25)`；`Wrap_FA03_Mixed85`: **`lines = 3`**, **`pref_h = 75.0`**, `rect =` **`(40, 140, 85, 75)`** | 新增第 3 行 `"OK"` 点亮 `(47,196)->FG`；`GlyphAtlas::reset(&gpu)` 清零无边缘残影，`scene_dirty == false`。 |
-| **`FA-08`**<br/>旧场景回归与双端打包全等 | 跑 `--verify-canvas-editor` / `--verify-canvas-content-fit`；执行 `me-cli build` 独立运行 `1280×720` 与 `1024×768` 对账 Editor Game PNG（并测 `fsType=0x0002` 阻断）。 | 双分辨率全节点度量与 `FA-01..05` 一致；`build-manifest.ron` `fonts_packaged == 4` | 旧工程 `0` 新建 `FontSettings.ron`；独立包 vs Editor Game 双分辨率 **RGBA `max_abs_diff == 0`**；受限嵌入字体准确报 `FontEmbeddingRestricted`。 |
+| **`FA-06`**<br/>缺字体 `!Font` 降级与放回自愈 | 在隔离副本移走 `MeTestLatin.ttf(.meta)` 观察 `Label_FA06_ExplicitLatin` 与 `!Font` 微章，再放回（含移入新子目录）观察首个发布帧恢复。 | 缺失期顺延 `Extra`：**`130 × 25`** `(40,330,130,25)` $\to$ 放回当帧恢复 `Latin`：**`100 × 25`** `(40,330,100,25)` | 缺失期 `(47,346)->FG`、`Asset=1`（`FileMissing`）、显示 `!Font` 且原 `guid` 保全；放回当帧 `(45,336)->FG, (45,346)->BG`、`Asset=0`、`!Font` 自动消失。 |
+| **`FA-07`**<br/>宽体覆盖单帧 7 步热重导入 | 在隔离副本用宽体 `15 px` 版同名覆盖 `MeTestLatin.ttf`，核对首个发布帧 `FA-01a`、`Wrap_FA03_Mixed85` 与 Font Importer 样张。 | `FA-01a`: `(40,40,130,25)`；`Wrap_FA03_Mixed85`: **`lines = 3`**, **`pref = 180 × 75`**, `rect =` **`(40, 140, 85, 75)`** | 新增第 3 行 `"OK"` 点亮 `(47,196)->FG`；`GlyphAtlas::reset(&gpu)` 清零无边缘残影，`scene_dirty == false`。 |
+| **`FA-08`**<br/>旧场景回归与双端打包全等 | 跑 `--verify-canvas-editor` / `--verify-canvas-content-fit`；执行 `me-cli build` 独立运行 `1280×720` 与 `1024×768` 对账 Editor Game PNG（按系统规格 §3.5、§4.4 核对独立包闭包、WebGPU 首帧及 `fsType=0x0002` 阻断）。 | 双分辨率全节点度量与 `FA-01..05` 一致；`build-manifest.ron` `fonts_packaged == 4` | 旧工程 `0` 新建 `FontSettings.ron`；独立包 vs Editor Game 双分辨率 **RGBA `max_abs_diff == 0`**；受限嵌入字体准确报 `FontEmbeddingRestricted`。 |
 
-- **配套编辑器 UI 自检与强制清理**：`--verify-canvas-font-assets` 同步断言 `Project Settings > Text & Fonts`（状态 A 零写盘、`16/16` 上限、`GuidConflict` 防误绑、`Play` 锁定、`880×640` 滚动）、Font Importer（8 步错误卡、一键重置 `face_index = 0`、样张隔离预览）及 `UiText`（拾取过滤、`NOOP` 幂等、四类复合组件跳转、密码框 `'*'` 回退与 `200 px` 窄栏 `"::"` 冒泡命中）。全部变异副本、打包二进制与抓帧 PNG 写入系统临时目录 `$stageDir` 并在脚本 `finally` 块强制销毁，`docs/` 保持 `0` 临时文件污染。
+- **配套编辑器 UI 自检与强制清理**：`--verify-canvas-font-assets` 同步断言 `Project Settings > Text & Fonts`（状态 A 零写盘、`16/16` 上限、`GuidConflict` 防误绑、`Play` 锁定、`880×640` 滚动）、Font Importer（8 步错误卡、一键重置 `face_index = 0`、样张隔离预览）及 `UiText`（拾取过滤、`NOOP` 幂等、四类复合组件跳转、密码框 `'*'` 回退与 `200 px` 窄栏 `"::"` 冒泡命中）。全部变异副本、打包二进制与抓帧 PNG 写入`tmp/docs-artifacts/` 下的隔离暂存目录 `$stageDir` 并在脚本 `finally` 块强制销毁，`docs/` 保持 `0` 临时文件污染。
+
+### 6.3 Importer 与字体栈走查回填（task_fdf19896）
+
+固定 Windows x64 Release Editor `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，提交 `ef9ce8a`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。本轮复算程序和三份 QA 上游回执指纹，从同提交提取 22 个 FA 夹具文件并验证 ZIP。以 `--nographics --verify-canvas-font-assets <证据目录>/offscreen --project <证据目录>/native-fixture` 执行，退出 `0`。固定夹具的两档 Game 抓帧均使用字体 epoch `1`，22 个项目文件指纹保持。 [离屏日志][fa-visual-log] · [证据索引][fa-visual-index] · [夹具 ZIP][fa-visual-zip]
+
+| 走查项 | 操作、实测与判定 | 证据 |
+| --- | --- | --- |
+| Importer 字面 Apply（FA-02） | 离屏通过。真 TTC 通过步进和 Apply 从 `#0→#1`，GUID 恒定。固定 FA 回执另覆盖 `#1→#0` 后首个发布帧在两档均从 `130×25` 变为 `100×25`。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 错误与恢复 | 离屏通过已测场景。截断 TTC 后 Apply 保持上次侧车字节，场景干净。半写延迟发布，恢复完整字节后结束等待。构造 WOFF2 无新增侧车。6 个重试间隔保持 epoch，完整内容只发布一次，同指纹去重。8 类错误卡及越界重置按钮的原生逐键见下表。 | [离屏日志][fa-visual-log] |
+| 工程字体栈 A／B | 离屏通过。打开 `Text & Fonts` 窄窗浏览零写盘，Initialize 创建确定性配置；独立 Undo 恢复无文件，Redo 后验证上限 `16/16`、`880×640` 最大滚动 `527.0 px`、系统回退开关中心命中及 Play 禁止写盘。 | [离屏日志][fa-visual-log] |
+| 工程字体栈 C／D | 同源 `me-project` 定向测试 2/2 通过，验证 A/B/C/D 载入、保序去重、损坏 RON 和超版本隔离、拒绝普通写入且保留原字节，以及显式覆盖恢复 B。完整 Settings 页面仍需核对 C／D 徽章、警告条和 Reload／Overwrite 后的返焦。 | [配置四态定向日志][fa-visual-settings] |
+| 局部拾取与调序（FA-04） | 离屏通过。拾取器使用 AND 查询，方向键和 Enter 选中。主槽提交 1 笔 `Set UI Text Font`，同值重选零事务，一次 Undo 还原。上移回退项提交 1 笔 `Reorder UI Text Fallback Fonts`，一次 Undo 恢复原顺序。固定 FA 两档宽度均为 `40→50→40 px`。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 缺字体与缺字（FA-05／06） | 同候选通过。缺字体首帧顺延，度量 `100→130→100 px`；缺字 U+9F98 的透明内孔与边线由固定像素探针通过。无头实测样张 20 个覆盖字符、5 个缺字，预览隔离。原生徽章阅读及恢复消隐待测。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 输入光标与热更（FA-05b／07） | 离屏通过。输入缺字删除后为 `AB`、caret `1`，Stop 恢复。实测半写期间 Scene／Game 像素、度量和光标保持；发布 epoch `1→2` 时布局宽 `48→74 px`、caret X `129.00→154.60 px`，两视口在各自 epoch 像素一致。样张收到内部重放的中文 IME 提交。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 200 px 显示与命中 | 离屏通过。Importer 7 个、UiText 11 个控件中心命中，各热区至少 `20×20 px`，水平溢出 `0 px`，样张井宽 `184 px`。测量来自离屏控件树。 | [离屏日志][fa-visual-log] |
+| 默认度量、断行、独立包（FA-01／03／08） | 复用签收回执。默认栈两种行高为 `25/22 px`，`85 px` 混排两行。Windows 独立包两档与 Editor Game 全帧差 `0 LSB`。生产 WebGPU 两档帧 0 及四个预加载故障通过，原八组超差证据保留。 | [整单 QA 回执][fa-visual-qa] · [台账提交][fa-visual-ledger] |
+
+#### 原生桌面差额
+
+以下操作本轮未执行，实际 DPI、客户区和实际栏宽留空。现场使用同指纹 Editor 和隔离 FA 副本，证据写入 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/`。 [证据索引][fa-visual-index]
+
+| 现场项目 | 复现与通过判据 |
+| --- | --- |
+| 字面 Apply 与错误卡 | 编辑 `MeTestCollection.ttc` 字面，观察 Unapplied、Revert、Apply 和首帧宽度。逐类注入 §1.3 的异常；对越界索引实际点击 Reset Face Index to 0 & Apply，并核对 GUID 与恢复画面。 |
+| 工程字体栈四态 | 用独立副本执行缺省浏览、初始化、显式开启系统回退、损坏文件后 Reload／Overwrite。记录各状态徽章与警告、文件指纹、撤销隔离、键盘焦点。 |
+| 局部拾取、调序、失效恢复 | 真实点击拾取与重排，单次撤销；移走／放回字体和侧车，采集 `!Font`、缺字横幅、状态恢复及诊断去重。 |
+| 输入与窄栏 | 真实中文 IME 测样张和搜索框预编辑、候选锚点、提交及 Esc。实拖分栏至 `200 px`，登记 DPI 与实际栏宽、控件中心和文字截断情况。 |
+
+**退回复验准备。** 从 22 文件的 FA ZIP 分别提取确定性基准（B）、TTC 字面越界（仅 `face_index: 2`）、旧工程缺省（A）、显式系统回退（C）和配置版本隔离（D）五个独立项目。每份变异仅改动或移除目标配置文件。固定 `ef9ce8a` Editor 以 `--nographics` 打开五份 Main，均退出 `0` 并返回 Editor Ready，预置文件指纹保持。当前会话仅具备无头验收条件，实际 Apply 与错误卡恢复、四态徽章与返焦、拾取调序撤销、缺字、IME 候选窗及 `200 px` 栏宽命中仍待 Windows 桌面实测。 [复验项目、注入点及启动回执][fa-desk-preflight]
+
+[fa-visual-log]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/offscreen/canvas-font-editor.txt
+[fa-visual-index]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/evidence-index.json
+[fa-visual-zip]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/native-fixture-ef9ce8a.zip
+[fa-visual-qa]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json
+[fa-visual-settings]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/settings-tests.log
+[fa-visual-ledger]: https://github.com/lyzardiar/MEgine/commit/e07ce09bfd6ae04d62d09b040cf17a7c8fff210b
+[fa-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/producer-recheck/desktop-preflight.json
