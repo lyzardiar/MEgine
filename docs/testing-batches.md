@@ -4,6 +4,19 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## Canvas 内联精灵｜Inspector 合流候选（`task_a0eb0274`）
+
+- 合入作者表单 `5d85192`、稳定切片与采样反馈 `b77967b`、无头输入 `8f6c1c6`，同步 `rewrite/v2@2b68222`。主要入口为 `crates/me-editor/src/inspector_2d/inline_sprites.rs`、`inspector_2d/inline_sprites/`、`inspector_inline_sprite_assets.rs` 与 `headless_canvas/inline_sprite_authoring/`。插入标记和新绑定共一笔，尺寸、alt、重绑和清空逐次提交，失效时保留原引用，Play／Pause 禁止作者写入。
+- 沿用子单 200 px 无头输入回放，原始报告退出 0，8 个检查点通过，42 次控件中心输入。已比对 9 个作者入口源码指纹，回放源码和内联精灵夹具 Git 差异为空。报告存于主工作区 `tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/debug-retry/replay/inline-sprite-inspector.json`，SHA-256 `6845aa16b6d34184f7a5d991fd1328334279828d5686b27eeecdb895c742b002`。
+- 合流提交 `4a0fb29` 在共享缓存上通过 Editor 定向 **5/5**，退出 0。运行 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- inspector_2d::inline_sprites::tests inspector_inline_sprite_assets::tests --test-threads=1`。覆盖 200 px 布局、事务往返、非法零笔、Play／Stop、稳定切片移动或替换重验和实际离屏采样反馈。主工作区回执为 `tmp/docs-artifacts/testing-batches/task_a0eb0274/editor-tests.log`，SHA-256 `6ac62f80fa887a1a6fecc74545be397ef014527d14049cb8739099fc7a3e4c33`。
+- 正式批次由 `task_57e18577` 固定同源 Release Editor／Player／CLI，执行两档 IS-01～06、LK-01～10 和独立 Cook 包。重点核对图集热换页、源回退、占位与恢复时的像素、几何及语义，再将回执与同一 Editor 交给 `task_a708c34d`。
+
+## Canvas 内联精灵｜Inspector 表单与作者事务（`subtask_7d353316`）
+
+- `crates/me-editor/src/inspector_2d/inline_sprites.rs` 和 `inline_sprites/` 接入纵向绑定表、稳定切片 Picker 和 `InspectorCanvas` 草稿。单笔 `CanvasComponentEdit::Text` 同时插入标记和绑定。尺寸、alt、重绑和清空按 `UiText::validate_inline_sprite_bindings` 校验后提交，清空保留槽和文本，Play／Pause 禁用作者入口。
+- 候选 `5d85192` 的 `cargo check --locked --offline -q -p me-editor --tests --message-format=short` 退出 0，差异、架构和资产配对检查通过。定向命令 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- inspector_2d::inline_sprites::tests --test-threads=1` 首轮命中缺少内联精灵导出的共享缓存，退出 101。在受管队列内用 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_7d353316/verify-managed.ps1` 刷新包入口时间戳并复跑同命令，**3 项通过、0 项失败，退出 0**。覆盖 200 px 控件中心命中、长名及错误换行、稳定切片拾取、单笔历史、非法／同值／取消零笔及 Play／Pause／Stop。日志 `tmp/docs-artifacts/subtask_7d353316/authoring-tests-retry.log` 的 SHA-256 为 `5262e33a725492a44d951fcda20c68339ee2fae223113cc30715da33814ee318`。
+- **待批次验证。** 使用 `subtask_4212d23a` 的同批无头探针复跑 200 px 栏、实际采样诊断与屏幕输入，重点复核失效／恢复、跨滚动区定位和 Play／Stop。证据写入 `tmp/docs-artifacts/canvas-text-inline-sprites/`。 [作者入口规格](designs/canvas-text-inline-sprites.md#3-朗读语义与作者入口)
+
 ## Sprite Mask 共享世界裁剪集成候选（`task_3820c1dd`）
 
 - 合流世界渲染／冻结回放、场景归档、资源／Cook 三线。前一候选 `ebcceb8` 的 `MSCENE37` 同时保存世界遮罩与 Canvas 文本链接。当前接续主线相机堆叠与内联精灵的 `MSCENE38`，写入 `MSCENE39`。兼容入口为 `crates/me-scene/src/format/{binary.rs,legacy/v31.rs,legacy/v33.rs}`，保留 `MSCENE33` 固定见证、`MSCENE35` 和主线 `MSCENE38`，通过逐字节复编码区分 `MSCENE34`、`MSCENE36` 各两种布局及 `MSCENE37` 三种布局。
@@ -120,6 +133,14 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 以 `d9362db` 的 `MSCENE36` 为基线，冻结旧文本并写入 `MSCENE37`。读取 `MSCENE33` 及历史链接布局。共用 v33 RON 有显式内联数据时保留其富文本和链接字段，LK-09 旧字面场景继续使用 Editor 原路径零差异保存。
 - 定向命令为 `cargo test -q --locked -p me-scene --lib format::`，覆盖 RON／BIN、旧档、Prefab 字段、跨 World 复制粘贴、Play 快照、Undo／Redo 与非法输入零事务。实测 167 通过、0 失败，含共用 `InlineLink` 读回和 LK-09 旧 RON 字节一致。日志 `tmp/docs-artifacts/canvas-text-inline-sprites/scene-format-tests.log` 的 SHA-256 为 `e15167903b5cc58dbc0d09a2d5b6f95cb101baef516ba449ec3be1838eb1353b`。
 - **待固定候选离屏验证。** 由后续任务完成 Inspector、共享布局、读屏语义与 Cook 接线，合流后在固定 Editor、Player 和隔离包复核 IS-06 与 LK-01～10。原始证据存 `tmp/docs-artifacts/canvas-text-inline-sprites/`。
+
+## Canvas 内联精灵｜200 px Inspector 无头输入验收（`subtask_4212d23a`）
+
+- 入口位于 `crates/me-editor/src/headless_canvas.rs`，回放与报告位于 `headless_canvas/inline_sprite_authoring.rs` 及其 `replay.rs`。按 [作者入口规格 §3](designs/canvas-text-inline-sprites.md#3-朗读语义与作者入口) 用真实布局、滚轮、鼠标按放、IME 和快捷键回放。覆盖切片定位与选取、插入及字段的单笔 Undo／Redo、非法及同值零笔、删片后诊断换行与原引用保留、重绑／清空、Play／Pause 只读与 Stop 恢复。
+- 本地复跑用新目录执行 `cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=short -- --nographics --verify-inline-sprite-inspector tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/<run>`。探针复制 `assets/canvas-text-inline-sprites/`，仅变异输出目录内的工程侧车，报告 `inline-sprite-inspector.json` 记录退出码、检查点和命中坐标。需配套 Inspector 表单、命令及资源反馈合流。
+- **Debug 通过**。与作者表单 `5d85192` 联编，退出 0，实测 Inspector 宽 200 px，8 个检查点通过，42 次中心输入含 Play／Pause 各 8 次只读点击。隔离工程删片后实际采样为 Missing，原 GUID／路径／切片未变，Locate 回退源 Sprite。共享夹具侧车指纹一致。
+- 首轮共享 Debug 旧依赖产物触发 E0432／E0609，退出 101。复跑临时为 `me-ui`、`me-render`、`me-scene`、`me-ui-bridge` 各加空 feature `inline-inspector-check-4212`，用 `--features me-ui/inline-inspector-check-4212,me-render/inline-inspector-check-4212,me-scene/inline-inspector-check-4212,me-ui-bridge/inline-inspector-check-4212` 区分共享缓存产物，临时清单已还原。
+- 成功报告 `tmp/docs-artifacts/canvas-text-inline-sprites/subtask_4212d23a/debug-retry/replay/inline-sprite-inspector.json` 的 SHA-256 为 `6845aa16b6d34184f7a5d991fd1328334279828d5686b27eeecdb895c742b002`。两轮日志与联编源码指纹已同步主工作区同名目录。固定同源 Release 的 Editor Game／Player／独立包由 `task_57e18577` 验收。
 
 ## 2D 多边形碰撞体顶点编辑 UE（`task_433d9451`）
 
