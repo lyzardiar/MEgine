@@ -296,3 +296,42 @@
 | **`HCU-09`** | `B-11` / `HC-06`（下）<br/>崩溃残留三形态（`4A-1 / 4A-2 / 4B`）精确恢复 | 依次构造 `4A-1`（可回滚）、`4A-2`（`CommittingPurge` 半删不可回滚）与 `4B`（主缓存 + 孤儿）现场；`840×600` | 1. `4A-1` 下点击 `HubCacheRollbackBtn ("Restore Cache")`；<br/>2. 重新构造 `4A-2` 验证无 `Restore Cache`，点击 `HubCachePurgeBtn ("Purge Residue")`；<br/>3. `4B` 下点击 `Purge Residue`。 | 1. `4A-1` 原子恢复温缓存至 `ReadyNonEmpty`；<br/>2. `4A-2` 严格隐藏/禁用回滚防半残数据迁回，点击 `Purge Residue` 收敛至 `EmptyZero`；<br/>3. `4B` 仅清除孤儿目录而主缓存 100% 保留。 |
 | **`HCU-10`** | `HC-08`<br/>`680×560`、`640×480` 窄窗抽屉全量滚动、`150% DPI` 与完整 `Tab` 环 | 同时展开 `LaunchDiagnosticsCard` 与 `HubCacheRecoveryCard`（最拥挤高度场景）；分别置 `680×560`、`640×480` 与 `1260×900 @ 1.5 DPI` | 1. 在 `640×480` 下点击行菜单 `Manage Cache`；<br/>2. 连续向下滚轮至 `max_detail_offset` 并逐个测试按钮 `layout.hit(center)`；<br/>3. 重置 `detail_offset = 0`，从 `Nav_Projects` 起连续按 `Tab` 跑完一整圈焦点环。 | 1. 窄窗抽屉自动展开并显示 `3.0 px` 直角滑块 `HubProjectDetailsScroll::thumb`；<br/>2. 滚至底端时所有缓存按钮与最末行 `HubRevealBtn` / `HubRemoveRecordBtn` 完整进入视口并精确命中，视口外裁切按钮不响应误触；<br/>3. `150% DPI` 物理坐标滚轮与状态栏悬停回显准确；`Tab` 环完整经过全部可见缓存按钮且窗口三枚控制钮稳居队尾。 |
 | **`HCU-DESK-01`** | 原生桌面会话人工复验边界 | 真实 Windows 桌面图形会话（随集成测试批次执行，不在无头单测伪造） | 1. 点击 `HubCacheOpenLogBtn` 验证资源管理器定位 `<state_dir>/cache-ops/<tx_id>`；<br/>2. 真实打开有窗口 `me-editor` 期间在 Hub 点击 `Clean Cache` 验证实时锁提示，关闭 Editor 窗口后点 `Retry Clean`；<br/>3. 鼠标拖拽窗口边缘连续缩放到 `640×480` 及跨 `100% / 150% DPI` 显示器移动。 | 在 `docs/testing-batches.md` 批次验收记录中如实区分无头离屏已通过项（`HCU-01 ~ HCU-10`）与原生桌面会话复验项（`HCU-DESK-01`）。 |
+
+### 6.1 缓存诊断与恢复走查回填（task_a11ee928）
+
+候选为 `b8b7438` Windows x64 Release Hub、CLI、Editor 和 Player。本轮复算四程序 SHA-256。Hub 路径为 `target/hub-cache-release-b8b7438/bin/me-hub.exe`，SHA-256 为 `881c8895e57e9352412b48647fc7de5c66fe96f4d69151672ae47c9759cb7748`。沿用 `e4930c1` 驱动的正式矩阵 18/18、退出 `0` 及 173 组指纹对账。两份正式留档实测为 44,749 B 和 1,185 B，均低于 64 KB。原 QA 隔离目录已自清理，两次退出 `1` 的历史回执仍可复核。 [冻结候选][hub-visual-candidate] · [正式回执][hub-visual-qa] · [台账提交][hub-visual-batch]
+
+本轮从同候选新建中文空格名 2D 隔离工程、独立 `hub-state` 和 `engine-pack`。首次维护 CLI 的队列包装层等待 90 秒后超时，未产生缓存事务。直接重试后，`cache-rebuild`、`cache-inspect`、`project open --target player --headless` 均退出 `0`。重建后为 `ReadyNonEmpty`，14 个受保护文件的指纹全部保持，`last_opened_at` 仍为 `0`。随后 Player 返回匹配的 Ready，stdout 与 `result.ron` 八字段一致，PID 为 `20436`，启动场景为 `assets/scenes/Main.mscene.ron`，抓帧 `1280×720`，`last_opened_at` 更新为 `1796164024084`。 [隔离工程、命令与 Ready 索引][hub-visual-index]
+
+| 编号 | 同候选 QA 操作与判定 | 证据 |
+| --- | --- | --- |
+| HCU-01 | 离屏通过。检视空工程与平铺工程时保持目录只读，空徽标为 `0 B · Empty`，Clean 禁用。确认 Rebuild 后回到 `ReadyNonEmpty`，源文件与属性保持。 | [UI 明细及 HC-03][hub-visual-log] |
+| HCU-02 | 离屏通过。`840×600` 行菜单可完整显示，Manage Cache 滚到 Clean 并聚焦。四类缓存合计对账通过，保护范围回显 `EditorLayouts 120 B`、未受管 `48 B`。Esc 收起确认条并返焦 Clean，确认才清理，受保护文件字节与 `last_opened_at` 保持。 | [UI 明细及 HC-01][hub-visual-log] |
+| HCU-03 | 离屏通过。HCU 的中文空格路径用例断言工程根至少 360 个 UTF-16 代码单元，显示无扩展前缀，进度细条直角，仅当前工程进入 Maintaining。完成后检查新图集、旧代清理及 Open Logs 的 Reveal 路径与日志存在。独立 HC-02 的工程根实测 347，最深图集页两轮均为 527。 | [UI 明细及 HC-02][hub-visual-log] |
+| HCU-04 | 离屏通过。活动锁显示 Editor/PID，外部文件句柄拦截报告 `0 Files Deleted`，缓存文件守恒。释放后 Retry Clean 成功。HC-04 的活动锁和外部句柄两组 Clean／Rebuild 拦截均退出 `5`，释放后重建退出 `0`。 | [UI 明细及 HC-04][hub-visual-log] |
+| HCU-05 | 离屏通过。只读缓存默认拦截，确认 `Clear Read-Only & Continue` 后继续。窄栏按钮布局与源资产只读位、指纹保持通过。 | [UI 明细及 HC-05][hub-visual-log] |
+| HCU-06 | 离屏通过。Junction 显示 `Blocked · Check Path` 并禁止写入。移除后 Re-scan 恢复，外部诱饵文件指纹保持。 | [UI 明细及 HC-05][hub-visual-log] |
+| HCU-07 | 离屏通过。缺匹配 CLI 时 Clean 可用、Rebuild 禁用。改绑后 Rebuild 解锁并成功，维护操作保持 `last_opened_at`。 | [正式 UI 结果][hub-visual-log] |
+| HCU-08 | 离屏通过。坏贴图与中途取消均排空子进程并恢复温缓存，结果卡显示 `Cache Restored Intact`。同批后台坏资产与 1 ms 超时分支均退出 `5`，缓存指纹复核一致。 | [UI 明细及 HC-06][hub-visual-log] |
+| HCU-09 | 离屏通过。4A-1 恢复温缓存，4A-2 隐藏回滚并清除半删残留，4B 清除孤儿并保留主缓存。重启回滚与重建后的 Player 均匹配 Ready。 | [UI 明细、恢复与 Ready][hub-visual-log] |
+| HCU-10 | 离屏通过。`640×480`、`680×560`、`840×600`、`1260×900 @ 1.5` 验证抽屉滚动、按钮中心命中、裁切保护、Tab 焦点环和窗口控制钮队尾。滑块为 `3.0` 逻辑 px、直角。 | [正式 UI 结果][hub-visual-log] |
+
+#### HCU-DESK-01 原生差额
+
+现场使用同指纹 Hub 与隔离 `--state-dir`、独立工程，记录实际窗口客户区、DPI、操作前后状态与证据文件。实测窗口及 DPI 当前为空。原生证据目录为 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/`。
+
+| 现场项目 | 操作和采证 | 本轮结果 |
+| --- | --- | --- |
+| 资源管理器定位 | 重建后点击 Open Logs，核对资源管理器地址栏与本次 `cache-ops/<tx_id>`，确认 stdout／stderr 日志可见。 | 未执行。需 Windows Shell 窗口。离屏 Reveal 路径与日志存在已通过 HCU-03。 |
+| 真实窗口持锁与释放 | 打开隔离工程的 Editor 窗口，在 Hub 确认 Clean，记下 Editor PID、零删除和受保护文件指纹。正常关闭 Editor 后点击 Retry Clean，记录徽标与缓存结果。 | 未执行。需真实 Editor 窗口及进程关闭交接。后台活动锁与句柄证据见 HCU-04。 |
+| 窄窗键盘返焦 | 实拖窗口到 `640×480`，经行菜单进入 Manage Cache，展开确认后按 Esc，记录返焦 Clean、Tab 环与滚动后命中。 | 未执行。需真实窗口缩放与键盘输入。离屏 Esc 与 Tab 分别见 HCU-02、HCU-10。 |
+| 混合 DPI | 在 `100%`／`150%` 显示器之间双向移动窗口，记录迁移前后 DPI，复点 Clean、Retry 与 Open Logs，检查裁切和命中。 | 未执行。需可切换的混合 DPI 显示器及桌面输入。离屏比例为 1.0 和 1.5。 |
+
+**退回复验准备。** 保留的隔离工程通过同指纹 Hub 的后台 `project cache-inspect`，退出 `0`，状态为 `ReadyNonEmpty`。已核对现存事务目录及 stdout／stderr 日志的指纹，14 个受保护文件和工程列表均保持原字节。实际资源管理器定位、Editor 窗口持锁与释放、窄窗键盘返焦及跨 DPI 结果仍待交互式 Windows 桌面记录。本轮会话仅具备无头验收条件。 [现场准备回执][hub-visual-desk-preflight]
+
+[hub-visual-candidate]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/candidate.json
+[hub-visual-qa]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/receipt.json
+[hub-visual-log]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/formal/hub-cache-verify.log
+[hub-visual-batch]: https://github.com/lyzardiar/MEgine/commit/24299eb6b3e3dd34913bf27de8a829d09fcf0188
+[hub-visual-index]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/evidence-index.json
+[hub-visual-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/producer-recheck/desktop-preflight.json

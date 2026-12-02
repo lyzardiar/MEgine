@@ -1,6 +1,7 @@
 # 2D CPU 粒子碰撞配置与 Scene 轨迹反馈界面 UE 规格
 
 - **关联任务**：`task_fc6f9365`（设计粒子碰撞配置与 Scene 轨迹反馈）
+- **本轮校准**：`task_767493de`，依据系统规格 §5.5（`task_e3d053d3`）。固定 Release 双端验收 `task_a98d2be4` 与原生走查 `task_7609bf88` 共用下列用例编号和证据口径。
 - **上游技术规格**：[particles-2d-collision.md](particles-2d-collision.md)（`task_55d63361`，基线提交 `917240f`）
 - **前置视觉基线**：[particles-2d-ue.md](particles-2d-ue.md) · [particles-2d-gpu-ue.md](particles-2d-gpu-ue.md) · [unity-editor-alignment.md](unity-editor-alignment.md) · [canvas-2d-editor-ue.md](canvas-2d-editor-ue.md)
 - **对齐源码基线**：`crates/me-editor/src/{inspector_particle_2d.rs, inspector_particle_2d_ui.rs, inspector_particle_2d_fields.rs, particle_preview.rs, particle_preview_ui.rs, particle_preview_scene.rs, physics_2d.rs}`
@@ -44,9 +45,9 @@
 
 ### 2.1 默认关闭与历史场景零回归门控
 
-在 `Particle System 2D` 组件内新增第 6 个分组 `Collision`（位于 `Appearance & Lifetime` 与 `Rendering` 之间，`FOLDS = ["Component", "Main", "Emission", "Shape", "Appearance", "Collision", "Rendering"]`）：
+在 `Particle System 2D` 组件内新增 `Collision` 分组，排在 `Flipbook` 后、`Rendering` 前。按分组身份保存折叠状态，既有分组继续使用原身份：
 
-1. **新建与旧场景默认关闭**：`ParticleCollision2D::default().enabled == false`，`Inspector::default()` 中 `Collision` 分组默认折叠（`folds[5] = false`）。打开不含 `collision` 键的历史场景（如 `assets/particles-2d/scenes/Main.mscene.ron` 或 `T6_LegacyEmitter`）时，折叠头右侧显示中性静默胶囊 `[Off]`，`scene_dirty` 保持 `false`，每固定步发起 `0` 次物理查询。
+1. **新建与旧场景默认关闭**：`ParticleCollision2D::default().enabled == false`，`Collision` 分组默认折叠。打开不含 `collision` 键的历史场景（如 `assets/particles-2d/scenes/Main.mscene.ron` 或 `T6_LegacyEmitter`）时，折叠头右侧显示中性静默胶囊 `[Off]`，`scene_dirty` 保持 `false`，每固定步发起 `0` 次物理查询。
 2. **折叠头勾选即启停**：分组标题采用带独立复选框的 `component_header_checkable`（折叠按钮 `Particle2DFoldCollision` + 启用开关 `Particle2DCollisionEnabled` + 右侧状态胶囊 `Particle2DFoldCollision::badge`）。用户无需先展开分组即可一键切换 `enabled`，也无需因关闭开关而丢失已调好的子参数。
 3. **关闭态可预配与归档保真**：遵循上游规格 [particles-2d-collision.md §1.2–1.3](particles-2d-collision.md)，当 `collision.enabled == false` 且展开分组时，顶部显示静默横幅 `"Collision disabled (0 queries/step). Sub-fields are saved when modified and validated on commit."`，子字段标签使用 `pk::MUTED` 弱化视觉权重，但在 Edit 态与 `Repair Parameters` 草稿态仍保持可编辑与校验；执行 `Ctrl+S` 时，若 `collision.is_default() == true` 则省略 `collision` 键，否则完整写出 `collision` 块。
 
@@ -56,6 +57,7 @@
   ▸ Emission
   ▸ Shape & Motion
   ▸ Appearance & Lifetime
+  ▸ Flipbook
   ▾ [✓] Collision                                 [On · 1 Layer]
       Collides With          [ TransparentFX (1)              ▾ ]
       ⓘ Matched 1 active solid collider (1 Trigger ignored)
@@ -74,14 +76,14 @@
 
 | 声明序 | 作者字段（默认值／合法域） | Inspector 标签 | 固定 Widget ID | 控件形态与跨字段联动规则 |
 | :---: | --- | --- | --- | --- |
-| 1 | `enabled: bool`<br/>（默认 `false`） | 分组头复选框 `Collision` | 折叠头：`Particle2DFoldCollision`<br/>复选框：`Particle2DCollisionEnabled`<br/>胶囊：`Particle2DFoldCollision::badge` | 切换提交单笔事务 `"Toggle Particle Collision 2D"`。胶囊四态：`!enabled` 显示 `[Off]`（`pk::MUTED`）；开启且正常显示 `[On · All]`／`[On · K]`（`pk::TEXT`）；无可用碰撞体或空掩码显示 `[On · 0 Hit !]`（`pk::WARN`）；预算降级显示 `[Budget !]`（`pk::WARN`）。 |
+| 1 | `enabled: bool`<br/>（默认 `false`） | 分组头复选框 `Collision` | 折叠头：`Particle2DFoldCollision`<br/>复选框：`Particle2DCollisionEnabled`<br/>胶囊：`Particle2DFoldCollision::badge` | 切换提交单笔事务 `"Toggle Particle Collision 2D"`。胶囊四态：`!enabled` 显示 `[Off]`（`pk::MUTED`）；开启且正常显示 `[On · All]`／`[On · K]`（`pk::TEXT`）；无可用碰撞体或空掩码显示 `[On · No Match]`（`pk::WARN`）；预算降级显示 `[Budget !]`（`pk::WARN`）。 |
 | 2 | `collides_with: u32`<br/>（默认 `u32::MAX`） | `Collides With` | 选择器：`Particle2DCollisionMask`<br/>弹层：`Particle2DLayerPopup` | 摘要文本严格对齐 `Collider 2D`：`0` 显示 `"Nothing"`（附 `ic::TRIANGLE_ALERT` 琥珀图标），`u32::MAX` 显示 `"Everything"`，单层显示 `"{Name} ({k})"`，多层显示 `"{n} layers"`。点击打开 32 层滚动多选浮窗。 |
 | 3 | `radius_scale: f32`<br/>（默认 `1.0`，`[0.0, 8.0]`） | `Radius Scale` | 滑轨：`Particle2DSlider_collision.radius_scale`<br/>输入框：`Particle2DField_collision.radius_scale` | 滑轨快捷映射 `[0.0, 2.0]`，数值框支持输入完整合法域 `[0.0, 8.0]`。**联动说明**：当 `radius_scale == 0.0`（或当前粒子尺寸使 $r_{\text{world}} \le 10^{-5}$）时动态提示 `"Zero-radius raycast (intersect_ray)"`（对应 `T2 / T3 / T4a / T5`）；`> 0.0` 时提示 `"Disc sweep radius = 0.5 × min(size.x, size.y) × scale"`（对应 `T1 / T4b`）。 |
 | 4 | `restitution: f32`<br/>（默认 `0.5`，`[0.0, 1.0]`） | `Bounce (Restitution)` | 滑轨：`Particle2DSlider_collision.restitution`<br/>输入框：`Particle2DField_collision.restitution` | 法向恢复系数。`0.0` 提示 `"Slide on surface (vn' = 0)"`（如 `T3a`）；`1.0` 提示 `"Full elastic reflection"`。当 `lifetime_loss == 1.0` 时滑轨填充退为 `pk::MUTED`（仍可改值保存）并共享即死联动提示。 |
 | 5 | `dampen: f32`<br/>（默认 `0.0`，`[0.0, 1.0]`） | `Dampen (Tangent Loss)` | 滑轨：`Particle2DSlider_collision.dampen`<br/>输入框：`Particle2DField_collision.dampen` | 切向衰减比例 $\vec{v}'_t = (1 - \text{dampen})\vec{v}_t$（如 `T4a / T4b` 取 `0.2`）。当 `lifetime_loss == 1.0` 时同上弱化显示。 |
 | 6 | `lifetime_loss: f32`<br/>（默认 `0.0`，`[0.0, 1.0]`） | `Lifetime Loss` | 滑轨：`Particle2DSlider_collision.lifetime_loss`<br/>输入框：`Particle2DField_collision.lifetime_loss`<br/>徽章：`Particle2DCollision::killBadge` | **三段式联动反馈**：① `0.0`：无寿命折损；② `(0.0, 1.0)`：提示 `"Deducts ceil(loss × life_ticks) ticks per hit (min 1 tick)"`；③ `1.0`：右侧亮起绯红胶囊 `[Kill!]` 并显示联动行 `"Instant Kill on 1st hit: frees capacity slot immediately; Bounce, Dampen & extra bounces do not run"`（对应 `T2`）。 |
 | 7 | `max_bounces_per_step: u8`<br/>（默认 `2`，`1..=4`） | `Max Bounces / Step` | 步进减：`Particle2DBounceDec`<br/>输入框：`Particle2DField_collision.max_bounces_per_step`<br/>步进加：`Particle2DBounceInc` | 整数 `1..=4`；在 `1` 时禁用 `[-]`，在 `4` 时禁用 `[+]`。底部副注 `"Parks safely at contact point if bounce cap is hit"`（对应 `T4a` 墙角 `max=3` 畅通弹出 vs `max=2` 安全停驻）。 |
-| 8 | `max_queries_per_step: u32`<br/>（默认 `512`，`1..=65536`） | `Max Queries / Step` | 输入框：`Particle2DField_collision.max_queries_per_step`<br/>水位条：`Particle2DQueryBudgetBar` | 作者每步查询配额。下方附 `4 px` 高只读水位条（`corner_radius: 0.0`）实时展示活跃会话（Play 优先，否则取局部预览）的 `Step <step_q> / <max_q> · Session <sess_q> / 4096`；触发预算耗尽时条色由亮青切为琥珀 `pk::WARN`。 |
+| 8 | `max_queries_per_step: u32`<br/>（默认 `512`，`1..=65536`） | `Max Queries / Step` | 输入框：`Particle2DField_collision.max_queries_per_step`<br/>水位条：`Particle2DQueryBudgetBar` | `4 px` 高只读水位条（`corner_radius: 0.0`）。活跃会话显示 `Emitter <step_q>/<max_q> · Session <session_step_q>/<session_limit>`，两者均为当前固定步，使用真实会话上限（默认 `4096`）。无会话时读数显示 `—`。发生跳过或钳制才转琥珀，刚好触顶仍沿用常态色；会话上限 `0` 用 `0/0` 文本，填充宽为 `0`。 |
 
 ### 2.3 32 层过滤浮窗与无可用碰撞体四态状态提示
 
@@ -93,6 +95,8 @@
 - 中部 `P2ColLayerList`（`corner_radius: 0.0, clip_children: true`）展示 `0..=31` 层（读取 `UNITY_LAYERS` 名称，且标注每层当前场景内激活实心碰撞体数量，如 `Default (0) · 3 solid`）；支持滚轮、`ArrowUp / ArrowDown`、`Space` 勾选切换与 `Tab` 循环焦点；
 - 底部提供 `[Cancel]`（`P2ColPopupCancel`）与 `[Apply]`（`P2ColPopupApply`）：浮窗内勾选仅修改内存 `mask` 草稿；点击 `[Apply]` 且掩码实际变化时提交 **1 笔**撤销事务 `"Edit Particle Collision Mask"`；按 `Esc`、点击 `[Cancel]` 或点击浮窗外区域丢弃草稿（`0` 笔事务）。
 
+第 31 层必须可选，单选显示 `0x8000_0000` 对应层名，运行中的 `SceneLayer >= 32` 归入第 31 位。浮窗以当前已提交掩码起草，打开时聚焦首个已选层（`Nothing` 时聚焦层 0），方向键移动并将目标滚入可视区。套用或取消后返焦 `Particle2DCollisionMask`，切换发射器、窗口失焦或进入 Play 丢弃草稿。无变化的 Apply 为零事务。草稿勾选只更新浮窗摘要。
+
 #### 2. 无可用碰撞体与过滤状态非阻塞提示矩阵（`Particle2DCollisionStatusCard`）
 
 当 `collision.enabled == true` 时，编辑器实时扫描当前场景内激活实体上的 `Collider2D` 与 `TilemapCollider2D`（不修改任何运行时世界），按以下四态给出明确提示与一键引导，绝不弹窗阻断编辑：
@@ -103,6 +107,8 @@
 | **`SceneHasNoSolidColliders`** | `collides_with != 0`，但全场景激活实心 2D 碰撞体总数为 `0` | 琥珀提示 `pk::WARN`：<br/>- 若存在传感器或禁用碰撞体：`"0 active solid 2D colliders in scene (<S> Trigger / <D> disabled ignored)."`<br/>- 若完全无碰撞体：`"No Collider 2D or Tilemap Collider 2D in scene — particles fly unimpeded."` | 无自动改参按钮；提供只读引导说明 `"Add a solid Collider 2D (Is Trigger = off) to an obstacle entity."` |
 | **`LayerMismatchZeroHits`** | 场景内存在激活实心 2D 碰撞体（层集合 $M_{\text{scene}} \neq 0$），但 `collides_with & M_scene == 0` | 琥珀告警 `pk::WARN`：`"0 solid colliders on selected layers. Active solid colliders exist on: <LayerSummary>."` | `Particle2DCollisionMatchLayers`：`[Include Active Layers]`（执行 `collides_with \|= M_scene`）。 |
 | **`MatchedReady`** | `collides_with & M_scene != 0`（匹配数 $N \ge 1$） | 静默正常行 `pk::MUTED`（左侧翠绿圆点 `SOLID`）：`"Matched <N> active solid 2D collider(s) (<C> Collider2D, <T> Tilemap) · One-way read-only sweep."` | 无（一切就绪）。 |
+
+状态卡和层计数按系统 §2.3 的实际查询资格统计，忽略失活祖先、禁用刚体／碰撞体、传感器及无效几何。Tilemap 统计以具备有效实心块的组件为单位。碰撞体的刚体对 `collision_mask` 与发射器自身层不影响过滤，自身实心碰撞体亦可被命中。`MaskNothing` 与无可查询几何走零查询旁路；有实心几何但选层不匹配时，只要发起扫掠就计费，状态卡文案用「无匹配」，不承诺零查询。`Include Active Layers` 对当前可查询层取并集，保留作者已选其他层。
 
 ### 2.4 可撤销编辑、滑轨合并、非法校验与 `Esc` 取消状态机
 
@@ -133,6 +139,8 @@ stateDiagram-v2
 - **单事务一致性**：离散开关（`Enabled`）、步进钮（`[-]`/`[+]`）、快捷修复钮、组件 `Reset`（将 `collision` 一并重置为 `ParticleCollision2D::default()`）均通过 `particle_2d_ops::edit` 写入 `1` 笔 `ParticleEdit::Replace`；`Ctrl+Z` / `Ctrl+Y` 单步精确往返并同步递增 `ParticlePreview.generation` 复位至 `Ready · F0`。
 - **越界与手写损坏场景修复**：输入 `NaN`、`Inf`、负数、`radius_scale = 9.0`（超 `[0, 8]`）、`restitution = 1.5`（超 `[0, 1]`）、`max_bounces_per_step = 0` 或 `5`（超 `[1, 4]`）、`max_queries_per_step = 0` 或 `70000`（超 `[1, 65536]`）时，`group_of("collision.*")` 定向高亮 `Particle2DFoldCollision` 标题错误图标 `ic::CIRCLE_X`（`pk::ERR`）并在对应字段下方打印精确范围；从磁盘加载含非法 `collision.*` 的场景时保留原值停用发射器，支持通过 `Repair Parameters -> Apply Repair` 一次性批量修复。
 
+数值提交检查覆盖关闭态。整数项拒绝小数，字段错误区分非有限值、非法语法与越界；Enter 保留非法草稿与焦点，Esc／非法失焦返回提交值。滑轨和修复使用原始场景快照与临时预览状态，取消恢复已提交值和拖前局部预览的模式、步号、种子及统计。按住左键失焦后再移鼠标或松手，旧捕获不能恢复。未修复的存档参数阻止场景保存及 Prefab 实例化；`Apply Repair` 须通过完整发射器校验才提交一笔，取消和无变化均为零笔，既有非碰撞字段的错误优先级保持原约定。
+
 ---
 
 ## 3. Scene 独立预览、轨迹触点可视化、暂停单步与 `Play / Stop` 复位
@@ -154,13 +162,13 @@ stateDiagram-v2
 
 1. **只读物理快照与代际热更新**：
    - `Edit` 态局部预览通过 `PreviewPhysicsSnapshot2D` 采集场景内激活且启用的实心 `Collider2D` 与 `TilemapCollider2D`（含 `ComputedTileColliderChunks2D` 分块几何），绝不步进刚体、绝不改写实体变换、绝不置位 `scene_dirty` 或污染撤销栈。
-   - 在 `Scene` 拖拽障碍物位置、切换障碍物 `Collider2D.enabled`／`is_sensor`／`SceneLayer`／`SceneActive`、绘制碰撞瓦片或执行 `Undo / Redo` 时，立即递增 `physics_snapshot_generation`，重建只读快照并丢弃在途异步 `Replay`，重放即刻反映最新碰撞几何。
+   - 碰撞体新增／删除／改参、障碍物及祖先的变换／层级／激活态变化、层位变化、瓦片碰撞块更新、选中发射器配置或变换变化（含 Undo／Redo），均递增 `physics_snapshot_generation`，重建只读快照。旧代际返回结果不得覆盖新帧。局部预览不读写运行态 `PhysicsWorld2D` 或 `PhysicsEvents2D`；运行期碰撞体变更由当前物理步更新查询几何，不重启存活粒子。
 2. **`Pause`、`Step` 与 `Scrub` 精确语义**：
    - **`Pause`**：冻结局部预览时钟、存活粒子坐标／速度、当步计数（`step_queries_used`、`step_collided_hits`、`step_killed_collision`、`step_budget_skipped_particles`）及 `Scene` 触点标记；窗口重绘 `N` 次产生 `0` 次额外子步。
    - **`Step`**：在 `Ready` 或 `Paused` 态点击 `[Step]`（`ParticlePreviewStep`），精确推进 **1 个 `fixed_dt`**（从 `Ready · F0` 首按先建会话再步进至 `F1` 暂停），逐帧核验 `F1` 出生零查询、`F2` 连续扫掠反射／消亡／预算降级及 `F3` 预算自动恢复。
    - **`Timeline Scrub` 与 `Go to Step`**：捕获当前 `Arc<PreviewPhysicsSnapshot2D>` 与 `actual_seed` 从 `F0` 确定性重放至目标步 $F_k \in [0, 18000]$；同一快照代际下 `F5 -> F1 -> F2` 往返拖动的坐标、速度与碰撞计数同顺序单步至 `F2` 逐位一致；拖拽途中按 `Esc` 立即还原拖前帧与播控模式。
 3. **预算耗尽提示与下一步自动恢复**：
-   - 当某步触发分支 A（`step_budget_skipped_particles > 0`）或分支 B（`step_budget_clamped_substeps > 0`）时，`ParticlePreview::Diagnostic0` 行以琥珀色 `pk::WARN` 显示 `"!  particle 2D collision query budget exhausted; degraded remaining sweeps"`，`Queries` 读数高亮显示 `Skipped <step>/<total>`（或 `Clamped <step>/<total>`）；
+   - 当某步触发分支 A（`step_budget_skipped_particles > 0`）或分支 B（`step_budget_clamped_substeps > 0`）时，`ParticlePreview::Diagnostic0` 行以琥珀色 `pk::WARN` 显示 `"!  particle 2D collision query budget exhausted; degraded remaining sweeps"`。`Skipped <step>/<total>` 与 `Clamped <step>/<total>` 分列，同一步允许同时出现；参数／变换／非有限状态诊断优先于预算诊断。
    - 当后续步（如 `T5` 的 `F3`）存量粒子所需查询数回落至配额内（`4 <= 4, step_skipped == 0`）时，琥珀告警行在当步**立即自动消失**（`diagnostic == None`），保留累计 `Skipped 0/2` 历史统计供复盘。
 
 ### 3.2 `Scene` 2D 专属轨迹与触点叠加反馈（`[Contacts]` 开关）
@@ -193,6 +201,8 @@ stateDiagram-v2
 | **`w >= 300 px`**<br/>（如 `1600×900` 默认布局） | 标准双栏属性行：左侧 `120 px` 标签，右侧同排放置滑轨（`flex_grow: 1.0`）+ `58 px` 精确数值框（或下拉框／步进器）；折叠头显示完整胶囊 `[On · K Layers]`。 | `Density::Wide`：右下角悬浮面板（宽 `<= 378 px`），显示文字按钮 `[Play/Pause] [Step] [Restart] [Contacts]`、`Go to Step` 标签及双行基础／碰撞摘要。 |
 | **`260 px <= w < 300 px`**<br/>（如 `1024×720` 紧凑布局） | 长标签（如 `"Bounce (Restitution)"`、`"Dampen (Tangent Loss)"`、`"Max Bounces / Step"`）自动置顶独占一行，下方滑轨 + 数值框占满 `100%` 内容宽；四态诊断卡按词折行。 | `Density::Icons`：播控与 `[Contacts]` 切换为 `23×23 px` 图标按钮（悬停或键盘 `Tab` 聚焦显示 `ParticlePreview::Tooltip` 完整可读名），隐藏 `"Go to Step"` 前缀标签。 |
 | **`200 px <= w < 260 px`**<br/>（`880×640` 窄窗／`200 px` 极窄栏） | **全单列无溢出堆叠**：① 标签置顶；② 滑轨与数值输入框拆分为上下两行全宽显示（滑轨高 `18 px`，数值框宽 `100% >= 168 px`），杜绝滑轨被挤压至 `< 48 px` 不可拖；③ 快捷修复按钮（如 `[Include Active Layers]`）占满整行；④ 折叠头胶囊缩写为 `[Off]`／`[On]`／`[!]`；⑤ `Particle2DLayerPopup` 宽度钳制为 `min(242.0, window_w - 8.0)` 并在 `640 px` 窗高内自动上下翻转防越界。 | `Density::Docked`（或视口可用高度不足时）：自动下沉为 `Scene` 画布正下方的停靠专用兄弟行（宽 `= scene_width`，`corner_radius: 0.0`，不遮挡视口中央轨迹与顶栏工具条）；默认仅展开状态行、图标播控行与时间轴行，将 `Seed / Alive / Queries / Hits / Killed / Skipped / Last Hit` 收纳进 `Details [▾]` 可展开区。 |
+
+`200 px` 以逻辑栏宽计算。滑轨可视轨道沿用现有尺寸，外层有效热区至少 `20×20 px`；数值框、浮窗行、快捷修复和播控键同样满足此下限。各控件滚至可视区后验中心命中、零横向溢出、无重叠裁切。弹层翻转后保留 `Cancel`／`Apply` 可见，层 31 可滚至并命中，Esc 后焦点框完整显示。长层名、数值错误和预算说明可换行，`Details` 收纳 `Skipped` 与 `Clamped` 的独立统计。
 
 ---
 
@@ -229,6 +239,8 @@ stateDiagram-v2
 | **`P2DC-10`** | **`T1`**, **`T5`** | `200 px` 极限窄栏与 `880×640` 窗口自适应 | 在 `1600×900`、`1024×720`、`880×640` 窗口及 `200 px` 宽 Inspector 下展开 `Collision`、打开 `Particle2DLayerPopup`、触发 `T5` 预算告警并测试键盘 `Tab / Shift+Tab` 流转。 | `200 px` 下标签置顶、滑轨与数值框双行全宽无挤压，`Particle2DLayerPopup` 不越出 `880×640` 窗口，Scene `Particle Preview` 自动切为底部停靠行 `Density::Docked`（`corner_radius: 0.0`），`overflow_x == 0 px`、零重叠裁切，全部控件键盘可达。 |
 
 ### 5.3 后台无窗口端到端复现命令
+
+`task_a98d2be4` 以系统 §5.5 为双端失败门禁，对账两档预算、两次同端重放及跨端未舍入轨迹。`task_7609bf88` 用固定同一候选复核 P2DC-03／07／08／10，补记层 31、同值套用、按住鼠标时失焦、200 px 命中及实际 DPI。T5b F2 的 `queries/hits/skipped/clamped = 3/2/2/1` 四项均须记实，T5 F3 的触顶无降级须单列。Scene `Contacts` 开关和局部预览步进不得改变同一运行帧 Game 捕获，Game／Player 叠层图元计数为零。真实输入与窗口条件需要人工原生记录，后台只执行无窗口入口。
 
 > [!IMPORTANT]
 > 所有临时验证工程副本、结构化日志与 PNG 截图必须输出至 `tmp/docs-artifacts/testing-batches/particles-2d-collision/`，严禁写入 `docs/`；批次验收完毕后清理临时目录，测试台账 [testing-batches.md](../testing-batches.md) 仅记录结论、关键指标与复现命令。
@@ -271,3 +283,42 @@ foreach ($f in 0, 1, 2, 3, 4, 5, 6, 10) {
     if ($LASTEXITCODE -ne 0) { throw "me-player LegacyMain F$f failed ($LASTEXITCODE)" }
 }
 ```
+
+### 5.4 固定候选走查回填（task_7609bf88）
+
+固定 Windows x64 Release Editor `target/particles-collision-release-1d6d721/bin/me-editor.exe`，提交 `1d6d721`，SHA-256 `eec3bf3906fde394f4540054bcf9a0912a53bd74d5a40cadc0ecb0104adc05c5`。复算双端指纹并核对正式 QA 回执。冻结资产提取成 `projects/main` 与 `projects/budget-3`，后者的 T5 场景仅把查询上限从 4 改为 3。固定 Editor 无窗口分别打开三个主夹具和预算变体，四次退出 `0` 并返回 Ready，预置文件指纹保持。固定 Editor 另跑五组轨迹，两轮各组 JSON 逐字节相同。 [候选与隔离工程][p2dc-visual-index] · [正式 QA 回执][p2dc-visual-qa]
+
+| 编号 | 同候选证据与实际覆盖 | 原生差额 |
+| --- | --- | --- |
+| P2DC-01 | 固定源码架构与资产侧车门禁均退出 0。固定探针在 T1 检查 Scene 碰撞层，Game 局部预览批次为空，切 Contacts 时 Game 像素不变。 | 原生装饰命中与细条外观未测。 |
+| P2DC-02 | QA 默认关闭零查询、旧景及归档通过。关闭状态预配保存重开、Reset 省略 RON 键由同源跨包回执覆盖。 | 原生启停、保存与重新载入未测。 |
+| P2DC-03 | T2 穿过另层墙与同层传感器，只命中 Kill_Wall。同源 Inspector 单测验证 Layer 31 写入掩码高位、Apply 一笔、同值 Apply 与 Esc 零笔。 | 原生 Layer 31、弹层返焦、过滤状态卡和 Include Active Layers 未测。 |
+| P2DC-04 | T1 F2 命中薄墙，落位约 `(0.0999,2.0)`，两次查询、一次命中。T2 F2 即死并复用唯一容量，双端轨迹吻合。 | 原生 Step、Kill 徽章、触点及外法线反馈未测。 |
+| P2DC-05 | T3a／b、T4a／b 轨迹对账通过。同源通用预览测试通过 F3 顺播与回拖的统计及粒子图元比对、舍弃过期请求和发射器变换使旧请求失效。 | 同一快照下顺播 F2 与 `F2→F1→F2` 的原生逐项对账未测。移动 Corner_Right 后的代际刷新与拒绝旧结果仍需现场采证。 |
+| P2DC-06 | T5／T5b F2 的查询／命中／跳过／钳制分别为 `4/2/2/0`、`3/2/2/1`。T5 F3 为 4/0/0/0，达到查询上限且无降级，诊断清空。T5b F3 仍有诊断，F5 才清除。T5b ord 1 的 X 为 `0.39989998936653137`、vx 为 `−30`。 | 原生预算条、横幅、琥珀虚线和恢复时机未测。 |
+| P2DC-07 | 同源 Inspector 测试覆盖启用一笔、拒绝 radius_scale=9、滑轨 Esc 零笔，以及 radius_scale 滑轨松手单笔 Undo／Redo。 | 原生 Bounce 滑轨、Esc／失焦、非法输入与 Repair Parameters 未测。 |
+| P2DC-08 | 固定探针在 T1 F2 验证 Play 挂起、运行态一步及 Stop。同源定向测试通过 Pause、固定步进及通用挂起恢复。核对发射器配置与墙壁位姿、Undo 深度、选中发射器、脏标、F2／seed、碰撞统计与 Contacts 设置，运行粒子资源释放。 | T5 预脏、Playing／Seeking、真实 Pause／两次 Step 及六要素全量原生恢复未测。 |
+| P2DC-09 | 两端各跑两轮，32 个 `320×180` 抓帧检查点通过。未舍入轨迹最大差 `0`，命中顺序、计数、寿命 tick 和图元顺序一致。旧版本 72 组同宿主全帧差 `0`。 | 双端后台证据通过。 |
+| P2DC-10 | 同源 200 px Inspector 单测验证五个控件中心命中、最小 20×20 和数值框／滑轨分行。`a57246c` 修正后，Scene 预览在六档宽度下验证碰撞关闭时隐藏 Contacts、开启时中心命中，以及窄栏和高度不足时的底部停靠。 | 三档实际窗口、DPI、`200 px` 实拖、弹层与预算卡点击、Tab／Shift+Tab 待测。 |
+
+修正前的固定源码自测中，Inspector 碰撞测试 2/2 通过，Scene 粒子预览测试 14/15 通过。P2DC-10 相关测试 `tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene` 在 `particle_preview_tests.rs:321` 查找控件时触发 `None.unwrap()`。源码显示测试用关闭碰撞的默认发射器遍历 `Control::ALL`，其中包含仅在碰撞开启时生成的 `ParticlePreviewContacts`。首次定向复现使用固定源码 `1d6d721`，退出 `101`。
+
+```powershell
+cargo test --locked --offline -p me-editor --bin me-editor --config profile.dev.package.me-physics.debug=1 particle_preview::tests::tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene -- --exact --test-threads=1
+```
+
+首次定向构建因共享缓存中的依赖接口不匹配退出 101。使用上述包级配置重新编译依赖后，按 Rust 模块名完成定向测试。日志及退出码见证据索引。 [候选与隔离工程][p2dc-visual-index]
+
+修正回执已签收。`a57246c` 仅修改测试夹具和台账。复核原始日志，P2DC-10 单项 1/1、`particle_preview::tests` 15/15，均退出 `0`。原退出 `101` 的单项日志及指纹已保留。冻结 Editor 的 `--engine-info` 退出 `0`，build ID、SHA-256 及两套隔离工程共 28 项文件指纹均匹配，本轮复用已签收的离屏和单测结果。 [夹具修正回执][p2dc-visual-fix] · [原失败日志][p2dc-visual-failure]
+
+原生桌面未执行。当前验收仅能后台运行，实际窗口、DPI 和栏宽无实测值。使用同指纹 Editor 及隔离工程副本，按 §5.2 补齐上表各项并将截图、录屏与检查记录存入 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/`。现场采证重点如下。 [正式轨迹及预算复核][p2dc-visual-audit]
+
+- P2DC-03／06／07／10 在 `projects/main` 记录层 31、传感器过滤反馈、预算条与告警、滑轨拖拽和失焦后的字段与历史，并用 `projects/budget-3` 对照 T5b。三档窗口分别记客户区尺寸、实际 DPI／缩放与 Inspector 逻辑宽，记录 200 px 实拖后的中心命中及弹层关闭前后焦点。
+- P2DC-05 在 `TieAndCorner` 对账相同代际和种子下顺序 F2 与 `F2→F1→F2` 的位置、速度、命中序、碰撞统计和图元。移动 `Corner_Right` 前后记录代际、落点与完成请求，核对旧请求是否回填。
+- P2DC-08 在 `BudgetAndRegression` 预留一次编辑事务并标脏，对比 `Play→Pause→Step×2→Stop` 前后的作者数据与变换、撤销／重做栈、选中项、脏标、局部预览模式／步号／种子／Contacts、最近完成画面和碰撞统计。另记 Playing／Seeking 起步的恢复结果。
+
+[p2dc-visual-index]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/evidence-index.json
+[p2dc-visual-qa]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_a98d2be4/receipt.json
+[p2dc-visual-audit]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_a98d2be4/formal-audit.json
+[p2dc-visual-fix]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_09902f73/handoff.json
+[p2dc-visual-failure]: ../../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/particle-preview-layout-repro.log

@@ -41,3 +41,54 @@
 | CIFU-12 | 三档离屏布局、Scene 导引隔离、Game 与 Player 全帧一致通过。 | 窗口化 1600×900、1024×720、880×640，记录实际逻辑宽度；最窄档 Inspector 200 px 且 Amount 双行，交互热区至少 20×20 px，中心可点、零遮挡及裁切。相同填充值核对 Scene 导引只出现在 Scene，Game 同步出图，Player 隔离引用固定回执。 |
 
 以 `assets/canvas-image-fill/scenes/canvas_image_fill_matrix.mscene.ron` 做隔离副本，保留可复现步骤、DPI、前后值与证据路径。桌面结果回填原视觉单，关联实例逐键结果登记 `docs/testing-batches.md`。验证产物写入 `tmp/docs-artifacts/testing-batches/canvas-image-fill/task_19ceb0fe/`。大纲轮未运行桌面或重建候选。
+
+### 原视觉单复验回执（`task_2a12d1fc`）
+
+本轮复算 Debug `76af5b20032dc2ccf99db3e76e0a44a9ce6d0469` 的冻结 Editor 与 Player，两份 SHA-256 均匹配台账。以 `target/canvas-image-fill-76af5b2/bin/me-editor.exe --nographics --verify-canvas-image-fill <out>` 执行，入口将矩阵夹具复制到 `<out>/project`。GPU 为 AMD Radeon RX 6800 XT／Vulkan，离屏 DPI scale 为 `1.0`。退出 `0`，日志有 10 条 PASS、2 条 PENDING。原始双端 `task_ddadaec2.json` 当前缺件，历史 Editor／Player 对账以台账为准。 [固定候选与复现](../testing-batches.md#固定候选与复现) · [CIFU 逐项结果](../testing-batches.md#cifu-逐项结果)
+
+| 用例 | 台账与本轮无头复验 | 原生判定 |
+| --- | --- | --- |
+| CIFU-02 | UiImage 四模式与世界 Sprite 三模式通过。Filled 的 Method／Origin／Amount 显隐、三类径向 Clockwise 与隐藏值保留、Simple 的 Corner Radius、有源图时 Simple／Filled 的 Preserve Aspect 通过。 | 原生三档显示和操作未覆盖。 |
+| CIFU-03 | 五类起点顺序通过。从径向切到条形时 `origin` 钳至 `1`，一次撤销／重做同步恢复／重设方法与起点。 | 原生编辑和撤销未覆盖。 |
+| CIFU-04 | `1.00 → 0.50 → 0.25` 同帧进入 Scene／Game。拖动不入栈，Esc 与焦点回调恢复旧值、脏标和历史，松手一笔并可一步撤销／重做。 | 部分通过。DESK-01 真实 Shift 连续 5% 吸附和松手一次撤销未覆盖。DESK-02 左键保持按下时 Alt+Tab、返回后值／脏标／历史恢复及旧捕获解除未覆盖。 |
+| CIFU-05 | 非法草稿红框、有限值归一化、Tab／Shift+Tab、方向键、Home／End、文本聚焦时编辑器单键隔离通过。 | 原生键盘流未覆盖。 |
+| CIFU-10 | 缺源图与失效切片分别显示红框，`8×8` 棋盘格按填充形状裁剪，保存保留 GUID／路径／切片／填充值。离屏恢复截图与基准 SHA-256 相同。历史双端 96 格缺图、64 格缺切片及恢复全屏差 `0/255` 引用台账。 | 原生异常反馈未覆盖。 |
+| CIFU-11 | 保存重开、旧 RON 默认值零新增行、QuickJS 与动画同帧、Stop 恢复值／脏标／历史／像素通过。MSCENE21／20 兼容引用台账。`f41de27` 固定 Release 已补齐关联实例四键标记、菜单还原、双实例传播和值／覆盖集 Undo／Redo，见下节。 | 关联实例 QA 通过，原生标记与菜单未执行。 |
+| CIFU-12 | 三档离屏几何通过。导引节点仅在 Scene，Game 选中与未选中截图逐像素相同。历史固定 Player 与 Game 全帧最大通道差 `0/255`，本轮引用该回执。 | 离屏通过。三档原生窗口、DPI、栏宽、中心点击、实际裁切与双视口同步仍待现场。 |
+
+| 目标客户区 | 离屏 Inspector 栏宽 | Amount 离屏断言 | 原生窗口／DPI／实际栏宽 |
+| --- | --- | --- | --- |
+| 1600×900 | 400 px（容差 `< 0.5 px`） | 滑条与数字框同一行 | 未测 |
+| 1024×720 | 320 px（容差 `< 0.5 px`） | 滑条与数字框同一行 | 未测 |
+| 880×640 | 200 px（容差 `< 0.5 px`） | 双行，数字框宽 64 px，滑条宽至少 168 px | 未测 |
+
+三档离屏填充控件的盒模型检查通过 `≥20×20 px`、横向在 Inspector 内且成对无重叠。现场需要逐档记录客户区物理像素、DPI、Inspector 逻辑宽度、中心点击和裁切，记录 Shift 拖动的连续采样值与撤销步数，以及 Alt+Tab 前后值、脏标、撤销栈和左键未松开时的后续移动结果。原生窗口与真实操作等待人工。
+
+保留 `tmp/docs-artifacts/testing-batches/canvas-image-fill/task_19ceb0fe/task_2a12d1fc-editor.log` 及 `task_2a12d1fc-offscreen.json`。后者 SHA-256 为 `188bbc68a4abf9a27333576aecd2d4b16270eae29959287904c27dfd68239f2e`。隔离工程和离屏抓图已清理，摘要保留各输出的指纹。
+
+### CIFU-11 四键回执补录（`task_a057d7e1`）
+
+签收 `task_78bfcbd2` 的 `f41de27` 固定 Release 回执。Editor SHA-256 为 `4943d91e63f1599979329e02dacda7cb7f2980da22fca254ac9aebe79479bba1`，四键回执 SHA-256 为 `a199a24fa489f776031579322f2813cd4af2ee518afc93cdb28f49a5a2e688cb`。左 `#104` 与右 `#204` 的标记、字段右键还原及覆盖集事务来自离屏 Editor；四个独立源字段变化来自同源码场景层补测。 [QA 四键回执](../../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/editor/cifu11-four-keys.json)
+
+| `ui_image.fill` 键 | 独立标记／字段菜单 | 双实例传播实测 | 值与覆盖集 Undo／Redo |
+| --- | --- | --- | --- |
+| `method` | 通过 | 左保留 `Radial180` 覆盖，右继承 `Radial90` | 通过 |
+| `origin` | 通过 | 左保留 `2` 覆盖，右继承 `3` | 通过 |
+| `amount` | 通过 | 左保留 `0.35` 覆盖，右继承 `0.625` | 通过 |
+| `clockwise` | 通过 | 源变为 `false` 时消解左侧同值覆盖，两实例继承 `false`；下一次源变化两侧继续继承 | 通过 |
+
+四个字段还原均验证历史 `5/0 → 4/1 → 5/0`，字段值与覆盖集同步。原生窗口上的蓝条和菜单点击仍待人工复核。 [Prefab 走查回填](prefab-instance-overrides-round1.md)
+
+### 制作人退回复验（`task_2a12d1fc`）
+
+复算 `76af5b2` 冻结 Debug Editor、Player 和既有离屏回执指纹。从同提交的矩阵夹具创建 `shift-and-layout` 与 `focus-loss` 两套独立工程，用同一 Editor 后台打开 `canvas_image_fill_matrix.mscene.ron`，两次退出 `0` 并返回 Editor Ready，每套 13 个文件指纹保持。另核对 `f41de27` Editor、四键回执和独立 `CanvasFillInstances` 副本。 [两套矩阵工程、CIFU-11 入口及启动回执][cifu-desk-preflight]
+
+| 原生用例 | 现场采证 | 本轮判定 |
+| --- | --- | --- |
+| CIFU-02～05／12 实窗与同步 | 在 `shift-and-layout` 分别量 `1600×900`、`1024×720`、`880×640` 的实际客户区、DPI、逻辑栏宽。在最窄档实拖至 `200 px`，检查 Amount 双行、热区至少 `20×20 px`、中心点击及无裁切重叠。按 Shift 持续拖动，记录多次 `0.05` 量化值、松手一笔、一次撤销及 Scene／Game 同步。核对导引仅在 Scene，Player 沿用固定回执。 | 原生未执行。离屏布局、双视口和事务断言沿用上节。 |
+| CIFU-04 Alt+Tab | 在 `focus-loss` 按住左键拖动时 Alt+Tab。返回后保持左键按下继续移动，再松手，逐点记录值、脏标、Undo／Redo 栈及旧捕获是否解除。另作一次新拖动确认可正常提交。 | 原生未执行。无头焦点回调已覆盖字段、历史与脏标恢复。 |
+| CIFU-11 蓝条及菜单 | 改用 `f41de27` 的 `CanvasFillInstances`，分别对 Method、Origin、Amount、Clockwise 采集独立蓝条，右击各字段还原一项，记录其余键及右实例保持，Undo 恢复后再测下一键。 | 原生未执行。四键回执仍有效。 |
+
+当前会话仅具备后台无头验收条件。实际窗口、DPI、栏宽、实体鼠键及双视口原生观测均待交互式 Windows 桌面采证。 [准备回执][cifu-desk-preflight]
+
+[cifu-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/canvas-image-fill/task_19ceb0fe/task_2a12d1fc-recheck/desktop-preflight.json
