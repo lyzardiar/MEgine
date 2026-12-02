@@ -66,11 +66,18 @@ impl<T> DebugAttachment<'_, T> {
     }
 }
 
-pub struct DebugStencilAttachment {
+pub struct DebugStencilAttachment<'a> {
     pub name: &'static str,
     pub size: [u32; 2],
     pub format: wgpu::TextureFormat,
     pub ops: wgpu::Operations<u32>,
+    pub view: Option<&'a wgpu::TextureView>,
+}
+
+impl<'a> DebugStencilAttachment<'a> {
+    pub(crate) fn inspectable_view(&self) -> Option<&'a wgpu::TextureView> {
+        self.view.filter(|view| self.ops.store == wgpu::StoreOp::Store && view.texture().usage().contains(wgpu::TextureUsages::TEXTURE_BINDING))
+    }
 }
 
 pub struct DebugPass<'a> {
@@ -79,7 +86,7 @@ pub struct DebugPass<'a> {
     pub color: Option<DebugAttachment<'a, wgpu::Color>>,
     pub directional_colors: Option<[DebugAttachment<'a, wgpu::Color>; 3]>,
     pub depth: Option<DebugAttachment<'a, f32>>,
-    pub stencil: Option<DebugStencilAttachment>,
+    pub stencil: Option<DebugStencilAttachment<'a>>,
     pub sampled_lightmap: bool,
 }
 

@@ -9,8 +9,8 @@ use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, S
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
-use me_scene::UiImage;
-use me_ui_bridge::{CanvasFontAssets, CanvasRuntime};
+use me_scene::{UiImage, UiMask};
+use me_ui_bridge::{CanvasFontAssets, CanvasMaskAssets, CanvasRuntime};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,6 +46,8 @@ impl Presentation {
         })?;
         let world_sprites: BTreeSet<_> = app.world.query::<&SpriteRenderer>().iter(&app.world)
             .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }).collect();
+        let mask_images: BTreeSet<_> = app.world.query::<(&UiMask, &UiImage)>().iter(&app.world).filter(|(mask, _)| mask.enabled)
+            .map(|(_, image)| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
         let mut authored = world_sprites.clone();
         authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         authored.retain(|reference| !reference.is_empty());
@@ -65,21 +67,23 @@ impl Presentation {
                 for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
                 if format == HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
             }
-            let assets = assets.as_mut().map_err(|err| err.clone())?;
             let mut path_guids = HashMap::new();
             for reference in authored {
-                if !world_sprites.contains(&reference) && !animation_refs.contains(&reference)
-                    && let Err(error) = assets.validate_source(&reference) {
-                    tracing::warn!(path = %reference.path, slice = reference.slice_id, %error, "Canvas Image uses its missing-source checkerboard");
-                    continue;
-                }
-                let (sprite, atlas) = assets.resolve_with_binding(&mut renderer, &reference).map_err(|error| {
-                    if animation_refs.contains(&reference) {
-                        format!("2D animation Sprite preflight: {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path)
-                    } else { error }
-                })?;
+                let animation = animation_refs.contains(&reference);
+                let world_sprite = world_sprites.contains(&reference);
+                let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_binding(&mut renderer, &reference));
+                let (sprite, atlas) = match result {
+                    Ok(sample) => sample,
+                    Err(error) if animation => return Err(format!("2D animation Sprite preflight: {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path)),
+                    Err(error) if world_sprite => return Err(error),
+                    Err(_) if mask_images.contains(&reference) => continue,
+                    Err(error) => {
+                        tracing::warn!(path = %reference.path, slice = reference.slice_id, %error, "Canvas Image uses its missing-source checkerboard");
+                        continue;
+                    }
+                };
                 renderer.bind_sprite_asset(sprite);
-                if world_sprites.contains(&reference) || animation_refs.contains(&reference) { normal_keys.insert(sprite.key); }
+                if world_sprite || animation { normal_keys.insert(sprite.key); }
                 if reference.guid.is_none() { path_guids.insert(reference.path.clone(), sprite.key.guid); }
                 sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
             }
@@ -89,6 +93,7 @@ impl Presentation {
                 }
             }
         }
+        CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
         if !app.world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(&mut app.world, animations); }
@@ -128,6 +133,11 @@ impl Presentation {
     }
 
     fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
+        if self.sync_canvas_mask_assets(app)
+            && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view()
+        {
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        }
         self.prepare_canvas(app, gpu);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;
@@ -136,6 +146,10 @@ impl Presentation {
         scene.particle_draws_2d = particles;
         scene.tilemaps.set_animation_clock(Some(clock));
         Ok(())
+    }
+
+    pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
+        CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
     }
 
     pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }

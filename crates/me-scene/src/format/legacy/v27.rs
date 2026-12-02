@@ -2,6 +2,7 @@
 
 use super::common::TextV4;
 use crate::format::*;
+use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 macro_rules! entity_v27 {
@@ -46,7 +47,7 @@ macro_rules! entity_v27 {
             scripts_next_slot_id: Option<u32>,
             light_2d: Option<SerializedLight2D>,
             shadow_caster_2d: Option<SerializedShadowCaster2D>,
-            particle_system_2d: Option<SerializedParticleSystem2D>,
+            particle_system_2d: Option<ParticleV23>,
             content_size_fitter: Option<ContentSizeFitter>,
             ui_slider: Option<SerializedUiSlider>,
             ui_toggle: Option<SerializedUiToggle>,
@@ -105,13 +106,16 @@ macro_rules! entity_v27 {
                     scripts_next_slot_id: self.scripts_next_slot_id,
                     light_2d: self.light_2d,
                     shadow_caster_2d: self.shadow_caster_2d,
-                    particle_system_2d: self.particle_system_2d,
+                    particle_system_2d: self.particle_system_2d.map(Into::into),
                     content_size_fitter: self.content_size_fitter,
                     ui_slider: self.ui_slider,
                     ui_toggle: self.ui_toggle,
                     ui_toggle_group: self.ui_toggle_group,
                     ui_dropdown: self.ui_dropdown,
                     ui_canvas_group: self.ui_canvas_group,
+                    ui_shadow: None,
+                    ui_outline: None,
+                    ui_mask: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,

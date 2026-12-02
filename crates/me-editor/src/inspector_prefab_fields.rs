@@ -10,6 +10,7 @@ use me_ui::icons::lucide as ic;
 
 const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
+    ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"),
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"), ("camera", "Camera"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
@@ -50,6 +51,9 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_button.normal_color", &["OpenColor_BtnNormal"]), ("ui_button.hovered_color", &["OpenColor_BtnHover"]),
     ("ui_button.focused_color", &["OpenColor_BtnFocus"]), ("ui_button.pressed_color", &["OpenColor_BtnPress"]),
     ("ui_button.disabled_color", &["OpenColor_BtnDisabled"]), ("ui_image.color", &["OpenColor_UiImage"]),
+    ("ui_shadow.enabled", &["UiShadowEnabled"]), ("ui_shadow.color", &["OpenColor_UiShadow"]),
+    ("ui_shadow.offset", &["CgeOffsetX", "CgeOffsetY"]),
+    ("ui_outline.enabled", &["UiOutlineEnabled"]), ("ui_outline.color", &["OpenColor_UiOutline"]), ("ui_outline.width", &["CgeWidth"]),
     ("ui_image.fill.method", &[crate::inspector_image_fill_actions::METHOD]),
     ("ui_image.fill.origin", &[crate::inspector_image_fill_actions::ORIGIN]),
     ("ui_image.fill.amount", &[crate::inspector_image_fill_actions::NUMBER, crate::inspector_image_fill_actions::SLIDER]),

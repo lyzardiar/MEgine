@@ -2239,6 +2239,7 @@ dependencies = [
  "me-app",
  "me-base",
  "me-ecs",
+ "me-physics",
  "rkyv",
  "ron",
  "serde",

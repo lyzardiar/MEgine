@@ -1,14 +1,14 @@
 use bevy_ecs::prelude::*;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-use me_physics::{Collider3D, RigidBody3D};
+use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
 use me_render::SpriteRenderer;
 use me_vfx::ParticleSystem2D;
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool);
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<me_audio::AudioListener>);
-type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool);
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>);
+type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
@@ -38,8 +38,8 @@ pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, particle, body, collider, listener): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || particle || body || collider || listener)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, particle, body, collider, collider_2d, tilemap_collider, listener): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || particle || body || collider || collider_2d || tilemap_collider || listener)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
@@ -89,7 +89,7 @@ mod tests {
     use super::*;
     use me_app::{App, PhysicsFixedUpdate, Stage};
     use me_ecs::WorldTransform;
-    use me_vfx::{ParticlePlugin2D, ParticleRuntime2D, initialize_particle_simulation_2d};
+    use me_vfx::{ParticleRuntime2D, initialize_particle_simulation_2d};
 
     #[test]
     fn physics_3d_preorder_uses_authored_sibling_order() {
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn particle_preorder_refreshes_between_fixed_steps() {
         let mut app = App::new();
-        app.add_plugin(crate::ScenePlugin).add_plugin(ParticlePlugin2D);
+        app.add_plugin(crate::ScenePlugin).add_plugin(crate::SceneParticlePlugin2D);
         let root = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
         let mut spawn = |index| app.world.spawn((ParticleSystem2D::default(), ParentEntity(root), SiblingIndex(index), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
         let first_created = spawn(9);

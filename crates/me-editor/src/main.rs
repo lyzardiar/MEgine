@@ -40,6 +40,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
+mod headless_canvas_graphic_effects;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -70,6 +71,7 @@ mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
+mod inspector_graphic_effects;
 mod inspector_image_fill;
 mod inspector_image_fill_actions;
 mod inspector_standard_controls;
@@ -186,7 +188,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-        .add_plugin(me_vfx::ParticlePlugin2D)
+        .add_plugin(me_scene::SceneParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
@@ -486,7 +488,7 @@ impl NativeEditorRunner {
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
-                    particle_preview::sync(&mut self.editor_state, &self.app, now);
+                    particle_preview::sync(&mut self.editor_state, &mut self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
@@ -567,6 +569,10 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas font verification failed: {error}"); std::process::exit(1); }
         return;

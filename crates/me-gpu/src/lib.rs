@@ -32,6 +32,8 @@ pub use graph::{
     TransientSlotRecord, TransientTexturePool, UnusedResourceReason,
 };
 pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter, QuadNormal};
+pub use ordered_quad::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};
+pub use ordered_quad::{CanvasMask, CanvasMaskStencil, CanvasStencilState};
 pub use projected_quad::{OrientedClip, ProjectedQuad, ProjectedTriangle};
 pub use quad_batch::{QuadBatchRenderer, QuadInstance};
 pub use resources::{

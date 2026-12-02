@@ -10,7 +10,8 @@ impl CanvasFrame {
     pub fn clipped_screen_rect(&self, entity: Entity) -> Option<UiRect> {
         let node = self.node(entity)?;
         let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
-        self.clipped_paint_rect(node, rect)
+        let visible = self.clipped_paint_rect(node, rect)?;
+        self.mask_visible(node, visible).then_some(visible)
     }
 
     /// The input uses the same paint space as its draw command.

@@ -2,6 +2,7 @@
 
 use super::common::TextV4;
 use crate::format::*;
+use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
@@ -46,7 +47,7 @@ struct EntityV28 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV23>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -122,13 +123,16 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into),
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle,
             ui_toggle_group: row.ui_toggle_group,
             ui_dropdown: row.ui_dropdown,
             ui_canvas_group: row.ui_canvas_group,
+            ui_shadow: None,
+            ui_outline: None,
+            ui_mask: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,

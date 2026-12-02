@@ -247,10 +247,7 @@ impl EditorState {
         for message in runtime.take_standard_control_logs() {
             self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
         }
-        for issue in diagnostics {
-            self.log("WARN", format!("Canvas view={} canvas={:?} entity={} mode={:?} binding={:?} reason={:?}",
-                issue.view_id, issue.name, issue.entity.to_bits(), issue.mode, issue.binding_id(), issue.reason));
-        }
+        for issue in diagnostics { self.log_canvas_diagnostic(issue); }
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
         }
@@ -258,6 +255,11 @@ impl EditorState {
         for event in cancels {
             self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason));
         }
+    }
+
+    pub(crate) fn log_canvas_diagnostic(&mut self, issue: me_ui_bridge::CanvasDiagnostic) {
+        self.log("WARN", format!("Canvas view={} canvas={:?} entity={} mode={:?} binding={:?} reason={:?}",
+            issue.view_id, issue.name, issue.entity.to_bits(), issue.mode, issue.binding_id(), issue.reason));
     }
 
     pub(crate) fn log_canvas_click(&mut self, app: &App, click: me_ui_bridge::CanvasClick) {

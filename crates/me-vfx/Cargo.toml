@@ -11,6 +11,7 @@ bevy_ecs.workspace = true
 me-base.workspace = true
 me-app.workspace = true
 me-ecs.workspace = true
+me-physics.workspace = true
 tracing.workspace = true
 rkyv.workspace = true
 serde.workspace = true

@@ -133,6 +133,7 @@ fn camera_follow_frozen_v23_keeps_particle_flipbook() {
     assert_eq!(migrated, load_scene_ron(&fixture.with_extension("ron")).unwrap());
     assert!(migrated.entities[0].camera_follow_2d.is_none());
     let particles = migrated.entities[0].particle_system_2d.as_ref().unwrap();
+    assert!(particles.collision.is_default() && !particles.collision.enabled);
     assert_eq!(particles.seed, ParticleSeed::Fixed(23));
     assert!(particles.flipbook.is_active());
     assert_eq!(particles.flipbook.frames.len(), 2);
@@ -144,4 +145,48 @@ fn camera_follow_frozen_v23_keeps_particle_flipbook() {
     assert!(std::fs::read(&output).unwrap().starts_with(SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&output).unwrap(), migrated);
     std::fs::remove_file(output).unwrap();
+}
+
+#[test]
+fn camera_follow_frozen_v24_keeps_camera_and_flipbook_before_particle_collision() {
+    use me_vfx::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbookMode2D, ParticleSeed};
+
+    // Written by the unmodified MSCENE24 writer at 746624d using the adjacent RON.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/format/fixtures/particle_collision_v24.ron");
+    let binary = fixture.with_extension("bin");
+    let bytes = std::fs::read(&binary).unwrap();
+    assert!(bytes.starts_with(b"MSCENE24"));
+    let migrated = load_scene_bin(&binary).unwrap();
+    assert_eq!(migrated, load_scene_ron(&fixture).unwrap());
+    assert_eq!(migrated.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(migrated.physics_2d.gravity, [0.0, -7.5]);
+
+    let camera = migrated.entities[0].camera.as_ref().unwrap();
+    assert_eq!((camera.projection, camera.orthographic_size, camera.near, camera.far), (CameraProjection::Orthographic, 6.25, 0.25, 128.0));
+    let pixel = camera.pixel_perfect_2d.unwrap();
+    assert_eq!((pixel.reference_resolution, pixel.assets_pixels_per_unit), ([320, 180], 32));
+    let follow = migrated.entities[0].camera_follow_2d.unwrap();
+    assert_eq!(follow.target, Binding::Entity(41));
+    assert!(!follow.enabled && !follow.snap_on_start && follow.bounds_enabled);
+    assert_eq!((follow.offset, follow.dead_zone, follow.damping), ([1.25, -3.5], [2.0, 0.5], [0.25, 0.75]));
+    assert_eq!((follow.on_target_changed, follow.teleport_distance), (FollowTransitionMode::Snap, 8.0));
+    assert_eq!((follow.bounds_min, follow.bounds_max), ([-16.0, -8.0], [16.0, 8.0]));
+    assert_eq!(migrated.entities[1].camera_follow_2d.unwrap().target, Binding::Missing(99));
+
+    let particle = migrated.entities[2].particle_system_2d.as_ref().unwrap();
+    assert_eq!(particle.seed, ParticleSeed::Fixed(41));
+    assert!(particle.collision.is_default() && !particle.collision.enabled);
+    assert!(particle.flipbook.is_active());
+    assert_eq!(particle.flipbook.frames.len(), 2);
+    assert_eq!(particle.flipbook.mode, ParticleFlipbookMode2D::FixedFps { fps: 20.0 });
+    assert_eq!(particle.flipbook.start_phase, FlipbookStartPhase2D::RandomFrame);
+    assert_eq!(particle.flipbook.wrap, FlipbookWrap2D::Clamp);
+
+    let encoded = encode_scene_bin(&migrated).unwrap();
+    assert!(encoded.starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+    let output = artifact("migrated-v24.mscene.bin");
+    std::fs::write(&output, encoded).unwrap();
+    assert_eq!(load_scene_bin(&output).unwrap(), migrated);
+    std::fs::remove_file(output).unwrap();
+    assert_eq!(std::fs::read(&binary).unwrap(), bytes);
 }

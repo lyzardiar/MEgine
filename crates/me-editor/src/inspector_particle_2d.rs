@@ -1,5 +1,7 @@
 //! Particle Inspector routing and authoring drafts.
 
+#[path = "inspector_particle_2d_collision.rs"]
+pub(crate) mod collision;
 #[path = "inspector_particle_2d_curve.rs"]
 mod curve;
 #[path = "inspector_particle_2d_fields.rs"]
@@ -36,12 +38,13 @@ const COLOR: &str = "Particle2DStartColor";
 const GRADIENT: &str = "Particle2DGradientColor";
 const LIGHT_MODE_LIT: &str = "Particle2DLightMode_Lit";
 const LIGHT_MODE_UNLIT: &str = "Particle2DLightMode_Unlit";
-const FOLDS: [&str; 7] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Rendering"];
+const FOLDS: [&str; 8] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering"];
 
 pub(crate) use ui::build;
 
 pub(crate) struct Inspector {
-    folds: [bool; 7],
+    folds: [bool; 8],
+    collision: collision::State,
     flipbook: flipbook_actions::State,
     pub(crate) frame_assets: flipbook_actions::FrameAssets,
     pub(crate) prefab: crate::particle_prefab::State,
@@ -62,7 +65,7 @@ pub(crate) struct Inspector {
 impl Default for Inspector {
     fn default() -> Self {
         Self {
-            folds: [true, true, true, false, false, false, false], flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
+            folds: [true, true, true, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
             issue: None, focus: None, order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
             scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
         }
@@ -135,6 +138,7 @@ fn change(state: &mut EditorState, app: &mut App, label: &str, edit: impl FnOnce
 }
 
 pub(crate) fn discard(state: &mut EditorState) {
+    collision::discard(state);
     fields::cancel(state);
     clear_color(state);
     let inspector = &mut state.particle_inspector;
@@ -291,6 +295,7 @@ fn open_picker(state: &mut EditorState, name: &str) {
 }
 
 fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut App) {
+    if collision::command(name, state, app) { return; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) {
         fields::begin(field, state, app);
     } else if choices(name).is_some() || name == SPRITE {
@@ -437,8 +442,11 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
 
 pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
     if button != MouseButton::Left { return false; }
-    if !event.is_pressed() { return fields::end_scrub(state, app, false) || pointer_end(state, false); }
-    if state.open_menu == OpenMenu::None && state.particle_inspector.curve.is_none() && fields::begin_scrub(state, app, &crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]), cursor[0]) { return true; }
+    if !event.is_pressed() { return collision::end_drag(state, app, false) || fields::end_scrub(state, app, false) || pointer_end(state, false); }
+    if state.open_menu == OpenMenu::None && state.particle_inspector.curve.is_none() {
+        let hit = crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]);
+        if collision::begin_drag(state, app, tree, &hit, cursor[0]) || fields::begin_scrub(state, app, &hit, cursor[0]) { return true; }
+    }
     if state.particle_inspector.focus.is_none() && state.particle_inspector.curve.is_none() && !color_target(state) { return false; }
     if color_target(state) && (state.open_menu != OpenMenu::ColorPicker
         || crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["ColorPickerPopover"]).is_none()) {
@@ -460,6 +468,7 @@ pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &Ui
 }
 
 pub(crate) fn pointer_move(cursor: [f32; 2], state: &mut EditorState) -> bool {
+    if collision::drag_to(state, cursor[0]) { return true; }
     let Some(curve) = state.particle_inspector.curve.as_mut().filter(|curve| curve.drag.is_some()) else { return fields::move_scrub(state, cursor[0]); };
     curve.move_pointer(cursor);
     state.particle_inspector.issue = None;
@@ -474,11 +483,14 @@ fn pointer_end(state: &mut EditorState, cancel: bool) -> bool {
 }
 
 pub(crate) fn window_unfocus(state: &mut EditorState, app: &mut App) {
+    collision::end_drag(state, app, true);
+    collision::popup::dismiss(state);
     if !fields::end_scrub(state, app, true) { pointer_end(state, true); }
     fields::finish(state, app, false);
 }
 
 pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], delta: f32) -> bool {
+    if collision::popup::scroll(state, tree, cursor, delta) { return true; }
     if crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["Particle2DCurvePopup"]).is_none() { return false; }
     let max = state.particle_inspector.scroll_max.get();
     if let Some(curve) = &mut state.particle_inspector.curve { curve.scroll = (curve.scroll - delta * 24.0).clamp(0.0, max); }
@@ -487,6 +499,7 @@ pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], d
 
 pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
     if key == KeyCode::Escape {
+        if collision::end_drag(state, app, true) { return true; }
         if color_target(state) && state.open_menu == OpenMenu::ColorPicker { clear_color(state); return true; }
         if state.open_menu != OpenMenu::None { return false; }
         if fields::end_scrub(state, app, true) || fields::current(state).is_some() {

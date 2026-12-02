@@ -1,0 +1,64 @@
+(
+    schema_version: 30,
+    name: "HitControl",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 0.9, fov_y_degrees: 60.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), near: 0.01, far: 100.0, active: true)),
+        ),
+        (
+            stable_id: 2, name: "Canvas", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, scale_mode: ScaleWithScreenSize, reference_resolution: (320.0, 180.0), match_width_or_height: 0.5)),
+        ),
+        (
+            stable_id: 10, name: "UnderButton", tag: "", parent_id: Some(2), sibling_index: 10,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (36, -36), size_delta: (60, 54), rotation_degrees: 0.0)),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), draw_mode: Simple, raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 11, name: "EffectButton", tag: "", parent_id: Some(2), sibling_index: 11,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40, -40), size_delta: (40, 24), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), draw_mode: Simple, raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 12, name: "GroupUnder", tag: "", parent_id: Some(2), sibling_index: 12,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (100, -36), size_delta: (54, 54), rotation_degrees: 0.0)),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), draw_mode: Simple, raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 13, name: "PassThroughGroup", tag: "", parent_id: Some(2), sibling_index: 13,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (104, -40), size_delta: (50, 44), rotation_degrees: 0.0)),
+            ui_canvas_group: Some((blocks_raycasts: false)),
+        ),
+        (
+            stable_id: 20, name: "PassThroughEffect", tag: "", parent_id: Some(13), sibling_index: 20,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0, 0), size_delta: (36, 24), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), draw_mode: Simple, raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 21, name: "TextLink", tag: "", parent_id: Some(2), sibling_index: 21,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (28, -110), size_delta: (90, 28), rotation_degrees: 0.0)),
+            ui_text: Some((text: "<link=effect_link>Link</link>", font_size: 18.0, v_align: Middle, h_align: Center, wrap: false, color: (1.0, 1.0, 1.0, 1.0), rich_text: true, raycast_target: true)),
+        ),
+        (
+            stable_id: 22, name: "ZeroFillButton", tag: "", parent_id: Some(2), sibling_index: 22,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (182, -40), size_delta: (36, 24), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), draw_mode: Filled, raycast_target: true, fill: (method: Horizontal, amount: 0.0))),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+    ],
+)

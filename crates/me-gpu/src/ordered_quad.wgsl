@@ -9,6 +9,8 @@ struct Uniforms {
 @group(1) @binding(3) var nearest_clamp: sampler;
 @group(2) @binding(0) var glyph_atlas: texture_2d<f32>;
 @group(2) @binding(1) var lightmap_tex: texture_2d_array<f32>;
+@group(2) @binding(2) var canvas_coverage: texture_2d<f32>;
+@group(2) @binding(3) var canvas_outline: texture_2d<f32>;
 @group(3) @binding(0) var normal_tex: texture_2d<f32>;
 
 override encode_srgb: bool = false;
@@ -164,6 +166,35 @@ fn light_energy(in: VsOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     return mix(flat_energy, directional_energy, clamp(scale, 0.0, 1.0));
 }
 
+fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, base_level: bool) -> vec4<f32> {
+    let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
+    let filter_mode = in.filter_light & 0xffu;
+    if (filter_mode == 2u) {
+        let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
+        return textureLoad(sprite_tex, texel, 0);
+    }
+    if (filter_mode == 1u) {
+        if (base_level) { return textureSampleLevel(sprite_tex, nearest_clamp, sprite_uv, 0.0); }
+        return textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
+    }
+    if (base_level) { return textureSampleLevel(sprite_tex, linear_clamp, sprite_uv, 0.0); }
+    return textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
+}
+
+@fragment
+fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
+        discard;
+    }
+    let sprite = sample_sprite(in, vec2<f32>(0.0), vec2<f32>(0.0), true);
+    let alpha_cutoff = bitcast<f32>(in.normal_params.w);
+    if (!(sprite.a > 0.0 && sprite.a >= alpha_cutoff)) {
+        discard;
+    }
+    let color = in.color * sprite;
+    return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let normal_dx = dpdx(in.normal_uv);
@@ -174,17 +205,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     var color = in.color;
-    let filter_mode = in.filter_light & 0xffu;
     if (in.kind == 1u) {
-        let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
-        if (filter_mode == 2u) {
-            let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
-            color *= textureLoad(sprite_tex, texel, 0);
-        } else if (filter_mode == 1u) {
-            color *= textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
-        } else {
-            color *= textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
-        }
+        color *= sample_sprite(in, uv_dx, uv_dy, false);
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
         color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);
@@ -198,6 +220,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let magenta = select(0.045, 1.0, ((cell.x + cell.y) & 1u) == 0u);
             color = vec4<f32>(magenta, 0.0, magenta, 0.85 * color.a);
         }
+    } else if (in.kind == 4u) {
+        color.a *= textureSampleLevel(canvas_coverage, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
+    } else if (in.kind == 5u) {
+        color.a *= textureSampleLevel(canvas_outline, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
     } else if (in.rect_size_radius.z > 0.0) {
         let half_size = in.rect_size_radius.xy * 0.5;
         let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));
@@ -207,6 +233,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     if ((in.filter_light & 0x100u) != 0u && in.kind != 3u) {
         color = vec4<f32>(color.rgb * light_energy(in, normal_dx, normal_dy), color.a);
+    }
+    if ((in.filter_light & 0x200u) != 0u) {
+        return vec4<f32>(1.0, 1.0, 1.0, color.a);
     }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
 }

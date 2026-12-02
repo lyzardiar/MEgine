@@ -9,7 +9,7 @@ mod joints_picker;
 #[cfg(test)]
 mod joints_tests;
 pub(crate) mod joints_gizmo;
-mod popup;
+pub(crate) mod popup;
 mod wireframe;
 
 pub(crate) use focus::{navigate as navigate_focus, register as register_focus};

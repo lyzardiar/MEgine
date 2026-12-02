@@ -26,7 +26,7 @@ pub(crate) fn presented(world: &World) -> Option<Entity> {
 }
 
 pub(crate) fn issue(world: &World, entity: Entity) -> Option<CanvasIssue> {
-    world.get_resource::<CanvasRuntime>()?.frame().diagnostics().iter().find(|d| d.canvas == entity && d.entity == entity).map(|d| d.reason)
+    world.get_resource::<CanvasRuntime>()?.frame().diagnostics().iter().find(|d| d.canvas == entity && d.entity == entity && !d.reason.is_image_mask()).map(|d| d.reason)
 }
 
 pub(crate) fn property_row(tree: &mut UiTree, parent: UiNodeId, name: &str, title: &str) -> UiNodeId {
@@ -133,6 +133,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
         CanvasIssue::InvalidPlaneDistance => ("Use a distance inside the clip range.", Some(("CanvasClampPlaneBtn", "Fit Plane Distance"))),
         CanvasIssue::InvalidCanvasTransform => ("Check world size, scale and PPU.", Some(("CanvasFixWorldSizeBtn", "Set 200 × 120"))),
         CanvasIssue::InvalidProjection => ("Check the camera projection.", None),
+        _ => return,
     };
     wrapped_label(tree, banner, "CanvasStatusBanner::help", message, pk::TEXT, inspector_available_width(tree, body) - 20.0);
     if let Some((id, caption)) = fix { action(tree, state, banner, id, caption); }
@@ -329,6 +330,7 @@ pub(crate) fn badge(world: &World, entity: Entity) -> Option<(String, [f32; 4])>
             CanvasIssue::InvalidPlaneDistance => "Plane",
             CanvasIssue::InvalidCanvasTransform => "BadTRS",
             CanvasIssue::InvalidProjection => "BadProj",
+            _ => return None,
         };
         return Some((caption.into(), issue_color(reason)));
     }

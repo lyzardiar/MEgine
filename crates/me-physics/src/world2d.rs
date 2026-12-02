@@ -16,7 +16,7 @@ mod one_way;
 mod step;
 use joints::JointState;
 pub(crate) use step::step_physics_2d_system;
-pub use step::{reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
+pub use step::{ParticleQuerySnapshot2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 
 #[derive(Clone, Copy)]
 struct BodyBinding {
@@ -38,6 +38,8 @@ pub(crate) struct ColliderOwner {
     pub entity: Entity,
     pub group: u32,
     pub is_sensor: bool,
+    pub slot: ColliderSlot,
+    pub particle_enabled: bool,
 }
 
 struct ColliderReplacement {
@@ -277,8 +279,8 @@ impl PhysicsWorld2D {
     }
 
     fn sync_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, matrix: Mat4, parent: Option<RigidBodyHandle>, events: &mut PhysicsEvents2D) {
-        let layer = world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
-        let group = 1u32 << layer;
+        let group = 1u32 << world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
+        let particle_enabled = step::particle_body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
         let specs = collider_specs(frame, matrix, parent.is_some(), group, world.get::<Collider2D>(entity).copied(),
             world.get::<TilemapCollider2D>(entity).copied(), computed);
@@ -292,12 +294,13 @@ impl PhysicsWorld2D {
             {
                 let pose_dirty = pose_changed(previous.spec.pose, spec.pose);
                 let surface_dirty = previous.spec.surface != spec.surface;
+                let owner = self.collider_to_entity.get_mut(&previous.handle).unwrap();
+                owner.particle_enabled = particle_enabled;
                 let mut binding = previous;
                 if pose_dirty || surface_dirty {
                     let collider = &mut self.collider_set[previous.handle];
                     if surface_dirty {
                         spec.surface.apply(collider);
-                        let owner = self.collider_to_entity.get_mut(&previous.handle).unwrap();
                         owner.group = group;
                         if owner.is_sensor != spec.surface.sensor {
                             collider.set_sensor(spec.surface.sensor);
@@ -332,7 +335,7 @@ impl PhysicsWorld2D {
                 } else {
                     self.collider_set.insert(collider)
                 };
-                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor });
+                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled });
                 current.insert(slot, ColliderBinding { handle, spec });
             }
         }

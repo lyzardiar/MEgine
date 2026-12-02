@@ -6,7 +6,8 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
-                 [--frames N] [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--frames N] [--particle-2d-collision-report JSON]
+                 [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
@@ -48,6 +49,7 @@ pub struct Options {
     pub physics_3d_joints_replay: Option<(ReplayCase, PathBuf)>,
     pub platformer_state_report: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
+    pub particle_2d_collision_report: Option<PathBuf>,
     pub audio_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
@@ -85,6 +87,7 @@ impl Options {
             physics_3d_joints_replay: None,
             platformer_state_report: None,
             camera_follow_report: None,
+            particle_2d_collision_report: None,
             audio_report,
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
@@ -123,6 +126,7 @@ impl Options {
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
                 "--audio-report" => options.audio_report = Some(value()?.into()),
+                "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
@@ -257,11 +261,24 @@ impl Options {
                 return Err("--audio-report runs a fixed audio replay and requires its own output".into());
             }
         }
+        if let Some(report) = &options.particle_2d_collision_report {
+            if !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+                return Err("--particle-2d-collision-report requires a JSON output file".into());
+            }
+            if options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
+                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
+                return Err("--particle-2d-collision-report requires a continuous fixed-step replay without input".into());
+            }
+            if [&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report, &options.sprite_skin_report]
+                .into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--particle-2d-collision-report requires a distinct output path".into());
+            }
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
