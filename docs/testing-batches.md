@@ -12,6 +12,15 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `task_c2a3081a` 通过 `script_reload_watch` 取得会话票据，用 `observe`、`retry` 和 `set_gate` 接入文件观测及暂停／单步。`poll_script_reload` 刷新待处理状态，`script_reload_status` 读取当前状态，`drain_script_reload_receipts` 取修订指纹、固定步号、代际、槽和失败源码定位。收到 `SourceChanged` 或 `SlotsChanged` 时重新采集。Stop 使旧票据失效。
 - **待固定候选离屏验证。** `task_e5d2b23a` 在 Editor 接线与夹具合入后按工程规格 `docs/designs/script-play-hot-reload.md` §4 执行 HR-01～06，重点核对真实文件事件、DAP 恢复、动画队列扫掠及作者快照恢复，并回归 Player 启动和事件入口。原始证据写入 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/`。
 
+## 组件脚本热重载｜无头验证入口与逐步回执（`subtask_c8d2096b`）
+
+- `crates/me-editor/src/{headless_script_hot_reload.rs,headless_script_hot_reload/debugger.rs,headless_script_debugger.rs,headless_script_debugger/client.rs}` 复用生产 Play、手动 Step、Stop、热重载观察和 TCP DAP。由 `subtask_03f59cde` 声明模块并以 `if headless_script_hot_reload::run_if_requested(&args) { return; }` 接入入口。
+- 从仓库根目录执行 `me-editor --nographics --verify-script-hot-reload <output-dir>`，Debug 快检使用 `cargo run --locked --offline -q -p me-editor -- --nographics --verify-script-hot-reload tmp/docs-artifacts/subtask_c8d2096b/verify`。每轮创建 `run-<id>/` 并复制固定夹具，`steps.jsonl` 按场景记录世界值、源码修订、代际、提交指纹、失败源码坐标、动画派发、DAP 栈与变量和作者快照。最后一行 `complete` 表示所有断言通过。
+- 覆盖 HR-02～06 的三类回滚、失败与相同字节去重、保存合并、共享依赖移除／恢复／新增、全局入口门控、动画对照、手动 Step、DAP Pending／单步／重绑、Pending Stop 与磁盘新版本重启。重点核对冻结快照与恢复后的合格固定步时序。固定候选全矩阵由 `task_e5d2b23a` 执行。
+- 本次共享 `target/` 联调 Debug 单包编译成功，无头执行完成 37 条回执，退出 `1`，唯一失败为 HR-02 `syntax-error` 的 TS 原始定位。F4 保留 Rev2，A 的 X 为 22、计数为 4。共享 `step.ts` 的 TS 错误经模块解析后降为 `ModuleEval`，`failure.original` 为空且 `source` 指向导入者 A。合流后用上述命令复测 `loader.rs` 模块解析与冻结源码探测的结构化诊断传递。
+- 实测其余断言通过。三条失败路径回滚后均在 F5 恢复，重复指纹零换代。HR-05 对照和换代的 F2／F3 各派发一次，动画回滚数为 0。DAP 在 B.ts 原行 14 暂停、单步到 15，F3 唯一提交后原行 14 重绑且行 16 命中新局部变量。Pending Stop 零提交并恢复 X=0、三槽 `speed=7`、选择 A、脏标及撤销／重做各 1 条，下一次 Play 的 Rev2 F1 为 X=10。
+- 原始证据为 `tmp/docs-artifacts/subtask_c8d2096b/verify/run-96e79d696bb3c81d523e9c8fa044606f/steps.jsonl`，SHA-256 `389603b7e4a2ec56dab11c132b12b28c59f13c7321bb955b5ae36e4c46e5bfab`。联调时直接接入约定的 `bool` 入口。父分支 `2887b52` 仍有 bridge 临时 `script_hot_reload_verifier` 编译门控，合流时需撤除该门控，使标准命令直接可运行。
+
 ## 组件脚本热重载 · 宿主事务（`subtask_ea5c00f6`）
 
 - `crates/me-script/src/host_api/reload.rs` 向 hr-swap 提供 `ReloadHostBatch::new → run_module / run_callback → prepare → publish`，以及提交后使用的 `retire_read_only`。`prepare` 复查世界身份、脚本时间和宿主可见基线，`publish` 在同一独占世界借用下先应用宿主补丁，再通过调用方闭包发布槽表，随后按原回调来源释放日志。调用方在 `prepare` 前复核会话、修订与槽成员，在发布槽表时失效相关 VM 的宿主快照缓存。
