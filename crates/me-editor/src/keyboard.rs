@@ -111,7 +111,7 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_components::physics_3d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
-            && (crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
+            && (crate::inspector_sprite_mask::cancel_number(state) || crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
@@ -491,6 +491,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_sprite_mask::cancel_number(state) { return; }
     if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
     crate::state::audio::input::finish_number(state, app, false);

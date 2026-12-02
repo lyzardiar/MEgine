@@ -26,6 +26,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 最终归档定向执行 `cargo test -q --locked --offline --message-format=short -p me-scene --lib --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- sprite_mask_and_canvas_links_read_both_v36_archives sprite_mask_reads_three_v37_layouts_and_mainline_v38 --test-threads=1`，退出 0、2/2 通过。读入两种 `MSCENE36`、三种 `MSCENE37` 和主线 `MSCENE38`，并核对遮罩、链接、相机堆叠和内联精灵共同写入 `MSCENE39` 后等值读回。日志为上述共享目录的 `archive.log`，SHA-256 `0a97ae8ecfdacc6690f52586d933977555aed464b9af6926f47394f9e43f9b35`。
 - 待 `task_310a3af8` 使用同提交 Release 双端候选按规范 §5 运行 SM-01～07、独立 Cook 包、资产重烘焙前后冻结回放及 Canvas 共帧回归。夹具真值为 `assets/sprite-mask-2d/repros/sm-truth.json`，产物目录为 `tmp/docs-artifacts/sprite-mask-2d/`。
 
+## Sprite Mask｜创建、Inspector 与作者事务（`subtask_1cdcb5c0`）
+
+- `crates/me-editor/src/inspector_sprite_mask.rs` 与 `inspector_sprite_mask/ui.rs` 提供作者控件及命令。`canvas_menus.rs`、`canvas_ops.rs`、`inspector_2d{,_actions}.rs` 接入创建、挂载、SpriteRenderer 接收模式和共享切片选择。`controls.rs`、`controls/window.rs`、`inspector_canvas_control_actions/drag.rs`、`inspector_canvas_controls/appearance.rs`、`keyboard.rs`、`scene_document.rs`、`workspace.rs` 接入拖动、焦点、换选和 Play 生命周期，`main.rs` 注册模块。规格见 [Sprite Mask §1、§2.1、§4](designs/sprite-mask-2d.md)。
+- 批次待测。走生产 2D Object → Sprite Mask 和 Add Component → Rendering 2D → Sprite Mask，验证独立遮罩创建、给现有实体挂载、组件移除和 Undo／Redo。用 `CanvasPick_SpriteMask2D_Source_<asset_index>-<slice_id>` 绑定非零稳定切片，删片后确认作者引用仍在，再显式重绑。编辑范围、上下层及层内序、镜像和接收模式，每项有效编辑核对一笔事务。使用未知层和倒序边界验证诊断与显式 Swap Bounds，200 px 面板检查纵向布局和控件中心命中。
+- 输入待测。阈值拖动移动时检查历史不增长，松手只新增一笔。分别以 Esc、窗口失焦、换选和进入 Play 中断，随后松手应保持作者值和历史。数值框以 Enter 提交。确认 Play／Pause 只读，Stop 恢复作者值。跨层端点和缺片重导入与 Scene 作者入口联验时需保留原作者数据。
+- 快检通过。`cargo check -p me-editor --message-format=short` 退出 0，沿用 `polygon_vertices.rs` 的未使用字段告警。静态检查确认 9 个约定节点、切片选项 ID、窄栏布局条件和 4 条取消入口。生产界面命中及实际事务计数留待批次验证。
+
 ## Canvas 内联精灵｜共享布局、语义与 Cook（`task_1c04e70d`）
 
 - 同步相机堆叠前的 `44478e0` 已包含链接基线 `d9362db`、作者数据与归档 `664a5a4`、解析与排版 `1323cec`、共享绘制与朗读 `da32a71`、稳定切片与 Cook `374feb3`。实现涉及 `crates/me-{scene,ui,ui-bridge,render,cli}/src/` 和 Editor／Player 的 Canvas 接线，共用图集夹具位于 `assets/canvas-text-inline-sprites/`。
