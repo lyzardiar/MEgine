@@ -10,10 +10,13 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod headless_screen_reader;
 mod legacy_scene;
 mod canvas_events;
 mod canvas_input;
 mod native_canvas;
+#[cfg(windows)]
+mod native_screen_reader;
 mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
@@ -49,6 +52,8 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+#[cfg(windows)]
+use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
@@ -202,6 +207,10 @@ struct PlayerWindowApp {
     height: u32,
     canvas: Option<PlayerCanvas>,
     canvas_input: NativeCanvasInput,
+    #[cfg(windows)]
+    screen_reader: Option<native_screen_reader::WindowScreenReader>,
+    #[cfg(windows)]
+    event_proxy: EventLoopProxy<PlayerUserEvent>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -212,13 +221,19 @@ struct PlayerWindowApp {
     reporter: StartupReporter,
 }
 
-impl ApplicationHandler for PlayerWindowApp {
+enum PlayerUserEvent {
+    #[cfg(windows)]
+    ScreenReader(native_screen_reader::Event),
+}
+
+impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
             .with_title("MEngine v2 Player")
+            .with_visible(!cfg!(windows))
             .with_inner_size(winit::dpi::PhysicalSize::new(self.width, self.height));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
@@ -268,6 +283,11 @@ impl ApplicationHandler for PlayerWindowApp {
         begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
         canvas.report_focus(&self.app);
+        #[cfg(windows)]
+        {
+            self.screen_reader = Some(native_screen_reader::WindowScreenReader::new(event_loop, &window, self.event_proxy.clone()));
+            window.set_visible(true);
+        }
         self.canvas_input.attach(&window);
         window.request_redraw();
         self.canvas = Some(canvas);
@@ -278,9 +298,34 @@ impl ApplicationHandler for PlayerWindowApp {
         self.presentation = Some(presentation);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerUserEvent) {
+        match event {
+            #[cfg(windows)]
+            PlayerUserEvent::ScreenReader(event) => {
+                if let (Some(window), Some(reader)) = (&self.window, &mut self.screen_reader) {
+                    reader.queue(event);
+                    window.request_redraw();
+                }
+            }
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(windows)]
+        if let Some(mut reader) = self.screen_reader.take() { reader.withdraw(); }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(window) = self.window.as_ref().filter(|window| window.id() == id) else { return; };
+        #[cfg(windows)]
+        if let Some(reader) = &mut self.screen_reader { reader.process_event(window, &event); }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Destroyed => {
+                #[cfg(windows)]
+                self.screen_reader.take();
+                event_loop.exit();
+            }
             WindowEvent::RedrawRequested => {
                 if self.error.is_some() {
                     self.last_frame = None;
@@ -291,12 +336,19 @@ impl ApplicationHandler for PlayerWindowApp {
                 {
                     let now = Instant::now();
                     let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
-                    if let Err(err) = self.canvas_input.flush_frame(window, canvas, &mut self.app, delta) {
+                    #[cfg(windows)]
+                    let reader = &mut self.screen_reader;
+                    if let Err(err) = self.canvas_input.flush_frame(window, canvas, &mut self.app, delta, |_runtime, _world| {
+                        #[cfg(windows)]
+                        if let Some(reader) = reader { reader.dispatch_pending(window, _runtime, _world); }
+                    }) {
                         self.error = Some(err);
                         event_loop.exit();
                         return;
                     }
                     if window.is_minimized() == Some(true) {
+                        #[cfg(windows)]
+                        if let Some(reader) = &mut self.screen_reader { reader.suspend_view(); }
                         self.last_frame = None;
                         return;
                     }
@@ -308,6 +360,8 @@ impl ApplicationHandler for PlayerWindowApp {
                         surface.configure(&gpu.device, cfg);
                     }
                     canvas.tick(&mut self.app, delta, |app| { presentation.sync_canvas_mask_assets(app); });
+                    #[cfg(windows)]
+                    if let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
                     canvas.report_focus(&self.app);
                     self.canvas_input.sync_window(window, &self.app);
                     let frame_opt = match surface.get_current_texture() {
@@ -338,9 +392,13 @@ impl ApplicationHandler for PlayerWindowApp {
                 if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
                     if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0)
                         || matches!(&event, WindowEvent::Occluded(true)) { self.last_frame = None; }
-                    let resize = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. });
+                    let redraw = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_) | WindowEvent::Occluded(false));
+                    #[cfg(windows)]
+                    let focus_lost = matches!(event, WindowEvent::Focused(false));
                     self.canvas_input.handle(window, canvas, &mut self.app, event);
-                    if resize { window.request_redraw(); }
+                    #[cfg(windows)]
+                    if focus_lost && let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
+                    if redraw { window.request_redraw(); }
                 }
             }
         }
@@ -428,13 +486,17 @@ fn run() -> me_project::Result<()> {
         }
         return reporter.ready();
     }
-    let event_loop = match EventLoop::new() {
+    let event_loop = match EventLoop::<PlayerUserEvent>::with_user_event().build() {
         Ok(loop_) => loop_,
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
     let mut runner = PlayerWindowApp {
         app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
+        #[cfg(windows)]
+        screen_reader: None,
+        #[cfg(windows)]
+        event_proxy: event_loop.create_proxy(),
         surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
