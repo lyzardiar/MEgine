@@ -4871,3 +4871,34 @@ Editor 离屏 8 组通过，退出 `0`。五个检查点的两端状态（共 10
 - `cargo test --locked --release -p me-scene --lib --test prefab_override_fixtures --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests asset_pairs_and_fixed_guids banner_topology_components_and_instance_local_references frozen_v4_migrates_without_diffs_or_writes orthographic_projection_matches_twenty_probe_coordinates` 退出 `0`，场景 124 通过、夹具 4 通过、0 失败。覆盖旧 RON、无前缀 v2、MSCENE22～26 和写入 MSCENE27。v26 原写入器样本 BIN SHA-256 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`，保留相机跟随、Normal Scale 1.75、点光 Height 2.5、3D Layer 31。v4 Prefab 源只读迁移无磁盘改动。[Release 回归日志](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/release-scene-regression.log) · [历史见证指纹](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/sha256.txt)
 
 隔离包与原图已回收。保留冻结程序、两份包内清单、逐项回执和精简日志。
+## Prefab Apply 固定 Release 与写回回归（task_5806975d）
+
+**PF-AP-01～06、写回归档及 Player 加载通过。** 从干净的 `4eff489446ca429890cab85738318e401364feed` 同次构建 Release Editor／Player，Git 树 `fbd46e807094acaf3665c8b7efb4290d1a8d3abf`。Windows x86_64 MSVC、Rust／Cargo 1.100.1、`--locked`、Release ThinLTO／16 codegen units，使用共享 `target/`。构建前后无未提交源码变更。两程序 `--engine-info` 与构建均退出 `0`。前置 `4eff489` 的五份证据复算匹配，`9c7e97a` 的 40 项回执保留。本轮在 Release Editor 重新执行受影响交互，并实际覆盖写回后归档与双格式 Player 加载。[构建输入](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/candidate.json)
+
+| 固定目录 `target/prefab-apply-release-4eff489/bin/` | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `9f3eb6f1253e74a0b7f9097a6cce585081d7f716af46d1791d50cba0d643002f` |
+| `me-player.exe` | `fc5a6eb2d91bf499074b07ff3cbaf1e2676b0bc0d1a92d04b5fefd79bdbc41f2` |
+
+在 `tmp/pfa-qa-5806` 的 `4eff489` 隔离检出运行下列命令。归档探针仅作为临时集成测试，在冻结完成后加入 `crates/me-scene/tests/qa_prefab_apply_archive.rs`，调用相同场景读写和 Apply 事务。二进制与业务源码未被探针修改。归档命令的 `MENGINE_QA_PREFAB_PROOF` 指向证据目录下的 `archive/`。[Editor 命令](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/editor-command.json) · [归档命令](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/archive-command.json) · [Player 命令](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/player-command.json) · [归档探针源码](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/qa_prefab_apply_archive.rs)
+
+```powershell
+cargo build --locked --release -p me-editor -p me-player --message-format=short -v
+crew-build -- <冻结Editor> --nographics --verify-prefab-overrides <隔离树内输出> --prefab-apply-only
+cargo test --locked -p me-scene --test prefab_apply --test qa_prefab_apply_archive --message-format=short -- --nocapture --test-threads=1
+crew-build -- python -B <证据目录>/run-player.py <证据目录>
+python -B scripts/check-arch.py
+```
+
+| 条目 | Release Editor 离屏实测 |
+| --- | --- |
+| PF-AP-01 | 2 项通过。字段范围、消解、无覆盖继承和已有颜色覆盖保留。 |
+| PF-AP-02 | 4 项通过。组件属性组、新增、移除和不可映射引用阻断。 |
+| PF-AP-03 | 1 项通过。整实例写回，根名、放置及场景附加对象保留。 |
+| PF-AP-04 | 8 项通过。取消、Esc、外点、选区、Play、离屏失焦、键盘确认和返焦回退。 |
+| PF-AP-05 | 4 项通过。只读、重试、冲突重审、写盘后仅重扫。 |
+| PF-AP-06 | 5 项通过。三入口及错误重试／重扫。880×640 下 8 次几何采样均为 200 px Inspector、192 px 浮层、180 px 净宽，目标高度至少 24 px，横溢出和中心误命中均为 0。 |
+
+Editor 退出 `0`，24 个子项通过、失败／跳过均为 0。PF-AP-05 与 PF-AP-06 的两次重扫，源文件 SHA-256、修改时间、侧车指纹和 GUID 均与源已发布时一致。场景 Apply 7 项和归档探针 1 项通过，命令退出 `0`。两组双实例的源 GUID 均为 `637faf51-0515-5897-8d7a-b7b96c6614a3`，侧车字节保持。写出 RON 和 MSCENE27 BIN、各自重开并恢复 ECS 后，左均红且颜色覆盖消解，右分别继承红色或保留绿色及唯一颜色覆盖。[Editor 回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/editor-summary.json) · [场景归档日志](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/archive.log)
+
+Player 从两个隔离工程根加载各自 RON／BIN，工程均无 `.prefab.ron`。四次后台 1280×720 启动退出 `0`，实际像素均命中对应实例颜色。同场景 RON／BIN 全帧 RGBA 最大通道差与变化像素均为 `0`。回执含四次独立 argv、场景和抓帧指纹。架构检查退出 `0`，保留 19 条文件长度软告警。真实窗口 DPI、停靠拖拽、长路径可读性、键盘焦点环与外部窗口失焦留原生走查，复用本轮固定 Editor。[Player 逐帧回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/player-receipt.json) · [总回执](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/receipt.json)
