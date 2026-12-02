@@ -6,13 +6,16 @@
 
 mod canvas;
 mod raster;
+mod rich;
 
 pub use canvas::CanvasTextStyle;
+pub use rich::RichTextGlyph;
+pub(crate) use rich::RichShape;
 use self::raster::RasterCache;
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontRegistry};
 use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
+use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,6 +96,7 @@ struct LayoutKey {
     font: FontKind,
     mode: LayoutMode,
     canvas_stack: Option<(u64, u64)>,
+    rich: Option<(u32, rich::RichLayoutKey)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -109,6 +113,7 @@ struct CachedRun {
     source_bytes: std::ops::Range<usize>,
     glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
     edit_line: Option<TextEditLine>,
+    rich_glyphs: Vec<RichTextGlyph>,
 }
 
 #[derive(Debug)]
@@ -220,6 +225,10 @@ impl TextEngine {
     }
 
     fn shape_raw(&mut self, text: &str, font_size: f32, font: FontKind, max_w: f32, max_h: f32, mode: LayoutMode) -> CachedLayout {
+        self.shape_raw_with_styles(text, font_size, font, max_w, max_h, mode, None)
+    }
+
+    fn shape_raw_with_styles(&mut self, text: &str, font_size: f32, font: FontKind, max_w: f32, max_h: f32, mode: LayoutMode, rich: Option<RichShape<'_>>) -> CachedLayout {
         let line_height = match mode {
             LayoutMode::Canvas { line_height_bits, .. } => f32::from_bits(line_height_bits),
             _ => (font_size * 1.35).max(font_size + 2.0),
@@ -238,10 +247,20 @@ impl TextEngine {
                 buffer.set_size(wrap.then_some(max_w), None);
             }
         }
-        buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
+        let attrs = attrs_for(font);
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        if let Some(rich) = rich {
+            let mut offset = 0;
+            for line in &mut buffer.lines {
+                let mut list = AttrsList::new(&attrs);
+                rich.apply(&mut list, 0..line.text().len(), offset, &attrs);
+                offset += line.text().len() + line.ending().as_str().len();
+                line.set_attrs_list(list);
+            }
+        }
         buffer.shape_until_scroll(font_system, false);
 
-        let edit_maps = matches!(mode, LayoutMode::Canvas { edit: true, .. }).then(|| {
+        let edit_maps = (rich.is_some() || matches!(mode, LayoutMode::Canvas { edit: true, .. })).then(|| {
             let mut offset = 0;
             buffer.lines.iter().map(|line| {
                 let text = line.text();
@@ -264,6 +283,7 @@ impl TextEngine {
         for run in buffer.layout_runs() {
             metrics.width = metrics.width.max(run.line_w);
             metrics.glyph_count += run.glyphs.len();
+            metrics.height = run.line_top + run.line_height;
             let mut glyphs = Vec::with_capacity(run.glyphs.len());
             for g in run.glyphs {
                 let phys = g.physical((0.0, 0.0), 1.0);
@@ -275,13 +295,16 @@ impl TextEngine {
                 source_bytes: canvas_offsets.as_ref().map_or(0..0, |offsets| canvas::source_bytes(&run, offsets[run.line_i])),
                 glyphs,
                 edit_line: edit_maps.as_ref().map(|maps| edit_line(&run, &maps[run.line_i])),
+                rich_glyphs: if let (Some(_), Some(maps)) = (rich, &edit_maps) {
+                    run.glyphs.iter().map(|glyph| RichTextGlyph::from_glyph(glyph, &maps[run.line_i])).collect()
+                } else { Vec::new() },
             });
             if mode == LayoutMode::Ellipsis {
                 break;
             }
         }
         metrics.line_count = runs.len();
-        metrics.height = metrics.line_count as f32 * line_height;
+        if rich.is_none() { metrics.height = metrics.line_count as f32 * line_height; }
         CachedLayout { metrics, runs, missing: Vec::new(), registered_fonts: false }
     }
 
@@ -303,6 +326,7 @@ impl TextEngine {
             font,
             mode,
             canvas_stack: canvas.then_some((0, self.registry_epoch)),
+            rich: None,
         };
         if let Some(hit) = self.layout_cache.get(&key) {
             return hit.clone();
@@ -404,7 +428,13 @@ impl TextEngine {
                 self.shape_cached(run.text, run.font_size, run.font, width, rect.height, mode)
             }
         };
-        let base_y = block_y(run, &layout, canvas);
+        self.emit_layout(gpu, atlas, run, canvas, &layout, out_quads, |_| run.color);
+    }
+
+    fn emit_layout(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
+        out_quads: &mut Vec<TextQuadInstance>, mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
+    ) {
+        let base_y = block_y(run, layout, canvas);
         let (raster, fonts) = if layout.registered_fonts {
             (&mut self.canvas_raster, &mut self.canvas_registry.system)
         } else if canvas.is_some() {
@@ -416,7 +446,7 @@ impl TextEngine {
         let snap = canvas.is_none_or(|layout| layout.pixel_perfect);
         for line in &layout.runs {
             let base_x = line_x(run, line.line_w, canvas.is_some());
-            for &(cache_key, gx, gy) in &line.glyphs {
+            for (index, &(cache_key, gx, gy)) in line.glyphs.iter().enumerate() {
                 if let Some(cached) = raster.fetch_or_upload(fonts, gpu, atlas, cache_key) {
                     let x = base_x + gx + cached.left as f32;
                     let y = base_y + line.line_y + gy - cached.top as f32;
@@ -428,7 +458,7 @@ impl TextEngine {
                             cached.region.uv_max[0],
                             cached.region.uv_max[1],
                         ],
-                        color: run.color,
+                        color: color(line.rich_glyphs.get(index)),
                         clip_rect: run.clip,
                     });
                 }
@@ -485,7 +515,8 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
         let advance = (trailing - leading) / end.saturating_sub(start).max(1) as f32;
         for index in start..end {
             let a = leading + (index - start) as f32 * advance;
-            spans.push(CharSpan { index: offset + index, leading: a, trailing: a + advance });
+            let b = if index + 1 == end { trailing } else { leading + (index + 1 - start) as f32 * advance };
+            spans.push(CharSpan { index: offset + index, leading: a, trailing: b });
         }
     }
     let start = spans.iter().map(|span| span.index).min().unwrap_or(*offset);

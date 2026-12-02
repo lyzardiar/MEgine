@@ -11,7 +11,7 @@ use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, TextQuadInstance};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
-use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText, UiTextAlignH};
+use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText};
 use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
 use me_ui::{CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
@@ -26,7 +26,7 @@ pub enum CanvasPrimitive<'a> {
     Sprite(CanvasSprite),
     SpriteTile { sprite: CanvasSprite, source: [f32; 4], sample: [f32; 4] },
     MissingSprite,
-    Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout },
+    Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout, rich: Option<crate::CanvasRichTextPaint<'a>> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,7 +156,7 @@ impl CanvasRuntime {
                 } else if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
                     if coverage { continue; }
                     let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
-                    let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout };
+                    let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout, rich: None };
                     commands.push(CanvasDrawCommand { image_source: true, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None,
                         text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0 });
                 } else if image.draw_mode == SpriteDrawMode::Filled {
@@ -250,13 +250,13 @@ impl CanvasRuntime {
                 }
                 let display = dropdown.and_then(|value| value.text.or_else(|| value.arrow.filter(|_| world.get::<UiImage>(node.entity).is_none()))).unwrap_or(&text.text);
                 if display.is_empty() { continue; }
-                let horizontal = match text.h_align {
-                    UiTextAlignH::Left => TextAlign::Left,
-                    UiTextAlignH::Center => TextAlign::Center,
-                    UiTextAlignH::Right => TextAlign::Right,
-                };
+                let horizontal = crate::canvas_text_links::text_align(text.h_align);
                 let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
-                let primitive = CanvasPrimitive::Text { text: display, font_size: text.font_size * node.target_scale_y, horizontal, layout };
+                let rich = if text.rich_text && display == text.text {
+                    let (hover, press) = self.text_link_visual(node.entity);
+                    self.frame().rich_paint(world, node.entity, hover, press)
+                } else { None };
+                let primitive = CanvasPrimitive::Text { text: rich.map_or(display, |rich| rich.layout.parsed.text()), font_size: text.font_size * node.target_scale_y, horizontal, layout, rich };
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
@@ -291,10 +291,17 @@ impl CanvasRuntime {
                 }
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
-                CanvasPrimitive::Text { .. } => {
+                CanvasPrimitive::Text { rich, .. } => {
                     self.frame().emit_command_text_with_engine(gpu, atlas, text_engine, &command, glyphs);
                     for glyph in glyphs.drain(..) {
                         emit(command, OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(command.debug_source()));
+                    }
+                    if let Some(rich) = rich.filter(|rich| rich.underline()) {
+                        for segment in &rich.layout.segments {
+                            let bounds = [segment.rect.x, segment.underline_y, segment.rect.width, rich.layout.thickness];
+                            let color = rich.underline_color(segment.span_index, command.color[3]);
+                            emit(command, OrderedQuad::solid(bounds, color, 0.0, clip).with_debug_source(command.debug_source()));
+                        }
                     }
                     continue;
                 }
@@ -316,7 +323,9 @@ impl CanvasFrame {
         let mut shaping_layout = layout;
         if geometry.is_some_and(|geometry| geometry.logical) { shaping_layout.pixel_perfect = false; }
         let style = CanvasTextStyle { layout: shaping_layout, fonts: self.font_query(command.font_entity()) };
-        engine.emit_canvas_text_with_fonts(gpu, atlas, run, style, edit, glyphs);
+        if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive {
+            engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, |glyph, color| rich.glyph_color(glyph, color, run.color[3]));
+        } else { engine.emit_canvas_text_with_fonts(gpu, atlas, run, style, edit, glyphs); }
         if let Some(geometry) = geometry.filter(|geometry| geometry.logical) {
             for glyph in &mut glyphs[start..] {
                 let [x, y, width, height] = glyph.bounds;
@@ -328,8 +337,10 @@ impl CanvasFrame {
     }
 
     pub(crate) fn command_text_run<'a>(&self, command: &CanvasDrawCommand<'a>) -> Option<(TextRun<'a>, CanvasTextLayout, bool, Option<CanvasTextGeometry>)> {
-        let CanvasPrimitive::Text { text, font_size, horizontal, layout } = command.primitive else { return None; };
-        let geometry = command.authored_font_size.and_then(|_| self.node(command.entity)).map(|node| CanvasTextGeometry::new(self, node, command.rect));
+        let CanvasPrimitive::Text { text, font_size, horizontal, layout, rich } = command.primitive else { return None; };
+        let geometry = command.authored_font_size.and_then(|_| self.node(command.entity)).map(|node| if rich.is_some() {
+            CanvasTextGeometry::for_text(node, command.rect, true)
+        } else { CanvasTextGeometry::new(self, node, command.rect) });
         let rect = geometry.map_or(command.rect, |geometry| geometry.shape);
         let font_size = command.authored_font_size.filter(|_| geometry.is_some_and(|geometry| geometry.logical)).unwrap_or(font_size);
         let edit = command.authored_font_size.is_some() && self.input_text_owners.contains_key(&command.entity);
@@ -339,6 +350,7 @@ impl CanvasFrame {
 
     /// Layout of the actual draw command, including substituted captions, masks and IME.
     pub fn shape_command_text(&self, command: &CanvasDrawCommand<'_>) -> Option<std::sync::Arc<me_ui::CachedLayout>> {
+        if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive { return Some(rich.layout.shaped.clone()); }
         let (run, layout, edit, _) = self.command_text_run(command)?;
         Some(self.fonts.shape(command.font_entity(), run.text, run.font_size, layout, Some(run.rect.width), edit))
     }
@@ -364,7 +376,7 @@ fn xywh(rect: UiRect) -> [f32; 4] {
 }
 
 fn input_text_primitive(visual: &InputVisual, font_size: f32) -> CanvasPrimitive<'_> {
-    CanvasPrimitive::Text { text: &visual.text, font_size, horizontal: TextAlign::Left, layout: visual.layout }
+    CanvasPrimitive::Text { text: &visual.text, font_size, horizontal: TextAlign::Left, layout: visual.layout, rich: None }
 }
 
 fn rgba(color: [u8; 4]) -> [f32; 4] { color.map(|channel| f32::from(channel) / 255.0) }

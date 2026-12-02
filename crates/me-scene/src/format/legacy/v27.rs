@@ -1,6 +1,7 @@
 //! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
 
 use super::common::TextV4;
+use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -32,7 +33,7 @@ macro_rules! entity_v27 {
             ui_text: Option<TextV4>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<Collider2D>,
+            collider_2d: Option<ColliderV6>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -91,7 +92,7 @@ macro_rules! entity_v27 {
                     ui_text: self.ui_text.map(Into::into),
                     ui_button: self.ui_button,
                     rigid_body_2d: self.rigid_body_2d,
-                    collider_2d: self.collider_2d,
+                    collider_2d: self.collider_2d.map(Into::into),
                     tilemap_collider_2d: self.tilemap_collider_2d,
                     animation_player_2d: self.animation_player_2d,
                     layout_group: self.layout_group,
@@ -116,6 +117,7 @@ macro_rules! entity_v27 {
                     ui_shadow: None,
                     ui_outline: None,
                     ui_mask: None,
+                        ui_text_links: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,

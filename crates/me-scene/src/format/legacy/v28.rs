@@ -1,6 +1,7 @@
 //! Frozen MSCENE28 layout from 923aa66.
 
 use super::common::TextV4;
+use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -31,7 +32,7 @@ struct EntityV28 {
     ui_text: Option<TextV4>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
-    collider_2d: Option<Collider2D>,
+    collider_2d: Option<ColliderV6>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
@@ -108,7 +109,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
-            collider_2d: row.collider_2d,
+            collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
@@ -133,6 +134,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+                ui_text_links: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,

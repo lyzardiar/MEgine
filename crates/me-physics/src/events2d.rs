@@ -27,7 +27,7 @@ pub struct TriggerEvent2D {
     pub other: Entity,
 }
 
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Clone, Default, Debug)]
 pub struct PhysicsEvents2D {
     pub collisions: Vec<CollisionEvent2D>,
     pub triggers: Vec<TriggerEvent2D>,
@@ -78,7 +78,7 @@ impl EventHandler for EventCollector {
 }
 
 fn contact_data(pair: &ContactPair, first: ColliderHandle, bodies: &RigidBodySet) -> Contact {
-    pair.manifolds().iter().find_map(|manifold| {
+    pair.solver_manifolds().iter().find_map(|manifold| {
         let normal = manifold.data.normal.try_normalize()?;
         let normal = if pair.collider1 == first { normal } else { -normal };
         manifold.data.solver_contacts.iter().find_map(|contact| {
@@ -97,7 +97,7 @@ pub(crate) fn solid_entity_pair(a: Entity, b: Entity) -> SolidEntityPair {
 
 pub(crate) type ColliderPair = (ColliderHandle, ColliderHandle);
 
-fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
+pub(crate) fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
     if a.into_raw_parts() < b.into_raw_parts() { (a, b) } else { (b, a) }
 }
 
@@ -221,8 +221,23 @@ impl Overlaps {
         intersections
     }
 
-    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D) {
+    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, is_polygon: impl Fn(ColliderHandle) -> bool,
+        polygon_triggers: HashSet<ColliderPair>,
+        orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
+    ) {
         let mut incoming = incoming.0.into_inner().unwrap();
+        let polygon_pair = |(a, b)| is_polygon(a) || is_polygon(b);
+        // The backend may leave sensor intersections at the pre-integration pose
+        // or report a transient CCD crossing. Use the final pose for polygon sensors.
+        incoming.retain(|raw| !raw.event.sensor() || !polygon_pair((raw.event.collider1(), raw.event.collider2())));
+        let flags = CollisionEventFlags::SENSOR;
+        incoming.extend(polygon_triggers.iter().filter(|pair| !self.pairs.contains_key(pair)).map(|&(a, b)| {
+            RawEvent { event: CollisionEvent::Started(a, b, flags), contact: Contact::default() }
+        }));
+        incoming.extend(self.pairs.iter().filter_map(|(&(a, b), pair)| {
+            (pair.kind == PairKind::Trigger && polygon_pair((a, b)) && !polygon_triggers.contains(&(a, b))).then_some(
+                RawEvent { event: CollisionEvent::Stopped(a, b, flags), contact: Contact::default() })
+        }));
         incoming.sort_by_key(|raw| {
             let (a, b) = pair_key(raw.event.collider1(), raw.event.collider2());
             (a.into_raw_parts(), b.into_raw_parts())
@@ -233,8 +248,10 @@ impl Overlaps {
         }) {
             let last = group.last().unwrap().event;
             let handles = pair_key(last.collider1(), last.collider2());
+            let polygon_pair = polygon_pair(handles);
             if !self.pairs.contains_key(&handles)
-                && let Some(raw) = group.iter().find(|raw| raw.event.started())
+                && (!polygon_pair || last.started())
+                && let Some(raw) = if polygon_pair { group.last() } else { group.iter().find(|raw| raw.event.started()) }
                 && let (Some(&a), Some(&b)) = (owners.get(&raw.event.collider1()), owners.get(&raw.event.collider2()))
                 && a.entity != b.entity
             {

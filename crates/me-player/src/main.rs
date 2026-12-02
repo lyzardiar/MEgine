@@ -17,6 +17,7 @@ mod canvas_input;
 mod native_canvas;
 #[cfg(windows)]
 mod native_screen_reader;
+mod screen_reader_tree;
 mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
@@ -424,6 +425,13 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
+        let output = args.get(index + 1).filter(|output| !output.to_string_lossy().starts_with("--"));
+        if !args.iter().any(|arg| arg == "--nographics") || output.is_none() {
+            return Err(ProjectError::new("InvalidArgument", "--verify-canvas-text-links requires --nographics and an output path"));
+        }
+        return me_ui_bridge::verify_canvas_text_links(Path::new(output.unwrap())).map_err(|error| ProjectError::new("CanvasTextLinkVerificationFailed", error));
+    }
     if args == ["--engine-info"] {
         me_project::print_engine_info(Role::Player);
         return Ok(());

@@ -7,7 +7,7 @@ pub(crate) use shell::game_node;
 
 use crate::{game_input::GameContentSlot, state::{ActiveModal, EditorState}};
 use me_app::App;
-use accesskit::{NodeId, TreeUpdate};
+use accesskit::{NodeId, Rect, TreeUpdate};
 use me_ui::{UiNodeId, UiTree};
 use me_ui_bridge::{CanvasA11y, CanvasA11yHostState, CanvasA11ySnapshot, CanvasCancelSource, CanvasNavOutput, CanvasRuntime, CanvasViewport};
 
@@ -90,8 +90,14 @@ impl EditorScreenReader {
             let next = presentation(state, runtime, &app.world, tree, foreground);
             let anchor = tree.and_then(|tree| game_anchor(state, runtime, &app.world, tree));
             let snapshot = self.sync(runtime, &app.world, next);
-            if let Some(update) = &mut composed && let Some(anchor) = anchor {
-                snapshot.attach_to(update, NodeId(anchor.to_raw_u64()));
+            if let (Some(update), Some(anchor), Some(viewport)) = (&mut composed, anchor, next.viewport) {
+                let anchor = NodeId(anchor.to_raw_u64());
+                if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == anchor) {
+                    let slot = viewport.window_slot;
+                    let (x, y) = (f64::from(slot.x), f64::from(slot.y));
+                    node.set_bounds(Rect::new(x, y, x + f64::from(slot.width), y + f64::from(slot.height)));
+                }
+                snapshot.attach_to(update, anchor);
             }
         }
         self.tree = composed;

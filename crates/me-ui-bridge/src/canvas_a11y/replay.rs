@@ -3,7 +3,7 @@
 use super::{CanvasA11y, CanvasA11yDispatch, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 use crate::{CanvasRuntime, canvas_replay::CanvasEvent};
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, TreeId};
-use bevy_ecs::prelude::World;
+use bevy_ecs::prelude::{Entity, Resource, World};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
@@ -95,6 +95,38 @@ pub struct CanvasA11yEventCounts {
     pub toggle_value_changes: u64,
     pub text_value_changes: u64,
     pub text_submits: u64,
+}
+
+/// Optional ordered evidence at the Canvas binding dispatch boundary. Password payloads
+/// are omitted by the caller before an entry can reach this resource.
+#[derive(Default, Resource)]
+pub struct CanvasA11yCallbackTrace(Vec<CanvasA11yCallback>);
+
+impl CanvasA11yCallbackTrace {
+    pub fn take(&mut self) -> Vec<CanvasA11yCallback> { std::mem::take(&mut self.0) }
+
+    pub(crate) fn record(world: &mut World, entity: Entity, payload: impl FnOnce() -> CanvasA11yCallbackPayload) {
+        if let Some(mut trace) = world.get_resource_mut::<Self>() {
+            trace.0.push(CanvasA11yCallback { entity: entity.to_bits(), payload: payload() });
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct CanvasA11yCallback {
+    entity: u64,
+    #[serde(flatten)]
+    payload: CanvasA11yCallbackPayload,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum CanvasA11yCallbackPayload {
+    Click { count: u32 },
+    SliderValueChanged { value: f32 },
+    ToggleValueChanged { value: bool },
+    TextValueChanged { count: u32, #[serde(skip_serializing_if = "Option::is_none")] value: Option<String> },
+    TextSubmitted { count: u32, #[serde(skip_serializing_if = "Option::is_none")] value: Option<String> },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

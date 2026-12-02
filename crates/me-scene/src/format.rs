@@ -5,7 +5,7 @@ use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
 #[cfg(test)]
 use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
-use crate::{UiMask, UiOutline, UiShadow};
+use crate::{UiMask, UiOutline, UiShadow, UiTextLinks};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
@@ -78,6 +78,8 @@ mod canvas_effects_tests;
 #[cfg(test)]
 mod canvas_mask_tests;
 #[cfg(test)]
+mod canvas_text_links_tests;
+#[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
@@ -106,6 +108,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod polygon_collider_tests;
+#[cfg(test)]
 mod physics_3d_tests;
 #[cfg(test)]
 mod script_tests;
@@ -127,7 +131,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 34;
+pub const SCENE_SCHEMA_VERSION: u32 = 36;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -364,6 +368,8 @@ pub struct EntityRecord {
     pub prefab_link: Option<crate::SerializedPrefabLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_mask: Option<SerializedUiMask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text_links: Option<UiTextLinks>,
 }
 
 #[derive(
@@ -527,7 +533,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
-        collider_2d: world.get::<Collider2D>(e).copied(),
+        collider_2d: world.get::<Collider2D>(e).cloned(),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),
@@ -562,6 +568,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         ui_mask: world.get::<UiMask>(e).copied(),
+        ui_text_links: world.get::<UiTextLinks>(e).cloned(),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -662,8 +669,16 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
     map
 }
 
+/// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
+pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
+    let scene = scene_for_save(scene)?;
+    let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
+    let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
+    Ok((!preserve_bytes).then_some(text))
+}
+
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let text = ron::ser::to_string_pretty(scene_for_save(scene)?.as_ref(), ron::ser::PrettyConfig::default())?;
+    let Some(text) = prepare_scene_ron_save(path, scene)? else { return Ok(()) };
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }

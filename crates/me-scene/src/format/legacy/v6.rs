@@ -48,7 +48,8 @@ impl From<RigidBodyV6> for RigidBody2D {
     }
 }
 
-#[derive(Archive, Deserialize)]
+/// The four authored variants shared by the binary archives through MSCENE34.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 enum ColliderShapeV6 {
     Cuboid { half_extents: [f32; 2] },
     Ball { radius: f32 },
@@ -56,7 +57,7 @@ enum ColliderShapeV6 {
     CapsuleX { half_height: f32, radius: f32 },
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) struct ColliderV6 {
     enabled: bool,
     shape: ColliderShapeV6,
@@ -162,6 +163,7 @@ impl From<EntityV6> for EntityRecord {
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+                ui_text_links: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

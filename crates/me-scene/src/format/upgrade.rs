@@ -5,6 +5,26 @@ use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+const TEXT_LINKS_SCHEMA_VERSION: u32 = 34;
+
+/// Preserve the exact bytes of an unchanged legacy document when saving back to it.
+pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Header { schema_version: u32 }
+    let Ok(existing) = std::fs::read_to_string(path) else { return false };
+    if existing == canonical { return true; }
+    let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
+    if !(2..TEXT_LINKS_SCHEMA_VERSION).contains(&header.schema_version) { return false; }
+    let Ok(scene) = super::decode_scene_ron(&existing) else { return false };
+    // Earlier versions still get their usual save-time migration unless they contain literal markup.
+    if header.schema_version < TEXT_LINKS_SCHEMA_VERSION - 1
+        && !scene.entities.iter().filter_map(|record| record.ui_text.as_ref()).any(|text| text.text.contains('<') && text.text.contains('>'))
+    { return false; }
+    let Ok(scene) = scene_for_save(&scene) else { return false };
+    ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical)
+}
 
 pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
     let next = siblings.entry(parent_id).or_default();
@@ -14,6 +34,7 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
 }
 
 pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let legacy_focus = scene.schema_version < 13;
     let legacy_audio = scene.schema_version < AUDIO_SCHEMA_VERSION;
     match scene.schema_version {
@@ -53,6 +74,10 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
         if legacy_audio {
             record.audio_source = None;
             record.audio_listener = None;
+        }
+        if legacy_text {
+            if let Some(text) = &mut record.ui_text { text.rich_text = false; }
+            record.ui_text_links = None;
         }
         record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);

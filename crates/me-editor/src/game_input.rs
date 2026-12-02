@@ -233,6 +233,7 @@ impl EditorState {
         });
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
         if let Some(click) = event.click { self.log_canvas_click(app, click); }
+        if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
         if event.layout_changed { self.sync_game_slot(app, slot); }
         self.log_canvas_diagnostics(app);
         event
@@ -253,7 +254,8 @@ impl EditorState {
         }
         self.log_content_fit_diagnostics(content_fit);
         for event in cancels {
-            self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason));
+            if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
+            else { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
         }
     }
 

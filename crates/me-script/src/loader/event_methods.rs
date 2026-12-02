@@ -1,8 +1,8 @@
 //! Static inspection of the exported behavior object. No QuickJS evaluation or syntax VM.
 
 use super::{RawJsSourceLoader, is_ts, read_source};
-use crate::{ScriptError, ScriptFault, ScriptFaultKind, ts_strip};
-use me_base::{AssetGuid, is_reserved_animation_event_function};
+use crate::{ScriptError, ScriptFault, ScriptFaultKind, anim_events::is_reserved_animation_event_function, ts_strip};
+use me_base::AssetGuid;
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc};
 use tree_sitter::{Node, Parser};
 
@@ -141,7 +141,7 @@ mod tests {
             const helper = (param) => param;
             const behavior = {
                 fields: { counter: { type: 'i32' } },
-                counter() {}, onAwake() {}, onUpdate() {}, onCanvasClick() {},
+                counter() {}, onAwake() {}, onUpdate() {}, onCanvasClick() {}, onCanvasLinkClick() {},
                 async returnsPromise() {}, *generator() {}, get computed() {},
                 keep() { function nested() {} }, "quoted"(p) {}, ['literal']() {},
                 callbacks: {}, alias: helper, helper, overwritten() {}, overwritten: 42,
