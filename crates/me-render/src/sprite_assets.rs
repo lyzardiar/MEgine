@@ -93,7 +93,7 @@ impl ResidentImage {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FileStamp(SystemTime, u64);
 
 struct ResidentPage {
@@ -204,6 +204,8 @@ impl SpriteAssets {
     pub fn source_path(&self, reference: &SpriteReference) -> Option<&Path> {
         self.index.resolve(reference.guid, &reference.path).ok().map(|source| source.path.as_path())
     }
+
+    pub(crate) fn index(&self) -> &SpriteAssetIndex { &self.index }
 
     /// Check the authored identity and source slice without uploading any textures.
     pub fn validate_source(&mut self, reference: &SpriteReference) -> Result<SpriteKey, String> {
