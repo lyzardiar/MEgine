@@ -31,14 +31,27 @@ python -B scripts/verify-canvas-inline-sprites.py mutate $project wrong-guid
 
 ## 候选报告对账
 
+真实 Editor Game 可从仓库根目录用已固定的候选二进制采集两档 IS-01～06。入口在每组回放中新建隔离工程，通过真实 Play、Game 合成器、指针路由与 Canvas 无障碍快照采集。IS-05 的混排链和链接链各自在同一个 Play 会话中经历换页、缺页回退、缺片、恢复及错误 GUID 占位。输出目录须为新采集目录。
+
+```powershell
+python -B scripts/verify-canvas-inline-sprites.py capture-editor --binary $editor --candidate $commit --output "$out/editor-is"
+```
+
+输出包含 `editor-game-raw.json`、带二进制与证据 SHA-256 的 `editor.json`，以及 `editor-game/<分辨率>/<用例>/<步骤>/` 下的 PNG 和资源见证。断言失败时进程返回非零，已采样的步骤、错误和证据保存在回执中。需要直接复现采集和断言时，在仓库根目录运行 `& $editor --verify-inline-sprite-game "$out/editor-is-raw" --nographics`。
+
 由候选回放器读取 `truth.json` 的 `scene`、`steps` 与 `actions`，从实际布局、离屏 PNG、事件 trace、语义快照及 Cook 清单生成报告。`click` 是左键按下和释放，其前置移动由回放器处理。`events` 是该检查点新增的有序事件，`count` 为同会话的点击计数。`button_clicks` 读取祖先按钮的事件计数。`hit_rects` 按段序号和行号排序。`Missing`、`Atlas` 和取消原因按真值字段从候选诊断归一。
+
+`InlineLink` 的文字通过 `UiTextLinks` 分片接收指针。祖先按钮继续提供无障碍名称和点击计数，第二行分片外的空白用来验证零派发。
 
 三份报告 `schema_version=1`，包含 `mode`（`editor`、`player` 或 `standalone`）、`candidate`、`binary_sha256`、`fixture_sha256`（`truth.json` 的 SHA-256）以及 `runs["320x180"]["IS-01"]["mixed"]` 等映射。每个检查点填 `expect` 里的实际字段。像素字段由文件取样，填相对于报告的 `frame` 和 `frame_sha256`。资源链填 `resource`，含 `epoch`、实际 `path`、`sha256`、`command` 与 `exit_code`。恢复与变异使用候选的资源代际，证据同时保留原始事件、清单和截图。
 
 独立包从发布输出启动，运行时隔离源码树。包内正例跑 IS-01～04，IS-04 的失效观察使用正例包的隔离副本。IS-06 单独记录严格坏切片 Cook。Editor 与常规 Player 报告另覆盖 IS-05、IS-06 旧标记和 LK-01～10。
 
+采集命令生成独立 IS 回执。全量对账使用同一候选汇总后的 IS 和 LK 回执。
+
 ```powershell
+python -B scripts/verify-canvas-inline-sprites.py verify --profile IS --editor "$out/editor-is/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 python -B scripts/verify-canvas-inline-sprites.py verify --editor "$out/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 ```
 
-当前基线 `40474d1` 尚无内联精灵及链接组件接口。场景把待集成字段集中在 `UiText` 的 `inline_sprites_enabled`、`inline_sprite_bindings` 和 `ui_text_links`，候选回放器按最终序列化契约接线。
+夹具沿用场景归档契约，内联精灵使用 `UiText` 的 `inline_sprites_enabled` 和 `inline_sprite_bindings`，链接使用 `ui_text_links`。

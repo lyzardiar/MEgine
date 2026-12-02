@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,7 +200,7 @@ def compare_checkpoint(actual, expected, tag):
              f"{tag}: {field} expected {value!r}, observed {received!r}")
 
 
-def compare_report(path, kind, errors):
+def compare_report(path, kind, errors, profile_filter=None):
     report = json.loads(read(path))
     need(report.get("mode") == kind and report.get("schema_version") == 1, f"{path}: invalid mode or schema_version")
     need(re.fullmatch(r"[0-9a-f]{40}", report["candidate"]), f"{path}: candidate must be a full Git hash")
@@ -209,6 +210,8 @@ def compare_report(path, kind, errors):
     events = {}
     checks = 0
     for case_id, case in CASES.items():
+        if profile_filter is not None and not case_id.startswith(profile_filter + "-"):
+            continue
         profile = PROFILES[case_id.split("-")[0]]
         for size, scale in zip(profile["sizes"], profile["logical_scale"], strict=True):
             size = tuple(size)
@@ -261,10 +264,52 @@ def compare_report(path, kind, errors):
     return report["candidate"], captures, events, checks
 
 
+def capture_editor(args):
+    output = guarded_project(args.output, existing=False)
+    binary = args.binary.resolve(strict=True)
+    need(re.fullmatch(r"[0-9a-f]{40}", args.candidate), "candidate must be a full Git hash")
+    if output.exists():
+        need(not (output / "editor-game").exists() and not (output / "editor-game-raw.json").exists(),
+             "choose a fresh Editor Game output directory")
+    command = [str(binary), "--verify-inline-sprite-game", str(output), "--nographics"]
+    truth = FIXTURE / "truth.json"
+    inputs = {path: digest(path) for root in (FIXTURE, FA / "assets/Fonts", FA / "ProjectSettings")
+              for path in root.rglob("*") if path.is_file() and "Library" not in path.relative_to(root).parts}
+    binary_sha256 = digest(binary)
+    completed = subprocess.run(command, cwd=ROOT, check=False)
+    report = json.loads(read(output / "editor-game-raw.json"))
+    need(report["exit_code"] == completed.returncode, "Editor Game process and raw report exit codes differ")
+    unchanged = all(digest(path) == sha256 for path, sha256 in inputs.items()) and digest(binary) == binary_sha256
+    report.update(candidate=args.candidate, binary_sha256=binary_sha256, fixture_sha256=inputs[truth],
+                  command=command, source_unchanged=unchanged,
+                  inputs_sha256={path.relative_to(ROOT).as_posix(): sha256 for path, sha256 in sorted(inputs.items())})
+    for cases in report["runs"].values():
+        for steps in cases.values():
+            for checkpoint in steps.values():
+                frame = local_path(output, checkpoint["frame"])
+                checkpoint["frame_sha256"] = digest(frame)
+                if "resource" in checkpoint:
+                    resource = checkpoint["resource"]
+                    resource["sha256"] = digest(local_path(output, resource["artifact"]))
+                    resource["source_sidecar_sha256"] = digest(local_path(output, resource["source_sidecar"]))
+                    resource["mutation_artifacts"] = {
+                        name: digest(path) for name in ("mutated-atlas.ron", "quarantined-page.mcook")
+                        if (path := frame.parent / name).is_file()
+                    }
+    path = output / "editor.json"
+    write(path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    print(f"Editor Game receipt: {path}, sha256={digest(path)}")
+    need(unchanged and completed.returncode == 0, f"Editor Game exited {completed.returncode}; source unchanged={unchanged}; see {path}")
+    errors = []
+    _, _, _, checks = compare_report(path, "editor", errors, profile_filter="IS")
+    need(not errors, "\n".join(errors[:25]))
+    print(f"Editor Game {checks} IS checkpoints verified at both resolutions")
+
+
 def verify(args):
     reports = [("editor", args.editor), ("player", args.player), ("standalone", args.standalone)]
     errors = []
-    editor, player, standalone = [compare_report(path, kind, errors) for kind, path in reports]
+    editor, player, standalone = [compare_report(path, kind, errors, profile_filter=args.profile) for kind, path in reports]
     need(editor[0] == player[0] == standalone[0], "report binaries came from different commits")
     for other in (player, standalone):
         for key, pixels in other[1].items():
@@ -326,7 +371,12 @@ def main():
     change.add_argument("project", type=Path)
     change.add_argument("operation", choices=("repack", "atlas-page", "source-slice", "wrong-guid", "restore"))
     change.add_argument("--page", type=Path)
+    capture = commands.add_parser("capture-editor")
+    capture.add_argument("--binary", type=Path, required=True)
+    capture.add_argument("--candidate", required=True)
+    capture.add_argument("--output", type=Path, required=True)
     validate = commands.add_parser("verify")
+    validate.add_argument("--profile", choices=PROFILES)
     for name in ("editor", "player", "standalone"):
         validate.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
@@ -337,6 +387,8 @@ def main():
             mutate(args.project, args.operation, args.page)
         elif args.command == "check-inputs":
             check_inputs()
+        elif args.command == "capture-editor":
+            capture_editor(args)
         else:
             verify(args)
     except (OSError, TypeError, ValueError, KeyError, ImportError) as error:
