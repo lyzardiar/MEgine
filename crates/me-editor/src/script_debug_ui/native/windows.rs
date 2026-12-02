@@ -144,14 +144,16 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
         let size = window.inner_size();
         let size = [size.width, size.height];
         redraw |= entered || size != [frame.config.width, frame.config.height];
+        let was_pending = editor.script_debug.reload_pending;
         let action = keep_alive_with(editor, site, |state| {
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));
             if entered || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
-            redraw |= changed;
+            let rebuild = changed || was_pending != state.script_debug.reload_pending;
+            redraw |= rebuild;
             if state.script_debug.action.is_some() || size.contains(&0) || window.is_minimized() == Some(true) { return; }
             if redraw {
-                if changed { shell.rebuild(&mut tree, state, size); }
+                if rebuild { shell.rebuild(&mut tree, state, size); }
                 if size != [frame.config.width, frame.config.height] {
                     frame.config.width = size[0];
                     frame.config.height = size[1];

@@ -133,6 +133,9 @@ pub(crate) fn inspector_lock(tree: &mut UiTree, parent: UiNodeId, state: &Editor
     tree.set_style(card, UiStyle { fill_color: PAUSED_BG, border_color: pk::WARN, border_width: 1.0, flex_shrink: 0.0, ..tree.get(card).unwrap().style });
     let text = format!("Paused at script breakpoint ({}:{}) — Scene & Inspector edits locked until Continue or Stop", filename(site), site.location.line);
     crate::inspector_panel::script::wrapped(tree, card, "InspectorScriptDebugLock::text", &text, pk::WARN, w - 20.0);
+    if state.script_debug.reload_pending {
+        crate::inspector_panel::script::wrapped(tree, card, "InspectorScriptDebugLock::reload", "Script reload Pending · Debugger paused", pk::WARN, w - 20.0);
+    }
     let lines = tree.get(card).unwrap().children.len();
     let height = lines as f32 * 17.0 + lines.saturating_sub(1) as f32 * 2.0 + 16.0;
     tree.add_child(parent, card);
