@@ -6580,6 +6580,8 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 
 - 第二轮的同 GUID 恢复工程和两档 Game 帧已留存，存档重开后每档六点均为 `[R,Y,Y,C,R,M]`。`run02/pv06-editor-game/receipt.json` SHA-256 `fb1b93bb5b36e95c356565be131dfa90a5cb86a285db603fd0553771596391c1`。直接运行原 `--verify-prefab-overrides <out> --prefab-apply-only` 退出 0，24 个明细和 6 个汇总均通过。`standalone-apply/summary.json` SHA-256 `0f27a89247fa146f57ccf0cfb0fc31d815bf46e0347e49c9e8a0186356adb103`。
 
+- **定向复验通过。** `cargo run --locked --offline -p me-editor --bin me-editor --message-format=short -- --nographics --verify-prefab-variants tmp/docs-artifacts/pv-b05a5ebd/run03 --prefab-cli $cli` 退出 0，使用增量 Debug Editor 和现有 CLI。PV-01～07 共 28/28，T9a/T9b 和 PF-AP-01～06 均通过。五类坏链的 Cook 和 Windows Build 预检均退出 1，作者文件、缓存与发布标记指纹保持一致。`run03/summary.json` SHA-256 `4934b28d237d49cfc2659b21d974b77204008003dcf5d064b6b6dab7b24c9dd5`。`run03/pv06-project` 和 `run03/pv06-editor-game/` 已留存在同一主工作区回执目录。最终两档 Game 回执与第二轮逐字节一致，使用 `run03` 交接固定候选批次。
+
 ## 组件脚本热重载固定夹具（`task_702393c1`）
 
 - `assets/script-play-hot-reload/` 提供共享 TS 依赖的 JS 槽 A、TS 槽 B、独立槽 U、F2/F3 动画事件和七组资产侧车。固定热重载真值为 F2/F3/F4/F5 的 X `2/12/22/122`、三槽连续计数 `2/3/4/5` 和作者 `speed=7`。[HR-01～06 真值](../assets/script-play-hot-reload/hr-truth.json)
