@@ -5561,3 +5561,45 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+
+## 动画片段事件共享运行时与原夹具（`subtask_c108cf8a`）
+
+- 在 `59977ba` 上移植 `2b0d06e` 的 `crates/me-base/src/script_hooks.rs`、`crates/me-anim/src/anim2d/`、`crates/me-scene/src/animation_2d/`、Editor Timeline／Inspector／无头入口与原生 Player 事件入口。共享保留名覆盖基线已有的 3D 碰撞及触发器回调。场景归档文件未改动，仍为 `MSCENE30`。
+- `crates/me-asset/src/animation_index.rs` 按显式挂载清单索引动画侧车，沿用 GUID 优先级和冲突诊断。浏览器使用 `AnimationAssets2D::load_from_vfs(world: &mut World, vfs: &Vfs, mounted_paths: &[String]) -> Result<Self, String>`，再通过 `sprite_references()` 预检 Timeline 和 Animator 可达片段中的未来帧。缺失片段错误留在对应引用，其他片段仍可加载。
+- `assets/animation-clip-events/` 的 23 对资产与侧车逐文件一致，目录树为 `1d979cc0b57d281d87dee0c894b0d467250468db`。保留 `scripts/{animation_event_truth,verify-animation-events,run-animation-event-verification}.py` 原有离屏对账入口。
+- 本次快检中，`cargo test --locked -q -p me-anim --lib anim2d` 37 项通过，`cargo test --locked -q -p me-asset --test animation_index_vfs` 1 项通过。对账器 `python -B scripts/verify-animation-events.py --self-test`、资产配对检查、架构检查和暂存差异检查均退出 0。用 `8d91477` 的脚本增量及源方法索引临时组合，`cargo check --locked -q -p me-editor --message-format=short` 与 `cargo check --locked -q -p me-player --message-format=short` 均退出 0。
+- 同一临时脚本组合下，`cargo test --locked -q -p me-scene --lib animation_2d --message-format=short` 15 项通过、0 失败。覆盖 F0 发布顺序、Animator 切换与混合、暂停重播、槽位故障隔离，以及用原场景在 MemoryMount 中加载 Timeline、Animator 可达剪辑与未来帧。脚本快照树为 `4f69d2d4d2049b73b7a587f1f20cb6e0d84ab76f`，测试结束后已从工作树清除。
+- 基线独立故障可用 `cargo test --locked -q -p me-asset --lib animation_index` 复现。音频测试 `crates/me-asset/src/cooker/audio/tests.rs:299` 读取私有字段 `CookCache::root`，编译报 E0616，需用现有 `root()` 访问器。动画索引的独立集成用例已通过。
+- Editor 方法拾取还依赖 `RawJsSourceLoader::{event_methods,event_source_path}`。截至 `8d91477`，脚本候选已有事件派发。脚本负责人需补入 `2b0d06e` 的 `crates/me-script/src/loader.rs` 增量与 `crates/me-script/src/loader/event_methods.rs`，合并后用 `cargo check --locked -p me-editor --message-format=short` 复核。
+- 待集成批次合并同批脚本、浏览器和 CLI 接线，在同一固定候选用 `crew-build -- python -B scripts/run-animation-event-verification.py --editor <Editor> --player <Player>` 执行九类场景、Edit 零副作用及 G1／G2 双端逐行对账。另验三端打包与浏览器未来帧预载，风险点是事件派发接口、场景启动顺序和构建载荷完整性。
+
+## 动画事件生产 Web 闭包（`subtask_db32cd5f`）
+
+- 变更位于 `crates/me-cli/src/sprite_normals/authored{.rs,/motions.rs}`、`web_build.rs` 和 `web_manifest.rs`。预检按启用场景与启动覆盖项枚举 Timeline、控制器默认状态及可达转换，按 GUID 解析当前资产路径。源 Sprite 校验切片并完整解码，发布清单核对片段、控制器、Sprite 及侧车挂载项。脚本、字体、纹理和原子发布沿用现有 Web 构建。
+- 单包检查命令为 `cargo check --locked -p me-cli --message-format=short`。定向用例 `cargo test --locked -q -p me-cli --bin me-cli web_animation_closure_preflight_and_manifest -- --nocapture` 使用真实场景选择、预检、Sprite cook、脚本暂存和清单发布，正例仅替换 Wasm 绑定生成。单包检查和定向用例均退出 0。16 个原始载荷文件字节数与 BLAKE3 一致，11 个缺失、损坏和像素流截断反例均返回错误码 3，发布目录不存在。
+- 待集成批次使用同源 CLI 的 `build --target web-wasm --debug` 验证实际 Wasm／JS ABI、脚本预链接和浏览器首帧。风险集中在当前集成分支与动画事件分支的解析器版本差异。[回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_db32cd5f/receipt.json)
+
+## 浏览器动画事件槽与 VFS 启动（`subtask_0452afbe`）
+
+- 基于 `59977ba`，在 `crates/me-script/src/` 的事件入口、槽调用和两端 VM 接入 `2b0d06e` 的事件参数与事务回执。Web JS 从既有预链接命名空间获得行为模板，按实例自有属性查找事件方法，直接传递 JS 原类型并冻结事件上下文及玩家句柄。Promise 与异常按槽回滚，已提交写入对后续槽可见。
+- `crates/me-web-player/src/runner{.rs,/frame.rs,/sprites.rs,/hooks.rs,/evidence.rs}` 从共享 `AnimationAssets2D::load_from_vfs` 加载运动资产与可达帧 Sprite。脚本会话建立后派发 F0，后续沿用固定步。启动回执及 `__MENGINE_ADVANCE_FRAMES__(n)` 的返回值含 `animation_events`，提供步骤、派发、提交、回滚、跳过、告警及按场景 ID 排序的文本。
+- `cargo test --locked --offline -q -p me-script --lib anim_events_tests -- --nocapture` 通过 4 项。独立 `me-script` 和合并共享运行时快照的 `cargo check --locked --offline -p me-web-player --target wasm32-unknown-unknown --message-format=short` 均退出 0。Node 使用现有 JS 绑定桥调用两个真实夹具模块，核对 ForwardOnce 五笔文字写入。输入指纹和日志位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_0452afbe/`。
+- 待批次合并动画运行时、夹具和 Web 导出闭包，使用生产包与无头浏览器核对 ForwardOnce F0／F15／F30／F60。预期依次观察 ClipStart、ComboWeight、Banner Pulse、ClipTail，F60 累计派发与提交各 5 次、回滚为 0。验证风险集中在打包侧车与可达帧 Sprite 是否全部进入必需 VFS，及浏览器的预链接与渲染收到同一份会话状态。
+
+## 动画片段事件 WebGPU 导出与浏览器验收驱动（subtask_2dbaca52）
+
+- `scripts/verify-webgpu-animation-events.py` 从 `2b0d06e` 读取原资产、侧车和事件真值。每次导出用隔离项目，启用 `ForwardOnce` 和 `AnimatorSwitch`，覆盖直接剪辑与控制器可达状态闭包。独立复算清单、WASM、绑定 JS、归档及 VFS 文件的字节数与 BLAKE3，并核对素材原样打包、启动场景和延迟场景的清单标记。
+- 预检矩阵包括正常包、缺剪辑、缺控制器、缺控制器可达剪辑、缺源 Sprite、Clip 头损坏、RON 语法损坏、单条坏事件、未绑定槽和有目标无脚本。缺损组要求退出 3、诊断包含目标资产且无发布目录。正常与容错组要求退出 0 且产出通过清单核对。
+- `scripts/verify-webgpu-font-first-frame.py` 的无头浏览器入口提供导航前和 Ready 后回调。验收在原接收模块及固定更新回调取实参和只读文本状态，通过 `__MENGINE_ADVANCE_FRAMES__` 在同一会话检查 F0、F1、F15、F30、F60 等边界。F61 读取尾点提交后的文本并检查无额外回调。正式批次重点关注 Web 脚本派发、F0 首事件和 F15 同刻度两次提交。
+- 安装 Python `blake3` 后，从已集成源码运行 `python -B scripts/verify-webgpu-animation-events.py --cli <同源冻结CLI> --engine-root <集成源码目录> --candidate <完整SHA>`。驱动在内部用 `crew-build` 调生产导出，默认 Release，按需传 `--browser` 和 `--out`。清单、命令、退出码、浏览器原始观测和摘要默认留在 `tmp/docs-artifacts/testing-batches/animation-clip-events/webgpu/<运行ID>/`。
+- 本次 Python AST 与合成驱动自测退出 0。合成清单正例通过，WASM、JS、剪辑和脚本侧车的等长改写均被拒绝。无头 Edge 执行原接收模块的合成正例通过，F15 倒序和 F60 写入未提交两例均被拒绝。复用原字体冻结包 `85ae498` 检查旧调用，Edge 到达 Ready、1 次呈现、0 固定步，退出 0。证据为 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_2dbaca52/` 的 `selftest-confirm/receipt.json` 和 `font-helper-smoke/launch.json`。正式导出矩阵与生产 WebGPU 运行待集成候选实跑。
+
+## 动画片段事件接入 WebGPU 生产导出（`task_c70de63c`）
+
+- 集成基线 `59977ba` 包含 WebGPU 生产运行时 `85ae498` 及签收 `c370012`。合入 `bbf527e`、`83ebcc8`、`8d91477`、`a83e7c2`，补齐 `crates/me-script/src/loader{.rs,/event_methods.rs}` 的原方法索引。主要路径为 `crates/me-{base,anim,asset,scene,script,editor,player,cli,web-player}/`、`assets/animation-clip-events/` 和 `scripts/verify-webgpu-animation-events.py`。原夹具目录树指纹为 `1d979cc0b57d281d87dee0c894b0d467250468db`。
+- 定向验证使用 `cargo build --locked -p me-cli --message-format=short` 冻结 Debug CLI，配置 `ME_WASM_BINDGEN_BIN` 指向 `wasm-bindgen 0.2.130`，执行 `python -B scripts/verify-webgpu-animation-events.py --cli <冻结CLI> --candidate <集成SHA> --profile debug --out tmp/docs-artifacts/testing-batches/animation-clip-events/task_c70de63c/<新运行目录>`。`cargo check --locked -p me-editor --message-format=short`、资产侧车检查和动画对账器自测退出 0，架构检查 0 错误、19 项文件长度提示。
+- 真实生产导出矩阵 10/10 通过。正常、单条容错事件、未绑定槽及目标无脚本均退出 0，6 项缺损均退出 3，诊断定位输入且均未生成发布目录。正常包 `web-wasm-debug-3995857463a7e4f9` 索引 32 项，独立复算字节数与 BLAKE3 一致。WASM 80,733,880 B，绑定 JS 112,374 B，清单包括剪辑、控制器、Sprite、接收脚本及侧车。
+- 无头 Edge 到达 Ready，F0／F15／F30／F60 累计回调 1／3／4／5 次，F61 仍为 5 次。原接收脚本实参和前一笔已提交文本均与真值吻合。F60 槽提交 5 次，回滚、跳过、告警和 GPU 错误均为 0，终态 `Player:ClipTail@T60`。
+- 成功回执位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c70de63c/webgpu-r2/receipt.json`（SHA-256 `ff502115ac9c7dfbf86aa5bf536c78adb4235ad10bd0942e6ac16493bbfbf8fc`）。冻结 CLI 与 WASM 源码对应 `1bfcbeb08ae5d5c99cc5ad9e32594ddfd010077e`。首轮记录在同父目录的 `webgpu/`，驱动生成的 RON 项目清单缺少可选 `scenes` 的 `Some` 包装。成功重跑使用本提交同字节驱动，其 SHA-256 为 `589735b522e2a3c53964a167ee06f1f2557e457e3a5b14a61b29ce4de9cdfa1a`。
+- 交 `task_51e958a6` 使用当前分支候选复验 Release 生产包及受影响的原生动画事件回归。关注启动前资产加载、脚本槽回滚与固定步序列，并保留 `MSCENE30` 旧场景读档覆盖。

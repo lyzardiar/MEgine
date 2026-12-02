@@ -106,6 +106,9 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
 fn build_app(project: &Path, scene_path: Option<&Path>, script_entry: Option<String>) -> Result<App, String> {
     let mut app = load_app(project, scene_path, true)?;
     begin_player_session(&mut app, project, script_entry)?;
+    let assets = me_scene::animation_2d::AnimationAssets2D::load(&mut app.world, project)?;
+    me_scene::animation_2d::AnimationRuntime2D::begin(&mut app.world, assets);
+    me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     Ok(app)
 }
 
@@ -261,6 +264,7 @@ impl ApplicationHandler for PlayerWindowApp {
             }
         };
 
+        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
         begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
         canvas.report_focus(&self.app);
@@ -442,6 +446,7 @@ fn run() -> me_project::Result<()> {
 }
 
 fn end_player_session(app: &mut App) {
+    me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
     me_script::end_play_session(&mut app.world);
     audio_session::end(&mut app.world);
 }

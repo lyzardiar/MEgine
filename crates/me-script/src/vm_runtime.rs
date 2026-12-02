@@ -153,15 +153,24 @@ impl QuickJsVm {
         }))
     }
 
-    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<(), ScriptFault> {
-        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<bool, ScriptFault> {
         let path = &behavior.schema.module_specifier;
         if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
         let result = self.budget(path, || self.context.with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
-                let function = function.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                let function = if let SlotArgs::Animation { function, .. } = callback.args {
+                    let has_own: Function = bridge.get("hasOwn")?;
+                    if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
+                    let handler: Value = instance.get(function)?;
+                    if handler.is_undefined() || handler.is_null() { return Ok(false); }
+                    handler.into_function().ok_or_else(|| exception(&ctx, &format!("animation event handler {function} must be a function")))?
+                } else {
+                    let hook = callback.args.hook().unwrap();
+                    let Some(handler) = &behavior.hooks[hook as usize] else { return Ok(false); };
+                    handler.clone().restore(&ctx)?
+                };
                 let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
@@ -179,8 +188,13 @@ impl QuickJsVm {
                         let mode = match mode { ScriptSessionMode::Editor => "editor", ScriptSessionMode::Player => "player" };
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
                     }
+                    SlotArgs::Animation { param, context, .. } => {
+                        let freeze: Function = bridge.get("freeze")?;
+                        function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
+                    }
                 };
-                ensure_synchronous(&ctx, value)
+                ensure_synchronous(&ctx, value)?;
+                Ok(true)
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }));

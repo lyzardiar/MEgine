@@ -380,7 +380,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 let dst = ctrl.states.get(si)?.name.clone();
                 if dst == src { return None; }
                 let index = ctrl.transitions.len();
-                ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, has_exit_time: true, exit_time: 0.85, condition: None });
+                ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, blend_2d: Default::default(), has_exit_time: true, exit_time: 0.85, condition: None });
                 Some((index, dst))
             }).flatten();
             if let Some((index, dst)) = transition {

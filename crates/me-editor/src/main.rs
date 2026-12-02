@@ -1,4 +1,4 @@
-//! MEngine v2 Pure-Rust Native Editor (`me-editor` · Unity-Aligned Workspace).
+//! MEngine v2 Pure-Rust Native Editor (`me-editor` 路 Unity-Aligned Workspace).
 //! Built 100% on `me-ui` + `me-gpu` + `me-render` + `me-physics` + `me-audio` + `me-anim` + `me-agent`.
 
 mod agent_panel;
@@ -39,6 +39,7 @@ mod game_nav_bridge;
 mod gizmo_drag;
 mod headless;
 mod headless_canvas;
+mod headless_anim2d_events;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -197,7 +198,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
 
 pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
     let info = gpu.adapter.get_info();
-    format!("{:?} · {}", info.backend, info.name)
+    format!("{:?} 路 {}", info.backend, info.name)
 }
 
 const RESIZE_BAND: f64 = 5.0;
@@ -633,6 +634,13 @@ fn main() {
     if let Some(result) = headless_audio_ue::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Audio verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Animation Event Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;

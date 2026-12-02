@@ -137,6 +137,10 @@ impl Runner {
         Ok(())
     }
 
+    fn sync_animation_report(&mut self) {
+        if let Some(events) = evidence::animation(&mut self.frame) { self.report["animation_events"] = events; }
+    }
+
     fn sync_report(&mut self) {
         self.report["canvas_size_css"] = json!(self.browser.css);
         self.report["target_size"] = json!(self.browser.size);
@@ -223,6 +227,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     runner.check_device()?;
     sequence += 1;
     runner.report["canvas_font_first_frame"] = runner.frame.first_frame_evidence(initial_steps, mount_seq, snapshot_seq, sequence);
+    runner.sync_animation_report();
     runner.report["status"] = json!("Ready");
     runner.report["boot_stage"] = json!("running");
     runner.report["boot_ms"] = json!(started.zip(runner.window.performance()).map(|(start, clock)| clock.now() - start));

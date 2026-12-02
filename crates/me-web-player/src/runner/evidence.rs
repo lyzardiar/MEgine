@@ -69,3 +69,20 @@ pub(super) fn canvas(frame: &GameFrame, fixed_steps: u32, mount_seq: u32, snapsh
         "font_diagnostics": { "missing_font_asset_count": missing_assets.len(), "missing_codepoints": missing },
     })
 }
+
+/// Publish real script commits from the rendered world alongside shared dispatch counters.
+pub(super) fn animation(frame: &mut GameFrame) -> Option<Value> {
+    use me_scene::{UiText, animation_2d::{AnimationPlayer2D, AnimationRuntime2D}};
+    let world = &mut frame.app.world;
+    if world.query::<&AnimationPlayer2D>().iter(world).next().is_none() { return None; }
+    let summary = world.get_resource::<AnimationRuntime2D>()?.event_summary();
+    let mut texts: Vec<_> = world.query::<(me_ecs::Entity, &SceneName, &UiText)>().iter(world)
+        .filter_map(|(entity, name, text)| Some((me_scene::scene_record_id(world, entity)?, &name.0, &text.text)))
+        .collect();
+    texts.sort_by_key(|(id, _, _)| *id);
+    let texts: Vec<_> = texts.into_iter().map(|(id, name, text)| json!({ "id": id, "name": name, "text": text })).collect();
+    Some(json!({
+        "steps": summary.steps, "dispatched": summary.dispatched, "slot_commits": summary.slot_commits,
+        "slot_rollbacks": summary.slot_rollbacks, "skipped": summary.skipped, "warnings": summary.warnings, "texts": texts,
+    }))
+}

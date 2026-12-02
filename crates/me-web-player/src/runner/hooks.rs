@@ -84,6 +84,7 @@ async fn advance_frames(runner: Rc<RefCell<Runner>>, count: f64) -> Result<JsVal
     player.busy = false;
     if let Err(error) = submitted.and_then(|()| player.check_device()) { return Err(fail(&mut player, error)); }
     player.sync_report();
+    player.sync_animation_report();
     Ok(freeze(&js(&player.report)))
 }
 

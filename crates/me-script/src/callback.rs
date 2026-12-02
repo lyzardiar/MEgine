@@ -1,4 +1,5 @@
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventKind3D, CanvasControlValue, ScriptFieldEntry, ScriptInputSample, ScriptSessionMode, host_api::ScriptTime};
+use crate::{ScriptAnimationEventContext, ScriptAnimationEventParam};
 use me_ecs::{Entity, World};
 use std::collections::HashMap;
 
@@ -45,11 +46,16 @@ pub(crate) enum SlotArgs<'a> {
     Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
     CanvasInput(&'a ScriptInputSample, ScriptSessionMode, Option<Entity>),
+    Animation { function: &'a str, param: &'a ScriptAnimationEventParam, context: ScriptAnimationEventContext<'a> },
 }
 
-impl SlotArgs<'_> {
-    pub fn hook(self) -> Hook {
-        match self {
+impl<'a> SlotArgs<'a> {
+    pub fn name(self) -> &'a str {
+        match self { Self::Animation { function, .. } => function, _ => self.hook().unwrap().name() }
+    }
+
+    pub fn hook(self) -> Option<Hook> {
+        Some(match self {
             Self::Lifecycle(hook) => hook,
             Self::Click(_) => Hook::Click,
             Self::TriggerEnter2D(..) => Hook::TriggerEnter2D,
@@ -64,7 +70,8 @@ impl SlotArgs<'_> {
             Self::Canvas(CanvasControlValue::Slider(_)) => Hook::SliderChanged,
             Self::Canvas(CanvasControlValue::Toggle(_)) => Hook::ToggleChanged,
             Self::Canvas(CanvasControlValue::Dropdown { .. }) => Hook::DropdownChanged,
-        }
+            Self::Animation { .. } => return None,
+        })
     }
 }
 

@@ -55,12 +55,32 @@ impl WebJsVm {
         run().map_err(|error| fault(error, path, ScriptFaultKind::RuntimeException))
     }
 
-    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<(), ScriptFault> {
-        let Some(function) = &behavior.hooks[callback.args.hook() as usize] else { return Ok(()); };
+    pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<bool, ScriptFault> {
         let run = || {
+            let function = if let SlotArgs::Animation { function: name, .. } = callback.args {
+                if !self.has_own.call2(&self.bridge, instance, &name.into())?.as_bool().unwrap_or(false) { return Ok(false); }
+                let handler = get(instance, name)?;
+                if handler.is_null() || handler.is_undefined() { return Ok(false); }
+                handler.dyn_into().map_err(|_| type_error(&format!("animation event handler {name} must be a function")))?
+            } else {
+                let Some(function) = &behavior.hooks[callback.args.hook().unwrap() as usize] else { return Ok(false); };
+                function.clone()
+            };
             let time = callback.time;
             let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
             let context = self.context.call4(&self.bridge, &callback.token.into(), &entity(callback.entity), &callback.slot_id.into(), &time)?;
+            if let SlotArgs::Animation { param, context: event, .. } = callback.args {
+                let param = animation_param(param);
+                let player = self.freeze.call1(&self.bridge, &entity(event.player))?;
+                let event = object([
+                    ("clipName", event.clip_name.into()),
+                    ("stateName", event.state_name.map_or(JsValue::NULL, JsValue::from_str)),
+                    ("tick", event.tick.into()), ("slot", event.slot.into()), ("playerEntityId", player),
+                ])?;
+                let event = self.freeze.call1(&self.bridge, &event)?;
+                self.call(&function, instance, &Array::of3(&param, &event, &context))?;
+                return Ok(true);
+            }
             let args = Array::of1(&context);
             match callback.args {
                 SlotArgs::Lifecycle(Hook::Update) => { args.push(&callback.time.dt.into()); }
@@ -77,8 +97,9 @@ impl WebJsVm {
                     args.push(&mode.into());
                     args.push(&optional_entity(focused));
                 }
+                SlotArgs::Animation { .. } => unreachable!(),
             }
-            self.call(function, instance, &args).map(|_| ())
+            self.call(&function, instance, &args).map(|_| true)
         };
         run().map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::RuntimeException))
     }
@@ -128,6 +149,17 @@ impl WebJsVm {
             return Err(type_error("callbacks must complete synchronously"));
         }
         Ok(result)
+    }
+}
+
+fn animation_param(param: &crate::ScriptAnimationEventParam) -> JsValue {
+    use crate::ScriptAnimationEventParam::*;
+    match param {
+        None => JsValue::UNDEFINED,
+        Int(value) => (*value).into(),
+        Float(value) => (*value).into(),
+        Bool(value) => (*value).into(),
+        String(value) => value.as_str().into(),
     }
 }
 
