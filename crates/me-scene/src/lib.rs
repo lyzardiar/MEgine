@@ -99,4 +99,5 @@ impl Plugin for SceneParticlePlugin2D {
 }
 
 pub mod particle_collision_evidence;
+pub mod particle_subemitter_evidence;
 pub mod toggle_group;
