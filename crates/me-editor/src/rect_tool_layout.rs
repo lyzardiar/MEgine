@@ -10,12 +10,13 @@ use crate::viewport_tabs::SCENE_COMPACT_W;
 use me_base::Vec2;
 use me_ecs::{Entity, World};
 use me_scene::{LayoutGroupKind, RectTransform, SceneName, UiImage, UiLayoutGroup};
-use me_ui::rect_layout::CanvasRect;
+use me_ui::rect_layout::{CanvasRect, contains_pixel};
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode, LayoutGroupInfo};
 
 #[path = "rect_tool_layout/content_fit.rs"]
 mod content_fit;
+pub(crate) mod aspect;
 mod strokes;
 pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, segment, stroke_quad, stroke_segment};
 
@@ -32,22 +33,22 @@ impl GuideProjection<'_> {
 
     pub fn quad(self, rect: CanvasRect) -> [Option<Vec2>; 4] { corners(rect).map(|p| self.point(p)) }
 
-    pub fn resize_points(self, control: Option<[bool; 2]>, collapsed: [bool; 2]) -> impl Iterator<Item = (i8, i8, Vec2)> {
-        let fitted = self.fitted_axes();
+    pub fn resize_points(self, access: aspect::RectAccess, collapsed: [bool; 2]) -> impl Iterator<Item = (i8, i8, Vec2)> {
         HANDLES.into_iter().filter_map(move |(x, y)| {
-            let locked = control.unwrap_or(if fitted.contains(&true) { [false; 2] } else { collapsed });
-            let locked = [0, 1].map(|axis| locked[axis] || fitted[axis]);
+            let locked = [0, 1].map(|axis| !access.size[axis] || (collapsed[axis] && access.use_recovery()));
             if (x != 0 && locked[0]) || (y != 0 && locked[1]) { return None; }
             let local = rect_point(self.node.local_rect, x, y);
             let mut point = self.point(local)?;
             // Keep editable edges reachable when an axis collapses or the pivot sits on a grip.
-            let near_pivot = (control.is_some() || fitted.contains(&true)) && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
-            let offset = Vec2::new(if near_pivot || collapsed[0] { f32::from(x) } else { 0.0 }, if near_pivot || collapsed[1] { f32::from(y) } else { 0.0 });
+            let near_pivot = (access.grouped || access.fitted() || access.aspect_active()) && self.point([0.0; 2]).is_some_and(|p| p.distance(point) < 8.0);
+            let near_lock = access.aspect_active() && self.aspect_locks(access, collapsed).any(|p| p.distance(point) < 8.0);
+            let separate = near_pivot || near_lock;
+            let offset = Vec2::new(if separate || collapsed[0] { f32::from(x) } else { 0.0 }, if separate || collapsed[1] { f32::from(y) } else { 0.0 });
             if offset != Vec2::ZERO {
                 let projected_step = self.point((Vec2::from_array(local) + offset).to_array())?;
                 point += (projected_step - point).try_normalize()? * 12.0;
             }
-            Some((x, y, point))
+            contains_pixel(self.viewport, point.to_array()).then_some((x, y, point))
         })
     }
 
@@ -93,16 +94,18 @@ impl GuideProjection<'_> {
 
 pub(crate) fn edit_driven_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, mut delta: Vec2, handle: RectHandle, shift: bool, snap: Option<Vec2>) {
     let size = area.size();
-    let RectHandle::Resize(x, y) = handle else {
-        if handle == RectHandle::Pivot {
+    let axes = match handle {
+        RectHandle::Resize(x, y) => Vec2::new(f32::from(x), f32::from(y)),
+        RectHandle::Recover(axes) => Vec2::from_array([0, 1].map(|axis| if axes[axis] { delta[axis].signum() } else { 0.0 })),
+        RectHandle::Pivot => {
             rect.pivot = (Vec2::from_array(rect.pivot) + delta / size.max(Vec2::splat(0.001))).clamp(Vec2::ZERO, Vec2::ONE).to_array();
+            return;
         }
-        return;
+        _ => return,
     };
-    let axes = Vec2::new(f32::from(x), f32::from(y));
     if let Some(radius) = snap { delta = snap_delta(area, parent, delta, axes, radius); }
     let mut change = delta * axes;
-    if shift && x != 0 && y != 0 && size.x > 0.0 && size.y > 0.0 {
+    if shift && axes.x != 0.0 && axes.y != 0.0 && size.x > 0.0 && size.y > 0.0 {
         let ratio = change / size;
         change = size * if ratio.x.abs() >= ratio.y.abs() { ratio.x } else { ratio.y };
     }

@@ -1,6 +1,26 @@
 use super::{App, EditorInputController, EditorState};
 
 impl EditorInputController {
+    pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
+        let viewport = tree.and_then(|tree| crate::workspace::find_rect(tree, "scene_view"));
+        self.active_drag = crate::rect_tool::update(&mut drag, cursor, self.modifiers.shift_key(), self.modifiers.control_key(), state, app, viewport)
+            .then_some(super::ActiveDrag::Rect(drag));
+    }
+
+    pub(crate) fn refresh_rect_drag(&mut self, state: &EditorState, app: &mut App, tree: &me_ui::UiTree) -> bool {
+        let Some(super::ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Ui { .. })) = &self.active_drag else { return false };
+        let viewport = crate::workspace::find_rect(tree, "scene_view");
+        if viewport.is_some() && !crate::rect_tool::invalidated(drag, state, app, viewport) { return false; }
+        self.cancel_ui_rect_drag(app);
+        true
+    }
+
+    fn cancel_ui_rect_drag(&mut self, app: &mut App) {
+        let Some(super::ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Ui { .. })) = &self.active_drag else { return };
+        crate::rect_tool::cancel(drag, app);
+        self.active_drag = None;
+    }
+
     pub(crate) fn cancel_joint_drag_for_history(&mut self, code: winit::keyboard::KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         use winit::keyboard::KeyCode;
         if !matches!(code, KeyCode::KeyZ | KeyCode::KeyY) || !(crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false)) { return false; }
@@ -25,7 +45,7 @@ impl EditorInputController {
     pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         use crate::{controls::ActiveDrag, rect_tool::RectDrag};
         use me_ecs::LocalTransform;
-        use me_scene::{PrefabInstanceNode, RectTransform};
+        use me_scene::PrefabInstanceNode;
 
         let restore_local = |app: &mut App, owner, initial: LocalTransform| {
             if app.world.get::<PrefabInstanceNode>(owner).is_none() { return false; }
@@ -37,8 +57,9 @@ impl EditorInputController {
             Some(ActiveDrag::Gizmo(drag)) => state.selected.is_some_and(|owner| restore_local(app, owner, drag.initial)),
             Some(ActiveDrag::ScrubTransform { initial, .. }) => state.inspected_entity().is_some_and(|owner| restore_local(app, owner, *initial)),
             Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
-            Some(ActiveDrag::Rect(RectDrag::Ui { entity, initial, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
-                app.world.get_mut::<RectTransform>(*entity).is_some_and(|mut live| { *live = *initial; true })
+            Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
+                crate::rect_tool::cancel(drag, app);
+                true
             }
             _ => false,
         };
@@ -60,6 +81,7 @@ impl EditorInputController {
         self.cancel_bone_drag(state);
         if crate::timeline_2d_actions::events::cancel_drag(state) { self.active_drag = None; }
         self.cancel_canvas_field_drag(state, app);
+        self.cancel_ui_rect_drag(app);
         crate::inspector_sprite_mask::cancel_authoring(state);
         self.cancel_prefab_transform_drag(state, app);
         crate::inspector_panel::tile_inspector_actions::input::cancel(state);

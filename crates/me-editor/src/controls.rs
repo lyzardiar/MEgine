@@ -194,7 +194,7 @@ impl EditorInputController {
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
-            ActiveDrag::Rect(drag) => crate::rect_tool::update(&drag, [x, y], self.modifiers.shift_key(), self.modifiers.control_key(), app),
+            ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
             ActiveDrag::AudioAsset { path, start, .. } => {
                 if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
                     crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
@@ -521,7 +521,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
-                Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app),
+                Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }

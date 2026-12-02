@@ -1,0 +1,23 @@
+# subtask_6cbd41c2 · AspectRatioFitter Scene Rect Tool
+
+## 变更路径
+
+- `crates/me-editor/src/rect_tool.rs` 和 `rect_tool_layout.rs` 读取当前 CanvasFrame 的作者权限与未滚动逻辑矩形，共用手柄投影、命中、布局降级和尺寸恢复逻辑。
+- `crates/me-editor/src/rect_tool_layout/aspect.rs` 和 `strokes.rs` 绘制空心菱形、虚线父框与安全区提示，复用 Inspector 的来源名称、诊断及父框关系文案。
+- `crates/me-editor/src/controls.rs`、`controls/window.rs` 和 `main.rs` 在预览、渲染提交前与释放时检查权限，失效时回退该次预览并刷新画面。释放有效拖拽时提交一笔 Rect Tool 事务。
+- `crates/me-editor/src/rect_tool_layout/tests.rs`、`rect_tool_layout/aspect_tests.rs` 与 `canvas_image_mask_gizmos_tests.rs` 覆盖真实输入路由及 UI 节点断言，并更新现有 ImageMask 测试的调用方式。
+
+## 验证记录
+
+| 命令或操作 | 实际结果 |
+| --- | --- |
+| 对 10 个变更 Rust 文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <文件>`，输出重定向 | 语法解析通过，退出码 0。 |
+| `git diff --check` | 通过，退出码 0。 |
+
+## 合入后的验证范围
+
+- `cargo check -p me-editor --tests --message-format=short` 检查 `task_296d0358` 共享帧接口和 Inspector 文案接口的集成。
+- `cargo test -q -p me-editor --bin me-editor rect_tool::` 执行 Scene Rect Tool 定向测试。新增用例覆盖双单轴正反向锁定、Scene 缩放、Shift 与 Undo、Fit／Envelope 的父框和手柄、拖拽中失权与释放时失权、首帧恢复、零尺寸和非法比例降级。
+- 冻结候选的 AR-UE-02～04 由下游复用同提交 Editor 与共享夹具离屏验收。关注旋转父框、非默认 Pivot、窄 Scene 视口与裁剪边缘。
+
+本地验证产物目录为 `tmp/docs-artifacts/subtask_6cbd41c2/`。
