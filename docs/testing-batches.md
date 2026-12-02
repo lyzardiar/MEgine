@@ -6341,6 +6341,13 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 待固定候选运行 SE-01～06，两端各两轮。整数、顺序、原因和 seed 精确相等，世界坐标分量误差 ≤1e-4。重点核对 F0 零出生、预算丢弃仍推进 ordinal、断链时稳定 ID 保留、Stop 清理及旧碰撞轨迹。报告记录每步拒绝批数，实际会话 WARN 去重由双端日志单独计数。报告采样启用全量跟踪并保留每帧证据，正式验收使用规格中的短轨迹。
 - 候选同步基线 `rewrite/v2@b197b05` 中的夹具后，`python -B assets/particles-2d-subemitters/fixture.py --check` 退出 0，核对 6 组场景与侧车、18 组真值轨迹及 1 组旧档对照。真值 SHA-256 为 `8e7d54924c68eb711296bdd4ec72c35ea361aca0da03f88ad944263d39fb9d1c`。运行命令与隔离方式见 [夹具 README](../assets/particles-2d-subemitters/README.md)。
 
+## 2D CPU 子发射 Scene 独立预览与恢复（`subtask_358edb4e`）
+
+- `crates/me-editor/src/particle_preview*.rs` 按 [子发射规格 §4 和 SE-06](designs/particles-2d-subemitters.md) 快照选中父发射器及命中的场景记录，沿用生产固定步、碰撞和预算。引用身份、设置和位姿变动换代，Restart 和 Scrub 重建时复用会话实际 seed。`canvas_preview.rs` 与 `crates/me-render/src/particle_2d_frame.rs` 接入每个发射器的 Scene 绘制批次，`scene_ops.rs` 在 Stop 完成归档恢复后立即重绑预览。
+- 单包定向通过 18/18，退出 0。命令 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short particle_preview::tests -- --test-threads=1`。覆盖 Pause／Step／Restart／往返 Scrub、干净 Play F0→F4、Stop 还原 Edit F2、下一步等于独立 F3，以及目标配置／位姿／身份变动、种子与子粒子碰撞尾段。F2 的 Scene 离屏像素哈希、父子实际 seed、子池、序号、步号、播放状态和作者事务／脏标一致。恢复后 F3 的像素哈希、子池和消费计数与独立推进一致。
+- 主工作区回执 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/subtask_358edb4e/me-editor.log` 的 SHA-256 为 `0e0ef3cbc4a6ae9233d41cadc93d0b0b9c310010c194d99bd043a8ae5ffc7b0b`。共享缓存遇到跨分支旧元数据时，同目录 `verify-managed.ps1` 在 `crew-build` 内刷新当前工作树的包入口时间戳，再用原共享 `target/` 执行同一 Editor 定向命令。
+- 集成批次待固定 Editor／Player 候选复验 SE-01～06 和旧 RON／BIN 对照。需核对目标发射器的设置与 Scene 绘制顺序、Stop 后首次碰撞事件，以及旧档没有子发射数据时的轨迹一致性。
+
 ## 组件脚本热重载候选 VM、状态与调试（`subtask_bab9b72b`）
 
 - `crates/me-script/src/{vm.rs,vm_runtime.rs,vm_runtime/,schema.rs,sdk_behavior.d.ts,debug_control.rs,debug_hook.rs}` 提供独立 QuickJS 候选、冻结源码诊断、作者字段严格验证、受限自有标量迁移及 SourceMap／断点接管。

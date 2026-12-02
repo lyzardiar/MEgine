@@ -21,7 +21,7 @@ pub(crate) mod ui;
 #[path = "particle_preview_tests.rs"]
 mod tests;
 
-pub(crate) use scene::{scene_quads, sync};
+pub(crate) use scene::{scene_batches, scene_quads, sync};
 pub(crate) const MAX_FRAME: u32 = 18_000;
 const MIN_EXTENSION: u32 = 60;
 const REPLAY_STEPS_PER_UPDATE: u32 = 192;
@@ -47,6 +47,9 @@ struct Target {
     dt: f64,
     active: bool,
     error: Option<String>,
+    order: u32,
+    record_id: Option<u64>,
+    references: Vec<scene::Reference<'static>>,
 }
 
 impl Target {
@@ -57,21 +60,31 @@ impl Target {
 
     fn initial_end(&self) -> u32 {
         let ticks = (self.config.duration / self.dt).round().max(1.0);
-        let tail = if self.config.looping { 0.0 } else { (self.config.lifetime[1] / self.dt).round().max(1.0) };
+        let tail = if self.config.looping { 0.0 } else {
+            let child_tail = self.references.iter().filter_map(|reference| reference.awake_config(self.entity))
+                .map(|config| (config.lifetime[1] / self.dt).round().max(1.0)).fold(0.0, f64::max);
+            (self.config.lifetime[1] / self.dt).round().max(1.0) + child_tail
+        };
         ((ticks + tail) as u32).clamp(1, MAX_FRAME)
     }
+}
+
+#[derive(Clone, Copy)]
+struct SessionSeeds {
+    parent: u32,
+    children: [u32; 2],
 }
 
 struct CompletedFrame {
     simulation: ParticleSimulation2D,
     frame: u64,
-    seed: u32,
-    quads: OnceCell<Vec<ParticleQuad2D>>,
+    seeds: SessionSeeds,
+    quads: [OnceCell<Vec<ParticleQuad2D>>; 3],
 }
 
 impl CompletedFrame {
-    fn new(simulation: ParticleSimulation2D, frame: u64, seed: u32) -> Rc<Self> {
-        Rc::new(Self { simulation, frame, seed, quads: OnceCell::new() })
+    fn new(simulation: ParticleSimulation2D, frame: u64, seeds: SessionSeeds) -> Rc<Self> {
+        Rc::new(Self { simulation, frame, seeds, quads: Default::default() })
     }
 }
 
@@ -86,7 +99,7 @@ struct Replay {
     target: u32,
     simulated: u32,
     simulation: ParticleSimulation2D,
-    seed: u32,
+    seeds: SessionSeeds,
 }
 
 #[derive(Default)]
@@ -119,9 +132,10 @@ impl ParticlePreview {
         let flipbook_edit = self.target.as_ref().zip(target.as_ref()).is_some_and(|(old, next)| {
             if old.config.flipbook == next.config.flipbook || next.error.is_some() { return false; }
             let config = ParticleSystem2D { flipbook: next.config.flipbook.clone(), ..old.config.clone() };
-            next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
+            next.references == old.references && (next.references.is_empty() || next.order == old.order)
+                && next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
         });
-        let resume = flipbook_edit.then(|| self.seed().map(|seed| (self.axis_frame(), seed))).flatten();
+        let resume = self.completed.as_ref().filter(|_| flipbook_edit).map(|frame| (self.axis_frame(), frame.seeds));
         let contacts = self.input.contacts;
         let details_open = flipbook_edit && self.input.details_open;
         let invalid_settings = std::mem::take(&mut self.invalid_settings);
@@ -131,7 +145,10 @@ impl ParticlePreview {
         self.target = target;
         self.input.details_open = details_open;
         self.input.contacts = contacts;
-        if let Some((frame, seed)) = resume { self.seek(frame, || seed); }
+        if let Some((frame, seeds)) = resume {
+            self.completed = Some(CompletedFrame::new(scene::simulation(self.target.as_ref().unwrap(), seeds), 0, seeds));
+            self.seek_completed(frame);
+        }
     }
 
     pub(crate) fn suspend(&mut self) {
@@ -145,6 +162,9 @@ impl ParticlePreview {
         if let Some(target) = &mut self.target {
             let Some(&entity) = ids.get(&target.entity.to_bits()) else { self.reset(); return };
             target.entity = entity;
+            for reference in &mut target.references {
+                if let Some(mapped) = reference.entity.and_then(|old| ids.get(&old.to_bits())) { reference.entity = Some(*mapped); }
+            }
         }
         self.invalid_settings = self.invalid_settings.drain().filter_map(|(entity, reason)| ids.get(&entity.to_bits()).map(|&mapped| (mapped, reason))).collect();
         if let Some(frame) = self.completed.as_mut().and_then(Rc::get_mut) {
@@ -174,21 +194,19 @@ impl ParticlePreview {
 
     fn playable_target(&self) -> Option<&Target> { self.target.as_ref().filter(|_| self.enabled()) }
 
-    fn chosen_seed(&self, random_seed: impl FnOnce() -> u32) -> u32 {
-        match self.target.as_ref().unwrap().config.seed {
-            ParticleSeed::Fixed(seed) => seed,
-            ParticleSeed::RandomOnPlay => random_seed(),
-        }
-    }
-
-    fn start(&mut self, random_seed: impl FnOnce() -> u32) -> bool {
+    fn start(&mut self, mut random_seed: impl FnMut() -> u32) -> bool {
         let Some(target) = self.playable_target() else { return false };
-        let seed = self.chosen_seed(random_seed);
-        self.completed = Some(CompletedFrame::new(scene::simulation(target, seed), 0, seed));
+        let parent = match target.config.seed { ParticleSeed::Fixed(seed) => seed, ParticleSeed::RandomOnPlay => random_seed() };
+        let mut seeds = SessionSeeds { parent, children: [0; 2] };
+        let random_children = target.references.iter().filter_map(|reference| reference.awake_config(target.entity)).filter(|config| config.seed == ParticleSeed::RandomOnPlay);
+        for (slot, _) in seeds.children.iter_mut().zip(random_children) {
+            *slot = random_seed();
+        }
+        self.completed = Some(CompletedFrame::new(scene::simulation(target, seeds), 0, seeds));
         true
     }
 
-    fn toggle(&mut self, random_seed: impl FnOnce() -> u32) {
+    fn toggle(&mut self, random_seed: impl FnMut() -> u32) {
         if !self.enabled() || self.replay.is_some() { return; }
         self.feedback = None;
         self.stop_clock();
@@ -200,7 +218,7 @@ impl ParticlePreview {
         }
     }
 
-    fn step(&mut self, random_seed: impl FnOnce() -> u32) {
+    fn step(&mut self, random_seed: impl FnMut() -> u32) {
         if !self.enabled() || self.mode == Playback::Playing || self.replay.is_some() { return; }
         self.feedback = None;
         if self.completed.is_none() { self.start(random_seed); }
@@ -212,10 +230,10 @@ impl ParticlePreview {
         // Dragging pauses playback, leaving its retained snapshot immutable.
         let completed = Rc::get_mut(self.completed.as_mut().unwrap()).expect("exclusive live preview");
         scene::step(&mut completed.simulation, self.collision_query.as_ref());
-        completed.quads.take();
+        completed.quads = Default::default();
         completed.frame += 1;
         let frame = completed.frame;
-        if !completed.simulation.is_playing(scene::EMITTER) { self.mode = Playback::Finished; }
+        if !completed.simulation.is_playing(scene::EMITTER) && completed.simulation.sub_emitter_step().alive == 0 { self.mode = Playback::Finished; }
         self.extend_axis(frame);
     }
 
@@ -224,10 +242,8 @@ impl ParticlePreview {
         if self.completed.is_none() { return; }
         self.feedback = None;
         self.stop_clock();
-        let frame = Rc::get_mut(self.completed.as_mut().unwrap()).expect("exclusive live preview");
-        assert!(frame.simulation.restart(scene::EMITTER));
-        frame.quads.take();
-        frame.frame = 0;
+        let seeds = self.completed.as_ref().unwrap().seeds;
+        self.completed = Some(CompletedFrame::new(scene::simulation(self.target.as_ref().unwrap(), seeds), 0, seeds));
         self.mode = Playback::Paused;
     }
 
@@ -259,7 +275,7 @@ impl ParticlePreview {
         self.feedback = Some("Enter a step from F0 to F18000.");
     }
 
-    fn seek(&mut self, frame: u32, random_seed: impl FnOnce() -> u32) {
+    fn seek(&mut self, frame: u32, random_seed: impl FnMut() -> u32) {
         if !self.enabled() { return; }
         if frame > MAX_FRAME {
             self.reject_frame();
@@ -268,15 +284,19 @@ impl ParticlePreview {
         self.feedback = None;
         if self.replay.as_ref().is_some_and(|job| job.target == frame) { return; }
         if self.completed.is_none() { self.start(random_seed); }
+        self.seek_completed(frame);
+    }
+
+    fn seek_completed(&mut self, frame: u32) {
         self.stop_clock();
         self.cancel_pending();
         self.mode = Playback::Paused;
         self.extend_axis(u64::from(frame));
         if self.frame() == u64::from(frame) { return; }
-        let seed = self.seed().unwrap();
+        let seeds = self.completed.as_ref().unwrap().seeds;
         self.replay = Some(Replay {
             id: RequestId { generation: self.generation, sequence: self.sequence },
-            target: frame, simulated: 0, simulation: scene::simulation(self.target.as_ref().unwrap(), seed), seed,
+            target: frame, simulated: 0, simulation: scene::simulation(self.target.as_ref().unwrap(), seeds), seeds,
         });
     }
 
@@ -297,7 +317,7 @@ impl ParticlePreview {
 
     fn publish_replay(&mut self, replay: Replay) {
         if replay.id != (RequestId { generation: self.generation, sequence: self.sequence }) || self.suspended || replay.simulated != replay.target { return; }
-        self.completed = Some(CompletedFrame::new(replay.simulation, u64::from(replay.target), replay.seed));
+        self.completed = Some(CompletedFrame::new(replay.simulation, u64::from(replay.target), replay.seeds));
         self.mode = Playback::Paused;
     }
 
@@ -324,7 +344,7 @@ impl ParticlePreview {
         }
     }
 
-    pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seed) }
+    pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seeds.parent) }
 
     pub(crate) fn stats(&self) -> ParticleStats2D {
         self.completed.as_ref().map_or_else(ParticleStats2D::default, |frame| frame.simulation.stats(scene::EMITTER).unwrap_or_default())
@@ -350,6 +370,10 @@ impl ParticlePreview {
     }
 
     fn quads(&self) -> &[ParticleQuad2D] {
-        self.completed.as_ref().map_or(&[], |frame| frame.quads.get_or_init(|| frame.simulation.quads(scene::EMITTER)))
+        self.emitter_quads(scene::EMITTER)
+    }
+
+    fn emitter_quads(&self, key: u64) -> &[ParticleQuad2D] {
+        self.completed.as_ref().map_or(&[], |frame| frame.quads[key as usize].get_or_init(|| frame.simulation.quads(key)))
     }
 }
