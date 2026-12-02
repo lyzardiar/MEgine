@@ -1,0 +1,43 @@
+// Canvas Scrollbar spec §5. Child RectTransform positions are parent-relative.
+(
+    schema_version: 39,
+    name: "Canvas Scrollbar",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.06, 0.07, 0.09, 1.0), active: true)),
+        ),
+        (
+            stable_id: 10, name: "Canvas", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: true, scale_mode: ConstantPixelSize, reference_resolution: (400.0, 300.0), first_selected: Unassigned, send_navigation_events: true)),
+        ),
+        (
+            stable_id: 20, name: "ScrollRect", tag: "", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -40.0), size_delta: (100.0, 100.0))),
+            ui_scroll_rect: Some((viewport: Entity(21), content: Entity(22), horizontal: true, vertical: true, movement_type: Clamped, scroll_sensitivity: 24.0, normalized_position: (0.0, 1.0))),
+        ),
+        (
+            stable_id: 21, name: "Viewport", tag: "", parent_id: Some(20), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (100.0, 100.0))),
+            ui_rect_mask_2d: Some(()),
+            ui_image: Some((color: (0.17, 0.21, 0.28, 1.0), corner_radius: 0.0, raycast_target: true)),
+        ),
+        (
+            stable_id: 22, name: "Content", tag: "", parent_id: Some(21), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (400.0, 400.0))),
+            ui_image: Some((color: (0.23, 0.31, 0.41, 1.0), corner_radius: 0.0, raycast_target: false)),
+        ),
+        (
+            stable_id: 23, name: "Content Origin Marker", tag: "", parent_id: Some(22), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (64.0, -64.0), size_delta: (16.0, 16.0))),
+            ui_image: Some((color: (0.52, 0.71, 0.89, 1.0), corner_radius: 0.0, raycast_target: false)),
+        ),
+    ],
+)
