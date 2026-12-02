@@ -1,0 +1,89 @@
+use super::{PhysicsWorld2D, PolygonColliderDiagnostic2D};
+use crate::{PhysicsEvents2D, PhysicsRayHit2D, QueryFilter2D, events2d::order_key};
+use me_app::Time;
+use me_base::Vec2;
+use me_ecs::{Entity, World};
+
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicsRayProbe2D {
+    pub origin: Vec2,
+    pub direction: Vec2,
+    pub max_toi: f32,
+    pub solid: bool,
+    pub filter: QueryFilter2D,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicsBodySample2D {
+    pub position: Vec2,
+    pub angle: f32,
+    pub linear_velocity: Vec2,
+    pub angular_velocity: f32,
+    pub mass: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicsContactSample2D {
+    pub entity_a: Entity,
+    pub entity_b: Entity,
+    pub point: Vec2,
+    pub normal_a_to_b: Vec2,
+    pub separation: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct PhysicsStepSample2D {
+    pub fixed_step: u64,
+    pub fixed_dt: f32,
+    pub rays: Vec<Vec<PhysicsRayHit2D>>,
+    pub points: Vec<Vec<Entity>>,
+    pub bodies: Vec<Option<PhysicsBodySample2D>>,
+    pub contacts: Vec<PhysicsContactSample2D>,
+    pub polygon_diagnostics: Vec<(Entity, PolygonColliderDiagnostic2D)>,
+    pub events: PhysicsEvents2D,
+}
+
+/// Read F0 after `sync_bodies_and_colliders_2d`, then sample after each `App::tick_fixed_once`.
+/// Probes retain input order. Events use the host's frame buffer, so use one fixed step per frame for step-level event reports.
+pub fn sample_physics_2d(
+    world: &World, rays: &[PhysicsRayProbe2D], points: &[(Vec2, QueryFilter2D)], bodies: &[Entity],
+) -> PhysicsStepSample2D {
+    let physics = world.resource::<PhysicsWorld2D>();
+    let mut contacts = Vec::new();
+    for pair in physics.narrow_phase.contact_pairs() {
+        let (Some(a), Some(b)) = (physics.collider_entity(pair.collider1), physics.collider_entity(pair.collider2)) else { continue };
+        let swap = order_key(&physics.orders, a) > order_key(&physics.orders, b);
+        let (entity_a, entity_b) = if swap { (b, a) } else { (a, b) };
+        for manifold in pair.solver_manifolds() {
+            let normal_a_to_b = if swap { -manifold.data.normal } else { manifold.data.normal };
+            for contact in &manifold.data.solver_contacts {
+                let (a, b) = manifold.data.solver_contact_world_points(contact, &physics.rigid_body_set);
+                contacts.push(PhysicsContactSample2D { entity_a, entity_b, point: a * 0.5 + b * 0.5, normal_a_to_b, separation: contact.dist });
+            }
+        }
+    }
+    contacts.sort_by(|a, b| {
+        let key = |contact: &PhysicsContactSample2D| (order_key(&physics.orders, contact.entity_a), order_key(&physics.orders, contact.entity_b));
+        key(a).cmp(&key(b)).then_with(|| a.point.x.total_cmp(&b.point.x)).then_with(|| a.point.y.total_cmp(&b.point.y))
+            .then_with(|| a.normal_a_to_b.x.total_cmp(&b.normal_a_to_b.x)).then_with(|| a.normal_a_to_b.y.total_cmp(&b.normal_a_to_b.y))
+            .then_with(|| a.separation.total_cmp(&b.separation))
+    });
+    let mut polygon_diagnostics: Vec<_> = physics.polygon_cache.keys().filter_map(|&entity| {
+        physics.polygon_collider_diagnostic(entity).map(|diagnostic| (entity, diagnostic))
+    }).collect();
+    polygon_diagnostics.sort_by_key(|&(entity, _)| order_key(&physics.orders, entity));
+    PhysicsStepSample2D {
+        fixed_step: physics.fixed_steps,
+        fixed_dt: world.get_resource::<Time>().map_or(physics.integration_parameters.dt, |time| time.fixed_dt.max(1e-4)),
+        rays: rays.iter().map(|p| physics.raycast_all(p.origin, p.direction, p.max_toi, p.solid, p.filter)).collect(),
+        points: points.iter().map(|&(point, filter)| physics.intersect_point(point, filter)).collect(),
+        bodies: bodies.iter().map(|&entity| {
+            let body = physics.rigid_body_set.get(physics.body_handle(entity)?)?;
+            Some(PhysicsBodySample2D { position: body.translation(), angle: body.rotation().angle(),
+                linear_velocity: body.linvel(), angular_velocity: body.angvel(), mass: body.mass() })
+        }).collect(),
+        contacts,
+        polygon_diagnostics,
+        events: world.resource::<PhysicsEvents2D>().clone(),
+    }
+}

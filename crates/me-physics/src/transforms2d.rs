@@ -15,8 +15,9 @@ pub struct EffectiveCollider2D {
 
 /// Computes the same world geometry used by simulation, queries, and editor gizmos.
 pub fn effective_collider_2d(collider: &Collider2D, local: &LocalTransform, world: &WorldTransform) -> Option<EffectiveCollider2D> {
-    let frame = TransformFrame::new(world.to_mat4(), local);
-    let (shape, offset) = frame.geometry(collider)?;
+    let matrix = world.to_mat4();
+    let frame = TransformFrame::new(matrix, local);
+    let (shape, offset) = frame.geometry(collider, matrix)?;
     let pose = frame.with_offset(offset);
     Some(EffectiveCollider2D { shape, center: pose.translation, angle: pose.rotation.angle() })
 }
@@ -54,12 +55,19 @@ impl TransformFrame {
         self.signed_scale * Vec2::from_array(offset.map(|v| finite_or(v, 0.0)))
     }
 
-    pub fn geometry(self, collider: &Collider2D) -> Option<(ColliderShape2D, Vec2)> {
+    pub fn geometry(self, collider: &Collider2D, matrix: Mat4) -> Option<(ColliderShape2D, Vec2)> {
         if !collider.enabled || !self.valid_scale() || !self.valid_pose() {
             return None;
         }
-        let shape = collider.shape.scaled(self.scale)?;
-        let offset = self.scaled_offset(collider.offset);
+        let (shape, offset) = if let ColliderShape2D::Polygon { vertices } = &collider.shape {
+            let mapping = crate::polygon2d::PolygonMapping::from_world(matrix, collider.offset)?;
+            let author = crate::polygon2d::validate_polygon(vertices).ok()?;
+            mapping.solver_polygon(&author).ok()?;
+            let vertices = vertices.iter().map(|&vertex| (Vec2::from_array(vertex) * mapping.signed_scale()).to_array()).collect();
+            (ColliderShape2D::Polygon { vertices }, mapping.scaled_offset())
+        } else {
+            (collider.shape.scaled(self.scale)?, self.scaled_offset(collider.offset))
+        };
         (offset.is_finite() && self.with_offset(offset).translation.is_finite()).then_some((shape, offset))
     }
 
@@ -139,7 +147,7 @@ pub fn live_physics_transform_2d(world: &World, entity: Entity) -> (Mat4, bool) 
     (resolved.matrix, resolved.active)
 }
 
-pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame, parent: Option<Mat4>) -> Option<LocalTransform> {
+pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: TransformFrame, parent: Option<Mat4>, polygon: bool) -> Option<LocalTransform> {
     if !pose_changed(frame.pose, pose) {
         return None;
     }
@@ -152,6 +160,16 @@ pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: Tran
         }
         position = inverse.transform_point3(Vec3::new(position.x, position.y, frame.world_z)).truncate();
         angle -= parent.x_axis.y.atan2(parent.x_axis.x);
+        if polygon {
+            // Match the world X axis through mirrored or non-uniform parent scales.
+            let x = parent.x_axis.truncate().truncate().as_dvec2();
+            let y = parent.y_axis.truncate().truncate().as_dvec2();
+            let det = x.perp_dot(y);
+            if det != 0.0 {
+                let direction = (pose.rotation * Vec2::X).as_dvec2();
+                angle = (x.perp_dot(direction) * det.signum()).atan2(direction.perp_dot(y) * det.signum()) as f32;
+            }
+        }
     }
     if local.scale[0] < 0.0 {
         angle -= std::f32::consts::PI;
