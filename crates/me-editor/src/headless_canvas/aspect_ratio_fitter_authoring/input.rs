@@ -43,7 +43,7 @@ fn scroll(editor: &mut Verification, distance: f32) {
     editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -f64::from(distance))), Some(&tree), &mut editor.state, &mut editor.app);
 }
 
-fn reveal(editor: &mut Verification, id: &str) {
+pub(super) fn reveal(editor: &mut Verification, id: &str) {
     let tree = editor.tree();
     let field = rect(&tree, id);
     let clip = inspect_clip(&tree, id).expect("Inspector clip");
@@ -180,17 +180,22 @@ fn expect_fit_preview(editor: &mut Verification, depth: usize) {
 
 pub(super) fn confirm_envelope(editor: &mut Verification, checks: &mut Vec<Value>, depth: usize) {
     assert!(!menu_open(editor));
+    scroll(editor, -2048.0);
+    let before = focus_frame(editor, checks, "Tab from clipped mode to ratio");
+    assert!(!before, "Tab reveal must start with the ratio outside the clip");
     tap(editor, KeyCode::Tab);
     assert!(ratio_focused(editor), "Tab moves from mode to ratio");
-    let tree = editor.tree();
-    assert!(contains(inspect_clip(&tree, RATIO).unwrap(), rect(&tree, RATIO)), "Tab reveals the entire ratio field");
+    assert!(focus_frame(editor, checks, "Tab revealed ratio"), "Tab reveals the entire ratio field");
     tap(editor, KeyCode::Tab);
     assert!(!ratio_focused(editor), "Tab moves beyond the ratio field without focusing the readouts");
-    editor.tree();
+    focus_frame(editor, checks, "Tab next control");
+    let next = editor.state.canvas_controls.focus.as_deref().or(editor.state.physics_ui.keyboard_target.as_deref());
+    assert_eq!(next, Some("UiImgSpritePickBtn"), "Tab must skip the Aspect readouts");
     key(editor, KeyCode::Tab, ModifiersState::SHIFT);
     assert!(ratio_focused(editor), "Shift+Tab returns from the next editable control to ratio");
-    editor.tree();
+    focus_frame(editor, checks, "Shift+Tab ratio");
     key(editor, KeyCode::Tab, ModifiersState::SHIFT);
+    focus_frame(editor, checks, "Shift+Tab mode");
     tap(editor, KeyCode::Enter);
     assert!(menu_open(editor), "Shift+Tab returns to mode; Enter opens it");
     tap(editor, KeyCode::ArrowDown);
@@ -198,6 +203,8 @@ pub(super) fn confirm_envelope(editor: &mut Verification, checks: &mut Vec<Value
     escape(editor);
     assert!(!menu_open(editor));
     expect_fit_preview(editor, depth);
+    focus_frame(editor, checks, "Esc returns mode focus");
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(MODE));
     checks.push(json!({ "step": "keyboard mode preview / Esc", "undo_depth": depth }));
 
     tap(editor, KeyCode::Enter);
@@ -216,6 +223,44 @@ pub(super) fn confirm_envelope(editor: &mut Verification, checks: &mut Vec<Value
     tap(editor, KeyCode::Enter);
     assert!(!menu_open(editor), "Enter commits and closes the mode picker");
     checks.push(json!({ "step": "keyboard mode confirmed", "undo_depth": history(editor).undo_len() }));
+}
+
+fn focus_frame(editor: &mut Verification, checks: &mut Vec<Value>, step: &str) -> bool {
+    let tree = editor.tree();
+    let ratio = rect(&tree, RATIO);
+    let clip = inspect_clip(&tree, RATIO).unwrap();
+    let visible = contains(clip, ratio);
+    let order = editor.state.canvas_tab_order.borrow();
+    let order: Vec<_> = order.1.iter().map(|(id, _)| id.as_str()).collect();
+    assert!(order.windows(2).any(|ids| ids == [MODE, DRAFT]), "mode and ratio are consecutive Tab targets");
+    assert!(order.iter().all(|name| !name.starts_with("AspectFitter::")), "readouts are not Tab targets");
+    checks.push(json!({ "step": step, "control_focus": editor.state.canvas_controls.focus, "keyboard_target": editor.state.physics_ui.keyboard_target,
+        "numeric_field": editor.state.numeric_field, "focus": format!("{:?}", editor.state.focused_input), "order": order,
+        "scroll": editor.state.insp_scroll, "ratio_rect": rect_value(ratio), "clip": rect_value(clip), "ratio_fully_visible": visible }));
+    visible
+}
+
+pub(super) fn wrapped_conflict_focus(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
+    let id = "AspectFitter::Issue_1";
+    reveal(editor, id);
+    let tree = editor.tree();
+    let last = tree.iter().filter(|(_, row)| row.name.starts_with("AspectFitter::Issue_1::line_")).max_by(|(_, a), (_, b)| a.computed_rect.y.total_cmp(&b.computed_rect.y))
+        .expect("long driver name must wrap in the 200px Inspector").1.name.clone();
+    reveal(editor, &last);
+    let tree = editor.tree();
+    let clip = inspect_clip(&tree, id).expect("height dependency diagnostic clip");
+    let rows: Vec<_> = tree.iter().filter(|(_, row)| row.name == id || row.name.starts_with("AspectFitter::Issue_1::line_"))
+        .map(|(_, row)| row.computed_rect).collect();
+    assert!(rows.len() > 2, "long driver name must wrap in the 200px Inspector");
+    assert!(rows.iter().all(|row| contains(clip, *row)), "wrapped diagnostic is fully visible");
+    assert!(rows.windows(2).all(|pair| pair[0].y + pair[0].height <= pair[1].y + 0.01));
+    let png = "ar-ue-01-long-conflict.png";
+    checks.push(json!({"step":"wrapped height dependency", "png":png, "rows":rows.into_iter().map(rect_value).collect::<Vec<_>>(), "clip":rect_value(clip)}));
+    editor.capture_tree(&tree, None, &output.join(png))?;
+    click_at(editor, checks, "wrapped dependency stays display-only", center(rect(&tree, id)), None);
+    assert!(!ratio_focused(editor) && !menu_open(editor));
+    focus_frame(editor, checks, "wrapped dependency pointer focus");
+    Ok(())
 }
 
 pub(super) fn edit_number(editor: &mut Verification, field: &str, text: &str) {
