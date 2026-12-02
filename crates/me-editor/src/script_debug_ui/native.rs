@@ -54,7 +54,7 @@ fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &Ac
         && let Some(window) = runner.window.clone()
         && let Some(fallback) = windows::Fallback::new(window, runner.last_tree.as_ref()) {
         let outcome = fallback.run(|| runner.handle_window_event(event_loop, event));
-        if outcome.waited {
+        if outcome.waited || runner.editor_state.script_debug.reload_gate() == Some(me_script::ScriptReloadGate::DebuggerPaused) {
             runner.editor_state.release_game_input();
             runner.controls.active_drag = None;
             if outcome.stop { runner.editor_state.script_debug.action = Some(DebugAction::Stop); }

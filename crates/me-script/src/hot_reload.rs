@@ -156,9 +156,10 @@ pub fn script_reload_watch(world: &World) -> Option<ScriptReloadWatch> {
 /// Consume observations and refresh UI receipts even when simulation is paused.
 pub fn poll_script_reload(world: &mut World) {
     let Some(mut host) = world.remove_non_send::<ScriptHost>() else { return; };
-    if let (Some(reload), Some(session)) = (&mut host.hot_reload, &host.session) {
+    let debugger_gate = host.debugger_reload_gate();
+    if !host.debugger_stopped() && let (Some(reload), Some(session)) = (&mut host.hot_reload, &host.session) {
         host.diagnostics.begin_frame(ScriptTime::read(world).frame);
-        reload.poll(world, session, &mut host.diagnostics);
+        reload.poll(world, session, &mut host.diagnostics, debugger_gate);
     }
     world.insert_non_send(host);
 }
@@ -262,12 +263,13 @@ impl PlayHotReload {
         groups
     }
 
-    fn poll(&mut self, world: &World, session: &PlaySession, diagnostics: &mut ScriptDiagnostics) {
+    fn poll(&mut self, world: &World, session: &PlaySession, diagnostics: &mut ScriptDiagnostics, debugger_gate: Option<ScriptReloadGate>) {
         let (observation, version, deferred_fault) = {
             let mut inbox = self.inbox.lock().unwrap();
+            let gate = debugger_gate.unwrap_or(inbox.gate);
             let deferred = inbox.latest.as_ref().and_then(|queued| queued.revision.as_ref().err())
-                .filter(|_| inbox.gate != ScriptReloadGate::Running)
-                .map(|error| (source_failure_fingerprint(error), inbox.gate));
+                .filter(|_| gate != ScriptReloadGate::Running)
+                .map(|error| (source_failure_fingerprint(error), gate));
             let observation = if deferred.is_some() { None } else { inbox.latest.take() };
             (observation, inbox.version, deferred)
         };
@@ -313,12 +315,12 @@ impl PlayHotReload {
                 }
             }
         }
-        self.refresh_pending(world, session);
+        self.refresh_pending(world, session, debugger_gate);
     }
 
-    fn refresh_pending(&mut self, world: &World, session: &PlaySession) {
+    fn refresh_pending(&mut self, world: &World, session: &PlaySession, debugger_gate: Option<ScriptReloadGate>) {
         let Some(pending) = &self.pending else { return; };
-        let gate = self.inbox.lock().unwrap().gate;
+        let gate = debugger_gate.unwrap_or_else(|| self.inbox.lock().unwrap().gate);
         let reason = if gate == ScriptReloadGate::Running { pending.reason } else { ScriptReloadPendingReason::Gate(gate) };
         let ready: Vec<_> = pending.groups.iter().map(|(group, fingerprint)| {
             self.receipt(world, *fingerprint, session.reload_slots(&group.entries), ScriptReloadState::Pending(reason))
@@ -332,9 +334,12 @@ impl PlayHotReload {
 
     pub(crate) fn fixed_boundary(&mut self, world: &mut World, session: &mut PlaySession, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics) {
         self.fixed_step += 1;
-        self.poll(world, session, diagnostics);
+        // A DAP request can arrive between callbacks, before the next JS interrupt poll.
+        let debugger_gate = vm.script.debug.as_ref().and_then(|debug| { debug.poll(); debug.reload_gate() });
+        if vm.debugger_stopped() { return; }
+        self.poll(world, session, diagnostics, debugger_gate);
         let frame = ScriptTime::read(world).frame;
-        let gate = self.inbox.lock().unwrap().gate;
+        let gate = debugger_gate.unwrap_or_else(|| self.inbox.lock().unwrap().gate);
         if gate != ScriptReloadGate::Running || self.last_commit_frame == Some(frame) { return; }
         if self.pending.as_ref().is_some_and(|pending| pending.reason.needs_observation()) { return; }
         let Some(mut pending) = self.pending.take() else { return; };
@@ -343,7 +348,7 @@ impl PlayHotReload {
         if pending.entries != entries {
             pending.reason = ScriptReloadPendingReason::SlotsChanged;
             self.pending = Some(pending);
-            self.refresh_pending(world, session);
+            self.refresh_pending(world, session, None);
             return;
         }
         let mut remaining = Vec::new();
@@ -400,7 +405,7 @@ impl PlayHotReload {
         if !remaining.is_empty() {
             pending.groups = remaining;
             self.pending = Some(pending);
-            self.refresh_pending(world, session);
+            self.refresh_pending(world, session, None);
         }
     }
 
