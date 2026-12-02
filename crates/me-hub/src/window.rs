@@ -79,8 +79,9 @@ impl HubWindow {
         let Some(surface) = &self.surface else { return; };
         let window = &surface.window;
         match effect {
-            Some(Effect::Browse(folder)) => match browse(window, folder) {
+            Some(effect @ (Effect::Browse(_) | Effect::BrowseOfflinePackage)) => match browse(window, matches!(effect, Effect::Browse(true)), matches!(effect, Effect::BrowseOfflinePackage)) {
                 Ok(Some(path)) => {
+                    if matches!(effect, Effect::BrowseOfflinePackage) { self.state.preview_offline(path); return; }
                     match &mut self.state.modal {
                         Some(Modal::New(draft)) => draft.pick_parent(path),
                         Some(Modal::Path { value, .. }) => *value = path.display().to_string(),
@@ -265,7 +266,7 @@ fn reveal(path: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn browse(window: &Window, folder: bool) -> Result<Option<PathBuf>> {
+fn browse(window: &Window, folder: bool, offline_package: bool) -> Result<Option<PathBuf>> {
     use windows::Win32::{Foundation::HWND, System::Com::{COINIT_APARTMENTTHREADED, CLSCTX_INPROC_SERVER, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize},
         UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH}};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -280,6 +281,10 @@ fn browse(window: &Window, folder: bool) -> Result<Option<PathBuf>> {
         let mut flags = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
         flags |= if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST };
         dialog.SetOptions(flags).map_err(error)?;
+        if offline_package {
+            use windows::{Win32::UI::Shell::Common::COMDLG_FILTERSPEC, core::w};
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("MEngine offline package"), pszSpec: w!("*.me-engine.zip") }]).map_err(error)?;
+        }
         let hwnd = match window.window_handle().map(|handle| handle.as_raw()) {
             Ok(RawWindowHandle::Win32(handle)) => Some(HWND(handle.hwnd.get() as *mut _)),
             _ => None,
@@ -297,6 +302,6 @@ fn browse(window: &Window, folder: bool) -> Result<Option<PathBuf>> {
 }
 
 #[cfg(not(windows))]
-fn browse(_window: &Window, _folder: bool) -> Result<Option<PathBuf>> {
+fn browse(_window: &Window, _folder: bool, _offline_package: bool) -> Result<Option<PathBuf>> {
     Err(ProjectError::new("BrowseUnavailable", "enter the path in the dialog"))
 }
