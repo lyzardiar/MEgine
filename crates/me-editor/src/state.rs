@@ -131,6 +131,7 @@ pub struct EditorState {
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
     pub(crate) canvas_picker_page: usize,
+    pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
     pub(crate) standard_dropdown_page: Option<(Entity, usize)>,
     pub(crate) canvas_nav: crate::canvas_nav_actions::CanvasNavView,
     pub(crate) canvas_pick_modifiers: [bool; 2],
@@ -377,6 +378,7 @@ impl EditorState {
             nested_submenu_id: None,
             canvas_picker: None,
             canvas_picker_page: 0,
+            inline_sprite_inspector: Default::default(),
             standard_dropdown_page: None,
             canvas_nav: Default::default(),
             canvas_pick_modifiers: [false; 2],
@@ -630,6 +632,7 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
