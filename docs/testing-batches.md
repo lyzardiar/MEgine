@@ -5155,6 +5155,15 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 
 **本轮整体发布不通过。** 同源双端、Windows 正例和生产 WebGPU 正例已通过。Windows 启用场景收集 P1 与 Android Release Manifest P1 退回修复。总回执 `final-receipt.json` SHA-256 `2cc5831074105aa0637d386e7b8e3b6e1c6d6678720fbb82582d415a5d4c4b42`。
 
+### 冻结候选留存复核（e52d668）
+
+远端 `rewrite/v2` 仍为 `59977ba`，当前分支再次执行 `git merge --no-edit refs/remotes/origin/rewrite/v2` 已同步，`git merge-tree --write-tree refs/remotes/origin/rewrite/v2 HEAD` 退出 0。上一轮总回执文件已不在原证据目录，保留此前台账与回执哈希，以下为新取证。
+
+- 使用 `e52d668` 固定提交的 Git 资产与脚本快照，复算 Cargo.lock、Windows x64 Release 三程序 SHA-256 和内嵌提交，均与原记录一致。复用冻结产物，双端 `scripts/run-animation-event-verification.py` 与 Editor `--nographics --verify-animation-events` 分别退出 0，13 个检查点、Edit 零派发及 UE-AE-01～06 全过。
+- 受管冻结 CLI 重新执行 Windows 五个最小复现实例。启用的非启动场景缺控制器或可达剪辑均退出 0 并出包，P1 仍成立。将该场景设为启动场景后两个对照均退出 3，无输出目录。缺源 Sprite 退出 1，无输出目录，P2 仍成立。
+- Android 保留的 Release lint 中间报告确认 `HardcodedDebugMode`，归档 Manifest 为 `android:debuggable="false"`，暂存目录无 APK。Android P1 仍成立。本轮为原始中间证据复核，Android 未重建，模拟器未运行。WebGPU 10/10 和跨包 47 项沿用上一轮已记录结果。
+- 复核证据位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/recheck-e52d668-retained/`，含冻结身份、逐项命令、退出码及原始 lint 摘要。总回执 `receipt.json` SHA-256 `19793d69a26685b142251259c209e2b52a17fc15b146a4f3adc49496161ffe33`。发布不通过，两项 P1 需提交修复候选后再复验。
+
 ## Prefab Apply 固定 Release 与写回回归（task_5806975d）
 
 **PF-AP-01～06、写回归档及 Player 加载通过。** 从干净的 `4eff489446ca429890cab85738318e401364feed` 同次构建 Release Editor／Player，Git 树 `fbd46e807094acaf3665c8b7efb4290d1a8d3abf`。Windows x86_64 MSVC、Rust／Cargo 1.100.1、`--locked`、Release ThinLTO／16 codegen units，使用共享 `target/`。构建前后无未提交源码变更。两程序 `--engine-info` 与构建均退出 `0`。前置 `4eff489` 的五份证据复算匹配，`9c7e97a` 的 40 项回执保留。本轮在 Release Editor 重新执行受影响交互，并实际覆盖写回后归档与双格式 Player 加载。[构建输入](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/candidate.json)
