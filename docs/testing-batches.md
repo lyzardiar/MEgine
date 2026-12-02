@@ -6236,6 +6236,12 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
 
+## 2D CPU 子发射触发夹具与逐步真值（`task_cb8ffccb`）
+
+- [夹具说明](../assets/particles-2d-subemitters/README.md)、[独立逐步真值](../assets/particles-2d-subemitters/truth.json)覆盖 SE-01～06。入库 6 个场景及 6 个固定 GUID 侧车，登记 18 条新轨迹与 1 项旧轨迹控制。固定步、目标、会话三种容量限制各自预期 F2 请求／出生／丢弃为 3／2／1，F3 无补发，F4 在 `(2,4,0)` 出生 ord 3。断链、自引用、换序、目标容量及无碰撞槽共 5 种磁盘变体写入隔离目录。运行会话中的删除、恢复、停止、停用单列逐步操作。
+- 本次快速检查通过。`python -B assets/particles-2d-subemitters/fixture.py --check`、`--stage <证据目录>/variants`、独立侧车／计数审计、`npm.cmd run check:asset-meta` 和暂存差异检查均退出 0。使用共享 Debug Player 的离屏 `--particle-2d-collision-report` 完成场景加载与 F0 空池检查 6/6。另复算 `task_a98d2be4` 冻结双端指纹，复用 `1d6d721` Player 从原始 `BudgetAndRegression.mscene.ron` 采集 F0～F5，退出 0。该次旧 RON 轨迹 SHA-256 为 `6fba3996b6b97cc8b6b0e3e22e05d9d5d2e7ca033ff6dac35884b8316426b650`。
+- 证据路径为 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/task_cb8ffccb/`，命令与退出码见 `runs.json`，清单见 `fixture-audit.json`。真值 SHA-256 为 `8a59c348bbd6df26c50b9383c7d294523661ee571ee735931beebf05c282aab1`。待 `task_d35f1849` 在包含子发射实现的同源 Release 双端各跑两轮，完成新轨迹逐步对账、旧 BIN 兼容、动态身份恢复和 Edit／Play 会话恢复。
+
 ## Canvas 读屏共享语义与回放（`subtask_ebe0fbc4`）
 
 - `crates/me-ui-bridge/src/canvas_a11y.rs`、`canvas_a11y/`、`canvas_replay.rs` 与共享 Canvas 输入、焦点、遮罩及控件通道提供 Overlay AccessKit 树、线程安全门禁、无载荷回执和兼容输入脚本的跨帧回放。[Editor 与 Player 接线和 RON 协议](designs/canvas-screen-reader-bridge.md)
