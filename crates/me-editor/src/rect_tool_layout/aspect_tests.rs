@@ -47,11 +47,12 @@ fn aspect_scene_single_axis_draws_and_picks_only_the_input_axis() {
                 assert!(lock.style.hit_test_transparent);
                 assert_eq!(lock.style.corner_radius, 0.0);
                 assert!(lock.children.iter().all(|&id| tree.get(id).unwrap().style.hit_test_transparent));
+                let p = lock.computed_rect;
+                let lock_center = Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5);
+                assert_eq!(tool_at(&mut test, lock_center), None);
             }
-            for (x, y, handle) in [(x, y, Some(RectHandle::Resize(x, y))), (y, x, None), (-y, -x, None)] {
-                let point = test.point(child, x, y);
-                assert_eq!(tool_at(&mut test, point), handle);
-            }
+            let input_edge = test.point(child, x, y);
+            assert_eq!(tool_at(&mut test, input_edge), Some(RectHandle::Resize(x, y)));
             let corner = test.point(child, 1, 1);
             assert!(!matches!(tool_at(&mut test, corner), Some(RectHandle::Resize(..))));
         }

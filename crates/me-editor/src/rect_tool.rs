@@ -577,9 +577,13 @@ fn projected_handle_at(projected: GuideProjection<'_>, cursor: Vec2, access: Rec
         .map(|(_, tip)| (RectHandle::Rotate, tip, 8.0));
     let resize = projected.resize_points(access, collapsed).map(|(x, y, p)| (RectHandle::Resize(x, y), p, 8.0));
     if projected.aspect_locks(access, collapsed).any(|point| point.distance(cursor) <= 5.0) { return None; }
+    let corner_distance = if access.aspect_active() && !collapsed.contains(&true) {
+        projected.quad(node.local_rect).into_iter().flatten().map(|corner| corner.distance(cursor)).fold(f32::INFINITY, f32::min)
+    } else { f32::INFINITY };
     if let Some((handle, _)) = pivot.into_iter().chain(rotate).chain(resize).filter_map(|(handle, point, radius)| {
         let distance = point.distance(cursor);
-        (contains_pixel(viewport, point.to_array()) && distance <= radius).then_some((handle, distance))
+        (contains_pixel(viewport, point.to_array()) && distance <= radius
+            && (!matches!(handle, RectHandle::Resize(..)) || distance <= corner_distance)).then_some((handle, distance))
     }).min_by(|a, b| a.1.total_cmp(&b.1)) {
         return Some(handle);
     }
