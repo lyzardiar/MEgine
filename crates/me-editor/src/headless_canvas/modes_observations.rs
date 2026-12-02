@@ -9,6 +9,7 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{RuntimeCanvasCameraBinding as Binding, SceneOp, TransactionBatch, UiImage};
 use me_ui::{FontKind, UiRect, UiTree, WidgetKind};
 use std::path::Path;
+use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) fn labels(editor: &mut Verification, output: &Path) -> VerifyResult {
@@ -82,7 +83,7 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
             editor.state.apply_layout(layout);
             editor.state.open_dock_panel("game_view", "Game", &["scene_view"]);
             let tree = editor.tree();
-            let toolbar = check_toolbar(&tree);
+            let toolbar = check_toolbar(&tree, true);
             let diag = find_named_rect(&tree, "GameCanvasDiagBtn").unwrap();
             let gizmos = find_named_rect(&tree, "GameGizmosBtn").unwrap();
             let old_gizmos = editor.state.game_show_gizmos;
@@ -100,7 +101,7 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
             let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, width, 420.0);
             tree.set_root(pane);
             tree.compute_layout(width, 420.0);
-            let toolbar = check_toolbar(&tree);
+            let toolbar = check_toolbar(&tree, true);
             let compact = width < if pixel { 720.0 } else { 640.0 };
             assert_eq!(show(&tree, "GameDisplayLbl"), !compact, "display at {width}px, Pixel Perfect={pixel}");
             let expected_diag = if width < 440.0 { "⚠ 1" } else if compact { "⚠ 1 Hidden" } else { "⚠ 1 Canvas Hidden" };
@@ -109,6 +110,7 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
             let gizmos = find_named_rect(&tree, "GameGizmosBtn").unwrap();
             println!("M14 exact width {width:.0}px, Pixel Perfect={pixel}, Gizmos right margin {:.1}px", right(toolbar) - right(gizmos));
         }
+        check_narrow_mute(editor, main, missing, pixel);
     }
     *editor.app.world.get_mut::<Camera3D>(main).unwrap() = original;
     editor.state.sync_game_slot(&mut editor.app, game::slot([1280, 720]));
@@ -116,7 +118,41 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
     Ok(())
 }
 
-fn check_toolbar(tree: &UiTree) -> UiRect {
+fn check_narrow_mute(editor: &mut Verification, camera: Entity, canvas: Entity, pixel: bool) {
+    let missing = editor.app.world.get::<me_scene::UiCanvas>(canvas).unwrap().camera_binding;
+    let live = Binding::Entity { entity: camera, stable_id: me_scene::scene_record_id(&editor.app.world, camera).unwrap() };
+    let engine_muted = |editor: &Verification| editor.app.world.get_non_send::<me_audio::AudioEngine>().unwrap().editor_mute();
+    for width in [200, 220, 359] {
+        for has_diagnostic in [false, true] {
+            editor.app.world.get_mut::<me_scene::UiCanvas>(canvas).unwrap().camera_binding = if has_diagnostic { missing } else { live };
+            editor.state.sync_game_slot(&mut editor.app, game::slot([width, 391]));
+            let width = width as f32;
+            let mut tree = UiTree::new();
+            let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, width, 420.0);
+            tree.set_root(pane);
+            tree.compute_layout(width, 420.0);
+            let toolbar = check_toolbar(&tree, has_diagnostic);
+            let mute = find_named_rect(&tree, "GameMuteBtn").unwrap();
+            assert_eq!([mute.width, mute.height], [22.0, 22.0]);
+            let (_, bell) = tree.iter().find(|(_, node)| node.name == "GameMuteBtn::ic").unwrap();
+            assert!(matches!(bell.kind, WidgetKind::Icon { glyph, .. } if glyph == me_ui::icons::lucide::BELL));
+            assert_eq!(bell.style.text_color, if has_diagnostic { pk::PINK } else { pk::TEXT });
+            assert_eq!(editor.state.game_mute_audio, has_diagnostic);
+            assert_eq!(engine_muted(editor), has_diagnostic);
+            let [x, y] = center(mute);
+            editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+            for action in [ElementState::Pressed, ElementState::Released] {
+                editor.controls.handle_mouse_button(MouseButton::Left, action, &tree, &mut editor.state, &mut editor.app, None);
+            }
+            assert_eq!(editor.state.game_mute_audio, !has_diagnostic);
+            assert_eq!(engine_muted(editor), !has_diagnostic);
+            let gizmos = find_named_rect(&tree, "GameGizmosBtn").unwrap();
+            println!("M14 AUD-12 {width:.0}px, Pixel Perfect={pixel}, Canvas diagnostic={has_diagnostic}, Gizmos right margin {:.1}px, Mute 22x22 center click {}", right(toolbar) - right(gizmos), if has_diagnostic { "unmuted" } else { "muted" });
+        }
+    }
+}
+
+fn check_toolbar(tree: &UiTree, has_diagnostic: bool) -> UiRect {
     let (_, bar) = tree.iter().find(|(_, node)| node.name == "GameToolbar").unwrap();
     let mut edge = bar.computed_rect.x;
     for item in &bar.children {
@@ -124,12 +160,13 @@ fn check_toolbar(tree: &UiTree) -> UiRect {
         assert!(rect.x + 0.01 >= edge, "toolbar overlap at {rect:?}");
         edge = right(rect);
     }
-    let di = find_named_rect(tree, "GameCanvasDiagBtn").unwrap();
-    let game = find_named_rect(tree, "game_view").unwrap();
-    assert!(di.y + di.height <= game.y);
+    let di = find_named_rect(tree, "GameCanvasDiagBtn");
+    assert_eq!(di.is_some(), has_diagnostic);
+    if let Some(di) = di { assert!(di.y + di.height <= find_named_rect(tree, "game_view").unwrap().y); }
     let gizmos = find_named_rect(tree, "GameGizmosBtn").unwrap();
     assert!(right(gizmos) <= right(bar.computed_rect) - 5.99, "toolbar {:?}, Gizmos {gizmos:?}", bar.computed_rect);
-    for (id, rect) in [("GameCanvasDiagBtn", di), ("GameGizmosBtn", gizmos)] {
+    let mute = find_named_rect(tree, "GameMuteBtn").unwrap();
+    for (id, rect) in [("GameGizmosBtn", gizmos), ("GameMuteBtn", mute)].into_iter().chain(di.map(|rect| ("GameCanvasDiagBtn", rect))) {
         let [x, y] = center(rect);
         assert_eq!(hover_name(tree, x, y), id, "toolbar {:?}, {id} center ({x}, {y})", bar.computed_rect);
     }
