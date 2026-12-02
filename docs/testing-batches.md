@@ -5615,3 +5615,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - `crates/me-scene/src/format/` 写入 `MSCENE32` 并冻结 `MSCENE31`。历史见证位于 `crates/me-scene/src/format/fixtures/`。`canvas_effects_v30.bin` 沿用 CGE 的旧写入器见证，SHA-256 为 `38c91d8549f2136953aed70f84c9490a6a5bce633efc763baccaeaca16838104`。`canvas_mask_v31.bin` 由 `42cfd2c` 的 `encode_scene_bin` 生成，以旧 RON 为输入并在 Label 上写入 Shadow（禁用、偏移 `[-7, 12]`）和 Outline（宽度 `3.5`），SHA-256 为 `a94a179aab33e91c9bee78f1403b49576aa03a8620466ecb061da252ed41f354`。
 - 本次快检 `cargo test --locked -q -p me-scene --lib format::` 139 通过、0 失败，覆盖历史 BIN／RON、新档往返、链接 Prefab 字段还原、组件与子树撤销重做，以及作者快照的持久 ID、RectTransform 和历史栈恢复。`python -B scripts/check-arch.py` 退出 0，报告 20 条文件行数软警告。
 - 待集成批次在同一候选执行离屏 Editor／Player 遮罩验收，核对 `UI > Mask`、Play／Stop 的 `scene_dirty` 与历史恢复，以及旧版矩形裁剪、CGE 投影描边和双端像素／事件真值。归档风险集中在版本升序及后续共享裁剪接线。
+
+## Canvas Stencil8 绘制与截断回放（`subtask_755687c3`）
+
+- 基于 `42cfd2c` 实现[图像遮罩规格](designs/canvas-image-mask.md) §2、§3.3、§7 的渲染侧契约。图元入口为 `crates/me-gpu/src/ordered_mask.rs` 的 `CanvasMask::new(projected_pieces, alpha_cutoff)?.pair(parent_depth, show_graphic)` 和 `ordered_quad/primitive.rs` 的 `OrderedPrimitive::with_stencil_depth(depth)`。共享 Canvas 将同一对边界插入子树前后，给宿主效果、同实体文本与后代颜色传入各自的只读深度。
+- `crates/me-render/src/frame_2d.rs` 在 Overlay、Camera、World 共享通道中按需清零 Stencil8。常规帧使用 `Discard`，调试帧使用 `Store`。Frame Debugger 以 `canvas_mask_push`、`canvas_mask_pop` 记录边界，通过 `InspectAttachmentKind::Stencil` 回放 `canvas_mask_stencil`。模板深度 0～8 映射为 0～255 的灰阶。
+- 局部命令为 `cargo check --locked --offline -p me-render --message-format=short` 和 `cargo test --locked --offline -q -p me-render --lib canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects -- --nocapture`。测试位于 `crates/me-render/src/frame_debugger/canvas_mask_tests.rs`，覆盖多页边界原子性、重叠分块、源 Alpha 阈值、八层回零、隐显、效果色层只读和无遮罩附件旁路。
+- **局部通过。** `me-gpu`、`me-render` 单包类型检查和架构门禁通过。AMD Radeon RX 6800 XT／Vulkan 无头定向测试 1 通过、0 失败，耗时 1.38 秒。Overlay、相机平面和旋转世界平面的常规捕获与末步回放颜色差均为 0 LSB。并行工作树覆盖共享缓存时，在 `crew-build` 队列内刷新本工作树的 `me-gpu/src/lib.rs` 与 `me-render/src/lib.rs` 时间戳后执行同一定向测试。
+- **待集成批次验证。** 共享 Canvas、Inspector、Frame Debugger 面板及夹具接线后，在同一候选上执行 IM-01～14、CGE-03 和 CGE-UE-06。主要联调风险为源图效果及同实体文本的模板深度、图集回退和双端冻结时的资源一致性。

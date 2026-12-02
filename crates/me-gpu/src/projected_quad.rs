@@ -23,7 +23,7 @@ impl OrientedClip {
 
 #[derive(Clone, Debug)]
 pub struct ProjectedQuad {
-    material: QuadMaterial,
+    pub(super) material: QuadMaterial,
     polygon: Vec<ProjectedCorner>,
     pub(super) source: Option<OrderedQuadSource>,
 }

@@ -1,0 +1,36 @@
+use super::{EventSourceSummary, FrameEventKind, FrameTrace, PipelineStateSummary, QuadSourceSpan};
+use me_gpu::{CanvasStencilState, OrderedDrawInfo};
+
+impl FrameTrace<'_, '_> {
+    pub(super) fn record_ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
+        let projected = draw.vertices.end == 3;
+        let pipeline = if projected { "me-gpu-ordered-projected-pipeline" } else { "me-gpu-ordered-quad-pipeline" };
+        let pipeline = draw.stencil.map_or(pipeline, CanvasStencilState::pipeline_label);
+        let stage = match draw.stencil {
+            Some(CanvasStencilState::Push { .. }) => "canvas_mask_push",
+            Some(CanvasStencilState::Pop { .. }) => "canvas_mask_pop",
+            _ => stage,
+        };
+        let event = self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },
+            stage, pipeline, || {
+                let [solid_quads, sprite_quads, glyph_quads, missing_quads] = draw.quads_by_kind;
+                EventSourceSummary::QuadBatch { space: if stage == "world_sprite_batch" { "World".into() } else { "Screen".into() },
+                    texture_page: draw.texture_page, normal_texture_page: draw.normal_texture_page,
+                    instance_count: draw.instances.end - draw.instances.start, solid_quads, sprite_quads, glyph_quads, missing_quads }
+            }, || PipelineStateSummary {
+                blend_mode: if draw.stencil.is_some_and(|state| !state.writes_color()) { "Color writes disabled" } else { "Alpha" }.into(),
+                topology: Some(if projected { "TriangleList" } else { "TriangleStrip" }.into()),
+                stencil_reference: draw.stencil.map(CanvasStencilState::reference),
+                stencil_write_mask: draw.stencil.map(|state| if state.writes() { 0xff } else { 0 }),
+                bindings: ["View projection".into(), format!("Sprite texture page {}", draw.texture_page), "Glyph atlas".into()].into_iter()
+                    .chain(draw.normal_texture_page.map(|page| format!("Sprite normal texture page {page}"))).collect(),
+                ..Default::default()
+            }, draw.cpu_encode_us);
+        if let Some(event) = event {
+            event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
+                instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
+                sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
+            }).collect();
+        }
+    }
+}

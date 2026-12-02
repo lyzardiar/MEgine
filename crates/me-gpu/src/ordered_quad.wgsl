@@ -166,6 +166,35 @@ fn light_energy(in: VsOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     return mix(flat_energy, directional_energy, clamp(scale, 0.0, 1.0));
 }
 
+fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
+    let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
+    let filter_mode = in.filter_light & 0xffu;
+    if (filter_mode == 2u) {
+        let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
+        return textureLoad(sprite_tex, texel, 0);
+    }
+    if (filter_mode == 1u) {
+        return textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
+    }
+    return textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
+}
+
+@fragment
+fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
+        discard;
+    }
+    let sprite = sample_sprite(in, uv_dx, uv_dy);
+    let alpha_cutoff = bitcast<f32>(in.normal_params.w);
+    if (!(sprite.a > 0.0 && sprite.a >= alpha_cutoff)) {
+        discard;
+    }
+    let color = in.color * sprite;
+    return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let normal_dx = dpdx(in.normal_uv);
@@ -176,17 +205,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     var color = in.color;
-    let filter_mode = in.filter_light & 0xffu;
     if (in.kind == 1u) {
-        let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
-        if (filter_mode == 2u) {
-            let texel = vec2<i32>(floor(sprite_uv)) + vec2<i32>(in.rect_size_radius.xy);
-            color *= textureLoad(sprite_tex, texel, 0);
-        } else if (filter_mode == 1u) {
-            color *= textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
-        } else {
-            color *= textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
-        }
+        color *= sample_sprite(in, uv_dx, uv_dy);
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
         color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);

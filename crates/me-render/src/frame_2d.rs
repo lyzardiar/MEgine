@@ -4,7 +4,7 @@ use crate::lighting_frame_debug::{LightMapTrace, StoppingLightMapObserver};
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedScene};
 use crate::frame_camera::FrameCamera;
 use crate::pbr_pipeline::SceneRenderer;
-use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug3d, elapsed_us, record_clear};
+use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, DebugStencilAttachment, FrameDebug3d, elapsed_us, record_clear};
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
 use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder};
@@ -12,7 +12,7 @@ use crate::LightMode2D;
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
-use me_gpu::{CanvasEffectStats, LightMap2DObserver, LightMap2DRenderer};
+use me_gpu::{CanvasEffectStats, CanvasMaskStencil, LightMap2DObserver, LightMap2DRenderer};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
@@ -321,16 +321,24 @@ impl SceneRenderer {
             if !stopped(&debug) && !stopped_by_observer && !canvas.is_empty() {
                 let pipeline = state.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
                 let space = OrderedQuadSpace::Screen(target.size);
-                let info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
+                let mut info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
+                let stencil = match &canvas {
+                    CanvasPaint::Overlay(_) => None,
+                    CanvasPaint::Ordered(canvas) => CanvasMaskStencil::for_primitives(gpu, target.color, canvas.primitives, debug.is_some()),
+                };
+                if let Some(stencil) = &stencil {
+                    info.stencil = Some(DebugStencilAttachment { name: CanvasMaskStencil::NAME, size: target.size,
+                        format: CanvasMaskStencil::FORMAT, ops: stencil.ops(), view: Some(stencil.view()) });
+                }
                 let mut effects = CanvasEffectStats::default();
                 let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
                     CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
                         target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
                     }, trace),
                     CanvasPaint::Ordered(canvas) => {
-                        let (draws, result) = pipeline.render_canvas_primitives(gpu, encoder, textures, OrderedPrimitivePass {
+                        let (draws, result) = pipeline.render_canvas_primitives_with_stencil(gpu, encoder, textures, OrderedPrimitivePass {
                             target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
-                        }, None, trace);
+                        }, None, stencil.as_ref(), trace);
                         effects = result;
                         draws
                     }

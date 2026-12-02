@@ -25,6 +25,7 @@ pub struct FrameDebugPreview {
     shader: wgpu::ShaderModule,
     color: Option<PreviewPipeline>,
     depth: Option<PreviewPipeline>,
+    stencil: Option<PreviewPipeline>,
 }
 
 impl FrameDebugPreview {
@@ -33,7 +34,7 @@ impl FrameDebugPreview {
             label: Some("Frame Debugger preview shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/frame_debug_preview.wgsl").into()),
         });
-        Self { target: OffscreenCaptureTarget::new(gpu, size[0], size[1]), attachment: None, error: None, shader, color: None, depth: None }
+        Self { target: OffscreenCaptureTarget::new(gpu, size[0], size[1]), attachment: None, error: None, shader, color: None, depth: None, stencil: None }
     }
 
     pub fn view(&self) -> &wgpu::TextureView { &self.target.view }
@@ -50,9 +51,12 @@ impl FrameDebugPreview {
         };
         let uniform = PreviewUniform { size: self.size().map(|n| n as f32), channel: options.channel as u32, mode,
             exposure: options.exposure_ev.exp2(), range_min, range_max, decode_srgb: u32::from(needs_srgb_encoding(source.texture().format())) };
-        let depth = options.attachment == InspectAttachmentKind::Depth;
-        let pipeline = if depth { &mut self.depth } else { &mut self.color };
-        let pipeline = pipeline.get_or_insert_with(|| PreviewPipeline::new(gpu, &self.shader, depth));
+        let pipeline = match options.attachment {
+            InspectAttachmentKind::Depth => &mut self.depth,
+            InspectAttachmentKind::Stencil => &mut self.stencil,
+            _ => &mut self.color,
+        };
+        let pipeline = pipeline.get_or_insert_with(|| PreviewPipeline::new(gpu, &self.shader, options.attachment));
         let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Frame Debugger preview uniform"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM,
         });
@@ -62,7 +66,7 @@ impl FrameDebugPreview {
             label: Some("Frame Debugger preview source"), layout: &pipeline.layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: if depth { 2 } else { 1 }, resource: wgpu::BindingResource::TextureView(source) },
+                wgpu::BindGroupEntry { binding: pipeline.binding, resource: wgpu::BindingResource::TextureView(source) },
             ],
         });
         match std::pin::pin!(scope.pop()).poll(&mut Context::from_waker(Waker::noop())) {
@@ -88,17 +92,21 @@ impl FrameDebugPreview {
     }
 }
 
-struct PreviewPipeline { layout: wgpu::BindGroupLayout, render: wgpu::RenderPipeline }
+struct PreviewPipeline { layout: wgpu::BindGroupLayout, render: wgpu::RenderPipeline, binding: u32 }
 
 impl PreviewPipeline {
-    fn new(gpu: &GpuDevice, shader: &wgpu::ShaderModule, depth: bool) -> Self {
-        let texture_type = if depth { wgpu::TextureSampleType::Depth } else { wgpu::TextureSampleType::Float { filterable: false } };
+    fn new(gpu: &GpuDevice, shader: &wgpu::ShaderModule, kind: InspectAttachmentKind) -> Self {
+        let (binding, texture_type, fragment) = match kind {
+            InspectAttachmentKind::Depth => (2, wgpu::TextureSampleType::Depth, "fs_depth"),
+            InspectAttachmentKind::Stencil => (3, wgpu::TextureSampleType::Uint, "fs_stencil"),
+            _ => (1, wgpu::TextureSampleType::Float { filterable: false }, "fs_color"),
+        };
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Frame Debugger preview layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, count: None,
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } },
-                wgpu::BindGroupLayoutEntry { binding: if depth { 2 } else { 1 }, visibility: wgpu::ShaderStages::FRAGMENT, count: None,
+                wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, count: None,
                     ty: wgpu::BindingType::Texture { sample_type: texture_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } },
             ],
         });
@@ -108,10 +116,10 @@ impl PreviewPipeline {
         let render = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Frame Debugger preview pipeline"), layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[] },
-            fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some(if depth { "fs_depth" } else { "fs_color" }),
+            fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some(fragment),
                 compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
             primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
         });
-        Self { layout, render }
+        Self { layout, render, binding }
     }
 }
