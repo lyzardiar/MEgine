@@ -3,11 +3,22 @@ use crate::canvas_input::{CanvasInput, GameInputState};
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
-use me_ecs::{Mut, World};
+use me_ecs::{Mut, World, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
-use me_render::ExtractedScene;
+use me_render::{CameraStackTarget2D, ExtractedScene};
 use me_scene::{UiDropdown, UiSlider, UiToggle};
-use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use std::sync::Arc;
+
+#[derive(Default, me_ecs::Resource)]
+pub(crate) struct PlayerScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
+
+pub(crate) fn layout_canvas(world: &mut World, canvas: &mut CanvasRuntime, view: CanvasView) {
+    if let Some(screen) = world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_ref()) {
+        let plan = screen.canvas_plan();
+        canvas.layout_screen(world, view.id, view.viewport, plan);
+    } else { canvas.layout_frame(world, view); }
+}
 
 pub fn screen_reader_state(runtime: &CanvasRuntime, view_available: bool, focused: bool) -> CanvasA11yHostState {
     if !view_available || runtime.frame().view().is_none_or(|view| !view.viewport.is_valid()) { CanvasA11yHostState::Withdrawn }
@@ -240,8 +251,12 @@ impl PlayerCanvas {
 
     fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(self.view_id, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
+        let target = CameraStackTarget2D { size: self.target_size(), max_texture_side: self.max_texture_side, has_depth: false };
+        let plan = app.world.resource_scope(|world, scene: Mut<ExtractedScene>| CanvasScreenPresentation::build(world, &scene, target));
+        if self.viewport.is_valid() { CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref()); }
+        app.world.insert_resource(PlayerScreenPlan(plan));
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.layout_frame(world, view);
+            layout_canvas(world, &mut canvas, view);
             canvas.take_content_fit_diagnostics();
             canvas.take_diagnostics();
         });

@@ -6,7 +6,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## 2D 相机堆叠｜场景引用、事务与归档（`subtask_ac2e0676`）
 
-- 合入父分支 `74f567d` 后，`cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_stack` 通过 7 项，退出 0。受管复跑使用共享 `target/`，日志位于 `tmp/docs-artifacts/subtask_ac2e0676/parent-merge/me-scene.log`。
+- 合入父分支 `74f567d` 后，`cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_stack` 通过 7 项，退出 0。受管复跑使用共享 `target/`，日志位于 `tmp/docs-artifacts/subtask_ac2e0676/parent-merge/me-scene.log`。同步父分支 `1aaa2ad` 时核对了场景 crate、相机堆叠模块和锁文件，沿用这 7 项实测。双端输入接线验证见 `subtask_b78f5e08`。
 - 相机数据契约由 `crates/me-render/src/camera_stack_2d.rs` 提供，场景与主屏呈现共用同一组组件类型。场景存盘、快照及旧档读取位于 `crates/me-scene/src/format/`。复制与 Prefab 复用文档 ID 和第二遍解析，涉及 `scene_copy.rs`、`record_keys.rs`、`prefab_instance/references.rs`、`prefab_diff/fields.rs`、`prefab_variant.rs` 和 `prefab_transaction.rs`。删除记录保存在 `removed_entity.rs`，仅 Undo 显式重连由该操作断开的行。
 - 给 `task_7647a467` 的入口为 `TransactionBatch::set_camera_stack_2d(base: Entity, stack: Option<me_render::CameraStack2D>) -> TransactionBatch`，对应 `SceneOp::SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> }`。用 `camera_stack_overlay_binding(world: &World, base: Entity, target: Entity) -> Option<RuntimeEntityBinding>` 取得拾取绑定，释放时由 `TransactionLog::apply` 复核当前绑定和资格。整栈更新、移除均为一笔，同值返回 `NOOP_TRANSACTION_ID`。参考 [稳定引用及 Inspector 规格](designs/camera-stack-2d.md#4-inspector快照与归档)。
 - 以 `ea11309759b1e479e95fe4d8cbbfa17f7fad14cf` 为集成基线。粒子子发射已使用 schema 34，本单写 schema **35**／`MSCENE35`。`format/legacy/v34.rs` 的 61 个记录字段与该基线的顺序一致，33 及更早格式沿用旧解码器。旧档的相机堆叠默认为空缺。
@@ -6546,6 +6546,15 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 固定 Release 双端批次待复核 IM Step 15～17 和原生输入顺序。重点覆盖失焦与尺寸变化相邻时的捕获、Surface 及 IME 状态。
 - 合流复核以 `rewrite/v2@40474d1` 为基线。原 `5969fb0` 的 `git merge-tree --write-tree` 退出 1，唯一冲突为本台账。平台合流 `e115f35` 保留双方台账全文，重做试合并与 `git diff --check 40474d1 HEAD` 均退出 0。与已验证提交逐字节核对 Player 源码、锁文件、全部 14 个遮罩夹具及两份最小回放输入，复用上述 `focus-result.json` 回执。
 - 签收合入后由 `task_3f81d152` 按 `canvas-image-mask.md` §7 恢复同源 Release IM／CGE 联验，复用 `task_b6c4a67f` 的 CGE 取证。通过后将同一 Editor 候选交给 `task_0400124b`。
+
+## 2D 相机堆叠 Canvas 单次路由（`subtask_b78f5e08`）
+
+- `crates/me-ui-bridge/src/canvas{,_input,_screen,_screen_tests,_stack_probe}.rs` 及 `canvas_draw/stream.rs` 从共享计划生成一份按实际绘制顺序排列的 Canvas，使用该序列的逆序命中。覆盖 CS-03、CS-05～06 的重排、尺寸更新、遮挡穿透、世界层过滤、辅助目标隔离及单次取消。
+- `crates/me-editor/src/{game_input,game_nav_bridge,canvas_preview,compositor,frame_debugger_view}.rs`、`crates/me-player/src/{canvas,presentation,headless_capture,canvas_events}.rs` 接入常规呈现和两种离屏捕获。双端类型检查命令为 `cargo check --locked --offline --message-format=short --config profile.dev.package.me-render.debug=1 -p me-editor -p me-player`。
+- 共用渲染候选 `4b7bbb2` 上执行 `cargo test --locked --offline -q --message-format=short -p me-ui-bridge --lib -- camera_stack_canvas canvas_modes_tests::fixture_gpu_pixels_hit_and_click_share_one_paint_order`，5 通过、0 失败。两档尺寸 320×180、400×240 的 Canvas 探针像素和即时命中一致，普通捕获与末步重放逐通道最大差均为 0。首轮在 `me-vfx` 编译阶段遇到 `E0463`，使用共享 `target/` 重跑后通过。
+- 双端探针共用 `CameraStackProbe(frames:[(input:"[Press(95,90)]"),(before:[OverlayOrder("Base",[1,0])],input:"[Release(95,90)]"),(input:"[Frame([Resize(400,240),Press(135,120),Release(135,120)])]")])`。`before` 另支持 `CameraActive`、`StackEnabled`、`Target`（`Screen`、`AuxiliaryPresented`、`AuxiliaryUnavailable`）和 `Raycast`。每步输出 `Canvas stack:` JSON，记录尺寸、提交根顺序、归属、焦点、控件计数和诊断；取消事件输出 `Canvas cancel:`。`Target` 注入场景的目标分类，用于还未接入命名纹理生产的候选。
+- Editor 用 `crew-build -- <Editor.exe> --nographics --canvas-stack-probe <工程> <场景相对路径> 320 180 <探针.ron> tmp/docs-artifacts/camera-stack-2d/editor --frame-debug-capture`，生成 `game.png`、`preview.png` 和 `report.ron`。Player 用 `crew-build -- <Player.exe> --project <工程> --scene <场景相对路径> --width 320 --height 180 --frames 0 --canvas-event-script <探针.ron> --headless-capture tmp/docs-artifacts/camera-stack-2d/player.png --frame-debug-capture tmp/docs-artifacts/camera-stack-2d/player`。两端支持 `--replay-step <索引>`，省略时重放末步。
+- 同源 Release 批次由 `task_4667393c` 复验 CS-03、CS-05～06、CS-08～09。重点核对旧单相机 Pixel Perfect 和两档端间像素，以及 RT 生产合入后的首帧采样与诊断。
 
 ## Canvas 遮罩 MaskShown 投影真值校准（`task_18023c95`）
 

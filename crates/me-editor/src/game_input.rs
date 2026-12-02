@@ -7,12 +7,13 @@ use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_base::Vec2;
 use me_ecs::bevy_ecs;
-use me_render::{ExtractedScene, PixelPerfectLayout};
+use me_render::{CameraStackTarget2D, ExtractedScene, PixelPerfectLayout};
 use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
 use me_ui::{PaintOutput, UiRect, UiTree};
-use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID};
+use me_ui_bridge::{CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID};
+use std::sync::Arc;
 use winit::event::MouseScrollDelta;
 
 /// Input exposed to game systems during the simulation tick.
@@ -32,6 +33,16 @@ pub(crate) fn game_viewport_metrics(world: &me_ecs::World) -> GameViewportMetric
 /// Last measured live Game slot. Canvas authoring retains its separate last valid reference.
 #[derive(Clone, Copy, Default, me_ecs::Resource)]
 pub(crate) struct GameContentSlot(pub Option<UiRect>);
+
+#[derive(me_ecs::Resource, Default)]
+pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
+
+pub(crate) fn layout_game_canvas(world: &mut me_ecs::World, runtime: &mut CanvasRuntime, view: CanvasView) {
+    if let Some(screen) = world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.as_ref()) {
+        let plan = screen.canvas_plan();
+        runtime.layout_screen(world, view.id, view.viewport, plan);
+    } else { runtime.layout_frame(world, view); }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GamePixelStatus {
@@ -157,15 +168,19 @@ impl EditorState {
     }
 
     pub(crate) fn refresh_canvas_reference(&self, app: &mut App) {
+        if self.is_playing && app.world.get_resource::<GameContentSlot>().is_some_and(|slot| slot.0.is_none()) { return; }
         let mut viewport = self.canvas_reference(&mut app.world);
         let cached = app.world.resource::<CanvasRuntime>().frame().view().filter(|view| view.id == 2);
         if let Some(cached) = cached.filter(|view| valid_game_slot(view.viewport) == self.last_valid_game_slot && self.last_valid_game_slot.is_some()) {
             viewport.window_slot = cached.viewport.window_slot;
         }
-        let scene = app.world.resource::<me_render::ExtractedScene>();
-        let mut view = game_view(&app.world, viewport.window_slot, viewport.target_size, scene);
-        view.viewport.dpi_scale = viewport.dpi_scale;
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame_with_text(world, view, None); });
+        let screen_active = app.world.get_resource::<GameScreenPlan>().is_some_and(|plan| plan.0.is_some()) || CanvasScreenPresentation::is_configured(&mut app.world);
+        let view = if screen_active { sync_game_view(app, self, viewport.window_slot).1 } else {
+            let mut view = game_view(&app.world, viewport.window_slot, viewport.target_size, app.world.resource::<ExtractedScene>());
+            view.viewport.dpi_scale = viewport.dpi_scale;
+            view
+        };
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_game_canvas(world, &mut canvas, view));
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
@@ -187,7 +202,7 @@ impl EditorState {
     pub(crate) fn sync_game_slot(&mut self, app: &mut App, slot: UiRect) {
         app.world.insert_resource(GameContentSlot(physical_game_slot(slot)));
         let view = sync_game_view(app, self, slot).1;
-        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame_with_text(world, view, None); });
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_game_canvas(world, &mut canvas, view));
         if !self.remember_game_view(view.viewport) {
             if self.game_input.captured {
                 self.release_game_input();
@@ -228,7 +243,7 @@ impl EditorState {
         let view = sync_game_view(app, self, slot).1;
         let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: self.game_input.next_sequence() };
         let event = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            canvas.layout_frame_with_text(world, view, None);
+            layout_game_canvas(world, &mut canvas, view);
             canvas.route_pointer(world, sample)
         });
         self.game_input.last_hit = event.hit.map(|hit| hit.entity);
@@ -340,7 +355,7 @@ impl EditorState {
         };
         let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time: self.game_input.next_sequence() };
         let result = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-            canvas.layout_frame_with_text(world, view, None);
+            layout_game_canvas(world, &mut canvas, view);
             canvas.route_wheel(world, sample)
         });
         self.log_canvas_diagnostics(app);
@@ -412,7 +427,11 @@ pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 
 pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -> (crate::ViewportSceneSlot, CanvasView) {
     let metrics = game_viewport_metrics(&app.world);
     let Some(physical) = physical_game_slot(slot).filter(|_| metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0) else {
-        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size: [0; 2], dpi_scale: metrics.dpi_scale }, None));
+        app.world.insert_resource(GameScreenPlan::default());
+        let target_size = if metrics.dpi_scale.is_finite() && metrics.dpi_scale > 0.0 {
+            [slot.width, slot.height].map(|axis| if axis.is_finite() && axis >= 1.0 { axis.round() as u32 } else { 0 })
+        } else { [0; 2] };
+        return (None, CanvasView::new(2, CanvasViewport { window_slot: slot, target_size, dpi_scale: metrics.dpi_scale }, None));
     };
     let aspect = physical.width / physical.height;
     if let Some(mut viewport) = app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
@@ -423,12 +442,28 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     app.tick_edit_only();
     let mut scene = crate::build_viewport_scene(app, state, false, aspect);
     let pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
-    let viewport = viewport_for_game_slot(&app.world, physical, pixel);
-    let [w, h] = viewport.target_size;
+    let mut viewport = viewport_for_game_slot(&app.world, physical, pixel);
     // An oversized physical slot can still have a smaller fallback target. Do not re-enable pixel rendering on it.
     if [physical.width, physical.height].into_iter().any(|side| side > metrics.texture_limit as f32) {
         scene.camera.pixel_perfect_2d = None;
     }
+    let target = |size| CameraStackTarget2D { size, max_texture_side: metrics.texture_limit, has_depth: true };
+    let mut plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+    if let Some(screen) = &plan {
+        if let Some(member) = screen.plan.members().first() {
+            scene.active_camera = member.entity();
+            scene.camera = member.extracted_camera();
+        }
+        let current_pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
+        let updated = viewport_for_game_slot(&app.world, physical, current_pixel);
+        if updated.target_size != viewport.target_size {
+            viewport = updated;
+            plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+        }
+    }
+    let [w, h] = viewport.target_size;
+    CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
+    app.world.insert_resource(GameScreenPlan(plan));
     let view = CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit);
     (valid_game_slot(viewport).map(|_| (scene, w, h)), view)
 }

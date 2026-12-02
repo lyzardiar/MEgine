@@ -10,7 +10,7 @@ use bevy_ecs::prelude::*;
 use me_base::{Mat3, Mat4, Vec2, Vec3};
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
 use me_render::{Camera3D, ExtractedScene, FrameCamera};
-use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, RectTransform, RuntimeCanvasCameraBinding, SceneName, UiCanvas};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, UiCanvas};
 use me_ui::{TextEngine, UiRect};
 use me_ui::canvas_clip::{CanvasClip, ClipChainId};
 use me_ui::rect_layout::{CanvasLayout, CanvasRect, CanvasScaleSpec, CanvasViewport, RectTransformSpec, contains_pixel};
@@ -99,7 +99,16 @@ pub struct CanvasRoot {
     pub depth: f32,
     pub layout: CanvasLayout,
     pub local_rect: CanvasRect,
+    pub owner: CanvasOwner,
+    camera_order: usize,
     pub(crate) projection: CanvasProjection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasOwner {
+    Camera(Entity),
+    Overlay,
+    ScenePreview,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -181,6 +190,7 @@ pub struct CanvasFrame {
     pub roots: Vec<CanvasRoot>,
     pub nodes: Vec<CanvasNode>,
     pub(crate) view: Option<CanvasView>,
+    pub(crate) screen: Option<std::sync::Arc<crate::canvas_screen::CanvasScreenPlan>>,
     pub(crate) clips: CanvasClip,
     pub(crate) masks: crate::canvas_mask::CanvasMasks,
     pub(crate) scene_ghost_layout: bool,
@@ -208,6 +218,7 @@ impl CanvasFrame {
     }
     pub fn node(&self, entity: Entity) -> Option<&CanvasNode> { self.nodes.get(*self.node_indices.get(&entity)?) }
     pub fn root(&self, entity: Entity) -> Option<&CanvasRoot> { self.roots.iter().find(|root| root.entity == entity) }
+    pub fn owner(&self, canvas: Entity) -> Option<CanvasOwner> { Some(self.root(canvas)?.owner) }
     pub fn layout(&self, canvas: Entity) -> Option<CanvasLayout> { Some(self.root(canvas)?.layout) }
     pub fn plane_to_clip(&self, canvas: Entity) -> Option<Mat4> { Some(self.root(canvas)?.projection.plane_to_clip) }
     pub fn clips(&self) -> &CanvasClip { &self.clips }
@@ -346,14 +357,14 @@ impl CanvasFrame {
         let mut roots = Vec::new();
         for &entity in &hierarchy.active_preorder {
             let Some(canvas) = world.get::<UiCanvas>(entity) else { continue; };
-            match prepare_root(world, &hierarchy, view, entity, *canvas) {
+            match prepare_root(world, &hierarchy, view, self.screen.as_deref(), entity, *canvas) {
                 Ok(Some(root)) => roots.push(root),
                 Ok(None) => {}
                 Err(reason) => self.report(world, view.id, entity, entity, *canvas, reason),
             }
         }
         roots.sort_by(|a, b| {
-            mode_order(a.mode).cmp(&mode_order(b.mode)).then_with(|| a.sorting_order.cmp(&b.sorting_order))
+            a.camera_order.cmp(&b.camera_order).then_with(|| mode_order(a.mode).cmp(&mode_order(b.mode))).then_with(|| a.sorting_order.cmp(&b.sorting_order))
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
         self.roots = roots;
@@ -400,10 +411,12 @@ pub fn layout_frame_with_text(world: &mut World, view: CanvasView, _text: &mut T
     layout_frame(world, view)
 }
 
-fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, entity: Entity, canvas: UiCanvas) -> Result<Option<CanvasRoot>, CanvasIssue> {
+fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, screen_plan: Option<&crate::canvas_screen::CanvasScreenPlan>, entity: Entity, canvas: UiCanvas) -> Result<Option<CanvasRoot>, CanvasIssue> {
     let viewport = view.viewport;
     let target_size = viewport.target_size;
     let mode = canvas.render_mode;
+    let mut owner = CanvasOwner::Overlay;
+    let mut camera_order = usize::MAX;
     let (layout, local_rect, projection, depth) = if mode == CanvasRenderMode::ScreenSpaceOverlay {
         let layout = canvas_layout(world, entity, view.overlay_preview.map_or(viewport, |(reference, _)| reference));
         let screen = ScreenMap { rect: viewport.target_rect(), size: valid_size(layout.logical_size)? };
@@ -412,9 +425,24 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, en
         } else { CanvasProjection::overlay(target_size, screen) };
         (layout, layout.root(), projection, 0.0)
     } else {
-        let camera = match view.world_preview {
-            Some(camera) if mode == CanvasRenderMode::WorldSpace => camera,
-            _ => bound_camera(world, hierarchy, view, canvas)?,
+        let camera = if let Some(camera) = view.world_preview.filter(|_| mode == CanvasRenderMode::WorldSpace) {
+            owner = CanvasOwner::ScenePreview;
+            camera_order = 0;
+            camera
+        } else {
+            let camera_entity = bound_camera_entity(world, hierarchy, view, canvas)?;
+            owner = CanvasOwner::Camera(camera_entity);
+            if let Some(plan) = screen_plan {
+                if plan.is_presented_auxiliary(camera_entity) { return Ok(None); }
+                let (order, member) = plan.member(camera_entity).ok_or(CanvasIssue::CameraNotPresented)?;
+                camera_order = order;
+                if mode == CanvasRenderMode::WorldSpace && !member.includes_layer(world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0)) { return Ok(None); }
+                member.frame.ok_or(CanvasIssue::InvalidProjection)?
+            } else {
+                camera_order = 0;
+                if view.presented_camera != Some(camera_entity) { return Err(CanvasIssue::CameraNotPresented); }
+                view.camera.filter(|camera| camera.entity == Some(camera_entity)).ok_or(CanvasIssue::InvalidProjection)?
+            }
         };
         if camera.visible_rect[2..].contains(&0) || camera.projection_rect[2..].contains(&0) { return Ok(None); }
         if mode == CanvasRenderMode::ScreenSpaceCamera {
@@ -447,10 +475,10 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, en
             (layout, CanvasRect { min: (-pivot * size).to_array(), max: ((Vec2::ONE - pivot) * size).to_array() }, projection, depth)
         }
     };
-    Ok(Some(CanvasRoot { entity, mode, sorting_order: canvas.sorting_order, depth, layout, local_rect, projection }))
+    Ok(Some(CanvasRoot { entity, mode, sorting_order: canvas.sorting_order, depth, layout, local_rect, owner, camera_order, projection }))
 }
 
-fn bound_camera(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, canvas: UiCanvas) -> Result<FrameCamera, CanvasIssue> {
+fn bound_camera_entity(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, canvas: UiCanvas) -> Result<Entity, CanvasIssue> {
     let entity = match canvas.camera_binding {
         RuntimeCanvasCameraBinding::Unassigned if canvas.render_mode == CanvasRenderMode::ScreenSpaceCamera => return Err(CanvasIssue::CameraRequired),
         RuntimeCanvasCameraBinding::Unassigned => view.presented_camera.ok_or(CanvasIssue::NoPresentedSceneCamera)?,
@@ -460,8 +488,7 @@ fn bound_camera(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, ca
     if world.get_entity(entity).is_err() { return Err(CanvasIssue::CameraMissing); }
     let component = world.get::<Camera3D>(entity).ok_or(CanvasIssue::CameraComponentMissing)?;
     if !component.active || !hierarchy.active.contains(&entity) { return Err(CanvasIssue::CameraInactive); }
-    if view.presented_camera != Some(entity) { return Err(CanvasIssue::CameraNotPresented); }
-    view.camera.filter(|camera| camera.entity == Some(entity)).ok_or(CanvasIssue::InvalidProjection)
+    Ok(entity)
 }
 
 fn valid_size(size: [f32; 2]) -> Result<Vec2, CanvasIssue> {
