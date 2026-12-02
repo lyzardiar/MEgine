@@ -7008,3 +7008,30 @@ APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e173
 - 固定候选 `fce6b82ec71133391835b1dc43b04ca6975a8e42`；冻结清单 SHA-256 `93c5ed20102682bd3c31a331f515f47e0fd95e92c3a1641ed2b7c0c76d185128`。Editor `1b0ec052bdffadd63881006f1bae0c60bd193b5db1d8c4a2dac8dbf490746236`、Player `2eab42e444e47e95c0feb40c2e5f5e07da00bd23096e4b4bf87cf7fa5e49b10f`，本次复算均匹配。清单记录构建前后干净、Release、x86_64-pc-windows-msvc、Rust/Cargo 1.100.1 和构建退出 0；当前工作树已前进至 `bac06a2`，夹具及旧 RON 相对固定提交差异检查退出 0。
 - 原 `producer-smoke-fce6b82-20261202T121402614288Z/receipt.json` 记录 Lethal 双端首轮均退出 0、F0～F3 报告哈希一致；F2 两次 Collision 出生 ord 0、1，seed 37，坐标 `(0.5,0,0)`。这不是全量 SE-01～06 通过。原回执及 `release-fce6b82/inputs-audit.json` 保持不变。
 - 本次提交受管队列运行 Lethal 第二轮、SameTick、Capacity、Recovery、LocalPose、Boundaries 两端各两轮的连续帧；队列未启动并在等待后中止，未产生运行结果，不能记录通过或失败退出码。完整真值对账与负例、预算变体、同身份恢复、Stop／停用、旧 RON／BIN 双端各两轮及 Editor F2／F3／Scrub 会话均待补验。原 `se01-05/summary.md` 与预期清单保留。
+
+
+## 2D CPU 子发射引用与 Scene 预览走查（`task_fdf0134d`）
+
+依据 [子发射规格 §4](designs/particles-2d-subemitters.md#4-inspector-与预览)。复用 `task_d35f1849` 的同源 Windows x64 Release 候选 `fce6b82`。清单、Editor、Player 和原 Lethal 冒烟回执中的双端报告指纹均经复算。当前两个粒子夹具目录的版本文件与冻结候选逐字节相符。运行证据按冻结 Editor 与源码操作探针标注。
+
+| 检查项 | 判定与证据 |
+| --- | --- |
+| 两槽拾取过滤 | 通过。两个入口分别绑定 Collision 与 Lifetime End。共用过滤逻辑只列合法、无出站槽的 Trigger Only CPU 发射器。Collision 实测排除父自身、普通发射器和带出站槽的目标，候选失效后点旧菜单行会再次校验并拒绝写入。 |
+| 断链、重绑和自引用 | 通过。Inspector 保留 `Record #70` 和断链提示，同名 #71 不抢绑。同身份恢复及 Undo 恢复后自动重连，显式换绑保留 Count 并独立于另一槽。保留已存自引用的原身份和提示，新建自引用拒绝且零事务。冻结 Editor 的 Recovery 断链 #42、自引用 #10 各一次拒绝及一条警告，父致死结算继续，子出生和预算消耗均为 0。 |
+| 单笔事务与 200 px 命中 | 通过。绑定、清空、重绑、合法 Count 每次各加一笔，取消、同值、无效 Count 和定位均零笔。逐步 Undo／Redo 可还原两槽。200 px 栏两槽堆叠，9 个控件中心全部命中并位于栏内，Play 只读且点击零事务。 |
+| Scene／Game 隔离 | 通过。子发射绘制批次只进入 Scene，隐藏子目标会改变 Scene 像素，Game 批次为 0，进入 Play 后独立 Scene 预览挂起。冻结 Editor 的基础粒子夹具也通过 Scene 与 Game 隔离，Edit Game 的 57,600 像素全为黑色。冻结 Lethal 的 Play F2 为两次子出生，目标 #42、seed 37、序号 0／1、坐标 (0.5, 0, 0)，Game 帧有 64 个非黑像素。 |
+| Scrub／Play／Stop 恢复 | 通过。Lethal 会话变体从 paused F2 Scrub 到 F1 再回 F2，子池和 Scene 像素一致。从干净 Play F0 推进到 F4 后 Stop，恢复 paused F2、父／子 seed 11／37、子池与序号、场景文档、Undo／Redo 各 1 笔和脏标。恢复后下一步等于独立 F3 的像素、子池和消费计数。目标配置、位姿或身份变化会丢弃旧 Scrub 结果。冻结 Editor 另跑同一会话变体的 Play 轨迹，F0～F4 子出生为 0／0／2／2／0，F4 存活为 4。 |
+
+从仓库根运行。冻结 `$editor` 从 QA 的 `candidate.json` 读取，报告输出使用当前工作树下的相对路径。两条最初的绝对输出路径被程序校验拒绝，改用相对路径后退出 0。
+
+```powershell
+python -B assets/particles-2d-subemitters/fixture.py --check
+& $editor --nographics --verify-particles-2d-subemitters tmp/docs-artifacts/se-fdf/f2.json --project . --scene assets/particles-2d-subemitters/scenes/Lethal.mscene.ron --frames 2 --headless-capture tmp/docs-artifacts/se-fdf/game-f2.png
+& $editor --nographics --verify-particles-2d tmp/docs-artifacts/se-fdf/particle-ui
+cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.test.package.me-editor.debug=0 -- sub_emitter_inspector_ scene_subemitters_ --test-threads=1
+```
+
+- 冻结 Editor 的基础粒子离屏套件 8 通过、0 失败。Lethal 两次运行的 F0～F2 精确相等，F0～F3 与 QA 首轮逐帧精确相等。抽检 880×640 的 Lethal 整窗和 320×180 的 Lethal F2 Game 帧。整窗捕获覆盖初始静态布局，200 px 子槽命中、拾取／重绑及 SE-06 往返由源码探针覆盖。
+- 当前工作树源码 `599c628` 的定向操作探针 6 通过、0 失败、258 过滤，退出 0。源码走查覆盖 `crates/me-editor/src/inspector_particle_2d_sub_emitters.rs`、`crates/me-editor/src/inspector_particle_2d_sub_emitter_tests.rs`、`crates/me-editor/src/particle_preview_subemitter_tests.rs`、`crates/me-editor/src/headless_particles_2d.rs` 与 `crates/me-editor/src/headless_particles_2d/subemitters.rs`。本次交付范围为验证台账。
+- 固定候选缺少 Lethal 的动作式 Inspector／Scene 记录入口。共享验证补证目标为 Windows x64 Release `me-editor`，同一夹具在 200 px 面板落盘双槽拾取与断链恢复的命中记录，并捕获 Scrub 前后、Play F4、Stop F2 与下一步 F3。
+- 主工作区 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/task_fdf0134d/` 保存命令、退出码、回执、会话变体及抓帧。[证据回执](../tmp/docs-artifacts/testing-batches/particles-2d-subemitters/task_fdf0134d/receipt.json)
