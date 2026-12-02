@@ -27,6 +27,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 定向命令为 `cargo test -q -p me-scene --lib format::`。归档回归覆盖 PC-08 第 0 帧射线、两组旧夹具、Prefab payload 和覆盖值、历史读取、当前格式往返及损坏输入。独立归档分支实测 148 通过，基线求解包缺少 `Polygon`，新版轮廓用例解析失败。使用求解提交 `bbab53d8d8a87d5996be047f3d3a8a58eeed6c83` 联测，149 通过、0 失败。PC-08 的 TOI 为 `[2.5, 2.5, 2.5, 2.0]`。实际联测命令为 `cargo test -q --locked -p me-scene --features me-physics/polygon-archive-validation --lib format::`。临时空 feature 隔离共享增量缓存中的求解库，联测后已移除。日志 `tmp/docs-artifacts/polygon-collider-2d/archive-final-format-tests.log` 的 SHA-256 为 `312de574aea4b47699ca312634bd640f636fcdb1cde039ce74a4d8d99f6c560e`。
 - **待固定候选离屏验证。** 合流后按规格 §6 对同一提交的 Editor／Player 执行 PC-08，并核对组合版本的写入编号和历史分支可读性。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
 
+## 2D 多边形碰撞体｜求解、查询与逐步采样（`subtask_45137b19`）
+
+- `crates/me-physics/src/{colliders2d,events2d,lib,queries2d,transforms2d,world2d}.rs` 与 `world2d/{one_way,polygon,report,step}.rs` 接入有符号凸片缓存、约束前内边过滤、轮廓查询、动态质量和实体事件。定向夹具在 `crates/me-physics/src/world2d/polygon/tests.rs`。
+- **单包无头通过。** `cargo test --locked --offline -p me-physics --lib polygon -- --nocapture` 共 12 通过、0 失败，覆盖 PC-01～05 及 CCD、传感器分类切换、祖先失活与移除。PC-04 在 210 步后 `x=3.749986`，全程 `y=[2.149813,2.149986]`、`vx=1.000000`，最低支撑法线 Y 分量为 `1.000000`，仅 F1 发出一次碰撞 Enter。PC-05 双向掩码开放时 F2 Enter、F38 Exit，停用分支 F11 补发一条 Exit，任一侧遮罩拒绝时事件为零。
+- QA 在同一套 Editor／Player 候选先完成 `sync_bodies_and_colliders_2d`，逐个 `tick_fixed_once` 后调用 `me_physics::world2d::sample_physics_2d`。报告返回步号、步长、射线、点查询、刚体状态、求解接触、当前多边形诊断与帧事件。
+- **待集成批次验证。** 由 `task_5c14ac13` 按[系统规格 §6](designs/polygon-collider-2d.md)执行 PC-01～08。重点对账双端 F0、PC-04 支撑法线与跨缝、PC-05 事件时序，以及 PC-03 的手写 RON 恢复。宿主证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
+
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
 - 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。

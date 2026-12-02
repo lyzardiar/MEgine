@@ -1,7 +1,7 @@
 use crate::{PhysicsWorld2D, events2d::order_key, world2d::ColliderOwner};
 use me_base::Vec2;
 use me_ecs::Entity;
-use rapier2d::prelude::{Collider, ColliderHandle, QueryFilter, Ray};
+use rapier2d::{parry::bounding_volume::Aabb, prelude::{Collider, ColliderHandle, QueryFilter, Ray}};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl PhysicsWorld2D {
         // Rescale before normalization so finite directions near f32::MAX work too.
         let dir = (dir / dir.abs().max_element()).normalize();
         let ray = Ray::new(origin, dir);
-        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter);
+        let predicate = |handle, _: &Collider| !self.polygon_colliders.contains_key(&handle) && self.accepts_query(handle, filter);
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
         let mut hits: Vec<_> = queries.intersect_ray(ray, max_toi, solid).filter_map(|(handle, _, intersection)| {
@@ -75,6 +75,17 @@ impl PhysicsWorld2D {
             let normal = if solid && toi == 0.0 { -dir } else { intersection.normal };
             Some((handle, PhysicsRayHit2D { entity: owner.entity, toi, point, normal, is_sensor: owner.is_sensor }))
         }).collect();
+        if !self.polygon_colliders.is_empty() {
+            let end = ray.point_at(max_toi).clamp(Vec2::splat(-f32::MAX), Vec2::splat(f32::MAX));
+            self.for_each_polygon_candidate(Aabb::new(origin.min(end), origin.max(end)), filter, |handle, collider| {
+                let polygon = &self.polygon_colliders[&handle];
+                if let Some((toi, normal)) = polygon.cast_ray(*collider.position(), origin, dir, max_toi, solid) {
+                    let point = ray.point_at(toi);
+                    let owner = self.collider_to_entity[&handle];
+                    if point.is_finite() { hits.push((handle, PhysicsRayHit2D { entity: owner.entity, toi, point, normal, is_sensor: owner.is_sensor })); }
+                }
+            });
+        }
         hits.sort_unstable_by(|(a_handle, a), (b_handle, b)| {
             a.toi.total_cmp(&b.toi).then_with(|| order_key(&self.orders, a.entity).cmp(&order_key(&self.orders, b.entity)))
                 .then_with(|| a_handle.into_raw_parts().cmp(&b_handle.into_raw_parts()))
@@ -87,10 +98,15 @@ impl PhysicsWorld2D {
         if !point.is_finite() {
             return Vec::new();
         }
-        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter);
+        let predicate = |handle, _: &Collider| !self.polygon_colliders.contains_key(&handle) && self.accepts_query(handle, filter);
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
         let mut hits: Vec<_> = queries.intersect_point(point).map(|(handle, _)| self.collider_to_entity[&handle].entity).collect();
+        if !self.polygon_colliders.is_empty() {
+            self.for_each_polygon_candidate(Aabb::new(point, point), filter, |handle, collider| {
+                if self.polygon_colliders[&handle].contains_point(*collider.position(), point) { hits.push(self.collider_to_entity[&handle].entity); }
+            });
+        }
         hits.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
         hits.dedup();
         hits
@@ -98,5 +114,12 @@ impl PhysicsWorld2D {
 
     pub(crate) fn accepts_query(&self, handle: ColliderHandle, filter: QueryFilter2D) -> bool {
         self.collider_to_entity.get(&handle).is_some_and(|owner| filter.accepts(*owner))
+    }
+
+    fn for_each_polygon_candidate(&self, aabb: Aabb, filter: QueryFilter2D, mut visit: impl FnMut(ColliderHandle, &Collider)) {
+        let predicate = |handle, _: &Collider| self.polygon_colliders.contains_key(&handle) && self.accepts_query(handle, filter);
+        let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
+            &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
+        for (handle, collider) in queries.intersect_aabb_conservative(aabb) { visit(handle, collider); }
     }
 }
