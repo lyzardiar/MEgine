@@ -338,6 +338,10 @@ impl OrderedQuadRenderer {
                 .replace("textureSampleGrad(normal_tex,", "textureSampleGrad(normal_tex[in.normal_params.x],")
                 .replace("textureLoad(normal_tex,", "textureLoad(normal_tex[in.normal_params.x],");
             format!("enable wgpu_binding_array;\n{DIRECTIONAL_BASIS_WGSL}\n{bindless}")
+        } else if textures.split_sampler_views {
+            let gl = shader.replace("textureSampleGrad(sprite_tex, nearest_clamp,", "textureSampleGrad(sprite_nearest_tex, nearest_clamp,")
+                .replace("textureSampleGrad(normal_tex, nearest_clamp,", "textureSampleGrad(normal_nearest_tex, nearest_clamp,");
+            format!("{DIRECTIONAL_BASIS_WGSL}\n@group(1) @binding(4) var sprite_nearest_tex: texture_2d<f32>;\n@group(3) @binding(4) var normal_nearest_tex: texture_2d<f32>;\n{gl}")
         } else {
             format!("{DIRECTIONAL_BASIS_WGSL}\n{shader}")
         };
