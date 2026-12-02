@@ -95,10 +95,13 @@ impl SpriteAtlas {
         path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase().ends_with(".spriteatlas.ron"))
     }
 
+    /// Zero disables extrusion. Existing padded atlases use 2 through 8 pixels.
+    pub fn is_valid_padding(padding: u32) -> bool { matches!(padding, 0 | 2..=8) }
+
     fn validate_parameters(&self) -> Result<(), AssetError> {
         if self.schema_version != VERSION { return Err(invalid(format!("Unsupported Atlas schema {}; expected {VERSION}", self.schema_version))); }
         if !matches!(self.max_page_size, 2048 | 4096) { return Err(invalid(format!("Max Page Size is {} px; choose 2048 or 4096 px", self.max_page_size))); }
-        if !(2..=8).contains(&self.padding_px) { return Err(invalid(format!("Padding is {} px; enter an integer in 2..=8 px", self.padding_px))); }
+        if !Self::is_valid_padding(self.padding_px) { return Err(invalid(format!("Padding is {} px; enter 0 or an integer in 2..=8 px", self.padding_px))); }
         Ok(())
     }
 }
