@@ -57,7 +57,8 @@ impl<'a> Replay<'a> {
 
     pub(super) fn select(&mut self, id: u64) -> VerifyResult {
         let entity = self.entity(id).ok_or_else(|| format!("no live scene record #{id}"))?;
-        self.click(&format!("EntityRow_{}", entity.to_bits()))?;
+        let row = format!("EntityRow_{}", entity.to_bits());
+        self.click_node(&format!("{row}::lbl"), &row)?;
         require(self.editor.state.inspected_entity() == Some(entity), format!("Hierarchy did not select #{id}"))
     }
 
@@ -101,12 +102,14 @@ impl<'a> Replay<'a> {
         editor.app.tick_edit_only();
     }
 
-    pub(super) fn click(&mut self, id: &str) -> VerifyResult {
+    pub(super) fn click(&mut self, id: &str) -> VerifyResult { self.click_node(id, id) }
+
+    fn click_node(&mut self, id: &str, owner: &str) -> VerifyResult {
         let tree = self.editor.tree();
         let bounds = rect(&tree, id)?;
         let at = center(bounds);
         let hit = self.sample(&tree, id, "center", at, bounds);
-        require(bounds.width > 0.0 && bounds.height > 0.0 && hit == id, format!("{id} center {at:?} hit {hit:?}"))?;
+        require(bounds.width > 0.0 && bounds.height > 0.0 && hit == owner, format!("{id} center {at:?} hit {hit:?}, expected {owner}"))?;
         self.editor.click_position(at);
         Ok(())
     }
