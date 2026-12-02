@@ -234,6 +234,7 @@ impl CanvasFrame {
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     /// Per-axis logical layout values for this frame. X is 0 and Y is 1.
     pub fn layout_axis(&self, entity: Entity, axis: usize) -> Option<CanvasLayoutAxis> { self.auto_layout.axes.get(&entity)?.get(axis).copied() }
+    /// Effective ownership and pre-scroll geometry for an entity with an AspectRatioFitter.
     pub fn aspect_fit_status(&self, entity: Entity) -> Option<CanvasAspectFitStatus> { self.auto_layout.aspect.get(&entity).copied() }
     /// Pass 2/4 placement in parent-local coordinates, before ScrollRect translation.
     pub fn unscrolled_layout_rect(&self, entity: Entity) -> Option<CanvasRect> {
