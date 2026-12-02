@@ -93,6 +93,7 @@ pub struct EditorState {
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
+    pub(crate) lod_views: crate::lod_viewport::LodViewportState,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
     pub handle_pivot: HandlePivot,
@@ -343,6 +344,7 @@ impl EditorState {
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
+            lod_views: Default::default(),
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,
             handle_pivot: HandlePivot::Pivot,

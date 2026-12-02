@@ -3,7 +3,7 @@
 use crate::frame_2d::{CanvasPaint, bypasses_3d_graph};
 pub use crate::frame_debug_preview::FrameDebugPreview;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d, FrameDebugFeatures};
-use crate::{CameraProjection, CameraStackCanvas2D, CameraStackDebugScope2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackRenderError2D, CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, LodDrawSource, LodViewPlan, OverlayDrawDesc, SceneRenderer};
+use crate::{CameraProjection, CameraStackCanvas2D, CameraStackDebugScope2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackRenderError2D, CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, LodDrawSource, LodScenePreviewOverride, LodViewPlan, OverlayDrawDesc, SceneRenderer};
 use me_base::{AssetGuid, Mat4, Vec4};
 use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedPrimitive, wgpu};
 use serde::{Deserialize, Serialize};
@@ -224,10 +224,27 @@ pub struct LodSelectionEvidence {
     pub pixel_height: Option<f64>,
     pub color_visible: Option<bool>,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<LodScenePreviewEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_sphere: Option<LodWorldSphereEvidence>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issues: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unavailable_levels: Vec<LodLevelEvidence>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum LodScenePreviewEvidence {
+    Level { level: usize },
+    Cull,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub struct LodWorldSphereEvidence {
+    pub center: [f64; 3],
+    pub diameter: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -262,6 +279,11 @@ impl LodViewEvidence {
                 group_entity_bits: selection.group.to_bits(), group_stable_id: selection.group_stable_id,
                 requested_level: selection.requested_level, effective_level: selection.effective_level, coverage: selection.coverage,
                 pixel_height: selection.pixel_height, color_visible: selection.color_visible, status: format!("{:?}", selection.status),
+                preview: selection.preview.map(|preview| match preview {
+                    LodScenePreviewOverride::Level { level, .. } => LodScenePreviewEvidence::Level { level },
+                    LodScenePreviewOverride::Cull { .. } => LodScenePreviewEvidence::Cull,
+                }),
+                world_sphere: selection.world_sphere.map(|sphere| LodWorldSphereEvidence { center: sphere.center, diameter: sphere.diameter }),
                 issues: selection.issues.iter().map(|issue| format!("{issue:?}")).collect(),
                 unavailable_levels: selection.levels.iter().enumerate().filter(|(_, level)| !level.is_usable()).map(|(index, level)| LodLevelEvidence {
                     level: index, empty: level.empty,
@@ -467,6 +489,7 @@ impl FrozenFrameSession {
     }
 
     pub fn report(&self) -> &FrameCaptureReport { &self.report }
+    pub fn lod_plan(&self) -> Option<&LodViewPlan> { self.inputs.lod_plan.as_deref() }
     pub fn last_step(&self) -> u32 { self.report.events.len().saturating_sub(1) as u32 }
     pub fn preview(&self) -> &FrameDebugPreview { &self.preview }
     /// This capture retains its 2D sampling inputs across Sprite and Tile asset refreshes.
@@ -488,7 +511,7 @@ impl FrozenFrameInputs {
         if let Some(stack) = &self.stack {
             let members: Vec<_> = stack.members.iter().map(|(world, camera)| CameraStackMemberCanvas2D { world, camera }).collect();
             let canvas = CameraStackCanvas2D { members: &members, overlay: &stack.overlay, glyph_atlas: stack.glyphs.as_ref() };
-            renderer.render_camera_stack_2d_inner(CameraStackDrawInput2D { scene: &self.scene, plan: &stack.plan, entity_layers: &stack.layers, canvas }, target, Some(&mut trace))
+            renderer.render_camera_stack_2d_inner(CameraStackDrawInput2D { scene: &self.scene, plan: &stack.plan, entity_layers: &stack.layers, canvas }, target, Some(&mut trace), None)
                 .expect("validated frozen camera stack inputs");
         } else {
             let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
@@ -528,6 +551,10 @@ impl SceneRenderer {
 
     /// Capture the same main-screen packets supplied to `render_camera_stack_2d`.
     pub fn capture_camera_stack_2d(&mut self, input: CameraStackDrawInput2D<'_>, format: wgpu::TextureFormat) -> Result<FrozenFrameSession, FrameDebugError> {
+        self.capture_camera_stack_2d_with_lod_plan(input, format, None)
+    }
+
+    pub fn capture_camera_stack_2d_with_lod_plan(&mut self, input: CameraStackDrawInput2D<'_>, format: wgpu::TextureFormat, lod_plan: Option<LodViewPlan>) -> Result<FrozenFrameSession, FrameDebugError> {
         let CameraStackDrawInput2D { scene, plan, canvas, entity_layers } = input;
         let size = plan.target().size;
         if plan.mode() == CameraStackMode2D::Suspended { return Err(FrameDebugError::TargetViewportUnavailable(size)); }
@@ -537,7 +564,7 @@ impl SceneRenderer {
         let stack = FrozenCameraStack2D { plan: plan.clone(), layers: entity_layers.clone(), glyphs,
             members: canvas.members.iter().map(|member| (member.world.to_vec(), member.camera.to_vec())).collect(), overlay: canvas.overlay.to_vec() };
         self.capture_frame_debug_inputs(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size, format, scene, canvas: CanvasDraw::default(), overlay: None },
-            None, crate::Lighting2DPreview::Enabled, Some(stack), None)
+            None, crate::Lighting2DPreview::Enabled, Some(stack), lod_plan)
     }
 
     fn capture_frame_debug_inputs(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
@@ -553,23 +580,23 @@ impl SceneRenderer {
             return Err(FrameDebugError::UnsupportedTargetFormat(format));
         }
         if frozen_overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
-        if let Some(plan) = &lod_plan {
-            if !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources) { return Err(FrameDebugError::ResourcesChanged); }
-            // The plan may have adjusted the horizontal projection for the target aspect.
-            let mut camera = scene.camera;
-            camera.proj.x_axis.x = plan.camera.proj.x_axis.x;
-            if plan.target_size() != size || plan.camera != camera
-                || plan.frame_camera().is_some_and(|camera| camera.entity != scene.active_camera)
-                || (target != FrameDebugTarget::SceneView && plan.selections().iter().any(|selection| selection.preview.is_some())) {
-                return Err(FrameDebugError::LodPlanTargetMismatch);
-            }
-        }
         let mut frozen_scene = scene.clone();
         let allows_3d = stack.as_ref().is_none_or(|stack| stack.plan.mode() == CameraStackMode2D::Single);
         if let Some(stack) = &stack && allows_3d {
             let member = &stack.plan.members()[0];
             frozen_scene.camera = member.camera;
             frozen_scene.active_camera = member.entity();
+        }
+        if let Some(plan) = &lod_plan {
+            if !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources) { return Err(FrameDebugError::ResourcesChanged); }
+            // The plan may have adjusted the horizontal projection for the target aspect.
+            let mut camera = frozen_scene.camera;
+            camera.proj.x_axis.x = plan.camera.proj.x_axis.x;
+            if !allows_3d || plan.target_size() != size || plan.camera != camera
+                || plan.frame_camera().is_some_and(|camera| camera.entity != frozen_scene.active_camera)
+                || (target != FrameDebugTarget::SceneView && plan.selections().iter().any(|selection| selection.preview.is_some())) {
+                return Err(FrameDebugError::LodPlanTargetMismatch);
+            }
         }
         let lod_plan = lod_plan.or_else(|| (allows_3d && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(&frozen_scene, size, None)));
         let mut collector = None;

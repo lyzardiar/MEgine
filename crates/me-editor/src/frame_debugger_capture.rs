@@ -3,11 +3,13 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
 use me_render::frame_debugger::{self as shared, AttachmentLoad, AttachmentMeta, DepthMapping, EventSourceSummary, FrameCaptureInput,
     FrameCaptureReport, FrameDebugChannel, FrameDebugEvent, FrozenFrameSession, GpuTimingMode, InspectAttachmentKind, TimestampUnavailable};
-use me_render::{EditorOverlayRenderer, SceneRenderer};
+use me_render::{EditorOverlayRenderer, LodViewPlan, SceneRenderer};
+use crate::lod_viewport::LodHudContext;
 
 struct EditorCapture {
     session: FrozenFrameSession,
     report: Report,
+    lod_hud: Option<LodHudContext>,
 }
 
 pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapture>, String> {
@@ -17,13 +19,20 @@ pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapt
 }
 
 pub(crate) fn from_session(session: FrozenFrameSession, renderer: &SceneRenderer) -> Box<dyn FrozenCapture> {
+    from_view_session(session, renderer, None)
+}
+
+pub(super) fn from_view_session(session: FrozenFrameSession, renderer: &SceneRenderer, lod_hud: Option<LodHudContext>) -> Box<dyn FrozenCapture> {
     let report = editor_report(session.report(), renderer);
-    Box::new(EditorCapture { session, report })
+    let lod_hud = lod_hud.filter(|hud| session.lod_plan().is_some_and(|plan| plan.selection(hud.group).is_some()));
+    Box::new(EditorCapture { session, report, lod_hud })
 }
 
 impl FrozenCapture for EditorCapture {
     fn report(&self) -> &Report { &self.report }
     fn shared_report(&self) -> Option<&FrameCaptureReport> { Some(self.session.report()) }
+    fn lod_plan(&self) -> Option<&LodViewPlan> { self.session.lod_plan() }
+    fn lod_hud(&self) -> Option<LodHudContext> { self.lod_hud }
     fn retains_sprite_bindings(&self) -> bool { self.session.retains_sprite_bindings() }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool { self.session.resources_valid(renderer) }
 

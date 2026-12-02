@@ -156,6 +156,7 @@ impl EditorState {
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
+        self.lod_views = Default::default();
         self.is_playing = true;
         self.is_paused = false;
         self.script_debug.play_changed(true);
@@ -276,6 +277,7 @@ impl EditorState {
             .take()
             .and_then(|b| b.restore(app, &id_map));
         self.sync_skinning_3d(app, None);
+        self.lod_views = Default::default();
         self.is_playing = false;
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
