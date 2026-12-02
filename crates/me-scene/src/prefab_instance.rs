@@ -98,11 +98,17 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
         let mut record = records.remove(&id).ok_or_else(|| invalid("subtree has duplicate or missing scene ID"))?;
         record.prefab_link = None;
         let mut overrides = BTreeSet::new();
+        let mut external_particle = None;
         map_references(&mut record, |key, id, missing| {
+            if crate::particle_references::is_slot(key) {
+                if !ids.contains(&id) { external_particle = Some((key.to_owned(), id)); }
+                return Some((id, missing));
+            }
             if !missing && ids.contains(&id) { return Some((id, false)); }
             overrides.insert(key.to_owned());
             None
         });
+        if let Some((key, target)) = external_particle { return Err(invalid(format!("entity {id}: {key} targets record {target} outside the template"))); }
         external_overrides.push(overrides);
         entities.push(record);
     }
@@ -143,6 +149,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     if roots.next().is_some() { return Err(invalid("expected one root")); }
     let ids: HashSet<_> = prefab.entities.iter().map(|record| record.stable_id).collect();
     if ids.len() != prefab.entities.len() { return Err(invalid("duplicate source entity ID")); }
+    crate::particle_references::validate_prefab_closure(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
     let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), entities: prefab.entities };

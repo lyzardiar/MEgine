@@ -191,6 +191,9 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     let mut after = before.clone();
     write_prefab_field(&mut after, &key, value)?;
+    if let Some(settings) = &after.particle_system_2d {
+        crate::particle_references::validate_edit(world, entity, before.particle_system_2d.as_ref(), settings, |target| world.get::<me_vfx::ParticleSystem2D>(target))?;
+    }
     change_record(world, entity, before, after)
 }
 

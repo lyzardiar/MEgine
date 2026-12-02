@@ -33,17 +33,20 @@ pub(super) fn spawn(world: &mut World, local: LocalTransform, sibling_index: u32
 
 pub(super) fn apply(world: &mut World, entity_bits: u64, edit: &ParticleEdit) -> Result<InverseOp, TxError> {
     let entity = entity_from_bits(entity_bits)?;
-    let Ok(mut target) = world.get_entity_mut(entity) else { return Err(TxError::UnknownEntity(entity_bits)); };
+    let Ok(target) = world.get_entity(entity) else { return Err(TxError::UnknownEntity(entity_bits)); };
     let previous = target.get::<ParticleSystem2D>();
     edit.validate(entity_bits, previous.is_some())?;
     let next = match edit {
         ParticleEdit::Attach => Some(ParticleSystem2D::default()),
         ParticleEdit::Replace(settings) if previous == Some(settings.as_ref()) => return Ok(InverseOp::Noop),
-        ParticleEdit::Replace(settings) => Some(settings.as_ref().clone()),
+        ParticleEdit::Replace(settings) => {
+            crate::particle_references::validate_edit(world, entity, previous, settings, |target| world.get::<ParticleSystem2D>(target))?;
+            Some(settings.as_ref().clone())
+        }
         ParticleEdit::Remove => None,
     };
     let previous = previous.cloned().map(Box::new);
-    exchange(&mut target, next);
+    exchange(&mut world.entity_mut(entity), next);
     Ok(InverseOp::RestoreParticle(entity, previous))
 }
 
