@@ -95,21 +95,24 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
             capture(editor, output, &format!("toolbar-{w}x{h}-{name}-{}", if pixel { "pixel" } else { "hidden" }))?;
             println!("M14 {w}x{h} {name}, Pixel Perfect={pixel}, toolbar {:.1}px, Gizmos right margin {:.1}px", toolbar.width, right(toolbar) - right(gizmos));
         }
-        for width in [639.0, 640.0, 719.0, 720.0] {
+        for width in [249.0, 250.0, 359.0, 360.0, 379.0, 380.0, 439.0, 440.0, 442.0, 639.0, 640.0, 719.0, 720.0] {
             let mut tree = UiTree::new();
             let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, width, 420.0);
             tree.set_root(pane);
             tree.compute_layout(width, 420.0);
-            check_toolbar(&tree);
-            assert_eq!(show(&tree, "GameDisplayLbl"), width >= if pixel { 720.0 } else { 640.0 });
+            let toolbar = check_toolbar(&tree);
             let compact = width < if pixel { 720.0 } else { 640.0 };
-            assert_eq!(label_text(&tree, "GameCanvasDiagBtn::lbl"), if compact { "⚠ 1 Hidden" } else { "⚠ 1 Canvas Hidden" });
-            assert_eq!(show(&tree, "GamePixelPerfectStatus"), pixel);
+            assert_eq!(show(&tree, "GameDisplayLbl"), !compact, "display at {width}px, Pixel Perfect={pixel}");
+            let expected_diag = if width < 440.0 { "⚠ 1" } else if compact { "⚠ 1 Hidden" } else { "⚠ 1 Canvas Hidden" };
+            assert_eq!(label_text(&tree, "GameCanvasDiagBtn::lbl"), expected_diag, "diagnostic at {width}px, Pixel Perfect={pixel}");
+            assert_eq!(show(&tree, "GamePixelPerfectStatus"), pixel && width >= 380.0, "pixel status at {width}px");
+            let gizmos = find_named_rect(&tree, "GameGizmosBtn").unwrap();
+            println!("M14 exact width {width:.0}px, Pixel Perfect={pixel}, Gizmos right margin {:.1}px", right(toolbar) - right(gizmos));
         }
     }
     *editor.app.world.get_mut::<Camera3D>(main).unwrap() = original;
     editor.state.sync_game_slot(&mut editor.app, game::slot([1280, 720]));
-    println!("M14 exact Game widths 639 / 640 / 719 / 720, with and without Pixel Perfect");
+    println!("M14 layout, width thresholds and center hits passed");
     Ok(())
 }
 
@@ -118,7 +121,7 @@ fn check_toolbar(tree: &UiTree) -> UiRect {
     let mut edge = bar.computed_rect.x;
     for item in &bar.children {
         let rect = tree.get(*item).unwrap().computed_rect;
-        assert!(rect.x + 0.5 >= edge, "toolbar overlap at {rect:?}");
+        assert!(rect.x + 0.01 >= edge, "toolbar overlap at {rect:?}");
         edge = right(rect);
     }
     let di = find_named_rect(tree, "GameCanvasDiagBtn").unwrap();
@@ -128,7 +131,7 @@ fn check_toolbar(tree: &UiTree) -> UiRect {
     assert!(right(gizmos) <= right(bar.computed_rect) - 5.99, "toolbar {:?}, Gizmos {gizmos:?}", bar.computed_rect);
     for (id, rect) in [("GameCanvasDiagBtn", di), ("GameGizmosBtn", gizmos)] {
         let [x, y] = center(rect);
-        if show(tree, "EditorRoot") { assert_eq!(hover_name(tree, x, y), id); }
+        assert_eq!(hover_name(tree, x, y), id, "toolbar {:?}, {id} center ({x}, {y})", bar.computed_rect);
     }
     bar.computed_rect
 }
