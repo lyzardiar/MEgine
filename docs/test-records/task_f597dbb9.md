@@ -1,5 +1,20 @@
 # task_f597dbb9 · Hub 离线安装 HI-01／02 补验
+## 返工复审与交接
 
+**HI-01／02 整体验收未通过。** 真实界面选 B、独立进程记忆和错选阻断通过。断网门禁仍失败。向 `task_43064184` 交付统一索引 `hi01-02-retest/handoff-task_f597dbb9.json`，SHA-256 `db2e62d839092cc88afb285cc1033c27f9bdc40c21eab4f79c0364ff89b4a700`。候选、原始索引与既有普通进程证据保持原字节。
+
+| 补验项 | 实际结果 |
+| --- | --- |
+| 断网与受限身份的本地操作 | 同一 HTTP 见证地址在容器外前后均为 HTTP 200、退出 0，零网络能力 AppContainer 内超时、退出 28。同一 AppContainer 创建、写入、读取并重命名模拟暂存目录，退出 0。冻结 Hub 在映射的隔离根执行 `engine recover` 退出 0。见 `hi01-02-retest/run-3027a1fc/receipt.json`。 |
+| A／B 断网导入 | 从已真实登记旧安装和三个工程的普通进程目录复制登记快照，Hub 以同一个零能力容器分别导入 A／B。两包识别了各自构建和载荷指纹，在 `Extracting` 解析暂存根时均返回 `EnginePackagePathInvalid`（Windows 错误 5），各退出 4，均报告 `RemovedStaging`。登记文件、三个工程清单原字节、最近时间和旧载荷指纹均保持。普通进程原回执的 A／B `Installed`（各退出 0）、独立目录和 A／旧载荷对账继续有效。 |
+| 未锁工程真实界面选 B 与跨进程重开 | 使用普通进程已验真的 A／B 安装，在新状态目录登记三个工程。选版前省略 `--engine` 返回 `SelectEngine`、退出 4。冻结 Hub 在独立 Windows 桌面用键盘选择 B 并持久化，界面进程退出 0。选版未创建启动尝试，三个最近时间保持 `None`。新 Hub 进程执行 `project open <Unlocked> --target editor --headless` 并省略 `--engine`，报告和后台结果的 PID 65620、Editor、工程、默认场景和 B 身份匹配，退出 0。仅 Unlocked 的最近时间变成 `Some(1796232798339)`，三个清单原字节一致。 |
+| 锁定工程显式错选 | `project open <LockA> --target editor --engine <B> --headless` 返回 `VersionMismatch`、退出 4。尝试目录数保持，三个工程清单和最近时间保持。 |
+
+以候选目录内的 `hi01-02-retest/` 为证据根。断网复现命令为 `python -B <证据根>/verify-offline-with-control-state.py <QA 工作树绝对路径>`，驱动退出 1。界面回放使用 `hidden-hub-ui-v5.py`，启动参数、定向按键、离屏帧和桌面证明见 `ui-ab-retest/desktop-selection/hub-ui-desktop.json`。独立命令、退出码、状态快照与 Ready 原件见 `ui-ab-retest/`，原始运行由 `python -B <证据根>/verify-ui-ab.py check-existing-reopen` 复核，退出 0。最后运行 `python -B <证据根>/index-rework.py` 交叉核对原回执、断网失败前后字节和 UI 结果，退出 0。
+
+早期界面探测的 Python 启动器未应用私有桌面参数，进程可能出现在默认桌面，探测期间未发送键鼠。正式回放改用原生 CreateProcess 并验证窗体属于私有桌面，输入桌面始终为 Default。业务源码和冻结产物保持原样。
+
+## 上轮原始结论
 **验收未通过。** 零网络能力的 AppContainer 中 A／B 导入均因安装目录访问被拒而退出 `4`。普通进程对照通过导入、匹配 Ready、错版阻断和最近时间对账。CLI 用显式 B 成功启动后，无参重开仍返回 `SelectEngine`。真实 A／B 界面选版后跨进程无参重开的链路仍缺证据。
 
 ## 候选与复跑
