@@ -21,7 +21,7 @@ struct EntityV30<C> {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<super::v25::SpriteV25>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
@@ -113,7 +113,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -159,6 +159,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+            sprite_mask_2d: None,
         }).collect(),
     }
 }
