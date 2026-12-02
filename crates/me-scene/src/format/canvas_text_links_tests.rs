@@ -47,6 +47,10 @@ fn canvas_text_links_legacy_ron_stays_byte_identical_after_world_resave() {
         .replacen(&format!("schema_version: {SCENE_SCHEMA_VERSION}"), "schema_version: 33", 1);
     let legacy = format!("// Preserve author formatting and literal tags.\r\n{}\r\n", legacy.replace('\n', "\r\n"));
     assert!(!legacy.contains("rich_text") && !legacy.contains("ui_text_links"));
+    let older = legacy.replacen("schema_version: 33", "schema_version: 19", 1);
+    std::fs::write(&path, &older).unwrap();
+    save_scene_ron(&path, &authored).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), older.as_bytes());
     std::fs::write(&path, &legacy).unwrap();
 
     let decoded = load_scene_ron(&path).unwrap();

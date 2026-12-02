@@ -657,10 +657,12 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
     map
 }
 
-/// Prepare canonical RON for a destination, or return `None` when its bytes can be kept.
+/// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
 pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
-    let text = ron::ser::to_string_pretty(scene_for_save(scene)?.as_ref(), ron::ser::PrettyConfig::default())?;
-    Ok((!upgrade::matches_existing_scene_ron(path, &text)).then_some(text))
+    let scene = scene_for_save(scene)?;
+    let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
+    let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
+    Ok((!preserve_bytes).then_some(text))
 }
 
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {

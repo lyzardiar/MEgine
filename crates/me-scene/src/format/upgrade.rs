@@ -18,6 +18,10 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
     if !(2..TEXT_LINKS_SCHEMA_VERSION).contains(&header.schema_version) { return false; }
     let Ok(scene) = super::decode_scene_ron(&existing) else { return false };
+    // Earlier versions still get their usual save-time migration unless they contain literal markup.
+    if header.schema_version < TEXT_LINKS_SCHEMA_VERSION - 1
+        && !scene.entities.iter().filter_map(|record| record.ui_text.as_ref()).any(|text| text.text.contains('<') && text.text.contains('>'))
+    { return false; }
     let Ok(scene) = scene_for_save(&scene) else { return false };
     ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical)
 }
