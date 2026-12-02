@@ -6,11 +6,13 @@
 
 mod canvas;
 mod inline;
+mod overflow;
 mod raster;
 mod rich;
 
 pub use canvas::CanvasTextStyle;
 pub use inline::{CanvasInlineSprite, CanvasRichTextItem};
+pub use overflow::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, CanvasVisibleOverflow, CanvasVisibleText};
 pub use rich::RichTextGlyph;
 pub(crate) use rich::RichShape;
 use self::raster::RasterCache;
@@ -50,7 +52,7 @@ pub enum TextAlign {
     Right,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextAlignV {
     Top,
     #[default]
@@ -98,7 +100,7 @@ struct LayoutKey {
     font: FontKind,
     mode: LayoutMode,
     canvas_stack: Option<(u64, u64)>,
-    rich: Option<(u32, rich::RichLayoutKey)>,
+    rich: Option<(u32, bool, rich::RichLayoutKey)>,
     inline: Vec<(usize, u32, u32)>,
 }
 
@@ -109,11 +111,12 @@ enum LayoutMode {
     Canvas { line_height_bits: u32, wrap: bool, edit: bool },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct CachedRun {
     line_y: f32,
     line_w: f32,
     source_bytes: std::ops::Range<usize>,
+    rtl: bool,
     glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
     edit_line: Option<TextEditLine>,
     rich_glyphs: Vec<RichTextGlyph>,
@@ -138,6 +141,7 @@ pub struct TextEngine {
     legacy_canvas_raster: RasterCache,
     canvas_raster: RasterCache,
     layout_cache: HashMap<LayoutKey, Arc<CachedLayout>>,
+    visible_canvas_cache: overflow::VisibleCanvasCache,
 }
 
 impl Default for TextEngine {
@@ -189,6 +193,7 @@ impl TextEngine {
             legacy_canvas_raster: RasterCache::new(),
             canvas_raster: RasterCache::new(),
             layout_cache: HashMap::new(),
+            visible_canvas_cache: Default::default(),
         }
     }
 
@@ -248,7 +253,7 @@ impl TextEngine {
             }
             LayoutMode::Widget => buffer.set_size(Some(max_w.max(16.0)), Some(max_h.max(line_height))),
             LayoutMode::Canvas { wrap, .. } => {
-                buffer.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
+                buffer.set_wrap(rich::canvas_wrap(wrap, rich));
                 buffer.set_size(wrap.then_some(max_w), None);
             }
         }
@@ -298,6 +303,7 @@ impl TextEngine {
                 line_y: run.line_y,
                 line_w: run.line_w,
                 source_bytes: canvas_offsets.as_ref().map_or(0..0, |offsets| canvas::source_bytes(&run, offsets[run.line_i])),
+                rtl: run.rtl,
                 glyphs,
                 edit_line: edit_maps.as_ref().map(|maps| edit_line(&run, &maps[run.line_i])),
                 rich_glyphs: if let (Some(_), Some(maps)) = (rich, &edit_maps) {
