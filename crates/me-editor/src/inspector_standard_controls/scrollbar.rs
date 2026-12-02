@@ -53,7 +53,7 @@ fn reference(form: &mut Form<'_>, slot: Slot, name: &str, editable: bool) -> Res
     let group = tree.spawn(format!("{id}::Group"), WidgetKind::Panel, UiStyle { gap: 0.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(form.body, group);
     let row = kit::row(tree, format!("{id}::PickRow"), 24.0, 4.0, [0.0; 2]);
-    let label = kit::text(tree, format!("{id}::Label"), name, 11.0, pk::MUTED, if narrow { None } else { Some((inner - 4.0) * 0.38) });
+    let label = kit::text(tree, format!("{id}::Label"), name, 11.0, pk::MUTED, FontKind::Sans, if narrow { None } else { Some((inner - 4.0) * 0.38) });
     tree.get_mut(label).unwrap().style.height = Some(16.0);
     if narrow {
         tree.add_child(group, label);
@@ -160,7 +160,7 @@ fn diagnostic(tree: &mut UiTree, group: UiNodeId, id: &str, message: &str, width
 
 pub(crate) fn wrap(text: &str, width: f32) -> String {
     let mut lines = Vec::new();
-    let measure = |line| kit::measure(line, 11.0, FontKind::Sans);
+    let measure = |line: &str| kit::measure(line, 11.0, FontKind::Sans);
     for line in wrap_caption(text, width).split('\n') {
         if measure(line) <= width { lines.push(line.to_owned()); continue; }
         let mut part = String::new();
