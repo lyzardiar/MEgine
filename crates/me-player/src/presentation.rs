@@ -169,6 +169,8 @@ impl Presentation {
 
     pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }
 
+    pub(crate) fn scene_renderer(&mut self) -> &mut SceneRenderer { &mut self.renderer }
+
     pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
         self.render_with_stats(app, gpu, target).map(|_| ())
     }
