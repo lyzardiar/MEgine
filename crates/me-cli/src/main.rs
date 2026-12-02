@@ -1,6 +1,8 @@
 //! MEngine v2 Layer-5 CLI (`me-cli`):
 //! `new`, `cook`, `build`, `bench`, and headless `agent-serve` (stdio / loopback HTTP MCP).
 
+mod android_build;
+mod android_payload;
 mod audio_assets;
 mod bench;
 mod build_cmd;
@@ -28,8 +30,9 @@ fn print_usage() {
     println!("Usage:");
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
-    println!("  me-cli build <project> [--target windows|web-wasm|android] --out <dir>");
+    println!("  me-cli build <project> [--target windows|web-wasm|android-apk] --out <dir>");
     println!("  me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <path>]");
+    println!("  {}", android_build::USAGE.trim_start_matches("Usage: "));
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
 }
@@ -171,13 +174,20 @@ fn main() {
             let target_str = match args.iter().position(|arg| arg == "--target") {
                 Some(i) => match args.get(i + 1).filter(|value| !value.starts_with("--")) {
                     Some(value) => value.as_str(),
-                    None => fail_web_build(web_build::WebBuildError::new(2, "InvalidCliArguments", "--target requires a value", "Pass --target web-wasm, windows or android.")),
+                    None => fail_web_build(android_build::invalid("--target requires a value")),
                 },
                 None => "windows",
             };
             let target = export::ExportTarget::parse(target_str).unwrap_or_else(|message| {
-                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target web-wasm, windows or android."))
+                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target android-apk (or windows, web-wasm)."))
             });
+            if target == export::ExportTarget::AndroidApk {
+                if let Err(error) = android_build::run(&args[1..]) { fail_web_build(error); }
+                return;
+            }
+            if args[1..].iter().any(|arg| matches!(arg.as_str(), "--abi" | "--package-id")) {
+                fail_web_build(android_build::invalid("--abi and --package-id require --target android-apk"));
+            }
             if target == export::ExportTarget::WebWasm {
                 if let Err(error) = web_build::run(&args[1..]) { fail_web_build(error); }
                 return;
@@ -198,11 +208,7 @@ fn main() {
                     }
                     Err(err) => return Err(err.to_string()),
                 };
-                let (s, manifest) = match target {
-                    export::ExportTarget::Windows => build_cmd::build_project(&root, &out_dir)?,
-                    export::ExportTarget::WebWasm => unreachable!(),
-                    export::ExportTarget::Android => export::export_android(&root, &out_dir)?,
-                };
+                let (s, manifest) = build_cmd::build_project(&root, &out_dir)?;
                 println!(
                     "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",
                     target,
@@ -283,6 +289,7 @@ fn main() {
     };
 
     if let Err(err) = result {
+        if cmd == "build" && let Some(error) = web_build::animation_error(&err) { fail_web_build(error); }
         eprintln!("me-cli error: {err}");
         std::process::exit(1);
     }

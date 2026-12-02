@@ -5603,3 +5603,67 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 无头 Edge 到达 Ready，F0／F15／F30／F60 累计回调 1／3／4／5 次，F61 仍为 5 次。原接收脚本实参和前一笔已提交文本均与真值吻合。F60 槽提交 5 次，回滚、跳过、告警和 GPU 错误均为 0，终态 `Player:ClipTail@T60`。
 - 成功回执位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_c70de63c/webgpu-r2/receipt.json`（SHA-256 `ff502115ac9c7dfbf86aa5bf536c78adb4235ad10bd0942e6ac16493bbfbf8fc`）。冻结 CLI 与 WASM 源码对应 `1bfcbeb08ae5d5c99cc5ad9e32594ddfd010077e`。首轮记录在同父目录的 `webgpu/`，驱动生成的 RON 项目清单缺少可选 `scenes` 的 `Some` 包装。成功重跑使用本提交同字节驱动，其 SHA-256 为 `589735b522e2a3c53964a167ee06f1f2557e457e3a5b14a61b29ce4de9cdfa1a`。
 - 交 `task_51e958a6` 使用当前分支候选复验 Release 生产包及受影响的原生动画事件回归。关注启动前资产加载、脚本槽回滚与固定步序列，并保留 `MSCENE30` 旧场景读档覆盖。
+
+## v2 · Android APK 工具链、签名与发布（`subtask_c954e5bf`）
+
+- `crates/me-cli/src/lib.rs` 和 `crates/me-cli/src/android_apk/` 提供项目级只读预检与打包接口。调用方先预检、再生成 VFS 载荷，并在打包成功后原子发布暂存目录。Cargo 继承受管共享 target 并按 ABI 三元组隔离，Gradle 源树按项目加锁。APK 通过各 ABI 的 ELF64 机器码、全部 `PT_LOAD` 的 `0x4000` 对齐、`DT_NEEDED`、签名与最终 ZIP 检查后，才写入发布暂存目录并生成 SHA-256、BLAKE3 构建标识和逐文件清单。规格见 [Android Player §1.1–1.4](designs/android-player-build.md)。
+- 本机 Rust/Cargo 均为 1.100.1，复探确认 `aarch64-linux-android` 和 `x86_64-linux-android` 都有 `libcore`、`libstd`。JDK 可指向 `%USERPROFILE%/.jdks/jbr-21.0.11`（Java 21.0.11、keytool 存在）。Android Studio 登记的 SDK 为 `F:/unity_official/Client/2022.3.62f3c1/Editor/Data/PlaybackEngines/AndroidPlayer/SDK`，API 35 与 ADB 37.0.0 可用，缺 Build-Tools 35.0.0。该 SDK 可核实的完整 NDK 为 `ndk/29.0.14206865`，相邻 Unity `NDK` 为 23.1.7779620，缺锁定的 r27c（27.2.12479018）。Gradle 缓存有 8.7 与 8.11.1，缺 8.10.2。AGP 模块 8.7.2 已缓存。两个 ABI 的 Rust target 可用，完整 APK 工具链预检可通过的 ABI 为 0。
+- `emulator -list-avds` 返回登记名 `Medium_Phone_API_37.0`。其 `abi.type=x86_64`，SDK 下配置指向的 `system-images/android-37.0/google_apis_playstore/x86_64/system.img` 缺失。独立执行 `adb devices -l` 和 `adb -s emulator-5554 shell getprop` 查到在线端点 `emulator-5554`，SDK 35、`sys.boot_completed=1`、ABI 列表 `x86_64,arm64-v8a,x86`、分辨率 1440×2560。其 ADB 控制台连接失败，登记 AVD 与该端点的对应关系未确认。
+- `cargo test --locked -q -p me-cli --lib android_apk` 通过 6 项，覆盖 ABI 入参、Gradle 属性和应用名转义、ELF 机器码和全段对齐、动态依赖白名单、ZIP 偏移／免压缩／内容校验以及 SHA-256 标准向量。
+- 离线定向夹具 `crew-build -- python tmp/docs-artifacts/subtask_c954e5bf/host_fixture.py` 使用本机 Build-Tools 36.1.0、NDK 29 和 API 35 编译 SDK Activity 与双 ABI 最小原生库，两个 ABI 各 2 个 `PT_LOAD` 均为 `0x4000`，动态依赖均为 `liblog.so,libdl.so,libc.so`，最终 `zipalign -c -P 16 -v 4` 及 10 个 STORED 条目通过。普通 `apksigner verify --verbose` 根据 APK 的 minSdk 26 只报告 V2，显式加 `--min-sdk-version 23` 验证 V1、V2 均为 true。夹具 APK 50,280 B，SHA-256 为 `ac15124d6959a5243fc65aca1e3f966ebe49d469dbca65f1f112b30c8fc256b7`。
+- **待 QA `candidate-validation`。** 在同一集成候选补齐工具链后，用 `me-cli build <project> --target android-apk --out <out> --release --abi arm64-v8a,x86_64` 验证固定 Release，复核输出目录与 manifest 指纹、双 ABI ELF、ZIP 对齐及 V1/V2。再按 §4 的 `AND-01` 至 `AND-06` 以已授权设备或可启动无头 AVD 验证安装、冷启动、恢复及坏包诊断，并验证错误码 4/5 下旧发布目录完整。风险集中在集成候选的 Rust Android 链接和锁定 Gradle 环境。
+
+## subtask_b06bdf4a · Android NativeActivity 与固定步事件
+
+- 实测回执为 Windows Player 定向离线测试 6 通过、1 个整合后事件用例未运行，`cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests` 的 11 项通过，ARM64 Debug 链接和 x86_64 类型检查退出 0。两 ABI 的运行／构建依赖树中，四组禁止依赖命中均为 0。ARM64 库位于共享 `target/aarch64-linux-android/debug/libme_android_player.so`，四个 `PT_LOAD` 段均为 `0x4000`，两个 NativeActivity 入口均已导出，SHA-256 为 `5b0b2edfca6ca7b88c041bf7b5ffbb967d93cc8416a3e20efd4eede03939de26`。
+- 实现路径为 `crates/me-android-player/`。共享接线在 `crates/me-platform` 的 APK／Save VFS、`crates/me-gpu` 与 `crates/me-render` 的移动图形和表面附件、`crates/me-audio` 与 `crates/me-asset` 的 MECOOK2R 音频、`crates/me-scene` 与 `crates/me-script` 的挂载态动画和 QuickJS。启动索引对每条文件做长度及 BLAKE3 核验。场景、脚本 VM 和 GPU 设备在 Surface 释放及重建期间保留。
+- Windows 离线检查使用 `cargo test --locked --offline -q -p me-android-player --lib`。覆盖索引缺失、格式错误、路径重复、场景缺失、相同长度篡改、长度不匹配和错误 Cook 魔数，以及 VFS 场景和 TypeScript 模块的 F0 初始化、固定步与脚本故障。便携音频检查使用 `cargo test --locked --offline -q -p me-asset --lib portable_audio_uses_raw_bounded_payload_for_each_load_type`。
+- 两个 Android 目标均须运行 `cargo check --locked --offline -q --message-format=short -p me-android-player --target <triple>`，并用 `cargo tree --locked --offline -p me-android-player --target <triple> -e normal,build` 审计缺失 `intel_tex_2`、`zstd`、`memmap2`、`tiny_http`。适用三元组为 `aarch64-linux-android` 与 `x86_64-linux-android`。交叉编译用 NDK r27c 的 clang 加 `--target=<triple>26`，链接附加 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`。QuickJS 0.15.0 的发行包缺少 Android 预生成绑定，Android 构建需通过 `LIBCLANG_PATH` 定位主机 libclang，并将 NDK 的 `--sysroot` 与 `-resource-dir` 传入 `BINDGEN_EXTRA_CLANG_ARGS`。锁表新增依赖只用于生成 QuickJS 绑定。
+- 主程序集成 `58cc7e0` 的事件实现后，执行 `cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs -- --ignored`。该用例通过挂载的含事件 Clip 检查回调发生在 `onEnable` 之后，F0 只发一次，F1 通过共享固定步派发。合入 APK 载荷侧时，音频暂存调用 `me_asset::cook_audio_portable` 生成 MECOOK2R。播放器按 `Library/AudioStreams/<guid>.mcook` 或 `Library/Cache/audio-index/<guid>.key` 解析零拷贝范围。外层 CLI 需传递上述 bindgen 环境。
+- 设备状态为 ADB 枚举到 `emulator-5554`，API 35，`sys.boot_completed=1`，ABI 顺序为 `x86_64,arm64-v8a,x86`。枚举和参数探测已完成。该设备由当前桌面模拟器提供，APK 安装、启动、挂起恢复、真实首帧及帧事件日志留 QA 的无头 Android 批次验证。应在独立的 headless emulator 或专用真机执行以下命令，记录实际 ABI 与 `MENGINE_LAUNCH_REPORT`。
+
+```powershell
+$serial = '<headless-device-serial>'
+$package = 'com.mengine.verify.canvas2d'
+$activity = "$package/com.mengine.player.MEngineActivity"
+$apk = '<signed-debug.apk>'
+adb -s $serial shell getprop ro.product.cpu.abilist
+adb -s $serial shell getprop ro.build.version.sdk
+adb -s $serial install -r -t $apk
+adb -s $serial shell am force-stop $package
+adb -s $serial logcat -c
+adb -s $serial shell am start -W -n $activity
+$playerPid = (adb -s $serial shell pidof -s $package).Trim()
+$deadline = (Get-Date).AddSeconds(5)
+do {
+    $records = adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+        Select-String 'MENGINE_LAUNCH_REPORT|AnimEvent2D.*\bstep=(0|1)\b|AnimEventSlot2D.*\bstep=(0|1)\b'
+    if (($records -match '"status":"Failed"') -or (($records -match '"status":"Ready"') -and ($records -match 'AnimEvent2D.*\bstep=1\b'))) { break }
+    Start-Sleep -Milliseconds 100
+} while ((Get-Date) -lt $deadline)
+$records
+adb -s $serial shell input keyevent KEYCODE_HOME
+Start-Sleep -Milliseconds 1500
+adb -s $serial shell am start -W -n $activity
+Start-Sleep -Milliseconds 1000
+$restoredPid = (adb -s $serial shell pidof -s $package).Trim()
+if ($restoredPid -ne $playerPid) { throw "Activity process changed from $playerPid to $restoredPid" }
+adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+    Select-String 'MENGINE_LAUNCH_REPORT|MENGINE_LIFECYCLE|AnimEvent2D.*\bstep=(0|1)\b'
+```
+
+QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应接收函数的脚本。冷启动应出现一条 `Booting`、一条 `Ready` 且 `rendered_frames >= 1`。逐行核对 F0 和 F1 接收槽各一次。恢复后 PID 相同、`surface_dropped=true`、`frame_restored=true`，呈现帧计数继续增长，F0 不重复派发。缺文件及等长篡改包在重新对齐签名后分别验证 `AssetMissing` 和 `AssetIntegrityMismatch`。
+
+## Android CLI 与动画事件载荷（`subtask_9b35278d`）
+
+- 范围为 `crates/me-cli/src/{android_build*,android_payload*,export.rs,main.rs,package_output.rs,build_cmd.rs,web_*.rs,sprite_normals/}`、CLI 定向测试及现有脚本解析依赖登记。Android 四个别名共用参数校验，启用场景和动画／脚本依赖只读预检通过后才调用打包组的 `android_apk::preflight_for_project`。随后用 `Library/AndroidCache` 暂存 `assets/mengine`，将已验证参数和载荷交给签名组装接口，在同卷事务中发布。
+- 从 `58cc7e0` 复用 Timeline／Animator 可达闭包语义，按 `2b0d06e` 的事件隔离真值覆盖未绑定槽。跟踪源字节、侧车、脚本相对依赖、兜底字体、原始 RGBA8 Sprite 与图集页，按 VFS 路径写入 BLAKE3 索引。过时 Android 脚手架的粒子和法线覆盖转入 `android_payload/tests.rs`。
+- 本轮验证命令为 `cargo check --locked -p me-cli --message-format=short`、`cargo test --locked -q -p me-cli --bin me-cli android_` 与 `python -B scripts/check-arch.py`。测试夹具在 `tmp/docs-artifacts/` 下使用自动清理的临时目录。双端 Release、设备安装和首帧归并后验证。
+- 本轮定向测试与打包组模块联编，4/4 通过。覆盖别名和 ABI 排序、逐文件原字节与摘要、损坏资产退出 3 和发布失败保留旧 APK。架构检查通过，保留基线 19 项行数软警告。
+- Android 音频待接入原始 Cook 编码。现有 `cook_audio` 写 `MECOOK02`，启动校验要求 `MECOOK2R`。在工具链预检通过的环境执行 `me-cli build <含有效WAV和AudioSource的工程> --target android-apk --debug --out <工程外目录>` 会在暂存阶段报 `AssetCookFailed` 并退出 3。桌面音频继续使用现有封装。
+
+## task_50e56739 · Android APK 生产入口与动画事件
+
+- 基线 `59977ba` 合入 WebGPU 动画事件候选 `e12af63`，再集成 Android CLI `bdfb9ce`、APK 工具链 `7d0b749` 和 NativeActivity `c2c9774`／`d21c50e`。依据 `docs/designs/android-player-build.md` §1～2 和 `docs/designs/animation-clip-events.md` §1.4。
+- `crates/me-cli/src/{android_build,android_payload,android_apk,sprite_normals}/` 接通生产构建、依赖闭包和 VFS 索引，按 ABI 验证 ELF、APK 对齐与 V1/V2 签名后原子发布。动画校验直接复用运行时解析器，音频调用共享 `cook_audio_portable`。运行入口在 `crates/me-android-player/`，使用 APK VFS 及 QuickJS 复用 F0 与固定步派发。
+- 本轮用 `cargo build --locked --offline -p me-cli` 构建 Debug CLI。定向命令为 `crew-build -- <CLI> build <隔离夹具> --target android-apk --debug --abi arm64-v8a,x86_64 --out <发布目录>`、`cargo test --locked --offline -q -p me-cli android_`、`cargo test --locked --offline -q -p me-android-player --lib`。产物解包、退出码、设备覆盖和指纹记录至 `tmp/docs-artifacts/testing-batches/android-player-build/task_50e56739/`。固定 Release 和三端批次回归交 `task_51e958a6`。

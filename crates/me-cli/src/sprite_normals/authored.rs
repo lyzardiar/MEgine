@@ -3,11 +3,11 @@
 mod motions;
 mod particles;
 
-use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
+use me_asset::{SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
-use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
+use me_scene::animation_2d::AnimationDriver2D;
 use me_scene::{load_scene_bin, load_scene_ron};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -15,12 +15,15 @@ pub(crate) struct AuthoredSprites {
     pub(crate) scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     pub(super) keys: BTreeSet<SpriteKey>,
-    pub(super) motions: BTreeSet<String>,
-    pub(crate) animation_sources: BTreeSet<String>,
+    pub(crate) motions: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
 }
 
 impl AuthoredSprites {
+    pub(crate) fn animation_payload_files(&self) -> Vec<String> {
+        self.motions.iter().flat_map(|path| [path.clone(), format!("{path}.meta")]).collect()
+    }
+
     pub(crate) fn collect(project: &Path, sprites: &SpriteAssetIndex) -> Result<Self, String> {
         Self::collect_impl(project, sprites, true)
     }
@@ -53,17 +56,17 @@ impl AuthoredSprites {
         {
             paths.insert(startup.clone());
         }
-        Self::collect_from(project, sprites, scene_dir, startup, paths, false)
+        Self::collect_from(project, sprites, scene_dir, startup, paths, false, require_startup_scene)
     }
 
     pub(crate) fn collect_for_web(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, paths: &[PathBuf]) -> Result<Self, String> {
         let mount = me_project::asset_mount(project);
         let scene_dir = mount.strip_prefix(project).expect("asset mount inside project").join("scenes");
-        Self::collect_from(project, sprites, scene_dir, startup.into(), paths.iter().cloned(), true)
+        Self::collect_from(project, sprites, scene_dir, startup.into(), paths.iter().cloned(), true, true)
     }
 
-    fn collect_from(project: &Path, sprites: &SpriteAssetIndex, scene_dir: PathBuf, startup: PathBuf, paths: impl IntoIterator<Item = PathBuf>, web: bool) -> Result<Self, String> {
-        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new() };
+    fn collect_from(project: &Path, sprites: &SpriteAssetIndex, scene_dir: PathBuf, startup: PathBuf, paths: impl IntoIterator<Item = PathBuf>, web: bool, for_build: bool) -> Result<Self, String> {
+        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
         let mut world = World::new();
         let mut drivers = Vec::new();
         for path in paths {
@@ -92,10 +95,20 @@ impl AuthoredSprites {
             }
         }
         if !drivers.is_empty() {
-            if web { authored.collect_web_motions(project, sprites, &mut world, &drivers)?; }
-            else { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
+            authored.collect_motions(project, sprites, &mut world, &drivers, for_build)
+                .map_err(|error| format!("AnimationAssetPreflightFailed: {error}"))?;
         }
         Ok(authored)
+    }
+
+    pub(super) fn validate_pixels(&self, sprites: &SpriteAssetIndex) -> Result<(), String> {
+        for &guid in &self.required {
+            let source = sprites.resolve(Some(guid), "").map_err(|error| error.to_string())?;
+            if !self.motions.contains(&source.relative) {
+                motions::validate_pixels(&source.path).map_err(|error| format!("{}: {error}", source.relative))?;
+            }
+        }
+        Ok(())
     }
 
     fn collect_reference(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str, slice: u32, required: bool) -> Result<(), String> {
@@ -122,35 +135,6 @@ impl AuthoredSprites {
         if (guid.is_some() || !path.is_empty()) && let Ok(source) = index.resolve(guid, path) { self.required.insert(source.meta.guid); }
     }
 
-    fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
-        let animations = AnimationAssets2D::load(world, project)?;
-        for reference in animations.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
-            self.add(sprites, source, reference.slice_id).map_err(context)?;
-        }
-        let index = AnimationAssetIndex::scan(project)?;
-        let mut include = |guid, hint: &str, importer| {
-            if let Ok(path) = index.resolve(guid, hint, importer) && let Ok(relative) = path.strip_prefix(project) {
-                self.motions.insert(relative.to_string_lossy().replace('\\', "/"));
-            }
-        };
-        for driver in drivers {
-            match driver {
-                AnimationDriver2D::Unassigned => {}
-                AnimationDriver2D::Timeline(clip) => include(clip.guid, &clip.path, ImporterKind::Animation2DClip),
-                AnimationDriver2D::Animator(controller) => {
-                    include(controller.guid, &controller.path, ImporterKind::AnimatorController);
-                    if let Ok(controller) = animations.controller(controller) {
-                        for clip in controller.states.iter().filter_map(|state| state.motion_2d.as_ref()).filter(|clip| animations.clip(clip).is_ok()) {
-                            include(clip.guid, &clip.path, ImporterKind::Animation2DClip);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 pub(crate) fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {

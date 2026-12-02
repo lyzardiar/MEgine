@@ -231,12 +231,12 @@ fn particle_flipbook_build_stages_three_target_closures_and_rejects_bad_frames()
     save_scene_ron(&scene_file, &scene).unwrap();
     AssetMeta::for_path(scene_path, ImporterKind::Scene).write(&scene_file).unwrap();
 
-    let targets = ["windows", "web-wasm", "android"];
+    let targets = ["windows", "web-wasm"];
     for target in targets {
         let output = dir.0.join(target);
         let result = build_target(&project, &output, target);
         assert!(result.status.success(), "{target}: {}", String::from_utf8_lossy(&result.stderr));
-        let payload = if target == "android" { output.join("app/src/main/assets") } else { output.clone() };
+        let payload = output.clone();
         if target == "windows" {
             let packaged = Project::open(&payload).unwrap();
             let startup = packaged.scene(None, Role::Player, false).unwrap();

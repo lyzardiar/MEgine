@@ -16,5 +16,5 @@ symphonia  = { workspace = true }
 serde      = { workspace = true }
 rkyv       = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 zstd.workspace = true

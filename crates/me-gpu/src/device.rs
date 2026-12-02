@@ -56,6 +56,26 @@ impl GpuDevice {
         Self::init_with_instance(create_instance(config), config, None).await
     }
 
+    #[cfg(target_os = "android")]
+    pub fn new_for_android_surface(config: GpuDeviceConfig, window: Arc<winit::window::Window>) -> Result<(Arc<Self>, wgpu::Surface<'static>), GpuError> {
+        let open = |backend, window| pollster::block_on(async {
+            let instance = instance_for_backends(backend);
+            let surface = instance.create_surface(window).map_err(|error| GpuError::Surface(error.to_string()))?;
+            let gpu = Self::init_with_instance(instance, config, Some(&surface)).await?;
+            Ok((gpu, surface))
+        });
+        match open(wgpu::Backends::VULKAN, Arc::clone(&window)) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                tracing::warn!(%error, "Android Vulkan unavailable; trying GLES");
+                open(wgpu::Backends::GL, window).map_err(|gl| match (&error, &gl) {
+                    (GpuError::RequestDevice(_), GpuError::NoAdapter | GpuError::Surface(_)) => error,
+                    _ => gl,
+                })
+            }
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_for_surface(
         config: GpuDeviceConfig,
@@ -104,16 +124,22 @@ impl GpuDevice {
         }.map_err(|_| GpuError::NoAdapter)?;
 
         let info = adapter.get_info();
+        let mobile = cfg!(target_os = "android");
+        let mobile_gl = mobile && info.backend == wgpu::Backend::Gl;
+        if mobile && compatible_surface.is_some_and(|surface| surface.get_capabilities(&adapter).formats.is_empty()) {
+            return Err(GpuError::NoAdapter);
+        }
         let avail = adapter.features();
         let adapter_limits = adapter.limits();
 
-        let want_bindless = !browser && avail.contains(wgpu::Features::TEXTURE_BINDING_ARRAY);
-        let want_non_uniform = !browser && avail.contains(
+        let want_non_uniform = !browser && !mobile_gl && avail.contains(
             wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING,
         );
-        let want_bc = !browser && avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
-        let want_ts = !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
-        let want_mdi = !browser && avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
+        let want_bindless = !browser && !mobile_gl && (!mobile || want_non_uniform)
+            && avail.contains(wgpu::Features::TEXTURE_BINDING_ARRAY);
+        let want_bc = !browser && !mobile && avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let want_ts = !mobile_gl && !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
+        let want_mdi = !browser && !mobile_gl && avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
         let mut required_features = wgpu::Features::empty();
         if want_bindless {
@@ -136,14 +162,16 @@ impl GpuDevice {
         let max_binding_array = if want_bindless {
             adapter_limits
                 .max_sampled_textures_per_shader_stage
+                .min(if mobile { adapter_limits.max_binding_array_elements_per_shader_stage } else { 4096 })
                 .min(4096)
-        } else if browser {
+        } else if browser || mobile {
             1
         } else {
             16
         };
 
-        let mut required_limits = if browser { webgpu_limits(&adapter_limits) } else { wgpu::Limits {
+        let mut required_limits = if mobile { android_limits(&adapter_limits) }
+        else if browser { webgpu_limits(&adapter_limits) } else { wgpu::Limits {
             max_texture_dimension_2d: adapter_limits.max_texture_dimension_2d.min(8192),
             max_texture_array_layers: adapter_limits.max_texture_array_layers.min(512),
             max_storage_buffer_binding_size: adapter_limits
@@ -202,7 +230,20 @@ impl GpuDevice {
 }
 
 fn create_instance(config: GpuDeviceConfig) -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor { backends: select_backends(config), ..wgpu::InstanceDescriptor::new_without_display_handle() })
+    instance_for_backends(select_backends(config))
+}
+
+fn instance_for_backends(backends: wgpu::Backends) -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() })
+}
+
+fn android_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    wgpu::Limits {
+        max_texture_dimension_2d: 8192,
+        max_storage_buffer_binding_size: 128 << 20,
+        max_buffer_size: 256 << 20,
+        ..wgpu::Limits::downlevel_defaults().using_resolution(adapter.clone()).using_alignment(adapter.clone())
+    }.or_worse_values_from(adapter)
 }
 
 fn webgpu_limits(adapter: &wgpu::Limits) -> wgpu::Limits {

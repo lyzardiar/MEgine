@@ -25,6 +25,8 @@ struct BuildManifest<'a> {
     textures_cooked: usize,
     meshes_cooked: usize,
     total_triangles: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    animation_assets: Vec<String>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -130,11 +132,9 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
     let scene_dir = payload.authored.scene_dir.as_path();
-    for sub in [scene_dir, Path::new("scripts")] {
-        let src = project_dir.join(sub);
-        if src.exists() {
-            copy_dir_recursive(&src, &out_dir.join(sub), &BTreeSet::new())?;
-        }
+    copy_scene_assets(&project_dir.join(scene_dir), &out_dir.join(scene_dir))?;
+    if project_dir.join("scripts").is_dir() {
+        copy_dir_recursive(&project_dir.join("scripts"), &out_dir.join("scripts"), &BTreeSet::new())?;
     }
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
@@ -203,6 +203,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         textures_cooked: summary.textures_cooked,
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
+        animation_assets: payload.authored.animation_payload_files(),
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
@@ -213,6 +214,23 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         .map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, ron_str).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+fn copy_scene_assets(source: &Path, output: &Path) -> Result<(), String> {
+    if !source.is_dir() { return Ok(()); }
+    for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !me_project::asset_entry_visible(&entry) { continue; }
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let target = output.join(entry.file_name());
+        if kind.is_dir() {
+            copy_scene_assets(&path, &target)?;
+        } else if kind.is_file() && [".mscene", ".mscene.bin", ".mscene.ron"].iter().any(|suffix| is_scene_file(&path, suffix)) {
+            copy_asset_with_meta(&path, &target)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Result<(), String> {

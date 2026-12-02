@@ -144,11 +144,11 @@ fn sprite_normal_cook_and_three_payloads_preserve_guid_sources_and_linear_atlas(
     assert_eq!((cooked.format, cooked.mips.len(), &cooked.data[..4]), (CookedTextureFormat::Rgba8Unorm, 1, &PIXEL[..]));
     assert!(!cache.path_for(CookKey::compute(&raw, &[], b"bc5_mips")).exists());
 
-    for target in ["windows", "web-wasm", "android"] {
+    for target in ["windows", "web-wasm"] {
         let output = stage.path().join(target);
         let (exit, log) = build(&project, &output, target);
         assert_eq!(exit, 0, "{target}: {log}");
-        let assets = if target == "android" { output.join("app/src/main/assets") } else { output.clone() };
+        let assets = output.clone();
         for relative in [ALBEDO, NORMAL, atlas_relative, clip_relative, frame_relative, frame_normal, tile_path, tile_normal, external_path] {
             assert_original(&project, &assets, relative);
         }

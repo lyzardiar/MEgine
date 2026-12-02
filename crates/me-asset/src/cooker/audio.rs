@@ -102,6 +102,11 @@ pub fn load_cooked_audio_header(path: &Path) -> Result<CookedAudioClip, AssetErr
     envelope::load(path)
 }
 
+/// Read a portable audio archive header from an already verified, bounded APK entry.
+pub fn read_portable_audio_header(input: &mut impl Read, len: u64) -> Result<(AudioClipHeader, u64), AssetError> {
+    envelope::read_mobile_header(input, len)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioProbe {
     pub source_format: AudioSourceFormat,
@@ -164,9 +169,10 @@ impl Source {
         }
     }
 
-    fn key(&mut self, meta: &AssetMeta) -> Result<CookKey, AssetError> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn key(&mut self, meta: &AssetMeta, portable: bool) -> Result<CookKey, AssetError> {
         let mut tag = [0; 27];
-        tag[..8].copy_from_slice(b"audio_v1");
+        tag[..8].copy_from_slice(if portable { b"audio_r1" } else { b"audio_v1" });
         tag[8..24].copy_from_slice(meta.guid.as_bytes());
         tag[24] = match meta.audio.load_type { AudioLoadType::DecompressOnLoad => 0, AudioLoadType::CompressedInMemory => 1, AudioLoadType::Streaming => 2 };
         tag[25] = u8::from(meta.audio.force_to_mono);
@@ -199,7 +205,7 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
 }
 
 /// Validate, cook, and publish a first-time sidecar. Authored sidecar bytes are preserved on reimport.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
     let mut source = Source::open(path)?;
     let sidecar = AssetMeta::sidecar_path(path);
@@ -210,7 +216,7 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
         meta.audio = AudioImportSettings::for_source(layout.frames, layout.rate);
         meta
     });
-    let (key, clip) = cook_source(cache, &mut source, &meta)?;
+    let (key, clip) = cook_source(cache, &mut source, &meta, false)?;
     if existing.is_none() && let Err(err) = me_project::atomic_ron(&sidecar, &meta, false) {
         if let Some(saved) = read_sidecar(path, relative)? {
             let clip = cook_audio(cache, path, &saved)?;
@@ -223,9 +229,17 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
 }
 
 /// Cook with supplied settings. Callers that author settings own the sidecar write.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
-    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta)?;
+    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, false)?;
+    crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
+    Ok(clip)
+}
+
+/// Cook MECOOK2R audio for packages whose runtime uses bounded raw PCM and Vorbis readers.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub fn cook_audio_portable(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
+    let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, true)?;
     crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
     Ok(clip)
 }
@@ -240,23 +254,23 @@ pub(crate) fn read_sidecar(path: &Path, relative: &str) -> Result<Option<AssetMe
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta) -> Result<(CookKey, CookedAudioClip), AssetError> {
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portable: bool) -> Result<(CookKey, CookedAudioClip), AssetError> {
     if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) {
         return Err(decode_error("invalid audio sidecar GUID or importer"));
     }
     let layout = source.layout();
-    let (encoding, compression) = payload_format(layout.source_format, meta.audio.load_type);
+    let (encoding, compression) = payload_format(layout.source_format, meta.audio.load_type, portable);
     let channels = if meta.audio.force_to_mono { 1 } else { layout.channels };
     let frame_bytes = u64::from(channels) * 4;
     let raw_bytes = layout.frames.checked_mul(frame_bytes).ok_or_else(|| decode_error("audio frame count overflow"))?;
-    if compression == AudioPayloadCompression::Zstd && raw_bytes > MAX_DECOMPRESSED_BYTES {
+    if meta.audio.load_type == AudioLoadType::DecompressOnLoad && raw_bytes > MAX_DECOMPRESSED_BYTES {
         return Err(decode_error("DecompressOnLoad PCM exceeds 256 MiB"));
     }
     if let Format::Ogg(ogg) = &source.format { ogg.check_backing_limits(meta.audio.load_type)?; }
-    let key = source.key(meta)?;
+    let key = source.key(meta, portable)?;
     let target = cache.path_for(key);
-    if let Ok(clip) = load_cooked_audio_header(&target)
+    if let Ok(clip) = envelope::load_with_format(&target, portable)
         && clip.header.guid == meta.guid && clip.header.load_type == meta.audio.load_type
         && clip.header.force_to_mono == meta.audio.force_to_mono && clip.header.preload_audio_data == meta.audio.preload_audio_data
     {
@@ -264,7 +278,7 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta) -> Resu
     }
 
     let (_temporary, mut payload) = envelope::stage(cache.root())?;
-    let mut writer = PcmWriter::new(layout.channels, channels, encoding, compression == AudioPayloadCompression::None);
+    let mut writer = PcmWriter::new(layout.channels, channels, encoding, meta.audio.load_type != AudioLoadType::DecompressOnLoad);
     let (setup_len, seek_table) = if encoding == AudioPayloadEncoding::OggVorbis {
         source.decode(|samples| writer.consume(samples, &mut io::sink()))?;
         source.file.rewind()?;
@@ -291,24 +305,24 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta) -> Resu
         payload_byte_len: payload.stream_position()?, ogg_setup_byte_len: setup_len, seek_table,
     };
     payload.rewind()?;
-    Ok((key, envelope::publish(&target, header, &mut payload)?))
+    Ok((key, envelope::publish(&target, header, &mut payload, portable)?))
 }
 
 fn peak_dbfs(peak: f32) -> f32 { if peak <= 1.0e-6 { -120.0 } else { 20.0 * peak.log10() } }
 
-fn payload_format(source: AudioSourceFormat, load: AudioLoadType) -> (AudioPayloadEncoding, AudioPayloadCompression) {
+fn payload_format(source: AudioSourceFormat, load: AudioLoadType, portable: bool) -> (AudioPayloadEncoding, AudioPayloadCompression) {
     use AudioPayloadEncoding::*;
     let encoding = match (source, load) {
-        (_, AudioLoadType::DecompressOnLoad) => return (PcmF32Le, AudioPayloadCompression::Zstd),
+        (_, AudioLoadType::DecompressOnLoad) => return (PcmF32Le, if portable { AudioPayloadCompression::None } else { AudioPayloadCompression::Zstd }),
         (AudioSourceFormat::OggVorbisI, _) => OggVorbis,
-        (_, AudioLoadType::CompressedInMemory) => ZstdChunkedPcmI16Le,
+        (_, AudioLoadType::CompressedInMemory) => if portable { PcmI16Le } else { ZstdChunkedPcmI16Le },
         (AudioSourceFormat::WavPcmU8 | AudioSourceFormat::WavPcmS16Le, AudioLoadType::Streaming) => PcmI16Le,
         (_, AudioLoadType::Streaming) => PcmF32Le,
     };
     (encoding, AudioPayloadCompression::None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 struct PcmWriter {
     source_channels: usize,
     channels: usize,
@@ -321,7 +335,7 @@ struct PcmWriter {
     raw: Vec<u8>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl PcmWriter {
     fn new(source: u16, effective: u16, encoding: AudioPayloadEncoding, indexed: bool) -> Self {
         Self { source_channels: usize::from(source), channels: usize::from(effective), encoding, indexed, peak: 0., frame: 0,

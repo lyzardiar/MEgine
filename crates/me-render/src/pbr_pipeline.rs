@@ -52,8 +52,15 @@ pub struct SceneRenderer {
 }
 
 impl SceneRenderer {
+    /// Drop surface-size attachments while retaining pipelines and uploaded assets.
+    pub fn release_frame_targets(&mut self) {
+        self.pool = TransientTexturePool::new();
+        self.bloom_pyramid = None;
+        self.frame_2d.release_frame_targets();
+    }
+
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
-        let (vb_cap, ib_cap) = if cfg!(target_arch = "wasm32") {
+        let (vb_cap, ib_cap) = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
             let limit = gpu.device.limits().max_buffer_size;
             ((64 * 1024 * 1024).min(limit), (32 * 1024 * 1024).min(limit))
         } else if gpu.caps.is_software {
