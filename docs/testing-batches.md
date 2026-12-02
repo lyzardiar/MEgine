@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D 复合碰撞体｜静态并集与固定步运行时（`task_18adf617`）
+
+- `95f223a` 随 `443f42b` 合入，包含并集 `30c1565`、固定步 `5638745` 和定向用例 `ec7fdf0`。试合并后的物理源码及锁文件与实测候选一致。
+- `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- world2d::composite_tests::composite_fixed_step_co_01_through_06 --exact --ignored --nocapture` 首轮退出 101，10 场景通过、1 失败，CO-06 固定步 3 缺少 Tilemap Exit。修正末步传感器复核后同命令退出 0，1 个测试内的 11 个场景通过。覆盖 210 步过缝、空凹域及孔、离散岛去重、双向掩码、换代清除旧句柄，以及矩形块和轮廓块与复合组之间的同一步 Enter／Exit。 [首轮失败](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06-initial.log) · [通过日志](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06.log)
+- 追加的制作人几何定向检查在排队时取消。正式 Release Editor／Player、CO-07 作者及旧档对照和受影响的独立 Collider、Polygon、Tilemap 回归待 `task_acd90f7f` 合入后交 `task_a8ed49a2`。 [复合碰撞体规格 §5～6](designs/composite-collider-2d.md#5-共用双端固定步验收)
+
 ## 静态网格 LODGroup｜计数夹具与旧档基线（`task_6a27efd2`）
 
 - `75c69eea4` 随 `2e8fc51` 合入。`python -B scripts/generate-static-mesh-lod.py` 退出 0，三档 GLB 及 sidecar 的指纹一致，实有 120／48／12 三角和 360／144／36 索引。LD-01～04 的公式对账为 23 帧、25 个视图样本，覆盖双视口反序、精确阈值、镜像与 Resize。QA 的 `cargo test --locked --offline -q -p me-asset --test static_mesh_lod_fixtures --message-format=short` 退出 0，1 通过、0 失败。 [夹具校验](../tmp/docs-artifacts/static-mesh-lod-group/task_6a27efd2/fixtures.log) · [相机输入](../assets/static-mesh-lod-group/camera-script.json)
