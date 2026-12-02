@@ -25,7 +25,7 @@ impl CanvasRuntime {
             let consumed = modal.consumed;
             let changed = self.apply_dropdown(world, modal);
             if consumed {
-                if changed && let Some(view) = view { self.layout_frame(world, view); }
+                if changed && let Some(view) = view { self.relayout(world, view); }
                 return CanvasPointerEvent { sample, consumed: true, layout_changed: changed, ..RoutedPointer::default().cancel_event(view_id, sample, None, CanvasCancelReason::Host) };
             }
         }
@@ -170,7 +170,7 @@ impl CanvasRuntime {
                 event.layout_changed |= layout_changed;
             }
         }
-        if event.layout_changed && let Some(view) = view { self.layout_frame(world, view); }
+        if event.layout_changed && let Some(view) = view { self.relayout(world, view); }
         if let Some(target) = scroll_target { event.scroll = self.store_scroll_position(world, target.receiver.entity); }
         event
     }

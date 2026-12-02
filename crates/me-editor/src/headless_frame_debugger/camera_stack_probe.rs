@@ -1,0 +1,122 @@
+//! Replay a scene through the Editor Game routing and offscreen presentation.
+
+use super::{Editor, Result, require, write_ron};
+use crate::{game_input::{GameViewportMetrics, game_viewport_metrics}, keyboard::EditorKeyInput};
+use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_platform::KeyCode;
+use me_render::frame_debugger::PreviewOptions;
+use me_ui::{DockNode, DockTab, UiRect, UiStyle, UiTree, WidgetKind};
+use me_ui_bridge::{CanvasRuntime, canvas_replay::{CanvasEvent, KeyPhase}, canvas_stack_probe::{CameraStackProbe, snapshot}};
+use std::{fs, path::Path};
+use winit::keyboard::KeyCode as NativeKey;
+
+pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
+    let index = args.iter().position(|arg| arg == "--canvas-stack-probe")?;
+    Some((|| {
+        require(args.iter().any(|arg| arg == "--nographics"), "--canvas-stack-probe requires --nographics")?;
+        let Some([project, scene, width, height, script, output]) = args.get(index + 1..index + 7) else {
+            return Err("expected --canvas-stack-probe <project> <scene> <width> <height> <script> <output directory>".into());
+        };
+        let replay_step = args.iter().position(|arg| arg == "--replay-step").map(|index| -> Result<usize> {
+            Ok(args.get(index + 1).ok_or("expected --replay-step <index>")?.parse()?)
+        }).transpose()?;
+        let debug = args.iter().any(|arg| arg == "--frame-debug-capture") || replay_step.is_some();
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps"),
+            ..Default::default() })?;
+        let mut editor = Editor::new(gpu, std::path::absolute(project)?);
+        editor.load(scene)?;
+        editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+        run(&mut editor, [width.parse()?, height.parse()?], Path::new(script), Path::new(output), debug, replay_step)
+    })())
+}
+
+fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug: bool, replay_step: Option<usize>) -> Result {
+    let source = fs::read_to_string(script)?;
+    let probe: CameraStackProbe = ron::from_str(source.trim_start_matches('\u{feff}'))?;
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
+    editor.state.dock.maximized = None;
+    editor.state.game_window_focus(&mut editor.app, true);
+    let (mut slot, mut tree) = game_slot(editor, size);
+    for (index, frame) in probe.frames.into_iter().enumerate() {
+        let events = frame.events(script)?;
+        if !frame.before.is_empty() {
+            for edit in frame.before { edit.apply(&mut editor.app.world)?; }
+            editor.state.sync_game_slot(&mut editor.app, slot);
+        }
+        let mut dt = 0.0;
+        for event in events {
+            match event {
+                CanvasEvent::Resize(w, h) => { (slot, tree) = game_slot(editor, [w, h]); }
+                CanvasEvent::Dpi(dpi_scale) => {
+                    let metrics = game_viewport_metrics(&editor.app.world);
+                    editor.app.world.insert_resource(GameViewportMetrics { dpi_scale, ..metrics });
+                    editor.state.sync_game_slot(&mut editor.app, slot);
+                }
+                CanvasEvent::Pointer(action, Some(position)) => {
+                    editor.state.game_pointer(&tree, position, action);
+                    editor.state.flush_game_pointer(&mut editor.app);
+                }
+                CanvasEvent::Key { key, phase, modifiers } => {
+                    let code = Some(native_key(key)?);
+                    let mut edge = |pressed, repeat| editor.controls.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text: None },
+                        modifiers, &mut editor.state, &mut editor.app);
+                    match phase {
+                        KeyPhase::Tap => { edge(true, false); edge(false, false); }
+                        KeyPhase::Down => { edge(true, false); }
+                        KeyPhase::Repeat => { edge(true, true); }
+                        KeyPhase::Up => { edge(false, false); }
+                    }
+                }
+                CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
+                CanvasEvent::FocusLost => editor.state.game_window_focus(&mut editor.app, false),
+                _ => return Err("unsupported Editor camera stack probe event".into()),
+            }
+        }
+        editor.state.flush_game_input_frame(&mut editor.app, dt, &[], None);
+        for entry in editor.state.console_logs.drain(..) {
+            if let Some(reason) = entry.message.strip_prefix("Canvas pointer canceled in Game: Some(").and_then(|reason| reason.strip_suffix(')')) {
+                println!("Canvas cancel: reason={}", if reason == "ViewUnavailable" { "ZeroViewport" } else { reason });
+            }
+        }
+        let size = editor.app.world.resource::<CanvasRuntime>().frame().view().map_or([0; 2], |view| view.viewport.target_size);
+        println!("Canvas stack: {}", snapshot(&mut editor.app.world, size, index + 1));
+        if !size.contains(&0) { editor.app.tick_fixed_once(); }
+    }
+    if slot.width == 0.0 || slot.height == 0.0 { return Ok(()); }
+    fs::create_dir_all(output)?;
+    editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?.save(output.join("game.png"))?;
+    if debug {
+        let mut capture = editor.compositor.freeze_game_capture(&mut editor.app, &mut editor.state, slot)?;
+        let last = capture.report().events.len().checked_sub(1).ok_or("frame debugger reported no events")?;
+        let step = replay_step.unwrap_or(last);
+        require(step <= last, format!("--replay-step {step} is out of range (valid steps 0..={last})"))?;
+        let view = capture.replay(&editor.gpu, &mut editor.compositor.scene_renderer, None, step, PreviewOptions::default())?;
+        let rgba = capture.preview().read_rgba8(&editor.gpu)?;
+        image::save_buffer(output.join("preview.png"), &rgba, view.texture().width(), view.texture().height(), image::ColorType::Rgba8)?;
+        write_ron(&output.join("report.ron"), capture.report())?;
+    }
+    Ok(())
+}
+
+fn game_slot(editor: &mut Editor, [width, height]: [u32; 2]) -> (UiRect, UiTree) {
+    let slot = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
+    let mut tree = UiTree::new();
+    let root = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },
+        UiStyle { width: Some(slot.width), height: Some(slot.height), corner_radius: 0.0, ..Default::default() });
+    tree.set_root(root);
+    tree.compute_layout(slot.width, slot.height);
+    editor.state.sync_game_slot(&mut editor.app, slot);
+    (slot, tree)
+}
+
+fn native_key(key: KeyCode) -> Result<NativeKey> {
+    Ok(match key {
+        KeyCode::Backspace => NativeKey::Backspace,
+        KeyCode::Tab => NativeKey::Tab,
+        KeyCode::Enter => NativeKey::Enter,
+        KeyCode::Space => NativeKey::Space,
+        KeyCode::Escape => NativeKey::Escape,
+        _ => return Err(format!("unsupported Editor camera stack probe key {key:?}").into()),
+    })
+}
