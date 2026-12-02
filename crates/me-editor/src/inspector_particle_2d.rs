@@ -8,6 +8,8 @@ mod curve;
 pub(crate) mod fields;
 #[path = "inspector_particle_2d_flipbook.rs"] mod flipbook;
 #[path = "inspector_particle_2d_flipbook_actions.rs"] pub(crate) mod flipbook_actions;
+#[path = "inspector_particle_2d_sub_emitters.rs"]
+mod sub_emitters;
 #[path = "inspector_particle_2d_ui.rs"]
 mod ui;
 #[cfg(test)]
@@ -38,12 +40,12 @@ const COLOR: &str = "Particle2DStartColor";
 const GRADIENT: &str = "Particle2DGradientColor";
 const LIGHT_MODE_LIT: &str = "Particle2DLightMode_Lit";
 const LIGHT_MODE_UNLIT: &str = "Particle2DLightMode_Unlit";
-const FOLDS: [&str; 8] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering"];
+const FOLDS: [&str; 9] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering", "SubEmitters"];
 
 pub(crate) use ui::build;
 
 pub(crate) struct Inspector {
-    folds: [bool; 8],
+    folds: [bool; FOLDS.len()],
     collision: collision::State,
     flipbook: flipbook_actions::State,
     pub(crate) frame_assets: flipbook_actions::FrameAssets,
@@ -65,7 +67,7 @@ pub(crate) struct Inspector {
 impl Default for Inspector {
     fn default() -> Self {
         Self {
-            folds: [true, true, true, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
+            folds: [true, true, true, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
             issue: None, focus: None, order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
             scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
         }
@@ -139,6 +141,7 @@ fn change(state: &mut EditorState, app: &mut App, label: &str, edit: impl FnOnce
 
 pub(crate) fn discard(state: &mut EditorState) {
     collision::discard(state);
+    sub_emitters::dismiss_picker(state);
     fields::cancel(state);
     clear_color(state);
     let inspector = &mut state.particle_inspector;
@@ -183,7 +186,8 @@ fn choices(id: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEntry>> {
+pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
+    if let Some(entries) = sub_emitters::picker_entries(state, app, id) { return Some(entries); }
     if id == MENU {
         return Some(vec![item_ex("Particle2DReset", None, "Reset", "", !state.is_playing, false),
             item_ex("Particle2DRemove", None, "Remove Component", "", !state.is_playing, false)]);
@@ -236,6 +240,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     if particle_2d_ops::handle(name, state, app) { return true; }
     let pick = name.strip_prefix("CanvasPick_Particle2D").and_then(|_| name.strip_prefix("CanvasPick_")?.rsplit_once('_'));
     if let Some((field, value)) = pick {
+        if sub_emitters::select(state, app, field, value) { return true; }
         if editable(state, app) { if field == crate::particle_prefab::PICKER { crate::particle_prefab::select(state, app, value); } else if field.starts_with(flipbook_actions::PREFIX) { flipbook_actions::select(state, app, field, value); } else { select_option(state, app, field, value); } }
         return true;
     }
@@ -295,7 +300,7 @@ fn open_picker(state: &mut EditorState, name: &str) {
 }
 
 fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut App) {
-    if collision::command(name, state, app) { return; }
+    if collision::command(name, state, app) || sub_emitters::command(name, state, app) { return; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) {
         fields::begin(field, state, app);
     } else if choices(name).is_some() || name == SPRITE {
@@ -485,6 +490,7 @@ fn pointer_end(state: &mut EditorState, cancel: bool) -> bool {
 pub(crate) fn window_unfocus(state: &mut EditorState, app: &mut App) {
     collision::end_drag(state, app, true);
     collision::popup::dismiss(state);
+    sub_emitters::dismiss_picker(state);
     if !fields::end_scrub(state, app, true) { pointer_end(state, true); }
     fields::finish(state, app, false);
 }

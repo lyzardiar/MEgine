@@ -158,6 +158,7 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
     if let Some(key) = field.strip_prefix("collision.") { return super::collision::read(value.collision, key); }
+    if let Some(slot) = super::sub_emitters::count_field(field) { return slot.editable_binding(value).map(|binding| binding.count.to_string()); }
     let format = |v: f32| v.to_string();
     Some(match field {
         CYCLES => if let Mode::OverLifetime { cycles } = value.flipbook.mode { cycles.to_string() } else { return None; },
@@ -191,6 +192,12 @@ fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
 fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
     if let Some(key) = field.strip_prefix("collision.") { return super::collision::assign(&mut value.collision, field, key, raw); }
     let stale = || Issue::new(field, "the field is no longer available");
+    if let Some(slot) = super::sub_emitters::count_field(field) {
+        let mut binding = slot.editable_binding(value).ok_or_else(stale)?;
+        binding.count = parse(field, raw, "enter an integer from 1 to 64")?;
+        *slot.binding_mut(value) = Some(binding);
+        return Ok(());
+    }
     let float = || parse_f32(field, raw);
     let double = || parse_f64(field, raw);
     let unsigned = || parse::<u32>(field, raw, "enter an integer from 0 to 4294967295");
