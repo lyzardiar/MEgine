@@ -14,13 +14,22 @@ pub struct PrefabAssetLocation {
 impl PrefabAssetLocation {
     /// Snapshot the authoring pair for a conditional update of the existing asset.
     pub fn read_for_apply(&self) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+        self.read_revision_inner(true)
+    }
+
+    /// Capture a dependency fingerprint even when the dependency is read-only.
+    pub fn read_revision(&self) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+        self.read_revision_inner(false)
+    }
+
+    fn read_revision_inner(&self, writable: bool) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
         let sidecar = AssetMeta::sidecar_path(&self.path);
         for path in [&self.path, &sidecar] {
             let metadata = std::fs::symlink_metadata(path)?;
             if !metadata.is_file() || file::is_link(&metadata) {
                 return Err(std::io::Error::new(ErrorKind::InvalidInput, format!("{}: expected a regular file", path.display())));
             }
-            if path == &self.path && metadata.permissions().readonly() {
+            if writable && path == &self.path && metadata.permissions().readonly() {
                 return Err(std::io::Error::new(ErrorKind::PermissionDenied, format!("{}: source is read-only", path.display())));
             }
         }
@@ -35,13 +44,18 @@ impl PrefabAssetLocation {
 
     /// Replace only the Prefab payload, after checking the confirmed source and sidecar again.
     pub fn replace_for_apply(&self, expected: &(Vec<u8>, Vec<u8>), bytes: &[u8]) -> std::io::Result<()> {
+        self.replace_for_apply_checked(expected, bytes, || Ok(()))
+    }
+
+    /// Recheck dependencies immediately before publication, under the same lock as ordinary Apply.
+    pub fn replace_for_apply_checked(&self, expected: &(Vec<u8>, Vec<u8>), bytes: &[u8], recheck: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
         static APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _write = APPLY.lock().map_err(|_| std::io::Error::other("Prefab publication lock is poisoned"))?;
         file::atomic_replace(&self.path, bytes, || {
             if self.read_for_apply()? != *expected {
                 return Err(std::io::Error::new(ErrorKind::AlreadyExists, "Prefab source or sidecar changed"));
             }
-            Ok(())
+            recheck()
         })
     }
 }
@@ -64,6 +78,7 @@ pub enum PrefabIndexError {
 #[derive(Clone, Default)]
 pub struct PrefabAssetIndex {
     flat: bool,
+    project: PathBuf,
     paths: BTreeMap<String, Result<PrefabAssetLocation, PrefabIndexError>>,
     guids: BTreeMap<AssetGuid, Vec<String>>,
 }
@@ -71,7 +86,7 @@ pub struct PrefabAssetIndex {
 impl PrefabAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, PrefabIndexError> {
         let (flat, files) = project_asset_files(project).map_err(|err| invalid(err.to_string()))?;
-        let mut index = Self { flat, ..Self::default() };
+        let mut index = Self { flat, project: project.to_owned(), ..Self::default() };
         for (relative, path) in files.into_iter().filter(|(relative, _)| is_prefab_path(relative)) {
             let result = read_guid(&path, &relative).and_then(|(guid, importer)| {
                 if let Some(guid) = guid {
@@ -97,6 +112,32 @@ impl PrefabAssetIndex {
         let source = self.location(&relative)?;
         if let Some(guid) = source.guid && self.guids[&guid].len() > 1 { return Err(duplicate(guid)); }
         Ok(PrefabAssetMatch { source, recovered_by_path: guid.is_some() })
+    }
+
+    /// Variant dependencies require a safe hint and exact identity when a GUID is supplied.
+    pub fn resolve_strict(&self, guid: Option<AssetGuid>, hint: &str) -> Result<&PrefabAssetLocation, PrefabIndexError> {
+        self.validate_hint(guid, hint)?;
+        let matched = self.resolve(guid, hint)?;
+        if matched.recovered_by_path {
+            if let Some(found) = matched.source.guid {
+                return Err(invalid(format!("Prefab AssetGuid mismatch at {}: requested {guid:?}, found {found}", matched.source.relative)));
+            }
+            return Err(PrefabIndexError::Missing);
+        }
+        Ok(matched.source)
+    }
+
+    fn validate_hint(&self, guid: Option<AssetGuid>, hint: &str) -> Result<(), PrefabIndexError> {
+        if guid.is_some_and(|guid| guid.is_zero()) || (!hint.is_empty() || guid.is_none()) && normalized_relative(hint, self.flat).is_none() {
+            return Err(invalid(format!("invalid project Prefab reference: {guid:?}, {hint:?}")));
+        }
+        Ok(())
+    }
+
+    /// Locate a scanned payload for type diagnostics even if its sidecar is invalid.
+    pub fn indexed_payload_at_hint(&self, hint: &str) -> Option<PathBuf> {
+        let relative = normalized_relative(hint, self.flat)?;
+        self.paths.contains_key(&relative).then(|| self.project.join(relative))
     }
 
     fn location(&self, relative: &str) -> Result<&PrefabAssetLocation, PrefabIndexError> {

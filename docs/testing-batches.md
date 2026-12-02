@@ -6150,3 +6150,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - IM-12 截断 #6／#7／#8，Color0 改变像素 0／9860／0，Zone C 模板 1→2→1→0，末步全幅归零，无遮罩帧 Stencil 页签置灰。原始回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_ba011f6d/editor-debug/receipt.json`，SHA-256 `c319f2385d57ae4e96fa50124ec82af8af1366e7a8c1ea7942be6255cd757fb4`。
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-ui-bridge --lib image_mask` 首轮共享缓存引用旧粒子接口，退出 101。通过受管队列刷新当前工作树的 `me-app` 与 `me-physics` 入口时间戳后复跑，退出 0，6 通过、0 失败。日志及退出码与 Editor 回执同属本任务证据目录。
 - 同源 Release 双端与原版 CGE 对账由 `task_3f81d152` 执行 IM-01～14、CGE-03、CGE-UE-06、原确认轮 20 项失败关闭及归档回归。当前回执为 Editor Debug 与真值对照。
+
+## Prefab 变体稀疏归档、源解析与实例对账（`subtask_8721b6d7`）
+
+- `crates/me-scene/src/prefab_variant.rs`、`crates/me-scene/src/prefab_instance/`、`crates/me-scene/src/prefab_diff/` 和 `crates/me-asset/src/prefab_index.rs` 提供稀疏 RON、直接模板与基础来源、失效对账和锁内基础指纹复检。夹具、UI、事务和 CLI 接线见 [RON 与接入接口](designs/prefab-variant-interfaces.md)。
+- `cargo test --locked --offline -p me-scene --test prefab_variants --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0` 退出 0，6 通过、0 失败。共享缓存首轮命中旧工作树的包产物，复跑仅调整两个目标包的测试调试符号设置。覆盖稳定成员映射、实例引用隔离、同值覆盖、组件存在优先、孤儿与待恢复键、GUID 恢复、链错误、零写盘、锁内指纹复检、当前 BIN 往返与历史 v27 BIN 读取。
+- 待集成批次验证 PV-01～08，重点检查真实项目 Apply／撤销重做、双端 Cook 和无源包启动，以及原 PF-AP-01～06 回归。全链路风险集中在源刷新后调用方是否使用最新 Registry、写回目标和发布依赖采集顺序。

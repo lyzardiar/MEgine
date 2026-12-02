@@ -3,7 +3,7 @@
 mod references;
 mod registry;
 pub use references::remap_prefab_record_references;
-pub use registry::{PrefabSourceRegistry, RegisteredPrefabSource};
+pub use registry::{PrefabSourceRegistry, PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabSource, RegisteredPrefabVariant};
 pub(crate) use references::{map_references, reserve_missing_record_ids};
 
 use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, scene_for_save, spawn_records};
@@ -163,8 +163,14 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
 
 /// Instantiate one independently addressable tree. The result is in source preorder.
 pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source: PrefabSourceRef, root_offset: Vec3) -> Result<Vec<Entity>, SceneFormatError> {
-    let state = resolved_state(&source, prefab.schema_version);
-    let prefab = upgrade_prefab(prefab.clone())?;
+    let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&source));
+    if let Some(issue) = registered.and_then(|entry| entry.variant_issue.as_ref()) { return Err(invalid(issue.to_string())); }
+    let variant = registered.filter(|entry| entry.variant.is_some());
+    let state = variant.map_or_else(|| resolved_state(&source, prefab.schema_version), |entry| entry.state.clone());
+    let prefab = match variant.and_then(|entry| entry.template.as_ref()) {
+        Some(template) => template.clone(),
+        None => upgrade_prefab(prefab.clone())?,
+    };
     let ids = allocate_instance_ids(world, &prefab.entities);
     let instance_root_id = ids[&prefab.entities[0].stable_id];
     let mut records = prefab.entities.clone();

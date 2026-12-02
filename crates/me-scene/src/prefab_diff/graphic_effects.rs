@@ -71,7 +71,8 @@ macro_rules! effect {
                 key: concat!(stringify!($component), ".", stringify!($member)),
                 read: |record| record.$component.as_ref().map(|value| read(&value.$member)).transpose(),
                 write: |record, value| {
-                    record.$component.as_mut().ok_or(Error::ComponentMissing)?.$member = decode(required(value)?)?;
+                    let value = decode(required(value)?)?;
+                    record.$component.as_mut().ok_or(Error::ComponentMissing)?.$member = value;
                     Ok(())
                 },
             }),+],
