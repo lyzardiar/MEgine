@@ -1,0 +1,96 @@
+(
+    schema_version: 33,
+    name: "LinkMatrix",
+    entities: [
+        (
+            stable_id: 1, name: "Main Camera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.09411764705882353, 0.10980392156862745, 0.1411764705882353, 1.0), active: true)),
+        ),
+        (
+            stable_id: 10, name: "Canvas", tag: "", parent_id: None, sibling_index: 10,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: false, scale_mode: ScaleWithScreenSize, reference_resolution: (1280.0, 720.0), match_width_or_height: 0.5)),
+        ),
+        (
+            stable_id: 20, name: "AncestorButton", tag: "", parent_id: Some(10), sibling_index: 20,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -40.0), size_delta: (200.0, 120.0))),
+            ui_button: Some((on_click: SetText(target_name: "ButtonEcho", template: "{clickCount}"))),
+        ),
+        (
+            stable_id: 21, name: "Txt_WrapAdjacent", tag: "", parent_id: Some(20), sibling_index: 21,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (200.0, 120.0))),
+            ui_text: Some((text: "公告：<link=\"lore_north\">北境长城烽火预警</link><link=\"act_join\">参战</link><link=\"act_skip\">略过</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: true, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 22, name: "Txt_Rotated", tag: "", parent_id: Some(10), sibling_index: 22,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.5, 0.5), anchored_position: (480.0, -120.0), size_delta: (200.0, 60.0), rotation_degrees: 30.0)),
+            ui_text: Some((text: "<link=\"rot_portal\">星门跃迁</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Center, v_align: Middle, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 23, name: "Clip_Viewport", tag: "", parent_id: Some(10), sibling_index: 23,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (720.0, -40.0), size_delta: (220.0, 60.0))),
+            ui_rect_mask_2d: Some(()),
+        ),
+        (
+            stable_id: 24, name: "Txt_Clipped", tag: "", parent_id: Some(23), sibling_index: 24,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, -15.0), size_delta: (200.0, 100.0))),
+            ui_text: Some((text: "第一行纯文字\n<link=\"clip_half\">半裁边链</link>\n<link=\"clip_out\">全裁外链</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 25, name: "Txt_Volatile", tag: "", parent_id: Some(10), sibling_index: 25,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -240.0), size_delta: (240.0, 60.0))),
+            ui_text: Some((text: "<link=\"claim_once\">领取首通奖励</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 26, name: "ScrollDriver", tag: "", parent_id: Some(10), sibling_index: 26,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (320.0, -240.0), size_delta: (220.0, 70.0))),
+            ui_scroll_rect: Some((viewport: Entity(27), content: Entity(28), horizontal: false, vertical: true, movement_type: Clamped, normalized_position: (0.0, 1.0))),
+        ),
+        (
+            stable_id: 27, name: "ScrollViewport", tag: "", parent_id: Some(26), sibling_index: 27,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (220.0, 70.0))),
+            ui_rect_mask_2d: Some(()),
+        ),
+        (
+            stable_id: 28, name: "ScrollContent", tag: "", parent_id: Some(27), sibling_index: 28,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (220.0, 180.0))),
+
+        ),
+        (
+            stable_id: 29, name: "Txt_ScrollLink", tag: "", parent_id: Some(28), sibling_index: 29,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, -20.0), size_delta: (220.0, 30.0))),
+            ui_text: Some((text: "<link=\"scroll_link\">滚动链接</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 31, name: "Txt_LegacyLiteral", tag: "", parent_id: Some(10), sibling_index: 31,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -340.0), size_delta: (360.0, 60.0))),
+            ui_text: Some((text: "<link=\"legacy_id\">旧版字面量</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+        (
+            stable_id: 32, name: "Txt_EscapedBroken", tag: "", parent_id: Some(10), sibling_index: 32,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -420.0), size_delta: (460.0, 60.0))),
+            ui_text: Some((text: "\\<link=\"esc\"\\>字面\\</link\\> <link=\"\">空</link> <link=\"ok\">有效</link>", font_size: 20.0, line_height_scale: 1.5, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((normal_color: (0.23921569, 0.72549020, 1.0, 1.0), hovered_color: (0.55294118, 0.86274510, 1.0, 1.0), pressed_color: (0.16078431, 0.50196078, 0.81960784, 1.0))),
+        ),
+    ],
+)
