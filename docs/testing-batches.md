@@ -118,6 +118,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 最终合流核对 `rewrite/v2@40c6e08`，试合并退出 0，保留相机堆叠设计和测试台账。相对已快检的 `1b2362e`，Cargo 清单、锁文件、各 crate 和热重载夹具一致。现场复核了 9 项定向单测日志和 37 条无头记录的指纹，末条为 `complete/passed`。
 - 待 `task_e5d2b23a` 固定同源 Release Editor，按规格 §4 运行 HR-01～06、生命周期、DAP 和动画事件回归，并核查受影响的 Player 入口。`task_7b760de8` 复用同一候选走查暂停、失败定位和重试反馈。重点验证真实保存通知、挂栈门控、首个合格固定步和 Stop 快照恢复。
 
+## 热重载 HR-02｜宿主拒绝的作者源码定位（`task_de535925`）
+
+- `crates/me-script/src/diagnostics.rs` 在选择 QuickJS 故障的主位置时跳过 `eval_script` 包装帧，沿用作者帧和现有 SourceMap。Console 与 Inspector 共用拒绝诊断；`crates/me-editor/src/{inspector_script_input.rs,script_debug_ui.rs,script_debug_ui/}` 的导航入口由 `headless_script_hot_reload.rs` 捕获实际 `--goto` 参数。
+- 对照 `task_7b760de8/steps.jsonl` 的 `replay-rejected/rejected_f4`，原主位置为 `eval_script:111:82`，作者栈已包含 `B.ts:12:63`。定向回放还核对直接初始化异常 `B.ts:12:49`、TS 语法位置 `step.ts:2:21` 与 F4 的旧代、生命周期、宿主写入、日志及动画零半提交。
+- `cargo run --locked --offline -q -p me-editor --message-format=short --config profile.dev.package.me-editor.debug=1 --bin me-editor -- --nographics --verify-script-hot-reload <输出目录>` 退出 0，39 条记录通过。三种拒绝的 Inspector 和 Console 参数逐项一致，分别定位 `B.ts:12:63`、`B.ts:12:49`、`step.ts:2:21`。Console 与运行时诊断的整段堆栈一致，并与旧回执逐字相等。三种 F4 均为 `x=22, counter=4, generation=[1,1,0]`，候选写入、日志和动画请求零发布。
+- `python -B <证据目录>/verify-navigation.py` 退出 0。命令、退出码、原始堆栈、逐步回执和导航实参见主工作区 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_de535925/receipt.json`。`comparison.json` SHA-256 为 `d49c49a369a980fdabc4a171f6acfcd1477e08f5ddbe3bebaa6a70fdd0cb830c`。**Debug 定向验证通过，固定 Release 随批次复验。**
+
 ## 组件脚本热重载｜Editor 文件观测、固定步与 Stop（`subtask_03f59cde`）
 
 - `crates/me-editor/src/script_hot_reload.rs` 用每次 Play 独立的后台线程和有界邮箱合并定时观测、窗口焦点和显式重试。复用 hr-core 的 50 ms 双读、最多 6 次重试和内容去重。主线程交接票据、处理待处理状态并同步门控。收到 `SourceChanged` 或 `SlotsChanged` 后要求重新采集。hr-core 执行起始基线和发布前最终指纹复核。

@@ -90,6 +90,10 @@ pub(crate) fn stack_count(entry: &ConsoleEntry) -> Option<usize> {
 }
 
 pub(crate) fn jump_command(state: &mut EditorState, id: &str, alt_double: bool) -> bool {
+    jump_command_with(state, id, alt_double, navigation::open_source)
+}
+
+pub(crate) fn jump_command_with(state: &mut EditorState, id: &str, alt_double: bool, open: impl FnOnce(&mut EditorState, &SourceLocation)) -> bool {
     let index = if id == "ConsoleOpenIdeBtn" || alt_double && id.starts_with("ConsoleRow_") { 0 }
         else if let Some(index) = id.strip_prefix("ConsoleStackRow_").and_then(|s| s.parse().ok()) { index }
         else { return false };
@@ -100,7 +104,7 @@ pub(crate) fn jump_command(state: &mut EditorState, id: &str, alt_double: bool) 
         state.console_selected.and_then(|i| state.console_logs.get(i))
     } else { console_panel::detail_entry(state) };
     if let Some(frame) = entry.and_then(|entry| entry.origin.as_ref()).and_then(|origin| frames(origin).into_iter().nth(index)) {
-        navigation::open_source(state, &frame.source);
+        open(state, &frame.source);
     }
     true
 }

@@ -6,7 +6,7 @@ use crate::{script_debug_ui as dap, script_hot_reload, state::EditorState};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneName, TransactionLog, animation_2d::AnimationRuntime2D};
-use me_script::{ScriptComponents, ScriptFieldValue, ScriptHost, ScriptReloadFailure, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, script_reload_status};
+use me_script::{ScriptComponents, ScriptFieldValue, ScriptHost, ScriptReloadFailure, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, SourceLocation, script_reload_status};
 use serde_json::{Value, json};
 use std::{fs::{self, File}, io::Write, panic::{AssertUnwindSafe, catch_unwind}, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
 
@@ -221,6 +221,38 @@ fn fault(failure: &ScriptReloadFailure) -> Value {
         "source": fault.script_path, "stack": fault.stack_trace, "original": fault.location.as_ref().map(|loc| json!({"source": loc.script_path, "line": loc.line, "column": loc.col}))})
 }
 
+fn record_goto(state: &mut EditorState, location: &SourceLocation) -> Vec<String> {
+    let mut argv = Vec::new();
+    dap::open_source_with(state, location, |args| {
+        argv = args.iter().map(|arg| arg.to_string_lossy().replace('\\', "/")).collect();
+        Ok(())
+    }, |_| panic!("headless navigation must use the IDE target"), |_| panic!("headless navigation must not use the clipboard"));
+    argv
+}
+
+fn rejected_navigation(report: &mut Report, replay: &mut Replay, failure: &ScriptReloadFailure, name: &str, line: u32, col: u32) {
+    let expected = SourceLocation { script_path: format!("{PACK}/Scripts/{name}"), line, col };
+    let slot = failure.slot.expect("rejected HR-02 slot");
+    let (record, origin) = replay.state.console_logs.iter().enumerate().find_map(|(index, entry)| {
+        let origin = entry.origin.as_ref()?;
+        (entry.message.contains("Rejected") && entry.message.contains(&failure.fault.message)
+            && origin.hook.starts_with("hotReload/") && origin.entity() == Some(slot.entity) && origin.slot_id == Some(slot.slot_id)).then_some((index, origin))
+    }).expect("Console entry for the rejected receipt");
+    let same_diagnostic = origin.source_location.as_ref() == Some(&expected) && origin.stack_trace == failure.fault.stack_trace;
+    let mut inspector = Vec::new();
+    let mut console = Vec::new();
+    crate::inspector_panel::script_input::open_reload_source(&mut replay.state, slot.entity, slot.slot_id, |state, location| inspector = record_goto(state, location));
+    crate::console_panel::reveal_record(&mut replay.state, Some(record));
+    assert!(dap::jump_command_with(&mut replay.state, "ConsoleOpenIdeBtn", false, |state, location| console = record_goto(state, location)));
+    let suffix = format!("/{}:{line}:{col}", expected.script_path);
+    let target_matches = |argv: &[String]| matches!(argv, [reuse, goto, target] if reuse == "--reuse-window" && goto == "--goto" && target.ends_with(&suffix));
+    report.check(replay.case, "rejected-navigation", failure.fault.location.as_ref() == Some(&expected)
+        && same_diagnostic && inspector == console && target_matches(&inspector), json!({
+        "diagnostic": fault(failure), "inspector_action": format!("ScriptReloadSource_{}", slot.slot_id), "inspector_argv": inspector,
+        "console_action": "ConsoleOpenIdeBtn", "console_argv": console, "same_diagnostic": same_diagnostic,
+    }));
+}
+
 fn applied(replay: &mut Replay, before: [u64; 3], pending: &ScriptReloadReceipt, step: u64, recovered: bool) -> [u64; 3] {
     let rows = replay.status();
     let matching: Vec<_> = rows.iter().filter(|row| matches!(row.state, ScriptReloadState::Applied { .. })).collect();
@@ -289,12 +321,14 @@ fn verify(report: &mut Report) {
         let ScriptReloadState::Rejected(error) = &row.state else { panic!("{row:?}"); };
         if case == "syntax-error" {
             assert_eq!(error.stage, ScriptReloadStage::Source);
-            let original = error.fault.location.as_ref().is_some_and(|loc| loc.script_path.ends_with("step.ts") && loc.line == 2 && loc.col > 0);
-            report.check(case, "ts-original-position", original, fault(error));
+            rejected_navigation(report, &mut replay, error, "step.ts", 2, 21);
         } else {
             assert_eq!((error.stage, error.slot.map(|slot| slot.slot_id)), (ScriptReloadStage::Start, Some(12)));
             assert!(error.fault.message.contains(failure), "{error:?}");
-            if case == "replay-rejected" { assert!(error.fault.stack_trace.contains("at replayAnimation"), "{error:?}"); }
+            if case == "replay-rejected" {
+                assert!(error.fault.stack_trace.contains("at replayAnimation (eval_script:") && error.fault.stack_trace.contains("at onStart ("), "{error:?}");
+            }
+            rejected_navigation(report, &mut replay, error, "B.ts", 12, if case == "init-throws" { 49 } else { 63 });
         }
         assert_eq!(replay.logs("HR life "), lifecycle, "failed candidate must not retire or publish lifecycle logs");
         assert!(replay.logs("HR candidate-only A").is_empty());
