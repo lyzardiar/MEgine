@@ -26,8 +26,8 @@ mod auto_layout;
 mod canvas_group;
 mod content_fit;
 mod image_fill;
-mod inline_sprite_authoring;
 mod inline_sprite_game;
+mod inline_sprite_authoring;
 #[path = "headless_canvas_controls.rs"]
 mod controls;
 #[path = "headless_canvas_standard_controls.rs"]

@@ -1,11 +1,11 @@
 # Canvas 内联精灵与链接夹具
 
 内联精灵按 `docs/designs/canvas-text-inline-sprites.md` §5，链接按 `docs/designs/canvas-text-links.md` §4。
-`truth.json` 是离屏回放与断言的共同输入。IS 使用 320×180、640×360，探针物理坐标相同。LK 使用 1280×720、960×540，后一档指针坐标乘 0.75，保留小数；像素采样使用缩放后的整数下取整坐标。矩形和基线保留逻辑坐标。每个用例重置会话，只有同用例同场景或同 `resource_chain` 的步骤连续执行。场景切换重新加载，`refresh` 在下一动作前更新布局及资源。
+`truth.json` 是离屏回放与断言的共同输入。IS 使用 320×180、640×360，探针物理坐标相同。LK 使用 1280×720、960×540，后一档指针坐标乘 0.75，保留小数；像素采样使用缩放后的整数下取整坐标。矩形和基线保留逻辑坐标。每个用例重置会话，同场景或同 `resource_chain` 的步骤连续执行。`reset_scene: true` 要求执行该步骤前重载同一场景并清零事件和按钮计数。IS-03 的透明孔、行外点和按压后裁出各用独立会话。`refresh` 在下一动作前更新布局及资源。
 
 ## 准备与变异
 
-Python 使用 Pillow。准备 LK 副本还使用 fontTools，其中文字形继承 FA 的 `中` 矩形并补足测试文案字符，空格推进改为 10 px。IS 直接复制 FA 拉丁和 CJK 字体、侧车与 FontSettings，空格为 5 px。`meproject.ron` 与场景在复制字体后可供 CLI、Editor 和 Player 共用。
+Python 使用 Pillow。准备 LK 副本还使用 fontTools，其中文字形继承 FA 的 `中` 矩形并补足测试文案字符，空格推进改为 10 px。活跃场景 `LinkMatrix` 写 v34，LK-09 从原始 v33 字节的 `LinkMatrixLegacy33` 加载字面量对照。IS 直接复制 FA 拉丁和 CJK 字体、侧车与 FontSettings，空格为 5 px。`meproject.ron` 与场景在复制字体后可供 CLI、Editor 和 Player 共用。
 
 ```powershell
 $out = 'tmp/docs-artifacts/canvas-text-inline-sprites'
@@ -41,7 +41,9 @@ python -B scripts/verify-canvas-inline-sprites.py capture-editor --binary $edito
 
 由候选回放器读取 `truth.json` 的 `scene`、`steps` 与 `actions`，从实际布局、离屏 PNG、事件 trace、语义快照及 Cook 清单生成报告。`click` 是左键按下和释放，其前置移动由回放器处理。`events` 是该检查点新增的有序事件，`count` 为同会话的点击计数。`button_clicks` 读取祖先按钮的事件计数。`hit_rects` 按段序号和行号排序。`Missing`、`Atlas` 和取消原因按真值字段从候选诊断归一。
 
-`InlineLink` 的文字通过 `UiTextLinks` 分片接收指针。祖先按钮继续提供无障碍名称和点击计数，第二行分片外的空白用来验证零派发。
+`InlineLink` 的文字通过 `UiTextLinks` 分片接收指针。透明孔派发一次 `reward`，父按钮计数为 0。第二行分片外只有父按钮点击，计数为 1。按压后裁出记录一次 `ClippedOrMovedOut`，当前会话父按钮计数为 0。Editor 回执用 `session` 和 `button_clicks_before` 见证每次输入前的重置，`button_clicks_cumulative` 汇总三个独立分支，依次为 0、1、1。
+
+夹具沿用场景归档契约，内联精灵使用 `UiText` 的 `inline_sprites_enabled` 和 `inline_sprite_bindings`，链接使用 `ui_text_links`。
 
 三份报告 `schema_version=1`，包含 `mode`（`editor`、`player` 或 `standalone`）、`candidate`、`binary_sha256`、`fixture_sha256`（`truth.json` 的 SHA-256）以及 `runs["320x180"]["IS-01"]["mixed"]` 等映射。每个检查点填 `expect` 里的实际字段。像素字段由文件取样，填相对于报告的 `frame` 和 `frame_sha256`。资源链填 `resource`，含 `epoch`、实际 `path`、`sha256`、`command` 与 `exit_code`。恢复与变异使用候选的资源代际，证据同时保留原始事件、清单和截图。
 
@@ -53,5 +55,3 @@ python -B scripts/verify-canvas-inline-sprites.py capture-editor --binary $edito
 python -B scripts/verify-canvas-inline-sprites.py verify --profile IS --editor "$out/editor-is/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 python -B scripts/verify-canvas-inline-sprites.py verify --editor "$out/editor.json" --player "$out/player.json" --standalone "$out/standalone.json"
 ```
-
-夹具沿用场景归档契约，内联精灵使用 `UiText` 的 `inline_sprites_enabled` 和 `inline_sprite_bindings`，链接使用 `ui_text_links`。

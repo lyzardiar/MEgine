@@ -44,6 +44,8 @@ struct Step {
     scene: Option<String>,
     environment: Option<String>,
     resource_chain: Option<String>,
+    #[serde(default)]
+    reset_scene: bool,
     actions: Vec<Vec<Value>>,
     expect: Map<String, Value>,
     same_frame_as: Option<String>,
@@ -55,7 +57,7 @@ pub(super) fn run(args: &[String], index: usize) -> bool {
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("missing output directory")?.clone();
         let root = std::env::current_dir()?;
         let worker = std::thread::Builder::new().name("inline-sprite-game".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&root, Path::new(&output)).map_err(|err| err.to_string()))?;
+            .spawn(move || verify(&root, Path::new(&output), &[]).map_err(|err| err.to_string()))?;
         worker.join().map_err(|_| "inline Sprite Game worker panicked")??;
         Ok(())
     })();
@@ -66,12 +68,13 @@ pub(super) fn run(args: &[String], index: usize) -> bool {
     true
 }
 
-fn verify(root: &Path, output: &Path) -> VerifyResult {
+fn verify(root: &Path, output: &Path, only: &[&str]) -> VerifyResult {
     let truth_path = root.join(FIXTURE).join("truth.json");
     let truth_bytes = fs::read(&truth_path)?;
     let truth: Truth = serde_json::from_slice(&truth_bytes)?;
     let profile = truth.profiles.get("IS").ok_or("missing IS truth profile")?;
     require(profile.sizes == [[320, 180], [640, 360]], "unexpected IS viewport sizes")?;
+    require(only.iter().all(|id| id.starts_with("IS-") && truth.cases.contains_key(*id)), "missing requested IS case")?;
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let evidence = output.join("editor-game");
@@ -86,19 +89,24 @@ fn verify(root: &Path, output: &Path) -> VerifyResult {
         for &size in &profile.sizes {
             let resolution = format!("{}x{}", size[0], size[1]);
             let mut cases = Map::new();
-            for (id, case) in truth.cases.iter().filter(|(name, _)| name.starts_with("IS-")) {
+            for (id, case) in truth.cases.iter().filter(|(name, _)| name.starts_with("IS-") && (only.is_empty() || only.contains(&name.as_str()))) {
                 let mut steps = Map::new();
                 let mut replay = None;
+                let mut button_clicks_cumulative = 0;
                 for step in case.steps.iter().filter(|step| step.environment.as_deref() != Some("standalone")) {
                     let label = format!("{resolution}/{id}/{}", step.name);
                     let scene = step.scene.as_deref().unwrap_or(&case.scene);
                     let distance = diagnostics.len();
                     let result = (|| -> VerifyResult {
-                        if replay.as_ref().is_none_or(|run: &Replay| run.scene != scene || run.chain != step.resource_chain) {
+                        if step.reset_scene || replay.as_ref().is_none_or(|run: &Replay| run.scene != scene || run.chain != step.resource_chain) {
                             replay = Some(Replay::new(root, &evidence, scene, step.resource_chain.clone(), size, Arc::clone(&gpu))?);
                         }
                         let run = replay.as_mut().unwrap();
-                        let checkpoint = run.checkpoint(&output, &label, step, &diagnostics, distance)?;
+                        let mut checkpoint = run.checkpoint(&output, &label, step, &diagnostics, distance)?;
+                        if step.reset_scene {
+                            button_clicks_cumulative += checkpoint.get("button_clicks").and_then(Value::as_u64).ok_or("missing parent button count")?;
+                            checkpoint.insert("button_clicks_cumulative".into(), json!(button_clicks_cumulative));
+                        }
                         compare(&output, &checkpoint, step, &steps, profile.pixel_tolerance, &label, &mut errors)?;
                         steps.insert(step.name.clone(), Value::Object(checkpoint));
                         checked += 1;
@@ -181,6 +189,12 @@ impl Replay {
         let evidence = output.join(&relative);
         fs::create_dir_all(&evidence)?;
         let log_start = self.editor.state.console_logs.len();
+        let button_clicks_before = if step.reset_scene {
+            let button = observe::entity(&self.editor, "ProbeButton").ok_or("missing reset branch parent button")?;
+            let clicks = self.editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().click_count(button);
+            require(clicks == 0, "parent button count was not reset before input")?;
+            Some(clicks)
+        } else { None };
         self.assets.begin_step();
         for action in &step.actions { self.action(action, &evidence)?; }
         let editor = &mut self.editor;
@@ -195,6 +209,7 @@ impl Replay {
         observation.insert("frame".into(), json!(frame));
         observation.insert("frame_blake3".into(), json!(digest(&frame_path)?));
         observation.insert("events".into(), json!(events));
+        if let Some(clicks) = button_clicks_before { observation.insert("button_clicks_before".into(), json!(clicks)); }
         observation.insert("event_trace".into(), json!(trace));
         observation.insert("scene".into(), json!(self.scene));
         observation.insert("session".into(), json!(self.stage.path().file_name()));
@@ -284,8 +299,20 @@ fn digest(path: &Path) -> std::io::Result<String> { Ok(blake3::hash(&fs::read(pa
 #[test]
 #[ignore = "targeted Editor Game GPU replay"]
 fn inline_sprite_game_offscreen() {
+    test_verify(&[]);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "targeted Editor Game link reset and resource replay"]
+fn inline_sprite_game_link_rework_offscreen() {
+    test_verify(&["IS-03", "IS-05"]);
+}
+
+#[cfg(test)]
+fn test_verify(only: &'static [&'static str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let output = std::env::var_os("ME_INLINE_SPRITE_GAME_OUTPUT").map(std::path::PathBuf::from)
         .unwrap_or_else(|| root.join("tmp/docs-artifacts/canvas-text-inline-sprites").join(format!("game-test-{}", me_project::unique_id().unwrap())));
-    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || verify(&root, &output).unwrap()).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || verify(&root, &output, only).unwrap()).unwrap().join().unwrap();
 }

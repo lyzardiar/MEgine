@@ -18,6 +18,9 @@ MARKER = ".canvas-inline-fixture"
 SPRITE_META = Path("assets/Sprites/Geometry.png.meta")
 ATLAS = Path("assets/Sprites/Inline.spriteatlas.ron")
 CACHE = Path("Library/Cache/sprite-atlas/generations")
+SCENES = Path("assets/scenes")
+LIVE_LINK_MATRIX = SCENES / "LinkMatrix.mscene.ron"
+LEGACY_LINK_MATRIX = SCENES / "LinkMatrixLegacy33.mscene.ron"
 CHECKPOINTS = json.loads((FIXTURE / "truth.json").read_text(encoding="utf-8"))
 CASES = CHECKPOINTS["cases"]
 PROFILES = CHECKPOINTS["profiles"]
@@ -60,7 +63,7 @@ def guarded_project(path, existing):
 
 def font_probes():
     texts = []
-    for match in re.finditer(r'text: ("(?:[^"\\]|\\.)*")', read(FIXTURE / "assets/scenes/LinkMatrix.mscene.ron")):
+    for match in re.finditer(r'text: ("(?:[^"\\]|\\.)*")', read(FIXTURE / LIVE_LINK_MATRIX)):
         texts.append(json.loads(match[1]))
     for case in CASES.values():
         for step in case["steps"]:
@@ -72,8 +75,8 @@ def prepare(project, profile):
     project = guarded_project(project, existing=False)
     project.mkdir(parents=True)
     start = "InlineMixed" if profile == "IS" else "LinkMatrix"
-    copy_scenes = {"LinkMatrix"} if profile == "LK" else {
-        scene for case_id, case in CASES.items() if case_id.startswith("IS")
+    copy_scenes = {
+        scene for case_id, case in CASES.items() if case_id.startswith(profile + "-")
         for scene in [case["scene"], *(step.get("scene", case["scene"]) for step in case["steps"])]
     }
     settings_dir = project / "ProjectSettings"
@@ -103,7 +106,7 @@ def prepare(project, profile):
     else:
         shutil.copytree(FIXTURE / "assets/Sprites", project / "assets/Sprites")
 
-    scenes = project / "assets/scenes"
+    scenes = project / SCENES
     scenes.mkdir()
     for scene in sorted(copy_scenes):
         for suffix in (".mscene.ron", ".mscene.ron.meta"):
@@ -200,6 +203,18 @@ def compare_checkpoint(actual, expected, tag):
              f"{tag}: {field} expected {value!r}, observed {received!r}")
 
 
+def editor_session_id(value):
+    # The raw report serializes the ASCII staging directory name as an OsStr.
+    if isinstance(value, dict):
+        need(len(value) == 1 and next(iter(value)) in {"Windows", "Unix"}, "invalid Editor Play session encoding")
+        units = next(iter(value.values()))
+        need(isinstance(units, list) and all(type(unit) is int and 0 <= unit < 128 for unit in units),
+             "invalid Editor Play session name")
+        value = bytes(units).decode("ascii")
+    need(isinstance(value, str) and value, "missing Editor Play session")
+    return value
+
+
 def compare_report(path, kind, errors, profile_filter=None):
     report = json.loads(read(path))
     need(report.get("mode") == kind and report.get("schema_version") == 1, f"{path}: invalid mode or schema_version")
@@ -219,6 +234,10 @@ def compare_report(path, kind, errors, profile_filter=None):
             tag = f"{kind}/{case_id}/{resolution}"
             observed = report["runs"].get(resolution, {}).get(case_id, {})
             chain = {}
+            chain_sessions = {}
+            sessions = set()
+            button_clicks_cumulative = 0
+            has_resets = any(step.get("reset_scene") for step in case["steps"])
             images = {}
             for step in case["steps"]:
                 if kind == "standalone" and (resolution not in SIZE_IS or
@@ -233,6 +252,20 @@ def compare_report(path, kind, errors, profile_filter=None):
                     actual = observed[name]
                     expected = step["expect"]
                     compare_checkpoint(actual, expected, label)
+                    resource_chain = step.get("resource_chain")
+                    if kind == "editor" and (has_resets or resource_chain):
+                        session = editor_session_id(actual["session"])
+                        if step.get("reset_scene"):
+                            need(session not in sessions, "reset step reused an earlier Editor Play session")
+                            need(type(actual["button_clicks_before"]) is int and actual["button_clicks_before"] == 0,
+                                 "parent button count was not reset before input")
+                            button_clicks_cumulative += actual["button_clicks"]
+                            need(type(actual["button_clicks_cumulative"]) is int and actual["button_clicks_cumulative"] == button_clicks_cumulative,
+                                 f"parent button cumulative count must be {button_clicks_cumulative}")
+                        sessions.add(session)
+                        if resource_chain:
+                            need(chain_sessions.setdefault(resource_chain, session) == session,
+                                 "resource chain changed Editor Play session")
                     if "events" in actual and ("events" in expected or "clicks" in expected):
                         events[resolution, case_id, name] = actual["events"]
                     if "pixels" in expected or "same_frame_as" in step or name == "alt":
@@ -246,18 +279,18 @@ def compare_report(path, kind, errors, profile_filter=None):
                             images[name] = image
                         if "same_frame_as" in step:
                             need(image.tobytes() == images[step["same_frame_as"]].tobytes(), "alt-only edit changed pixels")
-                    if "resource_chain" in step and "resource_state" in expected:
+                    if resource_chain and "resource_state" in expected:
                         resource = actual["resource"]
                         need(type(resource["epoch"]) is int and resource["epoch"] >= 0, "missing runtime resource epoch")
                         need(resource["path"] and SHA256.fullmatch(resource["sha256"]), "missing resource path or fingerprint")
                         need(resource["exit_code"] == 0, "resource mutation or refresh failed")
                         need(isinstance(resource["command"], list) and resource["command"], "missing resource mutation or refresh command")
-                        previous = chain.get(step["resource_chain"])
+                        previous = chain.get(resource_chain)
                         if previous is not None:
                             need(resource["epoch"] > previous["epoch"], "resource epoch did not advance")
                             if name.startswith("repacked"):
                                 need(resource["path"] != previous["path"], "atlas page did not change")
-                        chain[step["resource_chain"]] = resource
+                        chain[resource_chain] = resource
                     checks += 1
                 except (KeyError, ValueError, OSError, TypeError) as error:
                     errors.append(f"{label}: {error}")
@@ -332,6 +365,18 @@ def check_inputs():
          "FA reference advances changed")
     need(set(CASES) == {f"{prefix}-{i:02}" for prefix, count in (("IS", 6), ("LK", 10)) for i in range(1, count + 1)},
          "missing or unexpected case")
+    live = read(FIXTURE / LIVE_LINK_MATRIX)
+    legacy = read(FIXTURE / LEGACY_LINK_MATRIX)
+    need("schema_version: 34," in live and "rich_text: true" in live and "ui_text_links: Some" in live,
+         "LK live matrix requires v34 and authored rich-text links")
+    need("schema_version: 33," in legacy and "Txt_LegacyLiteral" in legacy,
+         "LK literal control requires the v33 matrix")
+    need(CASES["LK-09"]["scene"] == LEGACY_LINK_MATRIX.name.removesuffix(".mscene.ron")
+         and all(case["scene"] == LIVE_LINK_MATRIX.name.removesuffix(".mscene.ron")
+                 for case_id, case in CASES.items() if case_id.startswith("LK-") and case_id != "LK-09"),
+         "LK-09 must use the v33 matrix and other LK cases must use the live v34 matrix")
+    need(all(step.get("reset_scene") is True for step in CASES["IS-03"]["steps"] if step["actions"]),
+         "IS-03 input branches require fresh scene state")
     sidecars = list(FIXTURE.rglob("*.meta"))
     guids = set()
     for sidecar in sidecars:
@@ -347,7 +392,7 @@ def check_inputs():
     for case_id, case in CASES.items():
         need(len(case["steps"]) == len({step["name"] for step in case["steps"]}), f"duplicate checkpoints in {case_id}")
         for step in case["steps"]:
-            scene = FIXTURE / "assets/scenes" / (step.get("scene", case["scene"]) + ".mscene.ron")
+            scene = FIXTURE / SCENES / (step.get("scene", case["scene"]) + ".mscene.ron")
             need(scene.is_file(), f"missing scene: {scene}")
     from PIL import Image
     with Image.open(FIXTURE / SPRITE_META.with_suffix("")) as image:
