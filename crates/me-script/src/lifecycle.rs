@@ -6,10 +6,18 @@ use crate::{
     callback::{Hook, ResolvedField, SlotArgs, SlotCallback, live_entities},
 };
 use me_base::AssetGuid;
+use crate::{ScriptAnimationEventDispatch, ScriptAnimationEventSlotOutcome, ScriptAnimationEventSlotResult};
 use me_ecs::{Entity, HierarchyOrder, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc};
 
 pub(crate) type SlotKey = (Entity, u32);
+
+enum SlotCall {
+    Skipped,
+    MissingHandler,
+    Committed { ops: usize, active_changed: bool },
+    RolledBack { ops: usize, fault: ScriptFault },
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct ScriptSlotStatus {
@@ -311,38 +319,81 @@ impl PlaySession {
 
     fn call_entity_hooks(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> bool {
         let mut handled = false;
+        let hook = args.hook().unwrap();
         for key in self.order.iter().copied().filter(|key| key.0 == entity).collect::<Vec<_>>() {
             let slot = &self.slots[&key];
-            if !slot.status.currently_enabled || !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(args.hook())) { continue; }
+            if !slot.status.currently_enabled || !slot.instance.as_ref().is_some_and(|(behavior, _)| behavior.has_hook(hook)) { continue; }
             handled = true;
             if self.call(world, vm, diagnostics, key, args) { self.reconcile(world, vm, diagnostics); }
         }
         handled
     }
 
+    pub fn animation_callback(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entity: Entity, args: SlotArgs<'_>) -> ScriptAnimationEventDispatch {
+        use ScriptAnimationEventSlotOutcome as Outcome;
+        self.synchronize(world, vm, diagnostics);
+        let Some(component) = world.get::<ScriptComponents>(entity) else { return ScriptAnimationEventDispatch::default(); };
+        let slots: Vec<_> = component.slots.iter().map(|slot| (slot.slot_id, slot.enabled, is_unassigned(slot))).collect();
+        let mut seen = HashSet::new();
+        let mut results = Vec::with_capacity(slots.len());
+        for (slot_index, (slot_id, enabled, unassigned)) in slots.into_iter().enumerate() {
+            if vm.debugger_stopped() { break; }
+            if !unassigned && !seen.insert(slot_id) { continue; }
+            let key = (entity, slot_id);
+            let running = self.slots.get(&key);
+            let outcome = if unassigned {
+                Outcome::SkippedUnassigned
+            } else if !enabled {
+                Outcome::SkippedDisabled
+            } else if running.is_some_and(|slot| slot.status.fault.is_some()) {
+                Outcome::SkippedFaulted
+            } else if running.is_some_and(|slot| slot.status.currently_enabled) {
+                match self.invoke_slot(world, vm, diagnostics, key, args) {
+                    SlotCall::MissingHandler => Outcome::MissingHandler,
+                    SlotCall::Committed { ops, active_changed } => {
+                        if active_changed { self.reconcile(world, vm, diagnostics); }
+                        Outcome::Committed { ops }
+                    }
+                    SlotCall::RolledBack { ops, fault } => Outcome::RolledBack { ops, fault },
+                    SlotCall::Skipped => Outcome::SkippedInactive,
+                }
+            } else {
+                Outcome::SkippedInactive
+            };
+            results.push(ScriptAnimationEventSlotResult { slot_index, slot_id, outcome });
+        }
+        ScriptAnimationEventDispatch::from_slots(results)
+    }
+
     fn call(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> bool {
-        if vm.debugger_stopped() { return false; }
+        matches!(self.invoke_slot(world, vm, diagnostics, key, args), SlotCall::Committed { active_changed: true, .. })
+    }
+
+    fn invoke_slot(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey, args: SlotArgs<'_>) -> SlotCall {
+        if vm.debugger_stopped() { return SlotCall::Skipped; }
         let slot = self.slots.get_mut(&key).unwrap();
-        if slot.status.fault.is_some() { return false; }
-        let Some((behavior, instance)) = &slot.instance else { return false; };
-        let hook = args.hook();
-        if !behavior.has_hook(hook) { return false; }
+        if slot.status.fault.is_some() { return SlotCall::Skipped; }
+        let Some((behavior, instance)) = &slot.instance else { return SlotCall::Skipped; };
+        if args.hook().is_some_and(|hook| !behavior.has_hook(hook)) { return SlotCall::Skipped; }
 
         let time = ScriptTime::read(world);
         let (entity, slot_id) = key;
         let adapter = self.adapter.as_ref();
-        let mut origin = origin(world, adapter, &slot.origin.script_path, Some(entity), Some(slot_id), hook.name());
+        let mut origin = origin(world, adapter, &slot.origin.script_path, Some(entity), Some(slot_id), args.name());
         if origin.entity_name.is_none() { origin.entity_name.clone_from(&slot.origin.entity_name); }
         if origin.entity_stable_id.is_none() { origin.entity_stable_id = slot.origin.entity_stable_id; }
         let token = vm.script.host.begin(world, adapter, Some(entity));
         let result = vm.script.host.with_raycast(world, adapter, || vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
         let invocation = vm.script.host.finish();
-        if vm.debugger_stopped() { return false; }
-        match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result, true) {
-            Ok(changed) => changed,
+        if vm.debugger_stopped() { return SlotCall::Skipped; }
+        // An accessor may run during lookup. A missing handler owns no transaction.
+        if matches!(result, Ok(false)) { return SlotCall::MissingHandler; }
+        let ops = invocation.operation_count();
+        match finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), true) {
+            Ok(active_changed) => SlotCall::Committed { ops, active_changed },
             Err(fault) => {
-                slot.mark_fault(origin, fault);
-                false
+                slot.mark_fault(origin, fault.clone());
+                SlotCall::RolledBack { ops, fault }
             }
         }
     }

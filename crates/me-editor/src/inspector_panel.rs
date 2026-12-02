@@ -327,7 +327,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             corner_radius: 5.0,
             border_width: 1.0,
             border_color: pk::INPUT_BORDER,
-            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent { pk::HOVER } else { pk::CLEAR },
+            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn") { pk::HOVER } else { pk::CLEAR },
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
             ..Default::default()

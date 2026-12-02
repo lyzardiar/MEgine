@@ -6,6 +6,11 @@ fn frame(id: u32) -> SpriteFrameRef {
     SpriteFrameRef { sprite_guid: AssetGuid::from_bytes([17; 16]), sprite_path: "assets/Frames.png".into(), sprite_slice_id: id }
 }
 
+fn track_diagnostic(diagnostic: &ClipDiagnostic2D) -> &TrackDiagnostic2D {
+    let ClipDiagnostic2D::Track(track) = diagnostic else { panic!("expected track diagnostic, got {diagnostic:?}") };
+    track
+}
+
 fn track(slot: u32, property: TrackProperty2D, keys: impl IntoIterator<Item = (u32, TrackValue2D)>) -> Track2D {
     let mut kind = property.empty_kind();
     for (tick, value) in keys {
@@ -194,7 +199,7 @@ fn bone_pose_load_validates_ids_and_keys_and_scopes_duplicates_to_slot() {
     let raw: AnimationClip2D = ron::from_str(source).unwrap();
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(TrackDiagnostic2D { reason: TrackError2D::InvalidJointId, .. }))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
-    assert_eq!(diagnostics.iter().map(|diag| diag.reason).collect::<Vec<_>>(), [
+    assert_eq!(diagnostics.iter().map(|diag| track_diagnostic(diag).reason).collect::<Vec<_>>(), [
         TrackError2D::InvalidJointId, TrackError2D::InvalidValue(0), TrackError2D::DuplicateTrack,
         TrackError2D::TickOutOfBounds(61), TrackError2D::KeysNotStrictlyIncreasing(4),
     ]);
@@ -264,7 +269,7 @@ fn load_isolates_bad_tracks_and_save_rejects_them() {
     let raw: AnimationClip2D = ron::from_str(source).unwrap();
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(_))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
-    assert_eq!(diagnostics.iter().map(|item| (item.track_index, item.reason)).collect::<Vec<_>>(), [
+    assert_eq!(diagnostics.iter().map(track_diagnostic).map(|item| (item.track_index, item.reason)).collect::<Vec<_>>(), [
         (0, TrackError2D::InvalidValue(0)),
         (2, TrackError2D::DuplicateTrack),
         (3, TrackError2D::TickOutOfBounds(61)),
@@ -348,6 +353,7 @@ fn controller() -> AnimatorController {
     controller.states[1].speed = 1.0;
     controller.transitions = vec![AnimatorTransition {
         from_state: "Idle".into(), to_state: "Alert".into(), duration: 9.0,
+        blend_2d: TransitionBlend2D::default(),
         has_exit_time: true, exit_time: 0.5, condition: None,
     }];
     controller
@@ -373,12 +379,12 @@ fn animator_hard_cuts_at_f30_and_samples_only_the_new_pose() {
     assert_eq!(clock.sample(&graph, resolve).unwrap().tick, Some(0.0));
     for frame_index in 1..30 {
         let sample = clock.step(&mut graph, 1.0, resolve).unwrap();
-        assert_eq!(sample, AnimatorFrame2D { tick: Some(f64::from(frame_index)), switched: false });
+        assert_eq!(sample, AnimatorFrame2D { tick: Some(f64::from(frame_index)), ..Default::default() });
     }
     assert_eq!(graph.current_state, "Idle");
 
     let sample = clock.step(&mut graph, 1.0, resolve).unwrap();
-    assert_eq!(sample, AnimatorFrame2D { tick: Some(0.0), switched: true });
+    assert_eq!(sample, AnimatorFrame2D { tick: Some(0.0), switched: true, started_transition: Some(0), completed_transition: Some(0), ..Default::default() });
     assert_eq!(graph.current_state, "Alert");
     assert_eq!(graph.active_transition, None);
     assert_eq!(graph.state_time, 0.0);
@@ -410,9 +416,9 @@ fn animator_cross_tail_respects_order_and_keeps_triggers_when_frozen() {
     }
     assert_eq!(graph.current_state, "Idle");
     graph.fire_trigger("Jump");
-    assert_eq!(clock.step(&mut graph, 0.0, resolve).unwrap(), AnimatorFrame2D { tick: Some(56.0), switched: false });
+    assert_eq!(clock.step(&mut graph, 0.0, resolve).unwrap(), AnimatorFrame2D { tick: Some(56.0), ..Default::default() });
     assert_eq!(graph.parameters[2].value, AnimatorParamValue::Trigger(true));
-    assert_eq!(clock.step(&mut graph, 3.5, resolve).unwrap(), AnimatorFrame2D { tick: Some(0.0), switched: true });
+    assert_eq!(clock.step(&mut graph, 3.5, resolve).unwrap(), AnimatorFrame2D { tick: Some(0.0), switched: true, started_transition: Some(0), completed_transition: Some(0), ..Default::default() });
     assert_eq!(graph.current_state, "Alert");
     assert_eq!(graph.parameters[2].value, AnimatorParamValue::Trigger(false));
 }
@@ -481,12 +487,19 @@ fn legacy_ron_controller_retains_motion_and_trigger_crossfade() {
     assert!(graph.states.iter().all(|state| state.motion_2d.is_none()));
     let serialized = ron::to_string(&graph).unwrap();
     assert!(!serialized.contains("motion_2d"));
+    assert!(!serialized.contains("blend_2d"));
     let mut graph: AnimatorController = ron::from_str(&serialized).unwrap();
     assert_eq!(graph.states[0].motion, "idle.anim");
+    assert_eq!(graph.transitions[0].duration, 0.5);
+    graph.transitions[0].blend_2d.duration_sec = 10.0;
     graph.fire_trigger("Jump");
     assert_eq!(graph.advance(0.01, None), Some(("Jump".into(), 0.5)));
     assert_eq!(graph.active_transition, Some((0, 0.0)));
     assert_eq!(graph.parameters[0].value, AnimatorParamValue::Trigger(false));
+    assert_eq!(graph.advance(0.25, None), None);
+    assert_eq!(graph.active_transition, Some((0, 0.5)));
+    assert_eq!(graph.advance(0.25, None), None);
+    assert_eq!(graph.active_transition, None);
 
     graph.states[1].motion_2d = Some(clip_ref(2));
     let graph: AnimatorController = ron::from_str(&ron::to_string(&graph).unwrap()).unwrap();
@@ -530,8 +543,8 @@ fn image_fill_v1_ron_filters_bad_keys_and_keeps_existing_tracks() {
     assert!(matches!(raw.to_ron(), Err(ClipError2D::InvalidTrack(_))));
     let (clip, diagnostics) = AnimationClip2D::from_ron(source).unwrap();
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].property, TrackProperty2D::ImageFillAmount);
-    assert_eq!(diagnostics[0].reason, TrackError2D::InvalidValue(0));
+    assert_eq!(track_diagnostic(&diagnostics[0]).property, TrackProperty2D::ImageFillAmount);
+    assert_eq!(track_diagnostic(&diagnostics[0]).reason, TrackError2D::InvalidValue(0));
     assert_eq!(clip.tracks[0].kind.sample_at_tick(30.0), Some(TrackValue2D::Opacity(0.75)));
     assert_eq!(clip.tracks[1].kind.sample_at_tick(30.0), Some(TrackValue2D::ImageFillAmount(0.5)));
     assert_eq!(AnimationClip2D::from_ron(&clip.to_ron().unwrap()).unwrap(), (clip, Vec::new()));

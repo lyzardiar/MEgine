@@ -1,5 +1,6 @@
 (call => {
     const freeze = Object.freeze;
+    const hasOwn = Object.hasOwn;
     const methods = (token, entity) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -92,6 +93,7 @@
             setAnimatorFloat: (target, name, value) => call(token, "setAnimatorFloat", target, { name, value }),
             setAnimatorBool: (target, name, value) => call(token, "setAnimatorBool", target, { name, value }),
             setAnimationPaused: write("setAnimationPaused"),
+            replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             setLightIntensity2D: write("setLightIntensity2D"),
             setLightOuterRadius2D: write("setLightOuterRadius2D"),
             setLightShadows2D: write("setLightShadows2D"),
@@ -127,5 +129,6 @@
         },
         ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,
+        hasOwn,
     });
 })
