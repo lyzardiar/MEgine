@@ -1,12 +1,9 @@
 use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
+pub(crate) use me_ecs::SceneRecordId;
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
-
-/// Authored identity is separate from ECS handle bits used by in-memory scene commands.
-#[derive(Component, Clone, Copy, Debug)]
-pub(crate) struct SceneRecordId(pub u64);
 
 pub(crate) fn record_id(world: &World, entity: Entity) -> u64 {
     world.get::<SceneRecordId>(entity).map_or(entity.to_bits(), |id| id.0)
