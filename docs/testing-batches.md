@@ -5576,3 +5576,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
+
+## P2DC-10 窄栏测试夹具修正（`task_09902f73`）
+
+- 基于 `1d6d721`，`crates/me-editor/src/particle_preview_tests.rs` 在原 360 px 高度及 600／300／299／260／259／200 px 宽度矩阵分别验证碰撞关闭和开启。关闭时 `Contacts` 无节点，开启时走原控件中心命中、边界和中心互斥断言。保留窄栏停靠、状态行、计数显示及 200 px `Details` 点击与高亮检查。开启后碰撞摘要需要更多高度时，按 UE 的高度不足回退验证停靠几何。
+- `cargo test --locked --offline -q -p me-editor --bin me-editor particle_preview::tests::tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene -- --exact` 1/1 通过，退出 0。
+- `cargo test --locked --offline -q -p me-editor --bin me-editor particle_preview::tests -- --test-threads=1` 15/15 通过，退出 0。
+- 原 QA 失败保留在 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/particle-preview-layout-repro.log`。本轮首测的共享缓存编译失败、刷新 `me-physics` 回执及高度断言首测均保留于 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_09902f73/`。同目录记录实际命令、退出码和 Release Editor 复用核对。
+- 运行代码与构建输入沿用 `1d6d721`。已核对 `task_a98d2be4` 冻结 Release Editor 的 build ID 与 SHA-256 `eec3bf3906fde394f4540054bcf9a0912a53bd74d5a40cadc0ecb0104adc05c5`，`--engine-info` 退出 0。该产物供 `task_7609bf88` 继续复用。
