@@ -142,7 +142,7 @@ fn a11y_scrollbar_clears_focus_when_disabled_broken_or_without_travel() {
     assert_eq!(f.runtime.focused_entity(), None);
     assert_eq!(f.a11y.snapshot().focus, None);
     assert!(f.node("Vertical position").1.is_disabled());
-    assert!(f.prepare(2, 50.0).is_err());
+    assert_eq!(f.prepare(2, 50.0).err(), Some(CanvasA11yPrepareError::Unsupported));
     f.tab();
     assert_eq!(f.runtime.focused_entity(), None);
 
@@ -170,6 +170,6 @@ fn a11y_scrollbar_clears_focus_when_disabled_broken_or_without_travel() {
     assert_eq!(f.a11y.snapshot().focus, None);
     let (_, node) = f.node("Vertical position");
     assert!(node.is_disabled() && node.is_read_only() && node.controls().is_empty());
-    assert!(f.prepare(4, 50.0).is_err());
+    assert_eq!(f.prepare(4, 50.0).err(), Some(CanvasA11yPrepareError::Unsupported));
     assert!(f.runtime.take_scrollbar_changes().is_empty());
 }

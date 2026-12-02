@@ -198,10 +198,10 @@ impl CanvasA11y {
                 *canvas = target.receiver.canvas;
                 let id = *id;
                 if let Some(entity) = target.controlled_entity() { relations.push((index, entity)); }
-                if action_supported(target, Action::Focus) {
-                    if operable { targets.insert(id, target); }
-                    if runtime.focused_entity() == Some(target.receiver.entity) { self.base_focus = Some(id); }
-                }
+                let focusable = action_supported(target, Action::Focus);
+                // A visible scrollbar remains a known target when its actions are unavailable.
+                if operable && (focusable || matches!(target.control, Control::Scrollbar { .. })) { targets.insert(id, target); }
+                if focusable && runtime.focused_entity() == Some(target.receiver.entity) { self.base_focus = Some(id); }
                 (id, node)
             }).collect();
             if !relations.is_empty() {

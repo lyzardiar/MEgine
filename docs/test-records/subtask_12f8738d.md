@@ -8,7 +8,11 @@
 
 命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short canvas_a11y::tests`。产物根目录为 `tmp/docs-artifacts/canvas-scrollbar/subtask_12f8738d/`。
 
-当前检查已进入共享构建队列。与布局、路由联编的输入文件指纹见 `companion-inputs.sha256`，执行日志为 `semantic-tests.log`。
+首轮联编退出 101。布局快照在 `canvas_scrollbar.rs` 写入 `CanvasNode` 的私有字段，报三处 E0616。原联编输入指纹与日志为 `companion-inputs.sha256` 和 `semantic-tests.log`。布局子单将写入移至字段所在模块后，更新联编输入并提交同命令复跑，回执分别为 `companion-retry-inputs.sha256` 和 `semantic-tests-retry.log`。
+
+复跑的九个依赖源码文件与布局 `406594d` 和路由 `2913f1f` 的合流树一致。`lib.rs` 采用几何单交接约定，额外注册 `canvas_scrollbar` 并公开 `CanvasScrollbarStatus`／`CanvasScrollbarIssue`。合流由路由单纳入该模块入口。
+
+路由子单复用本单首版运行时代码执行 `cargo test -q -p me-ui-bridge --test canvas_scrollbar_runtime`。其 9 项通过、1 项失败，退出 101。SB-05 断链节点仍可读却收到 `Stale`。本单为可见 Scrollbar 保留准入记录，禁用、零行程和断链的动作预备返回 `Unsupported`，排队后失效的请求仍会重验并拒绝。初次集成回执保存在 `companion-sb05-before.log`，本单语义用例补齐拒绝类型断言。
 
 ## 待批次验证
 
