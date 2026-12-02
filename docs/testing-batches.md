@@ -5716,6 +5716,18 @@ Debug CLI 的 `crew-build -- G:/work/github/MEgine/target/debug/me-cli.exe cook 
 - `docs/designs/sprite-atlas-pixel-perfect.md` 和 `docs/designs/sprite-atlas-pixel-perfect-ue.md` 对齐 `SpriteAtlas` 校验，允许 Padding 为 0 或 2～8 px，默认 2 px。
 - 沿用 `a8403cc` 已核对的 14 项定向结果，原回执 SHA-256 `95a4e4d3f664b21c054c77d175b33ff8d38e6444472676bcbee945822218c700`。证据目录为 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/dual-v31/`，本轮限于受影响的归档和 Editor／Player 接线。
 
+| 固定样本（`crates/me-scene/src/format/fixtures/`） | 来源 | SHA-256 |
+| --- | --- | --- |
+| `canvas_mask_v31.bin` | `42cfd2c` 原写入器，沿用已核对的 CGE 见证 | `a94a179aab33e91c9bee78f1403b49576aa03a8620466ecb061da252ed41f354` |
+| `particle_collision_v31.bin` | `1d6d721` 原写入器，输入为原分支的 `assets/particles-2d-collision/scenes/SweepAndFilter.mscene.ron` | `04cb31b324d9411e616ee99196836f64391e3c62a2d6ed9c26c82a0ef5cc7af5` |
+| `canvas_mask_v32.bin` | `a8403cc` 原写入器，使用原 Canvas 夹具并加入指定 UiMask 值 | `1cc223393d46e870148d9568c8aa3ca92a0321ec3b270ff3415cbd1f687dfbc7` |
+| `canvas_effects_v30.bin` / `particle_collision_v30.bin` | 两条分支保留的前代见证 | `38c91d8549f2136953aed70f84c9490a6a5bce633efc763baccaeaca16838104` / `ad4b34d96b2cb5c12387727296525d0c4801157058ac58de366b5c65bb971e4f` |
+
+- 在 `git archive` 生成的历史源码副本中，使用回执目录的示例执行 `cargo run --locked --offline -q -p me-scene --example write_v31` 和 `cargo run --locked --offline -q -p me-scene --example write_v32`。两条命令最终均退出 `0`。旧 MSCENE32 写入器首轮命中共享缓存旧 Stencil 接口，退出 `101`，在受管队列刷新对应源码时间戳后定向重跑通过。
+- `cargo check --locked --offline -p me-editor --message-format=short`、`cargo check --locked --offline -p me-player --message-format=short` 均退出 `0`。提交门禁的资产侧车检查退出 `0`，架构检查 0 错误、19 项文件长度提示。
+- `cargo test --locked --offline -q -p me-scene --lib -- canvas_mask_reads canvas_mask_roundtrips_new_scene particle_collision_frozen_mscene30` 退出 `0`，5 通过、0 失败。两种 MSCENE31 均经 `decode_scene_bin` 读入并逐字段核对投影、描边和粒子碰撞。两份 MSCENE30、旧 MSCENE32 和统一 MSCENE33 往返通过。新档同实体保存 UiMask、投影、描边与粒子碰撞，测试核对二进制、RON 及 ECS 恢复。
+- 代码候选 `8d07c1d80fa66472d26b1f7449a7e5f6d02f8906`。实测回执 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/dual-v31/receipt.json` 的 SHA-256 为 `f55ce428559f6d91196ed1988ca6f911aadc84c172349af7696743c01c647253`。供制作人复审后放行 `task_ba011f6d`。
+
 ## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
 
 - 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。
