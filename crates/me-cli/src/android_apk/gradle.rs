@@ -32,9 +32,7 @@ pub(super) fn prepare(root: &Path, tools: &AndroidToolchain, request: &AndroidPa
     write(root, "settings.gradle.kts", include_str!("templates/settings.gradle.kts"))?;
     write(root, "app/build.gradle.kts", include_str!("templates/build.gradle.kts"))?;
     write(root, "app/src/main/java/com/mengine/player/MEngineActivity.java", include_str!("templates/MEngineActivity.java"))?;
-    let manifest = include_str!("templates/AndroidManifest.xml")
-        .replace("@ORIENTATION@", orientation(request.settings.screen_orientation))
-        .replace("@DEBUGGABLE@", if request.profile == AndroidProfile::Debug { "true" } else { "false" });
+    let manifest = include_str!("templates/AndroidManifest.xml").replace("@ORIENTATION@", orientation(request.settings.screen_orientation));
     write(root, "app/src/main/AndroidManifest.xml", &manifest)?;
     let label = resource_string(request.settings.app_label);
     write(root, "app/src/main/res/values/mengine.xml", &format!("<resources><string name=\"mengine_app_name\" formatted=\"false\">{label}</string></resources>\n"))?;

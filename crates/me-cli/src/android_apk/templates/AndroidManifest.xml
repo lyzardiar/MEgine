@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:debuggable="@DEBUGGABLE@"
         android:extractNativeLibs="false"
         android:label="@string/mengine_app_name"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
