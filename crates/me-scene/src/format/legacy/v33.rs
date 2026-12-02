@@ -1,4 +1,4 @@
-//! Frozen text through MSCENE33, both MSCENE34 layouts, and the mainline MSCENE35 layout.
+//! Frozen scene layouts from MSCENE33 through MSCENE36.
 
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v6::ColliderV6;
@@ -70,7 +70,41 @@ impl From<TextV33> for UiText {
             v_align: old.v_align,
             wrap: old.wrap,
             raycast_target: old.raycast_target,
-            rich_text: false,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+struct TextV36 {
+    text: String,
+    font: Option<FontAssetRef>,
+    fallback_fonts: Vec<FontAssetRef>,
+    font_size: f32,
+    line_height_scale: f32,
+    color: [f32; 4],
+    h_align: UiTextAlignH,
+    v_align: UiTextAlignV,
+    wrap: bool,
+    raycast_target: bool,
+    rich_text: bool,
+}
+
+impl From<TextV36> for UiText {
+    fn from(old: TextV36) -> Self {
+        Self {
+            text: old.text,
+            font: old.font,
+            fallback_fonts: old.fallback_fonts,
+            font_size: old.font_size,
+            line_height_scale: old.line_height_scale,
+            color: old.color,
+            h_align: old.h_align,
+            v_align: old.v_align,
+            wrap: old.wrap,
+            raycast_target: old.raycast_target,
+            rich_text: old.rich_text,
+            ..Default::default()
         }
     }
 }
@@ -155,6 +189,13 @@ struct SceneV34<T, P, L, C> {
     entities: Vec<EntityV34<T, P, L, C>>,
 }
 
+pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    type LinkedPolygonScene = SceneV34<TextV36, SerializedParticleSystem2D, Option<crate::UiTextLinks>, ColliderV35>;
+    let scene = rkyv::from_bytes::<LinkedPolygonScene, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 36 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |particle| particle, |links| links))
+}
+
 pub(in crate::format) fn decode_bin_v35(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     type PolygonScene = SceneV34<TextV33, SerializedParticleSystem2D, (), ColliderV35>;
     let scene = rkyv::from_bytes::<PolygonScene, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
@@ -164,7 +205,7 @@ pub(in crate::format) fn decode_bin_v35(payload: &[u8]) -> Result<SceneAsset, Sc
 
 pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     type ParticleScene = SceneV34<TextV33, SerializedParticleSystem2D, (), ColliderV6>;
-    type LinkScene = SceneV34<SerializedUiText, ParticleV23<ParticleCollisionV31>, Option<crate::UiTextLinks>, ColliderV6>;
+    type LinkScene = SceneV34<TextV36, ParticleV23<ParticleCollisionV31>, Option<crate::UiTextLinks>, ColliderV6>;
     // Both feature lines wrote MSCENE34. Byte-exact re-encoding guards
     // against interpreting one layout's padding as fields of the other.
     let particles = rkyv::from_bytes::<ParticleScene, Error>(payload).ok().filter(|scene| scene.schema_version == 34
@@ -275,6 +316,11 @@ mod tests {
         }
     }
 
+    fn linked_text() -> TextV36 {
+        TextV36 { text: "<link=old>old</link>".into(), font: None, fallback_fonts: Vec::new(), font_size: 20.0, line_height_scale: 1.5,
+            color: [1.0; 4], h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Top, wrap: true, raycast_target: false, rich_text: true }
+    }
+
     fn read(magic: &[u8; 8], payload: &[u8]) -> SceneAsset {
         let mut bytes = magic.to_vec();
         bytes.extend_from_slice(payload);
@@ -292,7 +338,7 @@ mod tests {
         assert!(row.particle_system_2d.as_ref().unwrap().trigger_only);
         assert!(!row.ui_text.as_ref().unwrap().rich_text && row.ui_text_links.is_none());
 
-        let text = UiText { text: "<link=old>old</link>".into(), rich_text: true, ..Default::default() };
+        let text = linked_text();
         let links = crate::UiTextLinks { interactable: false, ..Default::default() };
         let link_scene = read(b"MSCENE34", &rkyv::to_bytes::<Error>(&scene(text, None::<ParticleV23<ParticleCollisionV31>>, Some(links), None::<ColliderV6>)).unwrap());
         let row = &link_scene.entities[0];
@@ -300,6 +346,24 @@ mod tests {
         assert!(row.ui_text.as_ref().unwrap().rich_text);
         assert!(!row.ui_text_links.as_ref().unwrap().interactable);
         assert!(row.particle_system_2d.is_none());
+    }
+
+    #[test]
+    fn canvas_inline_sprites_reads_mainline_v36_link_and_polygon_archive() {
+        let links = crate::UiTextLinks { on_link_click: crate::TextLinkClickBinding::ScriptCallback { fn_name: "old_callback".into() }, ..Default::default() };
+        let collider = Collider2D { shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.0, 1.0]] }, ..Default::default() };
+        let particles = SerializedParticleSystem2D { trigger_only: true, ..Default::default() };
+        let mut archive = scene(linked_text(), Some(particles.clone()), Some(links.clone()), Some(collider.clone()));
+        archive.schema_version = 36;
+        let upgraded = read(b"MSCENE36", &rkyv::to_bytes::<Error>(&archive).unwrap());
+        let row = &upgraded.entities[0];
+        let text = row.ui_text.as_ref().unwrap();
+        assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
+        assert_eq!(text.text, "<link=old>old</link>");
+        assert!(text.rich_text && !text.inline_sprites_enabled && text.inline_sprite_bindings.is_empty());
+        assert_eq!(row.ui_text_links.as_ref(), Some(&links));
+        assert_eq!(row.collider_2d.as_ref(), Some(&collider));
+        assert_eq!(row.particle_system_2d.as_ref(), Some(&particles));
     }
 
     #[test]
@@ -316,7 +380,7 @@ mod tests {
         assert_eq!(row.collider_2d.as_ref(), Some(&collider));
         assert_eq!(row.particle_system_2d.as_ref(), Some(&particles));
         assert!(!row.ui_text.as_ref().unwrap().rich_text && row.ui_text_links.is_none());
-        assert_eq!(upgraded.schema_version, 36);
+        assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
         assert_eq!(super::super::super::binary::decode_scene_bin(&encode_scene_bin(&upgraded).unwrap()).unwrap(), upgraded);
     }
 }

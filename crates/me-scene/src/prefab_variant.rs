@@ -190,7 +190,7 @@ fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
         }
         result => result?,
     }
-    prefab_diff::validate_authored_variant_field(record, key)?;
+    prefab_diff::validate_authored_field(record, key)?;
     if let Some(ids) = ids {
         let mut outside = None;
         map_references(record, |reference, id, missing| {
