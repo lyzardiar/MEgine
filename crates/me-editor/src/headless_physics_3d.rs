@@ -156,6 +156,7 @@ fn new_renderer() -> Result<(Arc<GpuDevice>, EditorCompositor)> {
 
 fn capture_game(compositor: &mut EditorCompositor, replay: &mut Replay, path: &Path) -> Result<Value> {
     let [width, height] = DIMENSIONS;
+    replay.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     let slot = me_ui::UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
     let image = compositor.capture_game(&mut replay.app, &mut replay.state, slot).map_err(|error| error.to_string())?;
     require(image.dimensions() == (width, height), || format!("Game capture expected {width}x{height}, got {:?}", image.dimensions()))?;

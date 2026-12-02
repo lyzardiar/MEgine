@@ -4682,3 +4682,35 @@ python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b92
 绑定及清除、环绕预览、Scene／Game 隔离、滑条取消与保存重开等同组回归均通过。`python -B <复验目录>/pad2-pixels.py <复验目录>/pad2-pixels.json` 退出 `0`，四场景 39 个闭式真值点最大偏差 `0 LSB`。`python -B scripts/check-arch.py` 退出 `0`，23 crate、17 项文件长度软告警。定向回执 SHA-256 `a3f3d0ced8a43d4ef1272030077003f402c87ed753b855fd4ac9e3665bb1c109`。[pad2 摘要](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/pad2-summary.json) · [ui 摘要](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/ui-summary.json) · [像素采样](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/pad2-pixels.json) · [架构日志](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/architecture.log)
 
 `task_8aa1b31f` 使用上列新 Editor 和本轮定向回执。真实拖放和连续鼠标操作、窗口尺寸与 DPI 继续走原生批次。
+## 3D 物理 Editor 离屏抓帧尺寸（task_72fe6078）
+
+- 基于 `88c35fd`。在 `crates/me-editor/src/headless_physics_3d.rs` 的共用抓帧入口设置探针 `render_scale = 1.0`。基线、F45 变更回放和旧 PBR 共用这一入口，并沿用 GameView 原尺寸与异于左上角像素数大于 100 的断言。
+- Debug Editor 构建、`--physics-3d-capture` 和 PNG 独立解码均退出 0。Editor 报告 8 项通过、0 项失败。首轮命令误用含 `-and-` 的证据目录，按路径门禁退出 1，改用下面的目录后复验通过。
+- 固定 Release Editor／Player 四轨事件、位姿、射线、句柄与图像对账交 `task_c63bbb57`。回归点是两端视口像素尺寸和原场景画面。候选分支为 `codex/task-72fe6078-physics3d-capture-scale`。
+
+| PNG | 实际解码 | 异于左上角的像素数 |
+| --- | --- | ---: |
+| `editor-f0.png` | 1280×720 RGBA | 106158 |
+| `editor-f30.png` | 1280×720 RGBA | 103363 |
+| `editor-f60.png` | 1280×720 RGBA | 102838 |
+| `editor-mutated-f46.png` | 1280×720 RGBA | 99360 |
+| `editor-mutated-f90.png` | 1280×720 RGBA | 97653 |
+| `legacy-pbr.png` | 1280×720 RGBA | 2852 |
+
+在候选工作树根目录运行。重跑时使用新的 `$proof` 子目录，并将 `check-pngs.py` 复制到该目录。
+
+```powershell
+cargo build --locked --offline -q -p me-editor --bin me-editor --message-format=short
+$proof = 'tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078'
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-physics-3d "$proof/capture" --physics-3d-capture
+python -B "$proof/check-pngs.py" $proof
+```
+
+[Editor 回执](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/capture/editor-receipt.json) · [PNG 指标](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/frame-metrics.json) · [命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-layers/task_72fe6078/receipt.json)
+
+## 3D 物理四轨离屏抓帧色差校准（`subtask_ea8df009`）
+
+- 基线为 `03a1698`。Editor 工具初始化与后处理重置从共享 `SceneEnvironment` 取默认值。Editor Game 抓帧继续使用生产视图准备和原调用接口，离屏颜色、深度和读回由 Player 已使用的 `SceneRenderer::render_headless_capture_with_draws` 处理。
+- `cargo test --locked -q -p me-editor --bin me-editor physics_3d_capture_color_receipt -- --ignored --exact --nocapture` 通过验证补丁调用原有无头探针，退出 `0`，Editor 八项通过。F0／F30／F60／F46／F90 的 1280×720 RGBA 与冻结 Player 原图最大通道差均为 `0` LSB；原门槛为 `≤2`。在相同共享路径只把 IBL 由 `0.45` 恢复到 `1.0`，五帧均逐字节复现冻结 Editor 的 RGBA。旧 PBR 内容门槛同时通过。
+- 原图与配置取自 `task_c63bbb57/retest-03a1698`。本次只补抓 Editor；固定 Release 双端回归保留在 QA 批次。[命令、抓帧配置和逐帧指纹](../tmp/docs-artifacts/testing-batches/physics-3d-capture-parity/subtask_ea8df009/commands.json)
