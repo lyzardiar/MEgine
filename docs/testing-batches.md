@@ -6354,6 +6354,8 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo test --locked --offline -q -p me-player canvas` 退出 0，12 通过、0 失败，含原生队列、IME／键盘清理及 Resize／DPI 断言。回放入口为 `crew-build -- <共享 target>/debug/me-player.exe --project <隔离工程> --scene assets/canvas-image-mask/scenes/Main.mscene.ron --width 1280 --height 720 --frames 0 --headless-capture <输出 PNG> --canvas-event-script <输入 RON>`，依次使用两个最小回放与 `assets/canvas-image-mask/repros/mask_flow.ron`。
 - `cargo build --locked --offline -p me-player --message-format=short` 退出 0。固定的 Debug Player SHA-256 为 `c05c15c3b50088da6c6c274d6f334001a16481d7f3baf37e23d679cdbfaab114`。三次离屏回放均退出 0，grouped 和 split 各为 0 Click、1 Host Cancel。主回放与旧报告逐步真值 21/21 一致，17 Click、2 Cancel，Step 15 为 Wheel、Step 16 为 Host，Step 17 进入 960×540。命令及逐步结果见验证目录 `focus-result.json`，SHA-256 为 `6850d4a12f6fa89945240e87ada7e79551ea000050b25aef8907e57e388400b7`。
 - 固定 Release 双端批次待复核 IM Step 15～17 和原生输入顺序。重点覆盖失焦与尺寸变化相邻时的捕获、Surface 及 IME 状态。
+- 合流复核以 `rewrite/v2@40474d1` 为基线。原 `5969fb0` 的 `git merge-tree --write-tree` 退出 1，唯一冲突为本台账。平台合流 `e115f35` 保留双方台账全文，重做试合并与 `git diff --check 40474d1 HEAD` 均退出 0。与已验证提交逐字节核对 Player 源码、锁文件、全部 14 个遮罩夹具及两份最小回放输入，复用上述 `focus-result.json` 回执。
+- 签收合入后由 `task_3f81d152` 按 `canvas-image-mask.md` §7 恢复同源 Release IM／CGE 联验，复用 `task_b6c4a67f` 的 CGE 取证。通过后将同一 Editor 候选交给 `task_0400124b`。
 
 ## Canvas 遮罩 MaskShown 投影真值校准（`task_18023c95`）
 
