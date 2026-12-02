@@ -19,6 +19,14 @@ pub struct CanvasTrace {
 }
 
 impl CanvasTrace {
+    pub fn link_click_line(world: &World, click: &crate::CanvasLinkClick) -> String {
+        format!("Canvas link-click: entity={:?} link_id={:?} span={} count={}", name(world, click.entity), click.link_id, click.span_index, click.count)
+    }
+
+    pub fn link_cancel_line(world: &World, cancel: &crate::CanvasLinkCancel) -> String {
+        format!("Canvas link-cancel: entity={:?} link_id={:?} span={} reason={:?}", name(world, cancel.entity), cancel.link_id, cancel.span_index, cancel.reason)
+    }
+
     pub fn focus(&self, world: &World) {
         let runtime = world.resource::<CanvasRuntime>();
         let state = (runtime.focused_entity(), runtime.focus_state());

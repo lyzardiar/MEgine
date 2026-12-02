@@ -6452,3 +6452,8 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 320×180 和 1280×720 各自记录 `ZeroFill=0`、`EmptyText=0`、`ZeroGroupImage=0`、`ZeroParameters=1`。混合画面每档都是 1 层，原汇总误将两档混合值的合计 2 写入三个空覆盖计数。修正索引只更新 `zero_fill_layers`、`empty_text_layers`、`alpha_zero_layers`，零偏移 Shadow 单独留在主体证据。
 - `scripts/verify-canvas-empty-coverage.py` 复核随后调用未改动的原版 `--compare`。定向驱动退出 0，`CGE-UE-06` 所有原断言通过。原版整组退出 1，其余用例缺少该输入范围之外的观测或抓帧。旧 `zero_fill_layers=2` 失败回执和原抓帧均保留，单独篡改生产计数的负例退出 1。
 - 复跑用 `python -B scripts/verify-canvas-empty-coverage.py --candidate <candidate.json> --producer <producer receipt.json> --captures <原 captures.json> --previous-compare <task_18023c95 原版失败 receipt.json> --out <CGE 证据根下的新目录>`。实际命令和证据位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_b6c4a67f/final/receipt.json`，修正输入为同目录 `captures.json`。正式 IM／CGE 联验由 `task_3f81d152` 复用该取证，合入 `task_caf3f237` 的修正后继续。
+
+## Canvas 文本链接解析与命中基线（`task_15412f5c`）
+
+- 合入 `9996c77` 富文本解析与布局、`a77cf28` 场景组件与归档、`87c8ec1` 脚本路由。Bridge 的 `canvas_text_links.rs` 接入共享塑形、裁剪、指针捕获与同帧重排，`canvas_text_links_verify.rs` 提供双分辨率 CPU 回放。Editor 和 Player 均接受 `--nographics --verify-canvas-text-links <report.ron>`。
+- 合流验证覆盖 LK-01～10 两档命中、失效原因、轨迹和单次派发。固定字体和双端像素取样留待正式候选批次，产物写入 `tmp/docs-artifacts/canvas-text-links/`。

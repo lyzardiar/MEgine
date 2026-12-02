@@ -46,6 +46,15 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-text-links requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-text-links requires an output path");
+        if let Err(error) = me_ui_bridge::verify_canvas_text_links(Path::new(output)) {
+            eprintln!("Canvas text links: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if skinning_2d::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }

@@ -59,6 +59,7 @@ pub struct RichTextRun {
 pub struct ParsedRichText {
     text: String,
     styles: Vec<RichTextRun>,
+    link_colors: Vec<(Range<usize>, [u8; 4])>,
     links: Vec<ParsedLinkSpan>,
     diagnostics: Vec<RichTextDiagnostic>,
     scalar_bytes: Vec<usize>,
@@ -69,6 +70,11 @@ impl ParsedRichText {
     pub fn styles(&self) -> &[RichTextRun] { &self.styles }
     pub fn links(&self) -> &[ParsedLinkSpan] { &self.links }
     pub fn diagnostics(&self) -> &[RichTextDiagnostic] { &self.diagnostics }
+    /// Only colors authored inside a link participate in its state tint.
+    pub fn link_color_at(&self, scalar: usize) -> Option<[u8; 4]> {
+        let index = self.link_colors.partition_point(|(range, _)| range.end <= scalar);
+        self.link_colors.get(index).filter(|(range, _)| range.contains(&scalar)).map(|(_, rgba)| *rgba)
+    }
     /// Visible Unicode scalar boundaries in UTF-8, including the final byte offset.
     pub fn scalar_byte_offsets(&self) -> &[usize] { &self.scalar_bytes }
     pub fn byte_range(&self, chars: Range<usize>) -> Option<Range<usize>> {
@@ -238,38 +244,39 @@ fn pair(tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
 }
 
 fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>) -> ParsedRichText {
-    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), links: Vec::new(), diagnostics, scalar_bytes: Vec::new() };
+    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), links: Vec::new(), link_colors: Vec::new(), diagnostics, scalar_bytes: Vec::new() };
     let mut frames = Vec::new();
     let mut style = RichTextStyle::default();
+    let mut local_color = None;
     let mut char_offset = 0;
     let mut link = None;
     let mut offset = 0;
     for token in tokens {
-        append(&mut parsed, &source[offset..token.range.start], style, true, &mut char_offset);
+        append(&mut parsed, &source[offset..token.range.start], style, local_color, true, &mut char_offset);
         offset = token.range.end;
         if !token.paired {
-            append(&mut parsed, &source[token.range], style, false, &mut char_offset);
+            append(&mut parsed, &source[token.range], style, local_color, false, &mut char_offset);
             continue;
         }
         match token.tag {
             Tag::Link(id) => link = Some((id, char_offset)),
-            Tag::Color(value) => { frames.push(style); style.color = Some(value); }
-            Tag::Size(size) => { frames.push(style); style.size = Some(size); }
+            Tag::Color(value) => { frames.push((style, local_color)); style.color = Some(value); if link.is_some() { local_color = Some(value); } }
+            Tag::Size(size) => { frames.push((style, local_color)); style.size = Some(size); }
             Tag::Close if token.kind == Kind::Link => {
                 if let Some((link_id, start)) = link.take() && start < char_offset {
                     parsed.links.push(ParsedLinkSpan { span_index: parsed.links.len() as u32, link_id, char_range: start..char_offset });
                 }
             }
-            Tag::Close => style = frames.pop().expect("paired style tag"),
+            Tag::Close => (style, local_color) = frames.pop().expect("paired style tag"),
             Tag::Invalid(_) => unreachable!("invalid tags are literal"),
         }
     }
-    append(&mut parsed, &source[offset..], style, true, &mut char_offset);
+    append(&mut parsed, &source[offset..], style, local_color, true, &mut char_offset);
     parsed.scalar_bytes = parsed.text.char_indices().map(|(byte, _)| byte).chain([parsed.text.len()]).collect();
     parsed
 }
 
-fn append(parsed: &mut ParsedRichText, text: &str, style: RichTextStyle, unescape: bool, char_offset: &mut usize) {
+fn append(parsed: &mut ParsedRichText, text: &str, style: RichTextStyle, local_color: Option<[u8; 4]>, unescape: bool, char_offset: &mut usize) {
     let start = parsed.text.len();
     if unescape {
         let mut chars = text.chars().peekable();
@@ -279,7 +286,12 @@ fn append(parsed: &mut ParsedRichText, text: &str, style: RichTextStyle, unescap
         }
     } else { parsed.text.push_str(text); }
     let end = parsed.text.len();
+    let start_scalar = *char_offset;
     *char_offset += parsed.text[start..end].chars().count();
+    if let Some(color) = local_color && start_scalar < *char_offset {
+        if let Some((range, previous)) = parsed.link_colors.last_mut() && range.end == start_scalar && *previous == color { range.end = *char_offset; }
+        else { parsed.link_colors.push((start_scalar..*char_offset, color)); }
+    }
     if start == end || style == RichTextStyle::default() { return; }
     if let Some(previous) = parsed.styles.last_mut() && previous.byte_range.end == start && previous.style == style {
         previous.byte_range.end = end;
