@@ -82,8 +82,11 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn toggle_control(&mut self, world: &mut World, entity: Entity, activation: ToggleActivation) -> bool {
-        let events = canvas_toggle::activate_toggle(world, entity, activation).into_iter()
-            .map(|change| CanvasValueEvent::new(change.entity, CanvasControlValue::Toggle(change.is_on)));
+        if self.semantic_confirmed_this_tick.contains(&entity) { return false; }
+        let changes = canvas_toggle::activate_toggle(world, entity, activation);
+        if changes.is_empty() { return false; }
+        self.record_confirmation(entity);
+        let events = changes.into_iter().map(|change| CanvasValueEvent::new(change.entity, CanvasControlValue::Toggle(change.is_on)));
         self.standard.dispatch(world, events)
     }
 
@@ -109,6 +112,14 @@ impl CanvasRuntime {
 }
 
 impl StandardControls {
+    pub(crate) fn slider_and_toggle_counts(&self) -> (u64, u64) {
+        self.counts.iter().fold((0, 0), |(sliders, toggles), ((_, kind), count)| match kind {
+            0 => (sliders + u64::from(*count), toggles),
+            1 => (sliders, toggles + u64::from(*count)),
+            _ => (sliders, toggles),
+        })
+    }
+
     fn log_popup(&mut self, world: &World, event: DropdownEvent) {
         let message = match event {
             DropdownEvent::Open { entity, placement, visible_items, scroll } => {
