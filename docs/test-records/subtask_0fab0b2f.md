@@ -16,6 +16,9 @@
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | `git diff --cached --check` 与逐文件 `rustfmt --edition 2024 --emit stdout --config skip_children=true` | 退出 0，8 个本任务 Rust 文件通过语法解析。 |
+| 提交门禁 `scripts/check-arch.py` | 退出 0，25 个 crate，25 条文件长度软警告。 |
+| 首次 `cargo test -q -p me-ui-bridge --lib -- aspect_scroll scrollbar_same_frame_geometry_and_axis_sync fitted_scroll_` | 退出 101，滚动绑定的可变查询与文本排版的 World 借用冲突。已改为只读查询。 |
+| 首次 `cargo check -p me-editor --message-format=short` | 退出 101，命令使用的共享 Bridge 元数据未包含新来源枚举。求解和只读查询接线已纳入复跑输入。 |
 
 ## 待批次验证
 

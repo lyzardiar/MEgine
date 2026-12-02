@@ -31,9 +31,9 @@ pub(crate) struct ScrollBindings {
 }
 
 impl ScrollBindings {
-    pub fn collect(world: &mut World, hierarchy: &CanvasHierarchy, frame: &CanvasFrame, scrollbar_axes: &HashMap<Entity, [bool; 2]>) -> Self {
+    pub fn collect(world: &World, hierarchy: &CanvasHierarchy, frame: &CanvasFrame, scrollbar_axes: &HashMap<Entity, [bool; 2]>) -> Self {
         let mut bindings = Self::default();
-        let mut query = world.query::<(Entity, &ScrollRect)>();
+        let Some(mut query) = world.try_query::<(Entity, &ScrollRect)>() else { return bindings; };
         for (owner, &scroll) in query.iter(world) {
             if !hierarchy.is_active(owner) || !scroll.enabled || !(scroll.horizontal || scroll.vertical) { continue; }
             let Ok((viewport, content)) = scroll_binding(world, owner) else { continue; };
