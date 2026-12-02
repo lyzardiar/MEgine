@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, font, joints_3d, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, font, joints_3d, lod_group, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton};
 use crate::record_keys::{SceneRecordId, record_id};
@@ -83,9 +83,9 @@ pub(super) fn spawn_prepared_records(
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
-        let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, |id| {
-            stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id))
-        }, missing_id));
+        let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
+        let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
         let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
@@ -110,6 +110,7 @@ pub(super) fn spawn_prepared_records(
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
         if let Some(stack) = stack { owner.insert(stack); }
+        if let Some(lod) = lod { owner.insert(lod); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
