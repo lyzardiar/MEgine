@@ -182,3 +182,37 @@
 | **`FA-08`**<br/>旧场景回归与双端打包全等 | 跑 `--verify-canvas-editor` / `--verify-canvas-content-fit`；执行 `me-cli build` 独立运行 `1280×720` 与 `1024×768` 对账 Editor Game PNG（并测 `fsType=0x0002` 阻断）。 | 双分辨率全节点度量与 `FA-01..05` 一致；`build-manifest.ron` `fonts_packaged == 4` | 旧工程 `0` 新建 `FontSettings.ron`；独立包 vs Editor Game 双分辨率 **RGBA `max_abs_diff == 0`**；受限嵌入字体准确报 `FontEmbeddingRestricted`。 |
 
 - **配套编辑器 UI 自检与强制清理**：`--verify-canvas-font-assets` 同步断言 `Project Settings > Text & Fonts`（状态 A 零写盘、`16/16` 上限、`GuidConflict` 防误绑、`Play` 锁定、`880×640` 滚动）、Font Importer（8 步错误卡、一键重置 `face_index = 0`、样张隔离预览）及 `UiText`（拾取过滤、`NOOP` 幂等、四类复合组件跳转、密码框 `'*'` 回退与 `200 px` 窄栏 `"::"` 冒泡命中）。全部变异副本、打包二进制与抓帧 PNG 写入系统临时目录 `$stageDir` 并在脚本 `finally` 块强制销毁，`docs/` 保持 `0` 临时文件污染。
+
+### 6.3 Importer 与字体栈走查回填（task_fdf19896）
+
+固定 Windows x64 Release Editor `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，提交 `ef9ce8a`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。本轮复算程序和三份 QA 上游回执指纹，从同提交提取 22 个 FA 夹具文件并验证 ZIP。以 `--nographics --verify-canvas-font-assets <证据目录>/offscreen --project <证据目录>/native-fixture` 执行，退出 `0`。固定夹具的两档 Game 抓帧均使用字体 epoch `1`，22 个项目文件指纹保持。 [离屏日志][fa-visual-log] · [证据索引][fa-visual-index] · [夹具 ZIP][fa-visual-zip]
+
+| 走查项 | 操作、实测与判定 | 证据 |
+| --- | --- | --- |
+| Importer 字面 Apply（FA-02） | 离屏通过。真 TTC 通过步进和 Apply 从 `#0→#1`，GUID 恒定。固定 FA 回执另覆盖 `#1→#0` 后首个发布帧在两档均从 `130×25` 变为 `100×25`。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 错误与恢复 | 离屏通过已测场景。截断 TTC 后 Apply 保持上次侧车字节，场景干净。半写延迟发布，恢复完整字节后结束等待。构造 WOFF2 无新增侧车。6 个重试间隔保持 epoch，完整内容只发布一次，同指纹去重。8 类错误卡及越界重置按钮的原生逐键见下表。 | [离屏日志][fa-visual-log] |
+| 工程字体栈 A／B | 离屏通过。打开 `Text & Fonts` 窄窗浏览零写盘，Initialize 创建确定性配置；独立 Undo 恢复无文件，Redo 后验证上限 `16/16`、`880×640` 最大滚动 `527.0 px`、系统回退开关中心命中及 Play 禁止写盘。 | [离屏日志][fa-visual-log] |
+| 工程字体栈 C／D | 同源 `me-project` 定向测试 2/2 通过，验证 A/B/C/D 载入、保序去重、损坏 RON 和超版本隔离、拒绝普通写入且保留原字节，以及显式覆盖恢复 B。完整 Settings 页面仍需核对 C／D 徽章、警告条和 Reload／Overwrite 后的返焦。 | [配置四态定向日志][fa-visual-settings] |
+| 局部拾取与调序（FA-04） | 离屏通过。拾取器使用 AND 查询，方向键和 Enter 选中。主槽提交 1 笔 `Set UI Text Font`，同值重选零事务，一次 Undo 还原。上移回退项提交 1 笔 `Reorder UI Text Fallback Fonts`，一次 Undo 恢复原顺序。固定 FA 两档宽度均为 `40→50→40 px`。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 缺字体与缺字（FA-05／06） | 同候选通过。缺字体首帧顺延，度量 `100→130→100 px`；缺字 U+9F98 的透明内孔与边线由固定像素探针通过。无头实测样张 20 个覆盖字符、5 个缺字，预览隔离。原生徽章阅读及恢复消隐待测。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 输入光标与热更（FA-05b／07） | 离屏通过。输入缺字删除后为 `AB`、caret `1`，Stop 恢复。实测半写期间 Scene／Game 像素、度量和光标保持；发布 epoch `1→2` 时布局宽 `48→74 px`、caret X `129.00→154.60 px`，两视口在各自 epoch 像素一致。样张收到内部重放的中文 IME 提交。 | [离屏日志][fa-visual-log] · [FA 回执][fa-visual-qa] |
+| 200 px 显示与命中 | 离屏通过。Importer 7 个、UiText 11 个控件中心命中，各热区至少 `20×20 px`，水平溢出 `0 px`，样张井宽 `184 px`。测量来自离屏控件树。 | [离屏日志][fa-visual-log] |
+| 默认度量、断行、独立包（FA-01／03／08） | 复用签收回执。默认栈两种行高为 `25/22 px`，`85 px` 混排两行。Windows 独立包两档与 Editor Game 全帧差 `0 LSB`。生产 WebGPU 两档帧 0 及四个预加载故障通过，原八组超差证据保留。 | [整单 QA 回执][fa-visual-qa] · [台账提交][fa-visual-ledger] |
+
+#### 原生桌面差额
+
+以下操作本轮未执行，实际 DPI、客户区和实际栏宽留空。现场使用同指纹 Editor 和隔离 FA 副本，证据写入 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/`。 [证据索引][fa-visual-index]
+
+| 现场项目 | 复现与通过判据 |
+| --- | --- |
+| 字面 Apply 与错误卡 | 编辑 `MeTestCollection.ttc` 字面，观察 Unapplied、Revert、Apply 和首帧宽度。逐类注入 §1.3 的异常；对越界索引实际点击 Reset Face Index to 0 & Apply，并核对 GUID 与恢复画面。 |
+| 工程字体栈四态 | 用独立副本执行缺省浏览、初始化、显式开启系统回退、损坏文件后 Reload／Overwrite。记录各状态徽章与警告、文件指纹、撤销隔离、键盘焦点。 |
+| 局部拾取、调序、失效恢复 | 真实点击拾取与重排，单次撤销；移走／放回字体和侧车，采集 `!Font`、缺字横幅、状态恢复及诊断去重。 |
+| 输入与窄栏 | 真实中文 IME 测样张和搜索框预编辑、候选锚点、提交及 Esc。实拖分栏至 `200 px`，登记 DPI 与实际栏宽、控件中心和文字截断情况。 |
+
+[fa-visual-log]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/offscreen/canvas-font-editor.txt
+[fa-visual-index]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/evidence-index.json
+[fa-visual-zip]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/native-fixture-ef9ce8a.zip
+[fa-visual-qa]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json
+[fa-visual-settings]: ../../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/settings-tests.log
+[fa-visual-ledger]: https://github.com/lyzardiar/MEgine/commit/e07ce09bfd6ae04d62d09b040cf17a7c8fff210b

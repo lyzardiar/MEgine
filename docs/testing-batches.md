@@ -4554,3 +4554,7 @@ FA-08 Web 首帧门禁结案，`task_fdf19896` 复用原签收桌面 Editor `tar
 复核 `0a0a2c7` 固定状态及 Windows 包、`ef9ce8a` 桌面动态与旧像素修正、`85ae498` 生产 Web 首帧。核对三条源码树、构建配置、冻结产物和留存证据。原八组旧 Editor 超差及退出 `1` 证据保留。整单复审退出 `0`，逐项行文本、度量、矩形、诊断、动态发布帧和浏览器两档帧 0／四项故障收录于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json`，SHA-256 `6503f2b0008a39ff146d5523301e0a5ee9dba01efa542cc38186958735369400`。
 
 FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`，本轮复算一致，`--engine-info` 退出 `0`。
+
+## Canvas 项目字体 Importer 与字体栈走查（`task_fdf19896`）
+
+固定 `ef9ce8a` Release Editor 离屏控件走查退出 `0`，22 个隔离夹具文件指纹一致。真 TTC Apply 保持 GUID，失败保留侧车。200 px 下 Importer 7 个和 UiText 11 个控件中心命中，横向溢出 `0 px`。局部字体单笔撤销及热更光标通过，同源 `me-project` 字体配置定向测试 2/2。FA-01～08 复用已签收回执。实体输入、错误卡及四态页面逐键、混合 DPI 下实际栏宽与 IME 候选定位待交互式桌面补验。本条随字体母任务登记。 [原视觉单](designs/canvas-font-assets-ue.md#63-importer-与字体栈走查回填task_fdf19896) · [证据索引](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/evidence-index.json)
