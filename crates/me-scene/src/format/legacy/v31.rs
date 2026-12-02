@@ -1,12 +1,12 @@
-//! Frozen Canvas effects (MSCENE31) and image mask (MSCENE32) layouts.
+//! Frozen Canvas effects (MSCENE31), image mask (MSCENE32), and collision with masks (MSCENE33).
 
-use super::v14::particle_v23::ParticleV23;
+use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
-struct EntityV31<M> {
+struct EntityV31<M, C> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -49,7 +49,7 @@ struct EntityV31<M> {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<ParticleV23>,
+    particle_system_2d: Option<ParticleV23<C>>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -77,12 +77,12 @@ struct EntityV31<M> {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
-struct SceneV31<M> {
+struct SceneV31<M, C = ()> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV31<M>>,
+    entities: Vec<EntityV31<M, C>>,
 }
 
 pub(in crate::format) fn decode_bin_v31_canvas(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -99,7 +99,15 @@ pub(in crate::format) fn decode_bin_v32(payload: &[u8]) -> Result<SceneAsset, Sc
     Ok(into_current(scene, |mask| mask))
 }
 
-fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset {
+pub(in crate::format) fn decode_bin_v33(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, ParticleCollisionV31>, Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 33 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |mask| mask))
+}
+
+fn into_current<M, C>(scene: SceneV31<M, C>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset
+where ParticleV23<C>: Into<SerializedParticleSystem2D> {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
@@ -163,7 +171,7 @@ fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMa
             prefab_link: row.prefab_link,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_mask: mask(row.ui_mask),
+            ui_mask: mask(row.ui_mask), camera_stack_2d: None,
         }).collect(),
     }
 }

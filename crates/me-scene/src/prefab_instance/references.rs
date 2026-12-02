@@ -67,6 +67,20 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(stack) = &mut record.camera_stack_2d {
+        for row in &mut stack.overlays {
+            let (id, missing) = match row.camera {
+                SceneEntityBinding::Entity(id) => (id, false),
+                SceneEntityBinding::Missing(id) => (id, true),
+                SceneEntityBinding::Unassigned => continue,
+            };
+            row.camera = match map("camera_stack_2d.overlays", id, missing) {
+                Some((id, false)) => SceneEntityBinding::Entity(id),
+                Some((id, true)) => SceneEntityBinding::Missing(id),
+                None => SceneEntityBinding::Missing(id),
+            };
+        }
+    }
     if let Some(animation) = &mut record.animation_player_2d {
         animation.bindings.retain_mut(|binding| {
             let (id, missing) = match binding.target {
@@ -93,6 +107,7 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(particle) = &mut record.particle_system_2d { crate::particle_references::map_slots(particle, &mut map); }
     let mut body = |key, binding: &mut SerializedBodyBinding| {
         let (id, missing) = match *binding {
             SerializedBodyBinding::Entity(id) => (id, false),
@@ -121,5 +136,8 @@ pub(crate) fn reserve_missing_record_ids(records: Vec<EntityRecord>, occupied: &
 /// Project all live template-local references onto one instance.
 pub fn remap_prefab_record_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>) {
     record.parent_id = record.parent_id.and_then(|id| ids.get(&id).copied());
-    map_references(record, |_, id, missing| Some(match ids.get(&id) { Some(&mapped) if !missing => (mapped, false), _ => (id, true) }));
+    map_references(record, |key, id, missing| Some(match ids.get(&id) {
+        Some(&mapped) if !missing || crate::particle_references::is_slot(key) => (mapped, missing),
+        _ => (id, true),
+    }));
 }

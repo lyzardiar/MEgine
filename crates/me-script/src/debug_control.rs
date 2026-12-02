@@ -145,6 +145,7 @@ impl Control {
             let Some(base) = self.by_path.remove(path) else { continue; };
             self.clear_module(base);
             self.modules.remove(&base);
+            self.send(ScriptDebugEvent::ModuleRemoved { path: path.clone() });
             if let Some(requests) = self.requested.get(path).cloned() {
                 let bindings = self.set_breakpoints(path.clone(), requests);
                 self.send(ScriptDebugEvent::BreakpointsChanged { path: path.clone(), bindings });

@@ -12,14 +12,22 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
-        let mut particle_presence = HashMap::new();
+        let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
         let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
+        let mut camera_stack = batch.ops.iter().any(|op| matches!(op, SceneOp::SetCameraStack2D { .. }))
+            .then(camera_stack_transaction::CameraStackDryRun::default);
         let mut unpacked = std::collections::HashSet::new();
         for op in &batch.ops {
             if let Some(camera_follow) = &mut camera_follow && let Err(err) = camera_follow.step(world, op) { errors.push(err.to_string()); }
+            if let Some(camera_stack) = &mut camera_stack {
+                match camera_stack.step(world, op) {
+                    Ok(changed) => mutations += usize::from(changed),
+                    Err(error) => errors.push(error.to_string()),
+                }
+            }
             if let Err(error) = prefab_transaction::validate_topology(world, op, &unpacked) { errors.push(error.to_string()); }
             if let Some(preview) = &mut preview {
                 match preview.step(op) {
@@ -29,6 +37,7 @@ impl TransactionLog {
             }
             match op {
                 SceneOp::PatchTileCells { .. } => {}
+                SceneOp::SetCameraStack2D { .. } => {}
                 SceneOp::SpawnTilemap { grid } => {
                     spawns += if grid.is_some() { 1 } else { 2 };
                     if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
@@ -83,9 +92,18 @@ impl TransactionLog {
                     mutations += 1;
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {
                         if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
-                        let present = particle_presence.entry(entity).or_insert_with(|| world.get::<me_vfx::ParticleSystem2D>(entity).is_some());
-                        edit.validate(*entity_bits, *present)?;
-                        *present = !matches!(edit, ParticleEdit::Remove);
+                        let settings = |target| staged_particles.get(&target).map_or_else(|| world.get::<me_vfx::ParticleSystem2D>(target), Option::as_ref);
+                        let previous = settings(entity);
+                        edit.validate(*entity_bits, previous.is_some())?;
+                        let next = match edit {
+                            ParticleEdit::Replace(next) => {
+                                crate::particle_references::validate_edit(world, entity, previous, next, settings)?;
+                                Some(next.as_ref().clone())
+                            }
+                            ParticleEdit::Attach => Some(me_vfx::ParticleSystem2D::default()),
+                            ParticleEdit::Remove => None,
+                        };
+                        staged_particles.insert(entity, next);
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

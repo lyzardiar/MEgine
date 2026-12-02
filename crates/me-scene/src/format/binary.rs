@@ -3,7 +3,9 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE33";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE35";
+const SCENE_BIN_MAGIC_V34: &[u8; 8] = b"MSCENE34";
+const SCENE_BIN_MAGIC_V33: &[u8; 8] = b"MSCENE33";
 const SCENE_BIN_MAGIC_V32: &[u8; 8] = b"MSCENE32";
 const SCENE_BIN_MAGIC_V31: &[u8; 8] = b"MSCENE31";
 const SCENE_BIN_MAGIC_V30: &[u8; 8] = b"MSCENE30";
@@ -63,6 +65,8 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V34) { return upgrade_scene(legacy::decode_bin_v34(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V33) { return upgrade_scene(legacy::decode_bin_v33(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V32) { return upgrade_scene(legacy::decode_bin_v32(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V31) {
         // Canvas and particle collision independently wrote this magic with different layouts.

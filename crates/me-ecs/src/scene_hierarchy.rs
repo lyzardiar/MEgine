@@ -13,6 +13,10 @@ impl Default for SceneActive {
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub struct HierarchyOrder(pub u32);
 
+/// Stable authored scene identity, separate from the current ECS entity handle.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SceneRecordId(pub u64);
+
 #[derive(SystemParam)]
 pub struct SceneHierarchy<'w, 's> {
     nodes: Query<'w, 's, (Option<&'static SceneActive>, Option<&'static ParentEntity>)>,

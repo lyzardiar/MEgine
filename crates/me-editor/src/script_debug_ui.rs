@@ -16,8 +16,8 @@ pub(crate) use navigation::open_source;
 pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, inspector_lock, paused_height, play_badge, status_hover};
 
 use crate::{state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};
-use me_script::{ScriptSessionOptions, SourceLocation};
-use std::{io, path::Path};
+use me_script::{ScriptReloadGate, ScriptReloadWatch, ScriptSessionOptions, SourceLocation};
+use std::{cell::Cell, io, path::Path, rc::Rc};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
@@ -55,7 +55,7 @@ pub(crate) struct ClientStatus {
 pub(crate) trait DebugService {
     fn port(&self) -> u16;
     fn status(&self) -> ClientStatus { ClientStatus::default() }
-    fn configure(&self, options: ScriptSessionOptions) -> ScriptSessionOptions { options }
+    fn configure(&self, options: ScriptSessionOptions, _pause_seen: Rc<Cell<bool>>) -> ScriptSessionOptions { options }
     fn on_play(&self, _playing: bool) {}
     fn detach(&self) {}
     fn take_disconnect(&self) -> Option<Disconnect> { None }
@@ -76,13 +76,18 @@ pub(crate) struct ScriptDebugUiState {
     pub(crate) action: Option<DebugAction>,
     select_after_pause: Option<me_ecs::Entity>,
     waited: bool,
+    pause_seen: Rc<Cell<bool>>,
+    debugger_gate: Option<ScriptReloadGate>,
+    reload_watch: Option<ScriptReloadWatch>,
+    reload_pending: bool,
     native: bool,
     play_request: Option<PlayRequest>,
 }
 
 impl Default for ScriptDebugUiState {
     fn default() -> Self {
-        Self { factory: dap::bind, service: None, session_file: None, requested_port: DEFAULT_PORT, bind_error: None, paused: None, action: None, select_after_pause: None, waited: false, native: false, play_request: None }
+        Self { factory: dap::bind, service: None, session_file: None, requested_port: DEFAULT_PORT, bind_error: None, paused: None, action: None, select_after_pause: None, waited: false,
+            pause_seen: Rc::default(), debugger_gate: None, reload_watch: None, reload_pending: false, native: false, play_request: None }
     }
 }
 
@@ -108,6 +113,7 @@ impl ScriptDebugUiState {
         self.session_file = None;
         self.bind_error = None;
         self.play_request = None;
+        self.clear_reload_state();
     }
 
     pub(crate) fn port(&self) -> Option<u16> { self.service.as_ref().map(|service| service.port()) }
@@ -124,6 +130,23 @@ impl ScriptDebugUiState {
 
     pub(crate) fn take_play_request(&mut self) -> Option<PlayRequest> { self.play_request.take() }
 
+    pub(crate) fn reload_gate(&self) -> Option<ScriptReloadGate> {
+        if self.pause_seen.get() || self.paused.is_some() { Some(ScriptReloadGate::DebuggerPaused) } else { self.debugger_gate }
+    }
+
+    // The observation worker submits to the same Play inbox. Keep-alive only reads the ticket.
+    pub(crate) fn set_reload_watch(&mut self, watch: ScriptReloadWatch) { self.reload_watch = Some(watch); }
+
+    pub(crate) fn reload_pending(&self) -> bool { self.reload_pending }
+
+    fn clear_reload_state(&mut self) {
+        self.waited = false;
+        self.pause_seen.set(false);
+        self.debugger_gate = None;
+        self.reload_watch = None;
+        self.reload_pending = false;
+    }
+
     fn client(&self) -> ClientStatus { self.service.as_ref().map_or_else(ClientStatus::default, |service| service.status()) }
     pub(crate) fn phase(&self, playing: bool) -> SessionPhase {
         if self.paused.is_some() { SessionPhase::PausedAtSite }
@@ -134,14 +157,16 @@ impl ScriptDebugUiState {
         else { SessionPhase::ListeningIdle }
     }
 
-    pub(crate) fn configure(&self, options: ScriptSessionOptions) -> ScriptSessionOptions {
-        if let Some(service) = &self.service { service.configure(options) } else { options }
+    pub(crate) fn configure(&mut self, options: ScriptSessionOptions) -> ScriptSessionOptions {
+        self.pause_seen = Rc::default();
+        if let Some(service) = &self.service { service.configure(options, self.pause_seen.clone()) } else { options }
     }
 
     pub(crate) fn play_changed(&mut self, playing: bool) {
         self.paused = None;
         self.action = None;
         self.select_after_pause = None;
+        self.clear_reload_state();
         if let Some(service) = &self.service { service.on_play(playing); }
     }
 }
@@ -299,14 +324,24 @@ pub(crate) fn refresh_client(state: &mut EditorState) {
 }
 
 pub(crate) fn frame_unwound(state: &mut EditorState, app: &mut me_app::App) -> bool {
-    let waited = std::mem::take(&mut state.script_debug.waited);
+    let paused_at_site = state.script_debug.pause_seen.replace(false);
+    let waited = std::mem::take(&mut state.script_debug.waited) || paused_at_site;
     state.script_debug.paused = None;
-    let remote_stop = app.world.get_non_send::<me_script::ScriptHost>().is_some_and(|host| host.poll_debugger());
+    state.script_debug.reload_pending = false;
+    let host = app.world.get_non_send::<me_script::ScriptHost>();
+    let remote_stop = host.is_some_and(|host| host.poll_debugger());
+    state.script_debug.debugger_gate = host.and_then(me_script::ScriptHost::debugger_reload_gate).filter(|gate| *gate == ScriptReloadGate::DebuggerStep);
     if state.script_debug.action.take() == Some(DebugAction::Stop) || remote_stop {
         state.exit_play_mode(app);
         if state.script_debug.client().attached { state.status_message = "Stopped Play Mode (VS Code connection retained)".into(); }
-    } else if let Some(entity) = state.script_debug.select_after_pause.take() {
-        crate::inspector_panel::script_console::reveal_entity(state, app, entity, None);
+    } else {
+        if state.is_playing && state.script_debug.port().is_some() && state.script_debug.reload_watch.is_none()
+            && let Some(watch) = me_script::script_reload_watch(&app.world) {
+            state.script_debug.set_reload_watch(watch);
+        }
+        if let Some(entity) = state.script_debug.select_after_pause.take() {
+            crate::inspector_panel::script_console::reveal_entity(state, app, entity, None);
+        }
     }
     if waited { state.play_clock = None; }
     refresh_client(state);
@@ -323,6 +358,7 @@ pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: 
         state.close_menus();
         state.script_debug.paused = Some(site.clone());
     }
+    state.script_debug.reload_pending |= state.script_debug.reload_watch.as_ref().is_some_and(ScriptReloadWatch::has_queued_observation);
     pump(state);
     let action = state.script_debug.action.take();
     if action == Some(DebugAction::Detach) && let Some(service) = &state.script_debug.service { service.detach(); }

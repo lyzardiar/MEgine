@@ -189,3 +189,109 @@ fn hr_fixed_boundary_transaction_and_event_dispatch() {
     assert!(!stale.set_gate(ScriptReloadGate::Running));
     assert!(stale.next_observation().is_none());
 }
+
+#[test]
+fn hr_debug_step_gates_rebind_until_old_stack_unwinds() {
+    use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, atomic::{AtomicUsize, Ordering}}, thread, time::Duration};
+
+    let project = Project::new();
+    let path = "Mover.ts";
+    let rev1 = "export default {\n  onFixedUpdate(ctx) {\n    const amount: number = 1;\n    const previous = ctx.getTransform().position[0];\n    if (previous === 1) { debugger; }\n    ctx.setPosition([previous + amount, 0, 0]);\n  }\n};";
+    let rev2 = "export default {\n  onFixedUpdate(ctx) {\n    const amount: number = 10;\n\n      const previous = ctx.getTransform().position[0];\n      ctx.setPosition([previous + amount, 0, 0]);\n  }\n};";
+    project.write("Mover.ts", rev1);
+    let mut app = app();
+    let mover = spawn(&mut app.world, "Mover", 1, slot(1, "Mover.ts"));
+    let (transport, wire) = script_debug_channel();
+    let pauses = Arc::new(AtomicUsize::new(0));
+    let notify = pauses.clone();
+    let mut options = ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter);
+    options.debug_hook = Some(Rc::new(RefCell::new(ScriptDebugChannelHook::new(transport)
+        .with_pause_notice(move || { notify.fetch_add(1, Ordering::Release); }))));
+    let point = || ScriptDebugCommand::SetBreakpoints { path: path.into(), breakpoints: vec![DebugBreakpoint {
+        line: 4, hit_condition: Some(DebugHitCondition::Equal(1)), ..Default::default()
+    }] };
+    wire.requests.send(DebugRequest { id: 0, command: point() }).unwrap();
+    begin_play_session(&mut app.world, options).unwrap();
+    let watch = script_reload_watch(&app.world).unwrap();
+    let wire = thread::scope(|scope| {
+        let project = &project;
+        let watch = &watch;
+        let driver = scope.spawn(move || {
+            let next = Cell::new(1);
+            let event = || wire.events.recv_timeout(Duration::from_secs(5)).unwrap();
+            let until = |predicate: fn(&ScriptDebugEvent) -> bool| std::iter::from_fn(|| Some(event())).find(predicate).unwrap();
+            let call = |command| {
+                let id = next.replace(next.get() + 1);
+                wire.requests.send(DebugRequest { id, command }).unwrap();
+                loop {
+                    match event() {
+                        ScriptDebugEvent::Response { id: got, result } if got == id => break result.unwrap(),
+                        ScriptDebugEvent::Stopped(stop) => panic!("unexpected stop: {stop:?}"),
+                        _ => {}
+                    }
+                }
+            };
+            let stop = || {
+                let ScriptDebugEvent::Stopped(stop) = until(|event| matches!(event, ScriptDebugEvent::Stopped(_))) else { unreachable!() };
+                stop
+            };
+            let inspect = |line, col, amount| {
+                let DebugResponse::StackTrace { frames, .. } = call(ScriptDebugCommand::StackTrace { start: 0, count: None }) else { panic!() };
+                let frame = &frames[0];
+                assert_eq!((&*frame.location.script_path, frame.location.line, frame.location.col), (path, line, col));
+                let DebugResponse::Scopes(scopes) = call(ScriptDebugCommand::Scopes { frame: frame.id }) else { panic!() };
+                let DebugResponse::Variables(values) = call(ScriptDebugCommand::Variables { reference: scopes[0].variables_reference, start: 0, count: None }) else { panic!() };
+                assert_eq!(values.iter().find(|value| value.name == "amount").unwrap().value, amount);
+            };
+            let first = stop();
+            assert_eq!(pauses.load(Ordering::Acquire), 1);
+            assert_eq!(first.reason, DebugStopReason::Breakpoint);
+            project.write("Mover.ts", rev2);
+            let observation = watch.next_observation().unwrap();
+            assert!(observation.observe(observation.capture()));
+            assert!(watch.has_queued_observation());
+            inspect(4, 5, "1");
+            let DebugResponse::Breakpoints(bindings) = call(point()) else { panic!() };
+            assert_eq!(bindings[0].site_id, first.site_id);
+            assert_eq!(bindings[0].location.as_ref(), Some(&first.location));
+            call(ScriptDebugCommand::Resume(DebugResumeAction::StepOut));
+
+            let old = stop();
+            assert_eq!((old.reason, old.location.line), (DebugStopReason::Debugger, 5));
+            inspect(5, old.location.col, "1");
+            call(ScriptDebugCommand::Resume(DebugResumeAction::Continue));
+
+            let ScriptDebugEvent::BreakpointsChanged { bindings, .. } = until(|event| matches!(event, ScriptDebugEvent::BreakpointsChanged { .. })) else { unreachable!() };
+            let new = stop();
+            assert_eq!(new.reason, DebugStopReason::Breakpoint);
+            assert_eq!(bindings[0].location.as_ref(), Some(&new.location));
+            assert_eq!(bindings[0].site_id, new.site_id);
+            assert_ne!(new.site_id, first.site_id);
+            inspect(5, 7, "10");
+            call(ScriptDebugCommand::Resume(DebugResumeAction::Continue));
+            wire
+        });
+        app.tick_fixed_once();
+        assert_eq!(x(&app.world, mover), 1.0);
+        assert_eq!(app.world.non_send::<ScriptHost>().debugger_reload_gate(), Some(ScriptReloadGate::DebuggerStep));
+        poll_script_reload(&mut app.world);
+        assert!(matches!(script_reload_status(&app.world)[0].state, ScriptReloadState::Pending(ScriptReloadPendingReason::Gate(ScriptReloadGate::DebuggerStep))));
+        app.tick_fixed_once();
+        assert_eq!(x(&app.world, mover), 2.0);
+        assert!(matches!(script_reload_status(&app.world)[0].state, ScriptReloadState::Pending(ScriptReloadPendingReason::Gate(ScriptReloadGate::DebuggerStep))));
+        app.tick_fixed_once();
+        assert_eq!(x(&app.world, mover), 12.0);
+        assert!(matches!(script_reload_status(&app.world)[0].state, ScriptReloadState::Applied { generation: 1, .. }));
+        driver.join().unwrap()
+    });
+
+    project.write("Mover.ts", rev1);
+    let next = watch.next_observation().unwrap();
+    assert!(next.observe(next.capture()));
+    wire.requests.send(DebugRequest { id: 100, command: ScriptDebugCommand::Stop }).unwrap();
+    app.tick_fixed_once();
+    assert_eq!(x(&app.world, mover), 12.0);
+    assert!(app.world.non_send::<ScriptHost>().debugger_stopped());
+    end_play_session(&mut app.world);
+    assert!(watch.next_observation().is_none());
+}

@@ -158,6 +158,13 @@ impl DebugRuntime {
         }
     }
 
+    pub fn reload_gate(&self) -> Option<crate::ScriptReloadGate> {
+        let control = self.shared_control().borrow();
+        if control.pause { Some(crate::ScriptReloadGate::DebuggerPaused) }
+        else if control.step.is_some() { Some(crate::ScriptReloadGate::DebuggerStep) }
+        else { None }
+    }
+
     pub fn quiesce(&self) {
         let mut control = self.shared_control().borrow_mut();
         control.detach();
@@ -313,6 +320,7 @@ impl DebugRuntime {
         let Some(frame) = top.first() else { return false; };
         let pause_id = allocate(&self.next_handle);
         let stop = DebugStop { pause_id, reason, location: frame.location.clone(), hit_at, function: frame.name.clone(), entity: self.entity.get(), site_id: frames.last().and_then(|frame| frame.site), exception, uncaught };
+        self.hook.borrow_mut().on_paused();
         let transport = {
             let mut control = self.shared_control().borrow_mut();
             control.pause = false;

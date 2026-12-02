@@ -353,6 +353,10 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     crate::format::camera_follow::rebind(follow, entities);
                 }
+                SceneOp::SetCameraStack2D { entity_bits, stack } => {
+                    rebind_bits(entity_bits);
+                    if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
+                }
                 SceneOp::SpawnTilemap { grid } => {
                     if let Some(grid) = grid { rebind_entity(entities, grid); }
                 }
@@ -431,6 +435,10 @@ impl InverseOp {
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }
+            }
+            Self::RestoreCameraStack(entity, stack) => {
+                rebind(entity);
+                if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
             }
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
