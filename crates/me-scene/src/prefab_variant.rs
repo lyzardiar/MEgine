@@ -223,6 +223,9 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         "camera_follow_2d.target" => match value.decode()? {
             SceneEntityBinding::Entity(id) => Some((id, false)), SceneEntityBinding::Missing(id) => Some((id, true)), _ => None,
         },
+        key if crate::particle_references::is_slot(key) => value.decode::<Option<me_vfx::ParticleSubEmitterSlot2D>>()?.map(|slot| {
+            (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))
+        }),
         key if key.starts_with("animation_player_2d.bindings.") => match value.decode()? {
             AnimationTarget2D::Entity(id) => Some((id, false)), AnimationTarget2D::Missing(id) => Some((id, true)),
         },

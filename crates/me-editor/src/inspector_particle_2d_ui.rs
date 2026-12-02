@@ -1,6 +1,6 @@
 //! Particle Inspector sections and responsive property rows.
 
-use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, collision, fields, flipbook, settings, sprite_ref};
+use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, SPRITE, collision, fields, flipbook, settings, sprite_ref, sub_emitters};
 use crate::{
     canvas_preview::SpriteAssetProblem,
     insp_widgets::{checkbox_box, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
@@ -41,7 +41,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let visible_issue = state.particle_inspector.issue.clone().or_else(|| value.validate().err().map(Issue::from));
     let groups = [
         ("Main", main as fn(&mut Form, &ParticleSystem2D)),
-        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build), ("Collision", collision::build), ("Rendering", rendering),
+        ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build),
+        ("Collision", collision::build), ("Rendering", rendering), ("Sub Emitters", sub_emitters::build),
     ];
     for (index, (title, build)) in groups.into_iter().enumerate() {
         let id = format!("Particle2DFold{}", FOLDS[index + 1]);
@@ -86,6 +87,7 @@ fn group_of(field: &str) -> usize {
     else if field.starts_with("flipbook.") { 4 }
     else if field.starts_with("collision.") { 5 }
     else if field.starts_with("sprite") || field == "order_in_layer" { 6 }
+    else if field == "trigger_only" || field.starts_with("sub_emitters.") { 7 }
     else { 0 }
 }
 
@@ -116,7 +118,7 @@ impl Form<'_> {
         self.fields(title, &[(&format!("{field}[0]"), labels[0], a.to_string()), (&format!("{field}[1]"), labels[1], b.to_string())]);
     }
 
-    fn check(&mut self, id: &str, title: &str, checked: bool) {
+    pub(super) fn check(&mut self, id: &str, title: &str, checked: bool) {
         let row = property(self.tree, self.body, id, title, self.width);
         let check = checkbox_box(self.tree, id, checked);
         if !self.editable { self.tree.get_mut(check).unwrap().kind = WidgetKind::Panel; }

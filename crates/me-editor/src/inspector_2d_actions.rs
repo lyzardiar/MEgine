@@ -40,7 +40,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
-    if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, picker) { return entries; }
+    if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_panel::tile_inspector_actions::picker::entries(state, picker) { return entries; }

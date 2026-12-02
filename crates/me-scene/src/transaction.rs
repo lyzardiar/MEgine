@@ -125,6 +125,8 @@ pub enum TxError {
     MissingAnimatorState(u64, String),
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
+    #[error("entity {entity}: {key}: {reason}")]
+    InvalidSubEmitterReference { entity: u64, key: &'static str, reason: &'static str },
     #[error("entity {entity_bits} has no {component}")]
     MissingLightingComponent { entity_bits: u64, component: &'static str },
     #[error("entity {entity_bits} already has {component}")]
