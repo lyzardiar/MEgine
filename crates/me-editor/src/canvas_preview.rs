@@ -265,6 +265,7 @@ impl CanvasPreview {
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
             state.sprite_normal_runtime.clear();
+            state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
             self.assets = None;
             self.tiles = TileAssets::default();
@@ -290,6 +291,7 @@ impl CanvasPreview {
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
             state.sprite_normal_runtime.clear();
+            state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
             self.tiles.invalidate();
             match &mut self.assets {
@@ -416,7 +418,8 @@ impl CanvasPreview {
             Ok((loaded, sampling))
         }) {
             Ok((loaded, sampling)) => {
-                if let SpriteSampling::SourceFallback { reason, .. } = sampling {
+                if let SpriteSampling::SourceFallback { atlas, reason, .. } = sampling {
+                    state.canvas_controls.mask_fallbacks.insert(reference.clone(), (atlas.guid, reason.clone()));
                     diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
                 }
                 state.missing_sprite_references.remove(&missing_key);

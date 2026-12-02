@@ -26,6 +26,13 @@ pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colo
 #[derive(Default)]
 pub(crate) struct ControlUi {
     pub mask_drag_side: Option<usize>,
+    pub(crate) mask_drag: std::cell::Cell<Option<crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession>>,
+    pub(crate) mask_number_owner: std::cell::Cell<Option<Entity>>,
+    pub(crate) mask_flash: Option<(Entity, std::time::Instant)>,
+    pub(crate) mask_picker_anchor: Option<String>,
+    pub(crate) mask_reveal_image: std::cell::Cell<Option<Entity>>,
+    pub(crate) mask_opaque: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, bool)>>,
+    pub(crate) mask_fallbacks: std::collections::HashMap<me_render::sprite_assets::SpriteReference, (me_base::AssetGuid, String)>,
     pub image_fill: crate::inspector_image_fill_actions::FillUi,
     pub alpha_drag: std::cell::Cell<Option<crate::inspector_canvas_group_actions::AlphaDragSession>>,
     pub flash: Option<(Entity, String, std::time::Instant)>,
@@ -87,6 +94,12 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         "Mask Clip · Toggle 25% overflow preview".into()
     } else if id == crate::canvas_nav_actions::FLOW {
         "Nav Flow · Show Canvas navigation in Scene 2D".into()
+    } else if let Some((bits, _)) = id.strip_prefix("EntityRow_").map(|row| row.split_once("::").unwrap_or((row, "")))
+        && let Some(entity) = bits.parse::<u64>().ok().and_then(Entity::try_from_bits)
+        && let Some(&mask) = app.world.get::<me_scene::UiMask>(entity)
+        && let Some(gate) = crate::inspector_2d::inspector_ui_mask_diag::status(state, app, entity, mask).gate
+    {
+        gate.tip().into()
     } else if let Some(slot) = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()) {
         let (Some(owner), Some(target)) = (state.inspected_entity(), state.hier_drag_entity) else { return false };
         let Err(reason) = crate::canvas_nav_actions::validate(app, owner, slot, target) else { return false };
@@ -102,7 +115,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         }
     };
     let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
-    let Some(anchor) = crate::workspace::find_rect(tree, trigger) else { return false; };
+    let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
+    let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };
