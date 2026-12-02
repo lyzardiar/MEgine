@@ -15,7 +15,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 ## 脚本热重载｜Inspector 与 Console 状态及重试（`subtask_bb2e8f4f`）
 
 - `crates/me-editor/src/{script_ui_state,inspector_script,inspector_script_input,console_panel}.rs` 使用共享回执展示待处理门控、受影响槽、活动代与失败阶段。失败日志沿既有 Console 源导航打开原始 JS／TS 位置，显式 Retry Hot Reload 交给 Editor 观测桥。Stop 清空当前回执。
-- `crates/me-editor/src/script_debug_ui/{console,view,native/windows}.rs` 在断点保活视图读取桥接队列，队列可用性变化触发刷新。组合工作区执行 `cargo check --locked -p me-editor --message-format=short` 通过。定向复现为 `cargo test --locked -q -p me-editor --config profile.test.package.me-editor.debug=0 hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry`，核对初次失败单条提示、手动重试、原始源码位置及 Stop。原始回执目录为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/`。
+- `crates/me-editor/src/script_debug_ui/{console,view,native/windows}.rs` 在断点保活视图读取桥接队列，队列可用性变化触发刷新。组合工作区执行 `cargo check --locked -p me-editor --message-format=short` 通过。首轮测试编译发现验证副本缺少桥接测试模块，且共享缓存命中旧版 `me-script`。补齐测试模块并调整目标包的测试调试信息设置后，沿用共享 `target/`。
+- `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry` 退出 0，1 项通过。覆盖暂停回执、活动代、TS 原始定位、同指纹自动提示一次、显式重试、200 px Inspector 动作命中、DAP 队列待处理及 Stop 清空。回执目录为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/`，成功日志 SHA-256 为 `6c1c4c85366252d24c71e96d07acc80fde1c832ae2fbb016a3439c72d66a5843`。
 - **待固定候选批次验证。** 在 HR-02／03／04／06 中合并核对真实保存和调试继续时的回执顺序，并按暂停与失败反馈走查单检查窄视图布局、重试入口和源导航命中。
 
 ## 组件脚本热重载 · 宿主事务（`subtask_ea5c00f6`）
