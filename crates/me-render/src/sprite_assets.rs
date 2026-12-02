@@ -2,8 +2,12 @@
 
 #[path = "sprite_normal_assets.rs"]
 pub mod sprite_normal_assets;
+mod inline;
 pub mod vfs;
+pub use inline::{InlineSpriteSample, InlineSpriteState};
 pub use vfs::VfsSpriteAssets;
+mod world_mask;
+pub use world_mask::{SpriteMaskAssets, SpriteMaskSample};
 
 #[cfg(test)]
 mod tests;
@@ -37,7 +41,7 @@ pub struct AtlasPageTexture {
     pub size: [u32; 2],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoadedSprite {
     pub key: SpriteKey,
     pub texture: SpriteTexture,
@@ -98,7 +102,7 @@ struct ResidentPage {
     image: Result<ResidentImage, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AtlasSample {
     pub guid: AssetGuid,
     pub generation: String,
@@ -113,12 +117,15 @@ impl AtlasSample {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SpriteSampling {
     Source { path: String },
     Atlas(AtlasSample),
     SourceFallback { path: String, atlas: AtlasSample, reason: String },
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SamplingUse { Scene, Flipbook, Inline }
 
 /// Refreshes the asset index and validated atlas catalog together, then resolves scene references.
 /// Mask callers can retain an immutable Alpha snapshot alongside the draw descriptor.
@@ -131,14 +138,18 @@ pub struct SpriteAssets {
     reported: HashSet<String>,
     warnings: Vec<String>,
     normals: NormalCache,
-    flipbook_sources: HashMap<PathBuf, (Option<FileStamp>, Option<FileStamp>)>,
+    watched_sources: HashMap<PathBuf, (Option<FileStamp>, Option<FileStamp>)>,
+    catalog_stamp: Option<FileStamp>,
+    inline: inline::InlineSpriteCache,
 }
 
 impl SpriteAssets {
     pub fn open(project: &Path) -> Result<Self, String> {
         let index = SpriteAssetIndex::scan(project).map_err(|err| err.to_string())?;
         let (atlas, warnings) = open_catalog(project, &index);
-        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(), normals: NormalCache::default(), flipbook_sources: HashMap::new() };
+        let catalog_stamp = file_stamp(&SpriteAtlasCatalog::index_path(project));
+        let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(),
+            normals: NormalCache::default(), watched_sources: HashMap::new(), catalog_stamp, inline: Default::default() };
         for warning in warnings { assets.warn_once(warning); }
         Ok(assets)
     }
@@ -148,10 +159,11 @@ impl SpriteAssets {
         let (atlas, warnings) = open_catalog(&self.project, &index);
         self.index = index;
         self.atlas = atlas;
+        self.catalog_stamp = file_stamp(&SpriteAtlasCatalog::index_path(&self.project));
         self.resident.source_sizes.clear();
         self.normals.refresh(&mut self.resident);
         // Keep the last known path of a GUID-only reference while its source or sidecar is missing.
-        for (path, stamp) in &mut self.flipbook_sources { *stamp = flipbook_source_stamp(path); }
+        for (path, stamp) in &mut self.watched_sources { *stamp = sprite_source_stamp(path); }
         self.resident.pages.retain(|&(guid, page), cached| {
             self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
                 && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.image.is_ok()
@@ -179,7 +191,7 @@ impl SpriteAssets {
     }
 
     pub fn flipbook_sources_changed(&self) -> bool {
-        self.flipbook_sources.iter().any(|(path, stamp)| flipbook_source_stamp(path) != *stamp)
+        self.watched_sources.iter().any(|(path, stamp)| sprite_source_stamp(path) != *stamp)
     }
 
     fn warn_once(&mut self, message: String) {
@@ -195,17 +207,17 @@ impl SpriteAssets {
 
     /// Check the authored identity and source slice without uploading any textures.
     pub fn validate_source(&mut self, reference: &SpriteReference) -> Result<SpriteKey, String> {
-        self.source_region(reference, false).map(|(key, _, _)| key)
+        self.source_region(reference, SamplingUse::Scene).map(|(key, _, _)| key)
     }
 
-    fn source_region(&mut self, reference: &SpriteReference, reject_conflict: bool) -> Result<(SpriteKey, SpriteRegion, &SpriteAssetSource), String> {
-        if reject_conflict && !reference.path.is_empty() && Path::new(&reference.path).components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
-            self.flipbook_sources.entry(self.project.join(&reference.path)).or_insert_with_key(|path| flipbook_source_stamp(path));
+    fn source_region(&mut self, reference: &SpriteReference, usage: SamplingUse) -> Result<(SpriteKey, SpriteRegion, &SpriteAssetSource), String> {
+        if usage != SamplingUse::Scene && !reference.path.is_empty() && Path::new(&reference.path).components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
+            self.watched_sources.entry(self.project.join(&reference.path)).or_insert_with_key(|path| sprite_source_stamp(path));
         }
-        let source = if reject_conflict { self.index.resolve_unambiguous(reference.guid, &reference.path) }
+        let source = if usage == SamplingUse::Flipbook { self.index.resolve_unambiguous(reference.guid, &reference.path) }
             else { self.index.resolve(reference.guid, &reference.path) }.map_err(|err| err.to_string())?;
-        if reject_conflict {
-            self.flipbook_sources.entry(source.path.clone()).or_insert_with_key(|path| flipbook_source_stamp(path));
+        if usage != SamplingUse::Scene {
+            self.watched_sources.entry(source.path.clone()).or_insert_with_key(|path| sprite_source_stamp(path));
         }
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let stamp = file_stamp(&source.path);
@@ -236,7 +248,7 @@ impl SpriteAssets {
 
     /// Resolve a Sprite and report the actual source or atlas sampling path.
     pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        self.resolve_sample(renderer, reference, false)
+        self.resolve_sample(renderer, reference, SamplingUse::Scene)
     }
 
     /// Resolve through the draw path and share the exact pixels uploaded for that binding.
@@ -249,22 +261,27 @@ impl SpriteAssets {
         Ok(LoadedSpriteAlpha { sprite, sampling, alpha: Arc::clone(&image.alpha) })
     }
 
-    /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
-    pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        self.resolve_sample(renderer, reference, true)
+    /// Refresh the world's mask binding, including removing its last sample when resolution fails.
+    pub fn resolve_mask(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<u64, String> {
+        refresh_mask_binding(renderer, reference, |renderer| self.resolve_with_alpha(renderer, reference))
     }
 
-    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, reject_conflict: bool) -> Result<(LoadedSprite, SpriteSampling), String> {
-        let (key, region, source) = match self.source_region(reference, reject_conflict) {
+    /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
+    pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
+        self.resolve_sample(renderer, reference, SamplingUse::Flipbook)
+    }
+
+    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), String> {
+        let (key, region, source) = match self.source_region(reference, usage) {
             Ok(resolved) => resolved,
             Err(error) => {
-                if !reject_conflict && let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
+                if usage == SamplingUse::Scene && let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
                     self.normals.record_albedo(SpriteKey { guid, slice_id: reference.slice_id }, false);
                 }
                 return Err(error);
             }
         };
-        let paired = !reject_conflict && !source.meta.sprite.is_normal_unpaired();
+        let paired = usage == SamplingUse::Scene && !source.meta.sprite.is_normal_unpaired();
         let relative = &source.relative;
         if !reference.path.is_empty() && *relative != reference.path.replace('\\', "/") {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
@@ -322,6 +339,18 @@ impl SpriteAssets {
     }
 }
 
+fn refresh_mask_binding(renderer: &mut SceneRenderer, reference: &SpriteReference,
+    resolve: impl FnOnce(&mut SceneRenderer) -> Result<LoadedSpriteAlpha, String>,
+) -> Result<u64, String> {
+    match resolve(renderer) {
+        Ok(loaded) => renderer.bind_sprite_mask_sample(reference, Some(loaded)).ok_or_else(|| format!("invalid Sprite Mask sample {reference:?}")),
+        Err(error) => {
+            renderer.bind_sprite_mask_sample(reference, None);
+            Err(error)
+        }
+    }
+}
+
 impl ResidentTextures {
     fn load_source(&mut self, project: &Path, cache: &mut Option<CookCache>, source: &SpriteAssetSource, renderer: &mut SceneRenderer, linear_size: Option<[u32; 2]>) -> Result<AtlasPageTexture, String> {
         let guid = source.meta.guid;
@@ -347,7 +376,7 @@ impl ResidentTextures {
     }
 }
 
-fn flipbook_source_stamp(path: &Path) -> (Option<FileStamp>, Option<FileStamp>) {
+fn sprite_source_stamp(path: &Path) -> (Option<FileStamp>, Option<FileStamp>) {
     (file_stamp(path), file_stamp(&me_asset::AssetMeta::sidecar_path(path)))
 }
 
@@ -411,19 +440,34 @@ impl SceneRenderer {
         if !vfs::valid_rgba8_mips(cooked) {
             return Err(format!("invalid Sprite RGBA8 mip payload for {}x{}", cooked.width, cooked.height));
         }
+        let reusable = self.reusable_sprite_slot(previous);
         let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));
-        let slot = previous.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked))
+        let slot = reusable.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked))
             .unwrap_or_else(|| table.upload_cooked(&self.gpu, cooked));
         if slot == 0 { return Err("no GPU texture slot available".into()); }
-        if previous == Some(slot) { self.invalidate_frame_debug_resources(); }
-        self.frame_2d.sprite_binding_generation += 1;
-        self.frame_2d.sprite_slot_generations.insert(slot, self.frame_2d.sprite_binding_generation);
+        if previous.is_some() || reusable == Some(slot) { self.sprite_bindings_changed(); }
+        self.record_sprite_slot(slot, previous);
         Ok(AtlasPageTexture { texture: slot, size: [cooked.width, cooked.height] })
     }
 
     pub fn bind_sprite_asset(&mut self, sprite: LoadedSprite) {
         if self.frame_2d.sprites.insert((sprite.key.guid, sprite.key.slice_id), sprite.texture) != Some(sprite.texture) {
-            self.invalidate_frame_debug_resources();
+            self.sprite_bindings_changed();
         }
     }
+
+    pub(crate) fn reusable_sprite_slot(&mut self, previous: Option<u16>) -> Option<u16> {
+        if Arc::strong_count(&self.frame_2d.sprite_debug_lease) > 1 { return None; }
+        previous.or_else(|| self.frame_2d.retired_sprite_slots.pop())
+    }
+
+    pub(crate) fn record_sprite_slot(&mut self, slot: u16, previous: Option<u16>) {
+        if let Some(previous) = previous.filter(|&previous| previous != slot) {
+            self.frame_2d.retired_sprite_slots.push(previous);
+        }
+        self.frame_2d.sprite_binding_generation += 1;
+        self.frame_2d.sprite_slot_generations.insert(slot, self.frame_2d.sprite_binding_generation);
+    }
+
+    pub(crate) fn sprite_bindings_changed(&mut self) { self.frame_2d.sprite_debug_revision = self.frame_2d.sprite_debug_revision.wrapping_add(1); }
 }

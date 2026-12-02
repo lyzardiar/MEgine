@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{game_input::GameViewportMetrics, screen_reader::EditorScreenReader, state::{ActiveModal, EditorState, FocusPanel}};
+use crate::{controls::EditorInputController, game_input::{GameViewportMetrics, GameWheelTrace}, screen_reader::EditorScreenReader, state::{ActiveModal, EditorState, FocusPanel}};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_platform::{GamepadId, GamepadState};
@@ -99,7 +99,10 @@ fn load(path: &Path) -> Result<Vec<Frame>, String> {
 
 pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> Result<(), String> {
     let commands = load(&options.script)?;
-    if options.evidence { app.world.init_resource::<CanvasA11yCallbackTrace>(); }
+    if options.evidence {
+        app.world.init_resource::<CanvasA11yCallbackTrace>();
+        app.world.init_resource::<GameWheelTrace>();
+    }
     let mut replay = Replay {
         app, state, reader: EditorScreenReader::default(), playback: CanvasA11yReplay::default(), size: options.size,
         origin: [0.0; 2], client_origin: [0.0; 2], dpi: 1.0, foreground: true, pads: GamepadState::default(), assets: None, tree: UiTree::new(), previous_tree: None,
@@ -177,9 +180,7 @@ impl Replay<'_> {
         let width = (self.origin[0] + self.size[0] as f32).max(1280.0);
         let height = (self.origin[1] + self.size[1] as f32).max(720.0);
         let mut tree = crate::workspace::build_editor_ui_tree(&theme, self.app, self.state, width, height);
-        let anchor = tree.iter().find_map(|(id, node)| matches!(node.kind, WidgetKind::ViewportSlot { view_id: 2, .. }).then_some(id));
-        let slot = anchor.map_or(UiRect::default(), |_| self.slot());
-        if let Some(id) = anchor { tree.get_mut(id).unwrap().computed_rect = slot; }
+        let slot = place_game_viewport(&mut tree, self.slot());
         self.state.sync_game_slot(self.app, slot);
         self.reader.refresh(self.state, self.app, Some(&tree), self.foreground);
         self.tree = tree;
@@ -216,6 +217,9 @@ impl Replay<'_> {
             let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
             value["evidence"] = json!({ "tree_update": tree, "tree_diff": diff, "callbacks": callbacks,
                 "viewport": viewport, "client_origin_px": self.client_origin });
+            if let Some(mut trace) = self.app.world.get_resource_mut::<GameWheelTrace>() && !trace.0.is_empty() {
+                value["evidence"]["game_wheel"] = json!(std::mem::take(&mut trace.0));
+            }
             self.previous_tree = Some(tree.clone());
         }
         Ok(value)
@@ -260,7 +264,10 @@ impl Replay<'_> {
                     CanvasWheelDelta::Lines([x, y]) => winit::event::MouseScrollDelta::LineDelta(x, y),
                     CanvasWheelDelta::PhysicalPixels([x, y]) => winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(x as f64, y as f64)),
                 };
-                self.state.game_wheel(&self.tree, position, delta, shift, self.app);
+                let mut controls = EditorInputController::default();
+                controls.cursor_px = position;
+                if shift { controls.modifiers = winit::keyboard::ModifiersState::SHIFT; }
+                controls.handle_wheel(delta, Some(&self.tree), self.state, self.app);
             }
             CanvasEvent::Key { key, phase, modifiers } => {
                 let input = &mut self.state.game_input;
@@ -359,6 +366,29 @@ impl Replay<'_> {
         }
         Ok(())
     }
+}
+
+fn place_game_viewport(tree: &mut UiTree, slot: UiRect) -> UiRect {
+    let Some((anchor, measured)) = tree.iter().find_map(|(id, node)| {
+        matches!(node.kind, WidgetKind::ViewportSlot { view_id: 2, .. }).then_some((id, node.computed_rect))
+    }) else { return UiRect::default(); };
+    if crate::game_input::physical_game_slot(measured).is_some() && crate::game_input::physical_game_slot(slot).is_some() {
+        // Map the measured shell into the replay's client coordinates. Hit testing
+        // must see the slot, its ancestor clips and any shell overlays in the same space.
+        let x_scale = slot.width / measured.width;
+        let y_scale = slot.height / measured.height;
+        let rects: Vec<_> = tree.iter().map(|(id, node)| (id, node.computed_rect)).collect();
+        for (id, rect) in rects {
+            tree.get_mut(id).unwrap().computed_rect = UiRect {
+                x: slot.x + (rect.x - measured.x) * x_scale,
+                y: slot.y + (rect.y - measured.y) * y_scale,
+                width: rect.width * x_scale,
+                height: rect.height * y_scale,
+            };
+        }
+    }
+    tree.get_mut(anchor).unwrap().computed_rect = slot;
+    slot
 }
 
 fn tree_diff(previous: &accesskit::TreeUpdate, current: &accesskit::TreeUpdate) -> Value {

@@ -8,7 +8,7 @@
         (
             stable_id: 11, name: "Threshold", tag: "", parent_id: None, sibling_index: 11, active: true,
             translation: (-3.5, 1.3125, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
-            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 4, range_enabled: true, lower_layer: "Default", lower_order: -2, upper_layer: "Default", upper_order: 2)),
+            sprite_mask_2d: Some((sprite_guid: Some(((57, 132, 23, 186, 88, 103, 83, 4, 157, 125, 66, 84, 167, 213, 31, 108))), sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 4, range_enabled: true, lower: (sorting_layer: "Default", order_in_layer: -2), upper: (sorting_layer: "Default", order_in_layer: 2))),
         ),
         (
             stable_id: 21, name: "Green", tag: "", parent_id: None, sibling_index: 21, active: true,

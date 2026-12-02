@@ -2,6 +2,7 @@
 
 mod camera_follow;
 mod camera_follow_data;
+mod camera_stack_2d;
 pub mod extract;
 mod extract_lighting_2d;
 mod lighting_frame_2d;
@@ -32,11 +33,13 @@ pub mod tilemap;
 pub mod tile_assets;
 pub mod skinning_3d;
 mod sprite_pass;
+mod sprite_mask;
 pub mod sprite_skin;
 pub mod textures;
 
 pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D};
 pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
+pub use camera_stack_2d::*;
 pub use extract::{
     extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
@@ -65,6 +68,7 @@ pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
+pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

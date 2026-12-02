@@ -159,6 +159,7 @@ impl FrameDebugFeatures {
 /// The caller owns the report, global cursor and timing collector across scene and overlay submits.
 pub trait FrameDebug3d {
     fn stopped(&self) -> bool;
+    fn camera_stack_scope(&mut self, _scope: crate::CameraStackDebugScope2D, _projection: me_base::Mat4) {}
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn graph_compiled(&mut self, culled_passes: usize);
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}
@@ -166,6 +167,10 @@ pub trait FrameDebug3d {
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     fn event(&mut self, event: DebugEvent);
     fn ordered_draw(&mut self, _stage: &'static str, _draw: me_gpu::OrderedDrawInfo) {}
+    fn world_mask_established(&mut self, _pair: crate::SpriteMaskSortPair, _samples: &[crate::SpriteMaskSampleInfo]) {}
+    fn world_mask_receiver_draw(&mut self, _pair: crate::SpriteMaskSortPair, _mode: crate::SpriteMaskInteraction, draw: me_gpu::OrderedDrawInfo) {
+        self.ordered_draw("world_sprite_batch", draw);
+    }
     /// Called after the render pass closes, while its attachments are still valid for preview.
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>);
     fn end_submit(&mut self, encoder: &mut wgpu::CommandEncoder);

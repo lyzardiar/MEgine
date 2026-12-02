@@ -13,13 +13,18 @@ struct EditorCapture {
 pub(super) fn capture(input: FrameCaptureInput<'_>) -> Result<Box<dyn FrozenCapture>, String> {
     let renderer = &mut *input.renderer;
     let session = FrozenFrameSession::capture(FrameCaptureInput { renderer, ..input })?;
+    Ok(from_session(session, renderer))
+}
+
+pub(crate) fn from_session(session: FrozenFrameSession, renderer: &SceneRenderer) -> Box<dyn FrozenCapture> {
     let report = editor_report(session.report(), renderer);
-    Ok(Box::new(EditorCapture { session, report }))
+    Box::new(EditorCapture { session, report })
 }
 
 impl FrozenCapture for EditorCapture {
     fn report(&self) -> &Report { &self.report }
     fn shared_report(&self) -> Option<&FrameCaptureReport> { Some(self.session.report()) }
+    fn retains_sprite_bindings(&self) -> bool { self.session.retains_sprite_bindings() }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool { self.session.resources_valid(renderer) }
 
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer,

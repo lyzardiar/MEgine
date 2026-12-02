@@ -10,7 +10,7 @@ use me_base::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 use me_gpu::{GlyphAtlas, GpuDevice};
 use me_project::ProjectFontSettings;
 use me_scene::{CanvasBindingSlot, InputContentType, SceneName, UiDropdown, UiInputField, UiText};
-use me_ui::{CachedLayout, CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, MissingGlyphDiagnostic, ShapedTextMetrics, TextEngine, UiRect};
+use me_ui::{CachedLayout, CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, MissingGlyphDiagnostic, ParsedRichText, ShapedTextMetrics, TextEngine, UiRect};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -190,11 +190,10 @@ impl CanvasFrameFonts {
         self.with_text(|engine| engine.shape_canvas_text(display, size, FontKind::Sans, style, width, edit))
     }
 
-    pub(crate) fn measure_rich(&self, entity: Entity, text: &me_scene::UiText, layout: CanvasTextLayout, width: Option<f32>) -> ShapedTextMetrics {
-        let parsed = me_ui::parse_rich_text(&text.text);
+    pub(crate) fn measure_rich(&self, entity: Entity, text: &UiText, parsed: &ParsedRichText, layout: CanvasTextLayout, width: Option<f32>) -> ShapedTextMetrics {
         let run = me_ui::TextRun { text: parsed.text(), font_size: text.font_size, font: FontKind::Sans, color: text.color,
             rect: UiRect { width: width.unwrap_or(f32::INFINITY), ..Default::default() }, clip: [0.0; 4], align: me_ui::TextAlign::Left, ellipsis: false };
-        self.with_text(|engine| engine.shape_canvas_rich_text(&parsed, run, CanvasTextStyle { layout, fonts: self.query(Some(entity)) }).metrics())
+        self.with_text(|engine| engine.shape_canvas_rich_text(parsed, run, CanvasTextStyle { layout, fonts: self.query(Some(entity)) }).metrics())
     }
 }
 
@@ -291,7 +290,10 @@ impl CanvasTextGeometry {
     }
 }
 
-pub(crate) type LayoutTextOverrides<'a> = HashMap<Entity, LayoutTextOverride<'a>>;
+pub(crate) struct LayoutTextInputs<'a> {
+    pub overrides: HashMap<Entity, LayoutTextOverride<'a>>,
+    pub markup: HashMap<Entity, ParsedRichText>,
+}
 
 pub(crate) struct LayoutTextOverride<'a> {
     display: std::borrow::Cow<'a, str>,
@@ -303,7 +305,7 @@ impl LayoutTextOverride<'_> {
     pub fn parts(&self) -> (&str, CanvasTextLayout, bool) { (&self.display, self.layout, self.edit) }
 }
 
-pub(crate) fn layout_text_overrides<'a>(world: &'a World, entities: &[Entity], inputs: Option<&CanvasInputFields>, fonts: &CanvasFrameFonts) -> LayoutTextOverrides<'a> {
+pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inputs: Option<&CanvasInputFields>, fonts: &CanvasFrameFonts) -> LayoutTextInputs<'a> {
     let mut overrides = HashMap::new();
     for &owner in entities {
         if let Some(control) = world.get::<UiDropdown>(owner) && let Some(entity) = caption_text_entity(world, owner)
@@ -322,10 +324,32 @@ pub(crate) fn layout_text_overrides<'a>(world: &'a World, entities: &[Entity], i
             overrides.insert(entity, LayoutTextOverride { display: display.into(), layout: input_text_layout(text, field, false), edit: true });
         }
         if world.get::<UiInputField>(owner).is_some() && let Ok(entity) = CanvasBindingSlot::InputPlaceholder.resolve(world, owner)
-            && let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text)
+            && let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text || text.inline_sprites_enabled)
         {
             overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: text.text.as_str().into(), layout: canvas_text_layout(text, false), edit: false });
         }
     }
-    overrides
+    let mut input_mirrors = HashSet::new();
+    if let Some(mut fields) = world.try_query::<&UiInputField>() {
+        for field in fields.iter(world) {
+            for binding in [&field.on_value_changed, &field.on_submit] {
+                if let me_scene::InputTextBinding::SyncText { target_name, .. } = binding { input_mirrors.insert(target_name.as_str()); }
+            }
+        }
+    }
+    let markup = entities.iter().filter_map(|&entity| {
+        if overrides.contains_key(&entity) || world.get::<SceneName>(entity).is_some_and(|name| input_mirrors.contains(name.0.as_str())) { return None; }
+        let text = world.get::<UiText>(entity)?;
+        if text.text.is_empty() { return None; }
+        Some((entity, parse_canvas_text(text)?))
+    }).collect();
+    LayoutTextInputs { overrides, markup }
+}
+
+pub(crate) fn parse_canvas_text(text: &UiText) -> Option<ParsedRichText> {
+    if !text.inline_sprites_enabled { return text.rich_text.then(|| me_ui::parse_rich_text(&text.text)); }
+    let bindings = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).map(|binding| me_ui::InlineSpriteBinding {
+        key: &binding.key, width_em: binding.width_em, height_em: binding.height_em, alt: &binding.alt,
+    }).collect::<Vec<_>>();
+    Some(if text.rich_text { me_ui::parse_rich_text_with_sprites(&text.text, &bindings) } else { me_ui::parse_inline_sprites(&text.text, &bindings) })
 }

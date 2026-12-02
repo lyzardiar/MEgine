@@ -38,6 +38,10 @@ pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
+pub(crate) mod camera_stack;
+pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
+#[cfg(test)]
+mod camera_stack_tests;
 mod canvas_bindings;
 pub(crate) mod font;
 #[cfg(test)]
@@ -64,6 +68,8 @@ mod prefab_edit;
 pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
 mod sprite_skin_2d;
 #[cfg(test)]
+mod sprite_mask_tests;
+#[cfg(test)]
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
@@ -79,6 +85,8 @@ mod canvas_effects_tests;
 mod canvas_mask_tests;
 #[cfg(test)]
 mod canvas_text_links_tests;
+#[cfg(test)]
+mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
@@ -119,7 +127,7 @@ mod tests;
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
 use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
 pub use me_vfx::SerializedParticleSystem2D;
-pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
+pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteMask2D as SerializedSpriteMask2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
 pub(crate) use tilemap::validate_tile_ref;
 use me_ecs::tilemap::{Grid2D, Tilemap};
@@ -131,7 +139,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 36;
+pub const SCENE_SCHEMA_VERSION: u32 = 39;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -369,7 +377,11 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_mask: Option<SerializedUiMask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_mask_2d: Option<SerializedSpriteMask2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_text_links: Option<UiTextLinks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_stack_2d: Option<SerializedCameraStack2D>,
 }
 
 #[derive(
@@ -443,11 +455,12 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
-        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some())
+        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
+            || record.sprite_mask_2d.is_some() || record.sprite.as_ref().is_some_and(|sprite| sprite.mask_interaction != me_render::SpriteMaskInteraction::None))
     {
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
@@ -568,7 +581,9 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         ui_mask: world.get::<UiMask>(e).copied(),
+        sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        camera_stack_2d: world.get::<me_render::CameraStack2D>(e).map(|stack| camera_stack::capture(world, stack, target_id)),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -642,7 +657,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

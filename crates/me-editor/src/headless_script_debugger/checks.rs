@@ -53,16 +53,24 @@ pub(super) fn geometry(shell: &mut App, state: &mut EditorState) {
             let actual = find_named_rect(&tree, "InspectorOuter").unwrap().width;
             assert!((actual - 200.0).abs() <= 2.0, "Inspector width was {actual}px");
         }
-        let game = find_named_rect(&tree, "GamePane").unwrap();
+        let game_node = tree.iter().map(|(_, node)| node).find(|node| node.name == "GamePane").unwrap();
+        let game = game_node.computed_rect;
         let stage = find_named_rect(&tree, "GameViewportStage").unwrap();
-        let bar = tree.iter().filter(|(_, node)| node.name == "GameDebugPausedBar").map(|(_, node)| node.computed_rect)
-            .find(|rect| rect.x >= game.x && rect.x + rect.width <= game.x + game.width + 0.2).unwrap();
+        let bar_node = game_node.children.iter().filter_map(|&id| tree.get(id)).find(|node| node.name == "GameDebugPausedBar").unwrap();
+        let bar = bar_node.computed_rect;
+        let reload = bar_node.children.iter().filter_map(|&id| tree.get(id)).find(|node| node.name == "GameDebugPausedBar::reload").map(|node| node.computed_rect);
+        let action_bottom = reload.map_or(bar.y + bar.height, |row| {
+            assert_eq!(row.height, 20.0);
+            assert!(row.y >= bar.y && row.y + row.height <= bar.y + bar.height);
+            row.y
+        });
+        assert!(bar.x >= game.x && bar.x + bar.width <= game.x + game.width + 0.2);
         assert!(bar.y + bar.height <= stage.y);
-        assert_eq!(bar.height, if game.width < 420.0 { 48.0 } else { 28.0 });
+        assert_eq!(bar.height, (if game.width < 420.0 { 48.0 } else { 28.0 }) + reload.map_or(0.0, |row| row.height));
         assert!(find_named_rect(&tree, "InspectorScriptDebugLock").is_some());
         for id in ["StatusDebugPill", "DbgResumeBtn", "DbgStepIntoBtn", "DbgStepOverBtn", "DbgStepOutBtn", "DbgStopPlayBtn"] {
             let hit = tree.iter().filter(|(_, node)| node.name == id).map(|(_, node)| node.computed_rect)
-                .find(|rect| id == "StatusDebugPill" || (rect.x >= bar.x && rect.x + rect.width <= bar.x + bar.width + 0.2 && rect.y >= bar.y && rect.y + rect.height <= bar.y + bar.height + 0.2))
+                .find(|rect| id == "StatusDebugPill" || (rect.x >= bar.x && rect.x + rect.width <= bar.x + bar.width + 0.2 && rect.y >= bar.y && rect.y + rect.height <= action_bottom + 0.2))
                 .unwrap_or_else(|| panic!("{id} outside pause bar at {width}"));
             assert!(hit.width >= 20.0 && hit.x + hit.width <= width);
             assert_eq!(crate::controls_ctx::hover_name(&tree, hit.x + hit.width / 2.0, hit.y + hit.height / 2.0), id);
@@ -108,22 +116,24 @@ pub(super) fn hook_probe(project: &Path) -> f64 {
     ms
 }
 
-pub(super) fn write_latency(output: &Path, mut samples: Vec<f64>, stop_ms: f64, vm_hook_probe_ms: f64) {
+pub(super) fn write_latency(output: &Path, mut samples: Vec<LatencySample>, stop_ms: f64, vm_hook_probe_ms: f64) {
     #[derive(serde::Serialize)]
     struct Report {
         vm_hook_probe_ms: f64,
         dap_roundtrip_ms: Vec<f64>,
         first_ms: f64, min_ms: f64, median_ms: f64, p95_ms: f64, max_ms: f64,
         editor_stop_ms: f64,
+        first_sample: LatencySample,
+        dap_samples: Vec<LatencySample>,
     }
     assert_eq!(samples.len(), 21);
-    let first_ms = samples.remove(0);
-    let mut sorted = samples.clone();
+    let first_sample = samples.remove(0);
+    let mut sorted: Vec<_> = samples.iter().map(|sample| sample.total_ms).collect();
     sorted.sort_by(f64::total_cmp);
     let report = Report {
-        vm_hook_probe_ms, dap_roundtrip_ms: samples, first_ms, min_ms: sorted[0],
+        vm_hook_probe_ms, dap_roundtrip_ms: samples.iter().map(|sample| sample.total_ms).collect(), first_ms: first_sample.total_ms, min_ms: sorted[0],
         median_ms: (sorted[9] + sorted[10]) / 2.0, p95_ms: sorted[18], max_ms: sorted[19],
-        editor_stop_ms: stop_ms,
+        editor_stop_ms: stop_ms, first_sample, dap_samples: samples,
     };
     fs::write(output.join("latency-report.ron"), ron::ser::to_string_pretty(&report, Default::default()).unwrap()).unwrap();
     assert!(report.p95_ms < 50.0, "DAP p95 {:.3} ms", report.p95_ms);
