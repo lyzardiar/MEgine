@@ -175,6 +175,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
 
+## 多边形碰撞体 Scene 自交点标记（`task_914e9172`）
+
+- `09cf3ee` 随 `f458be6` 合入，变更为 `crates/me-editor/src/polygon_vertices/{overlay,tests}.rs`。Scene 自交交点显示带衬底的「×」，冲突边号保留。非法释放恢复作者轮廓，在被拒草稿位置保留标记，错误清除后无残留。
+- `cargo test -q -p me-editor polygon_vertices -- --test-threads=1` 首轮断言误计提示文字，退出 101。修订测试断言后定向 6/6 通过，退出 0。冻结同一 Debug Editor 跑 `--nographics --verify-polygon-collider-2d <新输出目录> --polygon-collider-capture`，窄档加 `--polygon-collider-narrow`。1280×720／880×640 各 6/6 组、58 个检查点、21 帧，均退出 0。
+- 原始证据保留在主工作区 `tmp/docs-artifacts/polygon-collider-2d/` 的 `task_914e9172-main`、`task_914e9172-narrow`。同目录运行 `python -B task_914e9172-check-pixels.py task_914e9172-main task_914e9172-narrow`，复核退出 0，E0／E2 和 E1／E4 像素各 5/5，合法与修复样本 0/5，非法释放保持提交前脏标和 Undo／Redo。待 `task_74e4f801` 合入后由 `task_5c14ac13` 执行正式 Release 双端验收，`task_a2d4f0f3` 复用该候选走查。
+
 ## 2D 多边形碰撞体｜组件菜单与 Inspector（`subtask_475968f0`）
 
 - 变更在 `crates/me-editor/src/{controls,physics_2d,physics_2d/form,physics_2d/focus,physics_2d/polygon_tests}.rs`。两种添加菜单共用 `Collider2D` 槽，Shape 切换沿用组件事务。Inspector 通过 `polygon_vertices::inspector_status` 显示作者顶点数、首错、当前工具状态与锁定原因。
@@ -3602,6 +3608,18 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
   - **代码级观察（P3 非阻塞，随桌面批次一并复核）**：① `controls.rs:134` `handle_window_focus_lost` 已取消画笔笔划，但未同步清空通用 `active_drag`（如 `DockSplitter` 拖栏中途 `Alt+Tab` 在窗外松键）；② `TilePaletteSearch` 未单独接入 `ime_anchor` 矩形，回退使用点击坐标定位候选窗；③ `CELL = 26.0` 为物理像素常量，需在 `150% / 200%` 高 DPI 屏确认实机点击舒适度。
   - **独立桌面会话复现命令与待测队列**：保留 `DESK-RT-01`（跨窗边界物理鼠标释放）、`DESK-RT-02`（真实 `Alt+Tab` 笔刷与拖栏切窗）、`DESK-RT-03`（物理鼠标连续往返拖栏）、`DESK-RT-04`（Windows 微软拼音候选浮窗跟随与 `Esc` 取消预编辑）、`DESK-RT-05`（`100% ↔ 150% / 200%` 跨显示器混合 DPI 拖动）、`DESK-RT-06`（有窗口 Vulkan/DX12 最大化／最小化恢复／无边框拖边呈现）。独立会话复现入口：`.\scripts\run-editor.bat --project . --scene assets/tilemap-rule-tile/scenes/Main.mscene.ron`，逐步操作与完整逐项矩阵见 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/task_39ba9d13-walkthrough-receipt.md`。此项为走查回执登记，不新增功能任务批次计数。
 
+## Canvas Scrollbar 独立控件与 ScrollRect 绑定规格（`task_3169cd7b`）
+
+- 规格提交 `9894a75` 已随 `8bd5bfa` 合入 `rewrite/v2`。[Scrollbar 规格](designs/canvas-scrollbar.md) 定义独立与绑定模式、稳定引用、输入归属、内容调整与 SB-01～08。[标准控件规格](designs/canvas-standard-controls.md) §1.1 记录接续范围。
+- 规格快检覆盖编号、引用、手柄与滚动量、尺寸变化、独立模式和半开轨道，`python -` 断言及 `git diff --check` 均退出 0。视口 100、内容 400、进度 0.5 时手柄占轨道 25%，内容偏移 150。内容改为 250 后占轨道 40%，偏移 75。
+- 待 `task_e7783d35` 按规格 §6 在同一冻结 Editor／Player 候选验收 SB-01～08。覆盖双端几何与事件、自动布局联动、捕获取消、旧档与重绑、200 px 命中、撤销和 Play／Stop。原始产物目录为 `tmp/docs-artifacts/canvas-scrollbar/`。本规格单未执行产品验证。
+
+## Canvas Scrollbar 窄栏与运行状态视觉规格（`task_29bd3d9e`）
+
+- 视觉规格 `250b690` 已随 `66e37c6` 合入。[Scrollbar UE](designs/canvas-scrollbar-ue.md) 覆盖 200 px Inspector 引用、清空和断链反馈，明确运行态半开热区、同帧裁剪、非颜色状态区分及 SB-05～07 取证。
+- `python -B <仓库>/tmp/docs-artifacts/canvas-scrollbar/task_29bd3d9e/verify-ue.py` 在原任务工作树退出 0，制作人复跑退出 0。核对双 90×24 px 热区、半开几何、手柄换算与文档引用。默认焦点轮廓和诊断文字对轨道的对比度分别为 12.40:1、9.10:1。脚本、日志及退出码保存在同目录。
+- 待 `task_e7783d35` 按主规格 §6 在同一冻结双端候选采集 SB-05～07 的状态帧、实际热区、焦点、语义、取消和撤销记录，由 `task_8128b0f1` 复用。纵轨诊断裁剪、长名称、失效恢复及零溢出滚轮继续搜索须有实测。本单状态为规格静态检查通过。
+
 ## v2 批次 10 · Canvas 内容自适应与滚动范围更新（`task_6da3ef43`）
 
 固定候选 `f1f34447eedcde60f93beb1209cf059deda66909`，通过 `3d4b9c6` 合入 `rewrite/v2`。共享基线 `2e4ef06` 使用 `MSCENE14`。归档 `bffc788`、文字缓存 `de92fd9`（来自 `a77c6f7`）、逐轴求解 `e5ae6fe`、Inspector 与 Scene 编辑 `40ad04d`、夹具 `28f9565` 合计一个功能。`28f9565` 已包含 `d55910d` 的生产输入回放和窄栏断言。依据 [Fitter 系统规格](designs/canvas-content-fit.md) 与 [Fitter 界面交互规格](designs/canvas-content-fit-ue.md)。
@@ -6998,6 +7016,12 @@ APK SHA-256 为 `8a01056c8e956915072f8dc4965f073091713c216046775d33abcde47291de4
 
 APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e1730`。同一无头 AVD 使用 `-gpu host -feature -Vulkan`，附完整启动、ADB 命令、退出码及截图指纹。宿主 Vulkan 的旧驱动崩溃证据保留，复核覆盖由 arm64 真机或更新驱动后的 AVD 承接。[正式 APK 清单](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/candidate.json) · [首轮记录](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/receipt.json) · [设备通过回执](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/after-splash/receipt.json) · [原冻结 Editor 交接](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/android-gles-1b0374c/editor-handoff-task_c0658a1a.json)
 
+
+## Prefab 变体覆盖来源与写回反馈走查（`task_c0658a1a`）
+
+- 走查记录 `551b865` 随 `f054551` 合入。沿用 `task_1437de99` 的 Windows x64 Release Editor `9ee3cdd` 和六实例夹具，覆盖 [Prefab 变体规格 §2～3](designs/prefab-variants.md) 与 [Apply UE §2～4](designs/prefab-apply-ue.md)。核对 Editor、CLI、交接清单和 12 份夹具相关输入。
+- `python -B scripts/generate-prefab-variants-fixture.py --check` 退出 0。冻结 `me-editor --nographics --verify-prefab-variants <工作树相对输出目录> --prefab-cli <冻结CLI>` 首轮绝对路径被拒绝，退出 1，换相对路径复跑退出 0。PV-01～07 共 28 步、PF-AP-01～06 共 24 条观察通过。三层来源、直接模板与基础还原、单笔撤销重做、只写 V1、冲突重审及原 GUID 重扫通过。恢复色序为 R／Y／Y／C／R／M，两档 Game 帧指纹与上游一致。
+- `880×640` 离屏布局的 200 px Inspector 共 8 组横向溢出 0 px、按钮中心 16/16 命中。变体确认专项沿用 `task_95606711` 的定向日志，本轮源码探针在共享队列中取消。真实分隔条、原生焦点／DPI、系统 IME／剪贴板待批次验证。[实际命令、退出码和证据](../tmp/docs-artifacts/testing-batches/prefab-variants/task_c0658a1a/receipt.json)
 
 ## D12 TCP 传输就绪唤醒（`subtask_a6ce0372`）
 
