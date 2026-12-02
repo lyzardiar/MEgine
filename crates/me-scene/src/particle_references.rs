@@ -64,6 +64,9 @@ pub(crate) fn validate_edit<'a>(world: &World, owner: Entity, before: Option<&Pa
     if after.sub_emitters.is_empty() { return Ok(()); }
     for ((key, next), (_, prior)) in slots(after).into_iter().zip(before.map_or([(COLLISION, None), (LIFETIME, None)], slots)) {
         let Some(next) = next else { continue; };
+        if after.trigger_only && !before.is_some_and(|before| before.trigger_only && prior == Some(next)) {
+            return Err(crate::transaction::TxError::InvalidSubEmitterReference { entity: owner.to_bits(), key, reason: "SubEmitterTargetIneligible" });
+        }
         if prior.is_some_and(|prior| prior.target == next.target) { continue; }
         let id = next.target.record_id();
         let reason = if scene_record_id(world, owner) == Some(id) { "SubEmitterSelfReference" }

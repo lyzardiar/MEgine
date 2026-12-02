@@ -23,6 +23,8 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
 Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
+       me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
+                 --canvas-screen-reader-script RON --canvas-screen-reader-report JSON
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -60,6 +62,7 @@ pub struct Options {
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
+    pub screen_reader_replay: Option<(PathBuf, PathBuf)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +103,7 @@ impl Options {
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
+            screen_reader_replay: None,
         };
         let mut frames = None;
         let mut warmup = None;
@@ -108,6 +112,8 @@ impl Options {
         let mut output_dir: Option<PathBuf> = None;
         let mut joint_case = None;
         let mut joint_report = None;
+        let mut screen_reader_script = None;
+        let mut screen_reader_report = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -159,6 +165,8 @@ impl Options {
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
+                "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
+                "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
@@ -166,6 +174,25 @@ impl Options {
             (Some(case), Some(report)) => options.physics_3d_joints_replay = Some((case, report)),
             (None, None) => {}
             _ => return Err("--physics-3d-joints-replay and --physics-3d-joints-report must be supplied together".into()),
+        }
+        match (screen_reader_script, screen_reader_report) {
+            (Some(script), Some(report)) => {
+                if !script.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ron")) || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                    return Err("Canvas screen reader replay requires a RON script and a JSON report".into());
+                }
+                if options.capture.is_some() || output_dir.is_some() || options.frame_debug_capture.is_some()
+                    || options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.audio_report.is_some()
+                    || options.particle_2d_collision_report.is_some() || options.particle_2d_subemitters_report.is_some() || options.physics_2d_joints_state.is_some()
+                    || options.platformer_state_report.is_some() || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some()
+                    || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some()
+                {
+                    return Err("Canvas screen reader replay requires its own input and output".into());
+                }
+                options.screen_reader_replay = Some((script, report));
+                frames = Some(frames.unwrap_or(0));
+            }
+            (None, None) => {}
+            _ => return Err("--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together".into()),
         }
         if let Some(report) = &options.animated_tiles_report {
             if !options.nographics { return Err("--animated-tiles-report requires --nographics".into()); }
@@ -189,7 +216,7 @@ impl Options {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
-                && options.particle_2d_subemitters_report.is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -304,7 +331,7 @@ impl Options {
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -332,6 +359,20 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)
+    }
+
+    #[test]
+    fn screen_reader_replay_is_headless_and_requires_both_paths() {
+        let flags = ["--canvas-screen-reader-script", "replay.ron", "--canvas-screen-reader-report", "report.json"];
+        for graphics in [&[][..], &["--nographics"][..]] {
+            let options = parse(&[&flags[..], graphics].concat()).unwrap().unwrap();
+            assert!(options.is_headless());
+            assert_eq!(options.frames, 0);
+            assert_eq!(options.screen_reader_replay, Some(("replay.ron".into(), "report.json".into())));
+        }
+        assert!(parse(&flags[..2]).is_err());
+        assert!(parse(&flags[2..]).is_err());
+        assert!(parse(&[&flags[..], &["--canvas-event-script", "input.ron"]].concat()).is_err());
     }
 
     #[test]
@@ -449,12 +490,14 @@ mod tests {
         assert!(!options.particle_2d_budgets.is_default());
         for extra in [
             &["--canvas-event-script", "events.ron"][..], &["--simulate-click", "1,1"], &["--particle-2d-collision-report", "proof.json"],
+            &["--canvas-screen-reader-script", "events.ron", "--canvas-screen-reader-report", "reader.json"],
             &[STEP_BUDGET, "4097"], &[STEP_BUDGET, "1", STEP_BUDGET, "2"],
         ] {
             assert!(parse(&[&base[..], extra].concat()).is_err(), "{extra:?}");
         }
         assert!(parse(&base[..2]).is_err());
         assert!(parse(&[STEP_BUDGET, "2"]).is_err());
+        assert!(parse(&[&base[..], &["--particle-2d-collision-report", "old.json"]].concat()).is_ok());
         let legacy = parse(&["--particle-2d-collision-report", "old.json", "--frames", "0"]).unwrap().unwrap();
         assert!(legacy.is_headless());
         assert!(legacy.particle_2d_subemitters_report.is_none());

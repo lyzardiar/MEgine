@@ -122,6 +122,15 @@ fn cross_boundary_rejection_and_same_identity_recovery() {
         Err(crate::transaction::TxError::InvalidSubEmitterReference { reason: "SubEmitterSelfReference", .. })));
     assert_eq!(slot(&world, root).count, 2);
 
+    let mut trigger_only = world.get::<ParticleSystem2D>(root).unwrap().clone();
+    trigger_only.trigger_only = true;
+    let invalid = replace(trigger_only.clone());
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(matches!(log.apply(&mut world, invalid),
+        Err(crate::transaction::TxError::InvalidSubEmitterReference { reason: "SubEmitterTargetIneligible", .. })));
+    trigger_only.sub_emitters = Default::default();
+    assert!(log.dry_run(&world, &replace(trigger_only)).valid);
+
     after.sub_emitters.on_collision = Some(Slot { target: Target::Entity(221), count: 4 });
     let valid = replace(after);
     assert!(log.dry_run(&world, &valid).valid);
@@ -144,6 +153,7 @@ fn cross_boundary_rejection_and_same_identity_recovery() {
 
 #[test]
 fn fixed_step_uses_restored_identity_and_never_the_namesake() {
+    use crate::particle_subemitter_evidence::Report;
     use bevy_ecs::system::RunSystemOnce;
     use me_vfx::{ParticleBurst, ParticleRuntime2D, ParticleSubEmitterRejection2D as Rejection};
 
@@ -163,13 +173,16 @@ fn fixed_step_uses_restored_identity_and_never_the_namesake() {
         source.bursts = [0.0, 2.0 * dt].map(|time_seconds| ParticleBurst { time_seconds, count: 1 }).to_vec();
     }
     me_vfx::initialize_particle_simulation_2d(&mut world).unwrap();
-    world.resource_mut::<ParticleRuntime2D>().simulation_mut().capture_sub_emitter_trace(true);
+    let mut report = Report::begin(&mut world, Default::default()).unwrap();
+    report.sample(&world, 0).unwrap();
     let step = |world: &mut World| world.run_system_once(me_vfx::particle_fixed_update_2d).unwrap();
 
     step(&mut world);
+    report.sample(&world, 1).unwrap();
     let mut log = TransactionLog::default();
     log.apply(&mut world, tx(SceneOp::Despawn { entity_bits: child.to_bits() })).unwrap();
     step(&mut world);
+    report.sample(&world, 2).unwrap();
     let sim = world.resource::<ParticleRuntime2D>().simulation();
     assert!(sim.sub_emitter_births().is_empty());
     assert_eq!(sim.sub_emitter_requests()[0].rejected, Some(Rejection::SubEmitterTargetMissing));
@@ -179,11 +192,22 @@ fn fixed_step_uses_restored_identity_and_never_the_namesake() {
     assert_ne!(restored[0], child);
     assert_eq!(scene_record_id(&world, restored[0]), Some(220));
     step(&mut world);
+    report.sample(&world, 3).unwrap();
     assert!(world.resource::<ParticleRuntime2D>().simulation().sub_emitter_births().is_empty());
     step(&mut world);
+    report.sample(&world, 4).unwrap();
     let sim = world.resource::<ParticleRuntime2D>().simulation();
     assert_eq!(sim.sub_emitter_births().len(), 1);
     assert_eq!(sim.sub_emitter_births()[0].target_id, 220);
     assert_eq!(sim.stats(restored[0].to_bits()).unwrap().alive, 1);
     assert_eq!(sim.stats(namesake.to_bits()).unwrap().alive, 0);
+    let json = serde_json::to_value(report).unwrap();
+    let frames = json["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 5);
+    assert_eq!(frames[2]["subemitters"]["requests"][0]["rejected"], "SubEmitterTargetMissing");
+    let birth = &frames[4]["subemitters"]["births"][0];
+    assert_eq!(birth["target_id"], 220);
+    assert_eq!(birth["age_ticks"], 0);
+    let target = frames[4]["emitters"].as_array().unwrap().iter().find(|row| row["id"] == 220).unwrap();
+    assert_eq!(target["quads"][0]["center"], birth["world_xyz"]);
 }
