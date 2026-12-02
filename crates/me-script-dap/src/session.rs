@@ -87,8 +87,8 @@ impl Session {
         matches!(self.phase, Phase::Configuring | Phase::Configured)
     }
 
-    pub(crate) fn handshake_expired(&self) -> bool {
-        !matches!(self.phase, Phase::Configured) && self.accepted_at.elapsed() >= HANDSHAKE_TIMEOUT
+    pub(crate) fn handshake_deadline(&self) -> Option<Instant> {
+        (!matches!(self.phase, Phase::Configured)).then_some(self.accepted_at + HANDSHAKE_TIMEOUT)
     }
 
     pub(crate) fn handle(&mut self, packet: Packet, engine: &Inbox) -> Vec<Value> {
