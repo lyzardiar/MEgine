@@ -1,31 +1,31 @@
-//! Frozen MSCENE23 particle archive with flipbook author data.
+//! Frozen MSCENE23 and MSCENE24 particle archive with flipbooks and no collision settings.
 
 use super::*;
 use me_vfx::{FlipbookStartPhase2D, FlipbookWrap2D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum ParticleLightModeV23 {
     Unlit,
     Lit,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct FlipbookFrameV23 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
     sprite_slice_id: u32,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum FlipbookModeV23 { OverLifetime { cycles: u32 }, FixedFps { fps: f32 }, Static }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum StartPhaseV23 { FixedFrame(u32), RandomFrame }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 enum FlipbookWrapV23 { Loop, Clamp }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 struct FlipbookV23 {
     enabled: bool,
     frames: Vec<FlipbookFrameV23>,
@@ -58,7 +58,7 @@ impl From<FlipbookV23> for ParticleFlipbook2D {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, Serialize)]
 pub(in crate::format::legacy) struct ParticleV23 {
     enabled: bool,
     play_on_awake: bool,
@@ -124,7 +124,7 @@ impl From<ParticleV23> for ParticleSystem2D {
                 ParticleLightModeV23::Unlit => ParticleLightMode2D::Unlit,
                 ParticleLightModeV23::Lit => ParticleLightMode2D::Lit,
             },
-            flipbook: old.flipbook.into(),
+            flipbook: old.flipbook.into(), collision: Default::default(),
         }
     }
 }

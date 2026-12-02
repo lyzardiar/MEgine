@@ -89,9 +89,19 @@ impl Layout {
         let counts = if density != Density::Docked || preview.input.details_open {
             wrap(&format!("Seed {seed} · Alive {}/{} · Dropped {}", stats.alive, target.config.max_particles, stats.dropped_capacity), inner)
         } else { Vec::new() };
-        let details = if preview.input.details_open {
+        let mut details = if preview.input.details_open {
             wrap(&format!("Requested {} · Spawned {} · Expired {}", stats.requested, stats.spawned, stats.expired), inner)
         } else { Vec::new() };
+        if target.config.collision.enabled && (density != Density::Docked || preview.input.details_open) {
+            let c = stats.collision;
+            details.extend(wrap(&format!("Queries {}/{} · Hits {}/{} · Killed {}/{} · Skipped {}/{} · Clamped {}/{}",
+                c.step_queries_used, target.config.collision.max_queries_per_step, c.step_collided_hits, c.collided_hits,
+                c.step_killed_collision, c.killed_collision, c.step_budget_skipped_particles, c.budget_skipped_particles,
+                c.step_budget_clamped_substeps, c.budget_clamped_substeps), inner));
+            if preview.input.details_open && let Some(hit) = c.last_hit {
+                details.extend(wrap(&format!("Last Hit #{} · ({:.4}, {:.4})", hit.particle_ordinal, hit.hit_point[0], hit.hit_point[1]), inner));
+            }
+        }
         let (frames, missing) = preview.frame_readout(state).map_or_else(|| (Vec::new(), false), |(text, missing)| (wrap(&text, inner), missing));
         let frame_color = if missing { pk::ERR } else { pk::TEXT };
         let lines = status.len() + diagnostics.len() + counts.len() + details.len() + frames.len();
@@ -137,6 +147,14 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
         tree.add_child(controls, id);
     }
 
+    if preview.target.as_ref().is_some_and(|target| target.config.collision.enabled) {
+        let contacts = button(tree, state, Control::Contacts, (layout.density != Density::Wide).then_some(ic::CROSSHAIR));
+        if preview.input.contacts {
+            let style = tree.get(contacts).unwrap().style;
+            tree.set_style(contacts, UiStyle { border_color: pk::PINK, border_width: 1.0, ..style });
+        }
+        tree.add_child(controls, contacts);
+    }
     let slider_row = row(tree, root, "Seek");
     let left = kit::text(tree, "ParticlePreview::Start", "F0", 11.0, pk::TEXT, FontKind::Sans, None);
     tree.add_child(slider_row, left);

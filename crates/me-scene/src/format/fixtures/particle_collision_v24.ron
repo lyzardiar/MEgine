@@ -1,0 +1,35 @@
+(
+    schema_version: 24,
+    name: "Camera follow and particles before collision",
+    physics_2d: (gravity: (0.0, -7.5)),
+    entities: [
+        (
+            stable_id: 24, name: "Follow Camera", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (1.0, 2.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 6.25,
+                clear_flags: SolidColor, clear_color: (0.0, 0.125, 0.25, 1.0),
+                fov_y_degrees: 52.0, near: 0.25, far: 128.0, active: true,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 32)),
+            )),
+            camera_follow_2d: Some((
+                enabled: false, target: Entity(41), offset: (1.25, -3.5), dead_zone: (2.0, 0.5),
+                damping: (0.25, 0.75), snap_on_start: false, on_target_changed: Snap, teleport_distance: 8.0,
+                bounds_enabled: true, bounds_min: (-16.0, -8.0), bounds_max: (16.0, 8.0),
+            )),
+        ),
+        (
+            stable_id: 25, name: "Missing Target Camera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera_follow_2d: Some((target: Missing(99))),
+        ),
+        (
+            stable_id: 41, name: "Emitter", tag: "", parent_id: None, sibling_index: 2,
+            translation: (4.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                duration: 1.5, looping: false, light_mode: Lit, seed: Fixed(41),
+                flipbook: (enabled: true, frames: [(), ()], mode: FixedFps(fps: 20.0), start_phase: RandomFrame, wrap: Clamp),
+            )),
+        ),
+    ],
+)

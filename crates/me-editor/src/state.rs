@@ -617,6 +617,7 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;

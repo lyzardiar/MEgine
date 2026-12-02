@@ -175,7 +175,8 @@ fn particle_sweep_tile_seam_reflects_once_and_snapshot_uses_the_same_geometry() 
         assert_eq!((preview_hit.entity, preview_hit.slot, preview_hit.toi, preview_hit.point, preview_hit.normal),
             (hit.entity, hit.slot, hit.toi, hit.point, hit.normal));
     }
-    assert_eq!(physics.particle_collision_layers_2d().solid_by_layer[0], 2);
+    assert_eq!(physics.particle_collision_layers_2d().solid_by_layer[0], 1);
+    assert_eq!(physics.particle_collision_layers_2d().solid_tilemaps_by_layer[0], 1);
     assert!(world.resource::<PhysicsEvents2D>().collisions.is_empty());
     world.get_mut::<LocalTransform>(tiles).unwrap().translation[0] = 10.0;
     let moved = ParticleQuerySnapshot2D::capture(&mut world);

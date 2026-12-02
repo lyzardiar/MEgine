@@ -185,7 +185,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(ScriptPlugin)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-        .add_plugin(me_vfx::ParticlePlugin2D)
+        .add_plugin(me_scene::SceneParticlePlugin2D)
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
@@ -485,7 +485,7 @@ impl NativeEditorRunner {
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
-                    particle_preview::sync(&mut self.editor_state, &self.app, now);
+                    particle_preview::sync(&mut self.editor_state, &mut self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);

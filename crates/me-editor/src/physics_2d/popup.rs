@@ -164,7 +164,7 @@ fn buttons(tree: &mut UiTree, panel: UiNodeId, state: &EditorState, focus: u8, e
     tree.add_child(panel, row);
 }
 
-pub(super) fn popup_panel(tree: &mut UiTree, id: &str, anchor: UiRect, window: [f32; 2], width: f32, height: f32) -> UiNodeId {
+pub(crate) fn popup_panel(tree: &mut UiTree, id: &str, anchor: UiRect, window: [f32; 2], width: f32, height: f32) -> UiNodeId {
     let x = anchor.x.clamp(0.0, (window[0] - width).max(0.0));
     let preferred_y = if anchor.y + anchor.height + height <= window[1] { anchor.y + anchor.height } else { anchor.y - height };
     let y = preferred_y.clamp(0.0, (window[1] - height).max(0.0));

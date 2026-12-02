@@ -5561,3 +5561,18 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
+
+- 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。
+- 复用 `ParticleEdit::Replace`。`crates/me-scene/src/particle_2d_transaction.rs` 验证关闭态预配开启后的一次 Undo／Redo，以及同值／非法更新保留 Redo。`format/particle_2d_tests.rs` 核对无效 Prefab 拒绝前后的实体数、关闭态预配 RON／BIN 往返和 Reset 省略 `collision`。
+- 在隔离工作树应用规格 §1.2 作者模型契约补丁后，`cargo test --locked --offline -p me-scene --lib --message-format=short -q format::` 通过 102 项，以同命令运行 `particle_2d_transaction::` 通过 5 项，均退出 0。旧档见证检查 MSCENE22 Canvas、MSCENE23 序列帧与 MSCENE24 相机字段，以及补入的关闭默认。
+- 生产依赖复跑项保留在本批次。当前 `me-vfx` 缺 `ParticleSystem2D::collision`，直接运行候选退出 101（E0560／E0609）。集成正式作者模型后复跑两组命令，再交固定 Release 双端验收 `task_a98d2be4`。[命令、退出码与指纹](../tmp/docs-artifacts/subtask_87ce0810/rework/receipt.json)
+
+## 2D CPU 粒子碰撞共享求解与编辑接线（`task_4c0ace14`）
+
+- 在 `59977ba` 上合入只读扫掠 `4dfd008` 与归档事务 `f93165d`。`crates/me-physics/src/queries2d_sweep.rs`、`crates/me-vfx/src/{collision,simulation,runtime}.rs` 统一处理射线、圆盘、接触响应和发射器／会话预算。Editor、Player 和 Web Player 的粒子固定步在 2D 物理回写后、脚本物理事件前执行。
+- `crates/me-scene/src/format/` 写入 `MSCENE31`，冻结 `MSCENE30` 及早期粒子布局。旧档补关闭默认。既有归档、保存校验和 `ParticleEdit::Replace` 事务继续用于新字段。`crates/me-editor/src/inspector_particle_2d_collision*` 与 `particle_preview*` 接入层位、滑轨、独立快照和 Scene 触点叠加，Stop 恢复暂停步号、种子、统计和 Contacts。
+- `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
+- Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
+- 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。

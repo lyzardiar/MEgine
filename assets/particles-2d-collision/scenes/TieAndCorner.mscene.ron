@@ -1,0 +1,97 @@
+(
+    schema_version: 31, name: "TieAndCorner", entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 5, name: "OverlapBox", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 5,
+            translation: (-3.05, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.1, 0.25)), is_sensor: false)),
+        ),
+        (
+            stable_id: 6, name: "T3a_Emitter", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 6,
+            translation: (-3.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                simulation_space: World, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 1)], max_particles: 4,
+                direction_degrees: (180.0, 180.0), start_speed: (6.0, 6.0), lifetime: (0.03333333333333333, 0.03333333333333333),
+                start_size: (0.4, 0.4), start_color: (1.0, 0.0, 0.0, 1.0),
+                seed: Fixed(3), light_mode: Unlit,
+                collision: (enabled: true, collides_with: 1, radius_scale: 0.0, restitution: 0.0, dampen: 0.0, lifetime_loss: 0.0, max_bounces_per_step: 2, max_queries_per_step: 512),
+            )),
+        ),
+        (
+            stable_id: 10, name: "TieWall_A", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 10,
+            translation: (-6.2, 1.4, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.4, 0.2)), is_sensor: false)),
+        ),
+        (
+            stable_id: 20, name: "TieWall_B", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 20,
+            translation: (-5.8, 1.4, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.4, 0.2)), is_sensor: false)),
+        ),
+        (
+            stable_id: 25, name: "T3b_Emitter", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 25,
+            translation: (-6.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                simulation_space: World, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 1)], max_particles: 4,
+                direction_degrees: (270.0, 270.0), start_speed: (60.0, 60.0), lifetime: (0.06666666666666667, 0.06666666666666667),
+                start_size: (0.4, 0.4), start_color: (1.0, 1.0, 0.0, 1.0),
+                seed: Fixed(3), light_mode: Unlit,
+                collision: (enabled: true, collides_with: 1, radius_scale: 0.0, restitution: 0.5, dampen: 0.0, lifetime_loss: 0.0, max_bounces_per_step: 2, max_queries_per_step: 512),
+            )),
+        ),
+        (
+            stable_id: 30, name: "T4a_Emitter", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 30,
+            translation: (2.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                simulation_space: World, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 1)], max_particles: 4,
+                direction_degrees: (45.0, 45.0), start_speed: (84.852814, 84.852814), lifetime: (0.06666666666666667, 0.06666666666666667),
+                start_size: (0.4, 0.4), start_color: (0.0, 1.0, 1.0, 1.0),
+                seed: Fixed(4), light_mode: Unlit,
+                collision: (enabled: true, collides_with: 1, radius_scale: 0.0, restitution: 0.5, dampen: 0.2, lifetime_loss: 0.0, max_bounces_per_step: 3, max_queries_per_step: 512),
+            )),
+        ),
+        (
+            stable_id: 31, name: "Corner_Right", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 31,
+            translation: (2.5, 2.1, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.2, 0.8)), is_sensor: false)),
+        ),
+        (
+            stable_id: 32, name: "Corner_Top", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 32,
+            translation: (1.9, 2.7, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.8, 0.2)), is_sensor: false)),
+        ),
+        (
+            stable_id: 40, name: "T4b_Emitter", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 40,
+            translation: (2.6, -2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                simulation_space: World, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 1)], max_particles: 4,
+                direction_degrees: (315.0, 315.0), start_speed: (84.852814, 84.852814), lifetime: (0.06666666666666667, 0.06666666666666667),
+                start_size: (0.4, 0.4), start_color: (0.0, 1.0, 0.0, 1.0),
+                seed: Fixed(4), light_mode: Unlit,
+                collision: (enabled: true, collides_with: 1, radius_scale: 0.5, restitution: 0.5, dampen: 0.2, lifetime_loss: 0.0, max_bounces_per_step: 2, max_queries_per_step: 512),
+            )),
+        ),
+        (
+            stable_id: 41, name: "SeamGrid", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 41,
+            translation: (3.0, -2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
+        ),
+        (
+            stable_id: 42, name: "SeamTilemap", tag: "", active: true, layer: 0, parent_id: Some(41), sibling_index: 42,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            tilemap: Some((enabled: true, light_mode: Unlit, sorting_layer: "Background",
+                tiles: [(tile_guid: ((140, 33, 212, 160, 91, 17, 78, 114, 154, 16, 63, 141, 113, 192, 2, 2)), tile_path: "assets/particles-2d-collision/tiles/SeamBlock.tile.ron")],
+                chunks: [(coord: (-1, -1), cells: [(index: 255, tile_index: 0)]), (coord: (0, -1), cells: [(index: 240, tile_index: 0)])],
+            )),
+            tilemap_collider_2d: Some((enabled: true, geometry_mode: OutlinePolylines)),
+        ),
+    ],
+)

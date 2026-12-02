@@ -14,14 +14,15 @@ pub(crate) const ROOT: &str = "ParticlePreview";
 pub(super) const TITLE: &str = "ParticlePreviewTitle";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Control { Play, Step, Restart, Timeline, Frame, Details }
+pub(super) enum Control { Play, Step, Restart, Timeline, Frame, Details, Contacts }
 
 impl Control {
-    pub(super) const ALL: [Self; 6] = [Self::Play, Self::Step, Self::Restart, Self::Timeline, Self::Frame, Self::Details];
+    pub(super) const ALL: [Self; 7] = [Self::Play, Self::Step, Self::Restart, Self::Contacts, Self::Timeline, Self::Frame, Self::Details];
 
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Play => "ParticlePreviewPlay", Self::Step => "ParticlePreviewStep", Self::Restart => "ParticlePreviewRestart",
+            Self::Contacts => "ParticlePreviewContacts",
             Self::Timeline => "ParticlePreviewTimeline", Self::Frame => "ParticlePreviewFrame", Self::Details => "ParticlePreviewDetails",
         }
     }
@@ -30,6 +31,7 @@ impl Control {
         if !preview.enabled() { return false; }
         match self {
             Self::Timeline | Self::Frame => true,
+            Self::Contacts => preview.target.as_ref().is_some_and(|target| target.config.collision.enabled),
             _ if preview.replay.is_some() => false,
             Self::Step => preview.mode != Playback::Playing,
             Self::Restart => preview.completed.is_some(),
@@ -46,6 +48,7 @@ impl Control {
             Self::Timeline => "Timeline",
             Self::Frame => "Go to Step",
             Self::Details => "Details",
+            Self::Contacts => "Contacts",
         }
     }
 }
@@ -57,13 +60,19 @@ struct Drag {
     mode: Playback,
 }
 
-#[derive(Default)]
 pub(super) struct State {
     pub(super) focus: Option<Control>,
     pub(super) draft: String,
     selected_text: bool,
     drag: Option<Drag>,
     pub(super) details_open: bool,
+    pub(super) contacts: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { focus: None, draft: String::new(), selected_text: false, drag: None, details_open: false, contacts: true }
+    }
 }
 
 impl State {
@@ -93,6 +102,7 @@ fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl F
         Control::Restart => preview.restart(),
         Control::Frame => submit(preview, random_seed),
         Control::Details => preview.input.details_open = !preview.input.details_open,
+        Control::Contacts => preview.input.contacts = !preview.input.contacts,
         Control::Timeline => {}
     }
 }

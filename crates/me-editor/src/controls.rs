@@ -700,6 +700,7 @@ impl EditorInputController {
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
         if crate::inspector_components::physics_3d::pointer_focus(&name, state) { state.focus_panel = FocusPanel::Inspector; }
+        if crate::inspector_particle_2d::collision::popup::press(&name, state, app) { return; }
         if crate::physics_2d::popup_press(&name, state, app) { return; }
         if crate::physics_2d::is_joint_control(&name) || state.canvas_controls.focus.is_some() { state.focus_panel = FocusPanel::Inspector; }
 

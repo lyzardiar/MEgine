@@ -7,7 +7,7 @@ use rapier2d::{
     parry::{bounding_volume::Aabb, query::{ShapeCastOptions, cast_shapes}, shape::{Ball, Shape}},
     prelude::{Collider, ColliderHandle, Pose, QueryFilter, Ray},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const EPS_DISPLACEMENT: f32 = 1e-6;
 const EPS_RADIUS: f32 = 1e-5;
@@ -33,11 +33,12 @@ pub struct ParticleOverlapProjection2D {
     pub is_inside: bool,
 }
 
-/// Counts of registered collider slots, including each tilemap chunk separately.
+/// Counts of registered components. A Tilemap counts once across all of its chunks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParticleCollisionLayers2D {
     pub solid_by_layer: [usize; 32],
     pub sensor_by_layer: [usize; 32],
+    pub solid_tilemaps_by_layer: [usize; 32],
 }
 
 impl ParticleCollisionLayers2D {
@@ -54,9 +55,16 @@ impl PhysicsWorld2D {
 
     pub fn particle_collision_layers_2d(&self) -> ParticleCollisionLayers2D {
         let mut layers = ParticleCollisionLayers2D::default();
+        let mut seen_tilemaps = HashSet::new();
         for owner in self.collider_to_entity.values().filter(|owner| owner.particle_enabled) {
-            let counts = if owner.is_sensor { &mut layers.sensor_by_layer } else { &mut layers.solid_by_layer };
-            counts[owner.group.trailing_zeros() as usize] += 1;
+            let tilemap = matches!(owner.slot, ParticleColliderSlot2D::Chunk(_));
+            if tilemap && !seen_tilemaps.insert(owner.entity) { continue; }
+            let layer = owner.group.trailing_zeros() as usize;
+            if owner.is_sensor { layers.sensor_by_layer[layer] += 1; }
+            else {
+                layers.solid_by_layer[layer] += 1;
+                layers.solid_tilemaps_by_layer[layer] += usize::from(tilemap);
+            }
         }
         layers
     }

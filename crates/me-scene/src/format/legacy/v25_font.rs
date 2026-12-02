@@ -2,6 +2,7 @@
 
 use super::{v12::LightV12, v22::SpriteV22};
 use crate::format::*;
+use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
@@ -46,7 +47,7 @@ struct EntityFontV25 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<LightV12>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV23>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -118,7 +119,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d.map(Into::into),
             shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into),
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle,

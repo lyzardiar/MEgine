@@ -157,6 +157,7 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    if let Some(key) = field.strip_prefix("collision.") { return super::collision::read(value.collision, key); }
     let format = |v: f32| v.to_string();
     Some(match field {
         CYCLES => if let Mode::OverLifetime { cycles } = value.flipbook.mode { cycles.to_string() } else { return None; },
@@ -188,6 +189,7 @@ fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
 }
 
 fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
+    if let Some(key) = field.strip_prefix("collision.") { return super::collision::assign(&mut value.collision, field, key, raw); }
     let stale = || Issue::new(field, "the field is no longer available");
     let float = || parse_f32(field, raw);
     let double = || parse_f64(field, raw);

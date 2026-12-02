@@ -13,6 +13,7 @@ use me_render::particle_2d_assets::{ParticleSpriteState, append_particle_quads};
 use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
+use me_physics::ParticleQuerySnapshot2D;
 use me_vfx::{EmitterInput2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSystem2D};
 use std::time::Instant;
 
@@ -42,6 +43,7 @@ pub(super) fn simulation(target: &Target, seed: u32) -> ParticleSimulation2D {
     let mut simulation = ParticleSimulation2D::with_seed_source(target.dt, move || seed).expect("validated preview step");
     let config = ParticleSystem2D { play_on_awake: false, ..target.config.clone() };
     simulation.sync_inputs([input(target, &config)]);
+    simulation.capture_collision_trace(config.collision.enabled);
     assert!(simulation.play(EMITTER), "validated preview emitter starts at F0");
     debug_assert_eq!(simulation.actual_seed(EMITTER), Some(seed));
     simulation
@@ -49,21 +51,28 @@ pub(super) fn simulation(target: &Target, seed: u32) -> ParticleSimulation2D {
 
 pub(super) fn diagnostic(simulation: &ParticleSimulation2D) -> Option<&ParticleDiagnostic2D> { simulation.emitter(EMITTER)?.diagnostic }
 
-pub(crate) fn sync(state: &mut EditorState, app: &App, now: Instant) {
+pub(super) fn step(simulation: &mut ParticleSimulation2D, snapshot: Option<&ParticleQuerySnapshot2D>) {
+    if let Some(snapshot) = snapshot { simulation.step_with_collision(snapshot); } else { simulation.step(); }
+}
+
+pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
     if state.is_playing { return; }
     let time = app.world.resource::<Time>();
+    let (dt, max_steps) = (time.fixed_step_seconds(), time.max_fixed_substeps);
+    let collision_draft = crate::inspector_particle_2d::collision::preview_override(state);
     let current = state.selected.and_then(|entity| {
         let config = app.world.get::<ParticleSystem2D>(entity)?;
         let name = app.world.get::<SceneName>(entity).map_or("Emitter", |name| name.0.as_str());
         let transform = app.world.get::<WorldTransform>(entity);
         let pose = transform.map_or(Mat4::IDENTITY, WorldTransform::to_mat4);
         let active = EditorState::is_entity_active(app, entity);
-        Some((entity, config, name, pose, transform.is_some(), active))
+        let draft = collision_draft.map(|collision| ParticleSystem2D { collision, ..config.clone() });
+        Some((entity, config, draft, name, pose, transform.is_some(), active))
     });
     let preview = &mut state.particle_preview;
     match current {
-        Some((entity, config, name, pose, has_pose, active)) => {
-            let dt = time.fixed_step_seconds();
+        Some((entity, config, draft, name, pose, has_pose, active)) => {
+            let config = draft.as_ref().unwrap_or(config);
             let previous = preview.target.as_mut();
             if let Some(target) = previous && target.same_inputs(entity, config, pose, has_pose, active, dt) {
                 if target.name != name { target.name = name.to_owned(); }
@@ -82,7 +91,9 @@ pub(crate) fn sync(state: &mut EditorState, app: &App, now: Instant) {
                     }
                     _ => None,
                 };
+                let snapshot = preview.collision_query.take();
                 preview.replace_target(Some(target));
+                preview.collision_query = snapshot;
                 if let Some(warning) = warning { state.log("WARN", warning); }
             }
         }
@@ -90,10 +101,23 @@ pub(crate) fn sync(state: &mut EditorState, app: &App, now: Instant) {
     }
     let visible = state.dock.is_tab_active("scene_view") && !state.tools.frame_dbg.frozen(0);
     let preview = &mut state.particle_preview;
+    if preview.target.as_ref().is_some_and(|target| target.config.collision.enabled) {
+        let refresh_after_stop = std::mem::take(&mut preview.refresh_after_stop);
+        if refresh_after_stop { preview.collision_query = None; }
+        let changed = ParticleQuerySnapshot2D::refresh(&mut preview.collision_query, &mut app.world);
+        if changed && !refresh_after_stop && let Some(target) = preview.target.take() {
+            let snapshot = preview.collision_query.take();
+            // A replay or completed frame from an older geometry is no longer current.
+            preview.replace_target(Some(target));
+            preview.collision_query = snapshot;
+        }
+    } else {
+        preview.collision_query = None;
+    }
     if visible && preview.input.focus.is_some() && (state.focus_panel != FocusPanel::Scene || state.active_modal != ActiveModal::None) {
         input::blur(preview);
     }
-    preview.update(now, visible, time.max_fixed_substeps);
+    preview.update(now, visible, max_steps);
 }
 
 pub(crate) struct SceneQuads<'a> {

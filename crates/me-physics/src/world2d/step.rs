@@ -9,30 +9,85 @@ pub(super) fn particle_body_enabled(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_none_or(|body| body.enabled)
 }
 
+#[derive(PartialEq)]
+struct SnapshotSource {
+    entity: Entity,
+    order: u32,
+    matrix: [u32; 16],
+    local_scale: [u32; 3],
+    collider: Option<Collider2D>,
+    tilemap: Option<TilemapCollider2D>,
+    chunks: Vec<([i32; 2], u64)>,
+    layer: u8,
+}
+
 /// Immutable query geometry captured independently of the running 2D simulation.
-pub struct ParticleQuerySnapshot2D(PhysicsWorld2D);
+pub struct ParticleQuerySnapshot2D {
+    physics: PhysicsWorld2D,
+    sources: Vec<SnapshotSource>,
+    disabled: usize,
+}
 
 impl ParticleQuerySnapshot2D {
     /// Capture live author transforms and already computed tile chunks without running a provider or a solver.
     pub fn capture(world: &mut World) -> Self {
-        let mut physics = PhysicsWorld2D::default();
+        let (sources, disabled) = Self::sources(world);
+        Self::build(world, sources, disabled)
+    }
+
+    /// Reuse the previous query world while the effective geometry stays unchanged.
+    pub fn refresh(snapshot: &mut Option<Self>, world: &mut World) -> bool {
+        let (sources, disabled) = Self::sources(world);
+        if let Some(current) = snapshot.as_mut().filter(|current| current.sources == sources) {
+            current.disabled = disabled;
+            return false;
+        }
+        *snapshot = Some(Self::build(world, sources, disabled));
+        true
+    }
+
+    fn sources(world: &mut World) -> (Vec<SnapshotSource>, usize) {
         let mut hierarchy = HashMap::new();
-        let mut events = PhysicsEvents2D::default();
         let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), Or<(With<Collider2D>, With<TilemapCollider2D>)>>();
-        let mut entities: Vec<_> = query.iter(world).map(|(entity, local, order)| (entity, *local, order.map_or(u32::MAX, |order| order.0))).collect();
-        entities.sort_unstable_by_key(|(entity, _, order)| (*order, entity.to_bits()));
+        let entities: Vec<_> = query.iter(world).map(|(entity, local, order)| (entity, *local, order.map_or(u32::MAX, |order| order.0))).collect();
+        let mut sources = Vec::with_capacity(entities.len());
+        let mut disabled = 0;
         for (entity, local, order) in entities {
             let node = hierarchy_transform(world, entity, &mut hierarchy);
             let frame = TransformFrame::new(node.matrix, &local);
-            if !node.active || !frame.valid_pose() || !frame.valid_scale() || !particle_body_enabled(world, entity) { continue; }
-            physics.orders.insert(entity, order);
-            physics.sync_colliders(world, entity, frame, node.matrix, None, &mut events);
+            if !node.active { continue; }
+            let row = world.entity(entity);
+            let collider = row.get::<Collider2D>().copied();
+            let tilemap = row.get::<TilemapCollider2D>().copied();
+            let body_enabled = particle_body_enabled(world, entity);
+            disabled += usize::from(collider.is_some_and(|c| !c.enabled || !body_enabled));
+            disabled += usize::from(tilemap.is_some_and(|c| !c.enabled || !body_enabled));
+            if !frame.valid_pose() || !frame.valid_scale() || !body_enabled { continue; }
+            let chunks = row.get::<crate::ComputedTileColliderChunks2D>().map_or_else(Vec::new, |geometry|
+                geometry.chunks.iter().map(|(key, chunk)| (*key, chunk.revision)).collect());
+            let layer = row.get::<crate::SceneLayer>().map_or(0, |layer| layer.0);
+            sources.push(SnapshotSource { entity, order, matrix: node.matrix.to_cols_array().map(f32::to_bits),
+                local_scale: local.scale.map(f32::to_bits), collider, tilemap, chunks, layer });
         }
-        physics.refresh_queries();
-        Self(physics)
+        sources.sort_unstable_by_key(|source| (source.order, source.entity.to_bits()));
+        (sources, disabled)
     }
 
-    pub fn queries(&self) -> &PhysicsWorld2D { &self.0 }
+    fn build(world: &World, sources: Vec<SnapshotSource>, disabled: usize) -> Self {
+        let mut physics = PhysicsWorld2D::default();
+        let mut events = PhysicsEvents2D::default();
+        for source in &sources {
+            let matrix = me_base::Mat4::from_cols_array(&source.matrix.map(f32::from_bits));
+            let frame = TransformFrame::new(matrix, world.get::<LocalTransform>(source.entity).expect("captured collider transform"));
+            physics.orders.insert(source.entity, source.order);
+            physics.sync_colliders(world, source.entity, frame, matrix, None, &mut events);
+        }
+        physics.refresh_queries();
+        Self { physics, sources, disabled }
+    }
+
+    pub fn queries(&self) -> &PhysicsWorld2D { &self.physics }
+    pub fn disabled_colliders(&self) -> usize { self.disabled }
 }
 
 /// Apply scene gravity immediately and retain the author settings for subsequent steps.

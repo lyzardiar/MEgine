@@ -42,6 +42,8 @@ pub fn report_particles(app: &App, frame: u64) {
     for emitter in draws.stats() {
         let name = app.world.get::<SceneName>(emitter.entity).map_or_else(|| format!("{:?}", emitter.entity), |name| name.0.clone());
         println!("{}", report_line(frame, &name, emitter, draws.frame_indices(emitter.entity)));
+        let enabled = app.world.get::<ParticleSystem2D>(emitter.entity).is_some_and(|value| value.collision.enabled);
+        println!("{}", me_scene::particle_collision_evidence::summary(&app.world, frame, emitter.entity, &name, enabled, emitter.stats.collision));
     }
 }
 
