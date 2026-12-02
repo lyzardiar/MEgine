@@ -4,10 +4,11 @@
 //! - Selectable zebra-striped rows with collapse repeat badges (`xN`)
 //! - Bottom detail pane displaying full timestamp, level, and message for the selected log entry.
 
-use crate::{kit, script_debug_ui};
+use crate::{kit, script_debug_ui, script_ui};
 use me_app::App;
 use crate::state::{ConsoleEntry, EditorState, FocusedInput};
 use crate::theme_ext::pk;
+use me_script::{ScriptReloadStage, ScriptReloadState};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -73,6 +74,37 @@ pub(crate) fn detail_text(entry: &ConsoleEntry) -> String {
 pub(crate) fn scroll_detail(state: &mut EditorState, lines: f32) {
     let count = detail_entry(state).map_or(0, |entry| script_debug_ui::stack_count(entry).unwrap_or_else(|| detail_text(entry).lines().count()));
     state.script_ui.console_detail_scroll = state.script_ui.console_detail_scroll.saturating_add_signed((-lines).signum() as isize).min(count.saturating_sub(1));
+}
+
+fn reload_status(tree: &mut UiTree, state: &EditorState, body: UiNodeId, w: f32) -> f32 {
+    if !state.is_playing { return 0.0; }
+    let receipts = &state.script_ui.reload;
+    let pending = receipts.iter().rev().find(|receipt| matches!(receipt.state, ScriptReloadState::Pending(_)));
+    let rejected = receipts.iter().rev().find(|receipt| matches!(receipt.state, ScriptReloadState::Rejected(_)));
+    let applied = receipts.iter().rev().find(|receipt| matches!(receipt.state, ScriptReloadState::Applied { .. }));
+    let queued = script_ui::dap_reload_pending(state);
+    let label = if queued { script_ui::DAP_RELOAD_PENDING.into() }
+        else if let Some(receipt) = pending.or(rejected).or(applied) {
+            let label = script_ui::reload_label(receipt);
+            if matches!(receipt.state, ScriptReloadState::Applied { .. }) { format!("{label} · {} slots", receipt.slots.len()) } else { label }
+        }
+        else { return 0.0; };
+    let color = if pending.is_some() || queued { pk::WARN }
+        else if let Some(receipt) = rejected {
+            if matches!(&receipt.state, ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::SharedGlobal) { pk::WARN } else { pk::ERR }
+        } else { pk::OK };
+    let can_retry = script_ui::reload_retry_available(state);
+    let height = 24.0;
+    let row = kit::row(tree, "ConsoleScriptReload", height, 4.0, [6.0; 2]);
+    let status = kit::text_grow(tree, "ConsoleScriptReload::state", &label, 11.0, color, FontKind::SansSemibold);
+    tree.add_child(row, status);
+    if can_retry {
+        let label = if w < 300.0 { "Retry" } else { "Retry Hot Reload" };
+        let button = kit::text_btn(tree, state, script_ui::RELOAD_RETRY, None, label, false, 20.0, true, false, pk::TEXT);
+        tree.add_child(row, button);
+    }
+    tree.add_child(body, row);
+    height
 }
 
 pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
@@ -166,12 +198,13 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     tree.add_child(body, toolbar);
     let l = kit::hline(tree, "ConsoleToolbar::line");
     tree.add_child(body, l);
+    let reload_h = reload_status(tree, state, body, w);
 
     let rows = display_rows(state);
 
     let show_detail = h > 140.0;
     let detail_h = if h > 180.0 { 96.0 } else if show_detail { 62.0 } else { 0.0 };
-    let list_h = (h - bar_h - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
+    let list_h = (h - bar_h - reload_h - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
     let visible = (list_h / LOG_H).floor().max(1.0) as usize;
     let from_bottom = (state.console_scroll.max(0.0) as usize).min(rows.len().saturating_sub(visible));
     let end = rows.len() - from_bottom;

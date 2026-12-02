@@ -4,7 +4,7 @@ use crate::state::{EditorState, FocusedInput};
 use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::Entity;
-use me_script::{CachedTsTranspileLoader, ScriptComponents, ScriptError, ScriptFaultKind, ScriptFieldValue, ScriptHost, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSchema, ScriptSchemaCache, ScriptSourceLoader};
+use me_script::{CachedTsTranspileLoader, ScriptComponents, ScriptError, ScriptFaultKind, ScriptFieldValue, ScriptHost, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptReloadFailure, ScriptReloadGate, ScriptReloadPendingReason, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, ScriptSchema, ScriptSchemaCache, ScriptSourceLoader};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::Path, sync::Arc, time::Instant};
 
 pub(crate) type SlotKey = (Entity, u32);
@@ -69,6 +69,7 @@ pub(crate) struct ScriptUiState {
     pub hierarchy_flash: Option<(Entity, Instant)>,
     pub fault_logs: HashMap<SlotKey, ScriptLog>,
     pub console_detail_scroll: usize,
+    pub reload: Vec<ScriptReloadReceipt>,
 }
 
 #[derive(Default)]
@@ -103,6 +104,10 @@ impl ScriptUiState {
     }
 
     pub fn schema(&self, root: &Path, guid: Option<AssetGuid>, path: &str, slot: Option<(SlotKey, String)>) -> SchemaRead {
+        self.read_schema(root, guid, path, slot, true)
+    }
+
+    pub fn read_schema(&self, root: &Path, guid: Option<AssetGuid>, path: &str, slot: Option<(SlotKey, String)>, report: bool) -> SchemaRead {
         let mut state = self.schema.borrow_mut();
         if state.loader.is_none() && let Ok(loader) = CachedTsTranspileLoader::new(root) {
             let loader = Arc::new(loader);
@@ -110,7 +115,7 @@ impl ScriptUiState {
             state.loader = Some(loader);
         }
         let result = state.cache.as_mut().map_or_else(|| me_script::query_script_schema(root, guid, path), |cache| cache.query(guid, path));
-        if let Err(ScriptError::Fault(fault)) = &result {
+        if report && let Err(ScriptError::Fault(fault)) = &result {
             let ts_compile_error = matches!(fault.kind, ScriptFaultKind::TsUnsupportedSyntax { .. });
             let missing = matches!(fault.kind, ScriptFaultKind::ScriptAssetMissing | ScriptFaultKind::InvalidScriptPath);
             let unsupported = fault.kind == ScriptFaultKind::TypeScriptTranspilerUnavailable;
@@ -144,14 +149,105 @@ impl ScriptUiState {
     }
 }
 
+pub(crate) const RELOAD_RETRY: &str = "ScriptReloadRetryBtn";
+pub(crate) const DAP_RELOAD_PENDING: &str = "Pending · Debugger breakpoint";
+
+pub(crate) fn dap_reload_pending(state: &EditorState) -> bool {
+    state.is_playing && state.script_debug.paused.is_some() && (state.script_reload.has_queued_observation()
+        || state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Pending(_))))
+}
+
+pub(crate) fn reload_for_slot(state: &EditorState, key: SlotKey) -> Option<&ScriptReloadReceipt> {
+    state.script_ui.reload.iter().rev().find(|receipt| receipt.slots.iter().any(|slot| (slot.slot.entity, slot.slot.slot_id) == key))
+}
+
+pub(crate) fn reload_retry_available(state: &EditorState) -> bool {
+    state.is_playing && state.script_debug.paused.is_none() && state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Rejected(_)))
+}
+
+pub(crate) fn reload_retry(state: &mut EditorState, app: &mut App) {
+    if reload_retry_available(state) { crate::script_hot_reload::retry(state, app); }
+}
+
+pub(crate) fn stage_label(stage: ScriptReloadStage) -> &'static str {
+    match stage {
+        ScriptReloadStage::Source => "Source",
+        ScriptReloadStage::SharedGlobal => "Shared global dependency",
+        ScriptReloadStage::PrepareSlot => "Prepare slot",
+        ScriptReloadStage::Awake => "onAwake",
+        ScriptReloadStage::Enable => "onEnable",
+        ScriptReloadStage::Start => "onStart",
+        ScriptReloadStage::RetireDisable => "Retire onDisable",
+        ScriptReloadStage::RetireDestroy => "Retire onDestroy",
+    }
+}
+
+pub(crate) fn reload_label(receipt: &ScriptReloadReceipt) -> String {
+    match &receipt.state {
+        ScriptReloadState::Pending(reason) => format!("Pending · {}", match reason {
+            ScriptReloadPendingReason::FixedStep | ScriptReloadPendingReason::Gate(ScriptReloadGate::Running) => "Waiting for a normal fixed step",
+            ScriptReloadPendingReason::Gate(ScriptReloadGate::EditorPaused) => "Editor paused",
+            ScriptReloadPendingReason::Gate(ScriptReloadGate::FrameDebuggerFrozen) => "Frame Debugger frozen",
+            ScriptReloadPendingReason::Gate(ScriptReloadGate::DebuggerPaused) => "Debugger paused at breakpoint",
+            ScriptReloadPendingReason::Gate(ScriptReloadGate::ManualStep) => "Manual step uses current generation",
+            ScriptReloadPendingReason::Gate(ScriptReloadGate::DebuggerStep) => "Debugger step uses current generation",
+            ScriptReloadPendingReason::SourceChanged => "Source changed · waiting for newest revision",
+            ScriptReloadPendingReason::SlotsChanged => "Slots changed · waiting for a new snapshot",
+            ScriptReloadPendingReason::WorldChanged => "World changed · waiting for a new baseline",
+            ScriptReloadPendingReason::DebuggerBusy => "Debugger busy · waiting for the stack to unwind",
+        }),
+        ScriptReloadState::Applied { generation, recovered, .. } => format!("Applied · Generation {generation}{}", if *recovered { " · Recovered" } else { "" }),
+        ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::SharedGlobal => "Rejected · 停止后重新 Play 生效".into(),
+        ScriptReloadState::Rejected(failure) => format!("Rejected · {}", stage_label(failure.stage)),
+    }
+}
+
+pub(crate) fn reload_slots(receipt: &ScriptReloadReceipt) -> String {
+    receipt.slots.iter().map(|slot| {
+        let file = slot.script_path.rsplit(['/', '\\']).next().unwrap_or(&slot.script_path);
+        format!("{file} #{} · Gen {} · {}", slot.slot.slot_id, slot.generation, if slot.active { "Active" } else { "Inactive" })
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn reload_failure<'a>(receipt: &'a ScriptReloadReceipt, log: &ScriptLog) -> Option<&'a ScriptReloadFailure> {
+    let matches = |failure: &&ScriptReloadFailure| {
+        let fault = &failure.fault;
+        let path = fault.location.as_ref().map_or(fault.script_path.as_str(), |loc| loc.script_path.as_str());
+        let hook = match failure.stage {
+            ScriptReloadStage::RetireDisable => "onDisable", ScriptReloadStage::RetireDestroy => "onDestroy",
+            ScriptReloadStage::Awake | ScriptReloadStage::Enable | ScriptReloadStage::Start => stage_label(failure.stage),
+            _ => "hotReload",
+        };
+        log.origin.hook == hook && log.origin.script_path == path && log.origin.source_location == fault.location
+            && log.fault_kind == Some(fault.kind) && log.message == fault.message
+            && log.origin.entity() == failure.slot.map(|slot| slot.entity) && log.origin.slot_id == failure.slot.map(|slot| slot.slot_id)
+    };
+    match &receipt.state {
+        ScriptReloadState::Rejected(failure) => Some(failure).filter(matches),
+        ScriptReloadState::Applied { retirement_faults, .. } => retirement_faults.iter().find(matches),
+        ScriptReloadState::Pending(_) => None,
+    }
+}
+
 /// Call after session start and each tick, after staged callback writes have settled.
 pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
+    state.script_ui.reload = if state.is_playing { me_script::script_reload_status(&app.world) } else { Vec::new() };
     let pending = std::mem::take(&mut state.script_ui.schema.get_mut().pending);
     for log in pending { push_log(state, log, false); }
     let Some(mut host) = app.world.get_non_send_mut::<ScriptHost>() else { return };
     let logs = host.drain_logs();
     let pause = host.take_error_pause_request();
-    for log in logs {
+    for mut log in logs {
+        if let Some((receipt, failure)) = state.script_ui.reload.iter().find_map(|receipt| Some((receipt, reload_failure(receipt, &log)?))) {
+            let label = if matches!(receipt.state, ScriptReloadState::Applied { .. }) {
+                format!("{} · {}", reload_label(receipt), stage_label(failure.stage))
+            } else { reload_label(receipt) };
+            if failure.stage == ScriptReloadStage::SharedGlobal { log.level = ScriptLogLevel::Warn; }
+            log.origin.hook = format!("hotReload/{}", stage_label(failure.stage));
+            log.message = format!("{label} · {}", log.message);
+            push_log(state, log, false);
+            continue;
+        }
         if log.fault_kind.is_some() && let (Some(entity), Some(slot)) = (log.origin.entity(), log.origin.slot_id) {
             let key = (entity, slot);
             if state.script_ui.fault_logs.contains_key(&key) { continue; }
@@ -174,6 +270,7 @@ pub(crate) fn push_log(state: &mut EditorState, log: ScriptLog, auto_pause: bool
 pub(crate) fn end_session(state: &mut EditorState, app: &mut App) {
     consume_diagnostics(state, app);
     state.script_ui.fault_logs.clear();
+    state.script_ui.reload.clear();
     state.script_ui.preview = None;
     state.script_ui.draft = None;
     state.script_ui.keyboard = None;
