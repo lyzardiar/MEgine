@@ -133,6 +133,20 @@ fn android_payload_indexes_original_motion_sprite_and_script_closure() {
     let fixture = Fixture::new();
     let project = &fixture.project;
     let startup = Path::new(NEXT);
+    let mut stored = me_scene::load_scene_ron(&project.join(NEXT)).unwrap();
+    let base = me_scene::PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Payload Base".into(), entities: stored.entities.clone() };
+    let base_path = "assets/scenes/PayloadBase.prefab.ron";
+    let variant_path = "assets/scenes/PayloadVariant.prefab.ron";
+    let base = me_scene::PrefabSourceRef { guid: Some(fixture.asset(base_path, &ron::to_string(&base).unwrap(), ImporterKind::Prefab)), path: base_path.into() };
+    let variant = format!("(schema_version:{SCENE_SCHEMA_VERSION},name:\"Payload Variant\",base:{},patches:[])", ron::to_string(&base).unwrap());
+    let variant = me_scene::PrefabSourceRef { guid: Some(fixture.asset(variant_path, &variant, ImporterKind::Prefab)), path: variant_path.into() };
+    let row = &mut stored.entities[0];
+    row.animation_player_2d = None;
+    row.particle_system_2d = None;
+    row.scripts.clear();
+    row.prefab_link = Some(me_scene::SerializedPrefabLink { source: variant, instance_root_id: row.stable_id, source_entity_id: row.stable_id,
+        overridden_fields: Default::default() });
+    me_scene::save_scene_ron(&project.join(NEXT), &stored).unwrap();
     let settings = project.join(settings::SETTINGS_PATH);
     fs::write(&settings, r#"(schema_version: 1, package_id: Some("com.config.player"), version_code: 7, screen_orientation: Portrait)"#).unwrap();
     let original_settings = fs::read(&settings).unwrap();
@@ -173,7 +187,7 @@ fn android_payload_indexes_original_motion_sprite_and_script_closure() {
         "assets/scenes/Main.mscene.ron.meta", "assets/scenes/Next.mscene.ron.meta", "Library/Cache/sprite-atlas/catalog.ron"] {
         assert!(files.contains_key(required), "missing {required}");
     }
-    for excluded in [INDEX, SCENE, NEXT, DISABLED, DORMANT, UNUSED, DECLARATION] {
+    for excluded in [INDEX, SCENE, NEXT, DISABLED, DORMANT, UNUSED, DECLARATION, base_path, variant_path] {
         assert!(!files.contains_key(excluded), "unexpected {excluded}");
     }
     let sprites = me_asset::SpriteAssetIndex::scan(&stage).unwrap();

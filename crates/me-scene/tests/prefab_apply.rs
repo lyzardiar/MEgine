@@ -295,3 +295,6 @@ fn prevent_write(path: &Path) -> impl FnOnce() {
     fs::set_permissions(path, readonly).unwrap();
     move || fs::set_permissions(path, previous).unwrap()
 }
+
+#[path = "prefab_apply/variants.rs"]
+mod variants;

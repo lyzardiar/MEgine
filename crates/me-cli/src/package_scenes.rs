@@ -1,0 +1,155 @@
+//! Selected scene snapshots shared by dependency collection and binary archives.
+
+use crate::font_pack::{is_loose_font, reparse};
+use crate::build_cmd::BuildError;
+use me_base::AssetGuid;
+use me_project::{PROJECT_FILE, Project, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
+use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_variants, save_scene_bin};
+use serde::Deserialize;
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
+
+#[derive(Deserialize)]
+pub(crate) struct SceneSettings { #[serde(default)] pub(crate) scenes: Option<Vec<SceneSetting>> }
+
+#[derive(Deserialize)]
+pub(crate) struct SceneSetting {
+    pub(crate) guid: AssetGuid,
+    pub(crate) path: String,
+    #[serde(default = "enabled")]
+    pub(crate) enabled: bool,
+}
+
+fn enabled() -> bool { true }
+
+pub(crate) struct PackageScenes {
+    scene_dir: PathBuf,
+    pub(crate) startup: PathBuf,
+    records: BTreeMap<PathBuf, SceneAsset>,
+}
+
+impl PackageScenes {
+    pub(crate) fn read(project: &Path, require_startup: bool) -> Result<Self, BuildError> {
+        let settings_error = BuildError::AnimationPreflight;
+        let scene_dir = asset_mount(project).strip_prefix(project).expect("asset mount inside project").join("scenes");
+        if fs::symlink_metadata(project.join(&scene_dir)).is_ok_and(|metadata| reparse(&metadata)) {
+            return Err(format!("InvalidPath: project scenes cross a reparse point at {}", scene_dir.display()).into());
+        }
+        let manifest_path = project.join(PROJECT_FILE);
+        let mut startup = scene_dir.join("Main.mscene.ron");
+        let mut enabled = None;
+        if manifest_path.is_file() {
+            let manifest = Project::open(project).map_err(|error| error.to_string())?;
+            let role = if manifest.manifest.startup_scene.ends_with(".mscene") { Role::Editor } else { Role::Player };
+            match manifest.scene(None, role, false) {
+                Ok(scene) => startup = scene.relative,
+                Err(error) if !require_startup && error.code == "StartupSceneMissing" => {
+                    startup = relative_path(Path::new(&manifest.manifest.startup_scene)).map_err(|error| error.to_string())?;
+                }
+                Err(error) => return Err(error.to_string().into()),
+            }
+            let settings: SceneSettings = ron::from_str(&fs::read_to_string(&manifest_path).map_err(|error| settings_error(error.to_string()))?)
+                .map_err(|error| settings_error(format!("{}: {error}", manifest_path.display())))?;
+            enabled = settings.scenes;
+        } else if !project.join(&startup).is_file() && project.join(startup.with_extension("bin")).is_file() {
+            startup.set_extension("bin");
+        }
+
+        let mut paths = BTreeSet::new();
+        if let Some(enabled) = enabled {
+            for entry in enabled.into_iter().filter(|entry| entry.enabled) {
+                let path = relative_path(Path::new(&entry.path)).map_err(|error| settings_error(error.to_string()))?;
+                if !is_scene(&path, ".mscene.ron") && !is_scene(&path, ".mscene.bin") {
+                    return Err(settings_error(format!("unsupported enabled scene: {}", path.display())));
+                }
+                contained_file(project, &path, "EnabledSceneMissing").map_err(|error| settings_error(error.to_string()))?;
+                paths.insert(path);
+            }
+        } else {
+            scene_paths(project, &scene_dir, &mut paths)?;
+            if is_scene(&startup, ".mscene.bin") { paths.remove(&startup.with_extension("ron")); }
+        }
+        if (is_scene(&startup, ".mscene.ron") || is_scene(&startup, ".mscene.bin")) && project.join(&startup).is_file() {
+            paths.insert(startup.clone());
+        }
+
+        let mut registry = None;
+        let mut records = BTreeMap::new();
+        for path in paths {
+            if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
+                return Err(settings_error(format!("{}: enabled scenes share the same binary archive path", path.display())));
+            }
+            let scene = read_scene(project, &path, &project.join(&path), &mut registry)?;
+            records.insert(path, scene);
+        }
+        Ok(Self { scene_dir, startup, records })
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
+        self.records.iter().map(|(path, scene)| (path.as_path(), scene))
+    }
+
+    pub(crate) fn archive(&self, project: &Path, output: &Path) -> Result<(), String> {
+        let source = project.join(&self.scene_dir);
+        if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
+        for (path, scene) in self.iter() {
+            crate::build_cmd::copy_asset_with_meta(&project.join(path), &output.join(path))?;
+            if is_scene(path, ".mscene.ron") {
+                save_scene_bin(&output.join(path).with_extension("bin"), scene)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
+    fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
+    for entry in fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !asset_entry_visible(&entry) { continue; }
+        let path = entry.path();
+        let target = output.join(entry.file_name());
+        let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
+        if kind.is_dir() {
+            copy_scene_extras(&path, &target)?;
+        } else if kind.is_file() && !is_loose_font(&path) && ![".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta"]
+            .iter().any(|suffix| is_scene(&path, suffix))
+        {
+            fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &mut Option<PrefabSourceRegistry>) -> Result<SceneAsset, String> {
+    let binary = is_scene(path, ".mscene.bin");
+    let mut scene = if binary { load_scene_bin(source) } else { load_scene_ron(source) }
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if !binary && scene.entities.iter().any(|record| record.prefab_link.is_some()) {
+        if registry.is_none() {
+            *registry = Some(PrefabSourceRegistry::scan(project).map_err(|error| format!("{}: {error}", path.display()))?);
+        }
+        materialize_scene_variants(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(scene)
+}
+
+fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    if !project.join(dir).is_dir() { return Ok(()); }
+    for entry in fs::read_dir(project.join(dir)).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !asset_entry_visible(&entry) { continue; }
+        let path = dir.join(entry.file_name());
+        if entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+            scene_paths(project, &path, paths)?;
+        } else if is_scene(&path, ".mscene.ron") || (is_scene(&path, ".mscene.bin") && !project.join(path.with_extension("ron")).is_file()) {
+            paths.insert(path);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn is_scene(path: &Path, suffix: &str) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix))
+}
