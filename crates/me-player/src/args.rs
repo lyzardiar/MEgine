@@ -23,6 +23,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
+Sprite Mask proof: me-player --nographics --verify-sprite-mask-evidence DIR [--no-gpu-timestamps]
 Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
