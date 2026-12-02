@@ -315,6 +315,13 @@ def manifest():
     common_sizes = [[320, 180], [1280, 720]]
     jobs = {key: {"scene": f"scenes/{scene}.mscene.ron", "sizes": common_sizes, "probes": samples}
             for key, (scene, samples) in draws.items()}
+    # The 4x center sample is at p + 0.125 logical units relative to the 1x sample.
+    # At the outline's outer edge this introduces 1/8 cyan coverage in linear RGB.
+    edge_cyan = round(255 * (1.055 * 0.125 ** (1 / 2.4) - 0.055))
+    jobs["layer_order"]["probes"][-1]["expected_by_size"] = {"1280x720": [0, edge_cyan, edge_cyan, 255]}
+    # The soft strip is 128/255. The residual outline falls from 127/255 to zero over one sample.
+    soft_alpha = round(128 + (1 - 128 / 255) * 0.875 * 127)
+    jobs["soft_coverage"]["probes"][1]["expected_by_size"] = {"1280x720": soft_alpha}
     jobs["legacy_bin"]["scene"] = LEGACY_BIN
     jobs["coverage_baked"]["atlas"] = "Coverage.spriteatlas.ron"
     for case in ("coverage", "coverage_baked"):
@@ -392,7 +399,7 @@ def contents():
     add(SPRITE, "Sprite", texture_png(), "    sprite: (mode: Multiple, filter_mode: Nearest, pixels_per_unit: 1.0,\n"
         "        next_slice_id: 7, slices: [\n" + "\n".join(slices) + "\n        ]),\n")
     entries = "\n".join(f'        Sprite(guid: {guid(SPRITE)}, path: "{PACK}/{SPRITE}", slice_id: {i}),' for i in (1, 5, 3, 2, 4, 6))
-    add("Coverage.spriteatlas.ron", "SpriteAtlas", "(\n    schema_version: 1,\n    max_page_size: 256,\n    padding_px: 2,\n    entries: [\n" + entries + "\n    ],\n)\n")
+    add("Coverage.spriteatlas.ron", "SpriteAtlas", "(\n    schema_version: 1,\n    max_page_size: 2048,\n    padding_px: 2,\n    entries: [\n" + entries + "\n    ],\n)\n")
     add("manifest.json", "Raw", json.dumps(manifest(), indent=2) + "\n")
     return files
 

@@ -69,7 +69,15 @@
             0,
             255
           ],
-          "tolerance": 0
+          "tolerance": 0,
+          "expected_by_size": {
+            "1280x720": [
+              0,
+              99,
+              99,
+              255
+            ]
+          }
         }
       ],
       "scene_roi": [
@@ -325,7 +333,10 @@
             20
           ],
           "alpha": 191,
-          "tolerance": 1
+          "tolerance": 1,
+          "expected_by_size": {
+            "1280x720": 183
+          }
         },
         {
           "point": [

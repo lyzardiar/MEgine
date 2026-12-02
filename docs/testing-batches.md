@@ -5589,3 +5589,22 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 | `crew-build -- python -B "$e/baseline-smoke.py" . <冻结DebugPlayer> "$e/baseline-smoke-confirm"` | 0 | `baseline-smoke-confirm/receipt.json` |
 
 待集成批次用同一候选冻结 Release Editor／Player，按夹具 README 生成 `captures.json`，执行 `python -B scripts/verify-canvas-graphic-effects.py --compare <captures.json> --candidate <完整SHA> --out <证据根下的新目录>`。CGE-UE-01～06 各自登记实测结果，覆盖 Inspector 窄栏和事务、Prefab 往返、遮罩模板、文本链接、Scene ROI 与双端 RGBA。预算组另录 120 帧预热、300 帧采样、关闭基线、峰值与压力旁路。运行风险集中在双端投影和图集一致性、遮罩显隐以及压力组接纳顺序。
+
+## Canvas 投影与描边集成（`task_6cb0982d`）
+
+- 从 `59977ba` 固定系统和 UE 规格到 `02f46e2`。系统 blob 为 `2f78857b0ddfbd6e862ff99aa8c05003b6e8b980`，UE blob 与 `bd84ee1` 一致。合入归档 `821fc94`、Inspector `425dd41`、共享绘制 `cc5e9df` 和夹具 `116b3f0`。绘制提交复用集成后的正式组件契约。
+- `crates/me-scene/src/format`、`canvas_transaction.rs` 和 Prefab 字段注册保留 MSCENE30／旧 RON 默认并写入 MSCENE31。`crates/me-ui-bridge/src/canvas_draw` 与 `crates/me-gpu/src/ordered_quad/canvas_effect` 复用 Image 与 Text 覆盖、投影和矩形 ClipChain，按 Shadow → Outline → 原图保序。`crates/me-editor/src/inspector_graphic_effects` 提供草稿预览、命中、事务与取消，Scene 引导独立于 Game。
+- `crates/me-editor/src/headless_canvas_graphic_effects.rs` 新增 `--nographics --capture-canvas-graphic-effects`，通过生产路径记录 Scene／Game、事件检查点和预算计数。物化与图集使用独立工程。图集夹具采用生产烘焙允许的 2048 px 页上限，实际验证切片 1／3／6 的 sRGB 页和子矩形绑定。两处 4× 边缘探针按对应像素中心计算。原容差保持，回执保留首轮原始失败。
+- Debug 硬件为 AMD Radeon RX 6800 XT／Vulkan。首轮对账退出 1，334 项中 26 项失败。确认轮对账退出 1，340 项中 320 项通过，剩余 20 项均在 `mask_shown`、`mask_hidden`、`mask_control` 或其阴性对照。确认轮 56 条捕获／回放命令均退出 0。
+
+| 用例 | 定向实测 | 待补项 |
+| --- | --- | --- |
+| CGE-UE-01 | 单 Image／Text、缺宿主、双宿主、Canvas 外及宿主休眠／恢复、效果事务和 Undo／Redo 定向通过 | 同源 Release 复验 |
+| CGE-UE-02 | 880×640 停靠树、200 px 栏、184 px 净宽、热区中心点击、窄栏边界及取色器键盘操作定向通过 | 原生 DPI 和实际逻辑宽度回执 |
+| CGE-UE-03 | 非法数值及 RGBA 草稿、最后合法预览、负零、Reset、异常值 Undo 定向通过 | 同源 Release 复验 |
+| CGE-UE-04 | 拖动单笔、取消、Play／Stop、双实例键、源传播和往返定向通过。两档链接／无源物化及旧 RON／BIN 在双端各自零差 | 正式工程的编辑、保存重开操作回执 |
+| CGE-UE-05 | 层序、关描边、矩形裁剪、后绘同级像素通过。两档效果／对照各有 4 个输入检查点，每端合计 16 个通过 | 正式回执中的文本链接命中观察 |
+| CGE-UE-06 | 51 对 Editor Game／Player 全帧、两档 Scene／Game ROI、Game 选中／Gizmos 对照和两档散图／图集均为 0 LSB。独立 Shadow Alpha 为 16/255 | 祖先 `UiMask` 模板、隐显与孔径 20 项失败。基线缺少 `UiMask`、`MaskPush` 和 `MaskPop` 运行路径 |
+| CGE-06 | 关闭组样本、临时显存、效果层和 pass 均为零。压力组 3,830,912 样本，15,323,808 B，8 宿主旁路，原图 ROI 通过 | 同源 Release 按 120 帧预热、300 帧采样执行 CPU／GPU p95 和诊断去重门槛 |
+
+命令、退出码和二进制指纹见 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_6cb0982d/reproduce.md`。从本集成检出的同名证据目录读取 `debug-matrix-r1/debug-comparison.json` 与 `debug-matrix-r2/debug-comparison.json`。确认轮回执 SHA-256 为 `c2e08b5a67633b753601201931dfe10b7ca28e87ce3ac88f6cb08e09068f64db`。夹具复生成对比、35 对资产侧车、对账器正反例、WASM 类型检查、架构、暂存区资产配对及差异检查均完成，退出 0。同源 Release 以同一候选继续执行，保留图像模板遮罩判据和两轮 Debug 回执。

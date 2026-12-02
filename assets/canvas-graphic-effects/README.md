@@ -4,7 +4,7 @@
 
 ## 夹具
 
-- `manifest.json` 枚举场景、尺寸、像素、Scene ROI、负对照及测试压力输入。320×180 参考坐标按像素中心映射到 1280×720。预算组固定 1280×720，使用原生像素坐标。新版 Inspector 回放使用 880×640 窗口和 200 px 栏宽。
+- `manifest.json` 枚举场景、尺寸、像素、Scene ROI、负对照及测试压力输入。320×180 参考坐标按像素中心映射到 1280×720。两个落在滤波边缘的探针按 4× 像素中心的实际子像素位置计算各档真值。预算组固定 1280×720，使用原生像素坐标。新版 Inspector 回放使用 880×640 窗口和 200 px 栏宽。
 - `LayerOrder`、`OutlineOff`、`RectClipped`、`LaterSibling` 对齐 UE 参考点。 `HalfAlpha` 使用透明清屏、独立红投影和严格的 Alpha 16/255 探针。 `OutsideSource` 与 `FullyClipped` 分别保留外扩效果和完全裁空。
 - `Coverage` 与 `Coverage.spriteatlas.ron` 提供方纹理孔、软边、邻接品红切片、Sliced、Tiled、Filled、保比例、圆角、缺图和 O 字形。 `SoftCoverage` 包含覆盖差和分数参数。 `MaskShown`、`MaskHidden`、`MaskControl` 使用 RectMask2D → ScrollRect → UiMask 及有孔遮罩同图。隐藏输出与无效果隐藏对照做全帧零差。 `EmptyCoverage` 含 Filled 0%、空文本、组 Alpha 零和零参数。
 - `HitEffects` 和 `HitControl` 共用两档的 `replays/Hit*.ron`，固定普通、效果外扩、CanvasGroup 下穿及零填充矩形的点击总数和布局。另由 Editor 探针对 `TextLink` 取字形命中和效果区命中，并写入两个对照的结果。
@@ -21,6 +21,14 @@ python scripts/verify-canvas-graphic-effects.py --compare <captures.json> --cand
 ```
 
 生成器使用 `--write` 刷新 RON、PNG 和侧车。当前冻结 BIN 继续由 `02f46e205` 的 `me_scene::save_scene_bin` 写入。对账需要 Python 和 Pillow，输出目录位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/`。成功退出 0，断言失败退出 1。自测用明确标为 synthetic 的图片和观测，正常对账拒收这类输入。
+
+从仓库根目录运行以下命令抓取 Editor Scene／Game、输入与预算计数。输出目录须是证据根内的新目录。可加 `--case layer_order` 单独采集层序和 Scene ROI。
+
+```powershell
+& $editor --nographics --capture-canvas-graphic-effects $output
+```
+
+`editor-captures.json` 为每行记录隔离工程 `project`。Player 使用相同工程执行 `--project <工程> --scene <相对场景> --width <宽> --height <高> --frames 0 --headless-capture <PNG>`。其中图集组先烘焙到独立工程并记录实际绑定，Prefab 物化组独立移除源文件与侧车。输入组附带四个 Editor 检查点，Player 用同一工程中的 `replays/Hit*.ron` 执行 `--canvas-event-script`。
 
 ## 集成回执接口
 

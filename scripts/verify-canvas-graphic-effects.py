@@ -66,6 +66,11 @@ def scaled(point, size, native=False):
     return tuple(c * factor + factor // 2 for c in point)
 
 
+def expected_probe(probe, size):
+    channel = "alpha" if "alpha" in probe else "rgba"
+    return probe.get("expected_by_size", {}).get(f"{size[0]}x{size[1]}", probe[channel])
+
+
 def bounds(rect, size, native=False):
     factor = 1 if native else size[0] // 320
     x, y, w, h = rect
@@ -261,7 +266,8 @@ class Compare:
                 for probe in job["probes"]:
                     point = scaled(probe["point"], size, job.get("native_px", False))
                     pixel = image.getpixel(point)
-                    actual, expected = ((pixel[3],), (probe["alpha"],)) if "alpha" in probe else (pixel, probe["rgba"])
+                    expected = expected_probe(probe, size)
+                    actual, expected = ((pixel[3],), (expected,)) if "alpha" in probe else (pixel, expected)
                     delta = max(abs(a - b) for a, b in zip(actual, expected))
                     self.result["probes"].append({"id": label, "host": host, "point": point, "actual": actual,
                                                   "expected": expected, "delta": delta, "tolerance": probe["tolerance"]})
@@ -384,7 +390,8 @@ def synthetic_index(root):
             image = Image.new("RGBA", size, bg)
             probes = spec["jobs"]["coverage"]["probes"] if case == "coverage_baked" else job["probes"]
             for probe in probes:
-                pixel = tuple(probe["rgba"]) if "rgba" in probe else (255, 0, 0, probe["alpha"])
+                expected = expected_probe(probe, size)
+                pixel = tuple(expected) if "rgba" in probe else (255, 0, 0, expected)
                 image.putpixel(scaled(probe["point"], size, job.get("native_px", False)), pixel)
             frames[key] = {"scene": job["scene"], "frame": spec["frame"]}
             for role in roles:
