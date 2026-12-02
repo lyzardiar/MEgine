@@ -3,26 +3,32 @@ use crate::{CanvasFrame, CanvasNode};
 use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_scene::{
     BoolValueBinding, ButtonClickBinding, CanvasRenderMode, FloatValueBinding, InputContentType, InputLineType,
-    InputTextBinding, IntValueBinding, SceneName, UiButton, UiCanvas, UiDropdown, UiInputField, UiSlider, UiText, UiToggle,
+    InputTextBinding, IntValueBinding, SceneName, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiInputField, UiScrollbar, UiSlider, UiText, UiToggle,
 };
 use me_ui::{UiRect, focus_nav::{FocusCandidate, tab_order}};
-use accesskit::{Rect, Role, Toggled};
+use accesskit::{Orientation, Rect, Role, Toggled};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Control {
     Button, Toggle, Slider,
+    Scrollbar { axis: ScrollbarAxis, target: Option<Entity> },
     Text { line: InputLineType, content: InputContentType, read_only: bool },
 }
 
 impl Control {
-    fn of(world: &World, entity: Entity) -> Option<Self> {
+    fn of(frame: &CanvasFrame, world: &World, entity: Entity) -> Option<Self> {
         if let Some(field) = world.get::<UiInputField>(entity) {
             return Some(Self::Text { line: field.line_type, content: field.content_type, read_only: field.read_only });
         }
         if world.get::<UiButton>(entity).is_some() { return Some(Self::Button); }
         if world.get::<UiToggle>(entity).is_some() { return Some(Self::Toggle); }
         if world.get::<UiSlider>(entity).is_some() { return Some(Self::Slider); }
-        None
+        if world.get::<UiDropdown>(entity).is_some() { return None; }
+        let bar = world.get::<UiScrollbar>(entity)?;
+        let status = frame.scrollbar_status(entity);
+        let target = status.filter(|status| status.issue.is_none())
+            .and_then(|status| status.target).map(|target| target.scroll_rect).filter(|&target| target != entity);
+        Some(Self::Scrollbar { axis: status.map_or(bar.axis, |status| status.axis), target })
     }
 
     fn role(self) -> Role {
@@ -30,6 +36,7 @@ impl Control {
             Self::Button => Role::Button,
             Self::Toggle => Role::CheckBox,
             Self::Slider => Role::Slider,
+            Self::Scrollbar { .. } => Role::ScrollBar,
             Self::Text { content: InputContentType::Password, .. } => Role::PasswordInput,
             Self::Text { line: InputLineType::SingleLine, .. } => Role::TextInput,
             Self::Text { .. } => Role::MultilineTextInput,
@@ -41,6 +48,7 @@ impl Control {
             Self::Button => "按钮",
             Self::Toggle => "复选框",
             Self::Slider => "滑条",
+            Self::Scrollbar { .. } => "滚动条",
             Self::Text { content: InputContentType::Password, .. } => "密码",
             Self::Text { .. } => "输入框",
         }
@@ -60,6 +68,10 @@ impl Target {
     pub fn same_admission(self, other: Self) -> bool {
         self.receiver == other.receiver && self.control == other.control && self.navigable == other.navigable
     }
+
+    pub fn controlled_entity(self) -> Option<Entity> {
+        match self.control { Control::Scrollbar { target, .. } => target, _ => None }
+    }
 }
 
 pub(super) const ACTIONS: [Action; 5] = [Action::Focus, Action::Click, Action::Increment, Action::Decrement, Action::SetValue];
@@ -70,7 +82,7 @@ pub(super) fn action_supported(target: Target, action: Action) -> bool {
         (Action::Focus, _) | (Action::Click, Control::Button | Control::Toggle) => true,
         (Action::Click, Control::Text { read_only: false, .. }) => true,
         (Action::SetValue, Control::Text { read_only: false, content, .. }) => content != InputContentType::Password,
-        (Action::SetValue | Action::Increment | Action::Decrement, Control::Slider) => true,
+        (Action::SetValue | Action::Increment | Action::Decrement, Control::Slider | Control::Scrollbar { .. }) => true,
         _ => false,
     }
 }
@@ -86,16 +98,17 @@ fn visible(frame: &CanvasFrame, world: &World, node: &CanvasNode) -> bool {
 pub(super) fn live_target(runtime: &CanvasRuntime, world: &World, panel: Option<Entity>, node: &CanvasNode) -> Option<(Target, UiRect)> {
     let frame = runtime.frame();
     let entity = node.entity;
-    let control = Control::of(world, entity)?;
+    let control = Control::of(frame, world, entity)?;
     if runtime.open_dropdown().is_some()
         || panel.is_some_and(|panel| !crate::canvas_focus::within_panel(world, entity, panel))
+        || frame.is_scrollbar_part(world, entity)
         || world.get::<UiCanvas>(node.canvas)?.render_mode != CanvasRenderMode::ScreenSpaceOverlay
         || frame.roots[node.root_index].mode != CanvasRenderMode::ScreenSpaceOverlay
         || !visible(frame, world, node)
     { return None; }
     let clipped = frame.clipped_node_rect(node)?;
     if !frame.mask_visible(node, clipped) { return None; }
-    let enabled = node.effective_group.effective_interactable && crate::canvas_group::own_interactable(world, entity) == Some(true);
+    let enabled = node.effective_group.effective_interactable && frame.control_interactable(world, entity);
     let navigable = enabled && frame.focusable(world, entity);
     Some((Target { receiver: CanvasReceiver { entity, canvas: node.canvas }, control, enabled, navigable,
         edit_blocked: matches!(control, Control::Text { .. }) && runtime.inputs.semantic_edit_blocked(runtime.nav.time) }, clipped))
@@ -119,7 +132,7 @@ pub(super) fn collect(runtime: &CanvasRuntime, world: &World) -> Vec<(Target, No
     let labels = Labels::new(world, frame);
     tab_order(&order).into_iter().map(|index| {
         let (target, bounds) = entries[index];
-        let node = make_node(world, target, bounds, labels.name(world, frame, target));
+        let node = make_node(frame, world, target, bounds, labels.name(world, frame, target));
         (target, node)
     }).collect()
 }
@@ -131,7 +144,7 @@ fn client_pixel_bounds(bounds: UiRect) -> UiRect {
     UiRect { x, y, width, height }
 }
 
-fn make_node(world: &World, target: Target, bounds: UiRect, label: &str) -> Node {
+fn make_node(frame: &CanvasFrame, world: &World, target: Target, bounds: UiRect, label: &str) -> Node {
     let entity = target.receiver.entity;
     let mut node = Node::new(target.control.role());
     node.set_label(label);
@@ -147,6 +160,16 @@ fn make_node(world: &World, target: Target, bounds: UiRect, label: &str) -> Node
             node.set_min_numeric_value(f64::from(values.effective_min));
             node.set_max_numeric_value(f64::from(values.effective_max));
             node.set_numeric_value_step(f64::from(values.effective_step));
+            if !action_supported(target, Action::SetValue) { node.set_read_only(); }
+        }
+        Control::Scrollbar { axis, .. } => {
+            let percent = f64::from(frame.scrollbar_status(entity).map_or(0.0, |status| status.progress) * 100.0);
+            node.set_orientation(match axis { ScrollbarAxis::Horizontal => Orientation::Horizontal, ScrollbarAxis::Vertical => Orientation::Vertical });
+            node.set_min_numeric_value(0.0);
+            node.set_max_numeric_value(100.0);
+            node.set_numeric_value(percent);
+            node.set_numeric_value_step(10.0);
+            node.set_value(format!("{}%", (percent * 100.0).round() / 100.0));
             if !action_supported(target, Action::SetValue) { node.set_read_only(); }
         }
         Control::Text { content, read_only, .. } => {

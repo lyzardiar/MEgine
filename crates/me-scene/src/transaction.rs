@@ -117,6 +117,8 @@ pub enum TxError {
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
     #[error("invalid Canvas {0} settings")]
     InvalidCanvasGraphicEffect(&'static str),
+    #[error("Canvas aspect ratio must be finite and greater than zero")]
+    InvalidAspectRatio,
     #[error(transparent)]
     InvalidInlineSpriteBinding(#[from] crate::InlineSpriteBindingError),
     #[error("script slots must have unique nonzero IDs")]

@@ -27,6 +27,7 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            crate::inspector_sprite_mask::cancel_authoring(self);
             crate::inspector_camera_stack_2d::cancel(self);
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
@@ -34,6 +35,8 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            if self.open_menu == crate::state::OpenMenu::CanvasPicker
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
             if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
@@ -163,6 +166,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);

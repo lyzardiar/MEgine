@@ -6,6 +6,7 @@ use std::{collections::{BTreeSet, HashMap}, fmt, str::FromStr};
 
 mod canonical;
 mod fields;
+mod aspect_ratio;
 mod graphic_effects;
 mod merge;
 mod placement;
@@ -92,7 +93,7 @@ fn animation_slot(key: &str) -> Option<u32> { slots::slot_id(key.strip_prefix(sl
 pub struct PrefabFieldValue {
     ron: String,
     comparable: Vec<u8>,
-    graphic_bits: Option<String>,
+    historical_bits: Option<String>,
 }
 
 impl PrefabFieldValue {
@@ -101,7 +102,7 @@ impl PrefabFieldValue {
     fn project<T: Serialize + ?Sized, U: Serialize + ?Sized>(value: &T, comparable: &U) -> Result<Self, PrefabDiffError> {
         let comparable = canonical::encode(comparable)?;
         let ron = ron::to_string(value).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
-        Ok(Self { ron, comparable, graphic_bits: None })
+        Ok(Self { ron, comparable, historical_bits: None })
     }
 
     fn read(value: &impl Serialize) -> Result<Option<Self>, PrefabDiffError> { Self::new(value).map(Some) }
@@ -109,7 +110,7 @@ impl PrefabFieldValue {
     pub fn as_ron(&self) -> &str { &self.ron }
 
     pub(crate) fn from_variant_ron(value: &ron::value::RawValue) -> Self {
-        Self { ron: value.get_ron().to_owned(), comparable: Vec::new(), graphic_bits: None }
+        Self { ron: value.get_ron().to_owned(), comparable: Vec::new(), historical_bits: None }
     }
 
     pub fn decode<T: DeserializeOwned + Serialize>(&self) -> Result<T, PrefabDiffError> {
@@ -182,7 +183,13 @@ pub fn write_prefab_field(record: &mut EntityRecord, key: &PrefabFieldId, value:
 fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<(), PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
-    if authored { validate_authored_field(&mut edited, key)?; }
+    if authored {
+        if matches!(key.as_str(), aspect_ratio::COMPONENT_KEY | aspect_ratio::RATIO_KEY)
+            && edited.aspect_ratio_fitter.is_some_and(|fitter| fitter.validated_ratio().is_none()) {
+            return Err(PrefabDiffError::InvalidValue(key.as_str().into()));
+        }
+        validate_authored_field(&mut edited, key)?;
+    }
     normalize_component(&mut edited, key.component_key());
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {
         tilemap.validate().map_err(PrefabDiffError::InvalidValue)?;
@@ -211,6 +218,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("ui_image") => record.ui_image = record.ui_image.take().map(crate::UiImage::normalized),
         Some("ui_shadow") => record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized),
         Some("ui_outline") => record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized),
+        Some("ui_scrollbar") => { if let Some(bar) = &mut record.ui_scrollbar { bar.normalize_values(); } }
         Some("ui_slider") => { if let Some(slider) = &mut record.ui_slider { slider.normalize_values(); } }
         Some("ui_dropdown") => { if let Some(dropdown) = &mut record.ui_dropdown { dropdown.normalize_values(); } }
         Some("light_2d") => { if let Some(light) = &mut record.light_2d { light.target_sorting_layers = light.target_sorting_layers.canonicalized(); } }
@@ -221,7 +229,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_scrollbar", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
         normalize_component(record, Some(component));
     }
 }

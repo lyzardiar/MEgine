@@ -24,6 +24,8 @@ mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
+mod polygon_collider_replay;
+mod sprite_mask_evidence;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -59,7 +61,7 @@ use winit::window::{Window, WindowId};
 
 fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
     me_render::tilemap::register_tile_animation_clock(&mut app);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
@@ -438,6 +440,12 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = physics_3d_capture::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
+    }
+    if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
+    }
+    if let Some(result) = sprite_mask_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SpriteMaskEvidenceFailed", error));
     }
     let Some(options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");

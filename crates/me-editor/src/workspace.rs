@@ -27,9 +27,18 @@ pub fn build_editor_ui_tree(
     width: f32,
     height: f32,
 ) -> UiTree {
+    build_workspace(app, state, width, height, false)
+}
+
+pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
+    build_workspace(app, state, width, height, true)
+}
+
+fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool) -> UiTree {
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession::cancel_if_stale(state, app);
+    crate::inspector_sprite_mask::CutoffDrag::cancel_if_stale(state, app);
     if app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().is_none()
         && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).next().is_some()
     {
@@ -124,7 +133,7 @@ pub fn build_editor_ui_tree(
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name)) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
@@ -135,6 +144,7 @@ pub fn build_editor_ui_tree(
             Some((field.to_owned(), node.computed_rect))
         }));
         fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+        crate::inspector_standard_control_actions::order_scrollbar_header(fields, |(id, _)| id);
         use crate::inspector_image_fill_actions::{AMOUNT, SLIDER};
         if let (Some(amount), Some(slider)) = (fields.iter().position(|(id, _)| id == AMOUNT), fields.iter().position(|(id, _)| id == SLIDER))
             && amount < slider {
@@ -142,6 +152,10 @@ pub fn build_editor_ui_tree(
         }
     }
     drop(tab_order);
+    if state.focus_panel == crate::state::FocusPanel::Inspector
+        && let Some(id @ ("Fold_UiScrollbar" | "Menu_UiScrollbar")) = state.canvas_controls.focus.as_deref() {
+        crate::inspector_canvas_controls::highlight_check(&mut tree, state, id);
+    }
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
     }
@@ -167,7 +181,9 @@ pub fn build_editor_ui_tree(
     {
         tree.compute_layout(width, height);
     }
-    if crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let canvas_mask = crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state);
+    let sprite_mask = live && crate::scene_sprite_mask_overlay::attach(&mut tree, app, state);
+    if canvas_mask || sprite_mask { tree.compute_layout(width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);

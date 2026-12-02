@@ -47,13 +47,14 @@ impl CanvasRuntime {
     ) {
         let frame = self.frame();
         let mut clips = Vec::new();
-        let commands = self.draw_commands(world, &mut resolve_sprite);
+        // The bar paints its track and handle together at the root. Mask boundaries are emitted separately below.
+        let commands = self.collect_draw_commands(world, &mut resolve_sprite, None, true);
         let mut effects = EffectHost::collect(frame, world);
         let mut glyphs = Vec::new();
         let mut pops = Vec::new();
         frame.fonts.with_draw_text(text_engine, |engine| {
             if !effects.is_empty() {
-                let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects));
+                let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects), true);
                 self.emit_quads(world, sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     let image = !matches!(command.primitive, CanvasPrimitive::Text { .. });
                     if (image || command.font_entity() == Some(command.entity))
@@ -80,7 +81,8 @@ impl CanvasRuntime {
                 }
                 let image_effect = effects.remove(&(node.entity, true));
                 let mut text_effect = effects.remove(&(node.entity, false));
-                if commands.is_empty() && mask.is_none() && image_effect.is_none() && text_effect.is_none() { continue; }
+                let scrollbar = scrollbar::Appearance::from_frame(self, world, node);
+                if commands.is_empty() && mask.is_none() && image_effect.is_none() && text_effect.is_none() && scrollbar.is_none() { continue; }
                 let paint = PaintProjection::new(frame, node, &mut clips, preview);
                 if let Some(mask) = mask {
                     let color = commands.iter().find(|command| command.mask_source).map(|command| command.color);
@@ -95,6 +97,7 @@ impl CanvasRuntime {
                     append_effect(out, image_effect, &paint, parent_depth);
                 }
                 let depth = node.stencil_depth;
+                if let Some(scrollbar) = scrollbar { scrollbar.append(node, &paint, gpu, atlas, engine, &mut glyphs, out); }
                 let commands = commands.iter().copied().filter(|command| !command.mask_source);
                 self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }

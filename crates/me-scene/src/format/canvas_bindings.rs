@@ -9,6 +9,7 @@ pub(super) struct ResolvedCanvasBindings {
     canvas: Option<(RuntimeCanvasEntityBinding, RuntimeCanvasEntityBinding)>,
     navigation: Option<UiNavigation>,
     scroll: Option<ScrollRect>,
+    scrollbar: Option<crate::UiScrollbar>,
     input: Option<UiInputField>,
     slider: Option<UiSlider>,
     toggle: Option<UiToggle>,
@@ -24,6 +25,10 @@ pub(super) fn resolve(record: &EntityRecord, target: impl Fn(u64) -> Option<(Ent
         canvas: record.ui_canvas.map(|canvas| (canvas.camera_binding.resolve_with(&target), binding(canvas.first_selected))),
         navigation: record.ui_navigation.map(|nav| nav.map_bindings(binding)),
         scroll: record.ui_scroll_rect.map(|scroll| scroll.map_bindings(binding)),
+        scrollbar: record.ui_scrollbar.map(|mut bar| {
+            bar.normalize_values();
+            bar.map_bindings(binding)
+        }),
         input: record.ui_input_field.clone().map(|input| input.map_bindings(binding)),
         slider: record.ui_slider.clone().map(|slider| {
             let mut slider = slider.map_bindings(binding);
@@ -48,6 +53,7 @@ impl ResolvedCanvasBindings {
         }
         if let Some(navigation) = self.navigation { owner.insert(navigation); }
         if let Some(scroll) = self.scroll { owner.insert(scroll); }
+        if let Some(scrollbar) = self.scrollbar { owner.insert(scrollbar); }
         if let Some(input) = self.input { owner.insert(input); }
         if let Some(slider) = self.slider { owner.insert(slider); }
         if let Some(toggle) = self.toggle { owner.insert(toggle); }
@@ -63,6 +69,7 @@ impl ResolvedCanvasBindings {
         }
         if before.ui_navigation != after.ui_navigation { put(owner, self.navigation); }
         if before.ui_scroll_rect != after.ui_scroll_rect { put(owner, self.scroll); }
+        if before.ui_scrollbar != after.ui_scrollbar { put(owner, self.scrollbar); }
         if before.ui_input_field != after.ui_input_field { put(owner, self.input); }
         if before.ui_slider != after.ui_slider { put(owner, self.slider); }
         if before.ui_toggle != after.ui_toggle { put(owner, self.toggle); }
@@ -75,7 +82,7 @@ pub(super) fn upgrade_legacy_button(button: &mut UiButton) {
 }
 
 pub(super) fn has_standard_control_bindings(record: &EntityRecord) -> bool {
-    record.ui_slider.is_some() || record.ui_toggle.is_some() || record.ui_dropdown.is_some()
+    record.ui_scrollbar.is_some() || record.ui_slider.is_some() || record.ui_toggle.is_some() || record.ui_dropdown.is_some()
 }
 
 pub(super) fn normalize_standard_controls(records: &mut [EntityRecord]) {
@@ -86,6 +93,10 @@ pub(super) fn normalize_standard_controls(records: &mut [EntityRecord]) {
         binding => binding,
     };
     for record in records {
+        record.ui_scrollbar = record.ui_scrollbar.take().map(|mut bar| {
+            bar.normalize_values();
+            bar.map_bindings(binding)
+        });
         record.ui_slider = record.ui_slider.take().map(|mut slider| {
             slider.normalize_values();
             slider.map_bindings(binding)

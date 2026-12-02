@@ -335,6 +335,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
+            ui_scrollbar: None, aspect_ratio_fitter: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,
@@ -480,7 +481,7 @@ mod tests {
         row.ui_text.clone_from(&legacy_links.entities[0].ui_text);
         row.ui_text_links.clone_from(&legacy_links.entities[0].ui_text_links);
         let bytes = encode_scene_bin(&merged).unwrap();
-        assert_eq!(&bytes[..8], b"MSCENE39");
+        assert_eq!(&bytes[..8], super::super::super::binary::SCENE_BIN_MAGIC);
         assert_eq!(super::super::super::binary::decode_scene_bin(&bytes).unwrap(), merged);
     }
 
@@ -528,7 +529,7 @@ mod tests {
         row.camera_stack_2d = Some(stack);
         row.ui_text.clone_from(&current_mainline.entities[0].ui_text);
         let bytes = encode_scene_bin(&combined).unwrap();
-        assert_eq!(&bytes[..8], b"MSCENE39");
+        assert_eq!(&bytes[..8], super::super::super::binary::SCENE_BIN_MAGIC);
         assert_eq!(decode_scene_bin(&bytes).unwrap(), combined);
     }
 }

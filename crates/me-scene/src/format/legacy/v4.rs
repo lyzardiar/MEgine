@@ -167,7 +167,7 @@ impl From<EntityV4> for EntityRecord {
             ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into),
             ui_text: entity.ui_text.map(Into::into), ui_button: entity.ui_button.map(Into::into),
             rigid_body_2d: None, collider_2d: None, tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None, grid_2d: None, tilemap: None,
-            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
+            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None, aspect_ratio_fitter: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
             ui_navigation: None, particle_system_2d: None, content_size_fitter: None, light_2d: None, shadow_caster_2d: None,
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,

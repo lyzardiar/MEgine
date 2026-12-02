@@ -71,6 +71,7 @@ mod particle_2d_ops;
 mod particle_preview;
 mod inspector_anim2d;
 mod inspector_2d_actions;
+mod inspector_sprite_mask;
 mod inspector_canvas_controls;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
@@ -129,6 +130,7 @@ mod inspector_skin2d;
 #[cfg(test)]
 mod skin2d_editor_tests;
 mod scene_skin2d_overlay;
+mod scene_sprite_mask_overlay;
 mod timeline_2d_bones;
 mod sprite_slice_editor;
 mod sprite_draft_feedback;

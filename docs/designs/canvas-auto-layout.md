@@ -105,7 +105,7 @@
 以下能力不在本首版范围，后续需独立出规格与验收夹具：
 1. **`ContentSizeFitter`**：依据子项汇总或 `UiText` 测量结果反推自身容器尺寸（需明确与锚点拉伸冲突及父子约束优先级）。
 2. **`UiText` 固有尺寸测量回流**：多行自动换行高度随分配宽度动态变化（需引入宽度确定后的二次高度测量与字体度量缓存）。
-3. **`AspectRatioFitter`**：以固定宽高比约束单轴或包络父框。
+3. **[`AspectRatioFitter`](canvas-aspect-ratio-fitter.md)**：以固定宽高比约束单轴、适配或覆盖父框。
 4. **`ScrollRect` 内容区自动撑开联动**：`UiLayoutGroup` + `ContentSizeFitter` 驱动可滚动内容尺寸并与滚动条同步。
 5. **进阶网格与流式布局**：跨行列（`colspan`/`rowspan`）、不等宽自动折行 `FlowLayout` 与 RTL 镜像排版。
 

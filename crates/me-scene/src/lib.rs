@@ -14,6 +14,8 @@ mod canvas_layout;
 mod canvas_controls;
 mod canvas_navigation;
 mod control_bindings;
+#[cfg(test)]
+mod scrollbar_tests;
 pub mod format;
 pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
@@ -48,15 +50,15 @@ pub use canvas_text_links::{TextLinkClickBinding, UiTextLinks};
 mod canvas_inline_sprites;
 pub use canvas_inline_sprites::{InlineSpriteBinding, InlineSpriteBindingError, InlineSpriteRef, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, is_valid_inline_sprite_key};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
-pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
+pub use canvas_layout::{AspectRatioFitMode, AspectRatioFitter, ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
-    ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
+    ScrollMovementType, ScrollRect, ScrollbarAxis, SerializedScrollRect, SerializedUiInputField, SerializedUiScrollbar, UiInputField, UiScrollbar};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
     normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
-pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, apply_canvas_group_overrides, resolve_canvas_group_target};
+pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,

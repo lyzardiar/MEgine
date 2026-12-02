@@ -13,6 +13,8 @@ use me_scene::{
 };
 use std::path::Path;
 
+mod scrollbar;
+
 const LIVE: CanvasA11yHostState = CanvasA11yHostState::OPERABLE;
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> RectTransform {

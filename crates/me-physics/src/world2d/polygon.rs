@@ -7,6 +7,19 @@ use rapier2d::prelude::{Collider, ColliderHandle, ContactModificationContext, Po
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 use super::PhysicsWorld2D;
+use me_ecs::Entity;
+
+impl PhysicsWorld2D {
+    /// World-space internal edges of the registered polygon, once per incident piece.
+    pub fn polygon_internal_edges(&self, entity: Entity) -> Vec<[[f32; 2]; 2]> {
+        self.collider_handles(entity).filter_map(|handle| {
+            Some((self.polygon_colliders.get(&handle)?, self.collider_set.get(handle)?.position()))
+        }).flat_map(|(polygon, pose)| polygon.pieces.iter().flat_map(|piece| &piece.edges)
+            .filter(|(_, boundary)| !boundary).map(move |(edge, _)| {
+                [edge.start, edge.end].map(|point| (*pose * point.as_vec2()).to_array())
+            })).collect()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolygonColliderIssue2D {

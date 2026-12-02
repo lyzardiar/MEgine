@@ -1,6 +1,7 @@
 //! Shared Overlay accessibility publication and main-thread action admission.
 
 use crate::{CanvasReceiver, CanvasRuntime};
+use crate::canvas_scrollbar_input::{CanvasScrollbarChangeSource, actionable_status};
 use crate::canvas_slider::slider_semantic_change;
 use crate::canvas_toggle::ToggleActivation;
 use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, TreeId, TreeUpdate};
@@ -142,7 +143,8 @@ impl CanvasA11yGate {
             (Action::Click, None) => Command::Click,
             (Action::Increment, None) => Command::Increment,
             (Action::Decrement, None) => Command::Decrement,
-            (Action::SetValue, Some(ActionData::NumericValue(value))) if grant.target.control == Control::Slider && value.is_finite() => Command::SetNumber(value),
+            (Action::SetValue, Some(ActionData::NumericValue(value)))
+                if matches!(grant.target.control, Control::Slider | Control::Scrollbar { .. }) && value.is_finite() => Command::SetNumber(value),
             (Action::SetValue, Some(ActionData::Value(text)))
                 if matches!(grant.target.control, Control::Text { content, .. } if content != InputContentType::Password) => Command::SetText(text),
             _ => return Err(InvalidData),
@@ -186,7 +188,8 @@ impl CanvasA11y {
         let mut targets = HashMap::new();
         if refresh {
             self.base_focus = None;
-            self.base = visible.into_iter().map(|(target, node)| {
+            let mut relations = Vec::new();
+            self.base = visible.into_iter().enumerate().map(|(index, (target, node))| {
                 let (id, canvas) = self.ids.entry(target.receiver.entity).or_insert_with(|| {
                     let id = NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed);
                     assert!(id >= CANVAS_ID_BIT, "Canvas accessibility node ID space exhausted");
@@ -194,12 +197,21 @@ impl CanvasA11y {
                 });
                 *canvas = target.receiver.canvas;
                 let id = *id;
-                if action_supported(target, Action::Focus) {
-                    if operable { targets.insert(id, target); }
-                    if runtime.focused_entity() == Some(target.receiver.entity) { self.base_focus = Some(id); }
-                }
+                if let Some(entity) = target.controlled_entity() { relations.push((index, entity)); }
+                let focusable = action_supported(target, Action::Focus);
+                // A visible scrollbar remains a known target when its actions are unavailable.
+                if operable && (focusable || matches!(target.control, Control::Scrollbar { .. })) { targets.insert(id, target); }
+                if focusable && runtime.focused_entity() == Some(target.receiver.entity) { self.base_focus = Some(id); }
                 (id, node)
             }).collect();
+            if !relations.is_empty() {
+                let published: HashSet<_> = self.base.iter().map(|(id, _)| *id).collect();
+                for (index, entity) in relations {
+                    if let Some(&(id, _)) = self.ids.get(&entity).filter(|(id, _)| published.contains(id)) {
+                        self.base[index].1.push_controlled(id);
+                    }
+                }
+            }
         } else if current.is_some() {
             let valid: HashSet<_> = self.ids.iter().filter_map(|(&entity, &(id, canvas))| {
                 world.get::<me_scene::UiCanvas>(canvas)?;
@@ -211,6 +223,9 @@ impl CanvasA11y {
                 valid.contains(&(*id, false)) || (node.role() == accesskit::Role::PasswordInput && valid.contains(&(*id, true)))
             });
             let retained: HashSet<_> = self.base.iter().map(|(id, _)| *id).collect();
+            for (_, node) in &mut self.base {
+                if node.controls().iter().any(|id| !retained.contains(id)) { node.clear_controls(); }
+            }
             self.base_focus = self.base_focus.filter(|id| retained.contains(id));
         }
         let publish_focus = match state {
@@ -263,6 +278,9 @@ impl CanvasA11y {
         else { return Stale; };
         if current.receiver != target.receiver || current.control != target.control { return Stale; }
         if !action_allowed(current, action.action()) { return Blocked; }
+        if matches!(current.control, Control::Scrollbar { .. }) && actionable_status(runtime.frame(), world, current.receiver.entity).is_none() {
+            return Blocked;
+        }
         dispatch_action(runtime, world, current, action)
     }
 }
@@ -311,7 +329,7 @@ fn dispatch_action(runtime: &mut CanvasRuntime, world: &mut World, target: Targe
                 let result = runtime.inputs.confirm_editing(&runtime.frame, world);
                 result.submitted || result.value_changed
             }
-            Control::Slider => return Blocked,
+            Control::Slider | Control::Scrollbar { .. } => return Blocked,
         },
         Command::SetText(text) => runtime.inputs.replace_committed(&runtime.frame, world, entity, &text).value_changed,
         Command::Increment | Command::Decrement | Command::SetNumber(_) => {
@@ -321,6 +339,13 @@ fn dispatch_action(runtime: &mut CanvasRuntime, world: &mut World, target: Targe
                 Command::SetNumber(value) => (Some(value), 0.0),
                 _ => unreachable!(),
             };
+            if matches!(target.control, Control::Scrollbar { .. }) {
+                let Some(status) = runtime.frame().scrollbar_status(entity) else { return Blocked; };
+                let progress = value.map_or(status.progress + direction as f32 * 0.1, |percent| (percent.clamp(0.0, 100.0) / 100.0) as f32);
+                let changed = runtime.set_scrollbar_progress(world, entity, progress, CanvasScrollbarChangeSource::Accessibility);
+                runtime.nav.layout_changed |= changed;
+                return if changed { Applied } else { NoChange };
+            }
             let Some(change) = slider_semantic_change(runtime.frame(), world, target.receiver, value, direction) else { return NoChange; };
             runtime.stage_slider(world, change);
             return Applied;

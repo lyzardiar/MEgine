@@ -12,7 +12,7 @@ use crate::record_keys::{assign_document_ids, record_id};
 #[cfg(test)]
 use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
-use crate::{ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
+use crate::{AspectRatioFitter, ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 pub use crate::{SerializedUiDropdown, SerializedUiNavigation, SerializedUiSlider, SerializedUiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
@@ -97,6 +97,10 @@ use binary::SCENE_BIN_MAGIC;
 mod control_tests;
 #[cfg(test)]
 mod standard_control_tests;
+#[cfg(test)]
+mod scrollbar_archive_tests;
+#[cfg(test)]
+mod aspect_ratio_archive_tests;
 mod scripts;
 mod lighting_2d;
 #[cfg(test)]
@@ -139,7 +143,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 39;
+pub const SCENE_SCHEMA_VERSION: u32 = 41;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -319,6 +323,8 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_scroll_rect: Option<SerializedScrollRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_scrollbar: Option<crate::SerializedUiScrollbar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_input_field: Option<SerializedUiInputField>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_navigation: Option<SerializedUiNavigation>,
@@ -382,6 +388,8 @@ pub struct EntityRecord {
     pub ui_text_links: Option<UiTextLinks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_stack_2d: Option<SerializedCameraStack2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio_fitter: Option<AspectRatioFitter>,
 }
 
 #[derive(
@@ -457,6 +465,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -478,7 +487,8 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
 
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
-    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
+    let live_parent = |parent| world.get::<LocalTransform>(parent).map(|_| id_of(world, parent));
+    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
@@ -492,10 +502,12 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
 pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row, &|_, entity| entity.to_bits()).1)
+    // Delete transactions retain the raw parent handle so Undo can rebind a removed hierarchy.
+    Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
 }
 
-fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64) -> ((u32, usize, u32), EntityRecord) {
+fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
+    parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
     let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
@@ -512,7 +524,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         active: sact.map(|a| a.0).unwrap_or(true),
         layer: slay.map(|l| l.0).unwrap_or(0),
         is_static: sstat.map(|s| s.0).unwrap_or(false),
-        parent_id: parent.map(|p| id_of(world, p.0)),
+        parent_id: parent.and_then(|p| parent_id_of(p.0)),
         sibling_index: key.0,
         translation: local.translation,
         rotation: local.rotation,
@@ -552,12 +564,14 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
         content_size_fitter: world.get::<ContentSizeFitter>(e).copied(),
+        aspect_ratio_fitter: world.get::<AspectRatioFitter>(e).copied(),
         grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
         tilemap: world.get::<Tilemap>(e).map(|map| SerializedTilemap {
             light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
         }),
         ui_rect_mask_2d: mask.copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
+        ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
         ui_navigation: world.get::<UiNavigation>(e).map(|nav| nav.map_bindings(control_binding)),
         scripts: Vec::new(),
@@ -657,7 +671,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.ui_scrollbar.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

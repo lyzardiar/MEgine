@@ -156,6 +156,7 @@ pub struct EditorState {
     pub(crate) camera_stack: crate::inspector_camera_stack_2d::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
+    pub(crate) sprite_mask_samples: crate::canvas_preview::SpriteMaskAuthoringSamples,
     pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
@@ -404,6 +405,7 @@ impl EditorState {
             camera_follow: Default::default(),
             camera_stack: Default::default(),
             camera_follow_gizmo: Default::default(),
+            sprite_mask_samples: Default::default(),
             lighting_gizmo: Default::default(),
             lighting_slider: None,
             lighting_number: None,
@@ -626,6 +628,7 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);

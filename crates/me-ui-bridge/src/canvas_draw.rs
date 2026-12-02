@@ -18,6 +18,7 @@ use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect}
 use me_ui::{CanvasRichTextItem, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 
 mod effects;
+mod scrollbar;
 mod stream;
 use effects::{EffectHost, PaintProjection};
 
@@ -83,11 +84,11 @@ impl CanvasRuntime {
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
     pub fn draw_commands<'a>(&'a self, world: &'a World, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
-        self.collect_draw_commands(world, resolve_sprite, None)
+        self.collect_draw_commands(world, resolve_sprite, None, false)
     }
 
     fn collect_draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
-        effect_hosts: Option<&std::collections::HashMap<(Entity, bool), EffectHost>>,
+        effect_hosts: Option<&std::collections::HashMap<(Entity, bool), EffectHost>>, replace_scrollbar_images: bool,
     ) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
         let visuals = world.get_resource::<QuadVisualOverrides2D>();
@@ -113,7 +114,8 @@ impl CanvasRuntime {
             let caption_image = dropdown.and_then(|value| value.image.as_ref());
             let mask = self.frame().masks.source(node);
             if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| {
-                mask.map_or(!matches!(caption_image, Some(DropdownCaptionImage::Hidden)), |shape| shape.show_graphic)
+                !(replace_scrollbar_images && scrollbar::replaces_image(self.frame(), node.entity))
+                    && mask.map_or(!matches!(caption_image, Some(DropdownCaptionImage::Hidden)), |shape| shape.show_graphic)
             }) {
                 let override_image;
                 let image = if mask.is_none() && let Some(DropdownCaptionImage::Sprite(option)) = caption_image {

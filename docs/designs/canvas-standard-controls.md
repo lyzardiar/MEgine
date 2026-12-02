@@ -14,7 +14,7 @@
 本规格承接三渲染模式投影（`ScreenSpaceOverlay / ScreenSpaceCamera / WorldSpace`）、有向嵌套裁剪链（`ClipChainId`）、`ScrollRect` 拖拽分流、自动布局与统一键鼠／手柄焦点导航底座（[canvas-focus-navigation.md](canvas-focus-navigation.md)），定义 **`UiSlider`**、**`UiToggle`**、**`UiToggleGroup`** 与 **`UiDropdown`**（含 **`DropdownOption`**）四类标准交互控件的数据模型、值域边界、新建层级模板、运行态交互、瞬态顶层浮层绘制、互斥事件顺序、QuickJS 宿主契约、旧场景兼容及编辑器单事务原子撤销规则。
 
 以下内容不在本规格范围内：
-- 独立滚动条组件（`UiScrollbar`）与 `ScrollRect` 外部双向绑定（`UiDropdown` 弹出列表内嵌滚动条作为浮层内部子部件由本规格闭环）；
+- 独立滚动条组件（`UiScrollbar`）与 `ScrollRect` 外部双向绑定见 [Canvas Scrollbar](canvas-scrollbar.md)；`UiDropdown` 弹出列表内嵌滚动条由本规格闭环。
 - 多选下拉框（`MultiSelect`）与选项内富文本标签解析；
 - `SpriteSwap` 或 `Animation` 状态过渡模式（首版统一采用五态乘算色 `ColorTint`）。
 
