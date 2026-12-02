@@ -8,7 +8,7 @@ use me_gpu::GpuDevice;
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_ui_bridge::{CanvasA11y, CanvasRuntime};
 use me_ui_bridge::canvas_a11y::replay::CanvasA11yReplayReport;
-use me_ui_bridge::canvas_replay::{CanvasA11yReplay, CanvasA11yReplayFrame, CanvasEvent, parse_a11y_event_script};
+use me_ui_bridge::canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, parse_a11y_event_script};
 use serde::{Deserialize, Serialize};
 
 use crate::{begin_player_session, canvas::{PlayerCanvas, screen_reader_state}, create_output_parent, end_player_session, read_player_scene, restore_player_scene};
@@ -24,6 +24,8 @@ struct HostFrame {
     #[serde(default)]
     host: Vec<HostEvent>,
     #[serde(default)]
+    before_input: String,
+    #[serde(default)]
     input: String,
 }
 
@@ -38,6 +40,7 @@ enum HostEvent {
 
 struct Frame {
     host: Vec<HostEvent>,
+    before_input: Vec<CanvasA11yReplayEvent>,
     replay: CanvasA11yReplayFrame,
 }
 
@@ -48,13 +51,20 @@ fn load_frames(path: &Path) -> Result<Vec<Frame>, String> {
 
 fn parse_frames(source: &str, path: &Path) -> Result<Vec<Frame>, String> {
     let Ok(script) = ron::from_str::<PlayerReplay>(source) else {
-        return Ok(parse_a11y_event_script(source, path)?.into_iter().map(|replay| Frame { host: Vec::new(), replay }).collect());
+        return Ok(parse_a11y_event_script(source, path)?.into_iter().map(|replay| Frame { host: Vec::new(), before_input: Vec::new(), replay }).collect());
     };
     script.frames.into_iter().enumerate().map(|(index, frame)| {
-        let mut frames = if frame.input.trim().is_empty() { Vec::new() } else { parse_a11y_event_script(&frame.input, path)? };
-        if frames.len() > 1 { return Err(format!("Canvas screen reader host frame {} must contain one shared input frame", index + 1)); }
-        Ok(Frame { host: frame.host, replay: frames.pop().unwrap_or_default() })
+        let before_input = parse_host_input(&frame.before_input, path, index)?;
+        if !before_input.input.is_empty() { return Err(format!("Canvas screen reader host frame {} before_input accepts only A11y events", index + 1)); }
+        Ok(Frame { host: frame.host, before_input: before_input.accessibility, replay: parse_host_input(&frame.input, path, index)? })
     }).collect()
+}
+
+fn parse_host_input(input: &str, path: &Path, index: usize) -> Result<CanvasA11yReplayFrame, String> {
+    if input.trim().is_empty() { return Ok(CanvasA11yReplayFrame::default()); }
+    let mut frames = parse_a11y_event_script(input, path)?;
+    if frames.len() > 1 { return Err(format!("Canvas screen reader host frame {} must contain one shared input frame per phase", index + 1)); }
+    Ok(frames.pop().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -68,9 +78,10 @@ mod tests {
         assert_eq!(shared.len(), 2);
         assert_eq!(shared[0].replay.accessibility.len(), 1);
         let window = parse_frames(include_str!("../tests/replays/canvas-screen-reader-window.ron"), path).unwrap();
-        assert_eq!(window.len(), 11);
+        assert_eq!(window.len(), 13);
         assert!(matches!(window[2].host.as_slice(), [HostEvent::WindowFocus(false)]));
-        assert!(matches!(window[10].host.as_slice(), [HostEvent::DestroyWindow]));
+        assert_eq!(window[10].before_input.len(), 2);
+        assert!(matches!(window[12].host.as_slice(), [HostEvent::DestroyWindow]));
     }
 }
 
@@ -168,6 +179,12 @@ pub fn run(app: &mut App, mut canvas: PlayerCanvas, presentation: Presentation, 
         if input.iter().any(|event| matches!(event, CanvasEvent::FocusLost)) { host.focus(false); }
         if !host.open || !host.focused { input.retain(|event| matches!(event, CanvasEvent::Resize(..) | CanvasEvent::Dpi(_))); }
         let (open, focused) = (host.open, host.focused);
+        if !frame.before_input.is_empty() {
+            host.app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
+                let state = screen_reader_state(&runtime, open, focused);
+                replay.apply(&mut reader, &mut runtime, world, state, frame.before_input);
+            });
+        }
         host.canvas.apply_frame_with_a11y(host.app, input, 0.0, &[], None, |runtime, world| {
             let state = screen_reader_state(runtime, open, focused);
             replay.apply(&mut reader, runtime, world, state, accessibility);

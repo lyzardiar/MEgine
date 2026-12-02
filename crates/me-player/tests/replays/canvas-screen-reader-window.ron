@@ -10,7 +10,9 @@ PlayerReplay(
         (host: [RefreshViewport], input: "[A11y(Dispatch)]"),
         (input: "[A11y(Queue(5, Index(0), Click))]"),
         (host: [OpenScene("assets/canvas-screen-reader/scenes/Empty.mscene.ron")], input: "[A11y(Dispatch)]"),
-        (host: [OpenScene("assets/canvas-screen-reader/scenes/Main.mscene.ron")], input: "[A11y(Queue(6, Index(0), Click))]"),
+        (host: [OpenScene("assets/canvas-screen-reader/scenes/Main.mscene.ron")], input: "[KeyDown(Enter)]"),
+        (before_input: "[Frame([A11y(Queue(6, Index(0), Click)), A11y(Dispatch)])]", input: "[KeyUp(Enter)]"),
+        (input: "[A11y(Queue(8, Index(0), Click))]"),
         (host: [DestroyWindow], input: "[A11y(Dispatch)]"),
     ],
 )
