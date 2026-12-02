@@ -26,8 +26,6 @@ pub(super) const CASES: &[(&str, fn(&mut Editor) -> Result)] = &[
     ("PC-06.overlap", scenarios::overlap),
     ("PC-07", scenarios::restore),
 ];
-pub(super) const TOOL_PRESENT: bool = snapshot::TOOL_PRESENT;
-
 const EPS: f32 = 1e-4;
 const EDIT_VERTICES: &str = snapshot::EDIT_VERTICES;
 

@@ -1,9 +1,7 @@
 use super::{App, EditorState, UiTree, View};
 
 pub(super) const EDIT_VERTICES: &str = "P2EditVertices";
-pub(super) const TOOL_PRESENT: bool = cfg!(polygon_scene_tool);
 
-#[cfg(polygon_scene_tool)]
 pub(super) fn read(state: &EditorState, app: &App, tree: &UiTree, cursor: [f32; 2]) -> View {
     use super::{Handle, workspace};
     use crate::polygon_vertices::{HandleId, inspector_status, snapshot};
@@ -27,6 +25,3 @@ pub(super) fn read(state: &EditorState, app: &App, tree: &UiTree, cursor: [f32; 
     view.degenerate = scene.mapping_degenerate;
     view
 }
-
-#[cfg(not(polygon_scene_tool))]
-pub(super) fn read(_: &EditorState, _: &App, _: &UiTree, _: [f32; 2]) -> View { View::default() }

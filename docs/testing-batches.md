@@ -4,6 +4,14 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 多边形碰撞体 Inspector 与 Scene 顶点事务（`task_895ce8e9`）
+
+- 合入 Inspector `c4d7736`、Scene 顶点工具 `d9cfc80` 和正式无头探针 `ad9d383`，基线为 `rewrite/v2@9ee3cdd`。`crates/me-editor/src/physics_2d.rs` 和 `physics_2d/form.rs` 复用 Collider2D 菜单与事务；`polygon_vertices.rs`、`polygon_vertices/overlay.rs` 及 Scene 输入钩子实现预览、手柄优先级与一次性提交。
+- `crates/me-editor/src/headless_polygon_collider_2d.rs` 和 `headless_polygon_collider_2d/replay/` 通过正式输入路由读取作者快照。合流后直接注册顶点模块与探针，移除子单暂用的构建条件，避免正式构建误走占位入口。
+- `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-polygon-collider-2d tmp/docs-artifacts/polygon-collider-2d/task_895ce8e9/replay-20261202-212130` 退出 0，6 组、58 个检查点通过。覆盖 E0／E2 修复、合法 V5 一笔、E1／E4 非法释放零笔、取消及迟到释放、手柄命中排序，以及重开、Play 与 Stop 恢复。该目录的 `editor-scene-receipt.json` SHA-256 为 `8512de918a1975b48e476f952f5dd42c41a54897988d73893d8744a80d9084c8`。
+- `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor -- polygon_collider_ polygon_vertices --test-threads=1` 退出 0，8 项通过。覆盖组件菜单、切换及撤销、160／360 px Inspector 动作与反馈，以及 Scene 事务和 Play／Pause。日志为 `tmp/docs-artifacts/polygon-collider-2d/task_895ce8e9/unit.log`。
+- 待 `task_5c14ac13` 使用固定 Release Editor／Player 验证 PC-01～08。按 UE §4 的主／补档离屏尺寸，用 `--nographics --verify-polygon-collider-2d <新证据目录> --polygon-collider-capture` 并在补档追加 `--polygon-collider-narrow`。视觉节点 `task_a2d4f0f3` 复用 PC-03／06／07 取证，重点检查首错索引、窄栏和模态切换反馈。
+
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
 
 - 在 `rewrite/v2@9c2f9e3` 上确认四个子单均已合流，涵盖 `crates/me-editor/src/{script_hot_reload,script_debug_ui,script_ui_state,inspector_script,headless_script_hot_reload}*`、Play／Stop 与 Console 接线，以及 `crates/me-script/src/{hot_reload,debug_control,debug_hook,debug_protocol,diagnostics,lib}.rs`。集成 Editor 直接注册 `--verify-script-hot-reload`。

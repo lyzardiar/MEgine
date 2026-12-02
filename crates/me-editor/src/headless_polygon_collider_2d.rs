@@ -40,7 +40,6 @@ fn verify(requested: &Path, capture: bool, narrow: bool) -> Result {
     let mut cases = Vec::new();
     let mut fixture_hashes = json!({});
     let setup = (|| -> Result {
-        require(replay::TOOL_PRESENT, || "production polygon_vertices module is missing from this Editor build".into())?;
         let assets = project.join("assets");
         fs::create_dir(&assets).map_err(io)?;
         let max: Vec<_> = (0..64).map(|i| {
