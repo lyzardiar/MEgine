@@ -4,13 +4,6 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
-## Sprite Mask｜作者入口无头回放（`subtask_a4d3eb28`）
-
-- Editor 探针位于 `crates/me-editor/src/headless_frame_debugger.rs`、`crates/me-editor/src/headless_frame_debugger/sprite_mask_authoring.rs` 和 `crates/me-editor/src/headless_frame_debugger/sprite_mask_authoring/cases.rs`。从隔离夹具加载 `Range`、`Threshold`、`Overlap`。通过 `EditorInputController` 驱动 200 px Inspector、Hierarchy、Scene 和 Play 工具栏，逐步核对范围修复、Cutoff 草稿、断链保留及重绑、Undo／Redo、只读门控和 Stop 恢复。
-- 仓库根目录复跑 `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-sprite-mask-authoring tmp/docs-artifacts/sprite-mask-2d/authoring`。报告 `tmp/docs-artifacts/sprite-mask-2d/authoring/authoring-report.json` 记录逐步结果、退出码、Scene 局部差异和 `320×180`／`640×360` Game 孔径像素。命令输出报告 BLAKE3。Scene 比较同一视口的选取前后帧，Game 比较合成区及独立离屏成品全帧。
-- 基线 `2b68222` 上的单包 `cargo check -p me-editor --message-format=short` 退出 0，夹具 `python -B scripts/generate-sprite-mask-2d-fixture.py check` 退出 0，25 个文件逐字节一致。Debug 回放在 Vulkan／AMD Radeon RX 6800 XT 上退出 1，5 组失败。Range、Threshold 和 SM-03 双档的 17 个 Game 像素比对通过。缺失的布局控件为 `SpriteMask2D_LowerLayer`、`SpriteMask2D_Cutoff`、`SpriteMask2D_Source`、`SpriteMask2D_Interaction`，Scene 点击未选中 M1。该基线尚未集成作者控件和 Scene 选取实现。报告 BLAKE3 `b6b8eff080956c554150614cd94e198d3899806af616bdba63d17ee31fbb1109`，主工作区留存于 `tmp/docs-artifacts/sprite-mask-2d/subtask_a4d3eb28/authoring/`。
-- 固定双端、Cook 和冻结回放批次由 `task_310a3af8` 执行。集成时以作者入口 `task_18df3e53` 的 Inspector 与 Scene 实现复跑本探针，重点核对资源刷新后的断链诊断、鼠标松手事务和 Scene 辅助层隔离。 [Sprite Mask 规格](designs/sprite-mask-2d.md)
-
 ## Sprite Mask 共享世界裁剪集成候选（`task_3820c1dd`）
 
 - 合流世界渲染／冻结回放、场景归档、资源／Cook 三线。前一候选 `ebcceb8` 的 `MSCENE37` 同时保存世界遮罩与 Canvas 文本链接。当前接续主线相机堆叠与内联精灵的 `MSCENE38`，写入 `MSCENE39`。兼容入口为 `crates/me-scene/src/format/{binary.rs,legacy/v31.rs,legacy/v33.rs}`，保留 `MSCENE33` 固定见证、`MSCENE35` 和主线 `MSCENE38`，通过逐字节复编码区分 `MSCENE34`、`MSCENE36` 各两种布局及 `MSCENE37` 三种布局。
@@ -6786,6 +6779,13 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - `crates/me-cli/src/sprite_normals/authored/sprite_masks.rs` 从选中场景和可解析的 Prefab 模板收集 Sprite Mask 切片，复用图集清单、页、源图及侧车的打包流程。已引用的无效切片按 Cook 依赖错误报告。
 - `crates/me-render/src/sprite_assets/world_mask.rs`、`crates/me-editor/src/canvas_preview.rs`、`crates/me-player/src/presentation.rs` 接入原生实时和离屏帧。定向命令 `cargo test -q -p me-render --lib world_mask_stable_slice_republishes_and_recovers` 通过 1 项，覆盖稳定 GUID／切片从第 0 页移至第 1 页、缺页 Alpha 回退、缺片撤销与去重、资源放回后恢复。
 - **待合入验证。** 本隔离分支的 Cook、Editor 和 Player 入口依赖并行的 `subtask_f9b63819` 归档字段与 `subtask_be75a010` 世界绑定接口。合入后执行 `cargo test -q -p me-cli world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices`，分别快检 `cargo check -p me-editor --message-format=short` 和 `cargo check -p me-player --message-format=short`。由 `task_310a3af8` 复验 SM-05 的固定双端探针、Cook 独立包和冻结回放。风险覆盖共享图集换页时的旧捕获、同 GUID 放回和 Prefab 专用图集。实采产物写入 `tmp/docs-artifacts/sprite-mask-2d/`。
+
+## Sprite Mask｜作者入口无头回放（`subtask_a4d3eb28`）
+
+- Editor 探针位于 `crates/me-editor/src/headless_frame_debugger.rs`、`crates/me-editor/src/headless_frame_debugger/sprite_mask_authoring.rs` 和 `crates/me-editor/src/headless_frame_debugger/sprite_mask_authoring/cases.rs`。从隔离夹具加载 `Range`、`Threshold`、`Overlap`。通过 `EditorInputController` 驱动 200 px Inspector、Hierarchy、Scene 和 Play 工具栏，逐步核对范围修复、Cutoff 草稿、断链保留及重绑、Undo／Redo、只读门控和 Stop 恢复。
+- 仓库根目录复跑 `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-sprite-mask-authoring tmp/docs-artifacts/sprite-mask-2d/authoring`。报告 `tmp/docs-artifacts/sprite-mask-2d/authoring/authoring-report.json` 记录逐步结果、退出码、Scene 局部差异和 `320×180`／`640×360` Game 孔径像素。命令输出报告 BLAKE3。Scene 比较同一视口的选取前后帧，Game 比较合成区及独立离屏成品全帧。
+- 基线 `2b68222` 上的单包 `cargo check -p me-editor --message-format=short` 退出 0，夹具 `python -B scripts/generate-sprite-mask-2d-fixture.py check` 退出 0，25 个文件逐字节一致。Debug 回放在 Vulkan／AMD Radeon RX 6800 XT 上退出 1，5 组失败。Range、Threshold 和 SM-03 双档的 17 个 Game 像素比对通过。缺失的布局控件为 `SpriteMask2D_LowerLayer`、`SpriteMask2D_Cutoff`、`SpriteMask2D_Source`、`SpriteMask2D_Interaction`，Scene 点击未选中 M1。该基线尚未集成作者控件和 Scene 选取实现。报告 BLAKE3 `b6b8eff080956c554150614cd94e198d3899806af616bdba63d17ee31fbb1109`，主工作区留存于 `tmp/docs-artifacts/sprite-mask-2d/subtask_a4d3eb28/authoring/`。
+- 固定双端、Cook 和冻结回放批次由 `task_310a3af8` 执行。集成时以作者入口 `task_18df3e53` 的 Inspector 与 Scene 实现复跑本探针，重点核对资源刷新后的断链诊断、鼠标松手事务和 Scene 辅助层隔离。 [Sprite Mask 规格](designs/sprite-mask-2d.md)
 
 ## Sprite Mask 场景归档与历史迁移（`subtask_f9b63819`）
 
