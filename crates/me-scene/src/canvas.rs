@@ -235,6 +235,25 @@ impl Default for UiText {
     }
 }
 
+/// Authored overflow for an ordinary UiText. An absent component uses Legacy.
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum UiTextOverflow {
+    #[default]
+    Legacy,
+    Clip,
+    Ellipsis,
+}
+
+impl UiTextOverflow {
+    pub(crate) fn canonical(value: Option<Self>) -> Option<Self> { value.filter(|&mode| mode != Self::Legacy) }
+
+    pub(crate) fn omit(value: &Option<Self>) -> bool { Self::canonical(*value).is_none() }
+
+    pub(crate) fn deserialize_optional<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Self>, D::Error> {
+        Option::<Self>::deserialize(de).map(Self::canonical)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub enum ButtonClickBinding {
     #[default]

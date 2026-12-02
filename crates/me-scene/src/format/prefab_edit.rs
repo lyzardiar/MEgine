@@ -120,6 +120,7 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_image);
     component!(ui_text);
+    component!(ui_text_overflow);
     component!(ui_text_links);
     component!(ui_shadow);
     component!(ui_outline);
