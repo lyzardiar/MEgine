@@ -1,10 +1,10 @@
 //! Bind authored Prefab keys to the Inspector's existing controls.
 
-use super::{button, label, linked, revertible, resolved, source_record, strip};
+use super::{base_record, button, label, linked, origin_label, registered_source, revertible, resolved, source_record, strip};
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{PrefabInstanceNode, prefab_diff::{PrefabFieldId, read_prefab_field}};
+use me_scene::{EntityRecord, PrefabInstanceNode, prefab_diff::{PrefabFieldId, read_prefab_field}, prefab_instance::RegisteredPrefabVariant, prefab_variant::PrefabVariantOp};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree};
 use me_ui::icons::lucide as ic;
 
@@ -58,7 +58,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_image.fill.origin", &[crate::inspector_image_fill_actions::ORIGIN]),
     ("ui_image.fill.amount", &[crate::inspector_image_fill_actions::NUMBER, crate::inspector_image_fill_actions::SLIDER]),
     ("ui_image.fill.clockwise", &[crate::inspector_image_fill_actions::CLOCKWISE]),
-    ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImageRaycastToggle"]),
+    ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
     ("ui_navigation.select_on_up", &["UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavSelectDownBtn"]),
     ("ui_navigation.select_on_left", &["UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavSelectRightBtn"]),
     ("rigid_body_2d.enabled", &["P2BodyEnabled"]), ("collider_2d.enabled", &["P2ColliderEnabled"]),
@@ -89,6 +89,7 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
     let Some(node) = linked(app, entity) else { return false };
     match name {
         "PrefabSelectAssetBtn" => super::prefab_ops::source_path(state, node).is_some(),
+        "PrefabSelectBaseBtn" => super::base_path(app, state, node).is_some(),
         "PrefabUnpackBtn" | "PrefabRescanSourceBtn" => !state.is_playing,
         "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => revertible(state, node),
         _ if name.starts_with("Revert") => revertible(state, node),
@@ -119,13 +120,7 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
     }
 }
 
-pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
-    let controls = field_controls(key);
-    let Some((control, _)) = controls.iter().find_map(|name| locate(tree, name).map(|id| (id, name))) else { return; };
-    let placement = entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key);
-    let covered = !placement && node.overridden_fields.contains(key);
-    if !covered && !placement { return; }
-    let header = matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key);
+fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
     if key == "tilemap.cells" { row = control; }
     if !header && tree.get(row).is_some_and(|row| row.name.ends_with("::axes")) {
@@ -133,6 +128,21 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {
         row = tree.get(row).unwrap().parent.unwrap();
     }
+    row
+}
+
+fn header_field(key: &str) -> bool {
+    matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key)
+}
+
+pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+    let controls = field_controls(key);
+    let Some(control) = controls.iter().find_map(|name| locate(tree, name)) else { return; };
+    let placement = entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key);
+    let covered = !placement && node.overridden_fields.contains(key);
+    if !covered && !placement { return; }
+    let header = header_field(key);
+    let row = field_row(tree, control, key, header);
     let name = tree.get(row).unwrap().name.clone();
     let can_revert = revertible(state, node);
     let mut hits = state.prefab_ui.field_hits.borrow_mut();
@@ -193,6 +203,9 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
 }
 
 pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, node: &PrefabInstanceNode, width: f32) {
+    let source = registered_source(app, node);
+    let variant = source.and_then(|source| source.variant.as_ref());
+    let is_variant = variant.is_some() || source.is_some_and(|source| source.variant_issue.is_some());
     let headers = tree.iter().filter_map(|(id, item)| {
         let (suffix, physics_key) = match item.name.as_str() {
             "P2FoldBody" => ("", Some("rigid_body_2d")),
@@ -226,6 +239,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
             label(tree, row, "TilemapCellsOverrideRow::lbl", if node.overridden_fields.contains("tilemap.cells") { "Painted Cells: Overridden" } else { "Painted Cells: Matches Prefab" }, pk::MUTED);
             tree.add_child(body, row);
         }
+        if is_variant { attach_origin(tree, state, header, &key, origin_label(app, entity, &key), false, width); }
     }
     for key in ["is_static", "tag", "layer", "transform.translation", "rect_transform.anchored_position"] {
         decorate_field(tree, state, node, entity, width, key);
@@ -234,10 +248,111 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if matches!(key.as_str(), "active" | "name" | "is_static" | "tag" | "layer" | "transform.translation" | "rect_transform.anchored_position") || is_whole(key) { continue; }
         decorate_field(tree, state, node, entity, width, key);
     }
-    append_removed(tree, app, state, content, node);
+    append_removed(tree, app, state, content, node, is_variant);
+    if is_variant {
+        decorate_origins(tree, app, state, entity, node, width);
+    }
+    if let Some(variant) = variant { append_variant_keys(tree, app, state, content, entity, node, variant); }
 }
 
-fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, node: &PrefabInstanceNode) {
+fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: Entity, node: &PrefabInstanceNode, width: f32) {
+    let live_scripts = app.world.get::<me_script::model::ScriptComponents>(entity);
+    let script_keys = live_scripts.into_iter().flat_map(|scripts| scripts.slots.iter()).flat_map(|slot| {
+        let id = slot.slot_id;
+        [format!("scripts.{id}.@script"), format!("scripts.{id}.@enabled")]
+            .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
+    }).collect::<Vec<_>>();
+    let controls = tree.iter().filter(|(_, node)| !node.name.contains("::")).map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
+    let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
+    let directional = app.world.get::<me_render::DirectionalLight>(entity).is_some();
+    let mut occupied = std::collections::HashSet::new();
+    for key in keys {
+        if key == "dir_light.intensity" && !directional || key == "point_light.intensity" && directional { continue; }
+        if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
+        let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
+        if !occupied.insert(control) { continue; }
+        let header = header_field(key);
+        let row = field_row(tree, control, key, header);
+        attach_origin(tree, state, row, key, origin_label(app, entity, key), header, width);
+    }
+}
+
+fn attach_origin(tree: &mut UiTree, state: &EditorState, row: UiNodeId, key: &str, origin: &str, named: bool, width: f32) {
+    let caption = if named { format!("{} · {origin}", title(key)) } else { origin.into() };
+    let id = format!("PrefabOrigin_{key}");
+    let color = if matches!(origin, "Instance" | "Variant") { pk::PREFAB_BLUE } else { pk::MUTED };
+    let style = tree.get(row).unwrap().style;
+    let max = (width - 24.0).min(style.width.unwrap_or(width) - 8.0).max(0.0);
+    let badge_width = (kit::measure(&caption, 10.0, FontKind::Sans) + 2.0).min(max);
+    let badge = kit::text(tree, &id, &caption, 10.0, color, FontKind::Sans, Some(badge_width));
+    if let Some(height) = style.height {
+        let [left, top, right, bottom] = style.padding_sides();
+        let badge_style = tree.get(badge).unwrap().style;
+        tree.set_style(row, UiStyle { height: Some(height + 15.0), pad: Some([left, top, right, bottom + 15.0]), ..style });
+        tree.set_style(badge, UiStyle { absolute_pos: Some([left.max(4.0), height]), ..badge_style });
+    }
+    tree.add_child(row, badge);
+    if !is_whole(key) { state.prefab_ui.field_hits.borrow_mut().push((id, key.into())); }
+}
+
+fn append_variant_keys(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, node: &PrefabInstanceNode, variant: &RegisteredPrefabVariant) {
+    let member = &node.source_entity_id;
+    for key in variant.effective_keys.get(member).into_iter().flatten() {
+        if locate(tree, &format!("PrefabOrigin_{key}")).is_some() || !field_controls(key.as_str()).is_empty() { continue; }
+        let origin = origin_label(app, entity, key.as_str());
+        let caption = if is_whole(key.as_str()) && origin == "Variant" && field_value(source_record(app, node), key) == "Absent" {
+            format!("Variant Removed · {}", title(key.as_str()))
+        } else {
+            format!("{} · {origin}", title(key.as_str()))
+        };
+        origin_row(tree, state, content, key.as_str(), &caption, false);
+    }
+    for key in variant.dormant_keys.get(member).into_iter().flatten() {
+        origin_row(tree, state, content, key.as_str(), &format!("Variant Pending · {}", title(key.as_str())), true);
+    }
+}
+
+fn origin_row(tree: &mut UiTree, state: &EditorState, content: UiNodeId, key: &str, text: &str, pending: bool) {
+    let id = format!("PrefabOrigin_{}{key}", if pending { "pending_" } else { "" });
+    let row = kit::row(tree, format!("{id}::row"), 20.0, 0.0, [8.0; 2]);
+    label(tree, row, &id, text, if pending { pk::WARN } else { pk::PREFAB_BLUE });
+    tree.add_child(content, row);
+    if !pending && !is_whole(key) { state.prefab_ui.field_hits.borrow_mut().push((id, key.into())); }
+}
+
+fn field_value(record: Option<&EntityRecord>, key: &PrefabFieldId) -> String {
+    let value = record.and_then(|record| read_prefab_field(record, key).ok()).flatten();
+    if is_whole(key.as_str()) { return if value.is_some() { "Present" } else { "Absent" }.into(); }
+    let Some(value) = value else { return "—".into(); };
+    if (key.as_str().ends_with(".color") || key.as_str().ends_with("_color")) && let Ok(rgba) = value.decode::<[f32; 4]>() {
+        let [r, g, b, a] = rgba.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+        return if a == 255 { format!("#{r:02X}{g:02X}{b:02X}") } else { format!("#{r:02X}{g:02X}{b:02X}{a:02X}") };
+    }
+    value.as_ron().chars().take(60).collect()
+}
+
+pub(super) fn origin_status(app: &App, entity: Entity, node: &PrefabInstanceNode, key: &str) -> Option<String> {
+    let key = key.strip_prefix("pending_").unwrap_or(key);
+    let field = key.parse::<PrefabFieldId>().ok()?;
+    let origin = origin_label(app, entity, key);
+    if !resolved(node) { return Some(format!("{} · {origin} · Stored scene value", title(key))); }
+    let variant = registered_source(app, node)?.variant.as_ref()?;
+    let base = field_value(base_record(variant, node), &field);
+    let direct = field_value(source_record(app, node), &field);
+    let pending = variant.dormant_keys.get(&node.source_entity_id).is_some_and(|keys| keys.contains(&field));
+    let variant_value = if pending {
+        let op = variant.document.patches.iter().find(|patch| patch.source_entity_id == node.source_entity_id)
+            .and_then(|patch| patch.fields.iter().find(|field| field.key == key)).map(|field| &field.op);
+        match op {
+            Some(PrefabVariantOp::Set(value)) => format!("Pending ({})", value.get_ron().chars().take(60).collect::<String>()),
+            Some(PrefabVariantOp::Remove) => "Pending (Remove)".into(),
+            None => "Pending".into(),
+        }
+    } else { direct };
+    Some(format!("{} · {origin} | Base: {base} → Variant: {variant_value}", title(key)))
+}
+
+fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, node: &PrefabInstanceNode, is_variant: bool) {
     let source = source_record(app, node);
     let keys = source.map_or_else(|| node.overridden_fields.iter().cloned().collect::<Vec<_>>(), |source| {
         me_scene::prefab_diff::prefab_field_ids(source).into_iter().map(|field| field.to_string()).collect()
@@ -253,12 +368,14 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
         strip(tree, row, &id, 2.0, 26.0);
         let icon = kit::icon(tree, format!("{id}::icon"), ic::PACKAGE, 12.0, pk::MUTED);
         tree.add_child(row, icon);
-        label(tree, row, &format!("{id}::lbl"), &format!("{} (Removed from Prefab)", title(&key)), pk::MUTED);
+        let text = if is_variant { title(&key) } else { format!("{} (Removed from Prefab)", title(&key)) };
+        label(tree, row, &format!("{id}::lbl"), &text, pk::MUTED);
         button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], !state.is_playing && resolved(node), false);
         let menu = super::apply::ghost_menu(&key);
-        state.prefab_ui.menu_hits.borrow_mut().push((menu.clone(), key));
+        state.prefab_ui.menu_hits.borrow_mut().push((menu.clone(), key.clone()));
         button(tree, state, row, &menu, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
         tree.add_child(content, row);
+        if is_variant { origin_row(tree, state, content, &key, "Instance Removed", false); }
     }
 }
 

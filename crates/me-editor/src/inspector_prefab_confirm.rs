@@ -1,6 +1,6 @@
 //! Inline Prefab Apply confirmation inside the Inspector's override popup.
 
-use super::{apply::{self, CANCEL, CONFIRM, FEEDBACK, Phase, RESCAN, RETRY, REVIEW, Session}, button, fields::title, hierarchy_label};
+use super::{apply::{self, CANCEL, CONFIRM, FEEDBACK, Phase, RESCAN, RETRY, REVIEW, Session}, button, fields::title};
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_scene::prefab_diff::PrefabDifferenceKind;
@@ -41,17 +41,23 @@ pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> {
     let mut details = Vec::new();
     let mut line = |text: &str, color| details.extend(wrap(text, width).into_iter().map(|text| (text, color)));
-    line("Source path · Ctrl+C to copy", pk::MUTED);
+    line("Write target · Ctrl+C to copy", pk::MUTED);
     line(&session.source.path, pk::HI);
-    let target = session.preview.as_ref().map_or_else(|| hierarchy_label(app, session.owner), |preview| preview.instance_name().into());
-    line(&format!("Instance · {target}"), pk::MUTED);
+    if let Some(base) = &session.base {
+        line("Base path", pk::MUTED);
+        line(&base.path, pk::HI);
+    }
+    let target = session.target_name(app);
+    let target_kind = if session.is_variant_revert() { "Variant" } else { "Instance" };
+    line(&format!("{target_kind} · {target}"), pk::MUTED);
     match &session.phase {
         Phase::WriteFailed(reason) | Phase::RefreshFailed(reason) => line(reason, pk::WARN),
         Phase::Review(reason) if !reason.is_empty() => line(reason, pk::WARN),
         _ => {}
     }
     if let Some(preview) = &session.preview {
-        line(&format!("{} overrides to write", preview.items().len()), pk::HI);
+        let action = if session.is_variant_revert() { "clear" } else { "write" };
+        line(&format!("{} overrides to {action}", preview.items().len()), pk::HI);
         let mut group = None;
         for item in preview.items() {
             let component = item.field.component_key();
@@ -71,12 +77,22 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
                 }
             };
             line(&change, pk::TEXT);
+            if preview.is_variant() && !session.is_variant_revert() {
+                let base_value = item.base_value.as_ref().map_or("—", |value| value.as_ron());
+                line(&format!("Base value · {base_value}"), pk::MUTED);
+            }
         }
         for kept in preview.kept() { line(&format!("Kept on instance · {kept}"), pk::MUTED); }
+        if preview.is_variant() { line("Kept · Base asset and other variant branches", pk::MUTED); }
         let impact = preview.impact();
-        line(&format!("{} other instances update · {} retain local overrides", impact.updated_siblings, impact.siblings_with_retained_overrides), pk::HI);
+        let instances = if session.is_variant_revert() { "instances" } else { "other instances" };
+        line(&format!("{} {instances} update · {} retain local overrides", impact.updated_siblings, impact.siblings_with_retained_overrides), pk::HI);
         for (entity, key) in &impact.removed_sibling_overrides {
             line(&format!("Removed on member #{entity} · {}", title(key)), pk::WARN);
+        }
+        if preview.is_variant() {
+            line(&format!("{} linked instances in this scene", preview.affected_instances().len()), pk::HI);
+            for (id, name) in preview.affected_instances() { line(&format!("{name} · #{id}"), pk::TEXT); }
         }
     }
     line("Other instances in this scene inherit changes on fields they haven’t overridden. Other scenes use the updated source.", pk::MUTED);
@@ -85,10 +101,10 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
 
 pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, session: &Session, width: f32, x: f32, banner: UiRect, window_height: f32) {
     let inner = (width - 12.0).max(1.0);
-    let narrow = width < 228.0;
+    let submit = if session.is_variant_revert() { "Revert to Base" } else if session.base.is_some() { "Apply to Variant" } else { "Apply to Prefab" };
     let (feedback, color, recover) = match &session.phase {
-        Phase::Ready => (None, pk::HI, Some((CONFIRM, "Apply to Prefab"))),
-        Phase::Writing => (Some("Applying…".into()), pk::MUTED, Some((CONFIRM, "Apply to Prefab"))),
+        Phase::Ready => (None, pk::HI, Some((CONFIRM, submit))),
+        Phase::Writing => (Some(if session.is_variant_revert() { "Reverting…".into() } else { "Applying…".into() }), pk::MUTED, Some((CONFIRM, submit))),
         Phase::WriteFailed(_) => {
             let file = session.source.path.rsplit('/').next().unwrap_or(&session.source.path);
             (Some(format!("Couldn’t write {file}")), pk::ERR, Some((RETRY, "Retry")))
@@ -100,6 +116,7 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     let mut actions = vec![(CANCEL, "Cancel")];
     if let Some(recover) = recover { actions.push(recover); }
     if matches!(session.phase, Phase::Review(_)) && session.preview.is_none() { actions.push((RESCAN, "Re-scan")); }
+    let narrow = width < 228.0 || actions.len() > 2;
     *state.prefab_ui.apply.actions.borrow_mut() = if is_writing || state.is_playing { Vec::new() } else { actions.iter().map(|(id, _)| *id).collect() };
     let feedback_lines = feedback.as_deref().map(|s| wrap(s, inner)).unwrap_or_default();
     let feedback_height = feedback_lines.len().min(3) as f32 * ROW;
@@ -158,7 +175,11 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         tree.add_child(confirm, row);
         let button_width = (inner - 4.0 * (group.len() - 1) as f32) / group.len() as f32;
         for &(id, name) in group {
-            button(tree, state, row, id, name, None, [button_width, 24.0], !is_writing && !state.is_playing, id == apply::CONFIRM);
+            let control = button(tree, state, row, id, name, None, [button_width, 24.0], !is_writing && !state.is_playing, id == apply::CONFIRM);
+            if state.prefab_ui.keyboard.as_deref() == Some(id) {
+                let style = tree.get(control).expect("confirmation action").style;
+                tree.set_style(control, UiStyle { border_color: pk::PINK, ..style });
+            }
         }
     }
 }
