@@ -16,12 +16,13 @@ const CLEAR: &str = "SpriteNormalClearBtn";
 const APPLY: &str = "SpriteImportApplyBtn";
 const FIX: &str = "Btn_SpriteNormalFixLinear";
 const PREVIEW: &str = "SpritePreviewBox";
+const ATLAS_PREVIEW: &str = "SpriteAtlasPagePreview";
 
 fn select_asset(editor: &mut Editor, name: &str) -> PathBuf {
     let path = asset(editor, name);
     editor.state.close_menus();
     editor.state.select_entity(None, &editor.app);
-    editor.state.selected_asset = Some(path.clone());
+    crate::control_actions::inspect_asset(&mut editor.state, path.clone());
     editor.state.focus_panel = FocusPanel::Project;
     editor.state.insp_scroll = 0.0;
     path
@@ -75,7 +76,7 @@ fn binding(editor: &mut Editor) -> Result<Value> {
     normal.sprite.pixels_per_unit = 32.0;
     normal.write(&probe)?;
     editor.state.refresh_assets();
-    let badge = select_asset(editor, BADGE);
+    let badge = asset(editor, BADGE);
     let sidecar = AssetMeta::sidecar_path(&badge);
     let original = fs::read(&sidecar)?;
     let badge_meta = capture::metadata(editor, BADGE)?;
@@ -84,6 +85,7 @@ fn binding(editor: &mut Editor) -> Result<Value> {
     require(supplied.replace("\r\n", "\n") == canonical.replace("\r\n", "\n"), "unpaired FlatBadge fixture deviates from canonical Sprite sidecar")?;
     // Seed the disposable copy with the platform's serializer line endings.
     fs::write(&sidecar, canonical.as_bytes())?;
+    select_asset(editor, BADGE);
     let original = canonical.into_bytes();
     let guid = badge_meta.guid;
     let scene = editor.snapshot();
@@ -173,18 +175,21 @@ pub(super) fn atlas_pages(editor: &mut Editor) -> Result<Value> {
     let color = editor.tree();
     require(label_contains(&color, "Page 00") && label_contains(&color, "sRGB"),
         "Sprite Atlas Inspector lacks the page 00 sRGB label")?;
-    let next = if color.iter().any(|(_, node)| node.name == "AtlasPageNextBtn") { "AtlasPageNextBtn" } else { "SpriteAtlasNextPageBtn" };
-    click_panel(editor, "SpriteAtlasBody", next)?;
+    require(label_contains(&color, "Published"), "cook publication was not loaded by the atlas Inspector")?;
+    click_panel(editor, "SpriteAtlasBody", crate::sprite_atlas_ui::PAGE_NEXT)?;
     let linear = editor.tree();
     require(label_contains(&linear, "Page 01") && label_contains(&linear, "Linear") && label_contains(&linear, "#8080FF"),
         "Sprite Atlas Inspector lacks the page 01 Linear neutral background label")?;
     click_panel(editor, "SpriteAtlasBody", "SpriteAtlasPaddingToggle")?;
-    let tree = reveal(editor, "SpriteAtlasBody", "SpriteAtlasPagePreview")?;
-    node_rect(&tree, "SpriteAtlasPagePreview")?;
-    let outlines: Vec<_> = tree.iter().filter(|(_, node)| node.name.starts_with("SpriteAtlasPagePreview::region")).collect();
+    let tree = reveal(editor, "SpriteAtlasBody", ATLAS_PREVIEW)?;
+    node_rect(&tree, ATLAS_PREVIEW)?;
+    let outlines: Vec<_> = tree.iter().filter(|(_, node)| node.name == "SpriteAtlasPagePreview::Padding").collect();
     require(!outlines.is_empty() && outlines.iter().all(|(_, node)| node.style.corner_radius == 0.0),
         "atlas padding outline is missing or has rounded corners")?;
-    Ok(json!({"page_labels": 2, "square_padding_outlines": outlines.len()}))
+    click_panel(editor, "SpriteAtlasBody", crate::sprite_atlas_ui::PAGE_PREV)?;
+    let color = editor.tree();
+    require(label_contains(&color, "Page 00") && label_contains(&color, "sRGB"), "previous page did not restore the color label")?;
+    Ok(json!({"page_labels": 2, "square_padding_outlines": outlines.len(), "roundtrip_page_selection": true}))
 }
 
 pub(super) fn fallback_link(editor: &mut Editor) -> Result<Value> {
@@ -280,6 +285,25 @@ fn layout_control(editor: &mut Editor, body: &str, id: &str) -> Result {
     Ok(())
 }
 
+fn wheel_to_preview(editor: &mut Editor, panel: &str, id: &str) -> Result<usize> {
+    let area = node_rect(&editor.tree(), panel)?;
+    // Stay in the panel padding so the wheel scrolls the Inspector instead of zooming the preview.
+    move_pointer(editor, [area.x + 2.0, center(area)[1]]);
+    for steps in 0..=24 {
+        let tree = editor.tree();
+        if let Ok(view) = node_rect(&tree, id)
+            && view.y >= area.y - 0.5 && view.y + view.height <= area.y + area.height + 0.5
+        {
+            let [x, y] = center(view);
+            require(view.x >= area.x - 0.5 && view.x + view.width <= area.x + area.width + 0.5
+                && crate::controls_ctx::hover_name(&tree, x, y) == id, format!("{id}: scrolled preview overflows or cannot receive input"))?;
+            return Ok(steps);
+        }
+        editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut editor.state, &mut editor.app);
+    }
+    Err(format!("{id}: wheel could not reach the preview in {panel}").into())
+}
+
 fn narrow(editor: &mut Editor) -> Result<Value> {
     open(editor, "FlipRotation")?;
     let normal = asset(editor, NORMAL);
@@ -287,6 +311,7 @@ fn narrow(editor: &mut Editor) -> Result<Value> {
     meta.sprite.srgb = true;
     meta.write(&normal)?;
     editor.state.refresh_assets();
+    let mut narrow_steps = [0; 2];
     for (w, h, width) in [(1600, 900, 360.0), (1024, 720, 280.0), (880, 640, 200.0)] {
         editor.layout([w, h], width);
         select_asset(editor, GEM);
@@ -296,27 +321,19 @@ fn narrow(editor: &mut Editor) -> Result<Value> {
         layout_control(editor, "SpriteImporterBody", PICK)?;
         layout_control(editor, "SpriteImporterBody", FIX)?;
         editor.state.insp_scroll = 0.0;
-        move_pointer(editor, center(body));
-        for _ in 0..24 {
-            let tree = editor.tree();
-            editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut editor.state, &mut editor.app);
-        }
-        let tree = editor.tree();
-        let view = node_rect(&tree, PREVIEW)?;
-        require(view.y < body.y + body.height && view.y + view.height > body.y && view.x + view.width <= body.x + body.width + 0.5,
-            format!("{w}×{h}: wheel could not reach contained preview"))?;
+        let importer_steps = wheel_to_preview(editor, "SpriteImporter", PREVIEW)?;
         select_asset(editor, ATLAS);
-        let tree = reveal(editor, "SpriteAtlasBody", "SpriteAtlasPagePreview")?;
-        let preview = node_rect(&tree, "SpriteAtlasPagePreview")?;
-        let body = node_rect(&tree, "SpriteAtlasBody")?;
-        require(preview.x + preview.width <= body.x + body.width + 0.5, "atlas preview clipped at the right edge")?;
+        require(label_contains(&editor.tree(), "Last successful pack"), "atlas Inspector did not retain its last publication after the normal changed")?;
+        let atlas_steps = wheel_to_preview(editor, "SpriteAtlasInspector", ATLAS_PREVIEW)?;
+        if width == 200.0 { narrow_steps = [importer_steps, atlas_steps]; }
         editor.state.selected_asset = None;
         editor.select("GemWest_FlipX")?;
         layout_control(editor, "InspectorBody", "Slider_SpriteNormalScale")?;
         editor.select("PointLight")?;
         layout_control(editor, "InspectorBody", "Slider_Light2dHeight")?;
     }
-    Ok(json!({"layouts": ["1600x900", "1024x720", "880x640 / 200px"]}))
+    require(narrow_steps.iter().all(|&steps| steps > 0), "200 px previews were not reached through the scroll route")?;
+    Ok(json!({"layouts": ["1600x900", "1024x720", "880x640 / 200px"], "narrow_preview_wheel_steps": narrow_steps}))
 }
 
 pub(super) fn verify(editor: &mut Editor, output: &Path, check: &mut impl FnMut(&str, Result<Value>)) {
