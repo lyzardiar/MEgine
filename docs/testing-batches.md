@@ -5551,3 +5551,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 | `python -B <证据根>/cross-review.py <主仓库> <隔离源码树> <证据根>` | 0 | `receipt.json` |
 
 初次 QA 汇总的空日志和缺省 face_index 处理已修正，原输出留在 `first-attempt/`。本轮回执 SHA-256 为 `65d410604bc4432e2ad8c82975de0708ba92a3ce9b35d822cb1ceaf3c2c20223`。将 `0a0a2c7`、原始夹具、宽体指纹和隔离变异证据交 `task_4bbc6c87`，由其汇合实现候选后验证运行时状态切换、发布帧和 FA-08 独立包。
+
+## task_505276d7 · 第 1／2 轮签收候选集成
+
+- 基线为 `746624d7ca717fa26368e36287b186b044d1d804`。按两轮看板、HANDOVER_MANIFEST 及各正式回执核对依赖和新增历史。Canvas 填充、2D 相机和粒子序列帧沿用基线。依序纳入 3D 物理／关节、Prefab／Apply、Sprite 法线、Frame Debugger、Hub 缓存、动画瓦片、WAV／OGG、桌面字体和 WebGPU 签收提交。
+- `crates/me-scene/src/format/` 保留 MSCENE25 并行候选的严格读取与既有 MSCENE27／28 兼容。合并音频及字体属性后的归档写入 MSCENE30。Editor、Player 和 CLI 接线保留共享抓帧、场景生命周期、Cook 资产闭包及 Hub 工程锁。Web 导出保留独立缓存、原子挂载与首帧 Ready 门禁。
+- 复验使用同一干净源码和共享 `target/`。设置 `MENGINE_BUILD_ID` 为完整候选 SHA，执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli -p me-hub --message-format=short`、`python -B scripts/check-arch.py`、`npm run check:asset-meta` 和定向无头回归。验证重点为旧归档、Editor／Player 固定步与抓帧、缓存锁、项目音频与 Canvas 字体首帧。Web 包使用同源 CLI 的 `build --target web-wasm --release` 生成，并执行 `scripts/verify-webgpu-font-first-frame.py`。
+- GP-07 子修正已签收，GPU Profiler 同源 Release 双端与 Frame Debugger 交替的正式门禁仍在 `task_35205c5e` 执行。动画片段事件、Canvas 投影描边及粒子碰撞继续跟踪各自实现和验收。原生走查余项沿用各自冻结候选。
+- 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
