@@ -1,6 +1,6 @@
-use super::{PhysicsWorld2D, polygon::{PolygonGeometry, filter_polygon_contacts}};
+use super::{PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
 use crate::{Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
-    events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
+    composite2d_geometry::CompositeGeometry2D, events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, With, World};
 use rapier2d::prelude::{ColliderHandle, ContactModificationContext, PairFilterContext, PhysicsHooks, SolverFlags};
@@ -149,7 +149,8 @@ impl PhysicsWorld2D {
             let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
             self.changed_sensors.clear();
             let collector = EventCollector::default();
-            let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt }, polygons: &self.polygon_colliders };
+            let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
+                polygons: &self.polygon_colliders, composites: &self.composite_colliders };
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
@@ -158,13 +159,17 @@ impl PhysicsWorld2D {
             if !self.joints.suppressed_overlaps.is_empty() {
                 collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
             }
-            let polygon_triggers = self.polygon_trigger_pairs();
-            self.overlaps.collect(collector, &self.collider_to_entity, |handle| self.polygon_colliders.contains_key(&handle),
-                polygon_triggers, &self.orders, events);
+            collector.reconcile_composite_contacts(&self.narrow_phase, &self.rigid_body_set, &self.composite_colliders, &self.overlaps);
+            let triggers = self.boundary_trigger_pairs();
+            let boundaries = |handle| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle);
+            self.overlaps.collect(collector, &self.collider_to_entity, boundaries, triggers, &self.orders, events);
         }
         self.one_way.dirty_colliders.clear();
         for replacement in self.replaced_colliders.drain(..) {
             self.overlaps.remove_collider(replacement.handle, world, &self.orders, events);
+        }
+        for handle in self.composites.retired.drain() {
+            self.overlaps.remove_collider(handle, world, &self.orders, events);
         }
     }
 }
@@ -172,13 +177,14 @@ impl PhysicsWorld2D {
 struct SolverHooks<'a> {
     one_way: OneWayHooks<'a>,
     polygons: &'a HashMap<ColliderHandle, Arc<PolygonGeometry>>,
+    composites: &'a HashMap<ColliderHandle, CompositeGeometry2D>,
 }
 
 impl PhysicsHooks for SolverHooks<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> { self.one_way.filter_contact_pair(context) }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
-        filter_polygon_contacts(self.polygons, context);
+        filter_boundary_contacts(self.polygons, self.composites, context);
         self.one_way.modify_solver_contacts(context);
     }
 }

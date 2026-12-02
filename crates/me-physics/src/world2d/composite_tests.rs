@@ -117,7 +117,7 @@ fn retired(app: &App, old: &[ColliderHandle]) {
 }
 
 #[track_caller]
-fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: usize) -> Vec<&[Vec2]> {
+fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: usize) -> Vec<Vec<Vec2>> {
     let snapshot = physics(app).composite_snapshot(group).expect("published composite snapshot");
     if let Some(area) = area { assert!((snapshot.area - area).abs() <= f64::from(TOL), "expected area {area}, got {}", snapshot.area); }
     let outlines: Vec<_> = snapshot.rings.iter().filter(|ring| !ring.is_hole).collect();
@@ -126,7 +126,45 @@ fn topology(app: &App, group: Entity, area: Option<f64>, islands: usize, holes: 
     assert_eq!(island_ids.len(), islands);
     assert_eq!(snapshot.rings.len() - outlines.len(), holes);
     assert!(snapshot.rings.iter().all(|ring| island_ids.contains(&ring.island)));
-    outlines.into_iter().map(|ring| ring.vertices.as_slice()).collect()
+    outlines.into_iter().map(|ring| ring.vertices.iter().copied().map(Vec2::from_array).collect()).collect()
+}
+
+#[test]
+fn co_06_surface_updates_and_zero_step_replacements_keep_logical_overlap() {
+    let mut app = app([0.0; 2]);
+    let (group, a, _) = overlap(&mut app, u32::MAX);
+    let sensor = sensor(&mut app, Vec2::new(2.5, 0.5), u32::MAX);
+    f0(&mut app);
+    app.tick_fixed_once();
+    let enter = TriggerEvent2D { kind: Enter, sensor, other: group };
+    triggers(&app, &[enter]);
+    let published = physics(&app).composite_snapshot(group).unwrap().clone();
+
+    app.world.entity_mut(group).insert((SceneLayer(5), CompositeCollider2D { friction: 0.7, restitution: 0.3, collision_mask: 0, ..Default::default() }));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let world = physics(&app);
+    let same = world.composite_snapshot(group).unwrap();
+    assert_eq!((same.generation, &same.handles), (published.generation, &published.handles));
+    let collider = &world.collider_set[same.handles[0]];
+    close(collider.friction(), 0.7);
+    close(collider.restitution(), 0.3);
+    let point = Vec2::new(2.5, 0.5);
+    assert!(world.intersect_point(point, QueryFilter2D { layer_mask: 1 << GROUP_LAYER, ..Default::default() }).is_empty());
+    assert_eq!(world.intersect_point(point, QueryFilter2D { layer_mask: 1 << 5, ..Default::default() }), [group]);
+    app.tick_fixed_once();
+    triggers(&app, &[TriggerEvent2D { kind: Exit, ..enter }]);
+
+    app.world.get_mut::<CompositeCollider2D>(group).unwrap().collision_mask = u32::MAX;
+    app.tick_fixed_once();
+    triggers(&app, &[enter]);
+    app.world.resource_mut::<PhysicsEvents2D>().clear();
+    move_to(&mut app, a, Vec2::new(11.5, 0.5));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    retired(&app, &published.handles);
+    owners(&app, point, &[group]);
+    triggers(&app, &[]);
+    app.tick_fixed_once();
+    triggers(&app, &[]);
 }
 
 #[test]
