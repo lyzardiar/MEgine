@@ -1,5 +1,8 @@
 //! Deterministic per-axis measurement and placement for one Canvas boundary.
 
+#[cfg(test)]
+mod aspect_math;
+
 use crate::canvas::{CanvasHierarchy, CanvasRoot, rect_is_finite, rect_spec};
 use crate::canvas_font::{CanvasFrameFonts, LayoutTextInputs};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, authored_preferred_size, enabled_group, group_flex, layout_config, layout_overrides};
