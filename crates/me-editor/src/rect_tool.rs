@@ -434,6 +434,10 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         guide_label(tree, parent, viewport, &mut occupied, p - Vec2::new(24.0, 16.0), (root, &format!("{name} · {reason:?}")), (color, true));
     }
     let Some(entity) = selected else { return };
+    if let Some(node) = frame.node(entity) {
+        let camera_plane = selected_root.and_then(|root| scene_camera_plane(&app.world, &frame, root, state.scene_is_2d));
+        crate::inspector_graphic_effects::guide::draw(tree, parent, &app.world, state, GuideProjection { frame: &frame, node, viewport, camera_plane });
+    }
     let group = frame.layout_group_info(entity);
     if let (Some(node), Some(image)) = (frame.node(entity), app.world.get::<me_scene::UiImage>(entity)) {
         crate::inspector_image_fill::guide::draw(tree, parent, state, GuideProjection { frame: &frame, node, viewport, camera_plane: None }, image);

@@ -264,6 +264,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::Camera => "camera",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
+        CompKind::GraphicEffect(kind) => kind.component(),
         _ => return None,
     }.into())
 }
@@ -291,6 +292,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         let node = tree.get(id).unwrap();
         let name = node.name.as_str();
         if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_"))
+            && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
             && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
         nodes.extend(node.children.iter().rev());
     }
