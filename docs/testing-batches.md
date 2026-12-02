@@ -5094,6 +5094,62 @@ crew-build -- pwsh -NoProfile -File <隔离树定向驱动绝对路径> -BinDir 
 
 只读命令正常完成，`rg` 无匹配退出 `1`。按规格独立静态复算，3B 的 F0～F3 分别为 1／3／4／5 共 13 次，Animator G2／G1 各 6／5 次，F42 为 Attack T12，InvalidTargets 三圈跳过 15 次、5 类首次告警。以上均为规格真值。资产完整性、对账器正反例、Editor Edit 零派发与双端运行均未执行，未产生功能通过判定或实测失败用例。本轮仅提交台账，未派新子任务。
 
+## task_51e958a6 · 动画片段事件固定 Release 双端与三端载荷验收
+
+候选 `2b0d06ec2019987efa74691c69a4c0ee3c5efb68`，源码树 `f46205da825189463813e9f1dced149580803831`。现有检出 `tmp/task-cd735ddf` 构建前后均干净，包含运行时 `58cc7e0` 和 Timeline `97a161a`。本单只改验收台账。验收对照 `docs/designs/animation-clip-events.md` §1.4、§5.3～5.4、制作人补充要求及 `docs/designs/animation-clip-events-ue.md` §5。候选书面规格止于 §5.4。Attack 按批准的 **F42→T12** 判定，§5.3 的 `25` 仍为 P3 文档偏差。
+
+受管 PATH Cargo 使用共享 `target/` 执行 `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player -p me-cli`。首轮退出 `101`，`me-scene` 引用的动画及脚本导出在候选源码中存在，首轮编译读到其他树的共享缓存。刷新候选编译输入的时间戳后原命令退出 `0`。Windows x64 MSVC，rustc/Cargo 1.100.1，Release `lto=thin`、`codegen-units=16`，`Cargo.lock` SHA-256 `e658b12cdc2589464af8d7d4f1e87a4e65daa80ae241baebd2f16a1d6eed4930`。三个程序的 `--engine-info` 均退出 `0`，内嵌默认开发 ID，源码归属由干净检出、同一次编译日志、产物时间戳和复算 SHA-256 共同确认。
+
+| 冻结产物（`target/animation-events-release-2b0d06e/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `d90c5849f299ab0d0fa8f6cef24391cd5ef8bdb686f4f15f09f4d9957f21aeb3` |
+| `me-player.exe` | `5f5442fee2d22cea1806bf3eab392b038536ef9738646019ce5953b63ede1a09` |
+| `me-cli.exe` | `78de7f3ad171fb0063345bfea1b4759beb07d97b4d54b21a68d0bb33fe8247d4` |
+
+从候选根执行 `python -B scripts/run-animation-event-verification.py --editor <冻结Editor> --player <冻结Player> --out-dir <证据根>/replay`，退出 `0`。42 个子命令均退出 `0`。Editor、320×180 离屏 Player 与独立真值逐行一致。下表的数值依次为派发、槽提交、回滚、跳过和告警。
+
+| 用例 | 实测结果 |
+| --- | --- |
+| 1 正向 | F0 `1/1/0/0/0`，F60 `5/5/0/0/0`，F1 无重触 |
+| 2 多圈回环 | F125 `11/11/0/0/0`，F60、F120 均尾先首后 |
+| 3A 四倍速、3B 单步跨多圈 | F32 `11/11/0/0/0`，F3 `13/13/0/0/0`，3B 的 F3 单步 5 次 |
+| 4 钳制停火与重播 | F90 `5/5/0/0/0`，F160 `10/10/0/0/0` |
+| 5 暂停与零速 | F30 `3/3/0/0/0`，F80 `5/5/0/0/0` |
+| 6 Editor Edit | 往返 Scrub、步进和两次本地预览，派发、Play VM、写盘均为 0 |
+| 7 Animator 硬切 | G1 F70 `5/5/0/0/0`，G2 F70 `6/6/0/0/0`，两轨均在 F42 命中 T12 |
+| 8 失效目标去重 | F95 `7/7/0/15/5`，重复失效静默跳过 10 次 |
+| 9 单槽故障隔离 | F60 `4/4/1/0/0`，F15 回滚 2 个操作，健康槽继续提交 |
+
+直接执行 `<冻结Editor> --nographics --verify-animation-events <证据根>/ue`，退出 `0`。`UE-AE-01` 事件定位和底栏互斥，`02` 同刻度换序与追加撤销，`03` 五类非法草稿阻断及 `+0.0`，`04` 槽修复和撤销重连，`05` 双域历史与 Stop 恢复，`06` 极窄布局均通过。`06` 实测 880×640、200 px Inspector、横向溢出 0、控件中心命中 50/50。`python -B scripts/verify-animation-events.py --self-test` 退出 `0`。
+
+运行 `crew-build -- python -B <证据根>/verify-exports.py <证据根> <冻结bin目录> <历史MSCENE24样本>`，退出 `0`。驱动在隔离工程启用九个场景，逐端执行 `<冻结CLI> build <隔离工程> --target windows|web-wasm|android --out <隔离输出>`，均退出 `0`。三端分别逐字节复算 9 对场景、7 对剪辑、1 对控制器、1 对 Sprite 纹理和对应侧车。历史样本 `crates/me-scene/src/format/fixtures/canvas_font_v24.bin` 来自 `42c61b7`，SHA-256 `f14fb1b84f5aa256dc7babcf53400de1c6de900e564af6a9a7230e4277830d6a`。三端 CLI 成功读取并原字节导出，源样本未改写。
+
+| 目标 | 载荷校验与实际运行 |
+| --- | --- |
+| Windows | `build-manifest.ron` 的 18 条动画资源及侧车精确匹配，包内 Player 与冻结品同指纹。新归档为 MSCENE24，独立 Player 从空工作目录以 `--headless-capture --frames 60` 运行，退出 `0`，F60 与真值一致，五个事件脚本齐备。 |
+| WebGPU | 38 条 `mengine-web-manifest.json` 记录逐文件复算长度及 BLAKE3，一致。导出零 `.wasm`、零事件脚本，为 **P1** 发布阻断。浏览器运行未执行。 |
+| Android | 工程暂存 `app/src/main/assets/mengine/asset-index.ron` 36 条逐文件复算长度及 BLAKE3，一致。导出零 APK、零事件脚本，为 **P1** 发布阻断。Gradle 描述仅含注释。APK 内部验收和真机运行未执行。 |
+
+WebGPU 和 Android 两项 P1 均可用上述目标 `build` 命令复现，退出 `0` 但缺生产产物。涉及候选 `crates/me-cli/src/export.rs` 的 `export_web_wasm`、`export_android` 和 `stage_export_assets`。本轮追踪覆盖单次 FaultIsolation Play 的熔断与后续提交，另以 UE-AE-05 覆盖普通 Stop 恢复。同一 Editor 进程连续两次 FaultIsolation Play→F15→Stop 的专门自动断言未覆盖。
+
+跨包定向回归 49 项通过。受管 `cargo test --locked --offline -q --message-format=short` 分别执行 `-p me-anim --lib anim2d`（37）、`-p me-scene --lib clip_event`（5）、`-p me-script --lib animation_events`（4）、`-p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes`（1）、`-p me-cli --test animation_payload -- --nocapture`（2），均退出 `0`。脚本组首轮过滤名 `anim_events_tests` 匹配 0 条，已按实际模块名复跑。旧 v1 片段解码无派发事件和告警，Editor 同值保存保留片段、GUID 及侧车原字节。
+
+CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件及索引，覆盖直接剪辑、控制器可达及 Any State 剪辑、Sprite、侧车以及不可达资源排除。容错事件与未绑定槽三端均退出 `0`。缺少直接或可达剪辑、缺少控制器或侧车、缺少 Sprite 或侧车、损坏 Sprite、片段版本／RON／事件类型损坏和控制器损坏，11 类 × 3 端共 33 次均退出 `3`，报预期诊断且无输出目录。
+
+**整单发布验收不通过。** Windows、双端动画和六项 Editor 离屏门禁通过。WebGPU 与 Android 两项 P1 退回程序修复。冻结 Editor 和逐项 UE 回执留给 `task_4a474137` 复用。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-2b0d06e/`，保留首轮失败、构建和运行命令、各包及资源指纹和逐项日志。总回执 `receipt.json` SHA-256 `49a4d50b3f824b308b28a9cdcd6fd64c568f9692dd8d1b9dc6168a8092211614`。
+
+### 返工复验（e52d668）
+
+保留 `2b0d06e` 的首轮结果。平台本地已合并台账，最新远端 `rewrite/v2` 提交 `59977ba` 为本分支祖先，`git merge-tree --write-tree refs/remotes/origin/rewrite/v2 HEAD` 退出 0。将本单记录放在动画事件夹具联合审查之后，以便其他验收继续在台账末尾追加。签收规格 §5.5～5.6 已补齐，§5.3 已订正为 F42→T12。
+
+原 WebGPU 证据来自 `1bfcbeb`，Android Debug 证据来自 `e52d668`。因版本或构建配置不同，本轮固定 Release 从 `e52d6680d750028ceadd7d401d5714524198d6c8` 的 Git 快照取源，排除上游检出的未提交修改。共享 `target/` 执行 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli`，退出 0。Windows x64 MSVC，Rust／Cargo 1.100.1，三程序 `--engine-info` 均退出 0 且内嵌完整提交。
+
+同源 Release 执行 `scripts/run-animation-event-verification.py` 和 `--nographics --verify-animation-events`，13 个运行检查点、Edit 零派发及 UE-AE-01～06 通过。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-e52d668/`，冻结程序位于 `target/animation-events-release-e52d668/bin/`。
+
+- Windows 九场景独立包导出、包内冻结 Player 的 F60 真值对账及历史 MSCENE24 原字节导出均退出 0。候选正常写出同期 MSCENE30。WebGPU 首轮因绑定工具未登记退出 4。设置已签收的 wasm-bindgen 0.2.130 后，生产 Release ForwardOnce 构建和无头浏览器正例通过，启动回执为 Ready，F0～F61 采样和事件证据已保存。
+- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的缺剪辑、控制器、可达剪辑及 Sprite 四个预检已退出 3。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。本轮固定 Release 正例 APK、设备运行及其余矩阵继续按独立证据登记，整体发布仍未放行。
+- 构建、复算和逐项证据见同目录 `candidate.json`、`replay/verification.json`、`ue/ue-animation-events.txt`、`exports.json`、`web-bindgen/forward/`。冻结清单 SHA-256 `09dd05be4e5e390d7e0ea7c6ea55e32af5d0a14e76c6171d9e1586fac7b41ef5`。
+
 ## Prefab Apply 固定 Release 与写回回归（task_5806975d）
 
 **PF-AP-01～06、写回归档及 Player 加载通过。** 从干净的 `4eff489446ca429890cab85738318e401364feed` 同次构建 Release Editor／Player，Git 树 `fbd46e807094acaf3665c8b7efb4290d1a8d3abf`。Windows x86_64 MSVC、Rust／Cargo 1.100.1、`--locked`、Release ThinLTO／16 codegen units，使用共享 `target/`。构建前后无未提交源码变更。两程序 `--engine-info` 与构建均退出 `0`。前置 `4eff489` 的五份证据复算匹配，`9c7e97a` 的 40 项回执保留。本轮在 Release Editor 重新执行受影响交互，并实际覆盖写回后归档与双格式 Player 加载。[构建输入](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/candidate.json)
@@ -5820,48 +5876,3 @@ crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting
 | §3.3 门槛 | ≤50／≤150 | ≤15 | ≤100 | 0 | 0 |
 
 保持 GP-07 门禁失败，冻结候选及回执供修复复现，`task_87127957` 的通过后正式交接暂未执行。真实停靠与 DPI 归原生批次。自动审批拦截本单抓帧工程的递归删除，已从证据目录移至 `tmp/gpu-profiler-35205c5e-capture-scratch`，约 867 MiB，尚未删除。[首轮基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead.json) · [复跑基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead-r2.json) · [总回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/receipt.json)
-
-
-## task_51e958a6 · 动画片段事件固定 Release 双端与三端载荷验收
-
-候选 `2b0d06ec2019987efa74691c69a4c0ee3c5efb68`，源码树 `f46205da825189463813e9f1dced149580803831`。现有检出 `tmp/task-cd735ddf` 构建前后均干净，包含运行时 `58cc7e0` 和 Timeline `97a161a`。本单只改验收台账。验收对照 `docs/designs/animation-clip-events.md` §1.4、§5.3～5.4、制作人补充要求及 `docs/designs/animation-clip-events-ue.md` §5。候选书面规格止于 §5.4。Attack 按批准的 **F42→T12** 判定，§5.3 的 `25` 仍为 P3 文档偏差。
-
-受管 PATH Cargo 使用共享 `target/` 执行 `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player -p me-cli`。首轮退出 `101`，`me-scene` 引用的动画及脚本导出在候选源码中存在，首轮编译读到其他树的共享缓存。刷新候选编译输入的时间戳后原命令退出 `0`。Windows x64 MSVC，rustc/Cargo 1.100.1，Release `lto=thin`、`codegen-units=16`，`Cargo.lock` SHA-256 `e658b12cdc2589464af8d7d4f1e87a4e65daa80ae241baebd2f16a1d6eed4930`。三个程序的 `--engine-info` 均退出 `0`，内嵌默认开发 ID，源码归属由干净检出、同一次编译日志、产物时间戳和复算 SHA-256 共同确认。
-
-| 冻结产物（`target/animation-events-release-2b0d06e/bin/`） | SHA-256 |
-| --- | --- |
-| `me-editor.exe` | `d90c5849f299ab0d0fa8f6cef24391cd5ef8bdb686f4f15f09f4d9957f21aeb3` |
-| `me-player.exe` | `5f5442fee2d22cea1806bf3eab392b038536ef9738646019ce5953b63ede1a09` |
-| `me-cli.exe` | `78de7f3ad171fb0063345bfea1b4759beb07d97b4d54b21a68d0bb33fe8247d4` |
-
-从候选根执行 `python -B scripts/run-animation-event-verification.py --editor <冻结Editor> --player <冻结Player> --out-dir <证据根>/replay`，退出 `0`。42 个子命令均退出 `0`。Editor、320×180 离屏 Player 与独立真值逐行一致。下表的数值依次为派发、槽提交、回滚、跳过和告警。
-
-| 用例 | 实测结果 |
-| --- | --- |
-| 1 正向 | F0 `1/1/0/0/0`，F60 `5/5/0/0/0`，F1 无重触 |
-| 2 多圈回环 | F125 `11/11/0/0/0`，F60、F120 均尾先首后 |
-| 3A 四倍速、3B 单步跨多圈 | F32 `11/11/0/0/0`，F3 `13/13/0/0/0`，3B 的 F3 单步 5 次 |
-| 4 钳制停火与重播 | F90 `5/5/0/0/0`，F160 `10/10/0/0/0` |
-| 5 暂停与零速 | F30 `3/3/0/0/0`，F80 `5/5/0/0/0` |
-| 6 Editor Edit | 往返 Scrub、步进和两次本地预览，派发、Play VM、写盘均为 0 |
-| 7 Animator 硬切 | G1 F70 `5/5/0/0/0`，G2 F70 `6/6/0/0/0`，两轨均在 F42 命中 T12 |
-| 8 失效目标去重 | F95 `7/7/0/15/5`，重复失效静默跳过 10 次 |
-| 9 单槽故障隔离 | F60 `4/4/1/0/0`，F15 回滚 2 个操作，健康槽继续提交 |
-
-直接执行 `<冻结Editor> --nographics --verify-animation-events <证据根>/ue`，退出 `0`。`UE-AE-01` 事件定位和底栏互斥，`02` 同刻度换序与追加撤销，`03` 五类非法草稿阻断及 `+0.0`，`04` 槽修复和撤销重连，`05` 双域历史与 Stop 恢复，`06` 极窄布局均通过。`06` 实测 880×640、200 px Inspector、横向溢出 0、控件中心命中 50/50。`python -B scripts/verify-animation-events.py --self-test` 退出 `0`。
-
-运行 `crew-build -- python -B <证据根>/verify-exports.py <证据根> <冻结bin目录> <历史MSCENE24样本>`，退出 `0`。驱动在隔离工程启用九个场景，逐端执行 `<冻结CLI> build <隔离工程> --target windows|web-wasm|android --out <隔离输出>`，均退出 `0`。三端分别逐字节复算 9 对场景、7 对剪辑、1 对控制器、1 对 Sprite 纹理和对应侧车。历史样本 `crates/me-scene/src/format/fixtures/canvas_font_v24.bin` 来自 `42c61b7`，SHA-256 `f14fb1b84f5aa256dc7babcf53400de1c6de900e564af6a9a7230e4277830d6a`。三端 CLI 成功读取并原字节导出，源样本未改写。
-
-| 目标 | 载荷校验与实际运行 |
-| --- | --- |
-| Windows | `build-manifest.ron` 的 18 条动画资源及侧车精确匹配，包内 Player 与冻结品同指纹。新归档为 MSCENE24，独立 Player 从空工作目录以 `--headless-capture --frames 60` 运行，退出 `0`，F60 与真值一致，五个事件脚本齐备。 |
-| WebGPU | 38 条 `mengine-web-manifest.json` 记录逐文件复算长度及 BLAKE3，一致。导出零 `.wasm`、零事件脚本，为 **P1** 发布阻断。浏览器运行未执行。 |
-| Android | 工程暂存 `app/src/main/assets/mengine/asset-index.ron` 36 条逐文件复算长度及 BLAKE3，一致。导出零 APK、零事件脚本，为 **P1** 发布阻断。Gradle 描述仅含注释。APK 内部验收和真机运行未执行。 |
-
-WebGPU 和 Android 两项 P1 均可用上述目标 `build` 命令复现，退出 `0` 但缺生产产物。涉及候选 `crates/me-cli/src/export.rs` 的 `export_web_wasm`、`export_android` 和 `stage_export_assets`。本轮追踪覆盖单次 FaultIsolation Play 的熔断与后续提交，另以 UE-AE-05 覆盖普通 Stop 恢复。同一 Editor 进程连续两次 FaultIsolation Play→F15→Stop 的专门自动断言未覆盖。
-
-跨包定向回归 49 项通过。受管 `cargo test --locked --offline -q --message-format=short` 分别执行 `-p me-anim --lib anim2d`（37）、`-p me-scene --lib clip_event`（5）、`-p me-script --lib animation_events`（4）、`-p me-editor --bin me-editor legacy_same_value_save_keeps_clip_and_sidecar_bytes`（1）、`-p me-cli --test animation_payload -- --nocapture`（2），均退出 `0`。脚本组首轮过滤名 `anim_events_tests` 匹配 0 条，已按实际模块名复跑。旧 v1 片段解码无派发事件和告警，Editor 同值保存保留片段、GUID 及侧车原字节。
-
-CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件及索引，覆盖直接剪辑、控制器可达及 Any State 剪辑、Sprite、侧车以及不可达资源排除。容错事件与未绑定槽三端均退出 `0`。缺少直接或可达剪辑、缺少控制器或侧车、缺少 Sprite 或侧车、损坏 Sprite、片段版本／RON／事件类型损坏和控制器损坏，11 类 × 3 端共 33 次均退出 `3`，报预期诊断且无输出目录。
-
-**整单发布验收不通过。** Windows、双端动画和六项 Editor 离屏门禁通过。WebGPU 与 Android 两项 P1 退回程序修复。冻结 Editor 和逐项 UE 回执留给 `task_4a474137` 复用。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-2b0d06e/`，保留首轮失败、构建和运行命令、各包及资源指纹和逐项日志。总回执 `receipt.json` SHA-256 `49a4d50b3f824b308b28a9cdcd6fd64c568f9692dd8d1b9dc6168a8092211614`。
