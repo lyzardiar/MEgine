@@ -2,9 +2,9 @@ use super::{ArchivedCookedTextureHeader, CookCache, CookKey, CookedTexture, Cook
 use crate::AssetError;
 use std::path::Path;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use native::{cook_texture_bc5_normal, cook_texture_bc7};
 
 pub fn load_cooked_texture(path: &Path) -> Result<CookedTexture, AssetError> {

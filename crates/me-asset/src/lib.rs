@@ -29,7 +29,7 @@ mod prefab_index;
 pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};
 mod rule_tile;
 mod script_index;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
@@ -42,11 +42,11 @@ pub use cooker::{
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
-#[cfg(not(target_arch = "wasm32"))]
-pub use cooker::audio::{cook_audio, import_audio};
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub use cooker::audio::{cook_audio, cook_audio_portable, import_audio};
 pub use cooker::audio::{AUDIO_SEEK_CHUNK_FRAMES, AudioClipHeader, AudioImportError, AudioPayloadCompression, AudioPayloadEncoding,
     AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, load_cooked_audio_header, probe_audio_file};
 pub use meta::{AudioImportSettings, AudioLoadType};
@@ -55,7 +55,7 @@ pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_proje
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
 pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
