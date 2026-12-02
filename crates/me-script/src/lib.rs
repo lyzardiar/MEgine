@@ -50,7 +50,6 @@ mod web_value;
 mod web_schema;
 #[cfg(target_arch = "wasm32")]
 pub use web_vm::{WebJsModules, WebJsVm};
-#[cfg(target_arch = "wasm32")]
 pub use loader::VfsScriptSourceLoader;
 #[cfg(not(target_arch = "wasm32"))]
 mod vm_runtime;
@@ -137,7 +136,6 @@ impl ScriptHost {
     }
 
     /// Read after the first scheduled step to gate Ready on deferred onStart callbacks.
-    #[cfg(target_arch = "wasm32")]
     pub fn initialization_fault(&self) -> Option<&ScriptFault> {
         self.session.as_ref()?.initialization_fault()
     }

@@ -1,6 +1,8 @@
 mod cache;
+mod vfs;
 
 pub use cache::CachedTsTranspileLoader;
+pub use vfs::VfsScriptSourceLoader;
 use crate::{ScriptError, ScriptFault, ScriptFaultKind, SourceLocation, StackFrameMapper, sourcemap::{SourceMapError, SourceMapV3}, ts_strip::StripError};
 use me_asset::{ScriptAssetIndex, is_script_asset};
 use me_base::AssetGuid;

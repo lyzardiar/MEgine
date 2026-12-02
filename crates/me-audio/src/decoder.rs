@@ -16,7 +16,7 @@ const VORBIS_PACKET_FRAMES: usize = 4096;
 
 pub(crate) enum Decoder {
     Pcm(Pcm),
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     Chunked(Chunked),
     Vorbis(Box<Vorbis>),
 }
@@ -38,7 +38,7 @@ impl Decoder {
                 raw: vec![0; STREAM_CHUNK_FRAMES * channels * if header.encoding == AudioPayloadEncoding::PcmF32Le { 4 } else { 2 }].into_boxed_slice(),
                 cursor: 0,
             }),
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             AudioPayloadEncoding::ZstdChunkedPcmI16Le if header.load_type == AudioLoadType::CompressedInMemory => Self::Chunked(Chunked {
                 input, header: header.clone(), raw: vec![0; STREAM_CHUNK_FRAMES * channels * 2].into_boxed_slice(),
                 compressed: Vec::new(), cached: None,
@@ -52,7 +52,7 @@ impl Decoder {
     pub fn reserved_codec_bytes(&self) -> usize {
         match self {
             Self::Pcm(pcm) => pcm.raw.len(),
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Self::Chunked(pcm) => pcm.raw.len() + pcm.compressed.capacity(),
             Self::Vorbis(vorbis) => vorbis.codec.resident_bytes() + size_of_val(&*vorbis.leftover),
         }
@@ -61,7 +61,7 @@ impl Decoder {
     pub fn read(&mut self, index: u64, frames: &mut [Frame]) -> Result<(), String> {
         match self {
             Self::Pcm(decoder) => decoder.read(index, frames),
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             Self::Chunked(decoder) => decoder.read(index, frames),
             Self::Vorbis(decoder) => decoder.read(index, frames),
         }
@@ -78,14 +78,14 @@ impl Decoder {
             .ok_or_else(|| error("static audio exceeds the 256 MiB decoded payload limit".into()))?;
         let mut read: Box<dyn Read> = match header.payload_compression {
             AudioPayloadCompression::None => Box::new(&mut input),
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             AudioPayloadCompression::Zstd => {
                 let mut decoder = zstd::stream::read::Decoder::new(&mut input).map_err(|e| error(e.to_string()))?;
                 decoder.window_log_max(23).map_err(|e| error(e.to_string()))?;
                 Box::new(decoder)
             }
-            #[cfg(target_arch = "wasm32")]
-            AudioPayloadCompression::Zstd => return Err(error("Web audio does not accept desktop Zstd PCM".into())),
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            AudioPayloadCompression::Zstd => return Err(error("Android and Web audio require uncompressed PCM".into())),
         };
         let mut frames = Vec::with_capacity(count);
         let mut raw = [0; PCM_BLOCK_BYTES];
@@ -126,7 +126,7 @@ impl Pcm {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) struct Chunked {
     input: Box<dyn MediaSource>,
     header: Arc<AudioClipHeader>,
@@ -135,7 +135,7 @@ pub(crate) struct Chunked {
     cached: Option<usize>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 impl Chunked {
     fn read(&mut self, mut frame: u64, mut out: &mut [Frame]) -> Result<(), String> {
         let channels = self.header.effective_channels as usize;

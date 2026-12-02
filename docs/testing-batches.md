@@ -5561,3 +5561,43 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## subtask_b06bdf4a · Android NativeActivity 与固定步事件
+
+- 实现路径为 `crates/me-android-player/`。共享接线在 `crates/me-platform` 的 APK／Save VFS、`crates/me-gpu` 与 `crates/me-render` 的移动图形和表面附件、`crates/me-audio` 与 `crates/me-asset` 的 MECOOK2R 音频、`crates/me-scene` 与 `crates/me-script` 的挂载态动画和 QuickJS。启动索引对每条文件做长度及 BLAKE3 核验。场景、脚本 VM 和 GPU 设备在 Surface 释放及重建期间保留。
+- Windows 离线检查使用 `cargo test --locked --offline -q -p me-android-player --lib`。覆盖索引缺失、格式错误、路径重复、场景缺失、相同长度篡改、长度不匹配和错误 Cook 魔数，以及 VFS 场景和 TypeScript 模块的 F0 初始化、固定步与脚本故障。便携音频检查使用 `cargo test --locked --offline -q -p me-asset --lib portable_audio_uses_raw_bounded_payload_for_each_load_type`。
+- 两个 Android 目标均须运行 `cargo check --locked --offline -q --message-format=short -p me-android-player --target <triple>`，并用 `cargo tree --locked --offline -p me-android-player --target <triple> -e normal,build` 审计缺失 `intel_tex_2`、`zstd`、`memmap2`、`tiny_http`。适用三元组为 `aarch64-linux-android` 与 `x86_64-linux-android`。交叉编译用 NDK r27c 的 clang 加 `--target=<triple>26`，链接附加 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`。QuickJS 0.15.0 的发行包缺少 Android 预生成绑定，Android 构建需通过 `LIBCLANG_PATH` 定位主机 libclang，并将 NDK 的 `--sysroot` 与 `-resource-dir` 传入 `BINDGEN_EXTRA_CLANG_ARGS`。锁表新增依赖只用于生成 QuickJS 绑定。
+- 主程序集成 `58cc7e0` 的事件实现后，执行 `cargo test --locked --offline -q -p me-android-player --lib packaged_clip_dispatches_f0_once_and_f1_through_quickjs -- --ignored`。该用例通过挂载的含事件 Clip 检查回调发生在 `onEnable` 之后，F0 只发一次，F1 通过共享固定步派发。合入 APK 载荷侧时，音频暂存调用 `me_asset::cook_audio_portable` 生成 MECOOK2R。播放器按 `Library/AudioStreams/<guid>.mcook` 或 `Library/Cache/audio-index/<guid>.key` 解析零拷贝范围。外层 CLI 需传递上述 bindgen 环境。
+- 设备状态为 ADB 枚举到 `emulator-5554`，API 35，`sys.boot_completed=1`，ABI 顺序为 `x86_64,arm64-v8a,x86`。枚举和参数探测已完成。该设备由当前桌面模拟器提供，APK 安装、启动、挂起恢复、真实首帧及帧事件日志留 QA 的无头 Android 批次验证。应在独立的 headless emulator 或专用真机执行以下命令，记录实际 ABI 与 `MENGINE_LAUNCH_REPORT`。
+
+```powershell
+$serial = '<headless-device-serial>'
+$package = 'com.mengine.verify.canvas2d'
+$activity = "$package/com.mengine.player.MEngineActivity"
+$apk = '<signed-debug.apk>'
+adb -s $serial shell getprop ro.product.cpu.abilist
+adb -s $serial shell getprop ro.build.version.sdk
+adb -s $serial install -r -t $apk
+adb -s $serial shell am force-stop $package
+adb -s $serial logcat -c
+adb -s $serial shell am start -W -n $activity
+$playerPid = (adb -s $serial shell pidof -s $package).Trim()
+$deadline = (Get-Date).AddSeconds(5)
+do {
+    $records = adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+        Select-String 'MENGINE_LAUNCH_REPORT|AnimEvent2D.*\bstep=(0|1)\b|AnimEventSlot2D.*\bstep=(0|1)\b'
+    if (($records -match '"status":"Failed"') -or (($records -match '"status":"Ready"') -and ($records -match 'AnimEvent2D.*\bstep=1\b'))) { break }
+    Start-Sleep -Milliseconds 100
+} while ((Get-Date) -lt $deadline)
+$records
+adb -s $serial shell input keyevent KEYCODE_HOME
+Start-Sleep -Milliseconds 1500
+adb -s $serial shell am start -W -n $activity
+Start-Sleep -Milliseconds 1000
+$restoredPid = (adb -s $serial shell pidof -s $package).Trim()
+if ($restoredPid -ne $playerPid) { throw "Activity process changed from $playerPid to $restoredPid" }
+adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutStderr:I |
+    Select-String 'MENGINE_LAUNCH_REPORT|MENGINE_LIFECYCLE|AnimEvent2D.*\bstep=(0|1)\b'
+```
+
+QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应接收函数的脚本。冷启动应出现一条 `Booting`、一条 `Ready` 且 `rendered_frames >= 1`。逐行核对 F0 和 F1 接收槽各一次。恢复后 PID 相同、`surface_dropped=true`、`frame_restored=true`，呈现帧计数继续增长，F0 不重复派发。缺文件及等长篡改包在重新对齐签名后分别验证 `AssetMissing` 和 `AssetIntegrityMismatch`。

@@ -23,10 +23,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
     let (header, payload) = bytes[PREFIX_LEN..].split_at_checked(header_len).ok_or_else(|| corrupt("cooked header extends past artifact"))?;
     if blake3::hash(&bytes[40..]).as_bytes() != &prefix[8..40] { return Err(corrupt("BLAKE3 checksum mismatch")); }
     let payload = if raw { Cow::Borrowed(payload) } else {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         { Cow::Owned(zstd::stream::decode_all(payload)?) }
-        #[cfg(target_arch = "wasm32")]
-        { return Err(corrupt("browser assets require MECOOK2R")); }
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        { return Err(corrupt("Android and Web assets require MECOOK2R")); }
     };
     Ok(Parts { header, payload, raw })
 }
@@ -41,14 +41,14 @@ pub(super) fn encode_raw(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Asset
     encode(RAW_MAGIC, header, payload)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn encode_native(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
     encode(NATIVE_MAGIC, header, &zstd::stream::encode_all(payload, 3)?)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(super) fn encode_native(_header: &[u8], _payload: &[u8]) -> Result<Vec<u8>, AssetError> {
-    unsupported("desktop Cook is unavailable in the browser")
+    unsupported("desktop Cook is unavailable on this target")
 }
 
 fn encode(magic: &[u8; 8], header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
@@ -65,7 +65,7 @@ fn encode(magic: &[u8; 8], header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Ass
     Ok(bytes)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn read_file<T>(path: &Path, read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
     let file = std::fs::File::open(path)?;
     // Cooked artifacts are immutable after publication by atomic rename.
@@ -73,12 +73,12 @@ pub(super) fn read_file<T>(path: &Path, read: impl FnOnce(&[u8]) -> Result<T, As
     read(&mmap)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(super) fn read_file<T>(_path: &Path, _read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
-    unsupported("load cooked assets from VFS bytes in the browser")
+    unsupported("load cooked assets from VFS bytes on this target")
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn unsupported<T>(message: &str) -> Result<T, AssetError> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, message).into())
 }

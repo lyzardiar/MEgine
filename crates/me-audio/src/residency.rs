@@ -26,6 +26,12 @@ impl<K: Clone + Eq + Hash, V: Clone> Lru<K, V> {
 
     pub fn len(&self) -> usize { self.entries.len() }
 
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+
     pub fn get(&mut self, key: &K) -> Option<V> {
         let (value, _) = self.entries.get(key)?;
         self.order.retain(|other| other != key);
@@ -68,15 +74,32 @@ pub struct AudioFileClip {
     pub header: Arc<AudioClipHeader>,
     pub path: PathBuf,
     pub payload_offset: u64,
+    #[cfg(target_os = "android")]
+    apk_file: Option<Arc<File>>,
 }
 
 impl AudioFileClip {
     pub fn new(header: impl Into<Arc<AudioClipHeader>>, path: impl Into<PathBuf>, payload_offset: u64) -> Self {
-        Self { header: header.into(), path: path.into(), payload_offset }
+        Self { header: header.into(), path: path.into(), payload_offset,
+            #[cfg(target_os = "android")]
+            apk_file: None,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn from_apk(header: AudioClipHeader, path: &str, file: File, payload_offset: u64) -> Self {
+        Self { header: Arc::new(header), path: path.into(), payload_offset, apk_file: Some(Arc::new(file)) }
     }
 
     pub(crate) fn open(&self, read_bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>, trace: Option<StreamReadTrace>) -> Result<RegionFileReader, AudioError> {
-        RegionFileReader::open(&self.path, self.payload_offset, self.header.payload_byte_len, read_bytes, open_files, buffered, voice_bytes, trace)
+        let open = || {
+            #[cfg(target_os = "android")]
+            if let Some(file) = &self.apk_file {
+                return RegionFileReader::from_file(file.try_clone()?, self.payload_offset, self.header.payload_byte_len, read_bytes, open_files, buffered, voice_bytes, trace);
+            }
+            RegionFileReader::open(&self.path, self.payload_offset, self.header.payload_byte_len, read_bytes, open_files, buffered, voice_bytes, trace)
+        };
+        open()
             .map_err(|error| AudioError::StreamOpenFailed { clip_id: self.header.guid.to_string(), reason: error.to_string() })
     }
 }
@@ -110,6 +133,9 @@ impl Drop for CountedFile {
 impl Read for CountedFile {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         let limit = (self.end - self.position).min(output.len() as u64) as usize;
+        #[cfg(target_os = "android")]
+        let count = std::os::unix::fs::FileExt::read_at(&self.file, &mut output[..limit], self.position)?;
+        #[cfg(not(target_os = "android"))]
         let count = self.file.read(&mut output[..limit])?;
         if count != 0 && let Some(trace) = &self.trace {
             // The report detects truncation by reconciling these entries with the byte counter.
@@ -125,6 +151,14 @@ impl Read for CountedFile {
 
 impl Seek for CountedFile {
     fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        #[cfg(target_os = "android")]
+        let pos = match from {
+            SeekFrom::Start(pos) => Some(pos),
+            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
+            SeekFrom::End(offset) => self.end.checked_add_signed(offset),
+        }.filter(|position| (self.start..=self.end).contains(position))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek outside APK audio payload"))?;
+        #[cfg(not(target_os = "android"))]
         let pos = self.file.seek(from)?;
         self.position = pos;
         Ok(pos)
@@ -140,11 +174,15 @@ impl RegionFileReader {
             use std::os::windows::fs::OpenOptionsExt;
             options.share_mode(0x7);
         }
-        let mut file = options.open(path)?;
+        Self::from_file(options.open(path)?, start, len, bytes, open_files, buffered, voice_bytes, trace)
+    }
+
+    fn from_file(file: File, start: u64, len: u64, bytes: Arc<AtomicU64>, open_files: Arc<AtomicU64>, buffered: bool, voice_bytes: Option<Arc<AtomicU64>>, trace: Option<StreamReadTrace>) -> io::Result<Self> {
         let file_len = file.metadata()?.len();
         let end = start.checked_add(len).filter(|end| *end <= file_len)
             .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "audio payload exceeds file length"))?;
-        file.seek(SeekFrom::Start(start))?;
+        #[cfg(not(target_os = "android"))]
+        let file = { let mut file = file; file.seek(SeekFrom::Start(start))?; file };
         open_files.fetch_add(1, Ordering::Relaxed);
         let reader = BufReader::with_capacity(if buffered { STREAM_READAHEAD_BYTES } else { 0 }, CountedFile { file, bytes, open_files, voice_bytes, start, end, position: start, trace });
         Ok(Self { reader, start, len, pos: 0 })
@@ -274,6 +312,10 @@ impl Residency {
     }
 
     pub fn set_static_limits(&mut self, bytes: usize, entries: usize) { self.static_pcm.set_limits(bytes, entries); }
+    pub fn trim_unused(&mut self) {
+        self.static_pcm.clear();
+        self.compressed.clear();
+    }
 
     pub fn cached_bytes(&self) -> usize { self.static_pcm.bytes }
     pub fn cached_count(&self) -> usize { self.static_pcm.len() }

@@ -8,6 +8,8 @@ pub mod gamepad;
 pub mod input;
 pub mod text_input;
 pub mod vfs;
+#[cfg(target_os = "android")]
+pub mod vfs_android;
 pub mod window;
 
 pub use gamepad::{DirectionRepeatState, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};

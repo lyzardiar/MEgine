@@ -1,0 +1,182 @@
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+
+use me_app::{App, CorePlugin};
+use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, FontAssetIndex, ImporterKind, MipSlice};
+use me_audio::{AudioDeviceStatus, AudioEngine, AudioPlugin};
+use me_ecs::{Mut, World};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
+use me_platform::{MouseButton, Vfs};
+use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, sprite_assets::{SpriteReference, VfsSpriteAssets}};
+use me_scene::{UiImage, animation_2d::AnimationRuntime2D};
+use me_ui_bridge::{CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin, PointerAction};
+use winit::event::{Touch, TouchPhase};
+
+use crate::{BootAssets, BootError, BootStage, ErrorCode, session};
+
+pub(crate) struct Presentation {
+    pub app: App,
+    gpu: Arc<GpuDevice>,
+    renderer: SceneRenderer,
+    atlas: GlyphAtlas,
+    sprites: BTreeMap<SpriteReference, me_render::SpriteTexture>,
+    primitives: Vec<OrderedPrimitive>,
+    contacts: BTreeSet<u64>,
+    primary_touch: Option<u64>,
+    audio_retry_attempted: bool,
+    pub format: wgpu::TextureFormat,
+}
+
+impl Presentation {
+    pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, boot: BootAssets,
+        apk: &me_platform::vfs_android::AndroidAssetMount) -> Result<Self, BootError> {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
+            .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin)
+            .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(AudioPlugin::default());
+        session::add_plugins(&mut app);
+        let paths: Vec<_> = boot.index.files.iter().map(|entry| entry.vfs_path.clone()).collect();
+        let vfs = &boot.vfs;
+        let scene_error = |error: String| BootError::new(BootStage::SceneRestore, ErrorCode::SceneLoadFailed, error).at(&boot.index.startup_scene);
+        let settings = me_asset::load_project_font_settings_from_vfs(&vfs).map_err(|error| scene_error(error.to_string()))?;
+        let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, &paths).map_err(|error| scene_error(error.to_string()))?);
+        let mut atlas = GlyphAtlas::new(&gpu, 2048);
+        app.world.insert_resource(me_ui_bridge::CanvasFontAssets::new(fonts, settings, &gpu, &mut atlas));
+        let entry = (!boot.project.script_entry.is_empty()).then(|| boot.project.script_entry.clone());
+        let vfs = Arc::new(vfs.clone());
+        session::restore(&mut app.world, &vfs, &boot.index.startup_scene)?;
+        crate::audio::bind(&mut app.world, &boot, apk)?;
+        me_audio::begin_play_session(&mut app.world);
+        session::begin(&mut app.world, Arc::clone(&vfs), &paths, &boot.index.startup_scene, entry)?;
+        app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.begin_play(world));
+        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+        me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+
+        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        let sprites = load_sprites(&mut app.world, &mut renderer, vfs, &paths, boot.texture_payload).map_err(scene_error)?;
+        Ok(Self { app, gpu, renderer, atlas, sprites, primitives: Vec::new(), contacts: BTreeSet::new(), primary_touch: None,
+            audio_retry_attempted: false, format })
+    }
+
+    pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32, dt: Option<f32>) {
+        let size = target.size;
+        let limit = self.gpu.device.limits().max_texture_dimension_2d;
+        if let Some(mut viewport) = self.app.world.get_resource_mut::<me_render::CameraFollowViewport2D>() {
+            viewport.target_size = size;
+            viewport.max_texture_side = limit;
+        }
+        self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
+        if let Some(dt) = dt { self.app.tick(dt); } else { self.app.tick_edit_only(); }
+        match self.audio().device_status() {
+            AudioDeviceStatus::Hardware => self.audio_retry_attempted = false,
+            AudioDeviceStatus::DeviceLost if !self.audio_retry_attempted => {
+                self.audio_retry_attempted = true;
+                if let Err(error) = self.audio().retry_audio_device() { tracing::warn!(%error, "AAudio retry failed; retaining MockBackend"); }
+            }
+            _ => {}
+        }
+        let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+        let view = CanvasView::from_extracted(1, viewport, self.app.world.resource::<ExtractedScene>(), limit);
+        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        let frame = canvas.frame();
+        self.primitives.clear();
+        frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
+        frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
+            |guid, path, slice_id| self.sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &mut self.primitives));
+        self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
+            CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+    }
+
+    pub fn click_count(&self) -> u64 {
+        let canvas = self.app.world.resource::<CanvasRuntime>();
+        canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
+    }
+
+    pub fn touch(&mut self, event: Touch, time: u64) {
+        let action = match event.phase {
+            TouchPhase::Started => {
+                if self.contacts.is_empty() { self.primary_touch = Some(event.id); }
+                self.contacts.insert(event.id);
+                PointerAction::Press(MouseButton::Left)
+            }
+            TouchPhase::Moved => PointerAction::Move,
+            TouchPhase::Ended => PointerAction::Release(MouseButton::Left),
+            TouchPhase::Cancelled => PointerAction::Cancel,
+        };
+        if self.primary_touch == Some(event.id) {
+            let sample = CanvasPointerSample { pointer_id: event.id, action,
+                position: Some([event.location.x as f32, event.location.y as f32]), time };
+            self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.route_pointer(world, sample); });
+        }
+        if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.contacts.remove(&event.id);
+            if self.primary_touch == Some(event.id) { self.primary_touch = None; }
+        }
+    }
+
+    pub fn cancel_input(&mut self) {
+        self.contacts.clear();
+        self.primary_touch = None;
+        self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.focus_lost(world); });
+    }
+
+    pub fn audio(&mut self) -> &mut AudioEngine { self.app.world.non_send_mut::<AudioEngine>().into_inner() }
+
+    pub fn suspend(&mut self) {
+        self.cancel_input();
+        self.audio().pause_session();
+    }
+
+    pub fn release_frame_targets(&mut self) { self.renderer.release_frame_targets(); }
+
+    pub fn trim(&mut self) {
+        self.primitives.shrink_to_fit();
+        self.audio().trim_unused_clips();
+    }
+}
+
+impl Drop for Presentation {
+    fn drop(&mut self) {
+        me_script::end_play_session(&mut self.app.world);
+        me_audio::end_play_session(&mut self.app.world);
+    }
+}
+
+fn load_sprites(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, paths: &[String],
+    mut texture_payload: BTreeMap<String, String>) -> Result<BTreeMap<SpriteReference, me_render::SpriteTexture>, String> {
+    let mut references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
+        .map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
+    references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
+        .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
+    references.extend(world.resource::<AnimationRuntime2D>().assets().sprite_references().iter().cloned());
+    references.retain(|reference| !reference.is_empty());
+    if references.is_empty() { return Ok(BTreeMap::new()); }
+
+    let mut textures = BTreeMap::new();
+    for path in paths {
+        let Some(source) = path.strip_suffix(".meta") else { continue; };
+        let cooked = texture_payload.remove(source).or_else(|| vfs.exists(source).then(|| source.to_owned()));
+        let Some(cooked) = cooked else { continue; };
+        let bytes = vfs.read_bytes(path).map_err(|error| error.to_string())?;
+        if std::str::from_utf8(&bytes).is_ok_and(|text| ron::from_str::<AssetMeta>(text.trim_start_matches('\u{feff}'))
+            .is_ok_and(|meta| meta.importer == ImporterKind::Sprite)) {
+            textures.insert(source.to_owned(), cooked);
+        }
+    }
+    let mut assets = VfsSpriteAssets::from_vfs(vfs, textures, decode_texture)?;
+    references.into_iter().map(|reference| {
+        let sprite = assets.resolve(renderer, &reference)?;
+        renderer.bind_sprite_asset(sprite);
+        Ok((reference, sprite.texture))
+    }).collect()
+}
+
+fn decode_texture(bytes: &[u8]) -> Result<CookedTexture, AssetError> {
+    if bytes.starts_with(b"MECOOK2R") { return me_asset::decode_cooked_texture_bytes(bytes); }
+    let image = image::load_from_memory(bytes)?.into_rgba8();
+    let (width, height) = image.dimensions();
+    let data = image.into_raw();
+    let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("Sprite exceeds RGBA8 buffer length".into()))?;
+    Ok(CookedTexture { width, height, format: CookedTextureFormat::Rgba8Srgb,
+        mips: vec![MipSlice { width, height, offset: 0, byte_len }], data })
+}

@@ -70,7 +70,6 @@ impl PlaySession {
         self.slots.get(&(entity, slot_id)).map(|slot| &slot.status)
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub fn initialization_fault(&self) -> Option<&ScriptFault> {
         self.order.iter().filter_map(|key| self.slots.get(key)).find_map(|slot| {
             let origin = slot.status.fault_origin.as_ref()?;
