@@ -20,6 +20,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let mut outlines = Vec::new();
     for (entity, collider, local, world) in query.iter(&app.world) {
         let selected = state.selected == Some(entity);
+        if matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity) { continue; }
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
         let Some(effective) = effective_collider_2d(collider, local, world) else { continue; };

@@ -191,6 +191,7 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
+        crate::polygon_vertices::reconcile(self, app);
     }
 
     pub(crate) fn remember_game_view(&mut self, viewport: CanvasViewport) -> bool {
