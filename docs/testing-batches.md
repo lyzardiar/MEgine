@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 静态网格 LODGroup｜计数夹具与旧档基线（`task_6a27efd2`）
+
+- `75c69eea4` 随 `2e8fc51` 合入。`python -B scripts/generate-static-mesh-lod.py` 退出 0，三档 GLB 及 sidecar 的指纹一致，实有 120／48／12 三角和 360／144／36 索引。LD-01～04 的公式对账为 23 帧、25 个视图样本，覆盖双视口反序、精确阈值、镜像与 Resize。QA 的 `cargo test --locked --offline -q -p me-asset --test static_mesh_lod_fixtures --message-format=short` 退出 0，1 通过、0 失败。 [夹具校验](../tmp/docs-artifacts/static-mesh-lod-group/task_6a27efd2/fixtures.log) · [相机输入](../assets/static-mesh-lod-group/camera-script.json)
+- 历史 BIN 由 `cf3a4ca902a9881d3e0381d671e3e6c7791ff267` 的原归档入口生成，魔数为 `MSCENE41`，与历史 RON 和内建 Cube 的指纹均已复算。`cargo test --locked --offline -q -p me-scene --test lod_legacy41 --message-format=short` 退出 0，1 通过、0 失败。历史 Player 两份报告各有 2 个 Draw，PNG 指纹一致。 [旧档生成与对照](test-records/subtask_81e1a308.md) · [历史 Player 证据](../tmp/docs-artifacts/static-mesh-lod-group/subtask_81e1a308/)
+- 实际 DrawIndexed、CSM、冻结回放及旧档同宿主画面对照未执行，交 `task_8737babd` 按同提交双端候选运行 LD-01～07。 [LODGroup §4～5](designs/static-mesh-lod-group.md#4-可执行双端真值)
+
 ## Canvas 内联精灵｜Release 双端与 Windows 独立包（`task_57e18577`）
 
 - 冻结 Windows x64 Release Editor／Player／CLI 源码 `3e7508a`。已合入的候选和补验记录为 `task_b2d047ea`／`1471586`、`task_e2e29152`／`e30740f`、`task_c7c42c8f`／`02b5355` 和 `task_a4087fad`／`a8ea443`。总验收记录 `45d6b27` 已由 `73d0eca` 合入。三程序、夹具及编译配置见 [冻结候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_b2d047ea/release-3e7508a/candidate.json)。
