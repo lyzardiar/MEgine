@@ -14,6 +14,67 @@ pub(crate) fn stage_web_package<E: From<String>>(output: &Path, publish: impl Fn
     assemble(output, publish, true)
 }
 
+#[cfg(any(has_android_apk, test))]
+pub(crate) fn stage_android_package<E: From<String>>(output: &Path, assemble: impl FnOnce(&Path) -> Result<PathBuf, E>) -> Result<PathBuf, E> {
+    #[derive(Deserialize)]
+    struct PreviousAndroid { target: String, apk_file: String }
+    let parent = output.parent().expect("resolved output has a parent");
+    let at_output = |error: std::io::Error| format!("{}: {error}", output.display());
+    fs::create_dir_all(parent).map_err(at_output)?;
+    let stage = StagingDir::new(parent).map_err(|error| error.to_string())?;
+    let manifest = assemble(stage.path())?;
+    let relative = manifest.strip_prefix(stage.path()).map_err(|error| error.to_string())?.to_owned();
+    match fs::symlink_metadata(output) {
+        Err(error) if error.kind() == ErrorKind::NotFound => stage.publish(output).map_err(|error| error.to_string())?,
+        Err(error) => return Err(at_output(error).into()),
+        Ok(meta) if meta.is_dir() && !reparse(&meta) => {
+            if fs::read_dir(output).map_err(at_output)?.next().is_some() {
+                let existing = regular_source(output, &relative)?.ok_or_else(|| format!("{}: expected an existing Android package", output.display()))?;
+                let old: PreviousAndroid = serde_json::from_slice(&fs::read(existing).map_err(at_output)?).map_err(|error| error.to_string())?;
+                let apk = relative_path(Path::new(&old.apk_file)).map_err(|error| error.to_string())?;
+                if old.target != "android-apk" || apk.components().count() != 1 || apk.extension().is_none_or(|ext| ext != "apk") {
+                    return Err(format!("{}: invalid previous Android package manifest", output.display()).into());
+                }
+                preserve_web_files(output, output, stage.path(), &std::collections::BTreeSet::from([apk, relative.clone()]))?;
+            }
+            replace_output(output, parent, stage)?;
+        }
+        Ok(_) => return Err(format!("{}: expected a regular package output directory", output.display()).into()),
+    }
+    Ok(output.join(relative))
+}
+
+#[cfg(test)]
+#[test]
+fn android_package_replaces_only_previous_package_after_assembly_succeeds() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&base).unwrap();
+    let root = StagingDir::new(&base).unwrap();
+    let out = root.path().join("APK");
+    fs::create_dir(&out).unwrap();
+    let manifest = "mengine-android-manifest.json";
+    fs::write(out.join(manifest), r#"{"target":"android-apk","apk_file":"old.apk"}"#).unwrap();
+    fs::write(out.join("old.apk"), b"previous APK").unwrap();
+    fs::write(out.join("keep.txt"), b"unrelated file").unwrap();
+    let failed: Result<_, String> = stage_android_package(&out, |stage| {
+        fs::write(stage.join("broken.apk"), b"unsigned").unwrap();
+        Err("failed signing".into())
+    });
+    assert_eq!(failed.unwrap_err(), "failed signing");
+    assert_eq!(fs::read(out.join("old.apk")).unwrap(), b"previous APK");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    let published = stage_android_package(&out, |stage| -> Result<_, String> {
+        fs::write(stage.join("new.apk"), b"signed APK").unwrap();
+        let path = stage.join(manifest);
+        fs::write(&path, r#"{"target":"android-apk","apk_file":"new.apk"}"#).unwrap();
+        Ok(path)
+    }).unwrap();
+    assert_eq!(published, out.join(manifest));
+    assert_eq!(fs::read(out.join("new.apk")).unwrap(), b"signed APK");
+    assert_eq!(fs::read(out.join("keep.txt")).unwrap(), b"unrelated file");
+    assert!(!out.join("old.apk").exists());
+}
+
 fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), E>, replace_web: bool) -> Result<(CookSummary, PathBuf), E> {
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
@@ -50,6 +111,11 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
         obsolete_fonts(output, stage.path(), manifest)?;
         preserve_web_files(output, output, stage.path(), &files)?;
     }
+    replace_output(output, parent, stage)
+}
+
+fn replace_output(output: &Path, parent: &Path, stage: StagingDir) -> Result<(), String> {
+    let at_output = |error: std::io::Error| format!("{}: {error}", output.display());
     let backup = StagingDir::new(parent).map_err(|error| error.to_string())?;
     let previous = backup.path().join("previous");
     fs::rename(output, &previous).map_err(at_output)?;

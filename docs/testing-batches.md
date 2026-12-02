@@ -5561,3 +5561,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## Android CLI 与动画事件载荷（`subtask_9b35278d`）
+
+- 范围为 `crates/me-cli/src/{android_build*,android_payload*,export.rs,main.rs,package_output.rs,build_cmd.rs,web_*.rs,sprite_normals/}`、CLI 定向测试及现有脚本解析依赖登记。Android 四个别名共用参数校验，启用场景和动画／脚本依赖只读预检通过后才调用打包组的 `android_apk::preflight_for_project`。随后用 `Library/AndroidCache` 暂存 `assets/mengine`，将已验证参数和载荷交给签名组装接口，在同卷事务中发布。
+- 从 `58cc7e0` 复用 Timeline／Animator 可达闭包语义，按 `2b0d06e` 的事件隔离真值覆盖未绑定槽。跟踪源字节、侧车、脚本相对依赖、兜底字体、原始 RGBA8 Sprite 与图集页，按 VFS 路径写入 BLAKE3 索引。过时 Android 脚手架的粒子和法线覆盖转入 `android_payload/tests.rs`。
+- 本轮验证命令为 `cargo check --locked -p me-cli --message-format=short`、`cargo test --locked -q -p me-cli --bin me-cli android_` 与 `python -B scripts/check-arch.py`。测试夹具在 `tmp/docs-artifacts/` 下使用自动清理的临时目录。双端 Release、设备安装和首帧归并后验证。
+- 本轮定向测试与打包组模块联编，4/4 通过。覆盖别名和 ABI 排序、逐文件原字节与摘要、损坏资产退出 3 和发布失败保留旧 APK。架构检查通过，保留基线 19 项行数软警告。
+- Android 音频待接入原始 Cook 编码。现有 `cook_audio` 写 `MECOOK02`，启动校验要求 `MECOOK2R`。在工具链预检通过的环境执行 `me-cli build <含有效WAV和AudioSource的工程> --target android-apk --debug --out <工程外目录>` 会在暂存阶段报 `AssetCookFailed` 并退出 3。桌面音频继续使用现有封装。

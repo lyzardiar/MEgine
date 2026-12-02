@@ -36,7 +36,16 @@ pub(crate) struct ScenePlan {
 
 impl ScenePlan {
     pub(crate) fn read(root: &Path, scene_override: Option<&Path>) -> Result<Self, WebBuildError> {
+        Self::read_for(root, scene_override, false)
+    }
+
+    pub(crate) fn read_android(root: &Path, scene_override: Option<&Path>) -> Result<Self, WebBuildError> {
+        Self::read_for(root, scene_override, true)
+    }
+
+    fn read_for(root: &Path, scene_override: Option<&Path>, android: bool) -> Result<Self, WebBuildError> {
         let manifest = root.join(PROJECT_FILE);
+        if android && fs::symlink_metadata(&manifest).is_ok() { contained_file(root, Path::new(PROJECT_FILE), "ProjectManifestInvalid").map_err(path_error)?; }
         let (mut project, settings) = if manifest.is_file() {
             let project = Project::open(root).map_err(scene_error)?;
             let text = fs::read_to_string(&manifest).map_err(scene_error)?;
@@ -47,7 +56,8 @@ impl ScenePlan {
             let mut startup = mount.strip_prefix(root).expect("asset mount in root").join("scenes/Main.mscene.ron");
             if !root.join(&startup).is_file() { startup.set_extension("bin"); }
             let project = ProjectManifest { schema_version: SCHEMA_VERSION, name: root.file_name().unwrap_or_default().to_string_lossy().into(),
-                engine_version: ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: slash(&startup), script_entry: String::new() };
+                engine_version: ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: slash(&startup),
+                script_entry: if android { me_project::conventional_script_entry(root).unwrap_or_default() } else { String::new() } };
             (project, None)
         };
         if !project.script_entry.is_empty() {
@@ -79,6 +89,7 @@ impl ScenePlan {
         let startup = if let Some(request) = scene_override {
             let normalized = web_path(request)?;
             if !scenes.iter().any(|scene| scene.path == normalized) {
+                if android { return Err(WebBuildError::scene("NoEnabledStartupScene", format!("startup override is not enabled: {}", normalized.display()))); }
                 let scene = checked_scene(root, &normalized, None, None)?;
                 if !guids.insert(scene.guid) || !paths.insert(bundle_path(&scene.path)) {
                     return Err(WebBuildError::scene("SceneGuidMismatch", format!("duplicate override: {}", scene.path.display())));
@@ -95,6 +106,41 @@ impl ScenePlan {
     pub(crate) fn source_paths(&self) -> Vec<PathBuf> { self.scenes.iter().map(|scene| scene.path.clone()).collect() }
     pub(crate) fn startup(&self) -> &Path { &self.startup }
     pub(crate) fn script_entry(&self) -> &str { &self.project.script_entry }
+    pub(crate) fn project_name(&self) -> &str { &self.project.name }
+    pub(crate) fn assets(&self) -> impl Iterator<Item = &me_scene::SceneAsset> { self.scenes.iter().map(|scene| &scene.asset) }
+
+    #[cfg(has_android_apk)]
+    pub(crate) fn android_scenes(&self) -> impl Iterator<Item = (u32, AssetGuid, String, String)> + '_ {
+        self.scenes.iter().map(|scene| (scene.build_index.expect("enabled Android scene"), scene.guid, slash(&scene.path), slash(&bundle_path(&scene.path))))
+    }
+
+    #[cfg(has_android_apk)]
+    pub(crate) fn startup_build_index(&self) -> Option<u32> { self.scenes.iter().find(|scene| scene.path == self.startup).and_then(|scene| scene.build_index) }
+
+    #[cfg_attr(not(any(has_android_apk, test)), allow(dead_code))]
+    pub(crate) fn archive_android(&mut self, stage: &Path, texture_payload: BTreeMap<String, String>) -> Result<String, WebBuildError> {
+        #[derive(Serialize)]
+        struct Scene { build_index: u32, guid: AssetGuid, short_name: String, source_path: String, bundle_path: String }
+        #[derive(Serialize)]
+        struct Manifest { schema_version: u32, target: &'static str, startup_scene: String, scenes: Vec<Scene>, texture_payload: BTreeMap<String, String> }
+        let mut scenes = Vec::new();
+        for scene in &self.scenes {
+            let archived = bundle_path(&scene.path);
+            let target = stage.join(&archived);
+            fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
+            me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
+            fs::write(stage.join(AssetMeta::sidecar_path(&scene.path)), &scene.sidecar).map_err(WebBuildError::io)?;
+            scenes.push(Scene { build_index: scene.build_index.expect("enabled Android scene"), guid: scene.guid,
+                short_name: scene_short_name(&scene.path),
+                source_path: slash(&scene.path), bundle_path: slash(&archived) });
+        }
+        let startup_scene = slash(&bundle_path(&self.startup));
+        self.project.startup_scene.clone_from(&startup_scene);
+        me_project::atomic_ron(&stage.join(PROJECT_FILE), &self.project, false).map_err(WebBuildError::io)?;
+        let manifest = Manifest { schema_version: 1, target: "android-apk", startup_scene: startup_scene.clone(), scenes, texture_payload };
+        me_project::atomic_ron(&stage.join("build-manifest.ron"), &manifest, false).map_err(WebBuildError::io)?;
+        Ok(startup_scene)
+    }
 
     pub(crate) fn archive(&mut self, root: &Path, stage: &Path, profile: Profile) -> Result<(), WebBuildError> {
         for scene in &self.scenes {
@@ -218,6 +264,8 @@ fn web_path(path: &Path) -> Result<PathBuf, WebBuildError> {
 }
 
 fn bundle_path(path: &Path) -> PathBuf { path.with_extension("bin") }
+#[cfg_attr(not(any(has_android_apk, test)), allow(dead_code))]
+fn scene_short_name(path: &Path) -> String { path.file_name().unwrap_or_default().to_string_lossy().split(".mscene").next().unwrap_or_default().into() }
 pub(crate) fn slash(path: &Path) -> String { path.to_string_lossy().replace('\\', "/") }
 fn scene_error(error: impl std::fmt::Display) -> WebBuildError { WebBuildError::scene("SceneCorruptOrUnsupported", error.to_string()) }
 fn path_error(error: me_project::ProjectError) -> WebBuildError { WebBuildError::scene(error.code.as_str(), error.message.clone()) }

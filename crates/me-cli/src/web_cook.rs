@@ -1,8 +1,12 @@
-//! Web-only RGBA8 cache and package payload.
+//! Raw RGBA8 cache and VFS package payload shared by Web and Android.
 use std::{fs, path::{Path, PathBuf}};
 
 pub(crate) fn web_cache_root(project: &Path) -> Result<PathBuf, String> {
-    let cache = project.join("Library/WebCache");
+    raw_cache_root(project, "WebCache")
+}
+
+pub(crate) fn raw_cache_root(project: &Path, name: &str) -> Result<PathBuf, String> {
+    let cache = project.join("Library").join(name);
     for directory in [project.join("Library"), cache.clone(), cache.join("sprite-atlas")] {
         if fs::symlink_metadata(&directory).is_ok_and(|meta| !meta.is_dir() || crate::font_pack::reparse(&meta)) {
             return Err(format!("{}: expected a regular cache directory", directory.display()));
@@ -21,7 +25,7 @@ pub(crate) fn stage_sprite(cache: &me_asset::CookCache, output: &Path, source: &
         me_asset::cook_texture_rgba8(cache, key, image.width(), image.height(), &image, srgb, false).map_err(|error| error.to_string())?;
     }
     let data = fs::read(&path).map_err(|error| error.to_string())?;
-    if !data.starts_with(b"MECOOK2R") { return Err(format!("{}: expected a raw Web texture", path.display())); }
+    if !data.starts_with(b"MECOOK2R") { return Err(format!("{}: expected a raw RGBA8 texture", path.display())); }
     me_asset::decode_cooked_texture_bytes(&data).map_err(|error| error.to_string())?;
     let hex = key.hex();
     let relative = format!("Library/Cache/{}/{}.mcook", &hex[..2], hex);

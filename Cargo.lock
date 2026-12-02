@@ -1833,6 +1833,8 @@ dependencies = [
  "tiny_http",
  "tracing",
  "tracing-subscriber",
+ "tree-sitter",
+ "tree-sitter-javascript",
 ]
 
 [[package]]
