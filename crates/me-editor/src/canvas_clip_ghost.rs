@@ -87,7 +87,7 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
                     if !image_affected { view_clips.pop(); }
                 } else if let Some(clip) = intersect_rect(fragment, bounds) {
                     let quad = make(Some(xywh(clip)));
-                    if command.sectors.is_some() {
+                    if command.sectors.is_some() || matches!(command.primitive, CanvasPrimitive::Text { .. }) {
                         let target = frame.root(node.canvas).unwrap().layout.viewport.target_size;
                         command.project_quad(quad, Mat4::IDENTITY, OrderedQuadSpace::Screen(target).view_proj(), &[], Some(xywh(clip)),
                             |quad| out.push(OrderedPrimitive::Projected(quad)));
@@ -105,11 +105,11 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
                 emit(command.rect, &mut |clip| sprite.isolate_sampling(OrderedQuad::sprite(rect, sprite.uv_for_source(source), command.color, sprite.texture, sprite.filter, clip), source, sample)),
             CanvasPrimitive::MissingSprite => emit(command.rect, &mut |clip| OrderedQuad::solid(rect, [0.85, 0.15, 0.7, 0.25], 0.0, clip)),
             CanvasPrimitive::Text { .. } => {
-                frame.emit_command_text(resources.gpu, resources.atlas, &command, &mut glyphs);
-                for glyph in glyphs.drain(..) {
-                    let [x, y, width, height] = glyph.bounds;
-                    emit(UiRect { x, y, width, height }, &mut |clip| OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip));
-                }
+                frame.emit_command_text_quads(world, resources.gpu, resources.atlas, &command, &mut glyphs, |quad| {
+                    if let Some([x, y, right, bottom]) = quad.canvas_coverage_bounds() {
+                        emit(UiRect { x, y, width: right - x, height: bottom - y }, &mut |_| quad);
+                    }
+                });
             }
         }
     }

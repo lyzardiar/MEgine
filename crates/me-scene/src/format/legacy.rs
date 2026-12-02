@@ -69,7 +69,7 @@ pub(super) use v29::decode_bin_v29;
 pub(super) use v30::{decode_bin_v30, decode_bin_v31_particles};
 pub(super) use v31::{decode_bin_v31_canvas, decode_bin_v32, decode_bin_v33};
 mod v33;
-pub(super) use v33::{decode_bin_v34, decode_bin_v35};
+pub(super) use v33::{decode_bin_v34, decode_bin_v35, decode_bin_v37};
 pub(super) use v36::decode_bin_v36;
 
 #[derive(Archive, Deserialize, Serialize)]

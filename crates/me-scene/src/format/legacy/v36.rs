@@ -1,6 +1,7 @@
 //! Frozen MSCENE36 scene and entity layout, including polygon colliders and Canvas text links.
 
 use crate::format::*;
+use super::v33::TextV36;
 use rkyv::rancor::Error;
 
 #[derive(Archive, RkyvDeserialize, RkyvSerialize)]
@@ -26,7 +27,7 @@ struct EntityV36 {
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<TextV36>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
@@ -86,7 +87,7 @@ fn camera_stack_migrates_mscene36_with_polygon_particles_and_text_links() {
     let historical = SceneV36 {
         schema_version: 36, name: "MSCENE36 text link witness".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![EntityV36 { stable_id: 10, collider_2d: Some(polygon.clone()), particle_system_2d: Some(particle.clone()),
-            ui_text: Some(text.clone()), ui_text_links: Some(links.clone()), ..Default::default() },
+            ui_text: Some(text.clone().into()), ui_text_links: Some(links.clone()), ..Default::default() },
             EntityV36 { stable_id: 20, particle_system_2d: Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), ..Default::default() }],
     };
     let mut bytes = b"MSCENE36".to_vec();
@@ -137,7 +138,7 @@ pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_button: row.ui_button,

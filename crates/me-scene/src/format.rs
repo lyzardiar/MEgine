@@ -84,6 +84,8 @@ mod canvas_mask_tests;
 #[cfg(test)]
 mod canvas_text_links_tests;
 #[cfg(test)]
+mod canvas_inline_sprites_tests;
+#[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
@@ -135,7 +137,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 37;
+pub const SCENE_SCHEMA_VERSION: u32 = 38;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
