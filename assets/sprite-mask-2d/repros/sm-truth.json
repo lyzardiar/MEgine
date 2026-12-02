@@ -1,0 +1,2090 @@
+{
+  "schema_version": 1,
+  "source_guid": "398417ba-5867-5304-9d7d-4254a7d51f6c",
+  "resolutions": [
+    [
+      320,
+      180
+    ],
+    [
+      640,
+      360
+    ]
+  ],
+  "pixel_mapping_640": "2 * p + 1",
+  "max_cross_runtime_lsb": 1,
+  "cases": {
+    "SM-01": {
+      "scene": "Range",
+      "steps": [
+        {
+          "checkpoint": "VisibleInside--3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleInside--2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleInside-+0",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              0
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleInside-+2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleInside-+3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleOutside--3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleOutside--2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleOutside-+0",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              0
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleOutside-+2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "VisibleOutside-+3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "None--3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "None"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "None--2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "None"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              -2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "None-+0",
+          "actions": [
+            [
+              "mode",
+              21,
+              "None"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              0
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "None-+2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "None"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "None-+3",
+          "actions": [
+            [
+              "mode",
+              21,
+              "None"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cross-Background-+1",
+          "actions": [
+            [
+              "range",
+              11,
+              [
+                "Background",
+                2
+              ],
+              [
+                "Gameplay",
+                -2
+              ]
+            ],
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Background",
+              1
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cross-Background-+2",
+          "actions": [
+            [
+              "range",
+              11,
+              [
+                "Background",
+                2
+              ],
+              [
+                "Gameplay",
+                -2
+              ]
+            ],
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Background",
+              2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cross-Default-+3",
+          "actions": [
+            [
+              "range",
+              11,
+              [
+                "Background",
+                2
+              ],
+              [
+                "Gameplay",
+                -2
+              ]
+            ],
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Default",
+              3
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cross-Gameplay--2",
+          "actions": [
+            [
+              "range",
+              11,
+              [
+                "Background",
+                2
+              ],
+              [
+                "Gameplay",
+                -2
+              ]
+            ],
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Gameplay",
+              -2
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cross-Gameplay--1",
+          "actions": [
+            [
+              "range",
+              11,
+              [
+                "Background",
+                2
+              ],
+              [
+                "Gameplay",
+                -2
+              ]
+            ],
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "order",
+              21,
+              "Gameplay",
+              -1
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "SM-02": {
+      "scene": "Ties",
+      "steps": [
+        {
+          "checkpoint": "red-later",
+          "actions": [],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                255,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                54,
+                48
+              ],
+              "rgba": [
+                255,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "winner": {
+            "xy": [
+              54,
+              48
+            ],
+            "entity": 12
+          }
+        },
+        {
+          "checkpoint": "green-later",
+          "actions": [
+            [
+              "siblings",
+              22,
+              21
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                54,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "m1-later",
+          "actions": [
+            [
+              "siblings",
+              12,
+              11
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                54,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ],
+          "winner": {
+            "xy": [
+              54,
+              48
+            ],
+            "entity": 11
+          },
+          "same_full_frame_as": "green-later"
+        }
+      ]
+    },
+    "SM-03": {
+      "scene": "Overlap",
+      "steps": [
+        {
+          "checkpoint": "inside",
+          "actions": [],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "outside",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleOutside"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "disable-m2",
+          "actions": [
+            [
+              "mode",
+              21,
+              "VisibleInside"
+            ],
+            [
+              "enabled",
+              12,
+              false
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cutoff-zero",
+          "actions": [
+            [
+              "cutoff",
+              11,
+              0.0
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "cutoff-128",
+          "actions": [
+            [
+              "open",
+              "Threshold"
+            ],
+            [
+              "cutoff",
+              11,
+              0.5019607843137255
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                36,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                44,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                52,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                60,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "SM-04": {
+      "scene": "Mirror",
+      "steps": [
+        {
+          "checkpoint": "left",
+          "actions": [],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                56,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "flip-x",
+          "actions": [
+            [
+              "flip",
+              11,
+              true,
+              false
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                56,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "double-x",
+          "actions": [
+            [
+              "scale",
+              11,
+              [
+                -1.0,
+                1.0,
+                1.0
+              ]
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                56,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "top",
+          "actions": [
+            [
+              "open",
+              "Mirror"
+            ],
+            [
+              "slice",
+              11,
+              5
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                40,
+                56
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "flip-y",
+          "actions": [
+            [
+              "flip",
+              11,
+              false,
+              true
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                40,
+                56
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "rotate-ccw",
+          "actions": [
+            [
+              "open",
+              "Mirror"
+            ],
+            [
+              "rotation_z",
+              11,
+              90.0
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                40,
+                56
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ]
+        },
+        {
+          "checkpoint": "sliced",
+          "actions": [
+            [
+              "open",
+              "Mirror"
+            ],
+            [
+              "active",
+              21,
+              false
+            ],
+            [
+              "active",
+              22,
+              true
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                56,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "receiver_stencil_writes": 0
+        },
+        {
+          "checkpoint": "tiled",
+          "actions": [
+            [
+              "active",
+              22,
+              false
+            ],
+            [
+              "active",
+              23,
+              true
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                56,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "receiver_stencil_writes": 0
+        },
+        {
+          "checkpoint": "skinned",
+          "actions": [
+            [
+              "adapt_existing_receiver",
+              "assets/sprite-skinning-2d/scenes/Bend.mscene.ron"
+            ]
+          ],
+          "pixels": [],
+          "require_color_clipping": true,
+          "receiver_stencil_writes": 0
+        }
+      ]
+    },
+    "SM-05": {
+      "scene": "Overlap",
+      "steps": [
+        {
+          "checkpoint": "freeze",
+          "actions": [
+            [
+              "freeze_capture"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "page": 0,
+          "slice_ids": [
+            1,
+            2
+          ]
+        },
+        {
+          "checkpoint": "repacked",
+          "actions": [
+            [
+              "mutate",
+              "repack"
+            ],
+            [
+              "bake"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "page": 1,
+          "same_full_frame_as": "freeze",
+          "frozen_replay_same_as": "freeze",
+          "required_resource_fields": [
+            "guid",
+            "slice_id",
+            "page",
+            "generation",
+            "sha256"
+          ]
+        },
+        {
+          "checkpoint": "source-fallback",
+          "actions": [
+            [
+              "mutate",
+              "atlas-page"
+            ],
+            [
+              "refresh"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "same_full_frame_as": "freeze",
+          "resource_state": "SourceFallback"
+        },
+        {
+          "checkpoint": "missing-m2",
+          "actions": [
+            [
+              "mutate",
+              "remove-m2"
+            ],
+            [
+              "refresh"
+            ],
+            [
+              "refresh"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "invalid_mask": 12,
+          "matching_diagnostic_count": 1
+        },
+        {
+          "checkpoint": "restore-m2",
+          "actions": [
+            [
+              "mutate",
+              "restore"
+            ],
+            [
+              "refresh"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                50,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                58,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                70,
+                48
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                82,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "same_full_frame_as": "freeze",
+          "restored_identity": [
+            "398417ba-5867-5304-9d7d-4254a7d51f6c",
+            2
+          ]
+        }
+      ]
+    },
+    "SM-06": {
+      "scene": "Mixed",
+      "steps": [
+        {
+          "checkpoint": "masked-lit-and-replay",
+          "actions": [
+            [
+              "fixed_tick",
+              2
+            ],
+            [
+              "freeze_capture"
+            ],
+            [
+              "replay_final"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                46,
+                48
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                40,
+                100
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                46,
+                108
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "replay_full_frame_max_lsb": 0,
+          "required_streams": [
+            "WorldSpriteMask",
+            "Sprite",
+            "Tilemap",
+            "Particle",
+            "Canvas"
+          ],
+          "lit_receiver": 21,
+          "control_receiver": 22,
+          "control_xy": [
+            40,
+            40
+          ],
+          "control_nonzero": true,
+          "control_max_lsb": 1,
+          "same_tick_control_actions": [
+            [
+              "active",
+              21,
+              false
+            ],
+            [
+              "active",
+              22,
+              true
+            ]
+          ],
+          "unchanged_control_fields": [
+            "light_sorting_layer_rank",
+            "normal_binding",
+            "hard_shadow_count"
+          ],
+          "require_normal": true,
+          "minimum_shadow_count": 1
+        }
+      ]
+    },
+    "SM-07": {
+      "scene": "Legacy",
+      "steps": [
+        {
+          "checkpoint": "legacy",
+          "actions": [],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            }
+          ],
+          "old_schema": 33,
+          "world_mask_events": 0,
+          "world_mask_attachments": 0,
+          "unchanged_against_baseline": true
+        },
+        {
+          "checkpoint": "mixed-canvas",
+          "actions": [
+            [
+              "open",
+              "Mixed"
+            ],
+            [
+              "fixed_tick",
+              2
+            ],
+            [
+              "freeze_capture"
+            ]
+          ],
+          "pixels": [
+            {
+              "xy": [
+                40,
+                100
+              ],
+              "rgba": [
+                0,
+                255,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                46,
+                108
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "canvas_replay_reference": [
+            "IM-06",
+            "IM-12",
+            "CGE-UE-06/task_b6c4a67f"
+          ],
+          "canvas_pixels": [
+            {
+              "xy": [
+                236,
+                40
+              ],
+              "rgba": [
+                0,
+                255,
+                255,
+                255
+              ]
+            },
+            {
+              "xy": [
+                226,
+                40
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            },
+            {
+              "xy": [
+                244,
+                50
+              ],
+              "rgba": [
+                0,
+                0,
+                0,
+                255
+              ]
+            }
+          ],
+          "canvas_stencil_depth": [
+            0,
+            1,
+            2,
+            1,
+            0
+          ],
+          "canvas_effect_stencil_writes": 0,
+          "require_distinct_stencil_lifetimes": true
+        }
+      ]
+    }
+  }
+}
