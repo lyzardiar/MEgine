@@ -54,7 +54,7 @@ fn reference(form: &mut Form<'_>, slot: Slot, name: &str, editable: bool) -> Res
     tree.add_child(form.body, group);
     let row = kit::row(tree, format!("{id}::PickRow"), 24.0, 4.0, [0.0; 2]);
     let label = kit::text(tree, format!("{id}::Label"), name, 11.0, pk::MUTED, FontKind::Sans, if narrow { None } else { Some((inner - 4.0) * 0.38) });
-    tree.get_mut(label).unwrap().style.height = Some(16.0);
+    tree.set_style(label, UiStyle { height: Some(16.0), ..tree.get(label).unwrap().style });
     if narrow {
         tree.add_child(group, label);
         spacer(tree, group, id, "PickGap", 2.0);
@@ -151,10 +151,7 @@ fn spacer(tree: &mut UiTree, parent: UiNodeId, id: &str, name: &str, height: f32
 fn diagnostic(tree: &mut UiTree, group: UiNodeId, id: &str, message: &str, width: f32) {
     let wrapped = wrap(message, (width - 8.0).max(12.0));
     let label = kit::text(tree, id, &wrapped, 11.0, AMBER, FontKind::Sans, None);
-    let node = tree.get_mut(label).unwrap();
-    node.style.width = None;
-    node.style.height = Some(wrapped.lines().count() as f32 * 16.0);
-    node.style.ellipsis = false;
+    tree.set_style(label, UiStyle { width: None, height: Some(wrapped.lines().count() as f32 * 16.0), ellipsis: false, ..tree.get(label).unwrap().style });
     tree.add_child(group, label);
 }
 

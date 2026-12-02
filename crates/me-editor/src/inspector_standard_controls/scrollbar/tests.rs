@@ -83,6 +83,7 @@ fn narrow_slots_hit_their_own_centers_and_keep_repair_actions() {
     assert_eq!(label(&missing, "Slot_ScrollbarScrollRect::lbl"), "Missing(#57)");
     let diagnostic = label(&missing, "Slot_ScrollbarScrollRect::Diagnostic");
     assert!(diagnostic.lines().count() > 1 && diagnostic.contains("#57") && diagnostic.contains("Clear."));
+    assert_eq!(rect(&missing, "Slot_ScrollbarScrollRect::Diagnostic").height, diagnostic.lines().count() as f32 * 16.0);
     assert_ne!(hit(&missing, LOCATE), LOCATE);
     assert_eq!(hit(&missing, CLEAR), CLEAR);
 }
