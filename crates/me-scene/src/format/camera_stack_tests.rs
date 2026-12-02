@@ -88,8 +88,12 @@ fn camera_stack_delete_undo_redo_only_rebinds_rows_detached_by_the_transaction()
     let mut log = TransactionLog::default();
     log.apply(&mut world, op(SceneOp::Despawn { entity_bits: target.to_bits() })).unwrap();
     assert_eq!(stack(&world, owner).overlays[1].camera, Runtime::Missing(20));
-    let replacement = world.spawn((LocalTransform::IDENTITY, camera(), SceneName("Camera".into()))).id();
-    assert_eq!(replacement.index(), target.index());
+    // Bevy batches freed IDs before making them available to the allocator.
+    let placeholders: Vec<_> = (0..256).map(|_| world.spawn_empty().id()).collect();
+    for placeholder in placeholders { world.despawn(placeholder); }
+    let replacement = (0..256).map(|_| world.spawn_empty().id()).find(|entity| entity.index() == target.index())
+        .expect("allocator reused the deleted camera index");
+    world.entity_mut(replacement).insert((LocalTransform::IDENTITY, camera(), SceneName("Camera".into())));
     assert_ne!(replacement, target);
     let saved = capture_scene_document(&mut world, "Missing");
     assert_eq!(saved.entities.iter().find(|row| row.stable_id == 10).unwrap().camera_stack_2d.as_ref().unwrap().overlays[1].camera, Disk::Missing(20));
