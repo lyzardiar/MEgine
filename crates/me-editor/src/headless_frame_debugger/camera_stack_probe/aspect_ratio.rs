@@ -80,7 +80,8 @@ fn verify(project: &Path, scene: &str, script: &Path, output: &Path, no_timestam
         frames.push(row);
     }
     let report = output.join("frames.json");
-    let document = json!({"schema_version": 1, "host": "editor", "adapter": crate::gpu_label(&editor.gpu), "frames": frames});
+    let adapter = editor.gpu.adapter.get_info();
+    let document = json!({"schema_version": 1, "host": "editor", "adapter": format!("{:?} \u{b7} {}", adapter.backend, adapter.name), "frames": frames});
     crate::scene_document::atomic_write(&report, &serde_json::to_vec_pretty(&document)?)?;
     println!("AspectRatioFitter Editor Game: {} frames; {}", frames.len(), report.display());
     Ok(())

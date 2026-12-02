@@ -169,8 +169,10 @@ def panel(project, label, mode, *, size=(320, 90), parent_size=(400, 300), scale
         child["layout_element"] = f"(preferred_width: Some(320.0), preferred_height: Some({float(preferred)}))"
     center = rendering != OVERLAY
     entities = base(rendering, scale)
+    # Keep the parent centered initially while putting its local origin at the spec's lower-left corner.
+    origin = tuple(-0.5 * length for length in parent_size)
     entities += [
-        entity(20, "AspectParent", 10, rect_transform=rect(parent_size, anchor=(0.5, 0.5), pivot=(0.5, 0.5)), **parent),
+        entity(20, "AspectParent", 10, rect_transform=rect(parent_size, origin, anchor=(0.5, 0.5)), **parent),
         entity(30, "AspectChild", 20, rect_transform=rect(size, (160, 150), pivot=(0.5, 0.5) if center else (0.25, 0.75), angle=angle),
                aspect_ratio_fitter=aspect(mode), ui_image=image(FILL, True), ui_button=BUTTON, **child),
     ]
