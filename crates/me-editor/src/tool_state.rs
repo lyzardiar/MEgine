@@ -350,6 +350,7 @@ pub enum FocusedInput {
     ProjectSearch,
     ConsoleSearch,
     FrameDebugSearch,
+    FrameDebugGraphSearch,
     TilePaletteSearch,
     TileCreateName,
     RuleTileCreateName,
@@ -379,6 +380,8 @@ pub enum FocusPanel {
 pub(crate) mod frame_debugger_actions;
 #[path = "frame_debugger_panel.rs"]
 pub(crate) mod frame_debugger_panel;
+#[path = "frame_debugger_graph_actions.rs"]
+pub(crate) mod frame_debugger_graph_actions;
 #[path = "frame_debugger_input.rs"]
 mod frame_debugger_input;
 

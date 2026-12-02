@@ -15,6 +15,7 @@ impl EditorInputController {
             if let Some(tree) = tree { crate::script_debug_ui::paused_wheel(tree, state, self.cursor_px, lines); }
             return;
         }
+        if tree.is_some_and(|tree| self.wheel_frame_debugger_graph(tree, delta, state)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if tree.is_some_and(|tree| self.wheel_sprite_preview(tree, state, scroll)) { return; }
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }

@@ -1,7 +1,9 @@
 //! Read-only diagnostics for a successfully compiled render graph.
 
 use super::{CompiledGraph, GraphNodeId, GraphResourceId, RenderGraph, ResourceDesc, other_writers};
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet};
+
+thread_local! { static INSPECTION_COUNT: Cell<u64> = const { Cell::new(0) }; }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphInspection {
@@ -130,8 +132,13 @@ pub struct SlotOccupantSpan {
 }
 
 impl<D> RenderGraph<D> {
+    /// Number of graph inspections on this thread, for synchronous capture verification.
+    #[doc(hidden)]
+    pub fn inspection_count() -> u64 { INSPECTION_COUNT.get() }
+
     /// Export the compiled snapshot for this graph. Supply the result of compiling the current declarations.
     pub fn inspect(&self, compiled: &CompiledGraph) -> GraphInspection {
+        INSPECTION_COUNT.set(INSPECTION_COUNT.get().wrapping_add(1));
         let mut resources: Vec<_> = self.resources.iter().enumerate().map(|(index, resource)| {
             let resource_id = GraphResourceId(index as u32);
             GraphResourceRecord {

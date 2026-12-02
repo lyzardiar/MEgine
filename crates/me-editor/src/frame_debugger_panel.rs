@@ -1,4 +1,5 @@
-use super::frame_debugger_actions::{Attachment, Channel, FrozenCapture, Menu, PREVIEW_VIEW_ID, Pass, PreviewOptions, Report, Stage, Status, Target, Timing};
+use super::frame_debugger_graph_actions::{self as graph_actions, FrameDebuggerGraphUiState, RgFocus, RgView};
+use super::frame_debugger_actions::{Attachment, Channel, FrozenCapture, Menu, PREVIEW_VIEW_ID, Pass, PreviewOptions, RecaptureStep, Report, Stage, Status, Target, Timing};
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk, with_alpha}};
 use me_app::App;
 use me_gpu::wgpu;
@@ -12,18 +13,21 @@ const GREEN: [f32; 4] = hex(0x173326);
 #[path = "frame_debugger_tree.rs"]
 mod event_list;
 use event_list::{event_tree, pass_label};
+#[path = "frame_debugger_graph_panel.rs"]
+mod graph_panel;
 
 pub(crate) struct FrameDebuggerUiState {
     pub(crate) target: Target, pub(crate) status: Status, pub(crate) session: Option<Box<dyn FrozenCapture>>,
     pub(crate) selected: usize, pub(crate) preferred: Attachment, pub(crate) options: PreviewOptions,
     pub(crate) zoom_pixel: bool, pub(crate) pan: [f32; 2], pub(crate) stage: Stage, pub(crate) search: String,
     pub(crate) search_cursor: usize, pub(crate) collapsed: HashSet<usize>, pub(crate) collapsed_submits: HashSet<usize>,
+    pub(crate) graph: FrameDebuggerGraphUiState,
     pub(crate) details: bool, pub(crate) menu: Option<Menu>, pub(crate) target_size: [[u32; 2]; 2],
     pub(crate) left_width: Option<f32>, pub(crate) right_width: Option<f32>,
     pub(crate) tree_scroll: Cell<f32>, pub(crate) tree_max: Cell<f32>, pub(crate) reveal: Cell<bool>,
     pub(crate) details_scroll: Cell<f32>, pub(crate) details_max: Cell<f32>,
     pub(crate) notice: Option<String>, pub(crate) error: Option<String>, pub(crate) auto_paused: bool,
-    pub(super) missed_frames: u8, pub(super) pre_debug_paused: Option<bool>, pub(super) user_overrode_pause: bool, pub(super) recapture: Option<(String, usize)>,
+    pub(super) missed_frames: u8, pub(super) pre_debug_paused: Option<bool>, pub(super) user_overrode_pause: bool, pub(super) recapture: Option<RecaptureStep>,
     pub(crate) preview_dirty: bool, pub(crate) preview: Option<wgpu::TextureView>,
 }
 
@@ -33,6 +37,7 @@ impl Default for FrameDebuggerUiState {
             target: Target::Game, status: Status::Disabled, session: None, selected: 0, preferred: Attachment::Color,
             options: PreviewOptions { depth_range: [0.0, 1.0], ..Default::default() },
             zoom_pixel: false, pan: [0.0; 2], stage: Stage::All, search: String::new(), search_cursor: 0,
+            graph: FrameDebuggerGraphUiState::default(),
             collapsed: HashSet::new(), collapsed_submits: HashSet::new(), details: false, menu: None, target_size: [[0; 2]; 2],
             left_width: None, right_width: None, tree_scroll: Cell::new(0.0), tree_max: Cell::new(0.0), reveal: Cell::new(false),
             details_scroll: Cell::new(0.0), details_max: Cell::new(0.0), notice: None, error: None, auto_paused: false,
@@ -104,12 +109,13 @@ fn target_menu(tree: &mut UiTree, anchor: UiNodeId, state: &EditorState, menu: M
     }
 }
 
-fn badge(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, bg: [f32; 4], fg: [f32; 4]) {
+fn badge(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, bg: [f32; 4], fg: [f32; 4]) -> UiNodeId {
     let pill = node(tree, parent, id, UiStyle { width: Some(width), height: Some(22.0), flex_shrink: 0.0, fill_color: bg, corner_radius: 4.0,
         align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default() });
     let label = tree.spawn(format!("{id}::Label"), WidgetKind::Label { text: text.into(), font_size: 10.5 },
         UiStyle { width: Some((width - 6.0).max(1.0)), height: Some(20.0), font: FontKind::Mono, text_color: fg, text_align: me_ui::TextAlign::Center, ellipsis: true, ..Default::default() });
     tree.add_child(pill, label);
+    pill
 }
 
 fn toolbar(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) -> f32 {
@@ -162,8 +168,10 @@ fn transport(tree: &mut UiTree, row: UiNodeId, state: &EditorState, wide: bool) 
     for (id, label) in [("Btn_FdStepNext", "►"), ("Btn_FdStepLast", "►|")] {
         button(tree, row, id, label, 24.0, enabled(frozen && fd.selected < fd.last()), state);
     }
-    let label = if !frozen { "— / —".into() } else if wide { format!("Event {} / {}", fd.selected, fd.last()) } else { format!("#{}/{}", fd.selected, fd.last()) };
-    badge(tree, row, "Lbl_FdStepCounter", &label, if wide { 92.0 } else { 58.0 }, CARD, pk::INFO);
+    let jumped = !wide && fd.graph.jumped_event == Some(fd.selected);
+    let label = if !frozen { "— / —".into() } else if jumped { format!("Event #{}", fd.selected) }
+        else if wide { format!("Event {} / {}", fd.selected, fd.last()) } else { format!("#{}/{}", fd.selected, fd.last()) };
+    badge(tree, row, "Lbl_FdStepCounter", &label, if wide { 92.0 } else if jumped { 76.0 } else { 58.0 }, CARD, pk::INFO);
 }
 
 fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h: f32) {
@@ -203,9 +211,11 @@ fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h
     }
 }
 
-fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Report, w: f32, h: f32) {
+fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Report, w: f32, h: f32, mode: Option<bool>) {
     let fd = &state.tools.frame_dbg;
     let pane = node(tree, parent, "FdPreviewPane", UiStyle { width: Some(w), height: Some(h), clip_children: true, gap: 0.0, ..Default::default() });
+    if let Some(split) = mode { graph_panel::center_bar(tree, pane, state, w, split); }
+    let h = (h - if mode.is_some() { 26.0 } else { 0.0 }).max(0.0);
     let directional = fd.attachment(Attachment::Basis0).is_some();
     if directional {
         let attachments = bar(tree, pane, "FdPreviewPane::LightmapAttachments", 28.0, pk::ZEBRA);
@@ -255,7 +265,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
         if depth || fd.options.channel != Channel::Rgba { Button::Disabled } else { active(fd.options.checker) }, state);
     let [fw, fh] = report.target_size;
     let [lw, lh] = fd.live_size();
-    let resized = lw > 0 && lh > 0 && [lw, lh] != [fw, fh];
+    let resized = lw > 0 && lh > 0 && [lw, lh] != [fw, fh] && (fd.graph.view != RgView::Split || mode.is_some());
     if resized {
         let resize = bar(tree, pane, "FdPreviewPane::Resize", 24.0, BLUE);
         caption(tree, resize, "FdPreviewPane::Resize::Label", &format!("Frozen at {fw}×{fh}"), pk::INFO, None, FontKind::Mono);
@@ -276,6 +286,7 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
     let Some((event, pass)) = fd.current() else { return };
     let pane = node(tree, parent, "FdStatePane", UiStyle { width: Some(w), height: Some(h), gap: 0.0, clip_children: true, ..Default::default() });
     let header = bar(tree, pane, "FdStatePane::Header", 28.0, pk::ZEBRA);
+    if fd.graph.focus == RgFocus::State { graph_panel::line(tree, header, "FdStatePane::Focus", [0.0, 0.0], [w, 1.0], pk::PINK); }
     caption(tree, header, "FdStatePane::Header::Label", &format!("Draw Call & Pipeline State (#{})", fd.selected), pk::HI, None, FontKind::SansSemibold);
     let view = node(tree, pane, "FdStateScroll", UiStyle { height: Some((h - 28.0).max(0.0)), clip_children: true, gap: 0.0, ..Default::default() });
     let report = fd.report().unwrap();
@@ -288,13 +299,24 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
     let attach = |kind| fd.attachment(kind).map(|a| format!("{}×{} {}", a.size[0], a.size[1], a.format));
     if let Some(size) = attach(fd.options.attachment) { pipeline.push(format!("Target: {size}")); }
     let mut graph = vec![format!("Reads: {}", list(&pass.reads)), format!("Writes: {}", list(&pass.writes)), format!("Bindings: {}", list(&event.bindings))];
+    let linked = graph_actions::shared(fd).and_then(|r| r.graph_node_for_event(fd.selected as u32));
+    if let Some((compiled, n)) = linked {
+        let step = n.status;
+        if let me_render::GraphNodeStatus::Live { exec_step } = step {
+            graph.insert(0, format!("Graph Node: [S{exec_step} · N{}] {} ({}/{})", n.node_id, n.name,
+                n.pass_indices.iter().position(|&p| p as usize == event.pass).map_or(0, |i| i + 1), n.pass_indices.len()));
+        }
+        for (label, ids) in [("Read", &n.reads), ("Write", &n.writes)] {
+            graph.extend(ids.iter().filter_map(|&id| compiled.resources.get(id as usize)).map(|r| format!("{label}: {}", graph_panel::resource_label(r))));
+        }
+    }
     graph.push(format!("Attachments: {}", Attachment::ALL.into_iter().filter_map(|kind| fd.attachment(kind).map(|info| info.name.as_str()))
         .collect::<Vec<_>>().join(", ")));
     let ping = event.entity.is_some_and(|entity| app.world.get_entity(entity).is_ok());
     let cards = [("Card_FdEventSummary", "Event & Timing", summary.as_slice(), false), ("Card_FdSourceSummary", "Geometry / Batch Source", event.source.as_slice(), ping),
         ("Card_FdPipelineState", "Pipeline State", pipeline.as_slice(), false), ("Card_FdGraphBindings", "Bindings & RenderGraph", graph.as_slice(), false)];
     let cards = cards.map(|(id, title, lines, ping)| (id, title, wrap_details(lines, w - 32.0), ping));
-    let max = (cards.iter().map(|(_, _, lines, ping)| 32.0 + lines.len() as f32 * 17.0 + if *ping { 22.0 } else { 0.0 }).sum::<f32>() + 8.0 - (h - 28.0)).max(0.0);
+    let max = (cards.iter().map(|(id, _, lines, ping)| 32.0 + lines.len() as f32 * 17.0 + if *ping || *id == "Card_FdGraphBindings" && linked.is_some() { 22.0 } else { 0.0 }).sum::<f32>() + 8.0 - (h - 28.0)).max(0.0);
     fd.details_max.set(max);
     let content = node(tree, view, "FdStateCards", UiStyle { absolute_pos: Some([4.0, 4.0 - fd.details_scroll.get().min(max)]), width: Some((w - 8.0).max(1.0)),
         gap: 4.0, ..Default::default() });
@@ -307,6 +329,7 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
             caption(tree, r, format!("{id}::Row{i}::Label"), text, pk::TEXT, None, FontKind::Sans);
         }
         if ping { button(tree, card, "Btn_FdPingEntity", "Select Entity in Scene", 134.0, Button::Normal, state); }
+        if id == "Card_FdGraphBindings" && linked.is_some() { button(tree, card, "Btn_FdOpenInGraph", "Inspect in RenderGraph", 144.0, Button::Normal, state); }
     }
 }
 
@@ -330,6 +353,7 @@ fn list(values: &[String]) -> String { if values.is_empty() { "—".into() } els
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let fd = &state.tools.frame_dbg;
+    fd.graph.panel_width.set(w);
     let root = tree.spawn("FrameDebuggerBody", WidgetKind::Panel, UiStyle { width: Some(w), height: Some(h), fill_color: pk::EDITOR,
         flex_shrink: 0.0, corner_radius: 0.0, clip_children: true, gap: 0.0, ..Default::default() });
     let mut body_h = (h - toolbar(tree, root, state, w)).max(0.0);
@@ -349,13 +373,24 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let narrow = w < 560.0;
     let body = node(tree, root, "FdBody", UiStyle { width: Some(w), height: Some(body_h), direction: if narrow { FlexDir::Column } else { FlexDir::Row },
         flex_shrink: 0.0, gap: 0.0, corner_radius: 0.0, clip_children: true, ..Default::default() });
-    let left = if wide { fd.left_width.unwrap_or(w * 0.26).clamp(260.0, 380.0).min(w - 512.0) } else if narrow { w } else { 220.0 };
+    let left = if wide { fd.left_width.unwrap_or(w * 0.26).clamp(260.0, 380.0).min((w - 608.0).max(260.0)) } else if narrow { w } else { 220.0 };
     let upper = if narrow { (body_h * 0.42).max(110.0).min((body_h - 65.0).max(0.0)) } else { body_h };
     event_tree(tree, body, state, report, left, upper);
     if wide {
         splitter(tree, body, "FdSplitLeft", body_h);
-        let right = fd.right_width.unwrap_or(w * 0.28).clamp(280.0, 400.0).min(w - left - 225.0);
-        preview(tree, body, state, report, w - left - right - 8.0, body_h);
+        let right = fd.right_width.unwrap_or(w * 0.28).clamp(280.0, 400.0).min((w - left - 328.0).max(280.0));
+        let width = w - left - right - 8.0;
+        match fd.graph.view {
+            RgView::Graph | RgView::Split if fd.graph.view == RgView::Graph || w >= 960.0 => {
+                let center = node(tree, body, "FdCenterPane", graph_panel::section_style(width, body_h));
+                graph_panel::center_bar(tree, center, state, width, w >= 960.0);
+                let height = (body_h - 26.0).max(0.0);
+                let preview_h = if fd.graph.view == RgView::Split { (height * 0.4).round() } else { 0.0 };
+                if preview_h > 0.0 { preview(tree, center, state, report, width, preview_h, None); }
+                graph_panel::build(tree, center, state, [width, height - preview_h], w);
+            }
+            _ => preview(tree, body, state, report, width, body_h, Some(w >= 960.0)),
+        }
         splitter(tree, body, "FdSplitRight", body_h);
         details(tree, body, state, app, right, body_h);
     } else {
@@ -363,10 +398,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let height = if narrow { body_h - upper } else { body_h };
         let tabbed = node(tree, body, "FdTabbed", UiStyle { width: Some(width), height: Some(height), gap: 0.0, clip_children: true, ..Default::default() });
         let tabs = bar(tree, tabbed, "FdTabs", 24.0, pk::TITLE_BOX);
-        button(tree, tabs, "Tab_FdPreview", if narrow { "Preview" } else { "Attachment Preview" }, if narrow { 68.0 } else { 128.0 }, active(!fd.details), state);
-        button(tree, tabs, "Tab_FdState", &format!("{} (#{})", if narrow { "State" } else { "State & Details" }, fd.selected), if narrow { 82.0 } else { 140.0 }, active(fd.details), state);
-        if fd.details { details(tree, tabbed, state, app, width, (height - 24.0).max(0.0)); }
-        else { preview(tree, tabbed, state, report, width, (height - 24.0).max(0.0)); }
+        let graph = !fd.details && fd.graph.view != RgView::Preview;
+        let tab_w = ((width - 18.0) / 3.0).clamp(36.0, 162.0);
+        button(tree, tabs, "Tab_FdPreview", if narrow { "Preview" } else { "Attachment Preview" }, tab_w, active(!fd.details && !graph), state);
+        button(tree, tabs, "Tab_FdGraph", &graph_panel::graph_tab(fd, narrow), tab_w, active(graph), state);
+        button(tree, tabs, "Tab_FdState", &format!("{} (#{})", if narrow { "State" } else { "State & Details" }, fd.selected), tab_w, active(fd.details), state);
+        let height = (height - 24.0).max(0.0);
+        if fd.details { details(tree, tabbed, state, app, width, height); }
+        else if graph { graph_panel::build(tree, tabbed, state, [width, height], w); }
+        else { preview(tree, tabbed, state, report, width, height, None); }
     }
     root
 }
@@ -388,9 +428,9 @@ pub(crate) fn frozen_banner(tree: &mut UiTree, viewport: UiNodeId, state: &Edito
 
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w, h]: [f32; 2]) -> bool {
     let fd = &state.tools.frame_dbg;
-    if fd.menu.is_some() || state.open_menu != crate::state::OpenMenu::None { return false; }
+    if fd.menu.is_some() || fd.graph.menu.is_some() || state.open_menu != crate::state::OpenMenu::None { return false; }
     let id = state.hovered.as_str();
-    let tip = match id {
+    let tip = if let Some(tip) = graph_panel::tooltip(state, id) { tip } else { match id {
         "Btn_FdRecapture" => "Recapture (F5)".into(),
         "Badge_FdGpuTiming" => {
             let Some(report) = fd.report() else { return false };
@@ -416,7 +456,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
             if kit::measure(text, 11.0, FontKind::Sans) <= rect.width { return false; }
             text.clone()
         }
-    };
+    }};
     let Some(anchor) = crate::workspace::find_rect(tree, id) else { return false };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 22.0).min(w - 8.0).max(20.0);
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
