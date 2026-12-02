@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 const POSE_EPSILON: f32 = 1e-7;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EffectiveCollider2D {
     pub shape: ColliderShape2D,
     pub center: Vec2,
