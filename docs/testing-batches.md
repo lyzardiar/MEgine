@@ -4611,3 +4611,18 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - **GP-07**。`crew-build -- python -B scripts/verify-gp07.py --player <冻结 Player> --out <证据目录>`，同一 AMD Radeon RX 6800 XT／Vulkan、驱动 `26.11.2`、诊断关闭，保留 CPU、Windows、功耗方案和队列前进程快照。每轮 A／B／C 各 1500 帧，批准门槛为 C 每轮最多 3 帧槽耗尽。候选三轮为 `2/8/4`，实际 Player 退出 `0/1/1`，驱动退出 `1`。同环境 `b7e0212` 基线为 `7/5/11`，三轮和驱动均退出 `1`。候选直接开销 P50 为 `7.2～7.5 µs`、P95 为 `25.9～27.9 µs`。所有轮次的 CPU、零等待及轮询、资源和解析／拷贝／映射计数达标。旧失败及上游九次 GP-07 报告均复核保留。
 
 整单汇总退出 `1`。复现命令、实际退出码、逐帧耗尽和设备能力见主仓 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/retest-0bab626/receipt.json`，回执 SHA-256 `5492adcd8a363f1338a6904551d9ff6928a2e9fcef78183fe14bf51bbbdc5081`。
+
+## GPU Profiler GP-07 受控相邻复验 · task_35205c5e
+
+**GP-07 通过，整单放行 `task_87127957`。** 复用 `0bab6264de053a832915c112b3d054ac55c95743` 的冻结 Windows x64 Release Editor／Player 和已签收的普通采样、GP-UT-01～06、GP-01～06、GP-08、Compute、零分配及 Frame Debugger 回执。两份检出均干净，与冻结源提交的差异限于台账。复算程序、构建清单、旧回执指纹，并核对工作负载、当前工具链、目标和 Release 配置。
+
+`crew-build -- pwsh -NoProfile -File <证据目录>/run-controlled.ps1 -Proof <证据目录> -BaselineSource <b7e0212 检出>` 在同一队列作业内依次调用 `python -B scripts/verify-gp07.py --player <冻结 Player> --out <组别目录>`，两组相隔 `1.12 s`。AMD Radeon RX 6800 XT／Vulkan、驱动 `26.11.2`，诊断关闭，原 1280×720 交错负载不变，每轮 A／B／C 各 1500 帧。两组前后快照无编译或 Editor／Player 并发进程，候选前后 CPU 为 9%／10%，基线前后为 16%／23%，GPU 引擎和进程明细留档。
+
+| 冻结 Player | 三轮槽耗尽 | 三轮退出码 | 驱动退出码 |
+| --- | --- | --- | ---: |
+| `0bab626` | `0 / 2 / 0`，第二轮 F878、F879 | `0 / 0 / 0` | `0` |
+| `b7e0212` | `0 / 0 / 0` | `0 / 0 / 0` | `0` |
+
+候选 P50 为 `6.8～6.9 µs`，P95 为 `23.1～24.4 µs`。每轮 C 槽耗尽 ≤3，逐帧记账与解析／拷贝／映射计数一致。四槽、零等待、每宿主帧轮询预算、稳态零资源新建和 A／B 零 GPU 操作均满足 §3.3。队列作业及整单复核退出 `0`。此前全部失败回执保留，受控结果只用于本轮判定。
+
+交 `task_87127957` 使用原冻结 `target/gpu-profiler-release-0bab626/bin/me-editor.exe`，SHA-256 `fe392f6b4a98c15bf9a779cb8dbabf9b26ebfd63c2de18319b464c4a4f473adf`。实际命令、设备、负载、产物指纹和逐轮证据见主仓 `tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/controlled-gp07-0bab626/receipt.json`，回执 SHA-256 `7697e49d5dfb0e57cb35b3ecd7d0e6e405f155f9bcf03ceb3fa9a26056f3a0b5`。
