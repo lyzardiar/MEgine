@@ -389,13 +389,31 @@ class Report:
         return int(bool(self.failures))
 
 
-def gates(report, baseline):
+def waterline_stats(report, baseline, feature):
+    if feature is None:
+        return report.run("waterlines", "git", "diff", "--numstat", baseline, "--", *WATERLINES)
+
+    def commit(label, ref):
+        return report.run(label, "git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
+
+    base_commit = commit("waterlines-baseline", baseline)
+    feature_commit = commit("waterlines-feature", feature)
+    candidate_commit = commit("waterlines-candidate", "HEAD")
+    report.evidence["waterlines_range"] = dict(baseline=base_commit, feature=feature_commit, candidate=candidate_commit)
+    code, _ = report.command("waterlines-feature-in-candidate", "git", "merge-base", "--is-ancestor", feature_commit, candidate_commit)
+    require(code == 0, f"feature ref {feature!r} is not an ancestor of candidate HEAD")
+    code, _ = report.command("waterlines-baseline-in-feature", "git", "merge-base", "--is-ancestor", base_commit, feature_commit)
+    require(code == 0, f"baseline ref {baseline!r} is not an ancestor of feature ref {feature!r}")
+    return report.run("waterlines", "git", "diff", "--no-renames", "--numstat", base_commit, feature_commit, "--", *WATERLINES)
+
+
+def gates(report, baseline, feature):
     with report.check("CIFU-01", "Architecture gate", ("arch",)):
         report.run("arch", sys.executable, "scripts/check-arch.py")
     with report.check("CIFU-01", "Staged asset metadata gate", ("asset-meta",)):
         report.run("asset-meta", sys.executable, "scripts/check-frost-asset-meta.py")
     with report.check("CIFU-01", "Five high-water files have zero net growth", ("waterlines",)):
-        stats = report.run("waterlines", "git", "diff", "--numstat", baseline, "--", *WATERLINES)
+        stats = waterline_stats(report, baseline, feature)
         for row in stats.splitlines():
             added, removed, path = row.split("\t")
             require(added == removed and added.isdigit(), f"high-water file changed line count: {path} +{added}/-{removed}")
@@ -645,9 +663,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary-dir", type=Path, help="directory containing the three prebuilt Debug binaries")
     parser.add_argument("--baseline-ref", default="af8b921", help="pre-feature Git ref for the zero-net-growth gate")
+    parser.add_argument("--feature-ref", help="end of the Canvas feature range for batch acceptance, must be in HEAD history")
     parser.add_argument("--report", type=Path, help="optional compact JSON report under tmp/docs-artifacts")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fixture-only", action="store_true", help="validate committed assets and their acceptance script without running binaries")
+    mode.add_argument("--gates-only", action="store_true", help="run CIFU-01 source gates without fixtures or binaries")
     mode.add_argument("--self-test", action="store_true", help="test positive/negative assertions without running binaries")
     args = parser.parse_args()
     if args.self_test:
@@ -657,12 +677,15 @@ def main():
     output = args.report.resolve() if args.report else None
     if output and not output.is_relative_to((ROOT / "tmp/docs-artifacts").resolve()):
         parser.error("--report must be inside tmp/docs-artifacts")
+    if args.gates_only:
+        gates(report, args.baseline_ref, args.feature_ref)
+        return report.finish(output)
     if not args.fixture_only and args.binary_dir is None:
         parser.error("--binary-dir is required for the dual-end acceptance")
     with report.check("CIFU-01", "Fixture pairs, fixed GUIDs, original texels, and 10 + 112 checkpoints"):
         report.evidence["fixture_sha256"] = fixture()
     if not args.fixture_only:
-        gates(report, args.baseline_ref)
+        gates(report, args.baseline_ref, args.feature_ref)
         if "fixture_sha256" in report.evidence:
             with report.check("CIFU-01", "Debug candidate orchestration completed"):
                 run_candidate(report, args.binary_dir.resolve())

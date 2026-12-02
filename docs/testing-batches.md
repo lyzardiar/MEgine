@@ -4642,3 +4642,15 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints/joints-v28-repro'
 - `python -B <回执目录>/verify-evidence.py` 退出 0。修正后的 Debug Editor 对留存 Release Player，关节 1280×720／1024×768 共 10 组和四轨 F0／F30／F60／F46／F90 共 5 组的全帧 RGBA 最大通道差均为 0 LSB。J3D-08 在 Editor 与 Player 各通过 138 个原色度探针。保留 `retest-03a1698` 五组原始帧的独立哈希、原失败退出码和实测配置。
 - `crates/me-player/src/{args,main,physics_3d_joints_replay}.rs` 提供 `--physics-3d-joints-replay` 与 `--physics-3d-joints-report`。复用指纹已核对的 Debug Player 在集成工作树运行生产入口，正例六次退出 0，错误步号和夹具各退出 1。与冻结 Editor 的五个定位检查点最大位置差为 0 m，F31 余 3 个关节，稳定 ID 41、43 按序进入传感器。新抓的两档 F30 也与校准 Editor 均为 0 LSB。回执保留原冻结 Release 位姿、句柄和事件证据及新的有序回放 JSON。
 - `task_38dad766` 从关节候选固定同源 Release 双端，复跑 J3D-01～08、生产回放、旧 2D 两档正反向 Tab 和受影响的 3D 回归。四轨分支沿用 `assets/physics-3d-events-layers/verify.py --capture --pixel-threshold 2`。共同风险为 Editor 环境默认值和共享离屏路径对旧场景的影响。[配置、命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_37ca2b76/receipt.json)
+## Canvas CIFU-01 批次差异范围修正（task_371f0f76）
+
+- `scripts/verify-canvas-image-fill.py` 在指定 `--feature-ref` 时验证基线、功能提交与受验 HEAD 的祖先关系，并逐文件检查功能区间的五个高水位文件。架构、暂存资产侧车与模块行数继续检查受验工作树。省略 `--feature-ref` 时按原方式比较基线与工作树。
+- 在受验候选检出目录使用新版脚本单独复验，命令无需 Editor、Player 或 CLI 二进制。
+
+```powershell
+python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b921 --feature-ref 76af5b2
+```
+
+- 在 `e8ef297` 的临时检出中，`af8b921 → 76af5b2` 的 CIFU-01 四项源码门禁全部通过，退出 `0`。以 `e8ef297` 作为功能终点时检出 `controls.rs +27/-63` 并退出 `1`。五个高水位文件的独立增删不等探针均被拒绝。无效功能引用、非祖先功能提交及逆向基线均退出 `1`。
+- 临时将受验树的 Inspector 模块加至 398 行时，功能差异门禁仍通过，模块门禁退出 `1`。`76af5b2` 单功能检出省略 `--feature-ref` 通过，当前集成树的 `--self-test`、`--fixture-only` 及差异检查亦通过。
+- 回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-fill/task_371f0f76/`，`batch.json` 的 SHA-256 为 `1d20f073850d607ce805503b3b7183e5016b19ce9519f4cea8b28eb46326c1c3`。本次验证范围为 CIFU-01 源码门禁及脚本入口。
