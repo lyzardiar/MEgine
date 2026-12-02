@@ -9,6 +9,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::Entity;
 use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsWorld2D, RigidBody2D};
+use me_physics::polygon2d::MAX_POLYGON_VERTICES;
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -21,11 +22,13 @@ pub(super) struct Form<'a> {
 
 impl Form<'_> {
     pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
+        let padding = tree.get(parent).and_then(|node| node.style.pad).map_or(0.0, |[left, _, right, _]| left + right);
+        let width = self.width - (padding + 2.0).max(22.0);
         let mut line = String::new();
         let mut index = 0;
         for word in text.split_whitespace() {
             let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
-            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > self.width - 22.0 {
+            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > width {
                 label(tree, parent, &format!("{id}::{index}"), &line, color);
                 index += 1;
                 line = word.into();
@@ -207,7 +210,9 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
         ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
     form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
-    if let Some((_, message)) = collider_issue(form.app, entity, co) {
+    if matches!(co.shape, ColliderShape2D::Polygon { .. }) {
+        build_polygon(tree, form, section, entity);
+    } else if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
     }
     form.number(tree, section, Field::Extents, "Half Extents");
@@ -232,6 +237,28 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         for (field, title) in [(Field::Friction, "Friction"), (Field::Restitution, "Bounciness"), (Field::Density, "Density")] {
             form.number(tree, section, field, title);
         }
+    }
+}
+
+fn build_polygon(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
+    let state = form.state;
+    let Some(status) = crate::polygon_vertices::inspector_status(state, form.app, entity) else { return; };
+    let title = if status.active { "Editing Vertices" } else { "Edit Vertices" };
+    let id = if status.can_toggle { "P2EditVertices" } else { "P2EditVertices::readonly" };
+    let row = kit::row(tree, "P2PolygonTools", 24.0, 6.0, [0.0; 2]);
+    tree.add_child(parent, row);
+    let button = kit::text_btn(tree, state, id, None, title, false, 24.0, true, status.active, if status.can_toggle { pk::TEXT } else { pk::MUTED });
+    if !status.can_toggle {
+        let style = tree.get(button).unwrap().style;
+        tree.set_style(button, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+    }
+    tree.add_child(row, button);
+    let count = format!("{} / {MAX_POLYGON_VERTICES}", status.vertex_count);
+    label(tree, if form.width < 220.0 { parent } else { row }, "P2PolygonCount", &count, pk::MUTED);
+
+    for (index, message) in status.messages.iter().enumerate() {
+        let color = if message.starts_with('!') { pk::ERR } else { pk::MUTED };
+        form.message(tree, parent, &format!("P2PolygonStatus::{index}"), message, color);
     }
 }
 

@@ -25,6 +25,7 @@ use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
 use me_physics::{BodyKind, Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, effective_collider_2d};
+use me_physics::polygon2d::DEFAULT_POLYGON_VERTICES;
 use me_render::SpriteRenderer;
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn};
 use me_scene::{SceneName, SceneOp, TransactionBatch};
@@ -304,8 +305,9 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     let entries = [
         ("P2AddBody", "Rigidbody 2D"), ("P2AddBox", "Box Collider 2D"),
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
+        ("P2AddPolygon", "Polygon Collider 2D"),
     ].into_iter().map(|(id, name)| {
-        let entity = state.inspected_entity();
+        let entity = if id == "P2AddPolygon" { entity } else { state.inspected_entity() };
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
         let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
@@ -319,7 +321,7 @@ pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
     if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
-        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule")],
+        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon")],
         "P2Direction" => &[("P2DirectionX", "X"), ("P2DirectionY", "Y")],
         "P2BodyMenu" => &[("P2RemoveBody", "Remove Component")],
         "P2ColliderMenu" => &[("P2RemoveCollider", "Remove Component")],
@@ -386,6 +388,7 @@ fn shape_for(name: &str) -> Option<ColliderShape2D> {
         "P2AddBox" | "P2ShapeBox" => ColliderShape2D::default(),
         "P2AddCircle" | "P2ShapeCircle" => ColliderShape2D::Ball { radius: 0.5 },
         "P2AddCapsule" | "P2ShapeCapsule" => ColliderShape2D::CapsuleY { half_height: 0.5, radius: 0.5 },
+        "P2AddPolygon" | "P2ShapePolygon" => ColliderShape2D::Polygon { vertices: DEFAULT_POLYGON_VERTICES.to_vec() },
         _ => return None,
     })
 }
@@ -398,7 +401,8 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
         if let Some(shape) = shape_for(name) {
             let same = matches!((&co.shape, &shape),
                 (ColliderShape2D::Cuboid { .. }, ColliderShape2D::Cuboid { .. }) | (ColliderShape2D::Ball { .. }, ColliderShape2D::Ball { .. })
-                    | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. }));
+                    | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. })
+                    | (ColliderShape2D::Polygon { .. }, ColliderShape2D::Polygon { .. }));
             if same && current.is_some() { return None; }
             co.shape = shape;
         } else {
@@ -428,7 +432,15 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         spawn_preset(state, app, title, kind, color);
         return true;
     }
-    let Some(e) = state.inspected_entity() else { return true; };
+    let target = if name == "P2AddPolygon" && state.open_menu == OpenMenu::Component {
+        state.close_menus();
+        state.selected
+    } else { state.inspected_entity() };
+    let Some(e) = target else { return true; };
+    if name == "P2EditVertices" {
+        crate::polygon_vertices::toggle(state, app, e);
+        return true;
+    }
     let body = app.world.get::<RigidBody2D>(e).copied();
     let collider = app.world.get::<Collider2D>(e);
     let pickable = match name {
@@ -484,6 +496,110 @@ mod tests {
         for invalid in ["0", "-1", "Inf", "NaN", ""] { assert!(Field::Radius.validate(invalid).is_err()); }
         assert!(Field::Restitution.validate("1.1").is_err());
         assert_eq!(layer_label(31), "Layer 31");
+    }
+
+    #[test]
+    fn polygon_collider_menu_switches_and_undoes_the_full_component() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let selected = app.world.spawn(LocalTransform::default()).id();
+        let inspected = app.world.spawn(LocalTransform::default()).id();
+        state.select_entity(Some(selected), &app);
+        state.inspector_locked = true;
+        state.locked_entity = Some(inspected);
+        let add_enabled = |state: &EditorState, app: &App| {
+            let MenuEntry::Submenu { children, .. } = component_menu(state, app) else { unreachable!() };
+            children.iter().any(|item| matches!(item, MenuEntry::Item { id, enabled: true, .. } if id == "P2AddPolygon"))
+        };
+        let polygon = ColliderShape2D::Polygon { vertices: DEFAULT_POLYGON_VERTICES.to_vec() };
+        state.open_menu = OpenMenu::AddComponent;
+        assert!(add_enabled(&state, &app));
+        assert!(handle_command("P2AddPolygon", &mut state, &mut app));
+        assert_eq!(app.world.get::<Collider2D>(inspected).unwrap().shape, polygon);
+        assert!(!add_enabled(&state, &app));
+
+        state.open_menu = OpenMenu::Component;
+        assert!(add_enabled(&state, &app));
+        assert!(handle_command("P2AddPolygon", &mut state, &mut app));
+        assert_eq!(app.world.get::<Collider2D>(selected).unwrap().shape, polygon);
+        assert!(state.undo(&mut app).is_some());
+        assert!(app.world.get::<Collider2D>(selected).is_none());
+
+        let original = Collider2D { shape: ColliderShape2D::CapsuleX { half_height: 1.3, radius: 0.7 }, offset: [0.25, -0.4],
+            is_sensor: true, density: 2.25, friction: 0.6, restitution: 0.3, collision_mask: 0x8000_0001, ..Default::default() };
+        app.world.entity_mut(inspected).insert(original.clone());
+        let MenuEntry::Item { id, .. } = &picker_entries("P2Shape").unwrap()[3] else { unreachable!() };
+        assert_eq!(id, "P2ShapePolygon");
+        let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+        assert!(handle_command(id, &mut state, &mut app));
+        assert_eq!(app.world.get::<Collider2D>(inspected), Some(&Collider2D { shape: polygon, ..original.clone() }));
+        assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), history + 1);
+        let ColliderShape2D::Polygon { vertices } = &mut app.world.get_mut::<Collider2D>(inspected).unwrap().shape else { unreachable!() };
+        vertices[0][0] = -1.0;
+        assert!(handle_command(id, &mut state, &mut app));
+        assert!(matches!(&app.world.get::<Collider2D>(inspected).unwrap().shape, ColliderShape2D::Polygon { vertices } if vertices[0][0] == -1.0));
+        assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), history + 1);
+        assert!(state.undo(&mut app).is_some());
+        assert_eq!(app.world.get::<Collider2D>(inspected), Some(&original));
+    }
+
+    #[test]
+    fn polygon_collider_inspector_wraps_diagnostics_and_keeps_repair_clickable() {
+        use crate::{controls::EditorInputController, controls_ctx::hover_name, workspace::find_rect};
+        use me_ui::{UiStyle, UiTree, WidgetKind};
+        use winit::event::{ElementState, MouseButton};
+
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let vertices = vec![[0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]];
+        let entity = app.world.spawn(Collider2D { shape: ColliderShape2D::Polygon { vertices }, ..Default::default() }).id();
+        state.scene_is_2d = true;
+        state.select_entity(Some(entity), &app);
+        let inspector = |app: &App, state: &EditorState, width: f32| {
+            let mut tree = UiTree::new();
+            let root = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(620.0), ..Default::default() });
+            tree.set_root(root);
+            let panel = crate::inspector_panel::build_inspector(&mut tree, app, state, width, 620.0);
+            tree.add_child(root, panel);
+            tree.compute_layout(width, 620.0);
+            tree
+        };
+        let status_text = |tree: &UiTree| tree.iter().filter_map(|(_, node)| {
+            if !node.name.starts_with("P2PolygonStatus::") { return None; }
+            let WidgetKind::Label { text, .. } = &node.kind else { unreachable!() };
+            Some(text.clone())
+        }).collect::<Vec<_>>().join(" ");
+        let tree = inspector(&app, &state, 160.0);
+        assert!(status_text(&tree).contains("! Invalid polygon · collider inactive ! Edges 0 and 2 intersect"));
+        let button = find_rect(&tree, "P2EditVertices").unwrap();
+        assert!(find_rect(&tree, "P2PolygonCount").unwrap().y >= button.y + button.height);
+        assert!(tree.iter().filter(|(_, node)| node.name.starts_with("P2PolygonStatus::")).all(|(_, node)| node.computed_rect.x + node.computed_rect.width <= 160.0));
+        let wide = inspector(&app, &state, 360.0);
+        assert!(find_rect(&wide, "P2PolygonCount").unwrap().y < find_rect(&wide, "P2PolygonTools").unwrap().y + button.height);
+
+        let center = [button.x + button.width / 2.0, button.y + button.height / 2.0];
+        assert_eq!(hover_name(&tree, center[0], center[1]), "P2EditVertices");
+        let mut input = EditorInputController::default();
+        input.handle_cursor_moved(center[0], center[1], Some(&tree), &mut state, &mut app);
+        for action in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(MouseButton::Left, action, &tree, &mut state, &mut app, None);
+        }
+        let editing = inspector(&app, &state, 160.0);
+        assert!(editing.iter().any(|(_, node)| node.name == "P2EditVertices" && node.style.fill_color == crate::theme_ext::pk::PRESSED));
+        assert!(editing.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Editing Vertices")));
+        assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+
+        app.world.get_mut::<LocalTransform>(entity).unwrap().scale[0] = 0.0;
+        assert!(status_text(&inspector(&app, &state, 160.0)).contains("Degenerate transform · vertex drag unavailable"));
+        state.is_playing = true;
+        for (paused, expected) in [(false, "Locked · Play"), (true, "Locked · Paused")] {
+            state.is_paused = paused;
+            let locked = inspector(&app, &state, 160.0);
+            assert!(status_text(&locked).contains(expected));
+            assert!(find_rect(&locked, "P2EditVertices").is_none());
+            assert!(find_rect(&locked, "P2EditVertices::readonly").is_some());
+            assert!(find_rect(&locked, "P2Shape::readonly").is_some());
+        }
     }
 
     #[test]
