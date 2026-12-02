@@ -5561,3 +5561,15 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+
+## task_1b5490a4 · Canvas 图像遮罩夹具返工复核
+
+静态验收通过。复核远端和干净源码 `417b4afb39c5002bdbc0d087a9a5ffa55f7e4e91`。制作人签收的 `docs/designs/canvas-image-mask.md` §6 与该候选 §6 正文一致。原 P1 缺件已关闭，保留 `6bde89a` 和 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/review.json`。
+
+- 在实现检出执行两次 `python -B scripts/generate-canvas-image-mask-fixture.py --out <空目录>`，再执行 `python -B scripts/generate-canvas-image-mask-fixture.py --out assets/canvas-image-mask --check`，均退出 0。生成与入库 14 文件逐字节一致，夹具 SHA-256 `87f2a84a167aaf4dcb9f4a2301832c1e717f0ecedcfb88fbbf183b464924c385`。`npm run check:asset-meta` 退出 0，独立校验另外覆盖此夹具的 7 对文件、导入器及 UUIDv5 URL GUID。纹理 GUID 为 `64381239-5983-52ec-aef0-f8ee9d203d89`。
+- 独立脚本逐个核对 `Textures/mask_sheet.png` 的 32,768 个 RGBA8 纹素、3 个切片和 `MaskUiAtlas.spriteatlas.ron` 的零内边距及 Linear 引用。两档静态真值 49 个样本完全匹配 §6，含 Main 的旋转、四层混合、显隐、邻片隔离、透明孔、失效闭锁及 WorldTilt 透视。将 `repros/mask_flow.ron` 与两档 `repros/truth-*.json` 逐步对照，21 步预期为 17 Click、2 Cancel（Wheel、Host），泄漏按钮与取消目标均为零点击。
+- 从 `42cfd2c` 原样提取 `assets/canvas-graphic-effects/` 和原脚本，`python -B scripts/verify-canvas-graphic-effects.py --fixture-only` 和 `--self-test` 均退出 0。35 对资产、28 个场景和 11 项对账器自测通过。原版对账器 SHA-256 `f1205bfc4a9bbabb1bb929ad7b75ea11a015957749316f076f0c10b39f93fd7e`。本单复用既有对账器并保留原夹具内容。
+- 交 `task_3f81d152` 使用 `417b4af` 夹具和 `42cfd2c` CGE 基线，在同源 Release Editor／Player 复验两档像素、事件及 CGE-03／CGE-UE-06。CGE 使用 `python -B scripts/verify-canvas-graphic-effects.py --compare <captures.json> --candidate <Release提交>`。上游 Debug 基线的 18 次点击和第 21 步泄漏保留为负例。本轮范围为静态夹具和对账器验收。
+
+新证据目录为 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/recheck-417b4af/`，总回执 `receipt.json` SHA-256 `6727bd40bc6e839282cdb3afd72560b10094341a15cd57b4b1112cc087df107f`。
