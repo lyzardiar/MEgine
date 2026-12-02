@@ -147,8 +147,8 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
         redraw |= entered || size != [frame.config.width, frame.config.height];
         let action = keep_alive_with(editor, site, |state| {
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));
-            let queued = crate::script_ui::dap_reload_pending(state);
-            let reload_changed = std::mem::replace(&mut reload_pending, queued) != queued;
+            let pending = crate::script_ui::dap_reload_pending(state);
+            let reload_changed = std::mem::replace(&mut reload_pending, pending) != pending;
             redraw |= reload_changed;
             if entered || reload_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));

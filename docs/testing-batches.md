@@ -4,6 +4,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 组件脚本热重载｜Editor 文件观测、固定步与 Stop（`subtask_03f59cde`）
+
+- `crates/me-editor/src/script_hot_reload.rs` 用每次 Play 独立的后台线程和有界邮箱合并定时观测、窗口焦点和显式重试。复用 hr-core 的 50 ms 双读、最多 6 次重试和内容去重。主线程交接票据、处理待处理状态并同步门控。收到 `SourceChanged` 或 `SlotsChanged` 后要求重新采集。hr-core 执行起始基线和发布前最终指纹复核。
+- `main.rs`、`scene_ops.rs`、`state.rs` 和 `script_debug_ui/native.rs` 接入正常 Play、普通暂停、Frame Debugger 冻结、手动 Step、DAP keep-alive 和 Stop。Stop 关闭观测并沿既有路径失效会话和恢复作者状态。`build.rs` 在独立提交含配套离屏验证器源码时启用 `main.rs` 的 `--verify-script-hot-reload` 入口。
+- 单包检查 `cargo check --locked --offline -q -p me-editor --message-format=short` 退出 0。定向回放 `cargo test --locked --offline -q -p me-editor --bin me-editor editor_script_reload_` 通过 2 项，退出 0。实测同内容焦点重查及零固定步保持旧代，暂停、冻结门控和手动 Step 保留旧代，同帧两个子步只发布一次。删除及手动重试均产生拒绝，新建文件进入 Pending。Stop 后旧票据失效，作者值、选中项、脏标和撤销记录恢复，下一次 Play 使用磁盘新代码。隔离工程位于 `tmp/docs-artifacts/` 并由测试自动清理。
+- **待固定候选验证。** 按 §4 用同源 Release Editor 执行 `--nographics --verify-script-hot-reload <证据目录>`，复核实际捕获冻结、TCP DAP、编译错误定位和动画队列跨代。风险集中于配套 DAP 接线与夹具合入后的组合行为。 [脚本热重载规格](designs/script-play-hot-reload.md)
+
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
 - 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。
@@ -17,6 +24,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `crates/me-editor/src/{script_ui_state,inspector_script,inspector_script_input,console_panel}.rs` 使用共享回执展示待处理门控、受影响槽、活动代与失败阶段。失败日志沿既有 Console 源导航打开原始 JS／TS 位置，显式 Retry Hot Reload 交给 Editor 观测桥。Stop 清空当前回执。
 - `crates/me-editor/src/script_debug_ui/{console,view,native/windows}.rs` 在断点保活视图读取桥接队列，队列可用性变化触发刷新。组合工作区执行 `cargo check --locked -p me-editor --message-format=short` 通过。首轮测试编译发现验证副本缺少桥接测试模块，且共享缓存命中旧版 `me-script`。补齐测试模块并调整目标包的测试调试信息设置后，沿用共享 `target/`。
 - `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry` 退出 0，1 项通过。覆盖暂停回执、活动代、TS 原始定位、同指纹自动提示一次、显式重试、200 px Inspector 动作命中、DAP 队列待处理及 Stop 清空。回执目录为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/`，成功日志 SHA-256 为 `6c1c4c85366252d24c71e96d07acc80fde1c832ae2fbb016a3439c72d66a5843`。
+- 合并父分支 `2887b52` 后，Game、Inspector 与 Console 共用 DAP Pending 判定，读取断点锁存、桥接队列及核心回执。以 `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- hot_reload_feedback viewport_console_and_inspector_geometry_and_bindings` 定向复验，退出 0、3 项通过。覆盖锁存提示、419／620 px 暂停条、Inspector／Console 布局与原反馈流程。日志为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/merge-2887b52/me-editor.log`，SHA-256 为 `fdd4d649d0e91909527c28ea56d3545c8c9946fa38af771b38c75925b8088e98`。
 - **待固定候选批次验证。** 在 HR-02／03／04／06 中合并核对真实保存和调试继续时的回执顺序，并按暂停与失败反馈走查单检查窄视图布局、重试入口和源导航命中。
 
 ## 组件脚本热重载 · 宿主事务（`subtask_ea5c00f6`）
@@ -65,6 +73,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `task_c2a3081a` 在文件通知、焦点复核和显式重试时取 `script_reload_watch` 票据。工作线程用 `capture` 或 `ScriptRevisionWatcher::poll` 得到冻结修订，然后调用 `observe`／`retry`。DAP 暂停期间可由当前票据调用 `next_observation` 和 `has_queued_observation`。在暂停、Frame Debugger 冻结、手动 Step、DAP Step 前设相应 `ScriptReloadGate`，恢复常规固定步时设 `Running`。通过 `poll_script_reload`、`script_reload_status`、`drain_script_reload_receipts` 更新反馈。若收到 `SourceChanged` 或 `SlotsChanged`，使 watcher 失效并刷新票据及快照。Stop 自动关闭当前会话票据。
 - 定向复现命令为 `cargo test --locked --offline -q -p me-script --lib hr_fixed_boundary_transaction_and_event_dispatch`，包级检查用 `cargo check -p me-script --message-format=short`。待批次验证涵盖真实 Editor 观测与调试门控、物理与动画队列宿主接线、玩家现有生命周期和事件入口。固定 Release 离屏验收按 `docs/designs/script-play-hot-reload.md` §4 执行 HR-01～06。
 - 本次包级检查退出 `0`。以父分支 `ac40316` 的源码、宿主和候选 VM 实现验证本单，定向单测退出 `0`，1 通过、0 失败。通过项包括事务回滚、JS／TS 依赖组同时换代、状态白名单、失败去重与重试、最新修订、只读退休、延迟初始化、暂停与 Stop、动画跨代派发和作者字段保留。
+
+## 组件脚本热重载｜DAP 暂停门控与断点重绑（`subtask_293f9602`）
+
+- 范围为 `crates/me-editor/src/script_debug_ui.rs`、`crates/me-editor/src/script_debug_ui/{dap.rs,native.rs,native/windows.rs,view.rs}` 及 `crates/me-script/src/{debug_control.rs,debug_hook.rs,debug_protocol.rs,diagnostics.rs,hot_reload.rs,hot_reload_tests.rs,lib.rs}`。暂停通知早于 DAP `stopped` 事件，保活通过 Play 会话的 `ScriptReloadWatch` 读取排队观测。bridge 可用 `ScriptDebugUiState::reload_gate()` 取得暂停或单步门控，通过 `set_reload_watch` 传当前会话票据。提交仍由脚本固定步边界判断，DAP Stop 优先失效未提交修订。
+- `cargo test --locked --offline -q -p me-script --lib hr_` 退出 `0`，2 通过、0 失败。定向用例从旧栈查询原始位置、断点和局部变量，StepOut 跨固定步继续旧代，Continue 后在下一合格步将断点从 `4:5` 重绑到 `5:7`，位置轨迹为 `1 → 2 → 12`，后续 Stop 使挂起票据失效。`cargo test --locked --offline -q -p me-script --lib reload_candidate_debugger_stays_quiet_until_new_source_map_is_published` 退出 `0`，1 通过、0 失败，确认初始化失败时旧映射仍可查询。`python scripts/check-arch.py` 通过，25 个 crate，20 项既有文件行数软告警。
+- Editor 快检 `cargo check --locked --offline -q -p me-editor --message-format=short --config profile.dev.package.me-script.debug=1` 退出 `0`。默认参数的两次尝试分别遇到共享 `me-ecs` 指纹目录缺失、旧 `me-script` 元数据缺少热重载 API。单包配置在共享 target 生成当前工作树的 `me-script` 元数据后通过。
+- **待固定候选验证。** 合入 Editor 文件监听与夹具后，按 `docs/designs/script-play-hot-reload.md` §3、§4 的 HR-06 通过生产无头 Editor 和 TCP DAP 复核 F2 暂停保存、旧栈和变量、Step 与 Continue、重绑断点事件及失败映射保留。覆盖断开后重新附加、从 Pending 执行 Stop、作者快照恢复和再次 Play 读取磁盘修订。既有 DAP 可用 `--nographics --verify-script-debugger tmp/docs-artifacts/testing-batches/script-play-hot-reload/dap-regression` 复验。风险集中在工作线程票据交接、同帧多固定步和 Play 代际切换。
 
 ## WAV／OGG 导入与 Inspector 原生走查（`task_b5dee2bf`）
 

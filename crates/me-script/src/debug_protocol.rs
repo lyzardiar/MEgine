@@ -114,6 +114,7 @@ pub enum DebugResponse {
 pub enum ScriptDebugEvent {
     Response { id: DebugRequestId, result: Result<DebugResponse, String> },
     ModuleDeclared(Arc<DebugModule>),
+    ModuleRemoved { path: String },
     BreakpointsChanged { path: String, bindings: Vec<DebugBreakpointBinding> },
     Stopped(DebugStop),
     Resumed { pause_id: u64, action: DebugResumeAction },
@@ -155,11 +156,18 @@ pub fn script_debug_channel() -> (DebugTransport, DebugClient) {
 /// A channel-backed hook with an optional main-thread keep-alive callback.
 pub struct ScriptDebugChannelHook {
     transport: DebugTransport,
+    paused: Option<Box<dyn FnMut()>>,
     keep_alive: Option<Box<dyn FnMut(&DebugStop) -> Option<DebugResumeAction>>>,
 }
 
 impl ScriptDebugChannelHook {
-    pub fn new(transport: DebugTransport) -> Self { Self { transport, keep_alive: None } }
+    pub fn new(transport: DebugTransport) -> Self { Self { transport, paused: None, keep_alive: None } }
+
+    /// A lightweight, synchronous notification before sending the stopped event.
+    pub fn with_pause_notice(mut self, call: impl FnMut() + 'static) -> Self {
+        self.paused = Some(Box::new(call));
+        self
+    }
 
     /// Runs on the VM thread during pauses. The callback may pump restricted UI events.
     /// It must never reenter the simulation or call QuickJS.
@@ -171,6 +179,8 @@ impl ScriptDebugChannelHook {
 
 impl ScriptDebugHook for ScriptDebugChannelHook {
     fn transport(&self) -> Option<DebugTransport> { Some(self.transport.clone()) }
+
+    fn on_paused(&mut self) { if let Some(call) = &mut self.paused { call(); } }
 
     fn on_keep_alive(&mut self, stop: &DebugStop) -> Option<DebugResumeAction> {
         self.keep_alive.as_mut().and_then(|call| call(stop))
