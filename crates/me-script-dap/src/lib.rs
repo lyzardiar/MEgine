@@ -12,7 +12,8 @@
 //! - Editor service: `DapServer::start(port)` returns the server and engine
 //!   endpoint. Use `port()` for connection metadata, `connected_client()`
 //!   to detect an occupied TCP slot, `disconnect_client()` to free it and
-//!   `stop()` to disable the listener.
+//!   `stop()` to disable the listener. `DapServer::start_with_wake` also
+//!   signals the main-thread bridge after each successful engine enqueue.
 //! - Main-thread bridge: use `try_recv()` in normal updates and
 //!   `recv_timeout()` in the paused loop. Handle `ClientAttached`,
 //!   `ClientConfigured`, typed `Request` and `ClientDisconnected`. Return
