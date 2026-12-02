@@ -6504,6 +6504,14 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。Player 正式离屏 CLI 四次运行均退出 0。同帧语义先发和物理先发分别只触发一次，累计点击为 `1 → 2 → 3`，重投补发为 0。原始树确认 150% DPI 客户区边界及节点 ID，撤窗差分记录撤销节点和窗口根焦点。短／长密码语义写入均为 `unsupported`，合法编辑的值变和提交只记录事件元数据，原始树、差分、回调载荷及标准输出／错误日志通过负检。命令、退出码和指纹在 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_62f14019/player-evidence/receipt.json` 所在目录。
 - 待复审后由 `task_9dd47f47` 固定同源 Windows Release 候选，复用原始 RON、遮罩资产和既有对账器复验 SR-01～06。两个宿主的回放命令均可追加 `--canvas-screen-reader-evidence`。重点复核非 1:1 目标的遮罩、视口移位后的请求失效和焦点恢复、两种同帧确认顺序、短／长密码原始证据。
 
+## Canvas 读屏 SR-05 Editor Game 滚动裁剪（`task_5f021b50`）
+
+- `crates/me-editor/src/headless_screen_reader.rs` 将 Game 槽、父级裁剪区和编辑器覆盖层一并映射到回放客户区，滚轮走正式 `EditorInputController::handle_wheel`。`game_input.rs` 复用原有 Game 命中和焦点门控，按证据开关输出 `evidence.game_wheel`。`headless_screen_reader/tests.rs` 同时覆盖默认及移动槽，核对 F3 撤树和 F4 陈旧请求。
+- 原失败回执为 `tmp/docs-artifacts/sr164-132908915989/receipt.json`。在 `05a3a49` 上使用同一场景、同一指针 RON，再次得到 F3 音乐留树、F4 开关回调 +1。滚轮 `[80,120]` 落在回放 Game 槽 `[0,0,640,360]`，Game 舞台仍为 `[228,98,754,385]`。宿主 hover 为 `HierSceneRoot`，Game 门控返回 `false`，未进入 Canvas。基线报告 `baseline-pointer.json` 的 SHA-256 为 `82daba8ad0766a8f310fe8dd78533951f1f2b0919c0b85ca638db0c9d44205bb`。
+- 修正后 Editor Debug 离屏回放六组均退出 0。原指针、原键盘和移动槽在 F3 命中 `game_view`，门控和 Canvas 消费均为 `true`，滚动偏移为 112 逻辑单位。音乐离树，焦点转音量，按名称提交的请求返回 `unknown_target`。默认及移动槽的预先排队样本在 F4 返回 `stale`，松键新增开关回调为 0。槽外与模态覆盖均未进入 Canvas。
+- 复现使用 `cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=short --config profile.dev.package.me-editor.debug=1 -- --nographics --mscene assets/canvas-screen-reader/scenes/Main.mscene.ron --width 640 --height 360 --canvas-screen-reader-script <输入.ron> --canvas-screen-reader-report <输出.json> --canvas-screen-reader-evidence`。输入、命令、退出码和逐帧证据见主工作区 `tmp/docs-artifacts/canvas-screen-reader/task_5f021b50/receipt.json`。`python -B <证据目录>/compare-sr05.py` 退出 0，`comparison.json` 的 SHA-256 为 `072956716bdd0c126c8172a35e27a7ac1ee012089d23d091666b2c9e2a4fb0a8`。
+- **SR-05 定向验证通过。** 固定 Release 的整组读屏验收沿既有批次执行。
+
 ## Canvas 图像遮罩 Inspector、Scene 探针与模板检视（`task_ba011f6d`）
 
 - 在已签收共享实现 `6545a06` 的后继 `84a0a54` 上合入 Inspector／Hierarchy `54f3822`、Scene 探针 `e7ecc37`、Frame Debugger `10e8a40`。保留 `canvas_ops.rs` 的创建补建 EventSystem 与 Scene 调色函数。按 `docs/designs/canvas-image-mask-ue.md` §2～5 接入 `crates/me-editor/src/{inspector_ui_mask*,canvas_image_mask_*,frame_debugger_*,keyboard.rs}`。共享裁剪观测在 `crates/me-ui-bridge/src/canvas_mask.rs`，独立模板预览在 `crates/me-render/src/{frame_debugger*,frame_debug_preview.rs,shaders/frame_debug_preview.wgsl}`。
