@@ -192,7 +192,7 @@ impl Default for MeshRenderer {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExtractedCamera {
     pub view: Mat4,
     pub proj: Mat4,
