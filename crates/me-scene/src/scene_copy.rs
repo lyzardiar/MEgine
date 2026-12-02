@@ -1,6 +1,6 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, capture_scene_snapshot, spawn_records};
-use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, UiScrollbar, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
+use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_render::SceneEntityBinding;
@@ -55,10 +55,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let first = record.ui_canvas.map(|canvas| canvas.first_selected);
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
         let slider = record.ui_slider.as_ref().map(|slider| slider.bindings());
-        // Clipboard keys use source handles, with authored IDs saved separately for Missing.
-        let scrollbar = world.get::<UiScrollbar>(Entity::from_bits(id)).map(|scrollbar| {
-            scrollbar.bindings().map(|binding| binding.serialize_with(|target| world.get::<LocalTransform>(target).map(|_| target.to_bits())))
-        });
+        let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
         for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten())
