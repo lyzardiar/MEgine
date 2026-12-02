@@ -5561,3 +5561,39 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## task_478eb222 · Canvas 图像遮罩双端验收夹具
+
+- 规格为 `docs/designs/canvas-image-mask.md` §6，基线 `ac3d1cd0af90fe87d5ab7f156e04e60bfb8f3d8f`。制作人交接的工作区版本 SHA-256 为 `d1d95c79cc222fbcb5c64547bacf5febf9a4a6b214c9006b2d4a4723823c8179`，与 `task_1b5490a4` 静态复审一致。
+- `scripts/generate-canvas-image-mask-fixture.py` 生成 `assets/canvas-image-mask/` 下的 RGBA8 纹理、三切片图集、Main 与 WorldTilt、回放及 1280×720／960×540 真值。图集源切片使用 `Linear`、`padding_px: 0`。Main 的 D2 采样阈值取 `0.20`，将双线性采样的孔边界放在 0 与 0.40 的中点。真值将拖拽接管及 Editor 运行时失效／IME 探针列为独立用例。
+- §6.3 主回放固定为 21 个帧项。前 16 步预期累计 13 次点击与 2 次取消，终态累计 17 次点击与 2 次取消。第 15 步 `Wheel` 取消 `Btn_CancelTarget`，第 16 步 `Host` 取消 `Btn_DeepTarget`。`Btn_LeakedIfOpen` 与 `Btn_CancelTarget` 全程各零点击。
+
+| 快速检查命令／操作 | 退出码 | 结果 |
+| --- | ---: | --- |
+| `python -B scripts/generate-canvas-image-mask-fixture.py --out tmp/docs-artifacts/canvas-image-mask/task_478eb222/run-a` | 0 | 独立生成 14 个文件 |
+| `python -B scripts/generate-canvas-image-mask-fixture.py --out tmp/docs-artifacts/canvas-image-mask/task_478eb222/run-b` | 0 | 同一夹具指纹 |
+| `python -B scripts/generate-canvas-image-mask-fixture.py --check` | 0 | 入库字节一致，夹具 SHA-256 为 `87f2a84a167aaf4dcb9f4a2301832c1e717f0ecedcfb88fbbf183b464924c385` |
+| 独立解码与 `git ls-files` 核对 | 0 | 32,768 个 RGBA 纹素、三个切片、三个图集成员及七组 Git 暂存配对一致，回放与真值逐步匹配 |
+| `npm.cmd run check:asset-meta` | 0 | 仓库检查覆盖 43 项，缺失、未跟踪及错误各 0 |
+| `python -B scripts/check-arch.py` | 0 | 24 crate，19 条既有文件行数告警 |
+
+| `assets/canvas-image-mask/` 下的资产 | 配对侧车 GUID |
+| --- | --- |
+| `Textures/mask_sheet.png` | `64381239-5983-52ec-aef0-f8ee9d203d89` |
+| `MaskUiAtlas.spriteatlas.ron` | `a7ba17fa-fa14-5c9f-a7f2-2c43abd96c11` |
+| `scenes/Main.mscene.ron` | `3cd88c91-abde-58ba-93c1-39a8d5a9bba9` |
+| `scenes/WorldTilt.mscene.ron` | `4f1c1677-9336-5f88-9e33-af31a4c84fa2` |
+| `repros/mask_flow.ron` | `0abeaa73-d9cd-5537-b49c-1a2f4d28dad2` |
+| `repros/truth-1280x720.json` | `fc3e8eb9-144e-5cdf-8153-9cee1a9b3156` |
+| `repros/truth-960x540.json` | `50e6bba4-7744-5410-87d4-201d706ab306` |
+
+**夹具静态检查通过，待双端候选验证。** 基线 `59977ba` 缺少 `UiMask` 场景字段，且 `SpriteAtlas::load` 仅允许 2～8 px 内边距。保留规格的 0 px 压力用例。上游归档和零内边距导入合入后，交 `task_3f81d152` 在同源候选运行 Editor `--nographics --verify-canvas-image-mask` 与 Player `--headless-capture`。两档颜色及命中按 JSON 对账，另行核对 WorldTilt 五点、运行时失效与 CGE 联验。
+
+补跑本机 Debug Player 阴性对照。二进制 SHA-256 为 `a250022c854c6a30ed0a9cddf4622351ebdbc7ee783f875b2014cd57da4f3707`。进程退出 `0` 并完成 21 个帧项与 `1280×720 → 960×540` 缩放，功能对账失败。实测 18 次点击，第 21 步落到 `Btn_LeakedIfOpen`，D1 终态 `(600,396)` 为 `[255,0,0,255]`，真值为 `[0,128,255,255]`。复现时将 `$out` 设为 `tmp/docs-artifacts/canvas-image-mask/task_478eb222`，使用以下命令。
+
+```powershell
+python -B scripts/generate-canvas-image-mask-fixture.py --out "$out/native/assets/canvas-image-mask"
+& G:/work/github/MEgine/target/debug/me-player.exe --project "$out/native" --scene assets/canvas-image-mask/scenes/Main.mscene.ron --width 1280 --height 720 --headless-capture "$out/baseline-player.png" --frames 0 --canvas-event-script assets/canvas-image-mask/repros/mask_flow.ron
+```
+
+Debug CLI 的 `crew-build -- G:/work/github/MEgine/target/debug/me-cli.exe cook "$out/native"` 在队列中取消，包装器退出 `-1`。零内边距门禁结论来自基线 `SpriteAtlas::load` 的源码检查。
