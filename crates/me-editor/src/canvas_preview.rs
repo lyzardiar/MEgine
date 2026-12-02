@@ -175,6 +175,7 @@ impl CanvasPreview {
         {
             state.remember_game_view(game_view(&app.world, view.rect, [*width, *height], scene).viewport);
         }
+        let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut app.world);
         for (index, slot) in scenes.into_iter().enumerate() {
             let Some((scene, width, height)) = slot.and_then(Option::as_mut) else { continue };
             let tab = if index == 0 { ViewportTab::Scene } else { ViewportTab::Game };
@@ -247,6 +248,7 @@ impl CanvasPreview {
                 state.log_canvas_diagnostics(app);
             }
         }
+        if let Some(restore) = restore_effect { restore.restore(&mut app.world); }
     }
 
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {

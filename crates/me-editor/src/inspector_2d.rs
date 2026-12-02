@@ -129,6 +129,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         checkbox_row(tree, body, "UiTextRaycastToggle", "Raycast Target", value.raycast_target);
         crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
     }
+    crate::inspector_graphic_effects::build(tree, app, state, parent, entity);
     if let Some(button) = world.get::<UiButton>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[6], "UI Button", ic::MOUSE_POINTER_2, pk::PINK)
     {

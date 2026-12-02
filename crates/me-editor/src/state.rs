@@ -83,6 +83,7 @@ pub struct EditorState {
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
+    pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
@@ -326,6 +327,7 @@ impl EditorState {
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
+            graphic_effects: Default::default(),
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
             prefab_drag: None,
@@ -610,6 +612,7 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
         self.tile_asset_draft.picker_anchor = None;

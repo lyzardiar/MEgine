@@ -38,6 +38,8 @@ pub mod transaction;
 pub mod tilemap_physics;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+mod canvas_effects;
+pub use canvas_effects::{UiOutline, UiShadow};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
 pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, RectMask2D,

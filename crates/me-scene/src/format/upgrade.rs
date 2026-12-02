@@ -55,6 +55,8 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             record.audio_listener = None;
         }
         record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
+        record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
+        record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
     }
     tilemap::validate_records(&scene.entities)?;
     canvas_group::normalize_records(&mut scene.entities);
@@ -68,6 +70,8 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
 pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
+        || record.ui_shadow.is_some_and(|value| value != value.normalized())
+        || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();

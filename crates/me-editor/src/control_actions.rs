@@ -120,6 +120,7 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::script_debug_ui::command(state, name) || crate::sprite_importer::tile_normal::command(state, name) { return true; }
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }

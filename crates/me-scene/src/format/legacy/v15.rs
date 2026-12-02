@@ -106,6 +106,8 @@ impl From<EntityV15> for EntityRecord {
             ui_navigation: entity.ui_navigation.map(Into::into), particle_system_2d: entity.particle_system_2d.map(Into::into), content_size_fitter: entity.content_size_fitter.map(Into::into),
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
             ui_canvas_group: None,
+            ui_shadow: None,
+            ui_outline: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

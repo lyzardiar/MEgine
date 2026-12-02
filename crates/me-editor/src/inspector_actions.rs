@@ -25,6 +25,8 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_DirLight" => Some(CompKind::DirectionalLight),
         "CompMenu_PointLight" => Some(CompKind::PointLight),
         "CompMenu_Light2D" | "Fold_Light2D" => Some(CompKind::Light2D),
+        "CompMenu_UiShadow" | "Fold_UiShadow" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Shadow)),
+        "CompMenu_UiOutline" | "Fold_UiOutline" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Outline)),
         "CompMenu_ShadowCaster2D" | "Fold_ShadowCaster2D" => Some(CompKind::ShadowCaster2D),
         "CompMenu_Camera" | "Fold_Camera" => Some(CompKind::Camera),
         "CompMenu_RigidBody" | "Fold_RigidBody" => Some(CompKind::RigidBody),
@@ -293,6 +295,7 @@ pub fn handle_inspector_command(
         }
         "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
         "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
+        "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" => reset_component(state, app, e),
         "CompCtx_Copy" => copy_component(state, app, e),
@@ -326,6 +329,7 @@ pub fn handle_inspector_command(
 }
 
 fn set_all_folds(state: &mut EditorState, collapsed: bool) {
+    state.graphic_effects.collapsed = [collapsed; 2];
     state.fold_transform = collapsed;
     state.fold_mesh_filter = collapsed;
     state.fold_mesh = collapsed;
@@ -348,7 +352,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     match kind {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
-        CompKind::Light2D | CompKind::ShadowCaster2D => return,
+        CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
         CompKind::Transform => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
         CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
         CompKind::MeshRenderer | CompKind::Material => {
@@ -413,7 +417,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
         CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
-        CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D => return,
+        CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));
 }

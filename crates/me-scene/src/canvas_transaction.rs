@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::{format::font, joint_bindings};
+use crate::{UiOutline, UiShadow, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -27,6 +27,8 @@ pub enum CanvasComponentEdit {
     Scaler(Option<CanvasScaler>),
     Image(Option<UiImage>),
     Text(Option<UiText>),
+    Shadow(Option<UiShadow>),
+    Outline(Option<UiOutline>),
     Button(Option<UiButton>),
     Layer(Option<u8>),
     RigidBody2D(Option<RigidBody2D>),
@@ -50,11 +52,21 @@ pub enum CanvasComponentEdit {
 }
 
 impl CanvasComponentEdit {
-    fn canonical_text(&self) -> Cow<'_, Self> {
-        if let Self::Text(Some(value)) = self && font::needs_normalization(value) {
-            return Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone()))));
+    fn canonical_author_value(&self) -> Cow<'_, Self> {
+        match self {
+            Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
+            Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
+            Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
+            _ => Cow::Borrowed(self),
         }
-        Cow::Borrowed(self)
+    }
+
+    fn validate_graphic_effect(&self) -> Result<(), TxError> {
+        match self {
+            Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
+            Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn exchange(&self, mut entity: EntityWorldMut<'_>) -> Self {
@@ -79,6 +91,8 @@ impl CanvasComponentEdit {
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
+            Self::Shadow(value) => Self::Shadow(swap(&mut entity, value)),
+            Self::Outline(value) => Self::Outline(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
             Self::Layer(layer) => Self::Layer(swap(&mut entity, &layer.map(SceneLayer)).map(|layer| layer.0)),
             Self::RigidBody2D(value) => Self::RigidBody2D(swap(&mut entity, value)),
@@ -166,10 +180,15 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
-    let component = component.canonical_text();
-    if let CanvasComponentEdit::Text(value) = component.as_ref() && live.get::<UiText>() == value.as_ref() {
-        return Ok(InverseOp::Noop);
-    }
+    component.validate_graphic_effect()?;
+    let component = component.canonical_author_value();
+    let unchanged = match component.as_ref() {
+        CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
+        CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
+        CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
+        _ => false,
+    };
+    if unchanged { return Ok(InverseOp::Noop); }
     let added_rect = component.attaches_control() && !live.contains::<RectTransform>();
     let missing_body = component.attaches_joint() && !live.contains::<RigidBody2D>();
     let before = component.exchange(live);
@@ -257,6 +276,7 @@ pub struct CanvasSpawn {
 
 pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> Result<(), TxError> {
     for (index, record) in records.iter().enumerate() {
+        for component in &record.components { component.validate_graphic_effect()?; }
         match record.parent {
             Some(CanvasSpawnParent::Earlier(parent)) if parent >= index => return Err(TxError::InvalidSpawnParent),
             Some(CanvasSpawnParent::Existing(parent)) if world.get_entity(parent).is_err() => return Err(TxError::UnknownEntity(parent.to_bits())),
@@ -283,7 +303,7 @@ impl CanvasSpawn {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
         for component in &self.components {
-            component.resolve_joint(world).canonical_text().exchange(world.entity_mut(entity));
+            component.resolve_joint(world).canonical_author_value().exchange(world.entity_mut(entity));
         }
     }
 }
