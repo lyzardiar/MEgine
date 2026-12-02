@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 组件脚本热重载｜冻结源码与依赖组（`subtask_513d2503`）
+
+- 范围为 `crates/me-script/src/{loader.rs,loader/cache.rs,loader/revision.rs,loader/revision/,watcher.rs,vm_runtime.rs,lib.rs}`。源码工作线程用 `watcher::ScriptRevisionWatcher::poll` 合并通知与处理显式重试。Play 建立基线后，后续对照已生效的修订。每次候选编译与求值把同一 `Arc<source_revision::ScriptSourceSnapshot>` 作为 `ScriptSourceLoader`。发现依赖时复用 QuickJS 模块解析，冻结导入使用内存字节与现有 TS 转译、SourceMap。
+- hr-vm 通过 `QuickJsVm::dependency_graph()` 取实际边，使用 `ScriptDependencyGraph::extend` 汇总各活跃 VM。hr-swap 用 `affected_groups` 选出受影响入口并纳入每个入口的全部槽，按 `entry_fault` 和 `stop_then_play` 门控。用 `group_fingerprint` 与 `should_report_failure` 合并重复错误反馈。发布边界调用 `is_current` 比对最新活跃图与当前盘上观测，失效时调用 watcher 的 `invalidate` 重新排队。
+- **定向复跑已排入受管队列。** 命令为 `cargo test --locked --offline -q -p me-script --lib source_revision`，隔离工程位于 `tmp/docs-artifacts/subtask_513d2503/`，单测结束后清理各自的工程子目录。待母任务验证 Editor 通知到提交队列、独立组发布、暂停与 Stop。集成风险是接线方需要保留已生效的基线并在安全步边界复核。
+
 ## 2D CPU 粒子碰撞 Inspector 与轨迹走查（`task_7609bf88`）
 
 复核 `1d6d721` 冻结双端和 T1～T6／T5b 签收回执。四次隔离启动 Ready，固定 Editor 离屏五组轨迹两轮逐字节一致。同源 Inspector 专项 2/2 通过，覆盖层 31、单笔撤销、200 px 下五个控件中心命中。签收 `a57246c` 的窄栏夹具修正，P2DC-10 单项 1/1、Scene 预览 15/15 均退出 `0`，保留原退出 `101` 证据。已复算冻结 Editor 指纹及两套隔离工程的 28 项文件指纹。原生复核待交互式 Windows 桌面，范围含实际窗口与 DPI、层与预算、F2 Scrub 往返和障碍快照换代、预脏六要素恢复。逐项判定及复现命令见原视觉单。本条随碰撞母任务登记。 [原视觉单](designs/particles-2d-collision-ue.md#54-固定候选走查回填task_7609bf88) · [隔离工程与证据索引](../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/evidence-index.json)

@@ -35,6 +35,7 @@ pub(crate) struct VmRuntime {
     sources: ModuleSources,
     modules: HashMap<String, Result<Behavior, ScriptFault>>,
     imported: Rc<Cell<bool>>,
+    dependencies: Rc<RefCell<crate::source_revision::ScriptDependencyGraph>>,
 }
 
 impl QuickJsVm {
@@ -63,13 +64,15 @@ impl QuickJsVm {
     pub(crate) fn configure_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
         let sources = self.script.sources.clone();
         let imported = self.script.imported.clone();
-        let resolver = ProjectResolver { loader, sources: sources.clone(), imported };
+        let resolver = ProjectResolver { loader, sources: sources.clone(), imported, graph: self.script.dependencies.clone() };
         if let Some(debug) = &self.script.debug {
             self.runtime.set_loader(resolver, crate::debug_hook::DebugModuleLoader { sources, debug: Rc::downgrade(debug) });
         } else {
             self.runtime.set_loader(resolver, ProjectModuleLoader(sources));
         }
     }
+
+    pub fn dependency_graph(&self) -> crate::source_revision::ScriptDependencyGraph { self.script.dependencies.borrow().clone() }
 
     pub(crate) fn eval_loaded_entry(&self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
         if let Some(debug) = &self.script.debug {
