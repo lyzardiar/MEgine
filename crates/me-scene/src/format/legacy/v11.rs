@@ -140,6 +140,7 @@ impl From<EntityV11> for EntityRecord {
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+                ui_text_links: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

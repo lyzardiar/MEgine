@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::{UiMask, UiOutline, UiShadow, format::font, joint_bindings};
+use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -27,6 +27,7 @@ pub enum CanvasComponentEdit {
     Scaler(Option<CanvasScaler>),
     Image(Option<UiImage>),
     Text(Option<UiText>),
+    TextLinks(Option<UiTextLinks>),
     Shadow(Option<UiShadow>),
     Outline(Option<UiOutline>),
     Button(Option<UiButton>),
@@ -92,6 +93,7 @@ impl CanvasComponentEdit {
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
+            Self::TextLinks(value) => Self::TextLinks(swap(&mut entity, value)),
             Self::Shadow(value) => Self::Shadow(swap(&mut entity, value)),
             Self::Outline(value) => Self::Outline(swap(&mut entity, value)),
             Self::Button(value) => Self::Button(swap(&mut entity, value)),
@@ -176,6 +178,7 @@ pub(super) enum AddedDependency {
     None,
     RectTransform,
     RigidBody2D,
+    TextLinks { had_text: bool, had_rect: bool },
 }
 
 pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
@@ -186,6 +189,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
+        CanvasComponentEdit::TextLinks(value) => live.get::<UiTextLinks>() == value.as_ref(),
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
         _ => false,
@@ -193,8 +197,13 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     if unchanged { return Ok(InverseOp::Noop); }
     let added_rect = component.attaches_control() && !live.contains::<RectTransform>();
     let missing_body = component.attaches_joint() && !live.contains::<RigidBody2D>();
+    let text_links_dependencies = matches!(component.as_ref(), CanvasComponentEdit::TextLinks(_)).then(|| AddedDependency::TextLinks {
+        had_text: live.contains::<UiText>(), had_rect: live.contains::<RectTransform>(),
+    });
     let before = component.exchange(live);
-    let added = if added_rect {
+    let added = if let Some(dependencies) = text_links_dependencies {
+        dependencies
+    } else if added_rect {
         AddedDependency::RectTransform
     } else if missing_body && !before.attaches_joint() {
         AddedDependency::RigidBody2D
@@ -213,6 +222,11 @@ pub(super) fn restore_canvas_edit(world: &mut World, entity: Entity, component: 
         match added {
             AddedDependency::RectTransform => { world.entity_mut(entity).remove::<RectTransform>(); }
             AddedDependency::RigidBody2D => { world.entity_mut(entity).remove::<RigidBody2D>(); }
+            AddedDependency::TextLinks { had_text, had_rect } => {
+                let mut entity = world.entity_mut(entity);
+                if !had_text { entity.remove::<UiText>(); }
+                if !had_rect { entity.remove::<RectTransform>(); }
+            }
             AddedDependency::None if missing_body => { world.entity_mut(entity).remove::<RigidBody2D>(); }
             AddedDependency::None => {}
         }

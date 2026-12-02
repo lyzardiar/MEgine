@@ -2,6 +2,7 @@
 
 use super::v14::particle_v23::ParticleV23;
 
+use super::v33::TextV33;
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
@@ -28,7 +29,7 @@ struct EntityV31<M> {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<TextV33>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
@@ -123,7 +124,7 @@ fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMa
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d,
@@ -164,6 +165,7 @@ fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMa
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_mask: mask(row.ui_mask),
+            ui_text_links: None,
         }).collect(),
     }
 }
