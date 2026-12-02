@@ -17,6 +17,7 @@ use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect}
 use me_ui::{CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 
 mod effects;
+mod stream;
 use effects::{EffectHost, PaintProjection};
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +43,7 @@ pub struct CanvasDrawCommand<'a> {
     authored_font_size: Option<f32>,
     sprite_guid: Option<AssetGuid>,
     sprite_slice_id: u32,
+    mask_source: bool,
 }
 
 impl CanvasDrawCommand<'_> {
@@ -81,7 +83,7 @@ impl CanvasRuntime {
     }
 
     fn collect_draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
-        effect_hosts: Option<&std::collections::HashMap<Entity, EffectHost>>,
+        effect_hosts: Option<&std::collections::HashMap<(Entity, bool), EffectHost>>,
     ) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
         let visuals = world.get_resource::<QuadVisualOverrides2D>();
@@ -91,7 +93,7 @@ impl CanvasRuntime {
         let mut hovered_input = None;
         let coverage = effect_hosts.is_some();
         for node in &self.frame().nodes {
-            if effect_hosts.is_some_and(|hosts| !hosts.contains_key(&node.entity)) { continue; }
+            if effect_hosts.is_some_and(|hosts| !hosts.contains_key(&(node.entity, true)) && !hosts.contains_key(&(node.entity, false))) { continue; }
             let alpha = if coverage { 1.0 } else { node.effective_group.effective_alpha };
             if alpha <= 0.0 || node.clipped_out || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
             let dropdown = dropdowns.get(&node.entity);
@@ -105,15 +107,18 @@ impl CanvasRuntime {
             let state = if field.is_some() || button.is_some() { self.control_visual_state(world, node.entity, input_hover) } else { SelectableVisualState::Normal };
             use crate::canvas_dropdown::DropdownCaptionImage;
             let caption_image = dropdown.and_then(|value| value.image.as_ref());
-            if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| !matches!(caption_image, Some(DropdownCaptionImage::Hidden))) {
+            let mask = self.frame().masks.source(node);
+            if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| {
+                mask.map_or(!matches!(caption_image, Some(DropdownCaptionImage::Hidden)), |shape| shape.show_graphic)
+            }) {
                 let override_image;
-                let image = if let Some(DropdownCaptionImage::Sprite(option)) = caption_image {
+                let image = if mask.is_none() && let Some(DropdownCaptionImage::Sprite(option)) = caption_image {
                     override_image = me_scene::UiImage { sprite_guid: option.sprite_guid, sprite_path: option.sprite_path.clone(), sprite_slice_id: option.sprite_slice_id, ..image.clone() };
                     &override_image
                 } else { image };
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
                 let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
-                let sprite = if has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
+                let sprite = if mask.is_none() && has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
                 // Existing components supply their authored palette. Translate the two previous stock tokens.
                 let tint = if let Some(field) = field {
                     match state {
@@ -137,16 +142,24 @@ impl CanvasRuntime {
                 let toggle_tint = toggles.color_multiplier(node.entity);
                 let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
                 let color = with_alpha(std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]), alpha);
-                if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
+                if let Some(mask) = mask {
+                    for region in &mask.regions {
+                        let [x, y, right, bottom] = region.target;
+                        let rect = UiRect { x, y, width: right - x, height: bottom - y };
+                        let primitive = CanvasPrimitive::SpriteTile { sprite: mask.sprite, source: region.source, sample: region.sample };
+                        commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected, sectors: None, mask_source: true,
+                            text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
+                    }
+                } else if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
                     if coverage { continue; }
                     let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
                     let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout };
-                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None,
+                    commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None,
                         text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0 });
                 } else if image.draw_mode == SpriteDrawMode::Filled {
                     let raw = self.frame().raw_fill_rect(node);
                     if let Some(fill) = filled_image(image, sprite, has_reference || missing, raw, clip, node.pixel_perfect) {
-                        commands.push(CanvasDrawCommand { entity: node.entity, rect: fill.rect, clip: fill.clip, color, primitive: fill.primitive, projected,
+                        commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect: fill.rect, clip: fill.clip, color, primitive: fill.primitive, projected,
                             sectors: fill.sectors, text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                     }
                 } else if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
@@ -166,7 +179,7 @@ impl CanvasRuntime {
                         } else { UiRect { x, y, width: x1 - x0, height: y1 - y0 } };
                         if intersect_rect(rect, clip).is_some() {
                             let primitive = CanvasPrimitive::SpriteTile { sprite, source: region.source, sample: region.sample };
-                            commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
+                            commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
                                 text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                         }
                     }
@@ -183,7 +196,7 @@ impl CanvasRuntime {
                     } else {
                         CanvasPrimitive::Solid { corner_radius: (image.corner_radius * node.target_scale_y).max(0.0).min(rect.width.min(rect.height) * 0.5) }
                     };
-                    commands.push(CanvasDrawCommand { entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
+                    commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
                         text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                 }
             }
@@ -223,7 +236,7 @@ impl CanvasRuntime {
                         let mut color = text.color;
                         color[3] *= input_text_opacity(field, field.interactable && self.frame().group_interactable(owner));
                         let color = with_alpha(color, alpha);
-                        commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
+                        commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
                     }
                     if coverage { continue; }
                     for &underline in &visual.underlines { push_solid(&mut commands, node.entity, underline, visible_rect, with_alpha(rgba([56, 189, 248, 255]), alpha), projected); }
@@ -244,7 +257,7 @@ impl CanvasRuntime {
                 let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
-                commands.push(CanvasDrawCommand { entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
+                commands.push(CanvasDrawCommand { mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
             }
         }
         commands
@@ -252,65 +265,8 @@ impl CanvasRuntime {
 
     /// Legacy adapter for the pixel-aligned Overlay path.
     pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
-        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none());
+        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity).is_some_and(|node| node.stencil_depth == 0));
         self.frame().fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut Vec::new(), |_, quad| out.push(quad)));
-    }
-
-    /// Append the full Canvas stream for `me_render::CanvasDraw`, preserving paint order.
-    pub fn append_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>) {
-        let frame = self.frame();
-        let mut clips = Vec::new();
-        let commands = self.draw_commands(world, &mut resolve_sprite);
-        let mut effects = EffectHost::collect(frame, world);
-        let mut glyphs = Vec::new();
-        frame.fonts.with_draw_text(text_engine, |engine| {
-            if !effects.is_empty() {
-                let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects));
-                self.emit_quads(sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
-                    effects.get_mut(&command.entity).unwrap().source(command, quad);
-                });
-            }
-            let mut remaining = commands.as_slice();
-            for node in &frame.nodes {
-                let count = remaining.iter().take_while(|command| command.entity == node.entity).count();
-                let mut effect = effects.remove(&node.entity);
-                if count == 0 && effect.is_none() { continue; }
-                let (commands, rest) = remaining.split_at(count);
-                remaining = rest;
-                let projection = PaintProjection::new(frame, node, &mut clips);
-                self.emit_quads(commands.iter().copied(), gpu, atlas, engine, &mut glyphs, |command, quad| {
-                    if effect.as_ref().is_some_and(|effect| effect.precedes(command))
-                        && let Some(primitive) = effect.take().and_then(|effect| effect.finish(&projection))
-                    { out.push(primitive); }
-                    projection.draw(command, quad, out);
-                });
-                if let Some(primitive) = effect.and_then(|effect| effect.finish(&projection)) { out.push(primitive); }
-            }
-        });
-        if let Some(popup) = self.open_dropdown()
-            && let Some(node) = frame.node(popup.host.entity) && node.effective_group.effective_alpha > 0.0
-            && let Some(root) = frame.root(popup.host.canvas)
-        {
-            use crate::canvas_dropdown::{filled_caption, popup_root_clip, project_popup_quad};
-            let alpha = node.effective_group.effective_alpha;
-            let caption = crate::canvas_dropdown::caption_text_entity(world, popup.host.entity).filter(|&entity| frame.owners.get(&entity) == Some(&popup.host.canvas));
-            let mut commands = Vec::new();
-            let has_filled_icons = filled_caption(frame, world, root.entity, node.entity).is_some();
-            clips.clear();
-            let visible_filled_icons = !node.clipped_out && (!has_filled_icons || append_ancestor_clips(frame, node, &mut clips));
-            clips.push(popup_root_clip(root));
-            clips.reverse();
-            self.standard.dropdown.draw_popup(frame, root.entity, world, resolve_sprite, |draw| {
-                commands.push(CanvasDrawCommand { entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
-                    primitive: draw.primitive, projected: true, sectors: draw.sectors, text_source: caption.filter(|_| matches!(draw.primitive, CanvasPrimitive::Text { .. })), authored_font_size: None, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
-            });
-            frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
-                let filled_icon = has_filled_icons && matches!(command.primitive, CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. } | CanvasPrimitive::MissingSprite);
-                if filled_icon && !visible_filled_icons { return; }
-                let clips = if filled_icon { &clips[..] } else { &clips[..1] };
-                project_popup_quad(root, quad, command.sectors.as_ref(), clips, |quad| out.push(OrderedPrimitive::Projected(quad)));
-            }));
-        }
     }
 
     fn emit_quads<'a>(&self, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
@@ -396,7 +352,7 @@ fn append_ancestor_clips(frame: &CanvasFrame, node: &CanvasNode, clips: &mut Vec
 
 fn push_solid(commands: &mut Vec<CanvasDrawCommand<'_>>, entity: Entity, rect: UiRect, clip: UiRect, color: [f32; 4], projected: bool) {
     if intersect_rect(rect, clip).is_some() {
-        commands.push(CanvasDrawCommand { entity, rect, clip, color, primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected, sectors: None, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0 });
+        commands.push(CanvasDrawCommand { mask_source: false, entity, rect, clip, color, primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, projected, sectors: None, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0 });
     }
 }
 

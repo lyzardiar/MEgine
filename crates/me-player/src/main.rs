@@ -303,7 +303,7 @@ impl ApplicationHandler for PlayerWindowApp {
                         cfg.height = height;
                         surface.configure(&gpu.device, cfg);
                     }
-                    canvas.tick(&mut self.app, delta);
+                    canvas.tick(&mut self.app, delta, |app| { presentation.sync_canvas_mask_assets(app); });
                     canvas.report_focus(&self.app);
                     self.canvas_input.sync_window(window, &self.app);
                     let frame_opt = match surface.get_current_texture() {

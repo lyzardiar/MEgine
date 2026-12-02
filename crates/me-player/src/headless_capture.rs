@@ -62,7 +62,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
     for step in 1..=options.frames {
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
-        fixed_steps += u64::from(canvas.tick_fixed(app));
+        fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
@@ -77,7 +77,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             let [old_width, old_height] = old_size;
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
-        fixed_steps += u64::from(canvas.tick_fixed(app));
+        fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }

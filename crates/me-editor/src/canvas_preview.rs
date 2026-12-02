@@ -17,7 +17,7 @@ use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::CanvasRuntime;
+use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -99,6 +99,7 @@ impl CanvasPreview {
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
         crate::sprite_atlas_ui::poll_pack(state);
         self.refresh_assets_if_changed(state, resources.renderer);
+        CanvasMaskAssets::sync(&mut app.world, resources.renderer, &mut self.assets, &state.project_root);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
         self.normal_preview.begin_frame();
@@ -148,7 +149,8 @@ impl CanvasPreview {
         references.sort_unstable();
         references.dedup();
         for reference in references { self.sync_sprite(state, resources.renderer, reference, true); }
-        for image in app.world.query::<&UiImage>().iter(&app.world) {
+        for (image, mask) in app.world.query::<(&UiImage, Option<&me_scene::UiMask>)>().iter(&app.world) {
+            if mask.is_some_and(|mask| mask.enabled) { continue; }
             let reference = SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id };
             if !reference.is_empty() { self.sync_sprite(state, resources.renderer, reference, false); }
         }
@@ -209,6 +211,9 @@ impl CanvasPreview {
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
                 self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
+                for issue in self.scene_runtime.take_diagnostics().into_iter().filter(|issue| issue.reason.is_image_mask()) {
+                    state.log_canvas_diagnostic(issue);
+                }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
                 if !show_camera_planes {
                     if state.scene_is_2d && !state.scene_mask_clip {

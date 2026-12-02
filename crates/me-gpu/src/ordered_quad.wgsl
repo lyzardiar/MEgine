@@ -166,7 +166,7 @@ fn light_energy(in: VsOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     return mix(flat_energy, directional_energy, clamp(scale, 0.0, 1.0));
 }
 
-fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
+fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, base_level: bool) -> vec4<f32> {
     let sprite_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
     let filter_mode = in.filter_light & 0xffu;
     if (filter_mode == 2u) {
@@ -174,19 +174,19 @@ fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
         return textureLoad(sprite_tex, texel, 0);
     }
     if (filter_mode == 1u) {
+        if (base_level) { return textureSampleLevel(sprite_tex, nearest_clamp, sprite_uv, 0.0); }
         return textureSampleGrad(sprite_tex, nearest_clamp, sprite_uv, uv_dx, uv_dy);
     }
+    if (base_level) { return textureSampleLevel(sprite_tex, linear_clamp, sprite_uv, 0.0); }
     return textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
 }
 
 @fragment
 fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
     if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
         discard;
     }
-    let sprite = sample_sprite(in, uv_dx, uv_dy);
+    let sprite = sample_sprite(in, vec2<f32>(0.0), vec2<f32>(0.0), true);
     let alpha_cutoff = bitcast<f32>(in.normal_params.w);
     if (!(sprite.a > 0.0 && sprite.a >= alpha_cutoff)) {
         discard;
@@ -206,7 +206,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     var color = in.color;
     if (in.kind == 1u) {
-        color *= sample_sprite(in, uv_dx, uv_dy);
+        color *= sample_sprite(in, uv_dx, uv_dy, false);
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
         color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);

@@ -1,9 +1,9 @@
-use crate::{CanvasRuntime, CanvasSprite, CanvasViewport};
+use crate::{CanvasMaskAssets, CanvasRuntime, CanvasSprite, CanvasViewport};
 use me_base::{AssetGuid, ImageFillConfig, SpriteDrawMode};
 use me_ecs::{Entity, ParentEntity, SiblingIndex, World};
-use me_gpu::{BindlessTextureTable, CanvasEffectStats, GlyphAtlas, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget,
-    OrderedPrimitive, OrderedPrimitivePass, OrderedQuadRenderer, OrderedQuadSpace, wgpu};
-use me_scene::{CanvasGroup, CanvasScaleMode, CanvasScaler, RectMask2D, RectTransform, UiCanvas, UiImage, UiOutline, UiShadow, UiText};
+use me_gpu::{BindlessTextureTable, CanvasEffectStats, CanvasStencilState, GlyphAtlas, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget,
+    OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuadRenderer, OrderedQuadSpace, QuadFilter, wgpu};
+use me_scene::{CanvasGroup, CanvasScaleMode, CanvasScaler, RectMask2D, RectTransform, UiCanvas, UiImage, UiMask, UiOutline, UiShadow, UiText};
 use me_ui::TextEngine;
 use std::sync::Arc;
 
@@ -65,11 +65,15 @@ impl Probe {
     }
 
     fn render(&mut self, stream: &[OrderedPrimitive]) -> (Vec<u8>, CanvasEffectStats) {
+        self.render_with_trace(stream, None)
+    }
+
+    fn render_with_trace(&mut self, stream: &[OrderedPrimitive], trace: Option<OrderedPassTrace<'_>>) -> (Vec<u8>, CanvasEffectStats) {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let (_, stats) = self.renderer.render_canvas_primitives(&self.gpu, &mut encoder, &mut self.textures, OrderedPrimitivePass {
             target: &self.target.view, space: OrderedQuadSpace::Screen(SIZE), primitives: stream,
             glyph_atlas: Some(&self.glyphs), clear: Some(wgpu::Color::TRANSPARENT),
-        }, None, None);
+        }, None, trace);
         self.gpu.queue.submit([encoder.finish()]);
         (self.target.readback_rgba8(&self.gpu).unwrap(), stats)
     }
@@ -78,6 +82,64 @@ impl Probe {
         let stream = self.stream(sprite);
         self.render(&stream)
     }
+}
+
+#[derive(Default)]
+struct MaskTrace(Vec<OrderedDrawInfo>);
+
+impl OrderedDrawObserver for MaskTrace {
+    fn draw(&mut self, event: OrderedDrawInfo) -> bool {
+        self.0.push(event);
+        false
+    }
+}
+
+#[test]
+fn image_mask_effects_own_channels_preserve_stencil_offscreen() {
+    use CanvasStencilState::{Pop, Push, Read};
+    let mut probe = Probe::new();
+    let root = probe.root;
+    let opaque = probe.textures.upload_rgba8(&probe.gpu, 1, 1, &[255; 4], true);
+    let half = probe.textures.upload_rgba8(&probe.gpu, 2, 1, &[255, 255, 255, 255, 255, 255, 255, 0], true);
+    let mut assets = CanvasMaskAssets::default();
+    assets.insert_probe("opaque", CanvasSprite { texture: opaque, ..Default::default() }, &[255]);
+    assets.insert_probe("half", CanvasSprite { texture: half, rect_px: [0, 0, 2, 1], texture_size: [2, 1], filter: QuadFilter::Nearest, ..Default::default() }, &[255, 0]);
+    probe.world.insert_resource(assets);
+    let outer = probe.world.spawn((ParentEntity(root), SiblingIndex(0), rect(10.0, 10.0, 100.0, 78.0),
+        UiMask { show_mask_graphic: false, ..Default::default() }, UiImage { sprite_path: "opaque".into(), ..Default::default() })).id();
+    let source = probe.world.spawn((ParentEntity(outer), rect(20.0, 20.0, 50.0, 24.0), UiMask::default(),
+        UiImage { sprite_path: "half".into(), ..Default::default() },
+        UiText { text: "MASK".into(), font_size: 12.0, ..Default::default() }, UiShadow { offset: [18.0, 0.0], ..shadow() })).id();
+    let child = probe.world.spawn((ParentEntity(source), rect(0.0, 12.0, 50.0, 12.0),
+        UiImage { color: [0.0, 1.0, 1.0, 1.0], ..Default::default() }, outline())).id();
+    probe.world.spawn((ParentEntity(root), SiblingIndex(1), rect(121.0, 33.0, 10.0, 10.0),
+        UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() }));
+
+    let stream = probe.stream(None);
+    assert!(matches!(stream[0], OrderedPrimitive::MaskPush { parent_depth: 0, show_graphic: false, .. }));
+    assert!(matches!(stream[1], OrderedPrimitive::MaskedEffect { stencil_ref: 1, .. }));
+    assert!(matches!(stream[2], OrderedPrimitive::MaskPush { parent_depth: 1, show_graphic: true, .. }));
+    assert!(matches!(stream[3], OrderedPrimitive::MaskedEffect { stencil_ref: 2, .. }));
+    assert_eq!(stream.iter().filter(|item| matches!(item, OrderedPrimitive::MaskedEffect { stencil_ref: 2, .. })).count(), 2);
+
+    let mut trace = MaskTrace::default();
+    let (shown, stats) = probe.render_with_trace(&stream, Some(OrderedPassTrace { label: "Canvas mask and graphics effects", writes: None, draws: &mut trace }));
+    assert_eq!(stats.coverage_hosts, 3);
+    assert_eq!(trace.0.iter().filter_map(|event| event.stencil.filter(|state| state.writes())).collect::<Vec<_>>(),
+        [Push { parent_depth: 0, show_graphic: false }, Push { parent_depth: 1, show_graphic: true }, Pop { depth: 2 }, Pop { depth: 1 }]);
+    let effect_depths: Vec<_> = trace.0.iter().filter(|event| event.sources.is_empty()).filter_map(|event| event.stencil).collect();
+    assert!(effect_depths.contains(&Read(1)) && effect_depths.contains(&Read(2)));
+    assert_eq!([pixel(&shown, 62, 36), pixel(&shown, 62, 48), pixel(&shown, 40, 48), pixel(&shown, 123, 35)], [RED, RED, CYAN, GREEN]);
+    assert_eq!(probe.runtime.frame().hit_test_detail([40.0, 48.0]).unwrap().entity, child);
+    assert_eq!(probe.runtime.frame().hit_test_detail([62.0, 48.0]).unwrap().entity, outer);
+
+    probe.world.get_mut::<UiMask>(source).unwrap().show_mask_graphic = false;
+    let (hidden, stats) = probe.capture(None);
+    assert_eq!(stats.coverage_hosts, 2);
+    assert_eq!([pixel(&hidden, 62, 36), pixel(&hidden, 62, 48), pixel(&hidden, 40, 48), pixel(&hidden, 123, 35)], [CLEAR, CLEAR, CYAN, GREEN]);
+    probe.world.get_mut::<UiShadow>(source).unwrap().enabled = false;
+    let (control, _) = probe.capture(None);
+    assert_eq!(pixel(&hidden, 62, 48), pixel(&control, 62, 48));
 }
 
 #[test]

@@ -13,14 +13,13 @@ use std::sync::Arc;
 mod tests;
 
 pub(super) struct EffectHost {
-    image: bool,
     shadow: Option<UiShadow>,
     outline: Option<UiOutline>,
     source: Vec<CanvasEffectSource>,
 }
 
 impl EffectHost {
-    pub(super) fn collect(frame: &CanvasFrame, world: &World) -> HashMap<Entity, Self> {
+    pub(super) fn collect(frame: &CanvasFrame, world: &World) -> HashMap<(Entity, bool), Self> {
         let mut hosts = HashMap::new();
         if world.components().component_id::<UiShadow>().is_none() && world.components().component_id::<UiOutline>().is_none() { return hosts; }
         for node in &frame.nodes {
@@ -29,8 +28,16 @@ impl EffectHost {
             let outline = world.get::<UiOutline>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0 && effect.width > 0.0).copied();
             if shadow.is_none() && outline.is_none() { continue; }
             let image = world.get::<UiImage>(node.entity).is_some();
-            if image == world.get::<UiText>(node.entity).is_some() { continue; }
-            hosts.insert(node.entity, Self { image, shadow, outline, source: Vec::new() });
+            let text = world.get::<UiText>(node.entity).is_some();
+            let mask = frame.masks.source(node);
+            // A mask orders its two graphic channels at distinct depths.
+            if mask.is_none() && image == text { continue; }
+            if image && mask.is_none_or(|shape| shape.show_graphic) {
+                hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new() });
+            }
+            if text {
+                hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new() });
+            }
         }
         hosts
     }
@@ -39,10 +46,6 @@ impl EffectHost {
         if quad.canvas_coverage_bounds().is_some() {
             self.source.push(CanvasEffectSource { quad, sectors: command.sectors });
         }
-    }
-
-    pub(super) fn precedes(&self, command: CanvasDrawCommand<'_>) -> bool {
-        self.image || command.font_entity() == Some(command.entity)
     }
 
     pub(super) fn finish(self, projection: &PaintProjection<'_>) -> Option<OrderedPrimitive> {
@@ -118,7 +121,7 @@ pub(super) struct PaintProjection<'a> {
 }
 
 impl<'a> PaintProjection<'a> {
-    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>) -> Self {
+    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>, preview: Option<(Mat4, [f32; 4])>) -> Self {
         let root = frame.roots[node.root_index];
         if node.legacy {
             let space = OrderedQuadSpace::Screen(root.layout.viewport.target_size);
@@ -127,24 +130,29 @@ impl<'a> PaintProjection<'a> {
         }
         clips.clear();
         let empty = !append_ancestor_clips(frame, node, clips);
-        if root.is_projected_overlay() {
+        if root.is_projected_overlay() || preview.is_some() {
             let size = root.local_rect.size();
             clips.push(OrientedClip::new([root.local_rect.min[0], root.local_rect.min[1], size.x, size.y], Mat4::IDENTITY));
         }
         clips.reverse();
         let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
-        Self { node, local_to_plane, plane_to_clip: root.projection.plane_to_clip, target_clip: xywh(root.projection.visible), clips, empty }
+        let (plane_to_clip, target_clip) = preview.unwrap_or((root.projection.plane_to_clip, xywh(root.projection.visible)));
+        Self { node, local_to_plane, plane_to_clip, target_clip, clips, empty }
     }
 
-    pub(super) fn draw(&self, command: CanvasDrawCommand<'_>, quad: OrderedQuad, out: &mut Vec<OrderedPrimitive>) {
+    pub(super) fn draw(&self, command: CanvasDrawCommand<'_>, quad: OrderedQuad, depth: u8, out: &mut Vec<OrderedPrimitive>) {
         if self.empty { return; }
         if self.node.legacy && command.sectors.is_none() {
-            out.push(OrderedPrimitive::Quad(quad));
+            out.push(OrderedPrimitive::Quad(quad).with_stencil_depth(depth));
         } else {
             let clip = if self.node.legacy { xywh(command.clip) } else { self.target_clip };
-            command.project_quad(quad, self.local_to_plane, self.plane_to_clip, self.clips, Some(clip), |quad| out.push(OrderedPrimitive::Projected(quad)));
+            command.project_quad(quad, self.local_to_plane, self.plane_to_clip, self.clips, Some(clip), |quad| {
+                out.push(OrderedPrimitive::Projected(quad).with_stencil_depth(depth));
+            });
         }
     }
+
+    pub(super) fn mask_quad(&self, quad: OrderedQuad) -> Option<ProjectedQuad> { self.effect_quad(quad, Mat4::IDENTITY) }
 
     fn effect_quad(&self, quad: OrderedQuad, grid_to_paint: Mat4) -> Option<ProjectedQuad> {
         if self.empty { return None; }

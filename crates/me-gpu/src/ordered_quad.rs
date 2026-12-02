@@ -353,6 +353,7 @@ impl OrderedQuadRenderer {
         let shader = if textures.slots_per_page() > 1 {
             let bindless = shader.replace("sprite_tex: texture_2d<f32>", "sprite_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],")
+                .replace("textureSampleLevel(sprite_tex,", "textureSampleLevel(sprite_tex[in.texture_slot],")
                 .replace("textureLoad(sprite_tex,", "textureLoad(sprite_tex[in.texture_slot],")
                 .replace("normal_tex: texture_2d<f32>", "normal_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(normal_tex,", "textureSampleGrad(normal_tex[in.normal_params.x],")
