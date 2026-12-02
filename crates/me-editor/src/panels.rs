@@ -82,6 +82,8 @@ struct HierNode {
     active: bool,
     prefab: Option<(char, [f32; 4], [f32; 4], f32)>,
     type_tags: &'static str,
+    image_mask: bool,
+    rect_mask: bool,
     badge: Option<(String, [f32; 4])>,
     camera_follow_badge: bool,
     font_issue: bool,
@@ -178,7 +180,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), type_tags, image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), rect_mask: app.world.get::<me_scene::RectMask2D>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).collect(), children: Vec::new() });
         match app.world.get::<ParentEntity>(e) {
             Some(p) => parent_of.push((e, p.0)),
             None => roots.push(e),
@@ -205,7 +207,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let mut hits: Vec<Entity> = nodes
             .iter()
             .filter(|(_, n)| {
-                let type_ok = type_q.is_empty() || n.type_tags.contains(&type_q);
+                let type_ok = match type_q.as_str() { "uimask" => n.image_mask, "mask" => n.image_mask || n.rect_mask, _ => type_q.is_empty() || n.type_tags.contains(&type_q) };
                 let name_ok = name_q.is_empty() || n.name.to_ascii_lowercase().contains(&name_q);
                 type_ok && name_ok
             })
@@ -276,7 +278,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             ),
             Some(e) => {
                 let Some(n) = nodes.get(&e) else { continue };
-                build_entity_row(tree, state, e, n, f.depth, focused_panel)
+                build_entity_row(tree, state, e, n, f.depth, focused_panel, app, w)
             }
         };
         tree.add_child(body, row);
@@ -327,7 +329,10 @@ fn build_entity_row(
     n: &HierNode,
     depth: usize,
     focused_panel: bool,
+    app: &App,
+    width: f32,
 ) -> UiNodeId {
+    let narrow = width < 220.0;
     let bits = e.to_bits();
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
@@ -392,7 +397,15 @@ fn build_entity_row(
 
     // Tree indent + chevron
     if depth > 0 {
-        let ind = kit::fixed(tree, format!("{id}::ind"), depth as f32 * 14.0, ROW_H);
+        let mut indent = depth as f32 * 14.0;
+        if n.image_mask {
+            let badge_width = |name: &str| kit::measure(name, 10.0, FontKind::Mono) + 12.0;
+            let group = n.group_badge.as_ref().map_or(0.0, |(name, _)| badge_width(name));
+            let controls: f32 = n.controls.iter().map(|(name, _)| badge_width(name)).sum();
+            let mask = if narrow { 26.0 } else { 80.0 };
+            indent = indent.min((width - 112.0 - group - controls - mask).max(0.0));
+        }
+        let ind = kit::fixed(tree, format!("{id}::ind"), indent, ROW_H);
         tree.add_child(r, ind);
     }
     if !n.children.is_empty() {
@@ -454,7 +467,9 @@ fn build_entity_row(
         let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
         if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
-        for &(name, colors) in &n.controls { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
+        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
+        if n.image_mask { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, r, &id, state, app, e, narrow); }
+        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name != "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
         if n.font_issue { crate::inspector_canvas_controls::badge(tree, r, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
         if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, r); }
         crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges);

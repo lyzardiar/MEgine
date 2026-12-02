@@ -6,6 +6,7 @@ struct PreviewUniform {
     range_min: f32,
     range_max: f32,
     decode_srgb: u32,
+    stencil_palette: array<vec4f, 9>,
 }
 
 @group(0) @binding(0) var<uniform> preview: PreviewUniform;
@@ -55,7 +56,5 @@ fn nearest(position: vec2f, dimensions: vec2u) -> vec2i {
 
 @fragment fn fs_stencil(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let stencil = textureLoad(stencil_source, nearest(position.xy, textureDimensions(stencil_source)), 0).r;
-    let gray_srgb = clamp(f32(stencil) / 8.0, 0.0, 1.0);
-    let gray = select(pow((gray_srgb + 0.055) / 1.055, 2.4), gray_srgb / 12.92, gray_srgb <= 0.04045);
-    return vec4f(vec3f(gray), 1.0);
+    return preview.stencil_palette[min(stencil, 8u)];
 }

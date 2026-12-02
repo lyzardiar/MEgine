@@ -142,6 +142,8 @@ pub struct CanvasNode {
 impl CanvasNode {
     /// Image-mask depth for this node's color and hit geometry.
     pub fn stencil_depth(&self) -> u8 { self.stencil_depth }
+
+    pub fn raycast_candidate(&self) -> bool { self.raycast_target && self.effective_group.effective_blocks_raycasts }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +183,7 @@ pub struct CanvasFrame {
     pub(crate) view: Option<CanvasView>,
     pub(crate) clips: CanvasClip,
     pub(crate) masks: crate::canvas_mask::CanvasMasks,
+    pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
     pub(crate) diagnostics: Vec<CanvasDiagnostic>,
@@ -290,7 +293,7 @@ impl CanvasFrame {
         let old_target = viewport.window_to_target(window);
         let mut current_root = None;
         let mut sample = None;
-        self.nodes.iter().rev().filter(|node| node.raycast_target && node.effective_group.effective_blocks_raycasts && !node.clipped_out).find_map(|node| {
+        self.nodes.iter().rev().filter(|node| node.raycast_candidate() && !node.clipped_out).find_map(|node| {
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;

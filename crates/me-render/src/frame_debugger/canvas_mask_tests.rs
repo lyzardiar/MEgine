@@ -7,6 +7,11 @@ fn sprite(bounds: [f32; 4], slot: u16, tint: [f32; 4]) -> OrderedQuad {
 
 fn solid(bounds: [f32; 4], color: [f32; 4]) -> OrderedQuad { OrderedQuad::solid(bounds, color, 0.0, None) }
 
+fn stencil_pixel(depth: usize) -> [u8; 4] {
+    let [_, r, g, b] = CANVAS_STENCIL_PALETTE[depth].to_be_bytes();
+    [r, g, b, 255]
+}
+
 #[test]
 fn canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }).unwrap();
@@ -57,14 +62,14 @@ fn canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects()
     assert_eq!(max_diff(&live, &frozen.preview().read_rgba8(&gpu).unwrap()), 0);
     let report = frozen.report();
     let pass = report.passes.last().unwrap();
-    let stencil = pass.stencil_target.as_ref().unwrap();
+    let stencil = report.canvas_mask_stencil().unwrap();
     assert_eq!((stencil.name.as_str(), stencil.format.as_str(), stencil.size, stencil.clear, stencil.stored, stencil.inspectable),
         (CanvasMaskStencil::NAME, "Stencil8", SIZE, Some(0), true, true));
     let start = pass.event_range.0 as usize;
     let events = &report.events[start..pass.event_range.1 as usize];
     assert_eq!(events.iter().map(|e| e.stage_tag.as_str()).collect::<Vec<_>>(), [
         "canvas_quad_batch", "canvas_mask_push", "canvas_mask_push", "canvas_mask_push", "canvas_mask_push", "canvas_mask_push", "canvas_mask_push",
-        "canvas_mask_push", "canvas_mask_push", "canvas_quad_batch", "canvas_quad_batch",
+        "canvas_mask_push", "canvas_mask_push", "canvas_masked_draw", "canvas_masked_draw",
         "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop", "canvas_mask_pop",
         "canvas_mask_push", "canvas_mask_pop", "canvas_quad_batch",
     ]);
@@ -75,16 +80,17 @@ fn canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects()
     assert_eq!(events[9].state.stencil_reference, Some(8));
     assert_eq!(events[9].state.stencil_write_mask, Some(0));
     assert_eq!(events[10].state.stencil_reference, Some(8));
+    let before_canvas = renderer.replay_frame_debug(&mut frozen, None, (start - 1) as u32, stencil_options).unwrap().read_rgba8(&gpu).unwrap();
+    assert!(before_canvas.as_chunks::<4>().0.iter().all(|&sample| sample == stencil_pixel(0)));
     let mut replay = |offset, options| renderer.replay_frame_debug(&mut frozen, None, (start + offset) as u32, options).unwrap().read_rgba8(&gpu).unwrap();
     let before = replay(0, Default::default());
-    let gray = |depth: u8| { let value = (f32::from(depth) * (255.0 / 8.0)).round() as u8; [value, value, value, 255] };
     for depth in 1..=8 {
         let at_push = replay(depth, stencil_options);
-        assert_eq!(pixel(&at_push, 4, 4), gray(0));
-        assert_eq!(pixel(&at_push, 12, 4), gray(1));
-        assert_eq!(pixel(&at_push, 20, 4), gray(if depth == 8 { 7 } else { depth as u8 }));
-        assert_eq!(pixel(&at_push, 28, 4), gray(depth as u8));
-        assert_eq!(pixel(&at_push, 36, 4), gray(depth as u8));
+        assert_eq!(pixel(&at_push, 4, 4), stencil_pixel(0));
+        assert_eq!(pixel(&at_push, 12, 4), stencil_pixel(1));
+        assert_eq!(pixel(&at_push, 20, 4), stencil_pixel(if depth == 8 { 7 } else { depth }));
+        assert_eq!(pixel(&at_push, 28, 4), stencil_pixel(depth));
+        assert_eq!(pixel(&at_push, 36, 4), stencil_pixel(depth));
         assert_eq!(max_diff(&before, &replay(depth, Default::default())), 0);
     }
     assert_eq!(max_diff(&replay(8, stencil_options), &replay(9, stencil_options)), 0);
@@ -97,13 +103,13 @@ fn canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects()
     assert_eq!(pixel(&last_child, 36, 12), [0, 255, 0, 255]);
     for offset in 11..=18 {
         let at_pop = replay(offset, stencil_options);
-        assert_eq!(pixel(&at_pop, 28, 4), gray((18 - offset) as u8));
+        assert_eq!(pixel(&at_pop, 28, 4), stencil_pixel(18 - offset));
         assert_eq!(max_diff(&last_child, &replay(offset, Default::default())), 0);
     }
-    assert!(replay(18, stencil_options).as_chunks::<4>().0.iter().all(|&sample| sample == gray(0)));
+    assert!(replay(18, stencil_options).as_chunks::<4>().0.iter().all(|&sample| sample == stencil_pixel(0)));
     assert_eq!(pixel(&replay(19, Default::default()), 52, 24), [255, 0, 0, 255]);
-    assert_eq!(pixel(&replay(19, stencil_options), 52, 24), gray(1));
-    assert_eq!(pixel(&replay(20, stencil_options), 52, 24), gray(0));
+    assert_eq!(pixel(&replay(19, stencil_options), 52, 24), stencil_pixel(1));
+    assert_eq!(pixel(&replay(20, stencil_options), 52, 24), stencil_pixel(0));
     assert_eq!(pixel(&live, 4, 40), [255; 4]);
 
     let plain = CanvasDraw { primitives: &pushes[..1], glyph_atlas: None };
@@ -144,9 +150,9 @@ fn assert_projected_canvas(gpu: &GpuDevice, renderer: &mut SceneRenderer, opaque
         let push = capture.report().passes.last().unwrap().event_range.0;
         let options = FrameDebugPreviewOptions { attachment: InspectAttachmentKind::Stencil, ..Default::default() };
         let at_push = renderer.replay_frame_debug(&mut capture, None, push, options).unwrap().read_rgba8(gpu).unwrap();
-        assert_eq!(pixel(&at_push, 8, 8), [32, 32, 32, 255]);
-        assert_eq!(pixel(&at_push, 20, 8), [0, 0, 0, 255]);
+        assert_eq!(pixel(&at_push, 8, 8), stencil_pixel(1));
+        assert_eq!(pixel(&at_push, 20, 8), stencil_pixel(0));
         let at_pop = renderer.replay_frame_debug(&mut capture, None, push + 2, options).unwrap().read_rgba8(gpu).unwrap();
-        assert!(at_pop.as_chunks::<4>().0.iter().all(|&pixel| pixel == [0, 0, 0, 255]));
+        assert!(at_pop.as_chunks::<4>().0.iter().all(|&pixel| pixel == stencil_pixel(0)));
     }
 }
