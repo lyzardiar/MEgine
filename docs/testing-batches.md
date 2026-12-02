@@ -4,6 +4,10 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D 多边形碰撞体顶点编辑 UE（`task_433d9451`）
+
+[Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
+
 ## 组件脚本热重载｜依赖分组与原子换代（`task_c1204d56`）
 
 - 汇合四个子单至 `558bad4`，接续 `rewrite/v2` 的 `1120b5a`。`crates/me-script/src/{loader.rs,loader/revision/,watcher.rs}` 冻结源码并按实际导入图分组，`vm_runtime/reload.rs` 校验新行为和作者快照并迁移受限标量，`host_api/reload.rs` 暂存整组宿主写入，`hot_reload.rs` 与 `lifecycle/reload.rs` 在固定步前复核并发布补丁及槽表。合入保留 `loader/vfs.rs` 和 Player 启动故障检查。
