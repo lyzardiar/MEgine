@@ -33,6 +33,7 @@ impl EditorState {
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
+            self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
@@ -174,6 +175,7 @@ impl EditorState {
         crate::inspector_camera_stack_2d::cancel(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
+        self.lod_inspector.cancel();
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_panel::prefab::apply::reset_scene(self);

@@ -8,7 +8,12 @@ use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_render::MeshRenderer;
 use me_ui::{DockDropZone, UiNodeId, UiRect, UiTree};
-use winit::event::MouseScrollDelta;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta};
+
+pub(crate) fn inspector_pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
+    crate::inspector_camera_stack_2d::pointer(tree, point, button, event, state, app)
+        || crate::inspector_lod_group::pointer(tree, point, button, event, state, app)
+}
 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {

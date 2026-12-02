@@ -38,6 +38,10 @@ impl TransactionLog {
             match op {
                 SceneOp::PatchTileCells { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
+                SceneOp::SetLodGroup { entity_bits, group } => match lod_group_transaction::validate(world, *entity_bits, group) {
+                    Ok((_, before)) => mutations += usize::from(before != Some(group)),
+                    Err(error) => errors.push(error.to_string()),
+                },
                 SceneOp::SpawnTilemap { grid } => {
                     spawns += if grid.is_some() { 1 } else { 2 };
                     if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }

@@ -410,6 +410,11 @@ pub fn handle_unity_command(
 
         // Component menu & Add Component
         "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
+        crate::inspector_lod_group::HEADER => {
+            let fold = crate::inspector_lod_group::HEADER;
+            if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+        }
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),
