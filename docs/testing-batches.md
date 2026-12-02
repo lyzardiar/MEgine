@@ -3602,6 +3602,12 @@ python scripts/verify-rule-tile.py --binary-dir target/release --candidate 11230
   - **代码级观察（P3 非阻塞，随桌面批次一并复核）**：① `controls.rs:134` `handle_window_focus_lost` 已取消画笔笔划，但未同步清空通用 `active_drag`（如 `DockSplitter` 拖栏中途 `Alt+Tab` 在窗外松键）；② `TilePaletteSearch` 未单独接入 `ime_anchor` 矩形，回退使用点击坐标定位候选窗；③ `CELL = 26.0` 为物理像素常量，需在 `150% / 200%` 高 DPI 屏确认实机点击舒适度。
   - **独立桌面会话复现命令与待测队列**：保留 `DESK-RT-01`（跨窗边界物理鼠标释放）、`DESK-RT-02`（真实 `Alt+Tab` 笔刷与拖栏切窗）、`DESK-RT-03`（物理鼠标连续往返拖栏）、`DESK-RT-04`（Windows 微软拼音候选浮窗跟随与 `Esc` 取消预编辑）、`DESK-RT-05`（`100% ↔ 150% / 200%` 跨显示器混合 DPI 拖动）、`DESK-RT-06`（有窗口 Vulkan/DX12 最大化／最小化恢复／无边框拖边呈现）。独立会话复现入口：`.\scripts\run-editor.bat --project . --scene assets/tilemap-rule-tile/scenes/Main.mscene.ron`，逐步操作与完整逐项矩阵见 `tmp/docs-artifacts/testing-batches/tilemap-rule-tile/task-0f11d7a2/task_39ba9d13-walkthrough-receipt.md`。此项为走查回执登记，不新增功能任务批次计数。
 
+## Canvas Scrollbar 独立控件与 ScrollRect 绑定规格（`task_3169cd7b`）
+
+- 规格提交 `9894a75` 已随 `8bd5bfa` 合入 `rewrite/v2`。[Scrollbar 规格](designs/canvas-scrollbar.md) 定义独立与绑定模式、稳定引用、输入归属、内容调整与 SB-01～08。[标准控件规格](designs/canvas-standard-controls.md) §1.1 记录接续范围。
+- 规格快检覆盖编号、引用、手柄与滚动量、尺寸变化、独立模式和半开轨道，`python -` 断言及 `git diff --check` 均退出 0。视口 100、内容 400、进度 0.5 时手柄占轨道 25%，内容偏移 150。内容改为 250 后占轨道 40%，偏移 75。
+- 待 `task_e7783d35` 按规格 §6 在同一冻结 Editor／Player 候选验收 SB-01～08。覆盖双端几何与事件、自动布局联动、捕获取消、旧档与重绑、200 px 命中、撤销和 Play／Stop。原始产物目录为 `tmp/docs-artifacts/canvas-scrollbar/`。本规格单未执行产品验证。
+
 ## v2 批次 10 · Canvas 内容自适应与滚动范围更新（`task_6da3ef43`）
 
 固定候选 `f1f34447eedcde60f93beb1209cf059deda66909`，通过 `3d4b9c6` 合入 `rewrite/v2`。共享基线 `2e4ef06` 使用 `MSCENE14`。归档 `bffc788`、文字缓存 `de92fd9`（来自 `a77c6f7`）、逐轴求解 `e5ae6fe`、Inspector 与 Scene 编辑 `40ad04d`、夹具 `28f9565` 合计一个功能。`28f9565` 已包含 `d55910d` 的生产输入回放和窄栏断言。依据 [Fitter 系统规格](designs/canvas-content-fit.md) 与 [Fitter 界面交互规格](designs/canvas-content-fit-ue.md)。
