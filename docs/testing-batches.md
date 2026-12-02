@@ -6678,3 +6678,26 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 ## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
 
 [Inspector 行布局、状态与离屏布置](designs/camera-stack-2d-ue.md)已交付。按系统 §1／§4 校对选择资格、稳定引用、整行重排、掩码事务及 Play 只读。待固定 Release 通过系统 §6 的后台驱动复验 CS-01／02／04／07，证据存 `tmp/docs-artifacts/camera-stack-2d/`。本条随相机堆叠登记。
+
+## 组件脚本热重载固定 Release 复审（`task_e5d2b23a`）
+
+**HR-01～06、生命周期和双端动画回归通过。D12 延迟门禁失败，候选暂缓签收。** 复用干净的 `fce6b82ec71133391835b1dc43b04ca6975a8e42` Windows x64 MSVC Release，Rust／Cargo 1.100.1、锁定离线构建。候选清单 SHA-256 为 `6e7b979537265773d7f1c644cd837aa02698b7924fd9c78d884e0d25fe579f01`，Editor 为 `1b0ec052bdffadd63881006f1bae0c60bd193b5db1d8c4a2dac8dbf490746236`，Player 为 `2eab42e444e47e95c0feb40c2e5f5e07da00bd23096e4b4bf87cf7fa5e49b10f`。[冻结清单](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/release-fce6b82/candidate.json)
+
+- 复算 HR-01～06 的 37 条记录指纹，退出 0，无失败。生命周期退出 0。Player 健康夹具的 A／B／U 在同一 Rev1 初始化并推进到 F3，F2／F3 各向 A 的槽 11 派发一次，退出 0。独立短路径动画回归 42 条命令均退出 0，日志及矩阵指纹与回执一致。[HR 回执](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/producer-hr01-06-fce6b82-20261202T121712240089Z/receipt.json) · [生命周期与 Player](../tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_e5d2b23a/producer-hr01-06-fce6b82-20261202T121712240089Z/regression/receipt.json) · [动画矩阵](../tmp/docs-artifacts/hr158-121934059806/receipt.json)
+
+| D12 测量 | 旧冻结 Editor `2b0d06e` p95／退出码 | 冻结 Editor `fce6b82` p95／退出码 |
+| --- | ---: | ---: |
+| 制作人首轮 | 未执行 | 108.288 ms／101 |
+| 制作人短路径对照 | 108.385 ms／101 | 110.105 ms／101 |
+| 本轮隔离短路径，旧基线先行 | 108.673 ms／101 | 109.142 ms／101 |
+
+本轮用上一份回执已登记的 `2b0d06e` 做环境对照，其 Editor SHA-256 为 `d90c5849f299ab0d0fa8f6cef24391cd5ef8bdb686f4f15f09f4d9957f21aeb3`。两份冻结程序使用同一短路径工作目录，7 个夹具文件和侧车与两候选 Git 输入逐字节一致。每次测量保留 20 个按执行顺序记录的完整 DAP 往返样本，另存首轮预热。门禁是第 19 个排序样本严格小于 50 ms。[本轮逐命令和 40 个样本](../tmp/docs-artifacts/d12-135208504515/receipt.json)
+
+最小复现从 `tmp/docs-artifacts/d12-135208504515/` 运行。输出目录分别用 `a`、`b`，复跑时另取空目录名。
+
+```powershell
+& 'G:/work/github/MEgine/target/animation-events-release-2b0d06e/bin/me-editor.exe' --nographics --verify-script-debugger a
+& 'G:/work/github/MEgine/target/candidate-validation/fce6b82ec71133391835b1dc43b04ca6975a8e42/windows-x64-release/me-editor.exe' --nographics --verify-script-debugger b
+```
+
+当前环境未达到旧基线门禁。两版传输轮询代码一致，短路径实测 p95 差 0.470 ms，VM 直接探针分别为 0.171 和 0.120 ms。测量前后独立 Win32 `Sleep(1)` 探针多落在约 15–16 ms，共享 DAP 服务采用 1 ms 定时轮询。证据指向共同的等待与往返路径，尚未单独定位每个等待阶段。D12 归程序侧继续定位，同一冻结 Editor 的 `task_7b760de8` 放行保留至 D12 复审通过。[旧基线原始样本](../tmp/docs-artifacts/d12-135208504515/a/latency-report.ron) · [冻结候选原始样本](../tmp/docs-artifacts/d12-135208504515/b/latency-report.ron)
