@@ -172,6 +172,16 @@ pub struct PipelineStateSummary {
     pub stencil_reference: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stencil_write_mask: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_sprite_mask: Option<WorldSpriteMaskEvent>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WorldSpriteMaskEvent {
+    pub attachment: String,
+    pub sort_pair: crate::SpriteMaskSortPair,
+    pub interaction: Option<crate::SpriteMaskInteraction>,
+    pub samples: Vec<crate::SpriteMaskSampleInfo>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -287,6 +297,7 @@ impl std::error::Error for FrameDebugError {}
 pub struct FrozenFrameSession {
     report: FrameCaptureReport,
     resources: Arc<()>,
+    sprite_revision: u64,
     inputs: FrozenFrameInputs,
     preview: FrameDebugPreview,
     last_preview: Option<(u32, FrameDebugPreviewOptions)>,
@@ -303,6 +314,29 @@ struct FrozenFrameInputs {
     overlay: Option<FrameDebugOverlay>,
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
+    sprites: Option<std::cell::RefCell<FrozenSpriteBindings>>,
+}
+
+struct FrozenSpriteBindings {
+    _lease: Arc<()>,
+    sprites: std::collections::HashMap<(AssetGuid, u32), crate::SpriteTexture>,
+    normals: std::collections::HashMap<(AssetGuid, u32), crate::SpriteTexture>,
+    masks: std::collections::HashMap<crate::sprite_assets::SpriteReference, crate::sprite_mask::MaskSample>,
+    tiles: crate::tilemap::TilemapCache,
+}
+
+impl FrozenSpriteBindings {
+    fn new(state: &crate::frame_2d::Frame2d) -> Self {
+        Self { _lease: state.sprite_debug_lease.clone(), sprites: state.sprites.clone(), normals: state.sprite_normals.clone(),
+            masks: state.mask_assets.samples.clone(), tiles: state.tilemaps.freeze_bindings() }
+    }
+
+    fn swap(&mut self, state: &mut crate::frame_2d::Frame2d) {
+        std::mem::swap(&mut self.sprites, &mut state.sprites);
+        std::mem::swap(&mut self.normals, &mut state.sprite_normals);
+        std::mem::swap(&mut self.masks, &mut state.mask_assets.samples);
+        std::mem::swap(&mut self.tiles, &mut state.tilemaps);
+    }
 }
 
 impl FrozenFrameSession {
@@ -329,7 +363,12 @@ impl FrozenFrameSession {
     pub fn report(&self) -> &FrameCaptureReport { &self.report }
     pub fn last_step(&self) -> u32 { self.report.events.len().saturating_sub(1) as u32 }
     pub fn preview(&self) -> &FrameDebugPreview { &self.preview }
-    pub fn resources_valid(&self, renderer: &SceneRenderer) -> bool { Arc::ptr_eq(&self.resources, &renderer.frame_debug_resources) }
+    /// This capture retains its 2D sampling inputs across Sprite and Tile asset refreshes.
+    pub fn retains_sprite_bindings(&self) -> bool { self.inputs.sprites.is_some() }
+    pub fn resources_valid(&self, renderer: &SceneRenderer) -> bool {
+        Arc::ptr_eq(&self.resources, &renderer.frame_debug_resources)
+            && (self.retains_sprite_bindings() || self.sprite_revision == renderer.frame_2d.sprite_debug_revision)
+    }
 }
 
 impl FrozenFrameInputs {
@@ -338,7 +377,10 @@ impl FrozenFrameInputs {
         let mut trace = FrameTrace { run, cursor, pass_started: None, projection: self.scene.camera.proj };
         let target = FrameTarget { color: &self.color, depth: Some(&self.depth), size: self.size, format: self.format };
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
+        let mut sprites = self.sprites.as_ref().map(std::cell::RefCell::borrow_mut);
+        if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
         renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
+        if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
         if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.depth.then_some(&self.depth),
@@ -383,8 +425,9 @@ impl SceneRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
+        let sprites = (!scene.sprite_mask_receivers.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
         let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(), lighting_preview,
-            primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay,
+            primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites,
             color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
         let mut graphs = Vec::new();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
@@ -402,7 +445,7 @@ impl SceneRenderer {
         }
         let no_graph = if bypasses_3d_graph(scene) { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
         report.finish_graph_capture(graphs, no_graph, gpu_timing_valid);
-        let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), inputs,
+        let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), sprite_revision: self.frame_2d.sprite_debug_revision, inputs,
             preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
         let last = session.last_step();
         self.replay_frame_debug(&mut session, overlay, last, FrameDebugPreviewOptions::default())?;
@@ -534,6 +577,18 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
     }
     fn ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
         self.record_ordered_draw(stage, draw);
+    }
+    fn world_mask_established(&mut self, pair: crate::SpriteMaskSortPair, samples: &[crate::SpriteMaskSampleInfo]) {
+        let kind = if samples.is_empty() { FrameEventKind::ClearPass }
+            else { FrameEventKind::Draw { vertices: (0, 4), instances: (0, samples.len() as u32) } };
+        self.record(kind, "world_sprite_mask_establish", "World Sprite Mask Alpha union",
+            || EventSourceSummary::FullscreenOrClear { label: "World Sprite Mask coverage".into() },
+            || PipelineStateSummary { bindings: vec!["World Sprite Mask Alpha pages".into()], world_sprite_mask: Some(WorldSpriteMaskEvent {
+                attachment: "world_sprite_mask_coverage".into(), sort_pair: pair, interaction: None, samples: samples.to_vec(),
+            }), ..Default::default() }, 0.0);
+    }
+    fn world_mask_receiver_draw(&mut self, pair: crate::SpriteMaskSortPair, mode: crate::SpriteMaskInteraction, draw: OrderedDrawInfo) {
+        self.record_ordered_draw_with_mask("world_sprite_batch", draw, Some((pair, mode)));
     }
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
         match &mut self.run {

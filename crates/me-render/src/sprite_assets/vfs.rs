@@ -1,6 +1,6 @@
 //! Packaged Sprite residency using preloaded sidecars and cooked texture entries.
 
-use super::{AtlasPageTexture, LoadedSprite, SpriteReference, describe};
+use super::{AtlasPageTexture, LoadedSprite, LoadedSpriteAlpha, SpriteReference, SpriteSampling, describe, refresh_mask_binding};
 use crate::SceneRenderer;
 use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, ImporterKind, SpriteKey, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::AssetGuid;
@@ -22,11 +22,12 @@ pub struct VfsSpriteAssets {
     by_path: HashMap<String, SpriteSource>,
     by_guid: HashMap<AssetGuid, String>,
     pages: HashMap<String, AtlasPageTexture>,
+    alpha_pages: HashMap<String, Arc<[u8]>>,
 }
 
 impl VfsSpriteAssets {
     pub fn from_vfs<P: AsRef<str>, C: AsRef<str>>(vfs: Arc<Vfs>, entries: impl IntoIterator<Item = (P, C)>, decode: DecodeTexture) -> Result<Self, String> {
-        let mut assets = Self { vfs, decode, by_path: HashMap::new(), by_guid: HashMap::new(), pages: HashMap::new() };
+        let mut assets = Self { vfs, decode, by_path: HashMap::new(), by_guid: HashMap::new(), pages: HashMap::new(), alpha_pages: HashMap::new() };
         for (source_path, cooked_path) in entries {
             let source = checked_path(source_path.as_ref())?;
             let cooked_path = checked_path(cooked_path.as_ref())?;
@@ -48,6 +49,32 @@ impl VfsSpriteAssets {
             entry.insert(SpriteSource { meta, cooked_path });
         }
         Ok(assets)
+    }
+
+    pub fn resolve_mask(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<u64, String> {
+        refresh_mask_binding(renderer, reference, |renderer| {
+            let path = self.source_path(reference)?;
+            let cooked_path = self.by_path[&path].cooked_path.clone();
+            let (_, alpha) = self.load_page_with_alpha(renderer, &cooked_path)?;
+            let sprite = self.resolve(renderer, reference)?;
+            Ok(LoadedSpriteAlpha { sprite, sampling: SpriteSampling::Source { path }, alpha })
+        })
+    }
+
+    /// Alpha for a packaged source or atlas page. The returned bytes share the page lifetime.
+    pub fn load_page_with_alpha(&mut self, renderer: &mut SceneRenderer, cooked_path: &str) -> Result<(AtlasPageTexture, Arc<[u8]>), String> {
+        let path = checked_path(cooked_path)?;
+        if let (Some(&page), Some(alpha)) = (self.pages.get(&path), self.alpha_pages.get(&path)) { return Ok((page, alpha.clone())); }
+        let cooked = self.read_texture(&path)?;
+        if !valid_rgba8_mips(&cooked) { return Err(format!("invalid packaged Sprite Alpha page {path}")); }
+        let page = match self.pages.entry(path.clone()) {
+            Entry::Occupied(page) => *page.get(),
+            Entry::Vacant(entry) => *entry.insert(renderer.upload_sprite_page(None, &cooked)?),
+        };
+        let base = &cooked.data[..cooked.mips[0].byte_len as usize];
+        let alpha: Arc<[u8]> = base.chunks_exact(4).map(|pixel| pixel[3]).collect();
+        self.alpha_pages.insert(path, alpha.clone());
+        Ok((page, alpha))
     }
 
     pub fn resolve(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {

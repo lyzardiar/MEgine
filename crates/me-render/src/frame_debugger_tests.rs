@@ -6,6 +6,8 @@ use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, Orde
 
 #[path = "frame_debugger/canvas_mask_tests.rs"]
 mod canvas_mask_tests;
+#[path = "sprite_mask/tests.rs"]
+mod sprite_mask_tests;
 
 const SIZE: [u32; 2] = [64, 48];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;

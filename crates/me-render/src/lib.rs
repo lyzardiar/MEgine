@@ -32,6 +32,7 @@ pub mod tilemap;
 pub mod tile_assets;
 pub mod skinning_3d;
 mod sprite_pass;
+mod sprite_mask;
 pub mod sprite_skin;
 pub mod textures;
 
@@ -65,6 +66,7 @@ pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
+pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

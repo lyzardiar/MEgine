@@ -9,6 +9,7 @@ use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
 use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder};
 use crate::LightMode2D;
+use crate::sprite_mask::{MaskAssets, WorldMaskPass, WorldMaskRenderer};
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
@@ -97,6 +98,11 @@ pub(crate) struct Frame2d {
     pub(crate) tilemaps: TilemapCache,
     pub(crate) sprite_binding_generation: u64,
     pub(crate) sprite_slot_generations: HashMap<u16, u64>,
+    pub(crate) mask_assets: MaskAssets,
+    pub(crate) world_masks: WorldMaskRenderer,
+    pub(crate) sprite_debug_revision: u64,
+    pub(crate) sprite_debug_lease: std::sync::Arc<()>,
+    pub(crate) retired_sprite_slots: Vec<u16>,
     pub(crate) particle_sprite_warnings: crate::particle_2d_frame::ParticleSpriteWarnings,
     standalone_slots: HashMap<AssetGuid, u16>,
     world_quads: Vec<OrderedQuad>,
@@ -114,6 +120,7 @@ impl Frame2d {
         self.game_lightmap = None;
         self.scene_lightmap = None;
         self.pixel_perfect = PixelPerfectRenderer::default();
+        self.world_masks = WorldMaskRenderer::default();
     }
 }
 
@@ -139,13 +146,15 @@ impl SceneRenderer {
 
     /// Register or refresh an imported texture. The slot also serves Canvas Sprite quads.
     pub fn upload_sprite_texture(&mut self, guid: AssetGuid, cooked: &CookedTexture, settings: SpriteImportSettings) -> u16 {
-        self.invalidate_frame_debug_resources();
+        self.sprite_bindings_changed();
+        let previous = self.frame_2d.standalone_slots.get(&guid).copied();
+        let reusable = self.reusable_sprite_slot(previous);
         let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));
         let key = (guid, 0);
-        let retained = self.frame_2d.standalone_slots.get(&guid).copied()
-            .filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked));
+        let retained = reusable.filter(|&slot| table.replace_cooked(&self.gpu, slot, cooked));
         let slot = retained.unwrap_or_else(|| table.upload_cooked(&self.gpu, cooked));
         if slot != 0 {
+            self.record_sprite_slot(slot, previous);
             self.frame_2d.standalone_slots.insert(guid, slot);
             self.frame_2d.sprites.insert(key, SpriteTexture {
                 texture: slot, texture_size: [cooked.width, cooked.height], rect_px: [0, 0, cooked.width, cooked.height],
@@ -208,7 +217,8 @@ impl SceneRenderer {
             combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
             &combined
         } else { external };
-        let has_world_stream = scene.sprites.iter().any(|sprite| sprite.skin.is_some())
+        let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
+        let has_world_stream = has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
             || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
         let srgb_world = requires_srgb_world(target.format, external)
             .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
@@ -223,6 +233,10 @@ impl SceneRenderer {
                 None
             }
         };
+        let mask_target = has_mask_receivers.then(|| self.frame_2d.world_masks.world_target(&self.gpu,
+            pixel_layout.map_or(target.size, |layout| layout.reference_resolution), world_format));
+        let presented_world_color = world_color;
+        let world_color = mask_target.as_ref().filter(|_| pixel_layout.is_none()).unwrap_or(world_color);
         let pure_ortho = bypasses_3d_graph(scene);
         if !pure_ortho {
             if let Some(debug) = debug.as_deref_mut() {
@@ -236,6 +250,7 @@ impl SceneRenderer {
         let frame = scene.frame_projection(target.size, pixel_layout);
         let state = &mut self.frame_2d;
         let view_proj = frame.view_proj();
+        let effective_masks = state.mask_assets.prepare(&scene.sprite_masks, frame.grid, debug.is_none());
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
         state.lit_ranges.clear();
         if !pure_ortho && !has_world_stream {
@@ -251,13 +266,14 @@ impl SceneRenderer {
         if !stopped(&debug) && (pixel_layout.is_some() || !scene.sprites.is_empty() || has_world_stream || !canvas.is_empty()) {
             let textures = state.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
             let pipeline = state.pipelines.entry(world_format).or_insert_with(|| OrderedQuadRenderer::new(gpu, world_format, textures));
-            let reference = pixel_layout.map(|layout| state.pixel_perfect.reference_target(gpu, layout.reference_resolution, world_format));
+            let reference = pixel_layout.map(|layout| mask_target.clone().unwrap_or_else(|| state.pixel_perfect.reference_target(gpu, layout.reference_resolution, world_format)));
             if !stopped(&debug) {
                 let view = reference.as_ref().unwrap_or(world_color);
                 let space = OrderedQuadSpace::World(view_proj);
                 let attachment = if reference.is_some() { "pixel-perfect reference color" } else { "target_color" };
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
                 if has_world_stream {
+                    state.tilemaps.set_mask_receivers(&scene.sprite_mask_receivers);
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
                         sprite_textures: &state.sprites, sprite_normals: &state.sprite_normals, projection: &frame, external,
                         capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
@@ -305,7 +321,12 @@ impl SceneRenderer {
                 if !stopped(&debug) && !stopped_by_observer && has_world_stream {
                     if lightmap.is_some() { stats.tilemap.uploaded_chunks += state.tilemaps.prepare_lit_blocks(gpu, textures, &plan); }
                     let draws = state.tilemaps.draws(&state.world_quads, external, &plan);
-                    if !draws.is_empty() {
+                    if has_mask_receivers {
+                        let modes = state.tilemaps.mask_draws().collect::<Vec<_>>();
+                        stats.world = state.world_masks.render(gpu, &mut encoder, textures, WorldMaskPass {
+                            pipeline, info: &info, target: view, space, draws: &draws, modes: &modes, lightmap,
+                        }, &effective_masks, &mut debug);
+                    } else if !draws.is_empty() {
                         let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| pipeline.render_stream_lit_with_trace(gpu, encoder, textures, OrderedQuadStreamPass {
                             target: view, space, draws: &draws, glyph_atlas: None, clear: None,
                         }, lightmap, trace);
@@ -322,6 +343,9 @@ impl SceneRenderer {
             if !stopped(&debug) && !stopped_by_observer && let (Some(reference), Some(layout)) = (&reference, pixel_layout) {
                 state.pixel_perfect.composite(gpu, &mut encoder, reference, world_color, layout, world_format, &mut debug);
                 tracing::trace!(?layout, world_quads = stats.world.quads, "pixel-perfect world composition");
+            }
+            if !stopped(&debug) && !stopped_by_observer && pixel_layout.is_none() && let Some(source) = &mask_target {
+                state.world_masks.present(gpu, &mut encoder, source, presented_world_color, &mut debug);
             }
             if !stopped(&debug) && !stopped_by_observer && let Some((_, encoded)) = &srgb_world {
                 state.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, encoded, target.color, target.format, &mut debug);
@@ -379,7 +403,7 @@ pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
         && scene.camera.clear_flags == CameraClearFlags::SolidColor && scene.draws.is_empty()
 }
 
-fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
+pub(crate) fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
 
 pub(crate) fn color_pass<'a>(label: &'static str, name: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
     DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, directional_colors: None, color: Some(DebugAttachment { name, view, array_layer: None,
@@ -413,7 +437,7 @@ impl OrderedDrawObserver for QuadTrace<'_> {
     }
 }
 
-fn ordered_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, info: &DebugPass<'_>,
+pub(crate) fn ordered_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, info: &DebugPass<'_>,
     stage: &'static str, run: &mut dyn for<'a> FnMut(&mut wgpu::CommandEncoder, Option<OrderedPassTrace<'a>>) -> OrderedQuadStats,
 ) -> OrderedQuadStats {
     let Some(debug) = debug.as_deref_mut() else { return run(encoder, None); };
