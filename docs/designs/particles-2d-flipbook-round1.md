@@ -80,3 +80,18 @@ Frame Debugger 沿用夹具 B 固定回执，F2～F4 比较两种排序的相邻
 | UE-PF-01 | `EmptyTable_Emitter` 的空表基线。把 Project 中的 `FlipbookStrip.png` 从 `(652,813)` 拖到 DropZone `(1110,487)`，槽数变为 4。Edit → Undo 一次还原空表。选中同一 Project 资源，实点 Fill，两条路径与程序的 ID `[1,2,3,4]`、保留外层 Sprite 断言一致，Fill 后一次菜单撤销同样回到 0 槽。换序沿用原生 F1 红 1,369 → 绿 1,369 → 单次撤销红 1,369。 | **原生拖放、按钮填充和单次菜单撤销通过。** 拖放后第一次桌面 Ctrl+Z 未使 4 槽变化，快捷键路径有差异，菜单随后一次还原。见 `pf01-drop.input.log`、`pf01-after-drop.png`、`pf01-drop-menu-undo.png`、`pf01-fill.input.log`、`pf01-after-fill.png`、`pf01-fill-undo.png`。 |
 | UE-PF-02 | 原生点击 Clear All，出现 0 槽回退琥珀卡。连续 Step 至 F2，Console 的 WARN 计数为 1，Scene 纯黄 961 px。实点 `+ Solid Slot` 后读到 `None (Solid Quad)`／`Solid`，推进至 F3 采样纯白 961 px，回退卡消失。空表的 Fill 恢复见 PF-01。 | **通过。** `pf02-empty-card.png`、`pf02-console-f2.png`、`pf02-fallback-f2.png`、`pf02-recovery-solid.png`、`pf02-solid-preview.png`、`pf02-warning.input.log`。 |
 | UE-PF-03 | `ClampStart` 中原生点击末槽 Delete `(1226,839)`，四槽减为三槽。Edit → Undo 一次恢复末槽。用 File → Save Scene 将两种状态分别写入隔离副本，导出 RON 验证帧 ID `[1,2,3]`／`[1,2,3,4]`，同时验证 `FixedFrame(2)`／`FixedFrame(3)`，外层切片均为 `#4`。 | **通过。** `pf03-after-delete.ron`、`pf03-after-undo.ron`、同名 PNG、`pf03-and-pf05-setup.input.log`。`validate()` 通过引用 Editor 程序断言。 |
+
+### 制作人退回复验 · task_1d8f56d7
+
+本轮复算 `e8ef297` Windows x64 Release Editor 指纹 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`，并核对既有离屏回执 14/14 通过。用冻结提交的资产新建四个相互独立的工程。C2 和 NarrowPages 副本均移除 `FlipbookStrip.png.meta` 的切片 `#2`，保留其 GUID 和 Yellow `#4`。四个目标场景及 NarrowPages 正常切片对照均用同一 Editor 执行 `--project <工程> --scene <场景> --hub-result <回执> --nographics`，5 次退出 `0` 并返回 Editor Ready，受测文件指纹保持。 [夹具路径、命令、截图对账与 Ready 回执][pf-recheck-index]
+
+| 退回复验项 | 已核实的结果 | 原生补验条件与通过判据 |
+| --- | --- | --- |
+| UE-PF-01 拖放后 Ctrl+Z | 旧输入日志的顺序为 Drop → Ctrl+S → Ctrl+Z。按键前后抓图 SHA-256 相同，槽数保持 4；Edit 菜单撤销后为空。该单次记录包含中间保存，尚不能定位快捷键分流原因。 | 本轮原生未执行。以 `fixtures/drop` 的 EmptyTable 从零槽开始。实拖后核对 4 槽及外层 Sprite，再保持焦点直接按一次 Ctrl+Z，中间只采图。记录焦点、撤销菜单标签与零槽结果。菜单对照从相同初态另做一轮。 |
+| UE-PF-03 删末帧后 Ctrl+Z | 旧原生 RON 证实删除后为 `[1,2,3]`／`FixedFrame(2)`，单次菜单撤销后为 `[1,2,3,4]`／`FixedFrame(3)`。离屏快捷键断言通过。 | 本轮原生未执行。以 `fixtures/delete` 的 ClampStart 从四槽和 `FixedFrame(3)` 开始。点删除末槽后原位按一次 Ctrl+Z，拍到槽 4 与起始帧同时恢复。记录两状态与实际焦点。 |
+| UE-PF-04 C2 重绑与 F2 色彩 | 重新计算三张原生 F2 图，均含 657 个同阈值洋红像素、0 个纯黄像素，标为 Yellow 和 Undo 的图指纹相同。旧输入在点击候选后立即截图，后续 Inspector 仍显示红卡和选择器，缺少绑定提交及重采 F2 的证据。 | 本轮原生未执行。以 `fixtures/c2` 的 MissingSliceLoop 先采 F2 洋红。选取 `FlipbookStrip.png / Yellow #4` 后先确认选择器关闭、槽 1 引用变为 `#4`，再回到 F2 采纯黄。按一次 Ctrl+Z 后重定位 F2，采原断链红卡及洋红，同一采样区域记录三个状态。 |
+| UE-PF-06 NarrowPages 原生窄栏 | 既有原生窗口为 `1150×900` 物理 px、DPI 144。既有离屏以 `880×640` 逻辑尺寸通过 `200/184 px`、双行槽、前后分页、恢复卡和样式断言。 | 本轮原生未执行。以 `fixtures/narrow` 的 NarrowPages 同时检查第 9 槽和坏槽 #2 的恢复卡。记录客户区物理尺寸、DPI、换算后的逻辑尺寸及 Inspector／净宽。在 100% DPI 下可同时取得 `880×640` 物理与逻辑客户区。逐个点击可见按钮中心并核对双行卡、分页、恢复卡零横向溢出、装饰点击及直角样式。 |
+
+当前会话的运行验收限于后台无头／离屏，尚缺可进行实体键鼠输入及实际窗口度量的交互式 Windows 会话。实际窗口、DPI、栏宽及本轮原生判定留空。前序另已覆盖的换序单次撤销、Play／Stop 恢复 F3，以及保持左键按下跨窗时释放旧捕获，沿用[制作人复核后的原生补测](#制作人复核后的原生补测)。A～C 和 Editor 14 项来源见 [task_ae14e91c 台账](../testing-batches.md#2d-粒子序列帧固定-release-验收task_ae14e91c)。
+
+[pf-recheck-index]: ../../tmp/docs-artifacts/testing-batches/particles-2d-flipbook/task_b2cae257/task_1d8f56d7-recheck/evidence-index.json
