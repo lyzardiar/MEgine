@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod camera_stack_probe;
+mod camera_stack_inspector;
 mod graph_checks;
 #[path = "headless_canvas_image_mask.rs"]
 mod image_mask;
@@ -25,6 +26,7 @@ const PBR: &str = "assets/pbr-showcase/scenes/Main.mscene";
 const FULL: [u32; 2] = [1600, 900];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = camera_stack_inspector::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_probe::run_if_requested(args) { return Some(result); }
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
     let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil"))?;
