@@ -1,7 +1,7 @@
 //! Layout and projection shared by Canvas drawing, hit testing and editing tools.
 
 use crate::canvas_input_field::CanvasInputFields;
-use crate::canvas_content_fit::{CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
+use crate::canvas_content_fit::{CanvasAspectFitStatus, CanvasAutoLayout, CanvasLayoutAxis, CanvasTextIntrinsic, ContentFitIssue};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 use crate::canvas_fit_scroll::{FittedScrolls, ScrollBindings};
 use crate::canvas_scrollbar::{CanvasScrollbarStatus, ScrollbarBindings, ScrollbarLegacyLayout, sync_scrollbar_sizes};
@@ -232,6 +232,8 @@ impl CanvasFrame {
     pub fn diagnostics(&self) -> &[CanvasDiagnostic] { &self.diagnostics }
     /// Per-axis logical layout values for this frame. X is 0 and Y is 1.
     pub fn layout_axis(&self, entity: Entity, axis: usize) -> Option<CanvasLayoutAxis> { self.auto_layout.axes.get(&entity)?.get(axis).copied() }
+    /// Effective ownership and pre-scroll geometry for an entity with an AspectRatioFitter.
+    pub fn aspect_fit_status(&self, entity: Entity) -> Option<CanvasAspectFitStatus> { self.auto_layout.aspect.get(&entity).copied() }
     /// Pass 2/4 placement in parent-local coordinates, before ScrollRect translation.
     pub fn unscrolled_layout_rect(&self, entity: Entity) -> Option<CanvasRect> {
         self.node(entity)?;
@@ -502,7 +504,13 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
         } else {
             let rect = world.get::<RectTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
             let modes = world.get::<ContentSizeFitter>(entity).map_or([ContentFitMode::Unconstrained; 2], |fit| fit.modes());
-            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| modes[axis] == ContentFitMode::Unconstrained && rect.size_delta[axis] <= 0.0) {
+            let allows_zero = world.get::<me_scene::AspectRatioFitter>(entity).is_some_and(|fit| {
+                matches!(fit.mode, me_scene::AspectRatioFitMode::WidthControlsHeight | me_scene::AspectRatioFitMode::HeightControlsWidth)
+            });
+            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| {
+                let size = rect.size_delta[axis];
+                modes[axis] == ContentFitMode::Unconstrained && (size < 0.0 || (size == 0.0 && !allows_zero))
+            }) {
                 return Err(CanvasIssue::InvalidCanvasTransform);
             }
             let size = Vec2::from_array(rect.size_delta).max(Vec2::ZERO);
