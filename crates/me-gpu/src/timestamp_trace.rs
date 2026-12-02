@@ -39,6 +39,8 @@ fn write_trace(path: &Path, trace: &ReadbackTrace) -> io::Result<()> {
     writeln!(writer, "time_ns,event,buffer_id,reservation_id,submission_index,fence_watermark,detail")?;
     for event in events {
         let (kind, detail) = match event.kind {
+            ReadbackEventKind::QueueSubmitStart => ("queue_submit_start", 0),
+            ReadbackEventKind::QueueSubmitEnd => ("queue_submit_end", 0),
             ReadbackEventKind::Submitted => ("submitted", 0),
             ReadbackEventKind::Fence => ("fence", 0),
             ReadbackEventKind::Registered { wait_for } => ("registered", wait_for),

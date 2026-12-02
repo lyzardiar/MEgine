@@ -1709,6 +1709,10 @@ impl Queue {
                 submit_surface_textures.push(raw);
             }
 
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            if let Some(trace) = self.device.readback_trace.get() {
+                trace.queue_submit(crate::readback_trace::ReadbackEventKind::QueueSubmitStart, submit_index);
+            }
             unsafe {
                 self.raw().submit(
                     &hal_command_buffers,
@@ -1717,6 +1721,10 @@ impl Queue {
                 )
             }
             .map_err(|e| self.device.handle_hal_error(e))?;
+            #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+            if let Some(trace) = self.device.readback_trace.get() {
+                trace.queue_submit(crate::readback_trace::ReadbackEventKind::QueueSubmitEnd, submit_index);
+            }
 
             // Submissions must have strictly increasing indices, so we must hold the
             // command index guard until we have submitted, to prevent another submission

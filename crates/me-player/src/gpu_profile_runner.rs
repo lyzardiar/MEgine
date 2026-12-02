@@ -130,9 +130,12 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     if modes[1..].iter().any(|mode| mode.gpu.adapter.get_info() != adapter) {
         return Err("GPU overhead modes selected different adapters".into());
     }
-    let mut diagnostics = slot_diagnostics::BenchmarkSlotDiagnostics::enable(&mut modes[2].profiler);
-    for mode in &mut *modes {
-        for _ in 0..benchmark::WARMUP { mode.frame()?; }
+    let mut diagnostics = slot_diagnostics::BenchmarkSlotDiagnostics::enable(modes)?;
+    for (mode, run) in modes.iter_mut().enumerate() {
+        for _ in 0..benchmark::WARMUP {
+            if let Some(diagnostics) = &mut diagnostics { diagnostics.frame(mode, run)?; }
+            else { run.frame()?; }
+        }
     }
     if let Some(diagnostics) = &mut diagnostics { diagnostics.measured_start(modes); }
     let hardware = matches!(modes[2].profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
@@ -142,7 +145,8 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
         for (segment, mode) in benchmark::SCHEDULE.into_iter().enumerate() {
             let first_frame = modes[mode].frame_no + 1;
             for _ in 0..benchmark::SEGMENT {
-                let sample = modes[mode].frame()?;
+                let sample = if let Some(diagnostics) = &mut diagnostics { diagnostics.frame(mode, &mut modes[mode])? }
+                    else { modes[mode].frame()? };
                 samples[mode].render_submit_us.push(micros(sample.render_submit));
                 samples[mode].cpu_frame_us.push(micros(sample.frame));
                 samples[mode].direct_us.push(sample.direct_us.unwrap_or_default());

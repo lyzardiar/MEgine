@@ -4576,3 +4576,10 @@ $lighting = 'assets/lighting-2d-mvp/scenes/Main.mscene.ron'
 - 最终冻结 Release Player 在原 1280×720 场景连续三轮，每轮 A、B、C 各 1,500 帧。耗尽为 0／3／0，退出 0／1／0，C 的解析、拷贝和映射请求分别为每轮 1,500／1,497／1,500。每轮采样内 1,500 次非阻塞轮询、0 次等待、0 次计时资源新建。直接 CPU P50 7.1–7.3 µs，P95 25.7–26.4 µs，B−A 绝对差 1.3–3.6 µs，C−B 22.0–25.8 µs，CPU 指标均通过。GP-07 零耗尽门槛仍未通过，提交交接用于后续定位。[复现入口与指纹](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/receipt.json)
 - 冻结候选追加取证在 F752／F753 连续耗尽，F752 提交结束时 fence 仍为 1493，F753 提交维护观察到 1503，F754 回收四槽。诊断记录零丢失。[候选时序](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/handoff-joined.json)
 - `cargo test --locked --offline -q -p me-render --lib gpu_profiler -- --test-threads=1` 通过 9 项，含 GP-UT-04。Player 门槛测试 1 项通过。Release `me-gpu --test timestamp_readback_heap` 首轮退出 101，漏掉已完成队列的诊断事件。测试夹具改为按间隔轮询，复跑 2 项通过、事件零丢失，空闲和有提交各 64 次映射均为 0 次分配、0 B。生产正式采样配置沿用同一冻结二进制。
+
+## GP-07 Release B／C 队列对照返工（`task_311ce2b7`）
+
+- 从已签收的 `77bf732` 接续。 `crates/me-player/src/gpu_profile_runner/slot_diagnostics.rs` 对 B、C 记录宿主帧窗口，`third_party/wgpu-core/src/{readback_trace.rs,device/queue.rs}` 记录 HAL 提交起止和已有 fence 读数。共享单调时钟连接逐槽取证。双工况诊断以 `ME_GP07_SLOT_TRACE` 加 `ME_GP07_QUEUE_TRACE` 显式开启，沿用原轮询和映射路径。
+- 原 1280×720 负载的 B／C 取证两轮退出 0／1。第二轮 C 从 F295 首次停滞。F294 后 fence 为 585，F295～F298 未推进，在途深度由 1 增至 5。F295～F297 的 HAL 提交间隔为 436.6／525.3／431.9 µs，未出现提前连发，HAL 调用耗时均在邻近样本范围内。B 在同次负载中最高也有五个在途提交。 [B／C 时序](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/bc-queue-analysis.json)
+- 独立 DxgKrnl 取证在 C 的 F239 和 F1103 观察到从入队到 DMA 开始约 2.05 ms 和 2.54 ms。F1102 有一次抢占。按每个队列的 1,560 个渲染包对齐，B／C 时钟对账残差 P95 分别为 5.9／5.4 µs。在该取证轮 C 五次槽耗尽。此数据分离了提交返回与内核排队。引发每次停滞的调度原因仍待确认。 [内核时序](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/dxg-context-analysis.json)
+- `python -B replay-four-slots.py` 对真实 F294～F299 在取得 fence 后立即回收的条件下回放，四槽仍在 F298 丢样。最早在失败轮询 2,394.8 µs 后观察到可回收水位，事后观察时点用于估算节奏取舍。五槽只覆盖这六帧的回放，DxgKrnl 取证轮实测积压已到六。留存原失败、两项前轮实验和本轮对照。正式路径保留原四槽、采样协议及零阻塞契约。 [最小回放](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_311ce2b7/rework-77bf732/contract-replay.json)

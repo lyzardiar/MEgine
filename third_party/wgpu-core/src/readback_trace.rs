@@ -1,7 +1,7 @@
 //! Opt-in native readback events. Submission indices and fence watermarks are device-local.
 
 use alloc::{sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::{sync::{Mutex, OnceLock}, time::Instant};
 
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -13,6 +13,8 @@ pub fn readback_trace_time_ns() -> u64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadbackEventKind {
+    QueueSubmitStart,
+    QueueSubmitEnd,
     Submitted,
     Fence,
     Registered { wait_for: u64 },
@@ -37,6 +39,7 @@ pub struct ReadbackTrace {
     next_buffer: AtomicU64,
     fence: AtomicU64,
     dropped: AtomicU64,
+    queue_tracking: AtomicBool,
 }
 
 impl ReadbackTrace {
@@ -47,6 +50,17 @@ impl ReadbackTrace {
             next_buffer: AtomicU64::new(1),
             fence: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+            queue_tracking: AtomicBool::new(false),
+        }
+    }
+
+    pub fn enable_queue_tracking(&self) {
+        self.queue_tracking.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn queue_submit(&self, kind: ReadbackEventKind, submission: u64) {
+        if self.queue_tracking.load(Ordering::Acquire) {
+            self.record(kind, 0, 0, submission, self.fence.load(Ordering::Acquire));
         }
     }
 

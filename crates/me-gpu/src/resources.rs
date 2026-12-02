@@ -470,6 +470,15 @@ pub struct OffscreenCaptureTarget {
 }
 
 impl OffscreenCaptureTarget {
+    #[cfg(all(not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    #[doc(hidden)]
+    pub fn enable_queue_trace(&self, capacity: usize) -> Option<std::sync::Arc<wgpu::wgc::readback_trace::ReadbackTrace>> {
+        let buffer = self.readback_buffer.enable_readback_trace(capacity)?;
+        let trace = buffer.trace();
+        trace.enable_queue_tracking();
+        Some(trace.clone())
+    }
+
     pub fn new(gpu: &GpuDevice, width: u32, height: u32) -> Self {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
