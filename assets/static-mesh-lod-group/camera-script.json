@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "coverage_tolerance": 0.000001,
+  "group": {
+    "stable_id": 10, "local_center": [0, 0, 0], "local_diameter": 2,
+    "translation": [0, 0, 0], "scale": [1, 1, 1],
+    "thresholds": [0.5, 0.25, 0.0625],
+    "alpha_mode": "Opaque", "cast_shadows": "On",
+    "members": [
+      {"stable_id": 11, "mesh": "assets/meshes/CubeLOD0.glb", "triangles": 120, "index_sha256": "6d1d59d0a1c5a4539f3079e6bfa5e97bf9194910c6d5ef336ee8b3db088fe5e5"},
+      {"stable_id": 12, "mesh": "assets/meshes/CubeLOD1.glb", "triangles": 48, "index_sha256": "a1d5762fb818bc296b7e2c5eac684fc5e50e7d62e7d2db0de21a31dfad94e9e5"},
+      {"stable_id": 13, "mesh": "assets/meshes/CubeLOD2.glb", "triangles": 12, "index_sha256": "11635a373f5ea68cd485278d65c7266a42cff45748c19f3f76bc133e81d132ec"}
+    ]
+  },
+  "camera_defaults": {
+    "near": 0.1, "far": 100, "perspective_pyy": 1, "viewport": [800, 400],
+    "forward": [0, 0, -1], "up": [0, 1, 0]
+  },
+  "main_light": {"direction": [-1, -1, 0], "cast_shadows": true, "path": "CSM"},
+  "targets": {"Game": "perspective", "Scene": "orthographic"},
+  "cases": [
+    {
+      "id": "LD-01", "reset": "per_frame",
+      "columns": ["target", "depth", "half_height", "coverage", "level", "forward_triangles", "main_shadow_triangles"],
+      "frames": [
+        [["Game", 3, null, 0.3333333333333333, 1, 48, 48], ["Scene", 4, 8, 0.125, 2, 12, 12]],
+        [["Scene", 4, 8, 0.125, 2, 12, 12], ["Game", 3, null, 0.3333333333333333, 1, 48, 48]]
+      ],
+      "freeze_each_target": true
+    },
+    {
+      "id": "LD-02", "reset": "once", "target": "Game",
+      "columns": ["depth", "coverage", "level", "forward_triangles", "main_shadow_triangles"],
+      "frames": [
+        [[1.99, 0.5025125628140703, 0, 120, 120]],
+        [[2, 0.5, 0, 120, 120]],
+        [[2.01, 0.4975124378109453, 1, 48, 48]],
+        [[3.99, 0.2506265664160401, 1, 48, 48]],
+        [[4, 0.25, 1, 48, 48]],
+        [[4.01, 0.24937655860349128, 2, 12, 12]],
+        [[15.99, 0.06253908692933083, 2, 12, 12]],
+        [[16, 0.0625, 2, 12, 12]],
+        [[16.01, 0.06246096189881324, null, 0, 0]]
+      ]
+    },
+    {
+      "id": "LD-03", "reset": "once", "target": "Scene",
+      "columns": ["depth", "half_height", "scale", "coverage", "level", "forward_triangles", "main_shadow_triangles"],
+      "frames": [
+        [[4, 2, [1, 1, 1], 0.5, 0, 120, 120]],
+        [[4, 2.01, [1, 1, 1], 0.4975124378109453, 1, 48, 48]],
+        [[4, 4, [1, 1, 1], 0.25, 1, 48, 48]],
+        [[8, 4, [1, 1, 1], 0.25, 1, 48, 48]],
+        [[4, 4.01, [1, 1, 1], 0.24937655860349128, 2, 12, 12]],
+        [[4, 16, [1, 1, 1], 0.0625, 2, 12, 12]],
+        [[4, 16.01, [1, 1, 1], 0.06246096189881324, null, 0, 0]],
+        [[4, 4, [-2, 1, 1], 0.5, 0, 120, 120]]
+      ]
+    },
+    {
+      "id": "LD-04", "reset": "once", "target": "Game",
+      "group_translation": [6, 0, 0],
+      "shadow_receiver": {"stable_id": 20, "position": [4, -2, 0], "mesh": "Cube", "scale": [2, 0.1, 2], "cast_shadows": "Off", "receive_shadows": true},
+      "columns": ["depth", "viewport", "coverage", "level", "forward_triangles", "main_shadow_triangles"],
+      "frames": [
+        [[4, [800, 400], 0.25, 1, 48, 48]],
+        [[4, [400, 400], 0.25, 1, 0, 48]],
+        [[4, [800, 400], 0.25, 1, 48, 48]],
+        [[4, [0, 400], null, null, 0, 0]]
+      ]
+    }
+  ]
+}
