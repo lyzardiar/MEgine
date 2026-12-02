@@ -38,6 +38,14 @@ fn sprite_mask_evidence_offscreen() {
     run(root, output, true, None).unwrap();
 }
 
+#[test]
+fn sprite_mask_mixed_evidence_offscreen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let output = root.join(EVIDENCE).join("task_d54b1490").join("editor-test");
+    std::fs::create_dir_all(&output).unwrap();
+    run(root, output, true, Some(Case::Mixed)).unwrap();
+}
+
 struct EditorHost {
     gpu: Arc<GpuDevice>,
     editor: Option<Editor>,
