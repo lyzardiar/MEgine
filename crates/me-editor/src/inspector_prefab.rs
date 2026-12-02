@@ -61,7 +61,7 @@ fn base_record<'a>(variant: &'a RegisteredPrefabVariant, node: &PrefabInstanceNo
 }
 
 /// The effective source for a member key, including stored values during source failure.
-pub(super) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str {
+pub(crate) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str {
     let Some(node) = linked(app, entity) else { return "Instance"; };
     let Ok(field) = key.parse::<PrefabFieldId>() else { return "Instance"; };
     if field.is_root_placement(entity == node.instance_root) { return "Instance"; }

@@ -15,6 +15,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 前一候选的 Editor／Player／CLI 类型检查退出 0。常规快检曾读取旧依赖元数据，使用共享 `target/` 以包级配置重建受影响元数据后通过。复现为 `cargo check --locked --offline -q -p me-editor -p me-player -p me-cli --message-format=short --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`。日志为 `hosts-verified.log`，原失败记录为 `final-hosts.log`。
 - 本次合入在同一共享缓存上复跑上述离屏渲染命令，5/5 通过。上述类型检查以 `-p me-editor` 单包执行，退出 0。
 - 归档测试初次在依赖编译中遇到共享缓存的 `hashbrown`、`indexmap`、`windows-core` 元数据缺失。同一共享缓存队列复跑 `cargo test --locked --offline -q -p me-scene --lib --message-format=short --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-script.debug=0 -- format:: --test-threads=1`，168/168 通过。含两种 `MSCENE36` 读入、遮罩与文本链接同存 `MSCENE37`、旧格式缺省值及七个验收场景读取。
+- 后续同步 `rewrite/v2@9ee3cdd` 的 Canvas 读屏和 Prefab 变体验收更新，试合并无冲突。对比归档实现、渲染代码和 Sprite Mask 夹具与已测的 `ebcceb8` 逐字节一致。
 - 待 `task_310a3af8` 使用同提交 Release 双端候选按规范 §5 运行 SM-01～07、独立 Cook 包、资产重烘焙前后冻结回放及 Canvas 共帧回归。夹具真值为 `assets/sprite-mask-2d/repros/sm-truth.json`，产物目录为 `tmp/docs-artifacts/sprite-mask-2d/`。
 
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
@@ -6589,6 +6590,26 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 共享增量缓存上的无头定向命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor --config profile.test.package.me-editor.debug=0 -- prefab_apply_ prefab_variant_asset_ prefab_variant_inspector_`。首轮 11 通过、1 失败。失败用例在浮层还显示根名覆盖时点击了可视区外的颜色控件。夹具以 Esc 关闭浮层后重跑 `prefab_apply_variant_revert_write_and_history_conflicts`，退出 0，1/1 通过。合计 12 项通过，覆盖单笔实例还原、变体写回和资产还原的跨文件 Undo／Redo、源变化重审、失效重扫及 200 px 控件命中。
 - 两轮日志与退出码保存在主工作区 `tmp/docs-artifacts/testing-batches/prefab-variants/task_95606711/`。SHA-256 分别为 `me-editor-integrated.log` 的 `b00e88539c9038b067e6ae38450e4b1aa6bc3d4d729d8793313338a06539f192` 和 `me-editor-retest.log` 的 `9617899526fa6ce90b04d755bbf03852b7fbd4e4bbeb6ba02812411f101e9be1`。
 - 固定候选由 `task_1437de99` 运行 PV-01～08、原 PF-AP-01～06、同源 Release Editor／Player／CLI 与两档无源包验收，分别登记 Android 测试载荷和实际 APK 的覆盖。重点复验外部文件观察与手动重扫交错、失效期本地编辑重放、200 px 长路径和键盘返焦。
+
+## Prefab 变体六实例事务回放（`task_b05a5ebd`）
+
+- `crates/me-editor/src/headless_prefab_overrides/variants.rs` 及 `variants/{observe,invalid}.rs` 复用 Editor 的无头输入、Prefab 源重扫及 Game 抓帧。`pv-truth.json` 驱动 PV-01～07 的逐步核对，回执包含实际场景 ID、源 GUID、来源、覆盖键、事务游标、文件指纹和两档像素。坏链逐个隔离，执行 CLI Cook 与 Windows Build 的失败路径，并检查预置缓存和发布目录。原 `--verify-prefab-overrides <out> --prefab-apply-only` 仍可独立执行。
+- 从候选对应的仓库根运行以下命令。`$editor` 和 `$cli` 为候选可执行文件路径，`$out` 每次使用新的空目录。
+
+  ```powershell
+  $out = 'tmp/docs-artifacts/pv-b05a5ebd/fixed'
+  crew-build -- $editor --nographics --verify-prefab-variants $out --prefab-cli $cli
+  ```
+
+- 逐步回执为 `$out/summary.json`，旧档和 Apply 回归的详细回执为 `$out/legacy/summary.json`。交给 `task_1437de99` 的 PV-08 输入为 `$out/pv06-project`，启动场景为 `assets/prefab-variants/scenes/SixInstances.mscene.ron`。同次 Editor 的 `1280×720`、`1024×768` Game PNG 与 RGBA 指纹在 `$out/pv06-editor-game/`，供无源 Player 按尺寸全帧对账。正式同源构建、无源包及 Android 实际 APK 仍在下游批次验证。
+
+- 单包 Debug `cargo build --locked --offline -p me-editor --bin me-editor --message-format=short` 通过。首轮离屏回放通过 21 项，在 PV-06 同 GUID 步骤以实际 `[B,Y,Y,C,B,M]` 对比真值 `[R,Y,Y,C,R,M]` 退出 1。夹具已改为在放回原 GUID 侧车时恢复原始红色 B 字节。首轮 `run01/summary.json` SHA-256 为 `8a9d450f6ce4669878379d2856abfaa97aff81773a9035e025ca29758763283a`，位于主工作区 `tmp/docs-artifacts/testing-batches/prefab-variants/task_b05a5ebd/`。
+
+- 第二轮 Debug 回放通过 27 项，PV-06 存档重开通过，五类 PV-07 坏链均保留预置产物和作者输入。`run02/summary.json` SHA-256 `e20db2232706eede4d1389b1151adf73c004a286b79b5431f5853546173fcaff`。剩余 `PV-07/old-prefab` 的 T9b 检出 v4 拖入时来源版本误用升级后模板版本。`crates/me-scene/src/prefab_instance.rs` 改用已注册、已解析源的版本，旧档回执保留实际实例链接。
+
+- 第二轮的同 GUID 恢复工程和两档 Game 帧已留存，存档重开后每档六点均为 `[R,Y,Y,C,R,M]`。`run02/pv06-editor-game/receipt.json` SHA-256 `fb1b93bb5b36e95c356565be131dfa90a5cb86a285db603fd0553771596391c1`。直接运行原 `--verify-prefab-overrides <out> --prefab-apply-only` 退出 0，24 个明细和 6 个汇总均通过。`standalone-apply/summary.json` SHA-256 `0f27a89247fa146f57ccf0cfb0fc31d815bf46e0347e49c9e8a0186356adb103`。
+
+- **定向复验通过。** `cargo run --locked --offline -p me-editor --bin me-editor --message-format=short -- --nographics --verify-prefab-variants tmp/docs-artifacts/pv-b05a5ebd/run03 --prefab-cli $cli` 退出 0，使用增量 Debug Editor 和现有 CLI。PV-01～07 共 28/28，T9a/T9b 和 PF-AP-01～06 均通过。五类坏链的 Cook 和 Windows Build 预检均退出 1，作者文件、缓存与发布标记指纹保持一致。`run03/summary.json` SHA-256 `4934b28d237d49cfc2659b21d974b77204008003dcf5d064b6b6dab7b24c9dd5`。`run03/pv06-project` 和 `run03/pv06-editor-game/` 已留存在同一主工作区回执目录。最终两档 Game 回执与第二轮逐字节一致，使用 `run03` 交接固定候选批次。
 
 ## 组件脚本热重载固定夹具（`task_702393c1`）
 

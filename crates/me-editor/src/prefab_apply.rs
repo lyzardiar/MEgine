@@ -175,7 +175,7 @@ fn has_changes(app: &App, entity: Entity, node: &PrefabInstanceNode, scope: &Pre
     }
 }
 
-pub(super) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope) -> Option<&'static str> {
+pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope) -> Option<&'static str> {
     let Some(node) = linked(app, entity) else { return Some("Prefab source unresolved") };
     disabled(state, node, has_changes(app, entity, node, scope))
 }
