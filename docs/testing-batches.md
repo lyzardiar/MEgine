@@ -30,6 +30,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 [Inspector／Scene 状态与离屏布置](designs/polygon-collider-2d-ue.md)已交付。按系统规格 §3、PC-03／06 校对首错索引、命中优先级与单笔事务，PC-07 补看 Play／Stop。待作者入口与固定 Release 候选就绪后，按系统 §6 的后台驱动复验，证据存 `tmp/docs-artifacts/polygon-collider-2d/`。本条随多边形碰撞体登记。
 
+## 2D 多边形碰撞体｜组件菜单与 Inspector（`subtask_475968f0`）
+
+- 变更在 `crates/me-editor/src/{controls,physics_2d,physics_2d/form,physics_2d/focus,physics_2d/polygon_tests}.rs`。两种添加菜单共用 `Collider2D` 槽，Shape 切换沿用组件事务。Inspector 通过 `polygon_vertices::inspector_status` 显示作者顶点数、首错、当前工具状态与锁定原因。
+- 单包定向命令为 `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 --bin me-editor polygon_collider_`。覆盖两种菜单分别命中选中及锁定检查对象、切换和撤销完整字段、160 px 换行与按钮命中、360 px 并排计数，以及作者首错、映射退化与 Play／Pause 锁定。
+- 当前单包验证临时载入配套 Scene 模块快照，使用共享目标目录，退出 0，2 项通过。日志 `tmp/docs-artifacts/polygon-collider-2d/subtask_475968f0/me-editor.log` 的 SHA-256 为 `36481ce432de7120997bdb625e9245a49e7fa74c83453ca02ae23f023b78d723`，同目录 `companion-source.sha256` 记录联编文件指纹。与已合入正式后台探针的父分支 `e05572c` 试合并通过。
+- **待固定候选验证。** 合流后由 `task_895ce8e9` 复验 Inspector 与正式 Scene 输入的反馈同步。按 [UE §4](designs/polygon-collider-2d-ue.md#4-离屏布置与验收) 检查 PC-03／06／07 的读档修复、草稿／拒绝反馈和 Play／Pause／Stop，覆盖普通栏与窄栏。
+
 ## 2D 多边形碰撞体｜共享几何（`subtask_9bb1c19e`）
 
 - 路径为 `crates/me-physics/src/{components2d,lib,polygon2d,colliders2d,transforms2d,world2d,world2d/step}.rs` 及 `crates/me-physics/src/{polygon2d,queries2d_sweep}/tests.rs`。单包快检命令为 `cargo test -q -p me-physics --lib polygon2d::tests`，覆盖 PC-02／03 的共享几何与变换。
