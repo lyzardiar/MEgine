@@ -33,6 +33,21 @@ crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate <SHA> --b
 
 `task_e3686917` 使用 §3 候选 Editor、夹具和像素证据，按 UE §5.2 的 NL-02、NL-05～11 逐项回填实际操作、结果、候选和证据。核对绑定／清除／恢复、重导入、双页诊断、独立 Scene／Game 预览、事务、播放恢复与 200 px 窄栏。DESK-NL-01～03 分别记录真实鼠标拖入及环绕、原生 Scene 拖光经过遮挡体、混合 DPI 切换后窄栏点击。按实际覆盖标明通过、失败或未执行及其条件。
 
+### 制作人退回复验（`task_8aa1b31f`）
+
+复算 Windows x64 Release Editor `711f445` 的 SHA-256 为 `400ce88ef5c75114aeac325d4cf4966fe64c471f08e907ead688ca143a068b24`，复核前轮 ZIP 的 20 个资产及侧车和 6 份 QA 回执指纹。从原 ZIP 展开四份独立工程，用同一 Editor 执行 `--project <工程> --scene <场景> --hub-result <回执> --nographics`，四次均退出 `0` 并返回 Editor Ready，源文件指纹保持。另用 QA 的 `07c9db0` 冻结 CLI 为 `dpi-atlas` 烘焙，退出 `0`，报告 1 个图集、2 页。 [复验工程、命令与 Ready 回执][nl-recheck-index] · [同候选 UI 回执][nl-recheck-ui]
+
+| 门禁 | 隔离工程与现场采证 | 本轮判定 |
+| --- | --- | --- |
+| DESK-NL-01 | `projects/bind-orbit`。在 `FlatBadge.png` 保持未绑定初态，从 Project 实拖 `BevelGem_n.png` 到法线槽，记录落点、草稿、Apply／清除后侧车差异。再选 `BevelGem.png`，在 Lit Orbit 按住左键连画一圈，记录四向斜面、指针连续跟随及资产／场景脏标。 | 原生未执行。离屏已验证绑定／清除及 0°、90°、180°、270° 对比 `115/116/118/117 LSB`。连续环绕与真实拖放需桌面鼠标。 |
+| DESK-NL-02 | `projects/drag-light` 的 `ScaleAndShadow`。并排打开 Scene 2D／Game，连续拖动 `PointLight` 横越 `GemScaleZero`、`GemScaleHalf`、`GemScaleDouble` 与 `ShadowWall`。记录拖光轨迹及进入、离开本影时的高光，单独切换 Scene 受光开关并对照 Game。 | 原生未执行。离屏 Scene 开关往返、Game 隔离均为 `0 LSB`，固定本影三点均为 RGB `(80,80,80)`。连续拖光的画面平滑度需窗口化交换链及桌面输入。 |
+| DESK-NL-03 | `projects/dpi-fix` 仅将 `BevelGem_n.png.meta` 的 `srgb` 改为 `true`，供检查 Normal Scale 和 Fix Now。 `projects/dpi-atlas` 保留正常绑定与已发布双页图集。在 `100%` 与 `150%`／`200%` 之间双向拖移，登记实际 DPI、客户区和 Inspector 逻辑宽；于 `200 px` 时分别测试滑条、Fix Now、双页切换、滚动和右边界。 | 原生未执行。离屏三档布局和两类预览滚动命中已通过，实际 DPI、栏宽和跨屏后命中需混合 DPI 显示器。 |
+
+当前会话的运行验收限于后台无头／离屏。三项新原生判定、实际 DPI 与客户区尺寸留空。现场证据存入 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_8aa1b31f/producer-recheck/`。 [复验索引][nl-recheck-index]
+
+[nl-recheck-index]: ../../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_8aa1b31f/producer-recheck/evidence-index.json
+[nl-recheck-ui]: ../../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retest-711f445/ui-summary.json
+
 ## 5. 本轮大纲检查
 
 主线 `696b9e0` 祖先检查退出 0，归档源码为 `MSCENE24`。在 `cb6e615` 的现有夹具工作树执行 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures`，退出 0，10 对资产与侧车匹配索引，39 个闭式像素真值与公式一致。程序集成、Release 双端像素和原生输入待后续执行。
