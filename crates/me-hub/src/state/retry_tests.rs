@@ -138,7 +138,7 @@ fn retry_reverify_accepts_only_current_snapshots_for_the_failed_role() {
     let fixture = Fixture::new();
     let project = fixture.project("Player Project", "ready");
     let other = fixture.project("Other Project", "ready");
-    let cli = fixture.engine("CLI Only", &[Role::Cli], true);
+    let cli = fixture.engine("CLI Only", &[Role::Cli], false);
     let editor = fixture.engine("Editor Only", &[Role::Editor, Role::Cli], false);
     let mut state = fixture.state(&project);
     state.start(Request { root: project.root.clone(), role: Role::Player, engine: Some(cli.clone()), scene: None, headless: true });
@@ -176,7 +176,7 @@ fn retry_reverify_accepts_only_current_snapshots_for_the_failed_role() {
 fn retry_late_engine_failure_uses_accepted_verification() {
     let fixture = Fixture::new();
     let project = fixture.project("Late Failure", "ready");
-    let cli = fixture.engine("CLI Only", &[Role::Cli], true);
+    let cli = fixture.engine("CLI Only", &[Role::Cli], false);
     let replacement = fixture.engine("Replacement", &[Role::Editor, Role::Player, Role::Cli], false);
     let mut state = fixture.state(&project);
     state.requests.insert(project.root.clone(), Request { root: project.root.clone(), role: Role::Player, engine: Some(cli), scene: None, headless: true });
