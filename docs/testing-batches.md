@@ -6341,6 +6341,13 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 待固定候选运行 SE-01～06，两端各两轮。整数、顺序、原因和 seed 精确相等，世界坐标分量误差 ≤1e-4。重点核对 F0 零出生、预算丢弃仍推进 ordinal、断链时稳定 ID 保留、Stop 清理及旧碰撞轨迹。报告记录每步拒绝批数，实际会话 WARN 去重由双端日志单独计数。报告采样启用全量跟踪并保留每帧证据，正式验收使用规格中的短轨迹。
 - 候选同步基线 `rewrite/v2@b197b05` 中的夹具后，`python -B assets/particles-2d-subemitters/fixture.py --check` 退出 0，核对 6 组场景与侧车、18 组真值轨迹及 1 组旧档对照。真值 SHA-256 为 `8e7d54924c68eb711296bdd4ec72c35ea361aca0da03f88ad944263d39fb9d1c`。运行命令与隔离方式见 [夹具 README](../assets/particles-2d-subemitters/README.md)。
 
+## 2D CPU 子发射 Inspector 两槽引用事务（`subtask_aa117434`）
+
+- 实现位于 `crates/me-editor/src/inspector_particle_2d*.rs`，由 `crates/me-editor/src/inspector_2d_actions.rs` 接入组件拾取器。两槽使用稳定场景记录 ID，新绑定默认 Count 1，重绑保留 Count。断链、自引用和不合格目标沿用运行时诊断标识，记录恢复时按原 ID 解析。
+- `cargo test -q -p me-editor sub_emitter_inspector_ -- --test-threads=1` 通过 3/3，覆盖 200 px 命中、Play 只读、拾取候选变化后的复检、记录恢复以及绑定、清空、重绑、Count 的事务与撤销重做。
+- 同一组件的局部回归 `cargo test -q -p me-editor inspector_particle_2d::tests -- --test-threads=1` 通过 14/14，包含新增 3 项。两轮均使用共享 `target/`，在后台运行。
+- 待合流验证 `task_fdf0134d` 的引用与 Scene 预览走查，并由 `task_d35f1849` 汇总双端轨迹和旧档回归。联验风险集中在目标移除／恢复、Play／Stop 后 Inspector 与预览刷新的一致性。
+
 ## 组件脚本热重载候选 VM、状态与调试（`subtask_bab9b72b`）
 
 - `crates/me-script/src/{vm.rs,vm_runtime.rs,vm_runtime/,schema.rs,sdk_behavior.d.ts,debug_control.rs,debug_hook.rs}` 提供独立 QuickJS 候选、冻结源码诊断、作者字段严格验证、受限自有标量迁移及 SourceMap／断点接管。
