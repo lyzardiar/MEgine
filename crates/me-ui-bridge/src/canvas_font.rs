@@ -189,6 +189,13 @@ impl CanvasFrameFonts {
         let style = CanvasTextStyle { layout, fonts: self.query(entity) };
         self.with_text(|engine| engine.shape_canvas_text(display, size, FontKind::Sans, style, width, edit))
     }
+
+    pub(crate) fn measure_rich(&self, entity: Entity, text: &me_scene::UiText, layout: CanvasTextLayout, width: Option<f32>) -> ShapedTextMetrics {
+        let parsed = me_ui::parse_rich_text(&text.text);
+        let run = me_ui::TextRun { text: parsed.text(), font_size: text.font_size, font: FontKind::Sans, color: text.color,
+            rect: UiRect { width: width.unwrap_or(f32::INFINITY), ..Default::default() }, clip: [0.0; 4], align: me_ui::TextAlign::Left, ellipsis: false };
+        self.with_text(|engine| engine.shape_canvas_rich_text(&parsed, run, CanvasTextStyle { layout, fonts: self.query(Some(entity)) }).metrics())
+    }
 }
 
 impl CanvasFrame {
@@ -257,8 +264,12 @@ pub(crate) struct CanvasTextGeometry {
 
 impl CanvasTextGeometry {
     pub fn new(frame: &CanvasFrame, node: &CanvasNode, paint: UiRect) -> Self {
+        Self::for_text(node, paint, frame.fonts.has_project_stack(node.entity))
+    }
+
+    pub(crate) fn for_text(node: &CanvasNode, paint: UiRect, logical_font: bool) -> Self {
         let logical = node.local_rect.size();
-        if node.legacy && frame.fonts.has_project_stack(node.entity) && logical.x > 0.0 && logical.y > 0.0 && paint.width > 0.0 && paint.height > 0.0 {
+        if node.legacy && logical_font && logical.x > 0.0 && logical.y > 0.0 && paint.width > 0.0 && paint.height > 0.0 {
             return Self {
                 shape: UiRect { x: 0.0, y: 0.0, width: logical.x, height: logical.y },
                 paint_origin: [paint.x, paint.y], scale: [paint.width / logical.x, paint.height / logical.y], logical: true,
@@ -309,6 +320,11 @@ pub(crate) fn layout_text_overrides<'a>(world: &'a World, entities: &[Entity], i
                 else { crate::canvas_input_field::input_display(field, None, engine, fonts.query(Some(entity))).0.text }
             }) };
             overrides.insert(entity, LayoutTextOverride { display: display.into(), layout: input_text_layout(text, field, false), edit: true });
+        }
+        if world.get::<UiInputField>(owner).is_some() && let Ok(entity) = CanvasBindingSlot::InputPlaceholder.resolve(world, owner)
+            && let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text)
+        {
+            overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: text.text.as_str().into(), layout: canvas_text_layout(text, false), edit: false });
         }
     }
     overrides

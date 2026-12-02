@@ -2,6 +2,7 @@
 
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 
+use super::v33::TextV33;
 use super::v6::ColliderV6;
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -30,7 +31,7 @@ struct EntityV31<M, P> {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<TextV33>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
@@ -108,13 +109,6 @@ pub(in crate::format) fn decode_bin_v33(payload: &[u8]) -> Result<SceneAsset, Sc
     Ok(into_current(scene, |mask| mask))
 }
 
-pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>, SerializedParticleSystem2D>, Error>(payload)
-        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if scene.schema_version != 34 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(into_current(scene, |mask| mask))
-}
-
 #[cfg(test)]
 #[test]
 fn pre_polygon_v34_preserves_collider_fields_and_subemitter_ids() {
@@ -166,7 +160,7 @@ fn into_current<M, P: Into<SerializedParticleSystem2D>>(scene: SceneV31<M, P>, m
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d.map(Into::into),
@@ -207,6 +201,7 @@ fn into_current<M, P: Into<SerializedParticleSystem2D>>(scene: SceneV31<M, P>, m
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_mask: mask(row.ui_mask),
+            ui_text_links: None,
         }).collect(),
     }
 }

@@ -101,6 +101,7 @@ impl From<EntityV21> for EntityRecord {
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+                ui_text_links: None,
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: entity.skinned_mesh_3d.map(Into::into),

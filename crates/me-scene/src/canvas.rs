@@ -217,13 +217,15 @@ pub struct UiText {
     pub v_align: UiTextAlignV,
     pub wrap: bool,
     pub raycast_target: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rich_text: bool,
 }
 
 impl Default for UiText {
     fn default() -> Self {
         Self {
             text: "New Text".into(), font: None, fallback_fonts: Vec::new(), font_size: 24.0, line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
-            h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false,
+            h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false, rich_text: false,
         }
     }
 }

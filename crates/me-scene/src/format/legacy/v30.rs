@@ -1,5 +1,6 @@
 //! Frozen MSCENE30 entity layout and the MSCENE31 particle branch built on it.
 
+use super::v33::TextV33;
 use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
@@ -28,7 +29,7 @@ struct EntityV30<C> {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<TextV33>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
     collider_2d: Option<ColliderV6>,
@@ -119,7 +120,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d.map(Into::into),
@@ -160,6 +161,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+            ui_text_links: None,
         }).collect(),
     }
 }

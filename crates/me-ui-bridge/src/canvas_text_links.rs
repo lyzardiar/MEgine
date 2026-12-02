@@ -1,0 +1,281 @@
+//! Shared Canvas text geometry, pointer identity and click dispatch.
+
+use crate::{CanvasFrame, CanvasLocalPoint, CanvasReceiver};
+use crate::canvas_font::CanvasTextGeometry;
+use bevy_ecs::prelude::*;
+use me_ecs::{ParentEntity, SceneActive};
+use me_scene::{SceneName, TextLinkClickBinding, UiText, UiTextAlignH, UiTextLinks};
+use me_ui::{CachedLayout, CanvasTextStyle, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, parse_rich_text};
+use std::sync::{Arc, LazyLock};
+
+static DEFAULT_LINKS: LazyLock<UiTextLinks> = LazyLock::new(UiTextLinks::default);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LinkTarget {
+    pub receiver: CanvasReceiver,
+    pub span_index: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CanvasLinkClick {
+    pub entity: Entity,
+    pub canvas: Entity,
+    pub span_index: u32,
+    pub link_id: String,
+    pub count: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasLinkCancelReason { Despawned, Deactivated, MarkupDisabled, Disabled, LinkMutated, ClippedOrMovedOut, ModalOccluded, Host, ScrollCapture }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CanvasLinkCancel {
+    pub entity: Entity,
+    pub canvas: Entity,
+    pub span_index: u32,
+    pub link_id: String,
+    pub reason: CanvasLinkCancelReason,
+}
+
+#[derive(Debug)]
+pub(crate) struct LinkLayout {
+    pub source: String,
+    pub parsed: ParsedRichText,
+    pub shaped: Arc<CachedLayout>,
+    pub segments: Vec<LinkHitSegment>,
+    pub thickness: f32,
+    accepts_raycast: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasRichTextPaint<'a> {
+    pub(crate) layout: &'a LinkLayout,
+    settings: &'a UiTextLinks,
+    hovered: Option<u32>,
+    pressed: Option<u32>,
+    enabled: bool,
+}
+
+impl CanvasRichTextPaint<'_> {
+    pub fn underline(self) -> bool { self.settings.underline }
+
+    pub(crate) fn tint(self, span: u32, authored: Option<[f32; 4]>, alpha: f32) -> [f32; 4] {
+        let (state, normal) = (if !self.enabled { self.settings.disabled_color }
+            else if self.pressed == Some(span) { self.settings.pressed_color }
+            else if self.hovered == Some(span) { self.settings.hovered_color }
+            else { self.settings.normal_color }, self.settings.normal_color);
+        let Some(mut color) = authored else { return [state[0], state[1], state[2], state[3] * alpha]; };
+        if state != normal {
+            let luminance = |[r, g, b, _]: [f32; 4]| r * 0.2126 + g * 0.7152 + b * 0.0722;
+            let brightness = luminance(state) / luminance(normal).max(f32::EPSILON);
+            color[..3].iter_mut().for_each(|channel| *channel = (*channel * brightness).clamp(0.0, 1.0));
+            color[3] *= state[3] / normal[3].max(f32::EPSILON);
+        }
+        color
+    }
+
+    pub(crate) fn glyph_color(self, glyph: &me_ui::RichTextGlyph, color: [f32; 4], alpha: f32) -> [f32; 4] {
+        let links = self.layout.parsed.links();
+        let index = links.partition_point(|span| span.char_range.end <= glyph.char_range.start);
+        links.get(index).filter(|span| span.char_range.contains(&glyph.char_range.start))
+            .map_or(color, |span| self.tint(span.span_index, self.layout.parsed.link_color_at(glyph.char_range.start).map(|_| color), alpha))
+    }
+
+    pub(crate) fn underline_color(self, span: u32, alpha: f32) -> [f32; 4] {
+        let parsed = &self.layout.parsed;
+        let authored = parsed.link_color_at(parsed.links()[span as usize].char_range.start).map(|rgba| {
+            let [r, g, b, a] = rgba.map(|channel| f32::from(channel) / 255.0);
+            [r, g, b, a * alpha]
+        });
+        self.tint(span, authored, alpha)
+    }
+}
+
+impl CanvasFrame {
+    pub(crate) fn rebuild_text_links(&mut self, world: &World, overrides: &crate::canvas_font::LayoutTextOverrides<'_>) {
+        let mut old = std::mem::take(&mut self.text_links);
+        if !self.nodes.iter().any(|node| world.get::<UiText>(node.entity).is_some_and(|text| text.rich_text)) { return; }
+        self.text_links = self.with_layout_text(|engine| self.nodes.iter().filter_map(|node| {
+            let text = world.get::<UiText>(node.entity)?;
+            if !text.rich_text || text.text.is_empty() || overrides.contains_key(&node.entity) { return None; }
+            let parsed = old.remove(&node.entity).filter(|old| old.source == text.text).map_or_else(|| parse_rich_text(&text.text), |old| old.parsed);
+            let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
+            let geometry = CanvasTextGeometry::for_text(node, rect, true);
+            let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
+            let run = TextRun { text: parsed.text(), font_size: text.font_size * if geometry.logical { 1.0 } else { node.target_scale_y },
+                font: FontKind::Sans, color: text.color, rect: geometry.shape, clip: [0.0; 4],
+                align: text_align(text.h_align), ellipsis: false };
+            let shaped = engine.shape_canvas_rich_text(&parsed, run, CanvasTextStyle { layout, fonts: self.font_query(Some(node.entity)) });
+            let settings = world.get::<UiTextLinks>(node.entity).unwrap_or(&DEFAULT_LINKS);
+            let thickness = settings.underline_thickness.clamp(0.5, 8.0);
+            let shape_thickness = thickness * if geometry.logical { 1.0 } else { node.target_scale_y };
+            let mut segments = link_hit_segments(&parsed, &shaped.canvas_geometry(run, layout), shape_thickness);
+            for segment in &mut segments {
+                let rect = segment.rect;
+                let start = geometry.to_paint(rect);
+                let end = geometry.to_paint(UiRect { x: rect.x + rect.width, y: rect.y + rect.height, ..rect });
+                segment.rect = UiRect { width: end.x - start.x, height: end.y - start.y, ..start };
+                segment.underline_y = geometry.to_paint(UiRect { y: segment.underline_y, ..Default::default() }).y;
+            }
+            let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
+            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, segments, thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
+        }).collect());
+    }
+
+    pub fn text_link_segments(&self, entity: Entity) -> &[LinkHitSegment] {
+        self.text_links.get(&entity).map_or(&[], |layout| layout.segments.as_slice())
+    }
+
+    pub fn rich_text_diagnostics(&self, entity: Entity) -> &[RichTextDiagnostic] {
+        self.text_links.get(&entity).map_or(&[], |layout| layout.parsed.diagnostics())
+    }
+
+    pub fn parsed_rich_text(&self, entity: Entity) -> Option<&ParsedRichText> {
+        self.text_links.get(&entity).map(|layout| &layout.parsed)
+    }
+
+    pub fn hit_test_text_link(&self, window: [f32; 2]) -> Option<(CanvasReceiver, &me_ui::ParsedLinkSpan)> {
+        let target = self.link_at(window)?;
+        let parsed = self.parsed_rich_text(target.receiver.entity)?;
+        Some((target.receiver, parsed.links().get(target.span_index as usize)?))
+    }
+
+    pub(crate) fn raycast_text_link(&self, entity: Entity, point: CanvasLocalPoint) -> Option<LinkTarget> {
+        if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
+        let node = self.node(entity)?;
+        let layout = self.text_links.get(&entity).filter(|layout| layout.accepts_raycast)?;
+        let point = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
+        let span_index = hit_link(&layout.segments, point)?.span_index;
+        Some(LinkTarget { receiver: CanvasReceiver { entity, canvas: node.canvas }, span_index })
+    }
+
+    pub(crate) fn text_link_raycast_candidate(&self, entity: Entity) -> bool {
+        self.text_links.get(&entity).is_some_and(|layout| layout.accepts_raycast && !layout.segments.is_empty())
+    }
+
+    pub(crate) fn link_at(&self, position: [f32; 2]) -> Option<LinkTarget> {
+        let hit = self.hit_test_detail(position)?;
+        self.raycast_text_link(hit.entity, hit.point)
+    }
+
+    pub(crate) fn link_enabled(&self, world: &World, target: LinkTarget) -> bool {
+        let CanvasReceiver { entity, canvas } = target.receiver;
+        self.active_in_world(world, entity, canvas) && self.group_accepts_pointer(entity)
+            && world.get::<UiText>(entity).is_some_and(|text| text.rich_text && (text.raycast_target || world.get::<UiTextLinks>(entity).is_some()))
+            && world.get::<UiTextLinks>(entity).is_none_or(|links| links.interactable)
+    }
+
+    pub(crate) fn rich_paint<'a>(&'a self, world: &'a World, entity: Entity, hovered: Option<u32>, pressed: Option<u32>) -> Option<CanvasRichTextPaint<'a>> {
+        let layout = self.text_links.get(&entity)?;
+        let settings = world.get::<UiTextLinks>(entity).unwrap_or(&DEFAULT_LINKS);
+        let enabled = settings.interactable && self.group_accepts_pointer(entity);
+        Some(CanvasRichTextPaint { layout, settings, hovered, pressed, enabled })
+    }
+}
+
+pub(crate) fn text_align(align: UiTextAlignH) -> TextAlign {
+    match align { UiTextAlignH::Left => TextAlign::Left, UiTextAlignH::Center => TextAlign::Center, UiTextAlignH::Right => TextAlign::Right }
+}
+
+#[derive(Default)]
+pub(crate) struct LinkPointer {
+    pub hover: Option<LinkTarget>,
+    press: Option<ActiveLinkPress>,
+}
+
+struct ActiveLinkPress {
+    target: LinkTarget,
+    link_id: String,
+    was_over: bool,
+}
+
+impl LinkPointer {
+    pub fn capture(&self) -> Option<LinkTarget> { self.press.as_ref().map(|press| press.target) }
+
+    pub fn press(&mut self, frame: &CanvasFrame, target: LinkTarget) {
+        let span = &frame.text_links[&target.receiver.entity].parsed.links()[target.span_index as usize];
+        self.press = Some(ActiveLinkPress { target, link_id: span.link_id.clone(), was_over: true });
+    }
+
+    pub fn cancel(&mut self, reason: CanvasLinkCancelReason) -> Option<CanvasLinkCancel> {
+        let press = self.press.take()?;
+        Some(CanvasLinkCancel { entity: press.target.receiver.entity, canvas: press.target.receiver.canvas, span_index: press.target.span_index, link_id: press.link_id, reason })
+    }
+
+    pub fn refresh(&mut self, frame: &CanvasFrame, world: &World, position: Option<[f32; 2]>, modal: bool) -> Option<CanvasLinkCancel> {
+        let hit = position.filter(|_| !modal).and_then(|position| frame.link_at(position));
+        self.hover = hit.filter(|&target| frame.link_enabled(world, target));
+        let press = self.press.as_ref()?;
+        let CanvasReceiver { entity, canvas } = press.target.receiver;
+        use CanvasLinkCancelReason::*;
+        let reason = if world.get_entity(entity).is_err() || world.get_entity(canvas).is_err() { Despawned }
+        else if std::iter::successors(Some(entity), |entity| world.get::<ParentEntity>(*entity).map(|parent| parent.0))
+            .take(world.entities().len() as usize).any(|entity| world.get::<SceneActive>(entity).is_some_and(|active| !active.0)) { Deactivated }
+        else if frame.owners.get(&entity) != Some(&canvas) { ClippedOrMovedOut }
+        else if let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text && (text.raycast_target || world.get::<UiTextLinks>(entity).is_some())) {
+            if !frame.link_enabled(world, press.target) { Disabled }
+            else if frame.text_links.get(&entity).is_none_or(|layout| {
+                let fresh;
+                let parsed = if layout.source == text.text { &layout.parsed } else { fresh = parse_rich_text(&text.text); &fresh };
+                parsed.links().get(press.target.span_index as usize).is_none_or(|span| span.link_id != press.link_id)
+            }) { LinkMutated }
+            else if modal { ModalOccluded }
+            else if frame.clipped_screen_rect(entity).is_none() { ClippedOrMovedOut }
+            else if press.was_over && hit != Some(press.target) {
+                if position.and_then(|position| frame.window_to_local(entity, position)).and_then(|point| frame.raycast_text_link(entity, point)) == Some(press.target) {
+                    ModalOccluded
+                } else { ClippedOrMovedOut }
+            } else { return None; }
+        } else { MarkupDisabled };
+        self.cancel(reason)
+    }
+
+    pub fn move_to(&mut self, target: Option<LinkTarget>) {
+        self.hover = target;
+        if let Some(press) = &mut self.press { press.was_over = Some(press.target) == target; }
+    }
+
+    pub fn release(&mut self, target: Option<LinkTarget>) -> Option<(LinkTarget, String)> {
+        let press = self.press.take()?;
+        (Some(press.target) == target).then_some((press.target, press.link_id))
+    }
+}
+
+pub(crate) fn dispatch_link_click(world: &mut World, click: &CanvasLinkClick) -> bool {
+    let binding = world.get::<UiTextLinks>(click.entity).map(|links| links.on_link_click.clone()).unwrap_or_default();
+    use crate::canvas_actions::named_target;
+    let changed = match &binding {
+        TextLinkClickBinding::SetText { target_name, template } => named_target::<UiText>(world, target_name).is_some_and(|target| {
+            let mut text = world.get_mut::<UiText>(target).unwrap();
+            let span = click.span_index.to_string();
+            let count = click.count.to_string();
+            let link_id = if text.rich_text { me_ui::escape_rich_text(&click.link_id) } else { click.link_id.clone() };
+            let value = render_template(template, &link_id, &span, &count);
+            if text.text == value { false } else { text.text = value; true }
+        }),
+        TextLinkClickBinding::ToggleEntityActive { target_name } => named_target::<SceneName>(world, target_name).is_some_and(|target| {
+            let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
+            world.entity_mut(target).insert(SceneActive(!active));
+            me_script::sync_play_session(world);
+            true
+        }),
+        _ => false,
+    };
+    let method = match &binding { TextLinkClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
+    me_script::dispatch_canvas_link_click(world, click.canvas, click.entity, &click.link_id, click.span_index, click.count, method) || changed
+}
+
+fn render_template(template: &str, id: &str, span: &str, count: &str) -> String {
+    let mut value = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(index) = rest.find('{') {
+        value.push_str(&rest[..index]);
+        rest = &rest[index..];
+        if let Some((token, replacement)) = [("{linkId}", id), ("{spanIndex}", span), ("{clickCount}", count)].into_iter().find(|(token, _)| rest.starts_with(token)) {
+            value.push_str(replacement);
+            rest = &rest[token.len()..];
+        } else { value.push('{'); rest = &rest[1..]; }
+    }
+    value.push_str(rest);
+    value
+}

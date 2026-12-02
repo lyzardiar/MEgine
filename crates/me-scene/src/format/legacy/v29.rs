@@ -136,6 +136,7 @@ pub(in crate::format) fn decode_bin_v29(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+                ui_text_links: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,

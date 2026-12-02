@@ -36,6 +36,10 @@ impl CanvasRuntime {
 
     pub fn take_standard_control_logs(&mut self) -> Vec<String> { std::mem::take(&mut self.standard.logs) }
 
+    pub(crate) fn record_link_click(&mut self, world: &World, click: &crate::CanvasLinkClick) {
+        self.standard.logs.push(crate::canvas_replay_trace::CanvasTrace::link_click_line(world, click));
+    }
+
     pub(crate) fn start_standard_controls(&mut self, world: &mut World) {
         self.standard.playing = true;
         for mut slider in world.query::<&mut UiSlider>().iter_mut(world) { slider.value = slider.effective_values().effective_value; }
