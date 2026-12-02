@@ -27,6 +27,7 @@ pub enum ImporterKind {
     SpriteRig2D,
     Prefab,
     Font,
+    RuleTileVariant,
 }
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
