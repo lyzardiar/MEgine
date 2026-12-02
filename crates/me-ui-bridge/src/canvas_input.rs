@@ -1,6 +1,7 @@
 //! View-local Canvas input. ECS receiver handles carry their generation.
 
 use crate::canvas::{CanvasDiagnostic, CanvasFrame, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasView};
+use crate::{CanvasScreenPlan, CanvasViewport};
 use crate::canvas_actions::{ButtonHistory, CanvasClick, sync_demo_counters};
 use crate::canvas_layout::LayoutDiagnostic;
 use crate::canvas_focus::CanvasFocus;
@@ -46,6 +47,7 @@ pub enum CanvasCancelReason {
     Host,
     ViewChanged,
     ViewUnavailable,
+    CameraOwnerChanged,
     ReceiverInvalid,
     CanvasInvalid(CanvasIssue),
     ScrollCapture,
@@ -178,17 +180,36 @@ impl CanvasRuntime {
 
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
-        let view = view.into();
+        let was_screen = self.frame.screen.take().is_some();
+        self.relayout_tracking_owners(world, view.into(), was_screen)
+    }
+
+    /// Rebuild the single interactive screen from the plan shared with rendering.
+    pub fn layout_screen(&mut self, world: &mut World, id: u64, viewport: CanvasViewport, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
+        let view = plan.view(id, viewport);
+        self.frame.screen = Some(plan);
+        self.relayout(world, view)
+    }
+
+    pub(crate) fn relayout(&mut self, world: &mut World, view: CanvasView) -> &CanvasFrame {
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some())
+    }
+
+    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.a11y_input_epoch += 1;
-            self.cancel_all(CanvasCancelReason::ViewChanged);
+            self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable });
             self.reset_dropdown(world);
             self.clear_focus();
             self.nav.clear_holds();
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
         }
+        let old_owners: Vec<_> = if track_owners && old_id == view.id {
+            self.frame.roots.iter().map(|root| (root.entity, root.owner)).collect()
+        } else { Vec::new() };
+        let old_focus = self.focused_entity().and_then(|entity| self.frame.node(entity).map(|node| (entity, node.canvas)));
         self.dispatch_pending_script_values(world);
         let fonts_changed = self.frame.fonts.begin(world);
         self.frame.rebuild(world, view, Some(&self.inputs));
@@ -207,7 +228,16 @@ impl CanvasRuntime {
                 if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }
             }
         }
-        self.refresh_pointers(world, view.id);
+        let changed_owners: HashSet<_> = old_owners.iter().filter_map(|&(canvas, old)| {
+            self.frame.owner(canvas).filter(|&current| current != old).map(|_| canvas)
+        }).collect();
+        self.refresh_pointers_after_layout(world, view.id, &changed_owners);
+        if track_owners && old_focus.is_some_and(|(entity, canvas)| changed_owners.contains(&canvas)
+            || self.frame.node(entity).is_none_or(|node| node.canvas != canvas) || self.frame.clipped_screen_rect(entity).is_none())
+        {
+            self.pointer_ended_edit |= self.focused_input().is_some();
+            self.clear_focus();
+        }
         if self.nav.submit.is_some_and(|latch| !crate::canvas_focus::focusable(&self.frame, world, latch.entity)) {
             self.nav.submit = None;
         }
@@ -227,16 +257,27 @@ impl CanvasRuntime {
     }
 
     pub(crate) fn refresh_pointers(&mut self, world: &World, view_id: u64) {
+        self.refresh_pointers_after_layout(world, view_id, &HashSet::new());
+    }
+
+    fn refresh_pointers_after_layout(&mut self, world: &World, view_id: u64, changed_owners: &HashSet<Entity>) {
         let frame = &self.frame;
-        for (id, receiver) in self.standard.dropdown.take_invalid_group_presses(frame) {
+        for (id, receiver) in self.standard.dropdown.take_invalid_presses(frame, changed_owners) {
             let pointer = self.pointers.entry(id).or_default();
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver)));
+            let reason = if changed_owners.contains(&receiver.canvas) { CanvasCancelReason::CameraOwnerChanged } else { invalidation_reason(frame, receiver) };
+            self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
             pointer.suppress();
         }
         for (&id, pointer) in &mut self.pointers {
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+            let moved = pointer.capture().or_else(|| pointer.slider.pressed_receiver()).filter(|receiver| changed_owners.contains(&receiver.canvas));
+            if let Some(receiver) = moved {
+                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), CanvasCancelReason::CameraOwnerChanged));
+                if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
+            } else {
+                self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+            }
             let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
             pointer.button.update((!pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
         }
@@ -318,7 +359,7 @@ impl CanvasRuntime {
             pointer.scroll = ScrollGesture::Suppressed;
         }
         let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
-        if layout_changed { self.layout_frame(world, view); }
+        if layout_changed { self.relayout(world, view); }
         let scroll = self.store_scroll_position(world, geometry.target.receiver.entity);
         CanvasWheelResult { consumed: true, scroll, layout_changed }
     }

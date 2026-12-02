@@ -108,6 +108,9 @@ impl EditorState {
         let mut snapshot = GameInputState::default();
         let mut ime_request = CanvasImeRequest::default();
         if captured {
+            if app.world.get_resource::<crate::game_input::GameScreenPlan>().is_some_and(|plan| plan.0.is_some())
+                || me_ui_bridge::CanvasScreenPresentation::is_configured(&mut app.world)
+            { self.refresh_canvas_reference(app); }
             let mut input = self.game_input.nav_frame(dt);
             if input.modifiers.ctrl && input.keys_just_pressed.contains(&KeyCode::V)
                 && app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world).allowed

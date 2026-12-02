@@ -120,9 +120,9 @@ impl CanvasDropdown {
     }
 
     /// Return modal left presses whose host lost either pointer gate. The runtime owns suppression through release.
-    pub(crate) fn take_invalid_group_presses(&mut self, frame: &CanvasFrame) -> Vec<(u64, CanvasReceiver)> {
+    pub(crate) fn take_invalid_presses(&mut self, frame: &CanvasFrame, changed_owners: &std::collections::HashSet<Entity>) -> Vec<(u64, CanvasReceiver)> {
         let Some(state) = self.open_dropdown.filter(|state| !frame.group_accepts_pointer(state.host.entity)
-            || frame.clipped_screen_rect(state.host.entity).is_none()) else { return Vec::new(); };
+            || frame.clipped_screen_rect(state.host.entity).is_none() || changed_owners.contains(&state.host.canvas)) else { return Vec::new(); };
         let mut cancelled = Vec::new();
         self.presses.retain(|&(id, button), choice| {
             *choice = None;

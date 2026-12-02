@@ -87,9 +87,16 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     for (index, frame) in frames.into_iter().enumerate() {
         let old_size = canvas.target_size();
+        if !frame.before.is_empty() {
+            for edit in frame.before { edit.apply(&mut app.world)?; }
+            canvas.refresh(app);
+        }
         canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
         for check in frame.checks { check.verify(app, &canvas, &mut presentation, &gpu, options.capture.as_deref())?; }
         let [width, height] = canvas.target_size();
+        if frame.observe_stack {
+            println!("Canvas stack: {}", me_ui_bridge::canvas_stack_probe::snapshot(&mut app.world, [width, height], index + 1));
+        }
         if [width, height] != old_size {
             let [old_width, old_height] = old_size;
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");

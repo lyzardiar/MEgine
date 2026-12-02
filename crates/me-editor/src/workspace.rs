@@ -35,7 +35,7 @@ pub fn build_editor_ui_tree(
     {
         let slot = UiRect { x: 0.0, y: 0.0, width: 1280.0, height: 720.0 };
         let view = crate::game_input::sync_game_view(app, state, slot).1;
-        app.world.resource_scope(|world, mut runtime: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| { runtime.layout_frame(world, view); });
+        app.world.resource_scope(|world, mut runtime: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| crate::game_input::layout_game_canvas(world, &mut runtime, view));
     }
     let control_frame = state.inspected_entity().filter(|&e| app.world.get::<me_scene::RectMask2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some())
         .map(|_| crate::inspector_canvas_control_actions::frame(app));

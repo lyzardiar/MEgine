@@ -6433,6 +6433,14 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 合流复核以 `rewrite/v2@40474d1` 为基线。原 `5969fb0` 的 `git merge-tree --write-tree` 退出 1，唯一冲突为本台账。平台合流 `e115f35` 保留双方台账全文，重做试合并与 `git diff --check 40474d1 HEAD` 均退出 0。与已验证提交逐字节核对 Player 源码、锁文件、全部 14 个遮罩夹具及两份最小回放输入，复用上述 `focus-result.json` 回执。
 - 签收合入后由 `task_3f81d152` 按 `canvas-image-mask.md` §7 恢复同源 Release IM／CGE 联验，复用 `task_b6c4a67f` 的 CGE 取证。通过后将同一 Editor 候选交给 `task_0400124b`。
 
+## 2D 相机堆叠 Canvas 单次路由（`subtask_b78f5e08`）
+
+- `crates/me-ui-bridge/src/canvas{,_input,_screen,_screen_tests,_stack_probe}.rs` 及 `canvas_draw/stream.rs` 从共享计划生成一份按实际绘制顺序排列的 Canvas，使用该序列的逆序命中。覆盖 CS-03、CS-05～06 的重排、尺寸更新、遮挡穿透、世界层过滤、辅助目标隔离及单次取消。
+- `crates/me-editor/src/{game_input,game_nav_bridge,canvas_preview,compositor,frame_debugger_view}.rs`、`crates/me-player/src/{canvas,presentation,headless_capture,canvas_events}.rs` 接入常规呈现和两种离屏捕获。定向检查命令为 `cargo test --locked --offline -q -p me-ui-bridge --lib camera_stack_canvas` 和 `cargo check --locked --offline --message-format=short -p me-editor -p me-player`。
+- 双端探针共用 `CameraStackProbe(frames:[(input:"[Press(95,90)]"),(before:[OverlayOrder("Base",[1,0])],input:"[Release(95,90)]"),(input:"[Frame([Resize(400,240),Press(135,120),Release(135,120)])]")])`。`before` 另支持 `CameraActive`、`StackEnabled`、`Target`（`Screen`、`AuxiliaryPresented`、`AuxiliaryUnavailable`）和 `Raycast`。每步输出 `Canvas stack:` JSON，记录尺寸、提交根顺序、归属、焦点、控件计数和诊断；取消事件输出 `Canvas cancel:`。`Target` 注入场景的目标分类，用于还未接入命名纹理生产的候选。
+- Editor 用 `crew-build -- <Editor.exe> --nographics --canvas-stack-probe <工程> <场景相对路径> 320 180 <探针.ron> tmp/docs-artifacts/camera-stack-2d/editor --frame-debug-capture`，生成 `game.png`、`preview.png` 和 `report.ron`。Player 用 `crew-build -- <Player.exe> --project <工程> --scene <场景相对路径> --width 320 --height 180 --frames 0 --canvas-event-script <探针.ron> --headless-capture tmp/docs-artifacts/camera-stack-2d/player.png --frame-debug-capture tmp/docs-artifacts/camera-stack-2d/player`。两端支持 `--replay-step <索引>`，省略时重放末步。
+- 同源 Release 批次由 `task_4667393c` 复验 CS-03、CS-05～06、CS-08～09。重点核对旧单相机 Pixel Perfect 和两档端间像素，以及 RT 生产合入后的首帧采样与诊断。
+
 ## Canvas 遮罩 MaskShown 投影真值校准（`task_18023c95`）
 
 - 按 `canvas-graphic-effects.md` §2～3 与 `canvas-image-mask.md` §2.1，只校准 `assets/canvas-graphic-effects/manifest.json` 的 `mask_shown` 探针及对应生成器 `scripts/canvas-graphic-effects-fixture.py`，容差为 0。下表 Alpha 使用 0～255，局部整数坐标为实际 Nearest 纹素，偏移为局部 8 px。切片为 `Coverage.png` ID 3，源区 `[64,0,32,32]`。两档像素中心均在祖先 Rect／Scroll 交集 `[28,88) × [26,80)` 内，遮罩源效果绘于父深度 0，模板写掩码为 0。宽 2 px 的 Outline 在这些探针的覆盖增量均为 0。
