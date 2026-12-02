@@ -54,7 +54,7 @@ pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
 pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     if field != "AtlasPadding" { return false; }
     if let Some(draft) = state.sprite_atlas.as_mut().filter(|draft| !draft.packing()) {
-        if let Ok(padding @ 2..=8) = state.numeric_draft.trim().parse() {
+        if let Ok(padding) = state.numeric_draft.trim().parse() && SpriteAtlas::is_valid_padding(padding) {
             if draft.author.padding_px != padding || draft.invalid_padding.is_some() { draft.checkpoint(); }
             draft.author.padding_px = padding;
             draft.invalid_padding = None;

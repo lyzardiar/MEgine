@@ -5552,6 +5552,22 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 
 初次 QA 汇总的空日志和缺省 face_index 处理已修正，原输出留在 `first-attempt/`。本轮回执 SHA-256 为 `65d410604bc4432e2ad8c82975de0708ba92a3ce9b35d822cb1ceaf3c2c20223`。将 `0a0a2c7`、原始夹具、宽体指纹和隔离变异证据交 `task_4bbc6c87`，由其汇合实现候选后验证运行时状态切换、发布帧和 FA-08 独立包。
 
+## task_676ed198 · Canvas 图像遮罩 0 px 图集 Cook 与加载
+
+- 按 `docs/designs/canvas-image-mask.md` §3.2、§6.1 接通 `417b4afb39c5002bdbc0d087a9a5ffa55f7e4e91` 的 `MaskUiAtlas`。`crates/me-asset/src/sprite_atlas.rs` 的加载、写入及草稿校验共用 0 或 2～8 px 规则。`crates/me-editor/src/sprite_atlas_ui.rs` 与 `sprite_atlas_ui/draft.rs` 同步接受 0。缺省 2 px，1 px 仍属非法。打包沿用原页布局和边缘扩展算法，Canvas 复用现有半纹素钳制。
+- `scripts/verify-canvas-image-mask-atlas.py` 从指定提交提取原夹具，在三个隔离工程实际 Cook 0／2／8 px 版本，并用 Player 无头验证真实页、切片范围和边缘像素。运行验证使用独立探针场景，原夹具 Main／WorldTilt 和完整交互真值由 `task_3f81d152` 验收。零内边距修正供 `task_78a46785` 与 `417b4af` 一起纳入集成候选。
+
+- 定向结果为 **通过**。0／2／8 px 三次 `me-cli cook` 和三次 `me-player --headless-capture` 均退出 `0`。每档发布一页，切片 1／2／3 均在 Player 绑定页 0 的同一 GPU 纹理。0 px 页中金环右缘紧贴品红，金环下缘紧贴菱形上缘。金环最右像素为 `[255,200,0,255]`，菱形上缘前两行探针为背景 `[24,28,36,255]`。三档 768×288 RGBA 帧逐字节相同，SHA-256 为 `b28c77e957c1ece75806f512d63748e8dc3bcda664f3d904d66ab240ac3fdf43`。
+- 受管 Debug 构建、Editor 快检及定向脚本均退出 0。实际命令如下，输出目录需使用尚未创建的路径。
+
+```powershell
+cargo build --locked -p me-cli -p me-player --message-format short
+cargo check --locked -p me-editor --message-format short
+crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CARGO_TARGET_DIR/debug/me-cli.exe" --player "$env:CARGO_TARGET_DIR/debug/me-player.exe" --out tmp/docs-artifacts/canvas-image-mask/task_676ed198/verified
+```
+
+共享仓回执为 `tmp/docs-artifacts/canvas-image-mask/task_676ed198/receipt.json`，SHA-256 为 `cb482a43167481fbe6cfda4ccc3f6d448dfa5297e4cdb0243b00e7a523716213`。回执记录六个进程的完整命令、退出码、切片页坐标、像素和二进制指纹，同目录保留 Cook 与 Player 日志。
+
 ## task_505276d7 · 第 1／2 轮签收候选集成
 
 - 基线为 `746624d7ca717fa26368e36287b186b044d1d804`。按两轮看板、HANDOVER_MANIFEST 及各正式回执核对依赖和新增历史。Canvas 填充、2D 相机和粒子序列帧沿用基线。依序纳入 3D 物理／关节、Prefab／Apply、Sprite 法线、Frame Debugger、Hub 缓存、动画瓦片、WAV／OGG、桌面字体和 WebGPU 签收提交。

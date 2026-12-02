@@ -60,7 +60,7 @@ impl AtlasDraft {
             .or_else(|| original_meta.as_ref().err().map(ToString::to_string))
             .or_else(|| original_meta.as_ref().is_ok_and(Option::is_none).then(|| format!("Atlas sidecar {} is missing", AssetMeta::sidecar_path(path).display())));
         let author = author.unwrap_or_default();
-        let invalid_padding = (!(2..=8).contains(&author.padding_px)).then(|| author.padding_px.to_string());
+        let invalid_padding = (!SpriteAtlas::is_valid_padding(author.padding_px)).then(|| author.padding_px.to_string());
         Self {
             path: path.to_owned(), applied: author.clone(), author, history: Default::default(), members: Default::default(), original: original.ok().flatten(), original_meta: original_meta.ok().flatten(),
             load_error, invalid_padding, page_errors: BTreeMap::new(), packed: None, publication_error: None, pack_job: None, watched_inputs: BTreeMap::new(),
@@ -79,7 +79,7 @@ impl AtlasDraft {
     pub(crate) fn can_apply(&self) -> bool { !self.packing() && self.invalid_padding.is_none() && self.load_error.is_none() }
 
     pub(crate) fn leave_error(&self) -> Option<String> {
-        self.load_error.clone().or_else(|| self.invalid_padding.as_ref().map(|_| "Padding requires an integer from 2 to 8 px.".into())).or_else(|| self.error.clone())
+        self.load_error.clone().or_else(|| self.invalid_padding.as_ref().map(|_| "Padding requires 0 or an integer from 2 to 8 px.".into())).or_else(|| self.error.clone())
     }
 
     fn padding_value(&self) -> String { self.invalid_padding.clone().unwrap_or_else(|| self.author.padding_px.to_string()) }
@@ -263,7 +263,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
             layout::buttons(tree, state, body, "SpriteAtlasNormalConflictActions", width, &[("SpriteAtlasConflictLocate_0", "Locate first albedo"), ("SpriteAtlasConflictLocate_1", "Locate second albedo")]);
         }
     }
-    if draft.invalid_padding.is_some() { issue(tree, body, "AtlasPaddingError", "Padding requires an integer from 2 to 8 px.", width); }
+    if draft.invalid_padding.is_some() { issue(tree, body, "AtlasPaddingError", "Padding requires 0 or an integer from 2 to 8 px.", width); }
     let status = if draft.packing() { "Packing…" } else if draft.packed.is_some() && (draft.stale || draft.dirty() || draft.error.is_some() || draft.page_errors.contains_key(&draft.page)) {
         if draft.stale || draft.dirty() { "Last successful pack · Out of date · Apply or Repack" } else { "Last successful pack" }
     } else if draft.author.entries.is_empty() { "Add Sprite or Folder" } else if draft.packed.is_none() { "Not packed" } else { "Published" };
