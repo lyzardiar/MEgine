@@ -288,23 +288,22 @@ impl PhysicsWorld2D {
         let mut current = BTreeMap::new();
         for (slot, spec) in specs {
             let mut previous = previous.remove(&slot);
-            if let Some(previous) = previous.take_if(|previous| {
+            if let Some(mut binding) = previous.take_if(|previous| {
                 self.collider_set[previous.handle].parent() == parent && previous.spec.geometry.matches(&spec.geometry)
             }) {
-                let pose_dirty = pose_changed(previous.spec.pose, spec.pose);
-                let surface_dirty = previous.spec.surface != spec.surface;
-                let owner = self.collider_to_entity.get_mut(&previous.handle).unwrap();
+                let pose_dirty = pose_changed(binding.spec.pose, spec.pose);
+                let surface_dirty = binding.spec.surface != spec.surface;
+                let owner = self.collider_to_entity.get_mut(&binding.handle).unwrap();
                 owner.particle_enabled = particle_enabled;
-                let mut binding = previous;
                 if pose_dirty || surface_dirty {
-                    let collider = &mut self.collider_set[previous.handle];
+                    let collider = &mut self.collider_set[binding.handle];
                     if surface_dirty {
                         spec.surface.apply(collider);
                         owner.group = group;
                         if owner.is_sensor != spec.surface.sensor {
                             collider.set_sensor(spec.surface.sensor);
                             owner.is_sensor = spec.surface.sensor;
-                            self.changed_sensors.insert(previous.handle);
+                            self.changed_sensors.insert(binding.handle);
                         }
                         binding.spec.surface = spec.surface;
                     }
