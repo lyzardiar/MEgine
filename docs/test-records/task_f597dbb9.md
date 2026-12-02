@@ -1,7 +1,21 @@
 # task_f597dbb9 · Hub 离线安装 HI-01／02 补验
+
+## 常规桌面身份断网补验
+
+**在线正对照和本地发布路径预检通过。常规桌面身份的断网 A／B 导入未执行。** 冻结 `fce6b82`、Hub 与原包指纹复核通过。记录同时核对了候选冻结前后干净源码树、当前工作树差异、两份构建日志、Windows x64 MSVC 目标、Rust／Cargo 版本、Release 配置和共享产物路径。原始候选、普通进程通过项、选版／最近时间证据以及 AppContainer 失败与回滚均保留。
+
+| 项目 | 实测 |
+| --- | --- |
+| 常规桌面令牌网络对照 | 中完整性，非 AppContainer，未提升。同身份外部 HTTPS 和环回 HTTP 均返回 200、退出 0。显式绕过代理直连 GitHub 超时、退出 28。当前宿主有网络。 |
+| 本地发布路径预检 | 独立本地 NTFS 目录中创建暂存、严格解析绝对路径、枚举、读写及重命名均通过，发布前后内容 SHA-256 一致。冻结 Hub 从无关目录执行 `engine recover`，以独立 `--state-dir` 运行，退出 0。 |
+| 断网 Windows 环境 | `Get-VM` 和防火墙策略读取拒绝访问，Windows Sandbox 功能查询要求提升，三条均退出 1。Docker 当前选中 Linux 并承载运行服务，Windows 后端版本查询 15 秒超时。当前会话缺少可访问的断网 Windows 来宾或管理隔离网络的凭证。A／B 本轮无运行退出码。 |
+| 保留的断网失败 | 上轮 `me-hub --state-dir Y:\state engine import <A 或 B 原包>` 在 AppContainer 中各退出 4，`Extracting` 时访问 `Y:\state\engines\.offline-stage-<attempt_id>` 返回错误 5 和 `EnginePackagePathInvalid`。两份 `RemovedStaging` 回执、原命令绝对参数和登记前后字节见 `hi01-02-retest/run-3027a1fc/receipt.json`。 |
+
+本轮预检命令为 `python -B <证据根>/desktop-offline-retest/verify-desktop-preflight.py`，从 QA 工作树运行，退出 0。该目录的 `receipt.json` SHA-256 为 `b292b76ea07fa0d6c81801295ac7762bea22d3530bd047029acb9d3530aac666`。交叉复核与索引更新命令为 `python -B <证据根>/desktop-offline-retest/update-handoff.py`，退出 0。交 `task_43064184` 汇总的 `hi01-02-retest/handoff-task_f597dbb9.json` SHA-256 为 `6dfa88602912e09b5ae69b1e51e0a8879774637477a7aca9c8e0f92418b8dfb4`。原交接索引存为 `handoff-task_f597dbb9-8796649.json`，原始指纹不变。
+
 ## 返工复审与交接
 
-**HI-01／02 整体验收未通过。** 真实界面选 B、独立进程记忆和错选阻断通过。断网门禁仍失败。向 `task_43064184` 交付统一索引 `hi01-02-retest/handoff-task_f597dbb9.json`，SHA-256 `db2e62d839092cc88afb285cc1033c27f9bdc40c21eab4f79c0364ff89b4a700`。候选、原始索引与既有普通进程证据保持原字节。
+**HI-01／02 整体验收未通过。** 真实界面选 B、独立进程记忆和错选阻断通过。断网门禁仍失败。向 `task_43064184` 交付统一索引 `hi01-02-retest/handoff-task_f597dbb9-8796649.json`，SHA-256 `db2e62d839092cc88afb285cc1033c27f9bdc40c21eab4f79c0364ff89b4a700`。候选、原始索引与既有普通进程证据保持原字节。
 
 | 补验项 | 实际结果 |
 | --- | --- |
