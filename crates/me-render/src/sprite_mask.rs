@@ -163,6 +163,11 @@ impl SceneRenderer {
         Some(self.frame_2d.mask_assets.samples.get(reference)?.generation)
     }
 
+    /// Keep the exact native sample available to Scene authoring without exposing renderer state.
+    pub fn sprite_mask_preview_sample(&self, reference: &SpriteReference) -> Option<SpriteMaskPreviewSample> {
+        self.frame_2d.mask_assets.samples.get(reference).cloned().map(SpriteMaskPreviewSample)
+    }
+
     pub fn take_sprite_mask_diagnostics(&mut self) -> Vec<SpriteMaskDiagnostic> { std::mem::take(&mut self.frame_2d.mask_assets.warnings) }
 
     /// Resolve overlapping masks at an XY point in an unprojected world plane, for authoring diagnostics.
@@ -188,6 +193,38 @@ pub(crate) struct EffectiveMask<'a> {
     flip: [bool; 2],
 }
 
+#[derive(Clone)]
+pub struct SpriteMaskPreviewSample(MaskSample);
+
+impl SpriteMaskPreviewSample {
+    pub fn geometry(&self, model: Mat4) -> Result<SpriteMaskGeometry, SpriteMaskIssue> {
+        SpriteMaskGeometry::new(model, self.0.texture, None).ok_or(SpriteMaskIssue::SpriteMaskInvalidTransform)
+    }
+
+    /// The UV is measured from the unflipped top-left of the mask geometry.
+    pub fn covers_uv(&self, uv: [f32; 2], flip: [bool; 2], effective_cutoff: f32) -> bool {
+        self.0.covers_uv(uv, flip, effective_cutoff)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct SpriteMaskGeometry { origin: Vec3, axes: [Vec3; 2] }
+
+impl SpriteMaskGeometry {
+    fn new(model: Mat4, texture: SpriteTexture, grid: Option<PixelGrid2D>) -> Option<Self> {
+        if !model.is_finite() { return None; }
+        let [min, max] = texture.local_bounds(SpriteDrawMode::Simple, None);
+        let origin = model.transform_point3(Vec3::new(min.x, max.y, 0.0));
+        let (origin, x, y) = sprite_axes(model, origin, Some(texture), grid);
+        let axes = [x * (max.x - min.x), y * (max.y - min.y)];
+        let area = axes[0].cross(axes[1]).length_squared();
+        (origin.is_finite() && axes.iter().all(|a| a.is_finite()) && area.is_finite() && area > 0.0).then_some(Self { origin, axes })
+    }
+
+    /// Top-left corner and the full U/V axes, before authored UV flips.
+    pub fn basis(self) -> (Vec3, [Vec3; 2]) { (self.origin, self.axes) }
+}
+
 impl EffectiveMask<'_> {
     fn contains(&self, pair: SpriteMaskSortPair) -> bool { self.info.range.is_none_or(|range| range.contains(pair)) }
 
@@ -197,21 +234,27 @@ impl EffectiveMask<'_> {
         let determinant = x.perp_dot(y);
         if determinant == 0.0 { return false; }
         let uv = [p.perp_dot(y) / determinant, x.perp_dot(p) / determinant];
+        self.sample.covers_uv(uv, self.flip, self.info.alpha_cutoff)
+    }
+}
+
+impl MaskSample {
+    fn covers_uv(&self, uv: [f32; 2], flip: [bool; 2], cutoff: f32) -> bool {
         if uv.iter().any(|&v| !(0.0..1.0).contains(&v)) { return false; }
-        let [sx, sy, w, h] = self.sample.texture.rect_px;
-        let uv = std::array::from_fn::<_, 2, _>(|i| if self.flip[i] { 1.0 - uv[i] } else { uv[i] });
+        let [sx, sy, w, h] = self.texture.rect_px;
+        let uv = std::array::from_fn::<_, 2, _>(|i| if flip[i] { 1.0 - uv[i] } else { uv[i] });
         let coordinate = |t: f32, size: u32| (t * size as f32).clamp(0.5, size as f32 - 0.5);
         let x = coordinate(uv[0], w);
         let y = coordinate(uv[1], h);
-        let alpha = |i: u32, j: u32| self.sample.alpha[(sy + j) as usize * self.sample.texture.texture_size[0] as usize + (sx + i) as usize] as f32 / 255.0;
-        let value = if self.sample.texture.filter == QuadFilter::Nearest { alpha(x as u32, y as u32) } else {
+        let alpha = |i: u32, j: u32| self.alpha[(sy + j) as usize * self.texture.texture_size[0] as usize + (sx + i) as usize] as f32 / 255.0;
+        let value = if self.texture.filter == QuadFilter::Nearest { alpha(x as u32, y as u32) } else {
             let x = x - 0.5; let y = y - 0.5;
             let i = x as u32; let j = y as u32;
             let r = (i + 1).min(w - 1); let b = (j + 1).min(h - 1);
             let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
             mix(mix(alpha(i, j), alpha(r, j), x.fract()), mix(alpha(i, b), alpha(r, b), x.fract()), y.fract())
         };
-        value > 0.0 && value >= self.info.alpha_cutoff
+        value > 0.0 && value >= cutoff
     }
 }
 
@@ -229,14 +272,9 @@ fn effective_masks<'a>(masks: &[ExtractedSpriteMask2D], assets: &'a HashMap<Spri
             if !reference.is_empty() { warn(mask, SpriteMaskIssue::SpriteMaskMissingSlice); }
             return None;
         };
-        let [min, max] = sample.texture.local_bounds(SpriteDrawMode::Simple, None);
-        let origin = mask.model.transform_point3(Vec3::new(min.x, max.y, 0.0));
-        let (origin, x, y) = sprite_axes(mask.model, origin, Some(sample.texture), grid);
-        let axes = [x * (max.x - min.x), y * (max.y - min.y)];
-        let area = axes[0].cross(axes[1]).length_squared();
-        if !origin.is_finite() || axes.iter().any(|a| !a.is_finite()) || !area.is_finite() || area <= 0.0 {
+        let Some(SpriteMaskGeometry { origin, axes }) = SpriteMaskGeometry::new(mask.model, sample.texture, grid) else {
             warn(mask, SpriteMaskIssue::SpriteMaskInvalidTransform); return None;
-        }
+        };
         Some(EffectiveMask { order: mask.order, sample, origin, axes, flip: [mask.authored.flip_x, mask.authored.flip_y], info: SpriteMaskSampleInfo {
             entity_bits: mask.entity.to_bits(), sprite_guid: sample.key.guid, slice_id: sample.key.slice_id, generation: sample.generation,
             sampling: sample.sampling.clone(), order: mask.order.key, range, alpha_cutoff: cutoff,
