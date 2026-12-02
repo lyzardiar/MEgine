@@ -10,6 +10,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `crates/me-script/src/loader/revision.rs` 在冻结探测中保留 QuickJS 解析器转成文本前的编译诊断，按入口隔离故障。覆盖共享 TS 依赖和导入 JS 的原文件行列。`cargo test --locked --offline -q -p me-script --lib -- source_revision hr_fixed_boundary_transaction_and_event_dispatch` 退出 0，9 项通过。日志及回执在 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_c2a3081a/`。
 - `cargo run --locked --offline -q -p me-editor -- --nographics --verify-script-hot-reload tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_c2a3081a/verify` 退出 0。37 条回执无失败，HR-02 共享错误落在 `assets/script-play-hot-reload/Scripts/step.ts:2:21`。DAP 挂栈及单步期间保留旧代和原断点，继续后首个合格固定步提交一次并重绑，Pending Stop 提交零次并恢复作者快照。`verify/run-7d96a62d73bb0b989fb22ec67b6e9f02/steps.jsonl` 的 SHA-256 为 `b393e7e00fca5921701ffab1fa8470a2f41a860ec8b8e792e2216d246a4c5ae3`。
 - 合入 `rewrite/v2@4162981` 并保留两侧台账。相对 `3f48d05`，Editor、脚本运行时和热重载夹具字节一致，`me-script`／`me-editor` 的 350／494 条锁定记录及依赖边一致。主线的共享 `me-project` 更新经 `cargo check --locked --offline -q -p me-editor --message-format=short` 检查，退出 0。沿用 `3f48d05` 的定向单测和 Debug 无头回执。
+- 最终合流核对 `rewrite/v2@40c6e08`，试合并退出 0，保留相机堆叠设计和测试台账。相对已快检的 `1b2362e`，Cargo 清单、锁文件、各 crate 和热重载夹具一致。现场复核了 9 项定向单测日志和 37 条无头记录的指纹，末条为 `complete/passed`。
 - 待 `task_e5d2b23a` 固定同源 Release Editor，按规格 §4 运行 HR-01～06、生命周期、DAP 和动画事件回归，并核查受影响的 Player 入口。`task_7b760de8` 复用同一候选走查暂停、失败定位和重试反馈。重点验证真实保存通知、挂栈门控、首个合格固定步和 Stop 快照恢复。
 
 ## 组件脚本热重载｜Editor 文件观测、固定步与 Stop（`subtask_03f59cde`）
@@ -6492,3 +6493,7 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 320×180 和 1280×720 各自记录 `ZeroFill=0`、`EmptyText=0`、`ZeroGroupImage=0`、`ZeroParameters=1`。混合画面每档都是 1 层，原汇总误将两档混合值的合计 2 写入三个空覆盖计数。修正索引只更新 `zero_fill_layers`、`empty_text_layers`、`alpha_zero_layers`，零偏移 Shadow 单独留在主体证据。
 - `scripts/verify-canvas-empty-coverage.py` 复核随后调用未改动的原版 `--compare`。定向驱动退出 0，`CGE-UE-06` 所有原断言通过。原版整组退出 1，其余用例缺少该输入范围之外的观测或抓帧。旧 `zero_fill_layers=2` 失败回执和原抓帧均保留，单独篡改生产计数的负例退出 1。
 - 复跑用 `python -B scripts/verify-canvas-empty-coverage.py --candidate <candidate.json> --producer <producer receipt.json> --captures <原 captures.json> --previous-compare <task_18023c95 原版失败 receipt.json> --out <CGE 证据根下的新目录>`。实际命令和证据位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_b6c4a67f/final/receipt.json`，修正输入为同目录 `captures.json`。正式 IM／CGE 联验由 `task_3f81d152` 复用该取证，合入 `task_caf3f237` 的修正后继续。
+
+## 2D 相机堆叠 Inspector 交互与状态 UE（`task_17fbb373`）
+
+[Inspector 行布局、状态与离屏布置](designs/camera-stack-2d-ue.md)已交付。按系统 §1／§4 校对选择资格、稳定引用、整行重排、掩码事务及 Play 只读。待固定 Release 通过系统 §6 的后台驱动复验 CS-01／02／04／07，证据存 `tmp/docs-artifacts/camera-stack-2d/`。本条随相机堆叠登记。
