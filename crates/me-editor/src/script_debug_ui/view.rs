@@ -76,13 +76,15 @@ pub(crate) fn play_badge(tree: &mut UiTree, state: &EditorState, w: f32) -> Opti
 }
 
 pub(crate) fn paused_height(state: &EditorState, width: f32) -> f32 {
-    if state.script_debug.paused.is_none() { 0.0 } else if width < 420.0 { 48.0 } else { 28.0 }
+    if state.script_debug.paused.is_none() { return 0.0; }
+    (if width < 420.0 { 48.0 } else { 28.0 }) + if crate::script_ui::dap_reload_pending(state) { 20.0 } else { 0.0 }
 }
 
 pub(crate) fn build_paused_banner(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
     let Some(site) = &state.script_debug.paused else { return };
-    let height = paused_height(state, width);
-    let stacked = height == 48.0;
+    let pending = crate::script_ui::dap_reload_pending(state);
+    let stacked = width < 420.0;
+    let height = (if stacked { 48.0 } else { 28.0 }) + if pending { 20.0 } else { 0.0 };
     let wide = width >= 620.0;
     let icons = width < 280.0;
     let bar = tree.spawn("GameDebugPausedBar", WidgetKind::Panel, UiStyle {
@@ -122,6 +124,12 @@ pub(crate) fn build_paused_banner(tree: &mut UiTree, parent: UiNodeId, state: &E
         let node = button(tree, state, id, Some(glyph), label, w, 20.0, tint, fill, true);
         tree.add_child(row, node);
     }
+    if pending {
+        let row = kit::row(tree, "GameDebugPausedBar::reload", 20.0, 0.0, [6.0; 2]);
+        let label = kit::text_grow(tree, "GameDebugPausedBar::reloadState", crate::script_ui::DAP_RELOAD_PENDING, 11.0, pk::WARN, FontKind::SansSemibold);
+        tree.add_child(row, label);
+        tree.add_child(bar, row);
+    }
     let border = tree.spawn("GameDebugPausedBar::line", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(1.0), flex_shrink: 0.0, fill_color: pk::WARN, ..Default::default() });
     tree.add_child(bar, border);
     tree.add_child(parent, bar);
@@ -133,8 +141,8 @@ pub(crate) fn inspector_lock(tree: &mut UiTree, parent: UiNodeId, state: &Editor
     tree.set_style(card, UiStyle { fill_color: PAUSED_BG, border_color: pk::WARN, border_width: 1.0, flex_shrink: 0.0, ..tree.get(card).unwrap().style });
     let text = format!("Paused at script breakpoint ({}:{}) — Scene & Inspector edits locked until Continue or Stop", filename(site), site.location.line);
     crate::inspector_panel::script::wrapped(tree, card, "InspectorScriptDebugLock::text", &text, pk::WARN, w - 20.0);
-    if state.script_debug.reload_pending {
-        crate::inspector_panel::script::wrapped(tree, card, "InspectorScriptDebugLock::reload", "Script reload Pending · Debugger paused", pk::WARN, w - 20.0);
+    if crate::script_ui::dap_reload_pending(state) {
+        crate::inspector_panel::script::wrapped(tree, card, "InspectorScriptDebugLock::reload", crate::script_ui::DAP_RELOAD_PENDING, pk::WARN, w - 20.0);
     }
     let lines = tree.get(card).unwrap().children.len();
     let height = lines as f32 * 17.0 + lines.saturating_sub(1) as f32 * 2.0 + 16.0;

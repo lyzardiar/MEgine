@@ -19,6 +19,15 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `task_c2a3081a` 通过 `script_reload_watch` 取得会话票据，用 `observe`、`retry` 和 `set_gate` 接入文件观测及暂停／单步。`poll_script_reload` 刷新待处理状态，`script_reload_status` 读取当前状态，`drain_script_reload_receipts` 取修订指纹、固定步号、代际、槽和失败源码定位。收到 `SourceChanged` 或 `SlotsChanged` 时重新采集。Stop 使旧票据失效。
 - **待固定候选离屏验证。** `task_e5d2b23a` 在 Editor 接线与夹具合入后按工程规格 `docs/designs/script-play-hot-reload.md` §4 执行 HR-01～06，重点核对真实文件事件、DAP 恢复、动画队列扫掠及作者快照恢复，并回归 Player 启动和事件入口。原始证据写入 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/`。
 
+## 脚本热重载｜Inspector 与 Console 状态及重试（`subtask_bb2e8f4f`）
+
+- `crates/me-editor/src/{script_ui_state,inspector_script,inspector_script_input,console_panel}.rs` 使用共享回执展示待处理门控、受影响槽、活动代与失败阶段。失败日志沿既有 Console 源导航打开原始 JS／TS 位置，显式 Retry Hot Reload 交给 Editor 观测桥。Stop 清空当前回执。
+- `crates/me-editor/src/script_debug_ui/{console,view,native/windows}.rs` 在断点保活视图读取桥接队列，队列可用性变化触发刷新。组合工作区执行 `cargo check --locked -p me-editor --message-format=short` 通过。首轮测试编译发现验证副本缺少桥接测试模块，且共享缓存命中旧版 `me-script`。补齐测试模块并调整目标包的测试调试信息设置后，沿用共享 `target/`。
+- `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry` 退出 0，1 项通过。覆盖暂停回执、活动代、TS 原始定位、同指纹自动提示一次、显式重试、200 px Inspector 动作命中、DAP 队列待处理及 Stop 清空。回执目录为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/`，成功日志 SHA-256 为 `6c1c4c85366252d24c71e96d07acc80fde1c832ae2fbb016a3439c72d66a5843`。
+- 合并父分支 `2887b52` 后，Game、Inspector 与 Console 共用 DAP Pending 判定，读取断点锁存、桥接队列及核心回执。以 `cargo test --locked --offline -q -p me-editor --message-format=short --config profile.test.package.me-script.debug=0 --config profile.test.package.me-editor.debug=0 -- hot_reload_feedback viewport_console_and_inspector_geometry_and_bindings` 定向复验，退出 0、3 项通过。覆盖锁存提示、419／620 px 暂停条、Inspector／Console 布局与原反馈流程。日志为 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/merge-2887b52/me-editor.log`，SHA-256 为 `fdd4d649d0e91909527c28ea56d3545c8c9946fa38af771b38c75925b8088e98`。
+- 继续合并父分支 `0d92014` 时保留两侧台账。新增无头验证入口随 `cargo check --locked --offline -q -p me-editor --message-format=short` 通过编译，退出 0。日志位于 `tmp/docs-artifacts/script-play-hot-reload/subtask_bb2e8f4f/merge-0d92014/me-editor-check.log`。
+- **待固定候选批次验证。** 在 HR-02／03／04／06 中合并核对真实保存和调试继续时的回执顺序，并按暂停与失败反馈走查单检查窄视图布局、重试入口和源导航命中。
+
 ## 组件脚本热重载｜无头验证入口与逐步回执（`subtask_c8d2096b`）
 
 - `crates/me-editor/src/{headless_script_hot_reload.rs,headless_script_hot_reload/debugger.rs,headless_script_debugger.rs,headless_script_debugger/client.rs}` 复用生产 Play、手动 Step、Stop、热重载观察和 TCP DAP。由 `subtask_03f59cde` 声明模块并以 `if headless_script_hot_reload::run_if_requested(&args) { return; }` 接入入口。

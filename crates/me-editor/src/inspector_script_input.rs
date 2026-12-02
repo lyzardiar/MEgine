@@ -1,6 +1,6 @@
 //! Script picker, menu commands and keyboard focus routing.
 
-use super::{script_actions as actions, script_assets as assets, script_console, script_ui::{FieldTarget, Picker}};
+use super::{script_actions as actions, script_assets as assets, script_console, script_ui::{self, FieldTarget, Picker}};
 use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
@@ -218,6 +218,7 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
         close(state);
     }
     if script_console::command(state, app, id, double) { return true; }
+    if id == script_ui::RELOAD_RETRY { script_ui::reload_retry(state, app); return true; }
     if id == "ScriptAddMenu" { state.context_pos = cursor; }
     if assets::asset_command(state, app, id) { return true; }
     if let Some(action) = id.strip_prefix("ScriptCtx_") {
@@ -237,6 +238,7 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
 }
 
 fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
+    if id == script_ui::RELOAD_RETRY { script_ui::reload_retry(state, app); return; }
     if let Some(target) = FieldTarget::parse(entity, id, "ScriptOrphanDel_") {
         actions::prune(state, app, entity, target.slot, Some(&target.name));
         return;
@@ -257,6 +259,14 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
+            "ScriptReloadSource" => {
+                let location = script_ui::reload_for_slot(state, key).and_then(|receipt| match &receipt.state {
+                    me_script::ScriptReloadState::Rejected(failure) => failure.fault.location.clone(),
+                    _ => None,
+                });
+                if let Some(location) = location { crate::script_debug_ui::open_source(state, &location); }
+                return;
+            }
             "ScriptOpenIde" => {
                 let location = actions::slot(app, entity, slot).and_then(|slot| match state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.err()? {
                     me_script::ScriptError::Fault(fault) => fault.location,

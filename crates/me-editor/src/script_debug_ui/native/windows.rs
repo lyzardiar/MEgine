@@ -133,6 +133,7 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
     let mut shell = None;
     let mut tree = None;
     let mut redraw = true;
+    let mut reload_pending = false;
     with_pause_callback(|site| {
         let entered = editor.script_debug.paused.as_ref() != Some(site);
         if entered {
@@ -144,16 +145,17 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
         let size = window.inner_size();
         let size = [size.width, size.height];
         redraw |= entered || size != [frame.config.width, frame.config.height];
-        let was_pending = editor.script_debug.reload_pending;
         let action = keep_alive_with(editor, site, |state| {
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));
-            if entered || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
+            let pending = crate::script_ui::dap_reload_pending(state);
+            let reload_changed = std::mem::replace(&mut reload_pending, pending) != pending;
+            redraw |= reload_changed;
+            if entered || reload_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
-            let rebuild = changed || was_pending != state.script_debug.reload_pending;
-            redraw |= rebuild;
+            redraw |= changed;
             if state.script_debug.action.is_some() || size.contains(&0) || window.is_minimized() == Some(true) { return; }
             if redraw {
-                if rebuild { shell.rebuild(&mut tree, state, size); }
+                if changed { shell.rebuild(&mut tree, state, size); }
                 if size != [frame.config.width, frame.config.height] {
                     frame.config.width = size[0];
                     frame.config.height = size[1];

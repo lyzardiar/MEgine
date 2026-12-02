@@ -137,6 +137,8 @@ impl ScriptDebugUiState {
     // The observation worker submits to the same Play inbox. Keep-alive only reads the ticket.
     pub(crate) fn set_reload_watch(&mut self, watch: ScriptReloadWatch) { self.reload_watch = Some(watch); }
 
+    pub(crate) fn reload_pending(&self) -> bool { self.reload_pending }
+
     fn clear_reload_state(&mut self) {
         self.waited = false;
         self.pause_seen.set(false);
