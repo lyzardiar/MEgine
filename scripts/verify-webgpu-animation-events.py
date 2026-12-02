@@ -63,7 +63,7 @@ def stage_project(root, original):
         rows.append(f'(guid: {guid[1]}, path: "{scene}", enabled: true)')
     (root / "meproject.ron").write_text(
         f'(schema_version: 1, name: "Animation Clip Events", engine_version: "2.0.0-alpha.0",\n'
-        f' startup_scene: "{SCENES[0]}", scenes: [{", ".join(rows)}])\n', encoding="utf-8")
+        f' startup_scene: "{SCENES[0]}", scenes: Some([{", ".join(rows)}]))\n', encoding="utf-8")
 
 
 @contextmanager
