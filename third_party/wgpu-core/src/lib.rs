@@ -87,6 +87,8 @@ mod pipeline_cache;
 mod pool;
 pub mod present;
 pub mod ray_tracing;
+#[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+pub mod readback_trace;
 pub mod registry;
 pub mod resource;
 mod snatch;

@@ -50,21 +50,23 @@ fn measure_request(ring: &mut GpuTimestampRing, slot: usize, reservation: u64) -
     METER.with(|meter| meter.replace(None).unwrap())
 }
 
-fn submit_query(gpu: &GpuDevice, ring: &GpuTimestampRing, slot: usize, target: &OffscreenCaptureTarget) {
+fn submit_queries(gpu: &GpuDevice, ring: &GpuTimestampRing, slot: usize, target: &OffscreenCaptureTarget, passes: u32) -> wgpu::SubmissionIndex {
     let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &target.view, depth_slice: None, resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-        })],
-        timestamp_writes: Some(ring.render_writes(slot, 0)),
-        ..Default::default()
-    }));
-    ring.resolve_and_copy(&mut encoder, slot, 0, 1);
-    gpu.queue.submit(Some(encoder.finish()));
+    for pass in 0..passes {
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.view, depth_slice: None, resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            timestamp_writes: Some(ring.render_writes(slot, pass)),
+            ..Default::default()
+        }));
+    }
+    ring.resolve_and_copy(&mut encoder, slot, 0, passes);
+    gpu.queue.submit(Some(encoder.finish()))
 }
 
-fn harvest(gpu: &GpuDevice, ring: &mut GpuTimestampRing, mut pending: u8) -> usize {
+fn harvest(gpu: &GpuDevice, ring: &mut GpuTimestampRing, mut pending: u8, expected_passes: usize) -> usize {
     let mut nonzero = 0;
     let deadline = Instant::now() + Duration::from_secs(5);
     while pending != 0 {
@@ -75,12 +77,13 @@ fn harvest(gpu: &GpuDevice, ring: &mut GpuTimestampRing, mut pending: u8) -> usi
             if pending & bit == 0 { continue; }
             if let Some(mapped) = ring.try_take(slot) {
                 let mapped = mapped.unwrap();
-                let [ticks] = mapped.as_slice() else { panic!("unexpected timestamp pair count") };
-                nonzero += usize::from(*ticks != [0; 2]);
+                assert_eq!(mapped.as_slice().len(), expected_passes);
+                nonzero += usize::from(mapped.as_slice().iter().any(|ticks| *ticks != [0; 2]));
                 pending &= !bit;
             }
         }
-        if pending != 0 { thread::yield_now(); }
+        // Model separate host ticks so an instrumented fence stall cannot fill the trace.
+        if pending != 0 { thread::sleep(Duration::from_millis(1)); }
     }
     nonzero
 }
@@ -108,12 +111,12 @@ fn timestamp_requests_do_not_allocate() {
             let mut pending = 0;
             for index in batch..batch + batch_size {
                 let slot = index % LIVE_RING_SLOTS;
-                if submitted { submit_query(&gpu, &ring, slot, &target); }
+                if submitted { submit_queries(&gpu, &ring, slot, &target, 1); }
                 pending |= 1 << slot;
                 let measured = measure_request(&mut ring, slot, 1 + (offset + index) as u64);
                 if index >= WARMUP { observations[index - WARMUP] = measured; }
             }
-            let drained = harvest(&gpu, &mut ring, pending);
+            let drained = harvest(&gpu, &mut ring, pending, 1);
             if batch >= WARMUP { nonzero += drained; }
         }
         let (min_calls, min_bytes) = observations.iter().min().copied().unwrap();
@@ -122,14 +125,99 @@ fn timestamp_requests_do_not_allocate() {
         if submitted { assert_ne!(nonzero, 0, "no GPU timestamps observed"); }
     }
 
-    submit_query(&gpu, &ring, 0, &target);
+    submit_queries(&gpu, &ring, 0, &target, 1);
     ring.request_readback(0, 1000, 1);
     ring.cancel(0);
     assert!(ring.try_take(0).is_none());
-    submit_query(&gpu, &ring, 0, &target);
+    submit_queries(&gpu, &ring, 0, &target, 1);
     ring.request_readback(0, 1001, 1);
-    harvest(&gpu, &mut ring, 1);
+    harvest(&gpu, &mut ring, 1, 1);
     assert!(ring.try_take(0).is_none());
     println!("timestamp_heap four_slots=pass cancel_reuse=pass waits=0 polls_per_tick<=1");
     assert!(results.iter().all(|&counts| counts == (0, 0)), "map request allocated after warmup");
+}
+
+#[test]
+#[ignore = "requires the GP-07 native Vulkan device"]
+fn gp07_readback_trace_correlates_submissions_fences_and_signals() {
+    use wgpu::wgc::readback_trace::ReadbackEventKind::*;
+
+    const PASSES: u32 = 6;
+    const REQUESTS: usize = 64;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let info = gpu.adapter.get_info();
+    assert_eq!(info.backend, wgpu::Backend::Vulkan);
+    assert_eq!(info.name, "AMD Radeon RX 6800 XT");
+    let mut ring = GpuTimestampRing::new(&gpu).expect("hardware timestamp queries required");
+    let trace = ring.enable_readback_trace(16_384).expect("native readback trace");
+    let target = OffscreenCaptureTarget::new(&gpu, 1280, 720);
+    let mut indexes = [0; REQUESTS];
+    let mut nonzero_timestamps = 0;
+    for batch in (0..REQUESTS).step_by(LIVE_RING_SLOTS) {
+        for (slot, index) in indexes[batch..batch + LIVE_RING_SLOTS].iter_mut().enumerate() {
+            *index = submit_queries(&gpu, &ring, slot, &target, PASSES).raw_index();
+            // Later unrelated work must not replace the buffer's actual submission.
+            assert!(gpu.queue.submit(std::iter::empty()).raw_index() > *index);
+            ring.request_readback(slot, (batch + slot + 1) as u64, PASSES);
+        }
+        nonzero_timestamps += harvest(&gpu, &mut ring, (1 << LIVE_RING_SLOTS) - 1, PASSES as usize);
+    }
+    assert!(nonzero_timestamps > 0, "no timestamp work was observed");
+
+    // Cancel a pending reservation and reuse its slot. An aborted callback cannot publish.
+    submit_queries(&gpu, &ring, 0, &target, PASSES);
+    ring.request_readback(0, 1000, PASSES);
+    ring.cancel(0);
+    submit_queries(&gpu, &ring, 0, &target, PASSES);
+    ring.request_readback(0, 1001, PASSES);
+    harvest(&gpu, &mut ring, 1, PASSES as usize);
+
+    // Force the already-triaged path using nonblocking polls before registration.
+    let triaged_submission = submit_queries(&gpu, &ring, 0, &target, PASSES).raw_index();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while gpu.device.poll(wgpu::PollType::Poll).unwrap() != wgpu::PollStatus::QueueEmpty {
+        assert!(Instant::now() < deadline, "GPU submission did not finish");
+        thread::sleep(Duration::from_millis(1));
+    }
+    ring.request_readback(0, 1002, PASSES);
+    harvest(&gpu, &mut ring, 1, PASSES as usize);
+
+    let (events, dropped) = trace.snapshot();
+    assert_eq!(dropped, 0, "readback evidence is incomplete");
+    let triaged = events.iter().find(|event| {
+        event.reservation == 1002 && event.kind == (Registered { wait_for: 0 })
+    }).expect("the mapping registered after the submission left the pending queue");
+    assert_eq!(triaged.submission, triaged_submission);
+    assert!(triaged.fence >= triaged_submission);
+    let mut inflight = 0;
+    let mut completed_pending = 0;
+    let mut already_triaged = 0;
+    for (offset, submission) in indexes.into_iter().enumerate() {
+        let reservation = (offset + 1) as u64;
+        let (registered_at, registered) = events.iter().enumerate().find(|(_, event)| {
+            event.reservation == reservation && matches!(event.kind, Registered { .. })
+        }).expect("mapping registration");
+        assert_eq!(registered.submission, submission);
+        let Registered { wait_for } = registered.kind else { unreachable!() };
+        assert!(wait_for == 0 || wait_for == submission);
+        already_triaged += usize::from(wait_for == 0);
+        let submitted_at = events[..registered_at].iter().rposition(|event| {
+            event.kind == Submitted && event.buffer_id == registered.buffer_id && event.submission == submission
+        }).expect("HAL submission evidence");
+        let published_at = events.iter().position(|event| {
+            event.reservation == reservation && event.kind == (SignalPublished { success: true })
+        }).expect("mapping signal publication");
+        assert!(registered_at < published_at);
+        assert_eq!(events[published_at].buffer_id, registered.buffer_id);
+        inflight += usize::from(events[submitted_at..published_at].iter().any(|event| event.kind == Fence && event.fence < submission));
+        completed_pending += usize::from(registered.fence >= submission
+            || events[registered_at..published_at].iter().any(|event| event.kind == Fence && event.fence >= submission));
+    }
+    assert!(inflight > 0, "no in-flight fence observation");
+    assert_eq!(completed_pending, REQUESTS, "fence completion must precede publication");
+    assert!(events.iter().any(|event| event.reservation == 1000 && event.kind == Retired));
+    assert!(!events.iter().any(|event| event.reservation == 1000 && matches!(event.kind, SignalPublished { .. })));
+    assert!(events.iter().any(|event| event.reservation == 1001 && event.kind == (SignalPublished { success: true })));
+    println!("gp07_readback adapter={:?} backend={:?} driver={:?} size=1280x720 passes={PASSES} requests={REQUESTS} nonzero_timestamp_frames={nonzero_timestamps} events={} event_drops={dropped} gpu_in_flight={inflight} completed_without_signal={completed_pending} signal_published={REQUESTS} map_wait_index_zero={already_triaged} canceled_publish=0 explicit_triaged_wait_index=0",
+        info.name, info.backend, info.driver_info, events.len());
 }

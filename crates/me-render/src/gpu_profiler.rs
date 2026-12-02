@@ -2,11 +2,14 @@
 
 mod history;
 mod sink;
+mod slot_trace;
 #[cfg(test)]
 mod tests;
 
 pub use history::*;
 pub use sink::LiveGpuTimingSink;
+pub use slot_trace::GpuSlotTrace;
+use slot_trace::{ReadbackObservation, ReclaimOutcome, SlotEvent};
 pub use crate::gpu_profiler_stats::{GpuFrameReport, GpuWindowStats};
 use crate::{frame_debugger::TimestampUnavailable, gpu_profiler_stats::{pass_ms, summarize_gpu_frame}};
 use me_gpu::{GpuDevice, GpuTimestampRing, GpuTimestampRingCounters, LIVE_RING_SLOTS, RawGpuTimestamps, wgpu};
@@ -65,9 +68,17 @@ struct Session {
     latest: Option<u64>,
     last_poll: Option<u64>,
     counters: GpuProfilerCounters,
+    slot_trace: Option<GpuSlotTrace>,
 }
 
 impl Session {
+    #[inline]
+    fn trace_slot_event(&mut self, host_frame: Option<u64>, event: SlotEvent) {
+        if let Some(trace) = &mut self.slot_trace {
+            trace.record(host_frame, self.counters.io.polls, &self.in_flight, event);
+        }
+    }
+
     fn set_recording(&mut self, recording: bool) {
         if self.recording != recording {
             self.recording = recording;
@@ -95,23 +106,33 @@ impl Session {
     }
 
     fn reserve(&mut self, frame_no: u64, generation: u64, period_ns: f32) -> Option<(usize, Reservation)> {
+        self.trace_slot_event(Some(frame_no), SlotEvent::BeforeAcquire);
         let index = self.in_flight.iter().position(Option::is_none);
         let state = if index.is_some() { FrameGpuState::Pending } else { FrameGpuState::Dropped(GpuDropReason::SlotExhausted) };
-        let identity = self.push_frame(frame_no, generation, state)?;
-        let Some(index) = index else { self.counters.dropped_slot_exhausted_frames += 1; return None; };
+        let Some(identity) = self.push_frame(frame_no, generation, state) else {
+            self.trace_slot_event(Some(frame_no), SlotEvent::AcquireSkipped);
+            return None;
+        };
+        let Some(index) = index else {
+            self.counters.dropped_slot_exhausted_frames += 1;
+            self.trace_slot_event(Some(frame_no), SlotEvent::SlotExhausted);
+            return None;
+        };
         self.reservation_id = self.reservation_id.wrapping_add(1);
         let reservation = Reservation { identity, id: self.reservation_id, period_ns };
         self.in_flight[index] = Some(reservation);
+        self.trace_slot_event(Some(frame_no), SlotEvent::Acquired { slot: index, reservation_id: reservation.id });
         Some((index, reservation))
     }
 
-    fn settle(&mut self, index: usize, result: Result<&[[u64; 2]], ()>) {
+    fn settle(&mut self, index: usize, result: Result<&[[u64; 2]], ()>, host_frame: Option<u64>) {
         let Some(request) = self.in_flight[index].take() else { return; };
         let identity = request.identity;
         let row = self.history.as_mut().and_then(|history| history.frame_mut(identity.frame_no));
         let Some(row) = row.filter(|row| row.identity == identity && identity.session_epoch == self.epoch
             && identity.target == self.target && row.gpu_state == FrameGpuState::Pending) else {
             self.counters.late_discarded_frames += 1;
+            self.trace_slot_event(host_frame, SlotEvent::Reclaimed { slot: index, reservation_id: request.id, outcome: ReclaimOutcome::Discarded });
             return;
         };
         let pass_count = row.passes.len() as u32;
@@ -144,34 +165,57 @@ impl Session {
         for pass in &mut row.passes {
             if pass.timing == GpuPassTiming::Pending { pass.timing = GpuPassTiming::Unavailable; }
         }
+        if self.slot_trace.is_some() {
+            let outcome = match row.gpu_state {
+                FrameGpuState::Ready(_) => ReclaimOutcome::Ready,
+                FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta) => ReclaimOutcome::AnomalousCounterDelta,
+                _ => ReclaimOutcome::ReadbackAborted,
+            };
+            self.trace_slot_event(host_frame, SlotEvent::Reclaimed { slot: index, reservation_id: request.id, outcome });
+        }
     }
 
-    fn abort(&mut self, backend: &mut impl Readbacks) {
+    fn abort(&mut self, backend: &mut impl Readbacks, host_frame: Option<u64>) {
         for index in 0..LIVE_RING_SLOTS {
             if self.in_flight[index].is_some() {
                 backend.cancel(index);
-                self.settle(index, Err(()));
+                self.settle(index, Err(()), host_frame);
             }
         }
     }
 
     fn harvest(&mut self, host_frame: u64, backend: &mut impl Readbacks) -> bool {
         if self.in_flight.iter().all(Option::is_none) || self.last_poll.is_some_and(|last| last >= host_frame) { return true; }
-        self.last_poll = Some(host_frame);
+        let frame = Some(host_frame);
+        self.last_poll = frame;
+        self.trace_slot_event(frame, SlotEvent::BeforePoll);
         self.counters.io.polls += 1;
-        if !backend.poll() {
-            self.abort(backend);
+        let succeeded = backend.poll();
+        self.trace_slot_event(frame, SlotEvent::AfterPoll { succeeded });
+        if !succeeded {
+            self.abort(backend, frame);
             return false;
         }
+        let mut readbacks = self.slot_trace.as_ref().map(|_| [ReadbackObservation::Unchecked; LIVE_RING_SLOTS]);
         for index in 0..LIVE_RING_SLOTS {
-            if self.in_flight[index].is_some() && let Some(result) = backend.take(index) {
-                self.settle(index, result.as_ref().map(RawGpuTimestamps::as_slice).map_err(|_| ()));
+            if self.in_flight[index].is_none() { continue; }
+            let result = backend.take(index);
+            if let Some(readbacks) = &mut readbacks {
+                readbacks[index] = match result.as_ref() {
+                    Some(Ok(_)) => ReadbackObservation::Read,
+                    Some(Err(())) => ReadbackObservation::Failed,
+                    None => ReadbackObservation::NotReady,
+                };
+            }
+            if let Some(result) = result {
+                self.settle(index, result.as_ref().map(RawGpuTimestamps::as_slice).map_err(|_| ()), frame);
             }
         }
         if !self.recording {
             self.grace = self.grace.saturating_sub(1);
-            if self.grace == 0 { self.abort(backend); }
+            if self.grace == 0 { self.abort(backend, frame); }
         }
+        if let Some(readbacks) = readbacks { self.trace_slot_event(frame, SlotEvent::AfterHarvest { readbacks }); }
         true
     }
 }
@@ -217,6 +261,14 @@ impl LiveGpuProfiler {
     pub fn in_flight_count(&self) -> usize { self.session.in_flight.iter().flatten().count() }
     pub fn has_gpu_pool(&self) -> bool { self.ring.is_some() }
 
+    /// Enable bounded host observations before the first reservation.
+    pub fn enable_slot_trace(&mut self, host_frames: usize) {
+        assert_eq!(self.in_flight_count(), 0, "enable slot diagnostics before acquiring a slot");
+        self.session.slot_trace = Some(GpuSlotTrace::new(host_frames));
+    }
+
+    pub fn take_slot_trace(&mut self) -> Option<GpuSlotTrace> { self.session.slot_trace.take() }
+
     /// Opt-in benchmark timing, independent of the GPU timestamp domain.
     pub fn set_measure_cpu_overhead(&mut self, enabled: bool) { self.overhead = enabled.then_some(Duration::ZERO); }
     pub fn cpu_overhead_us(&self) -> Option<f64> { self.overhead.map(|elapsed| elapsed.as_secs_f64() * 1_000_000.0) }
@@ -236,11 +288,11 @@ impl LiveGpuProfiler {
     /// WGPU's base timestamp feature covers descriptor timestamp writes in both pass types.
     pub fn set_compute_timestamps_supported(&mut self, supported: bool) { self.compute_supported = Some(supported); }
 
-    fn sync_device(&mut self, gpu: &GpuDevice, generation: u64) {
+    fn sync_device(&mut self, gpu: &GpuDevice, generation: u64, host_frame: u64) {
         if self.device_generation != Some(generation) {
             if self.device_generation.is_some() {
                 self.session.clear();
-                self.abort(gpu);
+                self.abort(gpu, Some(host_frame));
             }
             self.device_generation = Some(generation);
             self.device_failed = false;
@@ -255,16 +307,16 @@ impl LiveGpuProfiler {
         });
     }
 
-    fn abort(&mut self, gpu: &GpuDevice) {
+    fn abort(&mut self, gpu: &GpuDevice, host_frame: Option<u64>) {
         if let Some(mut ring) = self.ring.take() {
-            self.session.abort(&mut HardwareReadbacks { gpu, ring: &mut ring });
+            self.session.abort(&mut HardwareReadbacks { gpu, ring: &mut ring }, host_frame);
         }
     }
 
     /// Stops recording, settles outstanding requests immediately and frees the timestamp pool.
     pub fn close(&mut self, gpu: &GpuDevice) {
         self.set_recording(false);
-        self.abort(gpu);
+        self.abort(gpu, None);
     }
 
     /// Call once per host render tick, including when paused/frozen or the target did not draw.
@@ -274,12 +326,12 @@ impl LiveGpuProfiler {
             self.overhead = Some(Duration::ZERO);
         }
         let started = self.overhead_started();
-        self.sync_device(gpu, device_generation);
+        self.sync_device(gpu, device_generation, host_frame);
         if let Some(ring) = &mut self.ring
             && !self.session.harvest(host_frame, &mut HardwareReadbacks { gpu, ring }) {
             self.ring = None;
             self.device_failed = true;
-            self.sync_device(gpu, device_generation);
+            self.sync_device(gpu, device_generation, host_frame);
         }
         self.add_overhead(started);
     }

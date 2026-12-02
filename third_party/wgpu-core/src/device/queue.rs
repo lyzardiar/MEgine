@@ -1729,6 +1729,17 @@ impl Queue {
                 .fetch_max(submit_index, Ordering::SeqCst);
         }
 
+        #[cfg(all(feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+        if self.device.readback_trace.get().is_some() {
+            for execution in &executions {
+                for buffer in execution.trackers.buffers.used_resources().chain(execution.pending_buffers.values()) {
+                    if let Some(trace) = buffer.readback_trace.get() {
+                        trace.submitted(submit_index);
+                    }
+                }
+            }
+        }
+
         // this will register the new submission to the life time tracker
         self.lock_life().track_submission(submit_index, executions);
 

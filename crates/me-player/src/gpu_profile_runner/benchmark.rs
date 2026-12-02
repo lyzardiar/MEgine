@@ -78,13 +78,16 @@ pub(super) fn evaluate(mut samples: [Samples; 3], traffic: [Traffic; 3], hardwar
     let active_delta = active_cpu.p50 - inactive_cpu.p50;
     let [off, inactive, live] = traffic;
     let runtime_buffer_creations = traffic.iter().map(|t| t.buffer_creations).sum::<u64>();
+    let frames = SAMPLES_PER_MODE as u64;
+    let complete_live_traffic = live.buffer_maps_requested == frames && live.resolves >= frames
+        && live.copies == live.resolves && live.polls <= frames && live.query_writes_encoded > 0;
     let checks = [
         ("direct_cpu_budget", !hardware || (direct.p50 <= 50.0 && direct.p95 <= 150.0)),
         ("inactive_delta_and_idle", (!hardware || inactive_delta <= 15.0) && off.is_idle() && inactive.is_idle()),
         ("end_to_end_cpu_budget", !hardware || active_delta <= 100.0),
         ("steady_state_allocation_and_drops", runtime_buffer_creations == 0
             && traffic.iter().all(|t| t.query_set_creations == 0 && t.waits == 0) && live.dropped_slot_exhausted_frames == 0
-            && if hardware { live.query_writes_encoded > 0 && live.buffer_maps_requested > 0 } else { live.is_idle() }),
+            && if hardware { complete_live_traffic } else { live.is_idle() }),
     ];
     let passed = checks.iter().all(|(_, passed)| *passed);
     let checks: std::collections::BTreeMap<_, _> = checks.into_iter().collect();
@@ -113,10 +116,22 @@ mod tests {
 
     #[test]
     fn gp07_uses_measured_samples_and_rejects_each_failed_gate() {
-        let live = Traffic { query_writes_encoded: 2, buffer_maps_requested: 1, ..Default::default() };
+        let frames = SAMPLES_PER_MODE as u64;
+        let live = Traffic { query_writes_encoded: 2 * frames, buffer_maps_requested: frames,
+            resolves: frames, copies: frames, polls: frames, ..Default::default() };
         let base = [Traffic::default(), Traffic::default(), live];
         assert!(evaluate(samples(), base, true).unwrap().1);
         assert!(!evaluate(samples(), [Traffic::default(), Traffic::default(), Traffic::default()], true).unwrap().1);
+        for partial in [
+            Traffic { buffer_maps_requested: frames - 1, ..live },
+            Traffic { resolves: frames - 1, copies: frames - 1, ..live },
+            Traffic { copies: frames - 1, ..live },
+            Traffic { polls: frames + 1, ..live },
+        ] {
+            assert!(!evaluate(samples(), [base[0], base[1], partial], true).unwrap().1);
+        }
+        let multisubmit = Traffic { resolves: 2 * frames, copies: 2 * frames, ..live };
+        assert!(evaluate(samples(), [base[0], base[1], multisubmit], true).unwrap().1);
         for mode in 0..3 {
             let mut source = samples();
             match mode {

@@ -4,6 +4,12 @@ use super::{BUFFER_BYTES, BYTES_PER_PASS, MAX_TIMESTAMP_PASSES, QUERIES_PER_PASS
 use crate::GpuDevice;
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "timestamp_trace.rs"]
+mod trace;
+#[cfg(not(target_arch = "wasm32"))]
+use wgpu::wgc::readback_trace::{ReadbackTrace, ReadbackTraceBuffer};
+
 pub const LIVE_RING_SLOTS: usize = 4;
 const PENDING: u64 = 1;
 const MAPPED: u64 = 2;
@@ -41,12 +47,18 @@ struct Slot {
     readback: wgpu::Buffer,
     state: Arc<AtomicU64>,
     bytes: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    trace: Option<Arc<ReadbackTraceBuffer>>,
 }
 
 impl Slot {
     fn cancel(&mut self) {
         if self.bytes == 0 { return; }
+        #[cfg(not(target_arch = "wasm32"))]
+        let retired = self.trace.as_ref().map(|trace| (trace, self.state.load(Ordering::Acquire) >> 2));
         self.state.store(0, Ordering::Release);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((trace, reservation)) = retired { trace.retired(reservation); }
         self.readback.unmap();
         self.bytes = 0;
     }
@@ -55,6 +67,8 @@ impl Slot {
 pub struct GpuTimestampRing {
     slots: [Slot; LIVE_RING_SLOTS],
     resolve: wgpu::Buffer,
+    #[cfg(not(target_arch = "wasm32"))]
+    trace_output: Option<trace::TraceOutput>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -69,7 +83,7 @@ impl GpuTimestampRing {
         let buffer = |label, size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label), size, usage, mapped_at_creation: false,
         });
-        Some(Self {
+        let ring = Self {
             slots: std::array::from_fn(|_| Slot {
                 queries: gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
                     label: Some("me-live-profiler-timestamps"), ty: wgpu::QueryType::Timestamp,
@@ -78,9 +92,38 @@ impl GpuTimestampRing {
                 readback: buffer("me-live-profiler-readback", BUFFER_BYTES, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
                 state: Arc::new(AtomicU64::new(0)),
                 bytes: 0,
+                #[cfg(not(target_arch = "wasm32"))]
+                trace: None,
             }),
             resolve: buffer("me-live-profiler-resolve", RESOLVE_BYTES, wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
-        })
+            #[cfg(not(target_arch = "wasm32"))]
+            trace_output: None,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let ring = {
+            let mut ring = ring;
+            ring.configure_trace_output();
+            ring
+        };
+        Some(ring)
+    }
+
+    /// Tag the ring's native buffers before their first timestamp submission.
+    /// The device shares a bounded recorder across all tagged rings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enable_readback_trace(&mut self, capacity: usize) -> Option<Arc<ReadbackTrace>> {
+        for slot in &mut self.slots {
+            slot.trace = slot.readback.enable_readback_trace(capacity);
+        }
+        self.slots[0].trace.as_ref().map(|buffer| buffer.trace().clone())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn configure_trace_output(&mut self) {
+        let Some(directory) = std::env::var_os(trace::OUTPUT_ENV).filter(|path| !path.is_empty()) else { return; };
+        if let Some(trace) = self.enable_readback_trace(trace::CAPACITY) {
+            self.trace_output = Some(trace::TraceOutput::new(directory.into(), trace));
+        }
     }
 
     pub fn render_writes(&self, slot: usize, index: u32) -> wgpu::RenderPassTimestampWrites<'_> {
@@ -118,9 +161,11 @@ impl GpuTimestampRing {
         let state = Arc::clone(&slot.state);
         let readback = slot.readback.slice(..slot.bytes);
         #[cfg(not(target_arch = "wasm32"))]
-        readback.map_async_with_signal(wgpu::MapMode::Read, wgpu::wgc::resource::BufferMapSignal::new(
-            state, pending, (pending & !3) | MAPPED, (pending & !3) | FAILED,
-        ));
+        {
+            let signal = wgpu::wgc::resource::BufferMapSignal::new(state, pending, (pending & !3) | MAPPED, (pending & !3) | FAILED);
+            let signal = if let Some(trace) = &slot.trace { signal.with_readback_trace(trace.request(reservation)) } else { signal };
+            readback.map_async_with_signal(wgpu::MapMode::Read, signal);
+        }
         #[cfg(target_arch = "wasm32")]
         readback.map_async(wgpu::MapMode::Read, move |result| {
             publish(&state, pending, if result.is_ok() { MAPPED } else { FAILED });
@@ -152,7 +197,11 @@ impl GpuTimestampRing {
 }
 
 impl Drop for GpuTimestampRing {
-    fn drop(&mut self) { for slot in &mut self.slots { slot.cancel(); } }
+    fn drop(&mut self) {
+        for slot in &mut self.slots { slot.cancel(); }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(output) = &self.trace_output { output.write(); }
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -55,6 +55,12 @@ impl Queue {
 pub struct SubmissionIndex {
     pub(crate) index: u64,
 }
+
+impl SubmissionIndex {
+    /// Device-local index used to correlate native completion diagnostics.
+    #[cfg(all(wgpu_core, not(target_arch = "wasm32")))]
+    pub fn raw_index(&self) -> u64 { self.index }
+}
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(SubmissionIndex: Send, Sync);
 

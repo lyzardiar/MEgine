@@ -232,6 +232,13 @@ static_assertions::assert_impl_all!(Buffer: Send, Sync);
 crate::cmp::impl_eq_ord_hash_proxy!(Buffer => .inner);
 
 impl Buffer {
+    /// Enable native submission, fence, and mapping evidence for this buffer.
+    /// The first tagged buffer on a device determines the bounded recorder capacity.
+    #[cfg(all(wgpu_core, feature = "std", not(target_arch = "wasm32"), target_has_atomic = "64"))]
+    pub fn enable_readback_trace(&self, capacity: usize) -> Option<alloc::sync::Arc<wgc::readback_trace::ReadbackTraceBuffer>> {
+        self.inner.as_core_opt()?.enable_readback_trace(capacity)
+    }
+
     /// Return the binding view of the entire buffer.
     pub fn as_entire_binding(&self) -> BindingResource<'_> {
         BindingResource::Buffer(self.as_entire_buffer_binding())

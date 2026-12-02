@@ -74,13 +74,15 @@ impl<'a> LiveGpuTimingSink<'a> {
         self.finished = true;
         let Some(capture) = self.start() else { return; };
         let started = self.profiler.overhead_started();
+        let host_frame = Some(capture.request.identity.frame_no);
         if self.timed == 0 {
-            self.profiler.session.settle(capture.slot, Ok(&[]));
+            self.profiler.session.settle(capture.slot, Ok(&[]), host_frame);
         } else if self.resolved == self.timed {
             self.profiler.ring.as_mut().unwrap().request_readback(capture.slot, capture.request.id, self.resolved);
             self.profiler.session.counters.io.maps_requested += 1;
+            self.profiler.session.trace_slot_event(host_frame, SlotEvent::MapRequested { slot: capture.slot, reservation_id: capture.request.id });
         } else {
-            self.profiler.session.settle(capture.slot, Err(()));
+            self.profiler.session.settle(capture.slot, Err(()), host_frame);
         }
         self.profiler.add_overhead(started);
     }
@@ -89,7 +91,7 @@ impl<'a> LiveGpuTimingSink<'a> {
 impl Drop for LiveGpuTimingSink<'_> {
     fn drop(&mut self) {
         if !self.finished && let Some(capture) = self.capture {
-            self.profiler.session.settle(capture.slot, Err(()));
+            self.profiler.session.settle(capture.slot, Err(()), Some(capture.request.identity.frame_no));
         }
     }
 }
