@@ -1,6 +1,6 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
-use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, canvas_bindings, snapshot_record, spawn::materialize_mesh};
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, snapshot_record, spawn::materialize_mesh};
 use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
@@ -96,6 +96,9 @@ pub(crate) fn apply_record_patch(
     component!(camera);
     if before.camera_follow_2d != after.camera_follow_2d {
         put(&mut owner, after.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable, |id| id)));
+    }
+    if before.camera_stack_2d != after.camera_stack_2d {
+        put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
     }
     if before.dir_light != after.dir_light {
         put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));

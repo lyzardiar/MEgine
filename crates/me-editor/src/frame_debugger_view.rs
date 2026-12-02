@@ -118,12 +118,17 @@ impl EditorCompositor {
             let Some((scene, size)) = active else { state.frame_debug_missed(); return };
             let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos)
                 .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
-            let primitives = self.canvas.primitives(target.id());
-            match (self.frame_debug_capture)(FrameCaptureInput {
-                gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
-                target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
-                size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
-            }).and_then(|session| fd.accept(session)) {
+            let captured = if target == Target::Game && let Some(result) = self.freeze_game_stack(scene) {
+                result.map(|session| super::frame_debugger_capture::from_session(session, &self.scene_renderer))
+            } else {
+                let primitives = self.canvas.primitives(target.id());
+                (self.frame_debug_capture)(FrameCaptureInput {
+                    gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
+                    target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
+                    size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
+                })
+            };
+            match captured.and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
                 Err(err) => { state.frame_debug_unavailable(Some(err)); return; }
             }
@@ -134,6 +139,26 @@ impl EditorCompositor {
                 Err(err) => state.frame_debug_unavailable(Some(err)),
             }
         }
+    }
+
+    fn freeze_game_stack(&mut self, scene: &ExtractedScene) -> Option<Result<me_render::frame_debugger::FrozenFrameSession, String>> {
+        let screen = self.canvas.game_screen.as_ref()?;
+        Some(screen.with_draws(scene, self.canvas.primitives(2), &self.canvas.game_spans, Some(&self.canvas_atlas), |input| {
+            self.scene_renderer.capture_camera_stack_2d(input, self.output_format).map_err(|error| error.to_string())
+        }))
+    }
+
+    pub(crate) fn freeze_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
+        -> Result<me_render::frame_debugger::FrozenFrameSession, String>
+    {
+        use me_render::frame_debugger::FrozenFrameSession;
+        let (scene, width, height) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        if let Some(result) = self.freeze_game_stack(&scene) { return result; }
+        FrozenFrameSession::capture(FrameCaptureInput {
+            gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: None, overlay: None, target: FrameDebugTarget::GameView,
+            size: [width, height], format: self.output_format, scene: &scene,
+            canvas: CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) },
+        })
     }
 }
 

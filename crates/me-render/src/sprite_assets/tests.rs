@@ -194,3 +194,101 @@ fn world_mask_stable_slice_republishes_and_recovers() {
     assert!(recovered.generation > fallback.generation && state.missing(&reference).is_none());
     assert_eq!(slice_alpha(&published[&reference]), [255, 0, 255, 0]);
 }
+
+#[test]
+fn canvas_inline_sprite_tracks_atlas_pages_fallback_and_stable_identity() {
+    let project = Project::new();
+    let root = &project.0;
+    let path = "assets/inline.png";
+    let image = root.join(path);
+    RgbaImage::from_pixel(4, 2, Rgba([0, 224, 255, 255])).save(&image).unwrap();
+    let mut meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    meta.sprite.srgb = false;
+    meta.sprite.filter_mode = SpriteFilterMode::Nearest;
+    let id = meta.sprite.add_slice("Coin".into(), [1, 0, 2, 2]).unwrap();
+    meta.sprite.add_slice("Other".into(), [3, 0, 1, 2]).unwrap();
+    meta.write(&image).unwrap();
+    let reference = SpriteReference { guid: Some(meta.guid), path: path.into(), slice_id: id };
+
+    let atlas_rel = "assets/inline.spriteatlas.ron";
+    let atlas_path = root.join(atlas_rel);
+    let mut atlas = SpriteAtlas { entries: vec![SpriteAtlasEntry::Sprite { guid: meta.guid, path: path.into(), slice_id: id }], ..Default::default() };
+    atlas.write(&atlas_path).unwrap();
+    let atlas_meta = AssetMeta::for_path(atlas_rel, ImporterKind::SpriteAtlas);
+    atlas_meta.write(&atlas_path).unwrap();
+    bake_sprite_atlases(root, false).unwrap();
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let target = OffscreenCaptureTarget::new(&gpu, 4, 4);
+    let mut renderer = SceneRenderer::new(gpu, target.format);
+    let mut assets = SpriteAssets::open(root).unwrap();
+    let mut sample = |assets: &mut SpriteAssets| assets.resolve_inline_sprite(&mut renderer, &reference);
+    let initial = sample(&mut assets);
+    let InlineSpriteState::Ready { sampling: SpriteSampling::Atlas(first), .. } = &initial.state else { panic!("{initial:?}"); };
+    assert_eq!((first.guid, first.page), (atlas_meta.guid, 0));
+    assets.refresh().unwrap();
+    assert_eq!(sample(&mut assets), initial);
+
+    let neighbor = "assets/srgb.png";
+    let neighbor_path = root.join(neighbor);
+    RgbaImage::from_pixel(2, 2, Rgba([255, 0, 0, 255])).save(&neighbor_path).unwrap();
+    let neighbor_meta = AssetMeta::for_path(neighbor, ImporterKind::Sprite);
+    neighbor_meta.write(&neighbor_path).unwrap();
+    atlas.entries.push(SpriteAtlasEntry::Sprite { guid: neighbor_meta.guid, path: neighbor.into(), slice_id: 0 });
+    atlas.write(&atlas_path).unwrap();
+    bake_sprite_atlases(root, false).unwrap();
+    assert!(assets.inline_sprite_sources_changed());
+    assets.refresh().unwrap();
+    let repacked = sample(&mut assets);
+    let InlineSpriteState::Ready { sprite, sampling: SpriteSampling::Atlas(page) } = &repacked.state else { panic!("{repacked:?}"); };
+    assert_eq!((sprite.key.guid, sprite.key.slice_id, page.guid, page.page), (meta.guid, id, first.guid, 1));
+    assert_eq!(sprite.texture.rect_px, assets.atlas.lookup(sprite.key).unwrap().1.content_rect_px);
+    assert_ne!(page.generation, first.generation);
+    assert!(repacked.generation > initial.generation);
+
+    let page_path = assets.atlas.page_path(assets.atlas.manifest(page.guid).unwrap(), page.page).unwrap();
+    let page_bytes = fs::read(&page_path).unwrap();
+    fs::remove_file(&page_path).unwrap();
+    assert!(assets.inline_sprite_sources_changed());
+    assets.refresh().unwrap();
+    let fallback = sample(&mut assets);
+    assert!(matches!(&fallback.state, InlineSpriteState::Ready { sprite, sampling: SpriteSampling::SourceFallback { atlas, .. } }
+        if atlas == page && sprite.texture.rect_px == [1, 0, 2, 2] && sprite.texture.filter == QuadFilter::Nearest));
+    assert!(fallback.generation > repacked.generation);
+    assert_eq!(sample(&mut assets), fallback);
+
+    let mut without_slice = meta.clone();
+    without_slice.sprite.slices.retain(|slice| slice.id != id);
+    without_slice.write(&image).unwrap();
+    assert!(assets.inline_sprite_sources_changed());
+    assets.refresh().unwrap();
+    let missing = sample(&mut assets);
+    assert!(matches!(&missing.state, InlineSpriteState::Missing { reason } if reason.contains("missing slice ID")));
+    assert!(missing.generation > fallback.generation);
+
+    meta.write(&image).unwrap();
+    assets.refresh().unwrap();
+    let source_restored = sample(&mut assets);
+    assert!(matches!(source_restored.state, InlineSpriteState::Ready { sprite, sampling: SpriteSampling::SourceFallback { .. } } if sprite.key.slice_id == id));
+    assert!(source_restored.generation > missing.generation);
+    fs::write(&page_path, page_bytes).unwrap();
+    assets.refresh().unwrap();
+    let restored = sample(&mut assets);
+    assert!(matches!(&restored.state, InlineSpriteState::Ready { sprite, sampling: SpriteSampling::Atlas(atlas) } if atlas == page && sprite.key == SpriteKey { guid: meta.guid, slice_id: id }));
+    assert!(restored.generation > source_restored.generation);
+
+    let moved = root.join("assets/moved.png");
+    fs::copy(&image, &moved).unwrap();
+    meta.write(&moved).unwrap();
+    let mut replacement = meta.clone();
+    replacement.guid = AssetGuid::from_hash(b"replacement asset");
+    replacement.write(&image).unwrap();
+    assets.refresh().unwrap();
+    assert!(matches!(sample(&mut assets).state, InlineSpriteState::Ready { sprite, .. } if sprite.key.guid == meta.guid));
+    fs::remove_file(AssetMeta::sidecar_path(&moved)).unwrap();
+    fs::remove_file(moved).unwrap();
+    assert!(assets.inline_sprite_sources_changed());
+    assets.refresh().unwrap();
+    assert!(matches!(sample(&mut assets).state, InlineSpriteState::Missing { reason } if reason.contains("identity conflict")));
+}

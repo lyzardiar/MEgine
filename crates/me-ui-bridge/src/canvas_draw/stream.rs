@@ -2,15 +2,35 @@
 
 use super::*;
 use me_gpu::CanvasMask;
-use crate::CanvasRoot;
+use crate::{CanvasOwner, CanvasRoot, CanvasScreenSpan};
 
 impl CanvasRuntime {
     /// Append the complete production Canvas stream in paint order.
     pub fn append_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
         mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
     ) {
-        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), out);
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |_, _| {}, out);
         self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
+    }
+
+    /// Partition one paint stream at camera boundaries without repeating layout or drawing.
+    pub fn append_screen_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
+        mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>, spans: &mut Vec<CanvasScreenSpan>,
+    ) {
+        let mut current = None;
+        let mut begin_band = |band, start| {
+            if current.is_some_and(|(previous, _)| previous == band) { return; }
+            if let Some(((owner, mode), previous)) = current.replace((band, start)) && previous < start {
+                spans.push(CanvasScreenSpan { owner, mode, primitives: previous..start });
+            }
+        };
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |root, start| begin_band((root.owner, root.mode), start), out);
+        // The dropdown is a screen-wide modal and shares the final overlay paint band.
+        if self.open_dropdown().is_some() {
+            begin_band((CanvasOwner::Overlay, me_scene::CanvasRenderMode::ScreenSpaceOverlay), out.len());
+            self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
+        }
+        if let Some(((owner, mode), start)) = current && start < out.len() { spans.push(CanvasScreenSpan { owner, mode, primitives: start..out.len() }); }
     }
 
     /// Paint selected Canvas roots from the Scene camera while retaining their layout and mask order.
@@ -18,12 +38,12 @@ impl CanvasRuntime {
         resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, projection: impl Fn(CanvasRoot) -> Option<(Mat4, [f32; 4])>,
         out: &mut Vec<OrderedPrimitive>,
     ) {
-        self.append_canvas_nodes(world, gpu, atlas, text_engine, resolve_sprite, |root| projection(root).map(Some), out);
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, resolve_sprite, |root| projection(root).map(Some), |_, _| {}, out);
     }
 
     fn append_canvas_nodes(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
         mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
-        projection: impl Fn(CanvasRoot) -> Option<Option<(Mat4, [f32; 4])>>, out: &mut Vec<OrderedPrimitive>,
+        projection: impl Fn(CanvasRoot) -> Option<Option<(Mat4, [f32; 4])>>, mut paint_owner: impl FnMut(CanvasRoot, usize), out: &mut Vec<OrderedPrimitive>,
     ) {
         let frame = self.frame();
         let mut clips = Vec::new();
@@ -34,7 +54,7 @@ impl CanvasRuntime {
         frame.fonts.with_draw_text(text_engine, |engine| {
             if !effects.is_empty() {
                 let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects));
-                self.emit_quads(sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                self.emit_quads(world, sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     let image = !matches!(command.primitive, CanvasPrimitive::Text { .. });
                     if (image || command.font_entity() == Some(command.entity))
                         && let Some(effect) = effects.get_mut(&(command.entity, image)) { effect.source(command, quad); }
@@ -50,7 +70,9 @@ impl CanvasRuntime {
                 while pops.len() > usize::from(parent_depth) {
                     if let Some(pop) = pops.pop().flatten() { out.push(pop); }
                 }
-                let Some(preview) = projection(frame.roots[node.root_index]) else { continue; };
+                let root = frame.roots[node.root_index];
+                paint_owner(root, out.len());
+                let Some(preview) = projection(root) else { continue; };
                 if node.clipped_out { continue; }
                 if pops.last().is_some_and(Option::is_none) {
                     if mask.is_some() { pops.push(None); }
@@ -74,7 +96,7 @@ impl CanvasRuntime {
                 }
                 let depth = node.stencil_depth;
                 let commands = commands.iter().copied().filter(|command| !command.mask_source);
-                self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }
                     paint.draw(command, quad, depth, out);
                 });
@@ -107,7 +129,7 @@ impl CanvasRuntime {
                 commands.push(CanvasDrawCommand { image_source: false, mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
                     primitive: draw.primitive, projected: true, sectors: draw.sectors, text_source: caption.filter(|_| matches!(draw.primitive, CanvasPrimitive::Text { .. })), authored_font_size: None, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
-            frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
+            frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                 let filled_icon = has_filled_icons && matches!(command.primitive, CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. } | CanvasPrimitive::MissingSprite);
                 if filled_icon && !visible_filled_icons { return; }
                 let clips = if filled_icon { &clips[..] } else { &clips[..1] };

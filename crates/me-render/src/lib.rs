@@ -2,6 +2,7 @@
 
 mod camera_follow;
 mod camera_follow_data;
+mod camera_stack_2d;
 pub mod extract;
 mod extract_lighting_2d;
 mod lighting_frame_2d;
@@ -38,6 +39,7 @@ pub mod textures;
 
 pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D};
 pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
+pub use camera_stack_2d::*;
 pub use extract::{
     extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,

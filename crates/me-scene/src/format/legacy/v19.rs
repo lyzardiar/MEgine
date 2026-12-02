@@ -162,6 +162,7 @@ impl From<EntityV19> for EntityRecord {
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None,
+            camera_stack_2d: None,
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: None,

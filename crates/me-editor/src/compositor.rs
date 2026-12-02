@@ -160,14 +160,19 @@ impl EditorCompositor {
     pub(crate) fn capture_game_with_particles(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
         -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
     {
-        let mut paint = PaintOutput::default();
-        paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
-        let (_, _, game) = self.prepare_views(app, state, &paint);
-        let (scene, w, h) = game.ok_or("Game viewport unavailable")?;
+        let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
         let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) };
-        let (pixels, _) = self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)?;
+        let (pixels, _) = if let Some(screen) = &self.canvas.game_screen {
+            screen.with_draws(&scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
+        } else { self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)? };
         let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
         Ok((image, scene.particle_draws_2d.stats().to_vec()))
+    }
+
+    pub(crate) fn prepare_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> crate::ViewportSceneSlot {
+        let mut paint = PaintOutput::default();
+        paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
+        self.prepare_views(app, state, &paint).2
     }
 
     fn ensure_blitter(&mut self, view_id: u32) {
@@ -271,7 +276,12 @@ impl EditorCompositor {
                 let primitives = self.canvas.primitives(view_id);
                 let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
-                let stats = self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None);
+                let stats = if let Some(screen) = self.canvas.game_screen.as_ref().filter(|_| view_id == 2) {
+                    match screen.with_draws(scene, primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_camera_stack_2d(input, target)) {
+                        Ok(stats) => stats.frame_2d(),
+                        Err(error) => { tracing::error!(%error, "Game camera stack presentation failed"); continue; }
+                    }
+                } else { self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None) };
                 if view_id == 0 || view_id == 2 {
                     for draw in scene.draws.iter().filter(|draw| draw.skin.is_some()) {
                         if let Some(telemetry) = self.scene_renderer.skin_instance_telemetry(draw.entity) {

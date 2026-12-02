@@ -119,6 +119,7 @@ macro_rules! entity_v27 {
                     ui_mask: None,
                     sprite_mask_2d: None,
                     ui_text_links: None,
+            camera_stack_2d: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,

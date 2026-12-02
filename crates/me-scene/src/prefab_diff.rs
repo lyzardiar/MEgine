@@ -182,7 +182,7 @@ pub fn write_prefab_field(record: &mut EntityRecord, key: &PrefabFieldId, value:
 fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<(), PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
-    if authored { graphic_effects::validate_edit(&mut edited, key.as_str())?; }
+    if authored { validate_authored_field(&mut edited, key)?; }
     normalize_component(&mut edited, key.component_key());
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {
         tilemap.validate().map_err(PrefabDiffError::InvalidValue)?;
@@ -226,7 +226,10 @@ pub(crate) fn normalize(record: &mut EntityRecord) {
     }
 }
 
-pub(crate) fn validate_authored_variant_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
+pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
+    if matches!(key.as_str(), "ui_text" | "ui_text.inline_sprite_bindings") && let Some(text) = &record.ui_text {
+        text.validate_inline_sprite_bindings().map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
+    }
     graphic_effects::validate_edit(record, key.as_str())
 }
 

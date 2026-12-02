@@ -207,8 +207,7 @@ fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_bound
         let mut collector = None;
         let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
         let mut graphs = Vec::new();
-        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
-            cursor: DrawTruncateCursor::through(limit), pass_started: None, projection: scene.camera.proj };
+        let mut debug = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::through(limit), scene.camera.proj);
         let stats = renderer.render_composed_frame_with_debug(&scene, FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format },
             CanvasPaint::Overlay(CanvasOverlay { quads: &hud, glyph_atlas: None }), Some(&mut debug));
         assert_contiguous(&report);
@@ -464,8 +463,7 @@ fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     let mut collector = None;
     let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
     let mut graphs = Vec::new();
-    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
-        cursor: DrawTruncateCursor::default(), pass_started: None, projection: Mat4::IDENTITY };
+    let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::default(), Mat4::IDENTITY);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     trace.begin_submit("test-overflow");
     let info = crate::frame_2d::color_pass("test-pass", "test-target", &target.view, wgpu::LoadOp::Clear(wgpu::Color::BLACK));

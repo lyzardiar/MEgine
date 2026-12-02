@@ -71,8 +71,74 @@ impl From<TextV33> for UiText {
             v_align: old.v_align,
             wrap: old.wrap,
             raycast_target: old.raycast_target,
-            rich_text: false,
+            ..Default::default()
         }
+    }
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+pub(super) struct TextV36 {
+    text: String,
+    font: Option<FontAssetRef>,
+    fallback_fonts: Vec<FontAssetRef>,
+    font_size: f32,
+    line_height_scale: f32,
+    color: [f32; 4],
+    h_align: UiTextAlignH,
+    v_align: UiTextAlignV,
+    wrap: bool,
+    raycast_target: bool,
+    rich_text: bool,
+}
+
+impl From<TextV36> for UiText {
+    fn from(old: TextV36) -> Self {
+        Self {
+            text: old.text,
+            font: old.font,
+            fallback_fonts: old.fallback_fonts,
+            font_size: old.font_size,
+            line_height_scale: old.line_height_scale,
+            color: old.color,
+            h_align: old.h_align,
+            v_align: old.v_align,
+            wrap: old.wrap,
+            raycast_target: old.raycast_target,
+            rich_text: old.rich_text,
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<UiText> for TextV36 {
+    fn from(text: UiText) -> Self {
+        let UiText { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, .. } = text;
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text }
+    }
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+struct InlineTextV37 {
+    text: String,
+    font: Option<FontAssetRef>,
+    fallback_fonts: Vec<FontAssetRef>,
+    font_size: f32,
+    line_height_scale: f32,
+    color: [f32; 4],
+    h_align: UiTextAlignH,
+    v_align: UiTextAlignV,
+    wrap: bool,
+    raycast_target: bool,
+    rich_text: bool,
+    inline_sprites_enabled: bool,
+    inline_sprite_bindings: Vec<crate::InlineSpriteBinding>,
+}
+
+impl From<InlineTextV37> for UiText {
+    fn from(old: InlineTextV37) -> Self {
+        let InlineTextV37 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings }
     }
 }
 
@@ -161,20 +227,20 @@ pub(in crate::format) fn decode_bin_v35(payload: &[u8]) -> Result<SceneAsset, Sc
     type PolygonScene = SceneV34<TextV33, SerializedParticleSystem2D, (), ColliderV35>;
     let scene = rkyv::from_bytes::<PolygonScene, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if scene.schema_version != 35 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(into_current(scene, |particle| particle, |()| None, |()| None))
+    Ok(into_current(scene, |particle| particle, |(), ()| (None, None, None)))
 }
 
 pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     type ParticleScene = SceneV34<TextV33, SerializedParticleSystem2D, (), ColliderV6>;
-    type LinkScene = SceneV34<SerializedUiText, ParticleV23<ParticleCollisionV31>, Option<crate::UiTextLinks>, ColliderV6>;
+    type LinkScene = SceneV34<TextV36, ParticleV23<ParticleCollisionV31>, Option<crate::UiTextLinks>, ColliderV6>;
     // Both feature lines wrote MSCENE34. Byte-exact re-encoding guards
     // against interpreting one layout's padding as fields of the other.
     let particles = rkyv::from_bytes::<ParticleScene, Error>(payload).ok().filter(|scene| scene.schema_version == 34
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
-        .map(|scene| into_current(scene, |particle| particle, |()| None, |()| None));
+        .map(|scene| into_current(scene, |particle| particle, |(), ()| (None, None, None)));
     let links = rkyv::from_bytes::<LinkScene, Error>(payload).ok().filter(|scene| scene.schema_version == 34
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
-        .map(|scene| into_current(scene, Into::into, |links| links, |()| None));
+        .map(|scene| into_current(scene, Into::into, |links, ()| (links, None, None)));
     match (particles, links) {
         (Some(particles), Some(links)) if particles != links => Err(SceneFormatError::Binary("ambiguous MSCENE34 scene layout".into())),
         (Some(scene), _) | (_, Some(scene)) => Ok(scene),
@@ -183,14 +249,14 @@ pub(in crate::format) fn decode_bin_v34(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    type LinkScene = SceneV34<SerializedUiText, SerializedParticleSystem2D, Option<UiTextLinks>, ColliderV35>;
+    type LinkScene = SceneV34<TextV36, SerializedParticleSystem2D, Option<UiTextLinks>, ColliderV35>;
     type SpriteMaskScene = SceneV34<TextV33, SerializedParticleSystem2D, (), ColliderV35, SerializedSpriteRenderer, Option<SerializedSpriteMask2D>>;
     let links = rkyv::from_bytes::<LinkScene, Error>(payload).ok().filter(|scene| scene.schema_version == 36
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
-        .map(|scene| into_current(scene, |particle| particle, |links| links, |()| None));
+        .map(|scene| into_current(scene, |particle| particle, |links, ()| (links, None, None)));
     let masks = rkyv::from_bytes::<SpriteMaskScene, Error>(payload).ok().filter(|scene| scene.schema_version == 36
         && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
-        .map(|scene| into_current(scene, |particle| particle, |()| None, |mask| mask));
+        .map(|scene| into_current(scene, |particle| particle, |(), mask| (None, mask, None)));
     match (links, masks) {
         (Some(links), Some(masks)) if links != masks => Err(SceneFormatError::Binary("ambiguous MSCENE36 scene layout".into())),
         (Some(scene), _) | (_, Some(scene)) => Ok(scene),
@@ -198,12 +264,43 @@ pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, Sc
     }
 }
 
+pub(in crate::format) fn decode_bin_v37(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    type CameraScene = SceneV34<TextV36, SerializedParticleSystem2D, Option<UiTextLinks>, ColliderV35, SpriteV25, Option<SerializedCameraStack2D>>;
+    type InlineScene = SceneV34<InlineTextV37, SerializedParticleSystem2D, Option<UiTextLinks>, ColliderV35>;
+    // The Sprite Mask candidate appended text links after its mask field.
+    type MaskScene = SceneV34<TextV36, SerializedParticleSystem2D, Option<SerializedSpriteMask2D>, ColliderV35, SerializedSpriteRenderer, Option<UiTextLinks>>;
+    let camera = rkyv::from_bytes::<CameraScene, Error>(payload).ok().filter(|scene| scene.schema_version == 37
+        && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
+        .map(|scene| into_current(scene, |particle| particle, |links, stack| (links, None, stack)));
+    let masks = rkyv::from_bytes::<MaskScene, Error>(payload).ok().filter(|scene| scene.schema_version == 37
+        && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
+        .map(|scene| into_current(scene, |particle| particle, |mask, links| (links, mask, None)));
+    let inline = rkyv::from_bytes::<InlineScene, Error>(payload).ok().filter(|scene| scene.schema_version == 37
+        && rkyv::to_bytes::<Error>(scene).is_ok_and(|bytes| bytes.as_slice() == payload))
+        .map(|scene| into_current(scene, |particle| particle, |links, ()| (links, None, None)));
+    let mut matching = [camera, masks, inline].into_iter().flatten();
+    let scene = matching.next().ok_or_else(|| SceneFormatError::Binary("invalid MSCENE37 scene layout".into()))?;
+    if matching.any(|other| other != scene) { return Err(SceneFormatError::Binary("ambiguous MSCENE37 scene layout".into())); }
+    Ok(scene)
+}
+
+pub(in crate::format) fn decode_bin_v38(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    type InlineStackScene = SceneV34<InlineTextV37, SerializedParticleSystem2D, Option<UiTextLinks>, ColliderV35, SpriteV25, Option<SerializedCameraStack2D>>;
+    let scene = rkyv::from_bytes::<InlineStackScene, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 38 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |particle| particle, |links, stack| (links, None, stack)))
+}
+
+type SceneTail = (Option<UiTextLinks>, Option<SerializedSpriteMask2D>, Option<SerializedCameraStack2D>);
+
 fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSpriteRenderer>, M>(scene: SceneV34<T, P, L, C, S, M>,
-    particle: impl Fn(P) -> SerializedParticleSystem2D, links: impl Fn(L) -> Option<UiTextLinks>, mask: impl Fn(M) -> Option<SerializedSpriteMask2D>,
+    particle: impl Fn(P) -> SerializedParticleSystem2D, tail: impl Fn(L, M) -> SceneTail,
 ) -> SceneAsset {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
-        entities: scene.entities.into_iter().map(|row| EntityRecord {
+        entities: scene.entities.into_iter().map(|row| {
+            let (ui_text_links, sprite_mask_2d, camera_stack_2d) = tail(row.ui_text_links, row.sprite_mask_2d);
+            EntityRecord {
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -265,9 +362,8 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
-            ui_text_links: links(row.ui_text_links),
-            sprite_mask_2d: mask(row.sprite_mask_2d),
-        }).collect(),
+            ui_text_links, sprite_mask_2d, camera_stack_2d,
+        }}).collect(),
     }
 }
 
@@ -317,7 +413,7 @@ mod tests {
 
         let text = UiText { text: "<link=old>old</link>".into(), rich_text: true, ..Default::default() };
         let links = crate::UiTextLinks { interactable: false, ..Default::default() };
-        let link_scene = read(b"MSCENE34", &rkyv::to_bytes::<Error>(&scene(text, None::<ParticleV23<ParticleCollisionV31>>, Some(links), None::<ColliderV6>)).unwrap());
+        let link_scene = read(b"MSCENE34", &rkyv::to_bytes::<Error>(&scene(TextV36::from(text), None::<ParticleV23<ParticleCollisionV31>>, Some(links), None::<ColliderV6>)).unwrap());
         let row = &link_scene.entities[0];
         assert_eq!(link_scene.schema_version, SCENE_SCHEMA_VERSION);
         assert!(row.ui_text.as_ref().unwrap().rich_text);
@@ -345,18 +441,30 @@ mod tests {
 
     #[test]
     fn sprite_mask_and_canvas_links_read_both_v36_archives() {
+        use me_physics::ColliderShape2D;
+        use me_vfx::{ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
+        let mut particle = SerializedParticleSystem2D::default();
+        particle.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D { target: ParticleSubEmitterTarget2D::Entity(20), count: 2 });
+        let polygon = Collider2D { shape: ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]] },
+            offset: [0.5, -0.25], ..Default::default() };
         let mut link_scene = scene(
-            UiText { text: "<link=old>链接</link>".into(), rich_text: true, ..Default::default() },
-            Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }),
+            TextV36::from(UiText { text: "<link=old>链接</link>".into(), rich_text: true, ..Default::default() }),
+            Some(particle.clone()),
             Some(UiTextLinks { interactable: false, ..Default::default() }),
-            None::<ColliderV35>,
+            Some(polygon.clone()),
         );
+        let mut target = scene(TextV36::from(UiText::default()), Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), None, None::<Collider2D>);
+        target.entities[0].stable_id = 20;
+        link_scene.entities.append(&mut target.entities);
         link_scene.schema_version = 36;
         let legacy_links = read(b"MSCENE36", &rkyv::to_bytes::<Error>(&link_scene).unwrap());
         let row = &legacy_links.entities[0];
         assert!(row.ui_text.as_ref().unwrap().rich_text);
         assert!(!row.ui_text_links.as_ref().unwrap().interactable);
-        assert!(row.particle_system_2d.as_ref().unwrap().trigger_only && row.sprite_mask_2d.is_none());
+        assert_eq!(row.particle_system_2d.as_ref(), Some(&particle));
+        assert_eq!(row.collider_2d.as_ref(), Some(&polygon));
+        assert!(row.sprite_mask_2d.is_none() && row.camera_stack_2d.is_none());
+        assert!(legacy_links.entities[1].particle_system_2d.as_ref().unwrap().trigger_only);
 
         let text = TextV33 { text: "<link=literal>原文</link>".into(), font: None, fallback_fonts: Vec::new(), font_size: 20.0, line_height_scale: 1.5,
             color: [1.0; 4], h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Top, wrap: true, raycast_target: false };
@@ -372,7 +480,55 @@ mod tests {
         row.ui_text.clone_from(&legacy_links.entities[0].ui_text);
         row.ui_text_links.clone_from(&legacy_links.entities[0].ui_text_links);
         let bytes = encode_scene_bin(&merged).unwrap();
-        assert_eq!(&bytes[..8], b"MSCENE37");
+        assert_eq!(&bytes[..8], b"MSCENE39");
         assert_eq!(super::super::super::binary::decode_scene_bin(&bytes).unwrap(), merged);
+    }
+
+    #[test]
+    fn sprite_mask_reads_three_v37_layouts_and_mainline_v38() {
+        let text = || TextV36::from(UiText { text: "<link=old>old</link>".into(), rich_text: true, ..Default::default() });
+        let links = UiTextLinks { interactable: false, ..Default::default() };
+        let stack = SerializedCameraStack2D { base_layer_mask: 7, overlays: vec![SerializedCameraStackOverlay2D {
+            camera: me_render::SceneEntityBinding::Missing(71), layer_mask: 9,
+        }], ..Default::default() };
+        let mut cameras = scene_with_mask(text(), None::<SerializedParticleSystem2D>, Some(links.clone()), None::<ColliderV35>, None::<SpriteV25>, Some(stack.clone()));
+        cameras.schema_version = 37;
+        let camera_scene = read(b"MSCENE37", &rkyv::to_bytes::<Error>(&cameras).unwrap());
+        assert_eq!(camera_scene.entities[0].camera_stack_2d.as_ref(), Some(&stack));
+        assert!(camera_scene.entities[0].sprite_mask_2d.is_none());
+        assert_eq!(camera_scene.entities[0].ui_text_links.as_ref(), Some(&links));
+        assert!(!camera_scene.entities[0].ui_text.as_ref().unwrap().inline_sprites_enabled);
+
+        let binding = crate::InlineSpriteBinding { key: "coin".into(), alt: "Coin".into(),
+            sprite: crate::InlineSpriteRef { path: "assets/coin.png".into(), slice_id: 4, ..Default::default() }, ..Default::default() };
+        let inline_text = || InlineTextV37 { text: "<link=old><sprite=coin></link>".into(), font: None, fallback_fonts: Vec::new(),
+            font_size: 20.0, line_height_scale: 1.5, color: [1.0; 4], h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Top, wrap: true,
+            raycast_target: false, rich_text: true, inline_sprites_enabled: true, inline_sprite_bindings: vec![binding.clone()] };
+        let mut inline = scene(inline_text(), None::<SerializedParticleSystem2D>, Some(links.clone()), None::<ColliderV35>);
+        inline.schema_version = 37;
+        let inline_scene = read(b"MSCENE37", &rkyv::to_bytes::<Error>(&inline).unwrap());
+        assert!(inline_scene.entities[0].camera_stack_2d.is_none());
+        assert_eq!(inline_scene.entities[0].ui_text.as_ref().unwrap().inline_sprite_bindings, [binding.clone()]);
+        let mut mainline = scene_with_mask(inline_text(), None::<SerializedParticleSystem2D>, Some(links.clone()), None::<ColliderV35>, None::<SpriteV25>, Some(stack.clone()));
+        mainline.schema_version = 38;
+        let current_mainline = read(b"MSCENE38", &rkyv::to_bytes::<Error>(&mainline).unwrap());
+        assert_eq!(current_mainline.entities[0].camera_stack_2d.as_ref(), Some(&stack));
+        assert_eq!(current_mainline.entities[0].ui_text.as_ref().unwrap().inline_sprite_bindings, [binding]);
+
+        let sprite = SerializedSpriteRenderer { mask_interaction: me_render::SpriteMaskInteraction::VisibleInside, ..Default::default() };
+        let mask = SerializedSpriteMask2D { sprite_slice_id: 23, sprite_path: "assets/coverage.png".into(), ..Default::default() };
+        let mut masks = scene_with_mask(text(), None::<SerializedParticleSystem2D>, Some(mask.clone()), None::<ColliderV35>, Some(sprite.clone()), Some(links.clone()));
+        masks.schema_version = 37;
+        let mut combined = read(b"MSCENE37", &rkyv::to_bytes::<Error>(&masks).unwrap());
+        let row = &mut combined.entities[0];
+        assert_eq!(row.sprite.as_ref(), Some(&sprite));
+        assert_eq!(row.sprite_mask_2d.as_ref(), Some(&mask));
+        assert_eq!(row.ui_text_links.as_ref(), Some(&links));
+        assert!(row.camera_stack_2d.is_none());
+        row.camera_stack_2d = Some(stack);
+        row.ui_text.clone_from(&current_mainline.entities[0].ui_text);
+        let bytes = encode_scene_bin(&combined).unwrap();
+        assert_eq!(&bytes[..8], b"MSCENE39");
+        assert_eq!(decode_scene_bin(&bytes).unwrap(), combined);
     }
 }

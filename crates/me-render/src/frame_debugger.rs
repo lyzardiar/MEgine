@@ -3,11 +3,11 @@
 use crate::frame_2d::{CanvasPaint, bypasses_3d_graph};
 pub use crate::frame_debug_preview::FrameDebugPreview;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d, FrameDebugFeatures};
-use crate::{CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
+use crate::{CameraStackCanvas2D, CameraStackDebugScope2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackRenderError2D, CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, OverlayDrawDesc, SceneRenderer};
 use me_base::{AssetGuid, Mat4, Vec4};
 use me_gpu::{DrawTruncateCursor, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedPrimitive, wgpu};
 use serde::{Deserialize, Serialize};
-use std::{fmt, sync::Arc, time::Instant};
+use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 
 mod graph_report;
 pub use graph_report::*;
@@ -274,6 +274,7 @@ pub struct FrameDebugCaptureInput<'a> {
 pub enum FrameDebugError {
     TargetViewportUnavailable([u32; 2]), UnsupportedTargetFormat(wgpu::TextureFormat), OverlayRendererMissing,
     ResourcesChanged, EmptyCapture, StepOutOfRange { step: u32, last: u32 }, MissingAttachment(u32), Timing(me_gpu::GpuError), InvalidPreview(String),
+    CameraStack(CameraStackRenderError2D),
 }
 
 impl fmt::Display for FrameDebugError {
@@ -288,6 +289,7 @@ impl fmt::Display for FrameDebugError {
             Self::Timing(error) => write!(f, "Frame Debugger timing initialization failed: {error}"),
             Self::InvalidPreview(error) => write!(f, "Frame Debugger attachment preview failed: {error}"),
             Self::MissingAttachment(step) => write!(f, "Frame Debugger step {step} has no available attachment"),
+            Self::CameraStack(error) => fmt::Display::fmt(error, f),
         }
     }
 }
@@ -313,7 +315,8 @@ struct FrozenFrameInputs {
     glyphs: Option<GlyphAtlas>,
     overlay: Option<FrameDebugOverlay>,
     color: wgpu::TextureView,
-    depth: wgpu::TextureView,
+    depth: Option<wgpu::TextureView>,
+    stack: Option<FrozenCameraStack2D>,
     sprites: Option<std::cell::RefCell<FrozenSpriteBindings>>,
 }
 
@@ -337,6 +340,14 @@ impl FrozenSpriteBindings {
         std::mem::swap(&mut self.masks, &mut state.mask_assets.samples);
         std::mem::swap(&mut self.tiles, &mut state.tilemaps);
     }
+}
+
+struct FrozenCameraStack2D {
+    plan: CameraStackPlan2D,
+    layers: HashMap<me_ecs::Entity, u8>,
+    members: Vec<(Vec<OrderedPrimitive>, Vec<OrderedPrimitive>)>,
+    overlay: Vec<OrderedPrimitive>,
+    glyphs: Option<GlyphAtlas>,
 }
 
 impl FrozenFrameSession {
@@ -374,16 +385,24 @@ impl FrozenFrameSession {
 impl FrozenFrameInputs {
     fn encode(&self, renderer: &mut SceneRenderer, overlay_renderer: Option<&EditorOverlayRenderer>, run: CaptureRun<'_, '_>) {
         let cursor = match &run { CaptureRun::Capture { .. } => DrawTruncateCursor::default(), CaptureRun::Replay { step, .. } => DrawTruncateCursor::through(*step) };
-        let mut trace = FrameTrace { run, cursor, pass_started: None, projection: self.scene.camera.proj };
-        let target = FrameTarget { color: &self.color, depth: Some(&self.depth), size: self.size, format: self.format };
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
+        let mut trace = FrameTrace::new(run, cursor, self.scene.camera.proj);
+        let target = FrameTarget { color: &self.color, depth: self.depth.as_ref(), size: self.size, format: self.format };
         let mut sprites = self.sprites.as_ref().map(std::cell::RefCell::borrow_mut);
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
-        renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
+        if let Some(stack) = &self.stack {
+            let members: Vec<_> = stack.members.iter().map(|(world, camera)| CameraStackMemberCanvas2D { world, camera }).collect();
+            let canvas = CameraStackCanvas2D { members: &members, overlay: &stack.overlay, glyph_atlas: stack.glyphs.as_ref() };
+            if stack.plan.mode() == CameraStackMode2D::Single { trace.projection = stack.plan.members()[0].camera.proj; }
+            renderer.render_camera_stack_2d_inner(CameraStackDrawInput2D { scene: &self.scene, plan: &stack.plan, entity_layers: &stack.layers, canvas }, target, Some(&mut trace))
+                .expect("validated frozen camera stack inputs");
+        } else {
+            let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
+            renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
+        }
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
         if let (Some(overlay), Some(overlay_renderer)) = (self.overlay.as_ref(), overlay_renderer) && !trace.stopped() {
             let target = self.target.view_id();
-            overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, overlay.depth.then_some(&self.depth),
+            overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, self.depth.as_ref().filter(|_| overlay.depth),
                 overlay.projection, overlay.desc.clone(), target, target, true, &mut trace);
         }
     }
@@ -401,6 +420,26 @@ impl SceneRenderer {
 
     pub fn capture_frame_debug_with_lighting(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
         lighting_preview: crate::Lighting2DPreview,
+    ) -> Result<FrozenFrameSession, FrameDebugError> {
+        self.capture_frame_debug_inputs(input, overlay, lighting_preview, None)
+    }
+
+    /// Capture the same main-screen packets supplied to `render_camera_stack_2d`.
+    pub fn capture_camera_stack_2d(&mut self, input: CameraStackDrawInput2D<'_>, format: wgpu::TextureFormat) -> Result<FrozenFrameSession, FrameDebugError> {
+        let CameraStackDrawInput2D { scene, plan, canvas, entity_layers } = input;
+        let size = plan.target().size;
+        if plan.mode() == CameraStackMode2D::Suspended { return Err(FrameDebugError::TargetViewportUnavailable(size)); }
+        input.validate_canvas().map_err(FrameDebugError::CameraStack)?;
+        let glyphs = canvas.glyph_atlas.filter(|_| canvas.overlay.iter().chain(canvas.members.iter().flat_map(|member| member.world.iter().chain(member.camera)))
+            .any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&self.gpu));
+        let stack = FrozenCameraStack2D { plan: plan.clone(), layers: entity_layers.clone(), glyphs,
+            members: canvas.members.iter().map(|member| (member.world.to_vec(), member.camera.to_vec())).collect(), overlay: canvas.overlay.to_vec() };
+        self.capture_frame_debug_inputs(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size, format, scene, canvas: CanvasDraw::default(), overlay: None },
+            None, crate::Lighting2DPreview::Enabled, Some(stack))
+    }
+
+    fn capture_frame_debug_inputs(&mut self, input: FrameDebugCaptureInput<'_>, overlay: Option<&EditorOverlayRenderer>,
+        lighting_preview: crate::Lighting2DPreview, stack: Option<FrozenCameraStack2D>,
     ) -> Result<FrozenFrameSession, FrameDebugError> {
         let FrameDebugCaptureInput { target, size, format, scene, canvas, overlay: frozen_overlay } = input;
         let gpu = Arc::clone(&self.gpu);
@@ -426,9 +465,10 @@ impl SceneRenderer {
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
         let sprites = (!scene.sprite_mask_receivers.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
-        let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(), lighting_preview,
+        let has_depth = stack.as_ref().is_none_or(|stack| stack.plan.target().has_depth);
+        let inputs = FrozenFrameInputs { target, size, format, scene: scene.clone(), lighting_preview, stack,
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites,
-            color: target_view("Frame Debugger frozen scene color", format), depth: target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float) };
+            color: target_view("Frame Debugger frozen scene color", format), depth: has_depth.then(|| target_view("Frame Debugger frozen scene depth", wgpu::TextureFormat::Depth32Float)) };
         let mut graphs = Vec::new();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
@@ -443,7 +483,12 @@ impl SceneRenderer {
             }
             Err(error) => tracing::warn!(%error, "Frame Debugger timestamp readback failed"),
         }
-        let no_graph = if bypasses_3d_graph(scene) { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
+        let pure_2d = inputs.stack.as_ref().map_or_else(|| bypasses_3d_graph(scene), |stack| {
+            let camera = stack.plan.members()[0].camera;
+            stack.plan.mode() == CameraStackMode2D::Stacked || (camera.projection == crate::CameraProjection::Orthographic
+                && camera.clear_flags == crate::CameraClearFlags::SolidColor && scene.draws.is_empty())
+        });
+        let no_graph = if pure_2d { NoGraphReason::PureOrtho2DBypass } else { NoGraphReason::NoGraphSubmitted };
         report.finish_graph_capture(graphs, no_graph, gpu_timing_valid);
         let mut session = FrozenFrameSession { report, resources: Arc::clone(&self.frame_debug_resources), sprite_revision: self.frame_2d.sprite_debug_revision, inputs,
             preview: FrameDebugPreview::new(&gpu, size), last_preview: None };
@@ -480,9 +525,15 @@ enum CaptureRun<'a, 'gpu> {
     Replay { step: u32, options: FrameDebugPreviewOptions, preview: &'a mut FrameDebugPreview },
 }
 
-struct FrameTrace<'a, 'gpu> { run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, pass_started: Option<Instant>, projection: Mat4 }
+struct FrameTrace<'a, 'gpu> {
+    run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, pass_started: Option<Instant>, projection: Mat4, stack_scope: Option<CameraStackDebugScope2D>,
+}
 
-impl FrameTrace<'_, '_> {
+impl<'a, 'gpu> FrameTrace<'a, 'gpu> {
+    fn new(run: CaptureRun<'a, 'gpu>, cursor: DrawTruncateCursor, projection: Mat4) -> Self {
+        Self { run, cursor, pass_started: None, projection, stack_scope: None }
+    }
+
     fn record(&mut self, kind: FrameEventKind, stage: &str, pipeline_label: &str, source: impl FnOnce() -> EventSourceSummary,
         state: impl FnOnce() -> PipelineStateSummary, cpu_encode_us: f64,
     ) -> Option<&mut FrameDebugEvent> {
@@ -506,6 +557,10 @@ impl FrameTrace<'_, '_> {
 
 impl FrameDebug3d for FrameTrace<'_, '_> {
     fn stopped(&self) -> bool { self.cursor.stopped() }
+    fn camera_stack_scope(&mut self, scope: CameraStackDebugScope2D, projection: Mat4) {
+        self.stack_scope = Some(scope);
+        self.projection = projection;
+    }
     fn features(&self) -> FrameDebugFeatures {
         match self.run { CaptureRun::Capture { .. } => FrameDebugFeatures::GRAPH_INSPECTION, CaptureRun::Replay { .. } => FrameDebugFeatures::default() }
     }
@@ -513,7 +568,9 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.culled_graph_passes += culled_passes; }
     }
     fn begin_submit(&mut self, label: &'static str) {
-        if let CaptureRun::Capture { report, .. } = &mut self.run { report.submits.push(label.into()); }
+        if let CaptureRun::Capture { report, .. } = &mut self.run {
+            report.submits.push(self.stack_scope.map_or_else(|| label.into(), |scope| scope.submit_label(label)));
+        }
     }
     fn graph_inspected(&mut self, inspection: me_gpu::GraphInspection) {
         if let CaptureRun::Capture { report, graphs, .. } = &mut self.run {

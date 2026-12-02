@@ -22,6 +22,7 @@ mod canvas_font_vfs;
 mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
+mod canvas_inline_sprites;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
@@ -41,6 +42,7 @@ mod canvas_input_field;
 mod canvas_layout;
 mod canvas_nav_input;
 mod canvas_projection;
+mod canvas_screen;
 mod canvas_scroll;
 #[cfg(test)]
 mod canvas_controls_tests;
@@ -59,7 +61,11 @@ mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
+pub mod canvas_stack_probe;
+#[cfg(test)]
+mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 pub use canvas_actions::CanvasClick;
@@ -69,6 +75,7 @@ pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTex
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_mask::{CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
+pub use canvas_inline_sprites::{CanvasInlineSpriteAssets, CanvasInlineSpriteBox, CanvasInlineSpriteProbe};
 pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasTextLineMetrics};
 pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};

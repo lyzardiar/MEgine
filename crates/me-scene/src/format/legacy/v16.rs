@@ -93,6 +93,7 @@ impl From<EntityV16> for EntityRecord {
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None,
+            camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

@@ -3,7 +3,7 @@
 use super::AuthoredSprites;
 use me_asset::SpriteAssetIndex;
 use me_scene::{EntityRecord, PrefabSourceRef, PrefabSourceRegistry};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 impl AuthoredSprites {
     pub(super) fn collect_sprite_mask(&mut self, sprites: &SpriteAssetIndex, path: &Path, record: &EntityRecord) -> Result<(), String> {
@@ -15,8 +15,7 @@ impl AuthoredSprites {
     }
 
     pub(super) fn collect_prefab_sprite_masks(&mut self, project: &Path, sprites: &SpriteAssetIndex) -> Result<(), String> {
-        let mut prefabs = BTreeSet::new();
-        crate::font_pack::prefab_files(&me_project::asset_mount(project), &mut prefabs)?;
+        let prefabs = crate::package_scenes::prefab_files(&me_project::asset_mount(project))?;
         if prefabs.is_empty() { return Ok(()); }
         let mut registry = PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())?;
         for path in prefabs {

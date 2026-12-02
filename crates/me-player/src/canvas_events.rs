@@ -7,7 +7,7 @@ use me_app::App;
 use me_ecs::{Entity, World};
 use me_gpu::GpuDevice;
 use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
-use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script};
+use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
@@ -15,6 +15,8 @@ use std::{collections::HashSet, path::Path};
 pub struct ScriptFrame {
     pub events: Vec<CanvasEvent>,
     pub checks: Vec<Checkpoint>,
+    pub before: Vec<ProbeEdit>,
+    pub observe_stack: bool,
 }
 
 #[derive(Deserialize)]
@@ -32,13 +34,19 @@ struct AcceptanceFrame {
 pub fn load_event_script(path: &Path) -> Result<Vec<ScriptFrame>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
+    if source.starts_with("CameraStackProbe(") {
+        let probe: CameraStackProbe = ron::from_str(source).map_err(|err| format!("parse camera stack probe {}: {err}", path.display()))?;
+        return probe.frames.into_iter().map(|frame| {
+            Ok(ScriptFrame { events: frame.events(path)?, before: frame.before, observe_stack: true, ..Default::default() })
+        }).collect();
+    }
     if !source.starts_with("CanvasAcceptance(") {
-        return Ok(parse_event_script(source, path)?.into_iter().map(|events| ScriptFrame { events, checks: Vec::new() }).collect());
+        return Ok(parse_event_script(source, path)?.into_iter().map(|events| ScriptFrame { events, ..Default::default() }).collect());
     }
     let acceptance: CanvasAcceptance = ron::from_str(source).map_err(|err| format!("parse Canvas acceptance {} at {}", path.display(), err.span))?;
     acceptance.frames.into_iter().map(|frame| {
         let events = if frame.input.is_empty() { Vec::new() } else { parse_event_script(&frame.input, path)?.into_iter().flatten().collect() };
-        Ok(ScriptFrame { events, checks: frame.checks })
+        Ok(ScriptFrame { events, checks: frame.checks, ..Default::default() })
     }).collect()
 }
 

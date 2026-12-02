@@ -163,6 +163,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             ui_mask: None,
             sprite_mask_2d: None,
             ui_text_links: None,
+            camera_stack_2d: None,
         }).collect(),
     }
 }

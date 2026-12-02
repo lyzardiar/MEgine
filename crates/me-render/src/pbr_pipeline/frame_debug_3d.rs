@@ -159,6 +159,7 @@ impl FrameDebugFeatures {
 /// The caller owns the report, global cursor and timing collector across scene and overlay submits.
 pub trait FrameDebug3d {
     fn stopped(&self) -> bool;
+    fn camera_stack_scope(&mut self, _scope: crate::CameraStackDebugScope2D, _projection: me_base::Mat4) {}
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn graph_compiled(&mut self, culled_passes: usize);
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}

@@ -64,10 +64,11 @@ impl CanvasComponentEdit {
         }
     }
 
-    fn validate_graphic_effect(&self) -> Result<(), TxError> {
+    fn validate_author_value(&self) -> Result<(), TxError> {
         match self {
             Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
+            Self::Text(Some(value)) => value.validate_inline_sprite_bindings().map_err(Into::into),
             _ => Ok(()),
         }
     }
@@ -187,7 +188,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
-    component.validate_graphic_effect()?;
+    component.validate_author_value()?;
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
@@ -294,7 +295,7 @@ pub struct CanvasSpawn {
 
 pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> Result<(), TxError> {
     for (index, record) in records.iter().enumerate() {
-        for component in &record.components { component.validate_graphic_effect()?; }
+        for component in &record.components { component.validate_author_value()?; }
         match record.parent {
             Some(CanvasSpawnParent::Earlier(parent)) if parent >= index => return Err(TxError::InvalidSpawnParent),
             Some(CanvasSpawnParent::Existing(parent)) if world.get_entity(parent).is_err() => return Err(TxError::UnknownEntity(parent.to_bits())),
@@ -368,6 +369,10 @@ impl CommittedTransaction {
                 SceneOp::AddCameraFollow2D { entity_bits, follow } | SceneOp::UpdateCameraFollow2D { entity_bits, follow } => {
                     rebind_bits(entity_bits);
                     crate::format::camera_follow::rebind(follow, entities);
+                }
+                SceneOp::SetCameraStack2D { entity_bits, stack } => {
+                    rebind_bits(entity_bits);
+                    if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
                 }
                 SceneOp::SpawnTilemap { grid } => {
                     if let Some(grid) = grid { rebind_entity(entities, grid); }
@@ -447,6 +452,10 @@ impl InverseOp {
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }
+            }
+            Self::RestoreCameraStack(entity, stack) => {
+                rebind(entity);
+                if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
             }
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
