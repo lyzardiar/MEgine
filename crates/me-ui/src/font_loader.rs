@@ -4,13 +4,13 @@ use cosmic_text::FontSystem;
 
 pub(crate) const BUILTIN_TTF: &[u8] = include_bytes!("../assets/fonts/engine-builtin-sans.ttf");
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn font_system() -> FontSystem { FontSystem::new() }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(crate) fn font_system() -> FontSystem { embedded_font_system() }
 
-#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
 fn embedded_font_system() -> FontSystem {
     let mut db = cosmic_text::fontdb::Database::new();
     db.load_font_data(BUILTIN_TTF.to_vec());

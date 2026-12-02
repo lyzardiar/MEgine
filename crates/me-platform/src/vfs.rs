@@ -30,6 +30,9 @@ pub enum VfsError {
 pub trait VfsMount: Send + Sync {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError>;
     fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> { self.read_bytes(rel_path).map(Arc::from) }
+    fn open_reader(&self, rel_path: &str) -> Result<Box<dyn std::io::Read + '_>, VfsError> {
+        Ok(Box::new(std::io::Cursor::new(self.read_shared_bytes(rel_path)?)))
+    }
     fn exists(&self, rel_path: &str) -> bool;
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError>;
     /// Mounts with a discoverable file set return normalized project-relative keys.
@@ -119,7 +122,7 @@ impl VfsMount for MemoryMount {
 }
 
 /// Priority-ordered overlay VFS (higher priority mounts shadow lower mounts).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Vfs {
     mounts: Vec<(i32, Arc<dyn VfsMount>)>,
 }

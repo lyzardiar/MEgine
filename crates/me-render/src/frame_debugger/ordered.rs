@@ -9,6 +9,7 @@ impl FrameTrace<'_, '_> {
         let stage = match draw.stencil {
             Some(CanvasStencilState::Push { .. }) => "canvas_mask_push",
             Some(CanvasStencilState::Pop { .. }) => "canvas_mask_pop",
+            Some(CanvasStencilState::Read(depth)) if depth > 0 => "canvas_masked_draw",
             _ => stage,
         };
         let event = self.record(FrameEventKind::Draw { vertices: (draw.vertices.start, draw.vertices.end), instances: (draw.instances.start, draw.instances.end) },

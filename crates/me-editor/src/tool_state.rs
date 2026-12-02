@@ -368,6 +368,7 @@ mod frame_debugger_input;
 
 pub struct ToolWindowState {
     pub(crate) frame_dbg: frame_debugger_actions::FrameDebuggerUiState,
+    pub(crate) scene_mask_aperture_preview: bool,
     // Profiler
     pub prof_frame_counter: u64,
     pub prof_frames: VecDeque<ProfilerFrameSample>,
@@ -419,6 +420,7 @@ impl Default for ToolWindowState {
         let env = me_render::SceneEnvironment::default();
         Self {
             frame_dbg: Default::default(),
+            scene_mask_aperture_preview: false,
             prof_frame_counter: 1,
             prof_frames: VecDeque::with_capacity(MAX_PROFILER_FRAMES),
             prof_selected_frame: None,

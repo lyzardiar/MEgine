@@ -1,18 +1,20 @@
 //! Editor-only paint pass for the portions hidden by a Canvas mask.
 
 use crate::canvas_preview::CanvasResources;
-use me_base::{AssetGuid, Mat3, Mat4, Vec2, Vec3, Vec4};
+use crate::viewport_tabs::canvas_image_mask_gizmos::raster::{has_image_mask_parent, projected_clip_bounds, rejected};
+use me_base::{AssetGuid, Mat3, Mat4, Vec3, Vec4};
 use me_ecs::{DetectChangesMut, Entity, World};
 use me_gpu::{OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip};
-use me_scene::{CanvasRenderMode, RectMask2D, UiImage};
+use me_scene::{CanvasRenderMode, RectMask2D, UiImage, UiMask};
 use me_ui::rect_layout::intersect_rect;
 use me_ui::UiRect;
-use me_ui_bridge::{CanvasFrame, CanvasPrimitive, CanvasRuntime, CanvasSprite};
+use me_ui_bridge::{CanvasFrame, CanvasMaskAssets, CanvasPrimitive, CanvasRuntime, CanvasSprite};
 
 pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &mut World, resources: &mut CanvasResources<'_>,
-    resolve: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>) {
-    let Some(view) = clipped.view() else { return; };
-    if !clipped.nodes.iter().any(|node| node.clip_chain.is_some()) { return; }
+    mut resolve: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>, image_out: &mut Vec<OrderedPrimitive>) {
+    let Some(view) = clipped.view().filter(|view| view.id == 0) else { return; };
+    let has_images = world.query::<&UiMask>().iter(world).any(|mask| mask.enabled);
+    if !has_images && !clipped.nodes.iter().any(|node| node.clip_chain.is_some()) { return; }
     // Build the second layout from the same world and view, with its clip sources bypassed for this pass.
     let masks: Vec<_> = world.query::<(Entity, &RectMask2D)>().iter(world).filter_map(|(e, m)| m.enabled.then_some(e)).collect();
     let images: Vec<_> = world.query::<(Entity, &UiImage)>().iter(world).filter_map(|(entity, image)| {
@@ -21,14 +23,24 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
     }).collect();
     for &e in &masks { world.get_mut::<RectMask2D>(e).unwrap().bypass_change_detection().enabled = false; }
     for &e in &images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = false; }
-    ghost.layout_frame(world, view);
+    ghost.layout_scene_image_mask_ghost(world, view);
     for e in masks { world.get_mut::<RectMask2D>(e).unwrap().bypass_change_detection().enabled = true; }
     for e in images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = true; }
 
     let frame = ghost.frame();
     let mut glyphs = Vec::new();
-    'commands: for mut command in ghost.draw_commands(world, resolve) {
-        let Some(original) = clipped.node(command.entity).filter(|n| n.clip_chain.is_some() && n.stencil_depth() == 0) else { continue; };
+    let mask_assets = world.get_resource::<CanvasMaskAssets>();
+    'commands: for mut command in ghost.draw_commands(world, |guid, path, slice| {
+        mask_assets.and_then(|assets| assets.sprite(guid, path, slice)).or_else(|| resolve(guid, path, slice))
+    }) {
+        let Some(original) = clipped.node(command.entity) else { continue; };
+        let own = world.get::<UiMask>(command.entity).filter(|mask| mask.enabled);
+        let inherited = has_image_mask_parent(world, command.entity, original.canvas);
+        let mask_source = command.is_image_source() && own.is_some();
+        if mask_source && (!inherited || own.is_some_and(|mask| !mask.show_mask_graphic)) { continue; }
+        let image_affected = inherited || own.is_some();
+        if !image_affected && original.clip_chain.is_none() { continue; }
+        let out = if image_affected { &mut *image_out } else { &mut *out };
         let node = frame.node(command.entity).unwrap();
         let mut project = None;
         let mut view_clips = Vec::new();
@@ -47,30 +59,32 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
             }
             let pixels_to_plane = local_to_plane * Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0));
             project = Some((mat4(pixels_to_plane), plane_to_clip, node.clip.map(xywh)));
-            let bounds = transformed(command.rect, pixels_to_plane);
-            let mut visible = Some(bounds);
-            for clip in clipped.clips().chain(original.clip_chain) {
-                visible = visible.and_then(|rect| {
-                    let matrix = clip.plane_to_local?.try_inverse()?;
-                    let [x, y] = clip.rect.min;
-                    let size = clip.rect.size();
-                    intersect_rect(rect, transformed(UiRect { x, y, width: size.x, height: size.y }, matrix))
-                });
+            if image_affected { Vec::new() } else {
+                let Some((bounds, visible)) = projected_clip_bounds(clipped, original, command.rect, pixels_to_plane) else { continue; };
+                outside(bounds, visible)
             }
-            outside(bounds, visible)
         } else {
             let Some(bounds) = intersect_rect(command.rect, command.clip) else { continue; };
             outside(bounds, original.clip)
         };
+        let fragments = if image_affected {
+            rejected(clipped, original, command.rect, command.projected, mask_source)
+        } else { fragments };
         if fragments.is_empty() { continue; }
         command.color[3] *= 0.25;
         let rect = xywh(command.rect);
         let mut emit = |bounds, make: &mut dyn FnMut(Option<[f32; 4]>) -> OrderedQuad| {
             for &fragment in &fragments {
                 if let Some((local, projection, target)) = project {
-                    view_clips.push(OrientedClip::new(xywh(fragment), Mat4::IDENTITY));
+                    let target = if image_affected {
+                        let Some(clip) = node.clip.and_then(|clip| intersect_rect(clip, fragment)) else { continue; };
+                        Some(xywh(clip))
+                    } else {
+                        view_clips.push(OrientedClip::new(xywh(fragment), Mat4::IDENTITY));
+                        target
+                    };
                     command.project_quad(make(Some(xywh(command.clip))), local, projection, &view_clips, target, |quad| out.push(OrderedPrimitive::Projected(quad)));
-                    view_clips.pop();
+                    if !image_affected { view_clips.pop(); }
                 } else if let Some(clip) = intersect_rect(fragment, bounds) {
                     let quad = make(Some(xywh(clip)));
                     if command.sectors.is_some() {
@@ -102,14 +116,6 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
 }
 
 fn xywh(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
-
-fn transformed(rect: UiRect, matrix: Mat3) -> UiRect {
-    let [x, y, w, h] = xywh(rect);
-    let points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|p| matrix.transform_point2(p.into()));
-    let min = points.into_iter().reduce(Vec2::min).unwrap();
-    let max = points.into_iter().reduce(Vec2::max).unwrap();
-    UiRect { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }
-}
 
 fn outside(bounds: UiRect, visible: Option<UiRect>) -> Vec<UiRect> {
     let Some(clip) = visible.and_then(|clip| intersect_rect(bounds, clip)) else { return vec![bounds]; };

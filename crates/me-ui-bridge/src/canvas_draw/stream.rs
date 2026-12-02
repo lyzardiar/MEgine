@@ -104,7 +104,7 @@ impl CanvasRuntime {
             clips.push(popup_root_clip(root));
             clips.reverse();
             self.standard.dropdown.draw_popup(frame, root.entity, world, resolve_sprite, |draw| {
-                commands.push(CanvasDrawCommand { mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
+                commands.push(CanvasDrawCommand { image_source: false, mask_source: false, entity: popup.host.entity, rect: draw.rect, clip: draw.clip, color: with_alpha(draw.color, alpha),
                     primitive: draw.primitive, projected: true, sectors: draw.sectors, text_source: caption.filter(|_| matches!(draw.primitive, CanvasPrimitive::Text { .. })), authored_font_size: None, sprite_guid: draw.sprite_guid, sprite_slice_id: draw.sprite_slice_id });
             });
             frame.fonts.with_draw_text(text_engine, |engine| self.emit_quads(commands, gpu, atlas, engine, &mut glyphs, |command, quad| {

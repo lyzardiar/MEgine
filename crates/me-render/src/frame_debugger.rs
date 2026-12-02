@@ -65,6 +65,8 @@ pub struct FrameDebugPreviewOptions {
 
 pub use FrameDebugPreviewOptions as PreviewOptions;
 
+pub use crate::frame_debug_preview::CANVAS_STENCIL_PALETTE;
+
 impl FrameDebugPreviewOptions {
     fn effective(mut self, kind: InspectAttachmentKind) -> Self {
         self.attachment = kind;
@@ -225,6 +227,13 @@ pub struct FrameCaptureReport {
     pub render_graph: RenderGraphCaptureState,
     #[serde(default)]
     pub unmapped_pass_indices: Vec<u32>,
+}
+
+impl FrameCaptureReport {
+    pub fn canvas_mask_stencil(&self) -> Option<&StencilAttachmentMeta> {
+        self.passes.iter().filter_map(|pass| pass.stencil_target.as_ref())
+            .find(|stencil| stencil.inspectable && stencil.name == me_gpu::CanvasMaskStencil::NAME)
+    }
 }
 
 #[derive(Clone)]
@@ -406,7 +415,8 @@ impl SceneRenderer {
         if !session.resources_valid(self) { return Err(FrameDebugError::ResourcesChanged); }
         if session.inputs.overlay.is_some() && overlay.is_none() { return Err(FrameDebugError::OverlayRendererMissing); }
         let event = session.report.events.get(step as usize).ok_or(FrameDebugError::StepOutOfRange { step, last: session.last_step() })?;
-        let kind = event.preferred_attachment(options.attachment).ok_or(FrameDebugError::MissingAttachment(step))?;
+        let kind = if options.attachment == InspectAttachmentKind::Stencil && session.report.canvas_mask_stencil().is_some() { Some(InspectAttachmentKind::Stencil) }
+            else { event.preferred_attachment(options.attachment) }.ok_or(FrameDebugError::MissingAttachment(step))?;
         let options = options.effective(kind);
         if session.last_preview != Some((step, options)) {
             session.last_preview = None;
@@ -414,6 +424,7 @@ impl SceneRenderer {
             session.preview.error = None;
             session.inputs.encode(self, overlay, CaptureRun::Replay { step, options, preview: &mut session.preview });
             if let Some(error) = session.preview.error.take() { return Err(FrameDebugError::InvalidPreview(error)); }
+            if kind == InspectAttachmentKind::Stencil && session.preview.attachment().is_none() { session.preview.clear_stencil(&self.gpu); }
             if session.preview.attachment().is_none() { return Err(FrameDebugError::MissingAttachment(step)); }
             session.last_preview = Some((step, options));
         }
@@ -532,7 +543,7 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
                 pass.cpu_encode_us = self.pass_started.take().unwrap().elapsed().as_secs_f64() * 1_000_000.0;
                 report.total_cpu_encode_us += pass.cpu_encode_us;
             }
-            CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() => {
+            CaptureRun::Replay { options, preview, .. } if self.cursor.stopped() || options.attachment == InspectAttachmentKind::Stencil => {
                 let view = match options.attachment {
                     InspectAttachmentKind::Color0 => pass.color.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
                     InspectAttachmentKind::Depth => pass.depth.as_ref().filter(|a| inspectable(a, options.attachment)).map(|a| a.view),
