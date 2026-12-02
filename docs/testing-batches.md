@@ -6597,6 +6597,19 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - SR-02 三路径同帧确认、去重、Toggle 及组约束通过。SR-03 夹紧、无变化与非有限值拒绝通过。SR-04 编辑、只读、IME、两种长度密码的规范化树与日志负检通过。SR-05 的禁用、有效轮滚焦点回退与缺图遮罩闭锁通过。SR-06 窗口、视口守卫、换场景和 Editor Pause／冻结／Stop／外壳焦点回放通过。完整动态组件变异、逐回调载荷和原始 UIA TreeUpdate 尚缺正式证据。
 - `python -B scripts/check-canvas-focus.py <冻结 Editor> <冻结 Player> <回执目录>/focus` 退出 0。每端 4＋47 步通过，四对画面差异像素均为 0。保留原回放及经校准的组约束、窗口、外壳及滚轮补跑；实际命令、退出码、候选、原报告和 SHA-256 位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_9dd47f47/release-6da5723/receipt.json`。同一 Editor 待放行后交 `task_2ae2afaf`。
 
+## Canvas 读屏 Windows Narrator 双端实测（`task_2ae2afaf`）
+
+- **原生验收未执行，指定 `sr-rc` 未取得双端机器放行。** `release-c9a1d58` 的双端可执行文件、候选清单与原始滚动报告 SHA-256 已复核。SR-05 在 Editor 第 3 帧仍聚焦「音乐」，旧请求入队，第 4 帧开关累计回调 `1 → 2`。Player 第 3 帧焦点移至「音量」，旧请求返回 `unknown_target`，第 4 帧累计回调保持 `1`。两端原进程均退出 `0`。原命令、场景与报告见 `tmp/docs-artifacts/sr164-132908915989/receipt.json` 的 `scroll` 条目。
+- **修复后 Windows x64 Release 的 SR-05 滚动定向复验双端通过。** 复用 `72995a9054a8da13ca5c718a1e524702e811b3a7` 冻结产物，Editor 构建来源 `559eb68721d52d0537ac71e551157ea2759cd017` 与候选仅差本台账。夹具与当前分支一致，隔离项目的场景和滚动 RON 与旧失败回执 SHA-256 一致。两端通过 `crew-build -- <冻结程序> --nographics ... --canvas-screen-reader-evidence` 启动且退出 `0`。第 3 帧「音乐」离树、焦点移到「音量」、旧请求返回 `unknown_target`；第 4 帧松键零新增回调，开关累计回调保持 `1`。双端命令、配置、路径和 SHA-256 见 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_2ae2afaf/release-72995a9-precheck/receipt.json`，回执 SHA-256 为 `2a119aef1da2ca814d0eda4d4a7c5f4a8b9e735efeae06919afdac330cf20307`。
+- 机器放行仍需 `task_9dd47f47` 对同一冻结双端补齐余下回归和等价性复用记录。当前机器登记为 Windows 10 Pro 22H2 `19045.6466`，Narrator 文件版本 `10.0.19041.4522`。双端人工会话的 DPI、操作和实际语音均无记录。按 [读屏验收 §5](designs/canvas-screen-reader.md#5-证据与交接) 在签收候选上逐项采集。
+
+| 原生核对项 | Player | Editor Game |
+| --- | --- | --- |
+| 「开始」「音乐」「音量」「昵称」的名称、角色及适用的状态或值 | 未执行 | 未执行 |
+| 禁用播报、裁切／隐藏跳过与焦点恢复 | 未执行 | 未执行 |
+| 单次确认的按钮点击、开关值变、滑条值变、输入值变及提交计数 | 未执行 | 未执行 |
+| 密码角色以及明文、掩码、长度和组合文本隐私 | 未执行 | 未执行 |
+
 ## Canvas 图像遮罩固定双端候选与 CGE 联验（`task_3f81d152`）
 
 - **验收未通过。** 源码 `ef9d952a0347a3e954c878ff0809894e77653558` 为干净工作树，Windows x64 Release 走共享 Cargo 队列，`cargo build --locked --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0。两端及 CLI 的 `--engine-info` 均退出 0。冻结路径、工具链、配置与三份 SHA-256 见 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/ef9d952/candidate.json`。
