@@ -4,6 +4,7 @@ use super::{ActiveDrag, App, EditorInputController, EditorState, Entity, FocusPa
 use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::input as fields, lighting_2d_input as lighting};
 use crate::gizmo_drag::try_begin_gizmo_drag;
 use me_render::pick_entity_ray_filtered;
+use me_ui::UiTree;
 use winit::event::{ElementState, MouseButton};
 
 pub(crate) fn cancel_camera(state: &mut EditorState, app: &mut App) -> bool {
@@ -13,6 +14,11 @@ pub(crate) fn cancel_camera(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 impl EditorInputController {
+    pub(super) fn motion_polygon_vertices(&self, tree: Option<&UiTree>, state: &mut EditorState, app: &App) -> bool {
+        let hover = self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key();
+        crate::polygon_vertices::pointer_motion(state, app, self.cursor_px, tree, hover)
+    }
+
     pub(super) fn motion_scene_handles(&self, state: &mut EditorState, app: &mut App) -> bool {
         state.camera_follow_gizmo.cursor = self.cursor_px;
         camera::motion(state, self.cursor_px, self.modifiers.shift_key(), self.modifiers.alt_key())
@@ -43,6 +49,7 @@ impl EditorInputController {
     pub(super) fn press_scene_view(&mut self, state: &mut EditorState, app: &mut App, rect: UiRect, joint_handle: Option<&str>, renderer: Option<&SceneRenderer>) {
         state.focus_panel = FocusPanel::Scene;
         let alt = self.modifiers.alt_key();
+        if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }
         if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
             self.tile_brush_left_held = state.tile_brush.captured();
             return;

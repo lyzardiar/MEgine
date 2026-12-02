@@ -86,6 +86,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
@@ -332,6 +333,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
@@ -360,6 +362,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }

@@ -35,6 +35,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - 路径为 `crates/me-physics/src/{components2d,lib,polygon2d,colliders2d,transforms2d,world2d,world2d/step}.rs` 及 `crates/me-physics/src/{polygon2d,queries2d_sweep}/tests.rs`。单包快检命令为 `cargo test -q -p me-physics --lib polygon2d::tests`，覆盖 PC-02／03 的共享几何与变换。
 - **待集成批次验证。** 按[系统规格 §6](designs/polygon-collider-2d.md)复跑双端 PC-02／03，检查镜像附属体的偏移、退化诊断与恢复，以及 Inspector 诊断的作者边索引。归档迁移与实际碰撞注册由下游接入。
 
+## 多边形碰撞体｜Scene 顶点工具（`subtask_6b11ad7d`）
+
+- `crates/me-editor/src/polygon_vertices.rs` 与 `polygon_vertices/{overlay,tests}.rs` 提供顶点工具、只读 Inspector 状态、屏幕手柄和草稿快照。Scene 覆盖层接在 `viewport_tabs.rs`，由 `controls.rs`、`scene_2d_gizmo_input.rs`、`controls/window.rs` 和 `keyboard.rs` 路由，场景、历史和 Play 钩子清理捕获。合法提交沿用 `Collider2D` 组件事务。
+- 定向复现命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor polygon_vertices -- --test-threads=1`。探针子单在 `main.rs` 注册模块，Inspector 使用 `toggle`、`inspector_status`，后台事件探针可从 `snapshot` 取得手柄坐标、当前草稿、首错与拒绝位置。
+- **单包无头通过。** 在本工作树临时注册同一模块，执行定向命令，6 通过、0 失败。PC-03 识别 E0／E2 并完成一笔修复。PC-06 经真实鼠标与键盘路由验证拖动、插入、删除各一笔，非法拖动定位 E1／E4，回滚、无变化与取消均零写入。实际重叠的缩放 Gizmo 没有获得命中。Play／Pause 隐藏手柄，Stop 恢复作者轮廓、脏标与撤销深度。临时模块声明已撤除，正式注册随探针交付。
+- **待固定候选离屏验证。** `task_5c14ac13` 按 [UE §4](designs/polygon-collider-2d-ue.md#4-离屏布置与验收) 复验 PC-03／06／07，重点检查 Inspector 按钮与 Scene 工具联动、两档视口的首错索引排布和 Play／Stop 恢复。证据目录为 `tmp/docs-artifacts/polygon-collider-2d/`。
+
 ## 多边形碰撞体场景归档（`subtask_5463fc63`）
 
 - 变更集中在 `crates/me-scene/src/format.rs` 和 `crates/me-scene/src/format/`。冻结 `MSCENE33` 的实体布局，历史归档统一使用四变体碰撞体。最终写入编号见下方模块合流记录。
