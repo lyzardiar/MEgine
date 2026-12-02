@@ -12,6 +12,7 @@ pub(crate) fn open_picker(state: &mut EditorState, anchor: &str, owner: Option<E
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
     state.anim2d.picker_owner = owner;
+    state.script_ui.event_binding_slot = None;
 }
 
 pub(crate) fn set_slot(state: &mut EditorState, app: &mut App, owner: Entity, slot: u32, target: Option<Entity>) {
@@ -47,9 +48,12 @@ pub(crate) fn drop_motion(state: &mut EditorState, app: &mut App, hit: &str, pat
     true
 }
 
-fn slots(state: &EditorState, world: &World) -> std::collections::BTreeSet<u32> {
+pub(super) fn slots(state: &EditorState, world: &World) -> std::collections::BTreeSet<u32> {
     let mut slots = std::collections::BTreeSet::from([0]);
-    slots.extend(clip(state).into_iter().flat_map(|clip| clip.tracks.iter().map(|track| track.slot)));
+    if let Some(clip) = clip(state) {
+        slots.extend(clip.tracks.iter().map(|track| track.slot));
+        slots.extend(clip.events.iter().map(|event| event.slot));
+    }
     if let Some(player) = state.anim2d.owner.and_then(|e| world.get::<AnimationPlayer2D>(e)) { slots.extend(player.bindings().keys().copied()); }
     slots
 }
@@ -65,7 +69,8 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
         entries
     };
     if let Some(slot) = anchor.strip_prefix("Btn_Tl2dSlotTrack_").and_then(|slot| slot.parse().ok()) { return Some(entries_for(slot)); }
-    let mut entries = match anchor {
+    if let Some(entries) = events::pick_entries(state, app, anchor) { return Some(entries); }
+    let entries = match anchor {
         "Btn_Tl2dAddTrack" => return Some(slots(state, &app.world).into_iter().map(|slot| {
             submenu(format!("Tl2dAddTrackSlot_{slot}"), None, format!("Slot {slot}"), entries_for(slot))
         }).collect()),
@@ -82,7 +87,7 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
             crate::canvas_preview::asset_meta(&asset.path).filter(|meta| meta.importer == ImporterKind::Sprite)?;
             Some(item(format!("Anim2dSpriteSource_{i}"), None, &asset.name, ""))
         }).collect(),
-        _ if binding_anchor(anchor) => {
+        _ if binding_anchor(anchor) || event_binding_slot(state, anchor).is_some() => {
             let slot = pick_slot(state, app, anchor)?;
             let mut rows: Vec<_> = app.world.iter_entities().filter_map(|entity| {
                 let name = entity.get::<me_scene::SceneName>()?;
@@ -94,19 +99,29 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
         }
         _ => return None,
     };
+    Some(paginate(state, entries))
+}
+
+pub(super) fn paginate(state: &EditorState, mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     let page = state.canvas_picker_page.min(entries.len().saturating_sub(1) / 13);
     let next = entries.len() > (page + 1) * 13;
     entries = entries.into_iter().skip(page * 13).take(13).collect();
     if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
     if next { entries.push(item("CanvasPickerNext", None, "Next", "")); }
-    Some(entries)
+    entries
 }
 
 fn binding_anchor(anchor: &str) -> bool {
-    anchor == "Btn_Anim2dAddSlot" || ["Slot_Anim2dBind_", "Btn_Tl2dRebindSlot_", "Btn_Tl2dPickUnbound_", "Btn_Tl2dRebindChild_"].iter().any(|prefix| anchor.starts_with(prefix))
+    matches!(anchor, "Btn_Anim2dAddSlot" | "Btn_Tl2dEventBindSlot" | "Btn_Tl2dEventRebindSlot" | "Anim2dEventNewSlot")
+        || ["Slot_Anim2dBind_", "Btn_Anim2dEventBind_", "Btn_Tl2dRebindSlot_", "Btn_Tl2dPickUnbound_", "Btn_Tl2dRebindChild_"].iter().any(|prefix| anchor.starts_with(prefix))
+}
+
+fn event_binding_slot(state: &EditorState, anchor: &str) -> Option<u32> {
+    state.script_ui.event_binding_slot.filter(|_| state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(anchor))
 }
 
 fn pick_slot(state: &EditorState, app: &App, anchor: &str) -> Option<u32> {
+    if let Some(slot) = event_binding_slot(state, anchor) { return Some(slot); }
     if anchor == "Btn_Anim2dAddSlot" {
         let player = app.world.get::<AnimationPlayer2D>(state.anim2d.picker_owner?)?;
         return (1..).find(|slot| !player.bindings().contains_key(slot));
@@ -179,7 +194,7 @@ fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
                 clip.tracks.push(Track2D { slot: slot as u32, kind: property.empty_kind() });
             }
         });
-        if let Some(track) = selected { state.anim2d.selection = Some(KeySelection { track, tick: None }); }
+        if let Some(track) = selected { state.anim2d.clear_events(); state.anim2d.selection = Some(KeySelection { track, tick: None }); }
     } else if let Some((slot, bits)) = parse_pair(name, "Anim2dBind_") {
         if let Some(owner) = state.anim2d.picker_owner { set_slot(state, app, owner, slot as u32, Some(Entity::from_bits(bits))); }
     } else if let Some((anchor, index)) = name.strip_prefix("Anim2dMotion_").and_then(|rest| rest.rsplit_once('_')) {
@@ -222,7 +237,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if state.is_playing { return false; }
-    if bones::command(name, state, app) || choice(name, state, app) { return true; }
+    if events::command(name, state, app) || bones::command(name, state, app) || choice(name, state, app) { return true; }
     let owner = state.inspected_entity();
     let timeline_owner = state.anim2d.owner;
     match name {
@@ -262,37 +277,35 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Seg_Tl2dWrapMode" => state.anim2d.edit(|clip| clip.wrap_mode = if clip.wrap_mode == WrapMode2D::Loop { WrapMode2D::Once } else { WrapMode2D::Loop }),
         "Btn_Tl2dCancelDuration" => state.anim2d.pending_duration = None,
         "Btn_Tl2dClampDuration" => if let Some(value) = state.anim2d.pending_duration.take() {
-            state.anim2d.edit(|clip| {
-                for track in &mut clip.tracks {
-                    for tick in track.kind.key_ticks().into_iter().filter(|&tick| tick > value) { track.kind.move_key(tick, value); }
-                }
-                clip.duration_ticks = value;
-            });
-            state.anim2d.seek(state.anim2d.cursor.min(value));
+            events::clamp_duration(state, value);
         },
         "Btn_Tl2dInterp" => if let Some(key) = state.anim2d.selection {
             state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(key.track) { cycle_interpolation(&mut track.kind); });
         },
         _ if name.starts_with("Tl2dBoneMore_") || name.starts_with("Btn_Tl2dRebindJoint_") => open_picker(state, name, timeline_owner),
         _ if name.starts_with("Btn_Tl2dSlotTrack_") => open_picker(state, name, timeline_owner),
-        _ if binding_anchor(name) => open_picker(state, name, if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner }),
+        _ if binding_anchor(name) && name != "Btn_Tl2dEventBindSlot" => open_picker(state, name, if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner }),
         _ if name.starts_with("Btn_Anim2dClearSlot_") || name.starts_with("Btn_Tl2dClearSlot_") => {
             if let Some(slot) = name.rsplit_once('_').and_then(|(_, s)| s.parse().ok())
                 && let Some(owner) = if name.starts_with("Btn_Tl2d") { timeline_owner } else { owner } { set_slot(state, app, owner, slot, None); }
         }
-        _ if name.starts_with("Tl2dTrack_") => if let Some(track) = name.rsplit_once('_').and_then(|(_, s)| s.parse().ok()) { state.anim2d.selection = Some(KeySelection { track, tick: None }); },
+        _ if name.starts_with("Tl2dTrack_") => if let Some(track) = name.rsplit_once('_').and_then(|(_, s)| s.parse().ok()) { state.anim2d.clear_events(); state.anim2d.selection = Some(KeySelection { track, tick: None }); },
         _ if name.starts_with("Btn_Tl2dAddMissingComp_") => if let Some(index) = name.rsplit_once('_').and_then(|(_, s)| s.parse().ok()) { super::add_missing_component(state, app, index); },
         _ if name.starts_with("Input_Tl2d") || name == "Input_Anim2dSpeed" => {
             if let Some(value) = field_value(state, app, name) {
-                state.focused_input = FocusedInput::InspectorCanvas;
-                state.numeric_field = Some(name.into());
-                state.numeric_draft = value;
-                state.canvas_replace_draft = true;
+                focus_field(state, name, value);
             }
         }
         _ => return false,
     }
     true
+}
+
+pub(super) fn focus_field(state: &mut EditorState, name: &str, value: String) {
+    state.focused_input = FocusedInput::InspectorCanvas;
+    state.numeric_field = Some(name.into());
+    state.numeric_draft = value;
+    state.canvas_replace_draft = true;
 }
 
 fn cycle_interpolation(track: &mut TrackKind2D) {
@@ -307,6 +320,7 @@ fn cycle_interpolation(track: &mut TrackKind2D) {
 }
 
 pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    if let Some(value) = events::field_value(state, field) { return Some(value); }
     Some(match field {
         "Input_Tl2dBoneTick" => state.anim2d.selected_key()?.1.to_string(),
         "Input_Anim2dSpeed" => app.world.get::<AnimationPlayer2D>(state.inspected_entity()?)?.speed.to_string(),
@@ -332,6 +346,7 @@ pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
     if !field.starts_with("Input_Tl2d") && field != "Input_Anim2dSpeed" { return false; }
+    if events::commit_field(state, field) { return true; }
     let input = state.numeric_draft.trim().to_owned();
     let integer = input.parse::<u32>().ok();
     let number = input.parse::<f32>().ok().filter(|number| number.is_finite());
@@ -348,7 +363,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
             state.anim2d.edit(|clip| if clip.duration_ticks <= value * 3600 { clip.ticks_per_second = value; });
         },
         "Input_Tl2dDurationTicks" => if let Some(value) = integer.filter(|&v| clip(state).is_some_and(|clip| (1..=clip.ticks_per_second * 3600).contains(&v))) {
-            if clip(state).unwrap().tracks.iter().any(|t| t.kind.key_ticks().last().is_some_and(|&last| last > value)) {
+            if clip(state).is_some_and(|clip| clip.events.last().is_some_and(|event| event.tick > value) || clip.tracks.iter().any(|t| t.kind.key_ticks().last().is_some_and(|&last| last > value))) {
                 state.anim2d.pending_duration = Some(value);
             } else {
                 state.anim2d.edit(|clip| clip.duration_ticks = value);
@@ -380,10 +395,12 @@ pub(crate) fn key(code: KeyCode, control: bool, state: &mut EditorState, app: &m
     }
     if state.focus_panel != FocusPanel::Timeline || !uses_panel(state, app) { return false; }
     if state.is_playing || state.anim2d.read_only { return matches!((code, control), (KeyCode::Delete | KeyCode::Backspace, _) | (KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY, true)); }
+    if events::key(code, control, state) { return true; }
     match (code, control) {
         (KeyCode::KeyZ | KeyCode::KeyY, true) => {
             if let Some(doc) = state.anim2d.active.as_ref().and_then(|r| state.anim2d.documents.get_mut(&r.guid)) { doc.step(code == KeyCode::KeyY); }
             state.anim2d.selection = None;
+            state.anim2d.clear_events();
         }
         (KeyCode::KeyS, true) => { command("Btn_Tl2dSave", state, app); }
         (KeyCode::Space, false) => { command("Btn_Tl2dPlay", state, app); }
@@ -409,49 +426,68 @@ fn parse_pair(id: &str, prefix: &str) -> Option<(usize, u64)> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PointerDrag {
-    lane: UiRect,
-    start: f32,
-    key: Option<KeySelection>,
+pub(crate) enum PointerDrag {
+    Keys { lane: UiRect, start: f32, key: Option<KeySelection> },
+    Event(events::MarkerDrag),
 }
 
 pub(crate) fn begin_pointer(name: &str, tree: &UiTree, x: f32, double: bool, state: &mut EditorState, app: &App) -> Option<PointerDrag> {
     if state.is_playing { return None; }
+    if let Some(tick) = name.strip_prefix("Tl2dEventMarker_").and_then(|tick| tick.parse().ok()) {
+        let lane = crate::workspace::find_rect(tree, "Tl2dEventLane")?;
+        return events::begin_marker(state, tick, lane, x).map(PointerDrag::Event);
+    }
     let bone = bones::parts::<3>(name, "Tl2dBoneKey_").and_then(|[slot, id, tick]| {
         let track = clip(state)?.tracks.iter().position(|t| t.slot == slot && t.kind.property() == TrackProperty2D::BonePose2D(id))?;
         Some((track, u64::from(tick)))
     });
     let (key, mut lane) = if let Some((track, tick)) = bone.or_else(|| parse_pair(name, "Tl2dStepKey_")).or_else(|| parse_pair(name, "Tl2dDiamond_")) {
         let key = KeySelection { track, tick: Some(tick as u32) };
+        state.anim2d.clear_events();
         state.anim2d.selection = Some(key);
         state.anim2d.seek(tick as u32);
         if double && name.starts_with("Tl2dStepKey_") && !state.anim2d.read_only { add_key(state, app, name); return None; }
         (Some(key), crate::workspace::find_rect(tree, &format!("Tl2dLane_{track}"))?)
-    } else if name == "Timeline2dRuler" || name.starts_with("Tl2dLane_") {
+    } else if matches!(name, "Timeline2dRuler" | "Tl2dEventLane") || name.starts_with("Tl2dLane_") {
         (None, crate::workspace::find_rect(tree, name)?)
     } else { return None; };
-    if name != "Timeline2dRuler" { lane.width -= crate::timeline_2d_panel::END_GUTTER; }
-    let drag = PointerDrag { key, lane, start: x };
-    if key.is_none() { move_pointer(drag, x, state); }
+    if name.starts_with("Tl2dLane_") || key.is_some() { lane.width -= crate::timeline_2d_panel::END_GUTTER; }
+    let drag = PointerDrag::Keys { key, lane, start: x };
+    if key.is_none() {
+        if name.starts_with("Tl2dLane_") { state.anim2d.clear_events(); }
+        move_pointer(drag, x, state);
+        if name == "Tl2dEventLane" && double && !state.anim2d.read_only {
+            events::add(state, state.anim2d.cursor);
+            return None;
+        }
+    }
     Some(drag)
 }
 
 pub(crate) fn move_pointer(drag: PointerDrag, x: f32, state: &mut EditorState) {
     let Some(duration) = clip(state).map(|clip| clip.duration_ticks) else { return };
-    let ticks = |dx: f32| dx / drag.lane.width.max(1.0) * duration as f32;
-    if let Some(key) = drag.key {
-        if state.anim2d.read_only || (drag.start - x).abs() < 2.0 && state.anim2d.dragged_tick.is_none() { return; }
-        let tick = (key.tick.unwrap_or(0) as f32 + ticks(x - drag.start)).round().clamp(0.0, duration as f32) as u32;
+    let (lane, start, key) = match drag {
+        PointerDrag::Keys { lane, start, key } => (lane, start, key),
+        PointerDrag::Event(marker) => { events::move_marker(state, marker, x); return; }
+    };
+    let ticks = |dx: f32| dx / lane.width.max(1.0) * duration as f32;
+    if let Some(key) = key {
+        if state.anim2d.read_only || (start - x).abs() < 2.0 && state.anim2d.dragged_tick.is_none() { return; }
+        let tick = (key.tick.unwrap_or(0) as f32 + ticks(x - start)).round().clamp(0.0, duration as f32) as u32;
         state.anim2d.dragged_tick = Some(tick);
         state.anim2d.seek(tick);
     } else {
-        let tick = ticks(x - drag.lane.x).round().clamp(0.0, duration as f32) as u32;
+        let tick = ticks(x - lane.x).round().clamp(0.0, duration as f32) as u32;
         state.anim2d.seek(tick);
     }
 }
 
 pub(crate) fn finish_pointer(drag: PointerDrag, state: &mut EditorState) {
-    if let Some(tick) = state.anim2d.dragged_tick.take() && let Some(key) = drag.key && let Some(from) = key.tick {
+    let key = match drag {
+        PointerDrag::Keys { key, .. } => key,
+        PointerDrag::Event(marker) => { events::finish_marker(state, marker); return; }
+    };
+    if let Some(tick) = state.anim2d.dragged_tick.take() && let Some(key) = key && let Some(from) = key.tick {
         state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(key.track) { track.kind.move_key(from, tick); });
         state.anim2d.selection = Some(KeySelection { tick: Some(tick), ..key });
     }

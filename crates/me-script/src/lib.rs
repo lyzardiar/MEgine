@@ -3,6 +3,8 @@
 //! Ships QuickJS-NG (`rquickjs`) with memory-safe POD ArrayBuffer block copy, 4-byte aligned
 //! command ring writeback, hot-reload, and `TypeRegistry` -> `@mengine/sdk` `.d.ts` codegen.
 
+mod anim_events;
+pub use anim_events::*;
 mod canvas_controls;
 mod canvas_group;
 pub mod codegen;

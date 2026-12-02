@@ -273,7 +273,7 @@ fn build_animator_sidebar(
             let mot = kit::text(tree, "AnimSel::mot", &format!("Motion: {}", st.motion), 10.0, pk::MUTED, FontKind::Mono, None);
             tree.add_child(side, hdr);
             if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
-            else if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_state(tree, state, side, st.motion_2d.as_ref()); }
+            else if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_state(tree, state, side, st.motion_2d.as_ref(), w - 20.0); }
             else { tree.add_child(side, mot); }
             slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0);
             checkbox_row(tree, side, "AnimStateLoopToggle", "Loop Time", st.looping);
@@ -291,7 +291,7 @@ fn build_animator_sidebar(
             let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, None);
             tree.add_child(side, hdr);
             tree.add_child(side, cl);
-            if skin3d.is_none() && state.animator2d.active.is_some() { crate::inspector_anim2d::animator_transition(tree, side); }
+            if skin3d.is_none() && state.animator2d.active.is_some() { crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0); }
             else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);

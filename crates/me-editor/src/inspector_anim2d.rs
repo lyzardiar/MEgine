@@ -6,8 +6,11 @@ use me_asset::ImporterKind;
 use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_scene::animation_2d::{AnimationDriver2D, AnimationPlayer2D};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::{collections::HashMap, path::Path};
+
+#[path = "inspector_anim2d_events.rs"]
+pub(crate) mod events;
 
 pub(crate) const CYAN: [f32; 4] = hex(0x5CE1E6);
 pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
@@ -19,6 +22,7 @@ pub(crate) struct ControllerDocuments {
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
     missing: bool,
+    event_assets: std::cell::RefCell<events::EventAssetCache>,
 }
 
 fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
@@ -244,60 +248,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(body, binding);
     line(tree, binding, "Anim2dBindings::label", "Target Bindings", pk::HI);
     button(tree, state, binding, "Btn_Anim2dAddSlot", "+ Slot", pk::INFO);
-    line(tree, body, "Slot_Anim2dBind_0::readonly", &format!("🔒 Slot 0 → Self ({})", short(tl::entity_name(&app.world, entity), if narrow { 11 } else { 23 })), pk::MUTED);
-    let clip = match &player.driver { AnimationDriver2D::Timeline(r) => state.anim2d.documents.get(&r.guid).map(|doc| &doc.value), _ => None };
-    let mut slots = std::collections::BTreeSet::new();
-    slots.extend(player.bindings().keys().copied());
-    slots.extend(clip.into_iter().flat_map(|clip| clip.tracks.iter().map(|track| track.slot)).filter(|slot| *slot != 0));
-    for slot in slots {
-        let target = player.bindings().get(&slot);
-        let (name, color) = match (target, target.and_then(|target| target.target(&app.world))) {
-            (_, Some(entity)) => (short(tl::entity_name(&app.world, entity), if narrow { 18 } else { 16 }), pk::TEXT),
-            (Some(target), None) => (format!("Missing (#{} )", target.stable_id()), pk::ERR),
-            _ => ("Unbound".into(), pk::WARN),
-        };
-        let header = kit::row(tree, format!("Anim2dBindHeader_{slot}"), 21.0, 4.0, [0.0; 2]);
-        tree.add_child(body, header);
-        let tracks = clip.into_iter().flat_map(|clip| &clip.tracks).filter(|track| track.slot == slot).map(|track| match track.kind.property() {
-            me_anim::anim2d::TrackProperty2D::AnchoredPosition => "Pos",
-            me_anim::anim2d::TrackProperty2D::SpriteFrame => "SpriteFrame",
-            me_anim::anim2d::TrackProperty2D::ImageFrame => "ImageFrame",
-            property => if format!("{property:?}").ends_with("Rgb") { "RGB" } else { "A" },
-        }).collect::<Vec<_>>().join(" · ");
-        line(tree, header, "Anim2dBindings::slot", &format!("Slot {slot}   {}", short(&tracks, if narrow { 18 } else { 12 })), color);
-        let row = if narrow {
-            let row = kit::row(tree, format!("Anim2dBindTarget_{slot}"), 21.0, 3.0, [0.0; 2]);
-            tree.add_child(body, row);
-            row
-        } else { header };
-        let field = button(tree, state, row, &format!("Slot_Anim2dBind_{slot}"), &name, color);
-        if narrow { tree.set_style(field, UiStyle { flex_grow: 1.0, ..tree.get(field).unwrap().style }); }
-        if target.is_some() { button(tree, state, row, &format!("Btn_Anim2dClearSlot_{slot}"), "×", color); }
-    }
+    events::bindings(tree, app, state, body, entity, player, width);
 }
 
 pub(crate) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, width: f32, height: f32) -> UiNodeId {
-    let parent = tree.spawn("InspectorAnim2dAsset", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), direction: FlexDir::Column,
-        gap: 4.0, pad: Some([10.0; 4]), fill_color: pk::SIDE, ..Default::default() });
-    line(tree, parent, "InspectorAnim2dAsset::title", "Animation 2D Clip", pk::HI);
-    line(tree, parent, "InspectorAnim2dAsset::path", &short(path.file_name().unwrap_or_default().to_string_lossy().as_ref(), 25), CYAN);
-    let clip = tl::clip_reference(state, path).and_then(|r| state.anim2d.documents.get(&r.guid).map(|doc| doc.value.clone()))
-        .or_else(|| std::fs::read_to_string(path).ok().and_then(|source| me_anim::anim2d::AnimationClip2D::from_ron(&source).ok().map(|(clip, _)| clip)));
-    if let Some(clip) = clip {
-        line(tree, parent, "InspectorAnim2dAsset::tps", &format!("{} ticks · {} TPS · {:?}", clip.duration_ticks, clip.ticks_per_second, clip.wrap_mode), pk::MUTED);
-        for track in clip.tracks.iter().take(20) {
-            line(tree, parent, "InspectorAnim2dAsset::track", &format!("Slot {} · {:?} · {} keys", track.slot, track.kind.property(), track.kind.key_ticks().len()), pk::TEXT);
-        }
-    } else { line(tree, parent, "InspectorAnim2dAsset::error", "MotionMissing", pk::ERR); }
-    parent
+    events::asset(tree, state, path, width, height)
 }
 
-pub(crate) fn animator_state(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, motion: Option<&ClipRef>) {
+pub(crate) fn animator_state(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, motion: Option<&ClipRef>, width: f32) {
     let label = motion.map_or("Empty Pose".into(), |motion| short(reference_name(&motion.path), 26));
     line(tree, parent, "AnimSel::motion2d", "Motion (2D Clip)", CYAN);
     button(tree, state, parent, "Slot_AnimStateMotion2D", &label, CYAN);
-}
-
-pub(crate) fn animator_transition(tree: &mut UiTree, parent: UiNodeId) {
-    line(tree, parent, "AnimSel::instant", "Instant Cut → tick 0", CYAN);
+    events::animator_state(tree, state, parent, motion, width);
 }

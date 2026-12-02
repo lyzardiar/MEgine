@@ -1,0 +1,13 @@
+(
+    version: 1,
+    name: "CombatIdle", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Loop,
+    tracks: [
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (0.0, 0.0)), (tick: 30, value: (48.0, 24.0)), (tick: 60, value: (0.0, 0.0))])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "onIdleBegin", param: None),
+        (tick: 15, slot: 0, function: "onIdleBreath", param: None),
+        (tick: 30, slot: 0, function: "onIdleExitReady", param: None),
+        (tick: 45, slot: 0, function: "onIdleLate", param: None),
+    ],
+)

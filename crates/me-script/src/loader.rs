@@ -67,7 +67,11 @@ impl StackFrameMapper for Arc<dyn ScriptSourceLoader> {
 pub struct RawJsSourceLoader {
     root: PathBuf,
     indexed: ScriptAssetIndex,
+    event_methods: std::sync::Mutex<event_methods::Cache>,
 }
+
+#[path = "loader/event_methods.rs"]
+mod event_methods;
 
 impl RawJsSourceLoader {
     pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
@@ -77,7 +81,7 @@ impl RawJsSourceLoader {
         }
         let indexed = ScriptAssetIndex::scan(&root)
             .map_err(|error| missing(&project_root.to_string_lossy(), format!("cannot index project scripts: {error}")))?;
-        Ok(Self { root, indexed })
+        Ok(Self { root, indexed, event_methods: Default::default() })
     }
 
     fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<(PathBuf, String), ScriptError> {

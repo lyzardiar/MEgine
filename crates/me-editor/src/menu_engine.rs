@@ -110,7 +110,14 @@ pub fn menu_popover(
         (win[1] - h - 28.0).max(4.0)
     };
 
-    let (menu, active_sub) = spawn_menu_card(tree, state, "ActivePopoverMenu", [x, y, w, h], entries, 0);
+    let card = if state.open_menu == crate::state::OpenMenu::CanvasPicker {
+        match state.canvas_picker.as_deref() {
+            Some("Btn_Tl2dPickEventFunc") => "Popover_Tl2dEventMethodPicker",
+            Some("Btn_Tl2dEventClusterBtn") => "Popover_Tl2dSameTickList",
+            _ => "ActivePopoverMenu",
+        }
+    } else { "ActivePopoverMenu" };
+    let (menu, active_sub) = spawn_menu_card(tree, state, card, [x, y, w, h], entries, 0);
     tree.add_child(root, menu);
 
     if let Some((sub_y, children)) = active_sub {

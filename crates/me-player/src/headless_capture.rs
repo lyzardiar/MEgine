@@ -36,6 +36,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             me_scene::particle_collision_evidence::enable(&mut app.world);
         }
         let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
+        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
         begin_play_camera_follow_2d(&mut app.world);
         if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))

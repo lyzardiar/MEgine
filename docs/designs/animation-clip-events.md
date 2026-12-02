@@ -79,14 +79,14 @@ events: [
 
 ### 1.3 严格保存校验与容错加载去重契约
 
-单条事件按固定 6 步优先级校验首个错误：`TickOutOfBounds`（`tick > duration_ticks`）$\to$ `EmptyFunction` $\to$ `FunctionTooLong`（`> 64 B`）$\to$ `InvalidFunctionIdentifier` $\to$ `NonFiniteFloat` $\to$ `StringParamTooLong`（`> 256 B`）：
+单条事件按固定 7 步优先级校验首个错误：`TickOutOfBounds`（`tick > duration_ticks`）$\to$ `EmptyFunction` $\to$ `FunctionTooLong`（`> 64 B`）$\to$ `InvalidFunctionIdentifier` $\to$ `ReservedFunction`（`fields` 或脚本生命周期／系统钩子名）$\to$ `NonFiniteFloat` $\to$ `StringParamTooLong`（`> 256 B`）：
 1. **严格保存（`validate` / `to_ron`）**：先校验头部与 `tracks`，再逐条校验 `events` 及总数 `<= 1024`（超限报 `TooManyEvents { limit: 1024 }`）；任一项失败立即返回 `Err(ClipError2D::InvalidEvent)` 拒绝覆写磁盘文件；通过后在克隆副本稳定排序并归零 `-0.0` 写出。
 2. **容错加载（`from_ron`）**：头部与 RON 语法合法时，单条非法事件或超 `1024` 溢出事件被跳过且**绝不影响有效 `tracks` 与其余合法事件的加载**（非法事件不占用 `1024` 有效配额）。加载诊断 `ClipEventDiagnostic2D` 在单份剪辑内按 `(slot, tick, function_preview_64b, reason)`（以及单桶 `TooManyEvents`）聚合累加 `skipped_count`，最后对保留事件按 `tick` 执行稳定升序排序。
 
 ### 1.4 旧资产兼容与三端构建打包规则
 
 1. **历史资产与场景零迁移兼容**：
-   - 既有无 `events` 的 `version: 1` `*.anim2d.ron` 直接解码为 `events: []`，零告警；无修改重存保持逐字节零差异，`.anim2d.ron.meta` 的 `AssetGuid` 永不重写。
+   - 既有无 `events` 的 `version: 1` `*.anim2d.ron` 直接解码为 `events: []`，零告警；无修改保存保留原字节（含手写格式和注释），规范格式的旧片段往返序列化保持逐字节零差异，`.anim2d.ron.meta` 的 `AssetGuid` 永不重写。
    - 旧 3D `.timeline.ron`、3D／2D `.controller.ron` 保持原结构零变更；事件存于剪辑资产内且复用现有 `bindings`，**`SCENE_SCHEMA_VERSION` 与 `MSCENE*` 魔数零递增**。
 2. **`me-cli build` 三端（Windows / WebGPU / Android APK）闭包与预检**：
    - 扫描启用场景内 `AnimationPlayer2D` 引用的 `Timeline(ClipRef)` 与 `Animator(ControllerRef)` 可达状态的全部 `*.anim2d.ron(.meta)`、`*.controller.ron(.meta)` 及 `clip.sprite_frames()` 纹理闭包，原样打入目标包（WebGPU 同步登记 `mengine-web-manifest.json` 的字节数与 `blake3`，Android 写入 `assets/mengine/` 并登记 `asset-index.ron`）。
@@ -242,11 +242,28 @@ AnimEventSummary2D steps=<u64> dispatched=<u64> slot_commits=<u64> slot_rollback
 | **(4) 停火与显式重播**<br/>`OnceReplay.mscene.ron` | `F0..F90` / `F0..F160` | 首轮 `F0..F60` 派发 `5` 次；**`F61..F90` 钳制停火派发 `0` 次**；`F91` 阶段 1 调用 `replayAnimation` 当步触发 `onClipStart` 并推进至 `1.0`，随后 `F105: Window->Weight`、`F120: Pulse`、`F150: Tail`、`F151..F160` 再次停火。 | `F90`: `steps=90 dispatched=5`<br/>`F160`: `steps=160 dispatched=10 slot_commits=10 slot_rollbacks=0 skipped=0 warnings=0` |
 | **(5) 暂停与 `speed=0`**<br/>`PauseResume.mscene.ron` | `F0..F30` / `F0..F80` | `ZeroSpeedActor(speed=0)` 全程 **`0` 次**；`PlayerHost` 在 `F15` 的 `onComboWindow` 置 `Paused`，同刻度 `onComboWeight` 正常完成（累计 `3` 次），**`F16..F30` 冻结 `0` 次**，`F31` 恢复后不重触 `0/15`，顺延至 `F45: Pulse`、`F75: Tail`。 | `F30`: `steps=30 dispatched=3`<br/>`F80`: `steps=80 dispatched=5 slot_commits=5 slot_rollbacks=0 skipped=0 warnings=0` |
 | **(6) 编辑预览拖动**<br/>`ForwardOnce.mscene.ron`（Edit） | 正向／反向／往返 Scrub + 局部预览 2 圈 | 视口姿态与 `CursorHit` 旗帜正常刷新，`PendingAnimationEvents2D` 长度恒为 `0`，**JS 回调触发严格 `0` 次**，`Status_EventText == "Edit:Ready"`，`scene_dirty == false`。 | Edit 态零 `AnimEvent*2D` 派发 |
-| **(7) Animator 硬切**<br/>`AnimatorSwitch.mscene.ron` | `F0..F70` | `F0: Idle/onIdleBegin`；`F15: Idle/onIdleBreath`；**`F30` 命中 `exit_time=0.5`：先 `Idle/onIdleExitReady(tick=30)` 后 `Attack/onAttackStart(tick=0)`**（`onIdleLate(45)` 永不触发，`HudBanner` 归还基准 `(0,0)`）；`F42: Attack/onAttackHit(25)`；`F60: Attack/onAttackEnd`；`F61..F70` 停火 `0` 次。（条件硬切 `G1` 分支在 `F30` 仅触发 `onAttackStart`）。 | `steps=70 dispatched=6 slot_commits=6 slot_rollbacks=0 skipped=0 warnings=0` |
-| **(8) 目标失效去重**<br/>`InvalidTargets.mscene.ron` | `F0..F95`（3 圈半） | 健康槽在 `F0(1), F30(2,3), F60(4,5), F90(6,7)` 正常派发 `7` 次；第 0 圈 `F10/F15/F20/F25(×2)` 首次命中 5 类失效输出 `warn_seq=1..5`；**第 1、2 圈重复命中 10 次全部静默跳过（新增告警 `0` 条）**，`SpriteFrame` 正常切帧。 | `steps=95 dispatched=7 slot_commits=7 slot_rollbacks=0 skipped=15 warnings=5` |
+| **(7) Animator 硬切**<br/>`AnimatorSwitch.mscene.ron` | `F0..F70` | `F0: Idle/onIdleBegin`；`F15: Idle/onIdleBreath`；**`F30` 命中 `exit_time=0.5`：先 `Idle/onIdleExitReady(tick=30)` 后 `Attack/onAttackStart(tick=0)`**（`onIdleLate(45)` 永不触发，`HudBanner` 归还基准 `(0,0)`）；`F42: Attack/onAttackHit(tick=12)`；`F60: Attack/onAttackEnd`；`F61..F70` 停火 `0` 次。（条件硬切 `G1` 分支在 `F30` 仅触发 `onAttackStart`）。 | G2：`steps=70 dispatched=6 slot_commits=6 slot_rollbacks=0 skipped=0 warnings=0`；G1：`steps=70 dispatched=5 slot_commits=5 slot_rollbacks=0 skipped=0 warnings=0` |
+| **(8) 目标失效去重**<br/>`InvalidTargets.mscene.ron` | `F0..F95`（3 圈又 5 刻度） | 健康槽在 `F0(1), F30(2,3), F60(4,5), F90(6,7)` 正常派发 `7` 次；第 0 圈 `F10/F15/F20/F25(×2)` 首次命中 5 类失效输出 `warn_seq=1..5`；**第 1、2 圈重复命中 10 次全部静默跳过（新增告警 `0` 条）**，`SpriteFrame` 正常切帧。 | `steps=95 dispatched=7 slot_commits=7 slot_rollbacks=0 skipped=15 warnings=5` |
 | **(9) 单槽故障隔离**<br/>`FaultIsolation.mscene.ron` | `F0..F60`（2 圈） | `F15`: `slots[0]` 抛错触发 **`ROLLBACK ops=2`**（`Guard_StatusText` 保持 `"Guard:CleanInit"`、坐标保持 `(0,0,0)`，记 `1` 条 `ERR` 并熔断 `slots[0]`），同实体 `slots[1]` **`COMMIT ops=1`** 更新 `"Slot1:OK#1@T15:impact"`；`F20` 触发 `onBannerFollowUp`；第 2 圈 `F45` 跳过已熔断 `slots[0]`（**`0` 条新 `ERR`**）并执行 `slots[1]` `#2`；全程 Sprite／UiImage 轨道 100% 生效。 | `steps=60 dispatched=4 slot_commits=4 slot_rollbacks=1 skipped=0 warnings=0` |
 
 ### 5.4 双端无窗口验证规程与零残留清理契约
 
 1. **Editor 自动验收入口 `--nographics --verify-animation-events <out_dir>`**：在隔离临时目录依次验证 Timeline 事件增删／同刻度重排／非覆盖拖移单笔撤销、场景 `(6)` Scrub 零触发、场景 `(1)`～`(5)` 与 `(7)`～`(9)` 的追踪日志导出、`Stop` 快照与双域脏标 100% 恢复，以及连续两轮 `Play -> F15 -> Stop` 下熔断槽重建恢复。
-2. **双端逐行对账与强制自清理**：批次验证脚本调用 `me-player --headless-capture` 跑完上述全部帧点，提取双端 `AnimEvent(Slot|Warn|Summary)?2D` 行执行 `Compare-Object -SyncWindow 0` 逐行零差异断言；所有临时工程副本、日志与 PNG 置于临时隔离目录并在 PowerShell `try ... finally` 块中强制清理进程与目录，严禁污染 `docs/` 或残留编译／烘焙缓存。
+2. **双端逐行对账与强制自清理**：批次验证脚本调用 `me-player --headless-capture` 跑完上述全部帧点，提取双端 `AnimEvent(Slot|Warn|Summary)?2D` 行，比较条数和每个索引的原行，任意漏行、增行、换序或计数差均非零退出；所有临时工程副本、日志与 PNG 置于临时隔离目录并在 PowerShell `try ... finally` 块中强制清理进程与目录，严禁污染 `docs/` 或残留编译／烘焙缓存。
+
+### 5.5 当前入口与执行交接（`task_9a7780a9`）
+
+核验基线 `rewrite/v2@746624d`。共用 §1～5 和 [UE §5](animation-clip-events-ue.md)。九类场景包括 (3A)、(3B) 两组独立速度夹具，(6) 复用 `ForwardOnce` 在 Editor Edit 态验收。固定候选汇合下列交付。
+
+| 交付 | 复用入口与边界 |
+| --- | --- |
+| 片段、共享运行时与脚本 | 在 `crates/me-anim/src/anim2d/{asset,playback}.rs` 扩展 v1 可选事件与纯扫掠，沿用现有时钟及排序。`crates/me-scene/src/animation_2d/runtime.rs` 的固定步已排在 `ScriptPhysicsEvents` 后，复用 `scene_preorder`、`AnimationPlayer2D.bindings` 和姿态发布。完成本步姿态后释放运行时借用再向脚本派发。脚本接收复用 `me-script` 单槽 `Invocation`、`VmRuntime` 的 `this`、同步检查及熔断。保留名校验使用共同纯规则，和 `Hook::ALL` 一致，片段解析与验收无需脚本 VM。 |
+| F0 与 Edit 预览 | Editor `scene_ops.rs` 的 Play 启动和 Player `main.rs`／`presentation.rs` 将 F0 派发接到脚本会话就绪、Clip 加载且姿态发布之后，首个输入或渲染之前。每次会话仅执行一次、不推进固定步。普通 `AnimationRuntime2D::refresh`、资源重建、捕获和 Timeline 局部预览没有派发权限。 |
+| Timeline 与原生交互 | `crates/me-editor/src/timeline_2d_{panel,actions}` 延用 Clip 文档历史和预览覆盖，Inspector 绑定延用场景事务。两类历史独立。可先以 §1.2 字段与 §5.3 真值准备事件布局和控件断言，汇合后验证实际绑定、保存与 Play／Stop。方法候选只使用可静态取得的脚本信息，Edit 预览和拾取器均无需实例化用户脚本。 |
+| 夹具与载荷 | 夹具资产与侧车按 §5.1 并行准备。CLI 依 §1.4 复用 `AnimationAssets2D` 的可达 Clip 规则和现有构建收集入口，核对独立片段、控制器间接引用、Sprite 和侧车的产物闭包。缺失或整体损坏资产阻断出包，单条可恢复事件或未绑定槽允许出包。 |
+
+### 5.6 固定候选判据与旧档控制组
+
+- **旧资产。** 既有 `.anim2d.ron` 加载出空事件、零事件告警，无修改的保存保留原文件与侧车字节。已有 2D／3D Controller、Timeline、场景和 `MSCENE24` 读写维持当前结果，功能本身不占用新场景版本。含合法语法和有效类型但业务校验失败的单条事件按 §1.3 容错；整体语法或类型解码失败仍按损坏资产处理。保留名在保存时拒绝，在容错加载时隔离，运行时保留防御性拦截。
+- **双端机器验收。** 同一固定 Release Editor／Player 在 §5.3 各帧点核对有序事件、槽位提交／回滚、跳过与告警。日志使用稳定实体 ID，按序逐项对账。G1 用隔离副本只保留条件转移，在 F30 启用 `ForceAttack`，避免与 G2 的转移优先级互相影响。追加同刻度多标记、跨播放器、状态切换与 64 条截断控制组，确认游标前移、下一步无补发。预览零派发、零 VM 调用、零作者写入，单独在 Editor Edit 验收。有效回调必须读到本步已发布姿态。
+- **Editor 交互与打包。** Editor 的 `--nographics --verify-animation-events` 输出 UE-AE-01～06 的真实控件和事务结果；视觉走查复用同一 Editor 及九类事件回执。符合 §1.4 时，固定 CLI 输出 Windows／WebGPU／Android 载荷证据，分别标注构建、闭包和原生运行的实际覆盖。回执留在 `tmp/docs-artifacts/testing-batches/animation-clip-events/`，摘要登记 `docs/testing-batches.md`。

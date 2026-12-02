@@ -96,7 +96,7 @@ impl Presentation {
         CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
-        AnimationRuntime2D::begin(&mut app.world, animations);
+        if !app.world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(&mut app.world, animations); }
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
         if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
         let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {

@@ -10,16 +10,32 @@ pub(crate) fn advance(state: &mut EditorState, dt: f32) {
     let Some(clip) = state.anim2d.documents.get(&preview.guid).map(|doc| &doc.value) else { return };
     let duration = clip.duration_ticks;
     let elapsed = preview.fraction + f64::from(dt.max(0.0)) * f64::from(clip.ticks_per_second);
-    let total = preview.tick + elapsed.floor() as u32;
+    let total = preview.tick.saturating_add(elapsed.floor() as u32);
+    let tick = if clip.wrap_mode == WrapMode2D::Loop { total % duration } else { total.min(duration) };
+    let now = std::time::Instant::now();
+    if state.anim2d.preview_event_until.is_none_or(|until| until <= now) {
+        state.anim2d.preview_event_tick = None;
+        state.anim2d.preview_event_until = None;
+    }
+    if total > preview.tick {
+        let split = clip.events.partition_point(|event| event.tick <= tick);
+        let last = clip.events[..split].last().filter(|event| total >= duration && clip.wrap_mode == WrapMode2D::Loop || event.tick > preview.tick)
+            .or_else(|| clip.events.last().filter(|_| total >= duration && clip.wrap_mode == WrapMode2D::Loop));
+        if let Some(event) = last {
+            state.anim2d.preview_event_tick = Some(event.tick);
+            state.anim2d.preview_event_until = Some(now + std::time::Duration::from_millis(180));
+        }
+    }
     let preview = state.anim2d.preview.as_mut().unwrap();
     preview.fraction = elapsed.fract();
-    preview.tick = if clip.wrap_mode == WrapMode2D::Loop { total % duration } else { total.min(duration) };
+    preview.tick = tick;
     preview.playing = clip.wrap_mode == WrapMode2D::Loop || total < duration;
     state.anim2d.cursor = preview.tick;
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
     state.anim2d.finish_key_edit_drag(true);
+    super::events::cancel_drag(state);
     state.anim2d.suspended = state.anim2d.preview.take();
     crate::inspector_skin2d::refresh_rigs(state, app);
     if app.world.query::<&AnimationPlayer2D>().iter(&app.world).next().is_none() { return; }
@@ -28,6 +44,7 @@ pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
         Ok(assets) => assets,
         Err(error) => { state.log("WARN", format!("Animation 2D: {error}")); return; }
     };
+    state.anim2d.runtime_clip = state.anim2d.active.as_ref().and_then(|reference| assets.clip(reference).ok()).cloned();
     let references = assets.sprite_references().iter().cloned().collect::<Vec<_>>();
     state.anim2d.source_revision = None;
     if let Some(result) = refresh_sources(state, references) {
@@ -48,6 +65,7 @@ pub(crate) fn end_play(state: &mut EditorState, ids: &HashMap<u64, Entity>) {
         Some(preview)
     });
     state.anim2d.runtime_tick = None;
+    state.anim2d.runtime_clip = None;
     if let Some(preview) = state.anim2d.preview { state.anim2d.cursor = preview.tick; }
     state.anim2d.logged.clear();
     state.anim2d.source_revision = None;

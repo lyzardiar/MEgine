@@ -197,6 +197,7 @@ pub(crate) struct Invocation {
 
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
+    pub fn operation_count(&self) -> usize { self.ops.len() }
 
     pub fn stage_pod(&mut self, bytes: &[u8]) -> Result<usize, crate::ScriptError> {
         use me_ecs::{OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM, SetPositionCommand, SetTransformCommand};
