@@ -18,8 +18,9 @@
 | Git 提交门禁 | 架构检查与资产完整性检查均通过，退出码 0。 |
 | `git merge-tree --write-tree HEAD agentcrew/task_18adf617` | 几何与探针均进入父分支后预检通过，退出码 0。 |
 | 首次 `cargo check --locked --offline -p me-physics --tests --message-format=short` | 退出码 101。测试探针的环顶点转换改为返回自有缓冲后，两处调用仍按可复制的引用使用，产生 3 条编译诊断。已修正为借用缓冲。 |
+| 同一单包命令复查 `ae7de2a` | 退出码 0，2.13 秒。运行时与测试目标完成类型检查。 |
 
-首检日志 `tmp/docs-artifacts/subtask_c139505b/check-initial.log` 的 SHA-256 为 `8fe524685463dff100e026593eb738f08c6993a1bbd54baab46dcf85fb2a49f0`。
+首检日志 `tmp/docs-artifacts/subtask_c139505b/check-initial.log` 的 SHA-256 为 `8fe524685463dff100e026593eb738f08c6993a1bbd54baab46dcf85fb2a49f0`。复查日志为同目录的 `check.log`，SHA-256 为 `339c185009cf46741b63273f56f8f1bb34c1e5387928f86224f9a5ebea153d8e`。
 
 ## 待批次验证
 
