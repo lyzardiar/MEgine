@@ -1,0 +1,24 @@
+(
+    schema_version: 33,
+    name: "B",
+    entities: [
+        (
+            stable_id: 10, name: "VariantUnit", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+        ),
+        (
+            stable_id: 11, name: "Graphic", tag: "BaseGraphic", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_image: Some((color: (1.0, 0.0, 0.0, 1.0), draw_mode: Simple, corner_radius: 0.0, raycast_target: false)),
+        ),
+        (
+            stable_id: 12, name: "InternalControl", tag: "", parent_id: Some(10), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_slider: Some((target_graphic: Entity(11))),
+            ui_navigation: Some((mode: None)),
+        ),
+    ],
+)

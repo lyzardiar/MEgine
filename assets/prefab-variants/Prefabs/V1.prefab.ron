@@ -1,0 +1,6 @@
+(
+    schema_version: 33,
+    name: "V1",
+    base: (guid: Some(((38, 216, 228, 6, 139, 29, 93, 29, 173, 159, 255, 170, 67, 227, 69, 115))), path: "assets/prefab-variants/Prefabs/B.prefab.ron"),
+    patches: [(source_entity_id: 11, fields: [(key: "ui_image.color", op: Set((0.0, 1.0, 0.0, 1.0)))])],
+)
