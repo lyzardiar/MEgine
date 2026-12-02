@@ -10,6 +10,7 @@ use crate::pbr_resources::{
 };
 use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
+use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
@@ -61,16 +62,71 @@ impl SceneRenderer {
     }
 
     /// Encode the 3D graph for the selected viewport. A stopped session skips the entire submit.
-    pub fn render_urp_with_debug(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, mut debug: Option<&mut dyn FrameDebug3d>) {
+    pub fn render_urp_with_debug(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, debug: Option<&mut dyn FrameDebug3d>) {
         if target.size.contains(&0) || debug.as_ref().is_some_and(|capture| capture.stopped()) {
             return;
         }
+        let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
+        self.encode_urp(scene, target, plan.as_ref(), debug);
+    }
+
+    /// Prepare this viewport's camera and selected submissions using the current resident meshes.
+    pub fn build_lod_view_plan(&self, scene: &ExtractedScene, size: [u32; 2], preview: Option<LodScenePreviewOverride>) -> LodViewPlan {
+        let resources = LodPlanResources { generation: Arc::clone(&self.frame_debug_resources), mesh_slots: self.meshes.len() };
+        plan_view(scene, size, self.gpu.device.limits().max_texture_dimension_2d, resources, preview, |id| {
+            self.meshes.get(id as usize).is_some_and(|mesh| mesh.vertex_count > 0 && mesh.index_count >= 3)
+                && self.mesh_skin_joint_count(id).is_none()
+        }, |id| self.lod_mesh_identity(id))
+    }
+
+    /// Replay prepared draws with their captured camera. Supply the matching scene snapshot for
+    /// its lights, materials and skin poses. An invalid resource generation or target is rejected.
+    pub fn render_urp_with_lod_plan(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: &LodViewPlan, debug: Option<&mut dyn FrameDebug3d>) -> bool {
+        if plan.target_size() != target.size || !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources) {
+            return false;
+        }
+        if !plan.is_suspended() && !debug.as_ref().is_some_and(|capture| capture.stopped()) {
+            self.encode_urp(scene, target, Some(plan), debug);
+        }
+        true
+    }
+
+    fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
+        // FNV-1a with explicit little-endian words gives stable values on all hosts.
+        let mut hash = 0xcbf29ce484222325_u64;
+        let mut update = |bytes: &[u8]| {
+            for &byte in bytes { hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3); }
+        };
+        let meta = &self.mesh_meta[id as usize];
+        if meta.is_builtin {
+            update(b"builtin\0");
+            update(meta.name.as_bytes());
+        } else if let Some(path) = meta.source_path.as_deref().filter(|path| !path.is_empty()) {
+            update(b"asset\0");
+            for byte in path.bytes() { update(&[if byte == b'\\' { b'/' } else { byte }]); }
+            update(b"\0");
+            update(meta.name.as_bytes());
+        } else {
+            update(b"geometry\0");
+            let mesh = &self.pick_meshes[id as usize];
+            update(&(mesh.positions.len() as u64).to_le_bytes());
+            for &position in &mesh.positions {
+                for axis in position { update(&axis.to_bits().to_le_bytes()); }
+            }
+            for &index in &mesh.indices { update(&index.to_le_bytes()); }
+        }
+        LodMeshIdentity(hash)
+    }
+
+    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>) {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
-        let solid_clear = scene.camera.clear_flags == CameraClearFlags::SolidColor;
-        let draw_count = scene.draws.len().min(MAX_DRAWS);
+        let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
+        let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor;
+        let draws = plan.map_or_else(|| &scene.draws[..scene.draws.len().min(MAX_DRAWS)], LodViewPlan::draws);
+        let draw_count = draws.len();
         let shadow_size = if self.gpu.caps.is_software {
             SHADOW_SIZE_SW
         } else {
@@ -81,11 +137,11 @@ impl SceneRenderer {
             color: Vec3::new(1.0, 0.96, 0.88),
             intensity: 3.0,
         });
-        let row2 = scene.camera.view.row(2);
+        let row2 = camera.view.row(2);
         let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
         let half_cfg = (urp.shadow_distance * 0.5).clamp(8.0, 60.0);
         let (shadow_center, shadow_half) = if draw_count > 12 {
-            (scene.camera.position + cam_forward * (half_cfg * 0.52), half_cfg)
+            (camera.position + cam_forward * (half_cfg * 0.52), half_cfg)
         } else {
             (Vec3::ZERO, half_cfg.min(16.0))
         };
@@ -106,14 +162,14 @@ impl SceneRenderer {
         // Select up to 8 strongest elevated local lights around the camera's look focus to cast
         // real 1024x1024 GPU shadows (works identically at street level AND from overhead angles!).
         let pt_count = scene.point_lights.len().min(MAX_LIGHTS);
-        let look_focus = scene.camera.position + cam_forward * 9.0;
+        let look_focus = camera.position + cam_forward * 9.0;
         let mut local_candidates: Vec<(f32, usize)> = Vec::new();
         for (idx, pl) in scene.point_lights[..pt_count].iter().enumerate() {
             if pl.intensity < 6.0 || pl.position.y < 1.2 {
                 continue;
             }
             let dist_focus = (pl.position - look_focus).length().max(0.5);
-            let to_cam = pl.position - scene.camera.position;
+            let to_cam = pl.position - camera.position;
             let cam_dist = to_cam.length().max(0.5);
             let in_front = to_cam.dot(cam_forward) / cam_dist;
             if dist_focus > 40.0 || (in_front < -0.35 && dist_focus > 16.0) {
@@ -161,7 +217,7 @@ impl SceneRenderer {
             );
         }
 
-        let view_proj_mat = scene.frame_projection([width, height], None).view_proj();
+        let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
         let inv_view_proj_mat = view_proj_mat.inverse();
 
         let env = &scene.env;
@@ -175,7 +231,7 @@ impl SceneRenderer {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
             light_vp: dir_light_vp,
-            camera_pos: scene.camera.position.extend(1.0).to_array(),
+            camera_pos: camera.position.extend(1.0).to_array(),
             dir_light_dir: dir_light.direction.extend(0.0).to_array(),
             dir_light_color: dir_light.color.extend(dir_light.intensity).to_array(),
             fog_color: fog_lin,
@@ -215,17 +271,18 @@ impl SceneRenderer {
             ],
             local_shadow_vp: local_vps,
             local_shadow_indices: local_indices,
-            clear_srgb: scene.camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
+            clear_srgb: camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         let mut gpu_objs = Vec::with_capacity(draw_count);
         let mut packets = Vec::with_capacity(draw_count);
+        let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         self.skin_palette.begin_view();
-        let preview = self.skin_meshes.begin_view(&scene.draws[..draw_count]);
-        for d in &scene.draws[..draw_count] {
+        let preview = self.skin_meshes.begin_view(draws);
+        for d in draws {
             let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
-            if let Some(&mesh) = self.meshes.get(d.mesh_id as usize) {
+            if let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) {
                 let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
                     vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
                 });
@@ -240,6 +297,7 @@ impl SceneRenderer {
                     tex_extra: d.tex_extra,
                     skin_info,
                 });
+                let lod = plan.and_then(|plan| plan.draw_source(d.entity));
                 packets.push(DrawPacket {
                     obj_idx,
                     entity: d.entity,
@@ -252,6 +310,8 @@ impl SceneRenderer {
                     cast_shadows: d.render_flags[2].round() as u8,
                     double_sided: d.tex_extra[3] > 0.5,
                     transparent: d.is_transparent(),
+                    color_visible: lod.is_none_or(|(_, visible)| visible),
+                    lod_source: lod.map(|(source, _)| source),
                 });
             }
         }
@@ -283,6 +343,8 @@ impl SceneRenderer {
         let bloom_mip_views = self.ensure_bloom_pyramid(width, height);
 
         let packets = Arc::new(packets);
+        let forward_packets = if packets.iter().all(|packet| packet.color_visible) { Arc::clone(&packets) }
+            else { Arc::new(packets.iter().copied().filter(|packet| packet.color_visible).collect()) };
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
         let half_w = (width / 2).max(16);
@@ -374,7 +436,7 @@ impl SceneRenderer {
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
-                draws: Arc::clone(&packets),
+                draws: packets,
                 shadow_id,
                 sun_shadows: scene.dir_light.is_some(),
                 local_shadow_ids,
@@ -387,11 +449,11 @@ impl SceneRenderer {
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
-                draws: packets,
+                draws: forward_packets,
                 shadow_id,
                 depth_id,
                 hdr_id,
-                clear: if solid_clear { [0.0; 4] } else { scene.camera.clear_color },
+                clear: if solid_clear { [0.0; 4] } else { camera.clear_color },
                 debug_mode: scene.debug_mode as u32,
             }),
             &forward_access,
