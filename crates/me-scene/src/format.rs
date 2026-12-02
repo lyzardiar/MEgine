@@ -5,6 +5,7 @@ use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
 #[cfg(test)]
 use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
+use crate::{UiOutline, UiShadow};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
@@ -73,6 +74,8 @@ use upgrade::upgrade_scene;
 #[cfg(test)]
 mod canvas_group_tests;
 #[cfg(test)]
+mod canvas_effects_tests;
+#[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
@@ -119,7 +122,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 30;
+pub const SCENE_SCHEMA_VERSION: u32 = 31;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -272,6 +275,10 @@ pub struct EntityRecord {
     pub ui_image: Option<SerializedUiImage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_text: Option<SerializedUiText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_shadow: Option<UiShadow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_outline: Option<UiOutline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_button: Option<SerializedUiButton>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -508,6 +515,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
+        ui_shadow: world.get::<UiShadow>(e).copied(),
+        ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
         collider_2d: world.get::<Collider2D>(e).copied(),

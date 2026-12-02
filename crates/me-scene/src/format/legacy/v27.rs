@@ -112,6 +112,8 @@ macro_rules! entity_v27 {
                     ui_toggle_group: self.ui_toggle_group,
                     ui_dropdown: self.ui_dropdown,
                     ui_canvas_group: self.ui_canvas_group,
+                    ui_shadow: None,
+                    ui_outline: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,

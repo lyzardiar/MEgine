@@ -116,6 +116,8 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_image);
     component!(ui_text);
+    component!(ui_shadow);
+    component!(ui_outline);
     component!(ui_button);
     component!(rigid_body_2d);
     component!(collider_2d);

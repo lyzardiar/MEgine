@@ -125,6 +125,8 @@ const CANVAS: &[Component] = &[
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)),
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target;),
+    super::graphic_effects::SHADOW,
+    super::graphic_effects::OUTLINE,
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
