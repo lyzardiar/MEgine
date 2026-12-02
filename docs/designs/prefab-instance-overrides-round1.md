@@ -30,6 +30,12 @@
 
 本轮核对了提交父链、主线与支线归档版本及 §4.1.1 的 GUID 真值。集成联编、候选打包和原生走查待派单执行。
 
+### Prefab Apply 退回复验准备（`task_6f20e776`）
+
+复核 `4eff489` 固定 Editor／Player、原夹具 ZIP 及 QA 回执指纹。普通路径和长路径两个独立工程均由固定 Editor 后台打开 `DualInstances`，退出 `0` 并返回 Editor Ready，各 8 个资产和侧车文件及工程清单指纹保持。首次解压长路径副本触及 Windows 路径长度限制。缩短工程父目录后通过，保留源文件及侧车字节和项目内 `154` 字符的路径。 [两个复验副本、命令与启动证据](../../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_6f20e776/producer-recheck/desktop-preflight.json)
+
+PF-AP-04～06 沿用同候选离屏回执。真实停靠、`200 px` 栏位中心命中、长路径可读性、键盘焦点环及外部窗口失焦后返焦均未执行。当前会话仅具备无头验收条件，实际 DPI、窗口及栏宽留待交互式 Windows 桌面采证。
+
 ## 原接续轮自测
 
 系统规格 §4.1.1 的四组 UUIDv5 路径、GUID 文本和 16 字节元组一致。`python -B scripts/generate-canvas-image-fill-fixture.py --check` 检查 12 个文件，`python -B scripts/verify-canvas-image-fill.py --self-test` 通过，两项均退出 `0`。历史 Canvas 回执 SHA-256 为 `02ad6e85f4f3fd48dbad399d04c72f113ab21af687fed56df20c75f3bf70cc61`，与台账一致。本轮完成接续大纲与静态核对，Prefab 集成、候选、打包 Player 实测和原生走查待执行。
