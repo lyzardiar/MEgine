@@ -216,11 +216,13 @@ impl CanvasPreview {
                 }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
                 if !show_camera_planes {
+                    let mut image_ghosts = Vec::new();
                     if state.scene_is_2d && !state.scene_mask_clip {
                         self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives);
+                        crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, &mut app.world, &mut resources, resolve, primitives, &mut image_ghosts);
                     }
                     self.scene_runtime.append_primitives(&app.world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    primitives.extend(image_ghosts);
                 } else {
                     // Build the World/Overlay stream separately so Camera falls between both bands.
                     let mut without_camera_planes = authoring;

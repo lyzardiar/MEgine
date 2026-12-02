@@ -85,6 +85,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let id = state.hovered.as_str();
     let tip = if id == "Btn_SceneToggleMaskClip" {
         "Mask Clip · Toggle 25% overflow preview".into()
+    } else if id == crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE {
+        "Mask Aperture · Show pass-through and the Scene ray probe (Alt+M)".into()
     } else if id == crate::canvas_nav_actions::FLOW {
         "Nav Flow · Show Canvas navigation in Scene 2D".into()
     } else if let Some(slot) = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()) {

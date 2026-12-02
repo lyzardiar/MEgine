@@ -235,6 +235,7 @@ impl EditorState {
                 self.create_canvas_control(app, command != "Menu_CreateUiInputField", auto_fit);
             }
             "Btn_SceneToggleMaskClip" => self.scene_mask_clip = !self.scene_mask_clip,
+            crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE => return crate::viewport_tabs::canvas_image_mask_gizmos::toggle(self),
             _ => return standard_controls::handle_command(command, self, app),
         }
         true
@@ -343,8 +344,8 @@ impl EditorState {
     }
 }
 
-pub(crate) fn rgba(hex: u32) -> [f32; 4] {
-    [24, 16, 8, 0].map(|shift| ((hex >> shift) & 255) as f32 / 255.0)
+pub(crate) const fn rgba(hex: u32) -> [f32; 4] {
+    [((hex >> 24) & 255) as f32 / 255.0, ((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
 }
 
 fn control_node(name: &str, parent: Parent, rect: RectTransform, mut components: Vec<Edit>) -> CanvasSpawn {

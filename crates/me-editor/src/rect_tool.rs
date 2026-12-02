@@ -113,9 +113,16 @@ pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &
         accepts(node.entity) && visible(state, node.entity)
             && (node.entity != node.canvas || world.get::<UiCanvas>(node.entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace))
             && scene_cursor(scene_camera_plane(world, frame, node.canvas, state.scene_is_2d), cursor).is_some_and(|(cursor, depth)| {
-                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas)))
+                depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect
+                    && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas) || author_mask_pick(state, world, frame, node)))
             })
     }).map(|node| node.entity)
+}
+
+fn author_mask_pick(state: &EditorState, world: &me_ecs::World, frame: &CanvasFrame, node: &me_ui_bridge::CanvasNode) -> bool {
+    state.scene_is_2d && frame.view().is_some_and(|view| view.id == 0) && (world.get::<me_scene::UiMask>(node.entity).is_some()
+        || state.selected == Some(node.entity) && frame.clipped_out(node.entity)
+            && crate::viewport_tabs::canvas_image_mask_gizmos::raster::has_image_mask_parent(world, node.entity, node.canvas))
 }
 
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {
@@ -499,7 +506,8 @@ fn projected_handle_at(projected: GuideProjection<'_>, cursor: Vec2, world_root:
     }
     if world_root || control.is_some() || projected.fitted_edges().any(|(_, _, point, _)| point.distance(cursor) <= 5.0) { return None; }
     let (cursor, depth) = scene_cursor(camera_plane, cursor.to_array())?;
-    (depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas)))).then_some(RectHandle::Move)
+    (depth && frame.window_to_local(node.entity, cursor).is_some_and(|point| point.in_view && point.in_frustum && point.in_rect
+        && (point.in_clip || mask_preview_allows(state, world, node.entity, node.canvas) || author_mask_pick(state, world, frame, node)))).then_some(RectHandle::Move)
 }
 
 fn draw_handle(tree: &mut UiTree, parent: UiNodeId, p: Vec2) {

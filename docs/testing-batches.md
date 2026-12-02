@@ -28632,3 +28632,13 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - `assets/particles-2d-collision/` 交付三份场景、固定 GUID 侧车、跨块瓦片及 CPU／像素真值。空曲线字面会触发既有保存校验，夹具省略曲线字段并使用恒定单位默认曲线。SeamTilemap 通过父 Grid 放置，保留瓦片本地单位矩阵和规格中的世界坐标。T5b 由验收入口在隔离工程改预算为 3。
 - Debug 定向验证覆盖六项物理扫掠、29 项 VFX、132 项归档、五项事务和两项层级调度。两端离屏实测使用 AMD Radeon RX 6800 XT／Vulkan，五组 F0～F2 的 CPU 轨迹通过，五张 F2 抓帧全帧 RGBA 最大通道差均为 0。Editor 两轮各 32 个检查点，复跑轨迹及像素一致。T5 F2 为 4 查、2 命中、2 跳过、0 钳制，F3 触顶且无降级。T5b F2 为 3 查、2 命中、2 跳过、1 钳制，ordinal 1 停在 x=0.3999，vx=-30。
 - 命令、退出码、首轮失败、指纹及 Debug 取证见 `tmp/docs-artifacts/testing-batches/particles-2d-collision/task_4c0ace14/`。`scripts/verify-particles-2d-collision.ps1` 以冻结的 Editor、Player 和旧基线两端抓帧目录为输入，执行固定步回放和 `assets/particles-2d-collision/verify.py` 硬门禁。正式同源 Release 双端与旧基线全帧零差交 `task_a98d2be4`，同候选原生走查交 `task_7609bf88`。
+
+## Scene 2D 遮罩孔径与同源命中探针（`subtask_8cf2ad18`）
+
+- 基于包含签收点 `6545a06` 的 `84a0a54`。 `crates/me-editor/src/canvas_image_mask_gizmos.rs` 接入 Scene 有向框、保比例内接框及状态、双区斜纹和探针读数。 `canvas_image_mask_raster.rs` 按目标像素中心分类，并合并不相交的连续区域。 `crates/me-ui-bridge/src/canvas_mask.rs` 和 `crates/me-ui/src/image_mask.rs` 提供帧内同源阈值、纹素坐标及原始 Alpha 字节。
+- `crates/me-editor/src/viewport_tabs.rs` 将三档孔径按钮紧邻 Mask Clip。瞬态字段为 `state.tools.scene_mask_aperture_preview`，默认关闭。主程序在 `keyboard.rs` 的 Scene 快捷键分发中于按下时调用 `crate::viewport_tabs::canvas_image_mask_gizmos::shortcut(state, code, repeat, alt_only) -> bool`，沿用物理键释放抑制。探针入口为同模块 `probe_mask_ray(&CanvasFrame, &World, CanvasMaskSampler<'_>, [f32; 2]) -> MaskRayProbe`，第三参数由 `frame.image_mask_sampler()` 提供，坐标使用该帧的窗口坐标。
+- `crates/me-editor/src/{rect_tool,canvas_preview,canvas_clip_ghost}.rs` 接作者矩形拾取与拖动，并把 25% 虚影限制在拒绝域。旁路布局保留作者 `UiMask` 字段。重点复验同实体多遮罩、可见域像素保真、Scene 输入热区及 Game 零叠层。
+- 本单复现命令为 `cargo test --locked -q -p me-editor image_mask_scene_ -- --nocapture`。用例位于 `crates/me-editor/src/canvas_image_mask_gizmos_tests.rs`，临时工程位于 `tmp/docs-artifacts/canvas-image-mask/`，像素在内存中对账。
+- Editor Debug 定向 3 通过、0 失败。五个正式坐标的 Scene 探针与真实 Canvas Press／Release 赢家一致。隐藏与断链宿主可直接拾取，隐藏宿主可拖动并单步撤销。四个放行区域共 115,636 像素零通道差，三个拒绝点可见虚影，Game 全帧最大通道差 0 LSB。另核对三档工具栏命中、Alt+M 处理器、双区 UI 命名与矩形 Mask Clip 回归。
+- 共享 Alpha 采样 `cargo test --locked -q -p me-ui --lib image_mask::tests` 4 通过、0 失败。
+- **待集成批次验证。** 主程序汇总键盘入口后，在同源 Release 候选复验 Alt+M 完整按键分发、IM-03／11 及 Player 对照，沿 `task_3f81d152` 矩阵执行。

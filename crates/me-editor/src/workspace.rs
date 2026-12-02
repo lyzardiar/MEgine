@@ -162,6 +162,7 @@ pub fn build_editor_ui_tree(
     {
         tree.compute_layout(width, height);
     }
+    if crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state) { tree.compute_layout(width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);

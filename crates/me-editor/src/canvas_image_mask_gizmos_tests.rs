@@ -1,0 +1,165 @@
+use super::*;
+use crate::{compositor::EditorCompositor, workspace::find_rect};
+use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
+use me_render::{CanvasDraw, RenderPipelineAsset};
+use me_scene::RectTransform;
+use me_ui::paint::{PaintOutput, ViewportSlotRect};
+use me_ui_bridge::{CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, PointerAction, MOUSE_POINTER_ID};
+use std::path::{Path, PathBuf};
+
+const SIZE: [u32; 2] = [1280, 720];
+const VIEW: UiRect = UiRect { x: 0.0, y: 0.0, width: SIZE[0] as f32, height: SIZE[1] as f32 };
+const PACK: &str = "assets/canvas-image-mask";
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+fn setup() -> (Project, App, EditorState, EditorCompositor) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let project = Project(root.join("tmp/docs-artifacts/canvas-image-mask").join(format!("scene-probe-{}-{stamp}", std::process::id())));
+    crate::headless_canvas::copy_fixture(&root.join(PACK), &project.0.join(PACK)).unwrap();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let compositor = EditorCompositor::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut app = crate::build_editor_app(true);
+    app.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
+    let mut state = EditorState::for_project(project.0.clone(), project.0.join("assets"));
+    state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
+    app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
+    state.scene_is_2d = true;
+    state.show_grid = false;
+    state.cam_target = me_base::Vec3::ZERO;
+    state.cam_distance = state.canvas_reference(&mut app.world).window_slot.height * (0.005 / 0.45);
+    (project, app, state, compositor)
+}
+
+fn capture(compositor: &mut EditorCompositor, app: &mut App, state: &mut EditorState, view_id: u32) -> Vec<u8> {
+    let mut paint = PaintOutput::default();
+    paint.viewports.push(ViewportSlotRect { view_id, rect: VIEW });
+    let (scene, _, game) = compositor.prepare_views(app, state, &paint);
+    let (scene, w, h) = if view_id == 0 { scene } else { game }.unwrap();
+    assert_eq!([w, h], SIZE);
+    let canvas = CanvasDraw { primitives: compositor.canvas.primitives(view_id), glyph_atlas: Some(&compositor.canvas_atlas) };
+    compositor.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas).unwrap().0
+}
+
+fn pixel(data: &[u8], [x, y]: [u32; 2]) -> [u8; 4] {
+    let offset = ((y * SIZE[0] + x) * 4) as usize;
+    data[offset..offset + 4].try_into().unwrap()
+}
+
+#[test]
+fn image_mask_scene_fixture_probe_pick_and_ghost() {
+    use me_platform::MouseButton::Left;
+    let (_project, mut app, mut state, mut compositor) = setup();
+    let game_before = capture(&mut compositor, &mut app, &mut state, 2);
+    let scene_before = capture(&mut compositor, &mut app, &mut state, 0);
+    let frame = crate::rect_tool::viewport_frame(&mut app, VIEW, &state);
+    let game_view = CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut app.world);
+    runtime.layout_frame(&mut app.world, game_view);
+    for (cursor, expected, verdict) in [
+        ([176.0, 176.0], "Btn_UnderHole", "Pass-through Hole"),
+        ([112.0, 176.0], "Btn_MaskedA1", "Pass"),
+        ([400.0, 176.0], "Btn_UnderBandA2", "Pass-through Cutoff"),
+        ([256.0, 456.0], "Btn_UnderNestC", "Pass-through"),
+        ([800.0, 528.0], "Btn_SafeUnderMissing", "Fail-Closed Pass-through (Missing Slice #9999)"),
+    ] {
+        let probe = probe_mask_ray(&frame, &app.world, frame.image_mask_sampler(), cursor);
+        let hit = probe.hit.unwrap();
+        let winner = hit.button.unwrap_or(hit.entity);
+        assert_eq!(name(&app.world, winner), expected, "{cursor:?} {probe:?}");
+        assert!(probe.verdict.starts_with(verdict), "{cursor:?} {probe:?}");
+        for action in [PointerAction::Press(Left), PointerAction::Release(Left)] {
+            let result = runtime.route_pointer(&mut app.world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position: Some(cursor), time: 1 });
+            assert_eq!(result.hit.map(|hit| hit.entity), Some(hit.entity));
+        }
+        if cursor == [400.0, 176.0] { assert!(probe.detail.contains("u8=102"), "{probe:?}"); }
+        if cursor == [256.0, 456.0] { assert_eq!(probe.detail.matches(" · ").count(), 4, "{probe:?}"); }
+    }
+
+    let position = [568.0, 176.0];
+    let hidden = crate::rect_tool::pick(&mut app, &state, position, VIEW).unwrap();
+    assert_eq!(name(&app.world, hidden), "Mask_HideGraphic");
+    let broken = crate::rect_tool::pick(&mut app, &state, [800.0, 528.0], VIEW).unwrap();
+    assert_eq!(name(&app.world, broken), "Mask_MissingSlice");
+    state.select_entity(Some(hidden), &app);
+    state.set_rect_tool(true);
+    state.show_gizmos = true;
+    let before = *app.world.get::<RectTransform>(hidden).unwrap();
+    let drag = crate::rect_tool::begin(&mut app, &state, position, VIEW).expect("hidden mask author drag");
+    crate::rect_tool::update(&drag, [580.0, 182.0], false, false, &mut app);
+    crate::rect_tool::finish(drag, &mut state, &mut app);
+    assert_ne!(*app.world.get::<RectTransform>(hidden).unwrap(), before);
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(*app.world.get::<RectTransform>(hidden).unwrap(), before);
+
+    state.tools.scene_mask_aperture_preview = true;
+    state.scene_mask_clip = false;
+    let scene_ghost = capture(&mut compositor, &mut app, &mut state, 0);
+    let game_after = capture(&mut compositor, &mut app, &mut state, 2);
+    for point in [[112, 176], [256, 536], [568, 176]] { assert_eq!(pixel(&scene_before, point), pixel(&scene_ghost, point), "{point:?}"); }
+    for point in [[176, 176], [400, 176], [800, 528]] { assert_ne!(pixel(&scene_before, point), pixel(&scene_ghost, point), "{point:?}"); }
+    assert_eq!(game_before.len(), game_after.len());
+    let game_max = game_before.iter().zip(&game_after).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+    assert_eq!(game_max, 0, "maximum Game channel delta");
+    let mut unchanged = 0;
+    for node in frame.nodes.iter().filter(|node| matches!(name(&app.world, node.entity), "Btn_MaskedA1" | "Btn_MaskedA2" | "Btn_DeepTarget" | "Btn_RotClippedSquare")) {
+        let [l, t, r, b] = raster::pixel_rect(&frame, node.target_rect).unwrap();
+        for y in t..b {
+            for x in l..r {
+                if frame.window_to_local(node.entity, raster::target_point(x, y)).is_some_and(|p| p.in_view && p.in_frustum && p.in_rect && p.in_clip) {
+                    assert_eq!(pixel(&scene_before, [x, y]), pixel(&scene_ghost, [x, y]), "visible sample [{x}, {y}]");
+                    unchanged += 1;
+                }
+            }
+        }
+    }
+    assert!(unchanged > 0);
+
+    let mut tree = UiTree::new();
+    let root = tree.spawn("root", WidgetKind::Panel, UiStyle { width: Some(640.0), height: Some(480.0), ..Default::default() });
+    tree.set_root(root);
+    let scene = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() }, UiStyle { width: Some(640.0), height: Some(360.0), ..Default::default() });
+    tree.add_child(root, scene);
+    tree.compute_layout(640.0, 480.0);
+    state.hovered = "scene_view".into();
+    state.camera_follow_gizmo.cursor = [88.0, 88.0];
+    assert!(attach(&mut tree, &mut app, &state));
+    for id in ["im_local_quad", "im_pass", "im_hole_hatch", "im_threshold", "im_probe_cross", "im_ray_probe::Verdict", "im_ray_probe::Detail", "im_aperture_legend"] {
+        assert!(tree.iter().any(|(_, node)| node.name == format!("scene_view::{id}")), "{id}");
+    }
+    assert!(tree.iter().filter(|(_, node)| node.name.starts_with("scene_view::im_")).all(|(_, node)| node.style.corner_radius == 0.0));
+    eprintln!("IM Scene fixture: five runtime winners, hidden/closed author pick and undo, {unchanged} visible pixels zero LSB, three ghost points, Game zero LSB");
+}
+
+#[test]
+fn image_mask_scene_toolbar_and_hotkey_contract() {
+    use winit::keyboard::KeyCode::KeyM;
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(PathBuf::new(), PathBuf::new());
+    state.scene_is_2d = true;
+    state.focus_panel = FocusPanel::Scene;
+    assert!(!state.tools.scene_mask_aperture_preview);
+    assert!(shortcut(&mut state, KeyM, false, true));
+    assert!(!shortcut(&mut state, KeyM, true, true));
+    assert!(state.tools.scene_mask_aperture_preview);
+    for width in [380.0, 520.0, 720.0] {
+        let mut tree = UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut tree, &mut app, &state, width, 520.0);
+        tree.set_root(root);
+        tree.compute_layout(width, 520.0);
+        let button = find_rect(&tree, TOGGLE).unwrap();
+        let clip = find_rect(&tree, "Btn_SceneToggleMaskClip").unwrap();
+        assert!(button.x >= clip.x + clip.width && button.x + button.width <= width, "{width}");
+        assert_eq!(crate::controls_ctx::hover_name(&tree, button.x + button.width * 0.5, button.y + button.height * 0.5), TOGGLE);
+    }
+    assert!(state.canvas_control_menu(&mut app, TOGGLE));
+    assert!(!state.tools.scene_mask_aperture_preview && !state.scene_dirty);
+    state.scene_is_2d = false;
+    assert!(!shortcut(&mut state, KeyM, false, true));
+}
