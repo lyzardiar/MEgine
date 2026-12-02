@@ -82,7 +82,7 @@ pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasText
 pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};
 pub use canvas_nav_input::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput};
-pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use canvas_input::{CanvasAspectFitDiagnostic, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
 pub use canvas_scrollbar_input::{CanvasScrollbarChange, CanvasScrollbarChangeSource};
 pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasInputState, CanvasKeySample, CanvasTextResult};
