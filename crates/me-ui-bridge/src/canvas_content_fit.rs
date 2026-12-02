@@ -4,14 +4,19 @@ use crate::canvas::{CanvasHierarchy, CanvasRoot, rect_is_finite, rect_spec};
 use crate::canvas_font::{CanvasFrameFonts, LayoutTextInputs};
 use crate::canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo, authored_preferred_size, enabled_group, group_flex, layout_config, layout_overrides};
 use bevy_ecs::prelude::*;
-use me_scene::{CanvasRenderMode, ContentFitMode, ContentSizeFitter, RectTransform, UiLayoutElement, UiText};
+use me_scene::{AspectRatioFitter, CanvasRenderMode, ContentFitMode, ContentSizeFitter, RectTransform, UiLayoutElement, UiText};
 use me_ui::auto_layout::{self as math, GridConstraint, GridStartAxis, LayoutConfig, LayoutItem, LayoutKind, LayoutMeasure};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::{CanvasTextLayout, TextAlignV};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CanvasLayoutAxisSource { ScreenCanvasRoot, ParentGroup, SelfFitter, AuthoredRect }
+mod aspect;
+mod aspect_math;
+use aspect::{AspectSolve, PreparedHeight};
+pub use aspect::{CanvasAspectFitIssue, CanvasAspectFitStatus};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CanvasLayoutAxisSource { ScreenCanvasRoot, ParentGroup, SelfFitter, AuthoredRect, AspectRatioFitter }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasLayoutAxis {
@@ -52,6 +57,7 @@ pub(crate) struct CanvasAutoLayout {
     pub diagnostics: Vec<LayoutDiagnostic>,
     pub axes: HashMap<Entity, [CanvasLayoutAxis; 2]>,
     pub placements: HashMap<Entity, CanvasRect>,
+    pub aspect: HashMap<Entity, CanvasAspectFitStatus>,
     pub cycle_fallbacks: HashSet<Entity>,
     pub text: HashMap<Entity, CanvasTextIntrinsic>,
     pub issues: Vec<ContentFitIssue>,
@@ -65,6 +71,7 @@ impl CanvasAutoLayout {
         self.diagnostics.clear();
         self.axes.clear();
         self.placements.clear();
+        self.aspect.clear();
         self.cycle_fallbacks.clear();
         self.text.clear();
         self.issues.clear();
@@ -90,12 +97,14 @@ impl CanvasAutoLayout {
         if root.mode == CanvasRenderMode::WorldSpace {
             root.local_rect = nodes[0].local;
             for axis in 0..2 {
-                if let Some(size) = nodes[0].fitted(axis) { root.layout.logical_size[axis] = size; }
+                if nodes[0].source[axis] == CanvasLayoutAxisSource::AspectRatioFitter { root.layout.logical_size[axis] = nodes[0].local.size()[axis]; }
+                else if let Some(size) = nodes[0].fitted(axis) { root.layout.logical_size[axis] = size; }
             }
         }
         for node in nodes {
             if node.rect.is_none() && node.entity != root.entity { continue; }
             self.placements.insert(node.entity, node.placed);
+            if let Some(aspect) = &node.aspect { self.aspect.insert(node.entity, aspect.status(root.entity, &node)); }
             if node.cycles.contains(&true) { self.cycle_fallbacks.insert(node.entity); }
             self.axes.insert(node.entity, std::array::from_fn(|axis| CanvasLayoutAxis {
                 source: node.source[axis], min_size: node.item.measure.min[axis], preferred_size: node.item.measure.preferred[axis],
@@ -160,11 +169,21 @@ impl CanvasAutoLayout {
                 SolveGroup { config, children: Vec::new(), total: children.len(), inactive, ignored, info: None }
             });
             let overrides = layout_overrides(element, &mut warn);
-            nodes.push(SolveNode {
+            let mut node = SolveNode {
                 entity, parent, parent_entity, rect, authored, mode, source, cycles, overrides, parent_group, group,
                 children: Vec::new(), item: LayoutItem { flexible: overrides.flexible, authored_size: authored, ..Default::default() },
                 fallback: LayoutMeasure::default(), driver: None, slot: None, placed: empty_rect(), local: empty_rect(),
-            });
+                height: PreparedHeight::Known(0.0), aspect: None,
+            };
+            let parent_node = parent.map(|parent| &nodes[parent]);
+            node.height = aspect::baseline_height(&node, parent_node, root);
+            if let Some(&fitter) = world.get::<AspectRatioFitter>(entity) {
+                let grouped = rect.is_some() && !element.ignore_layout && parent_group.is_some();
+                let aspect = AspectSolve::prepare(fitter, &node, parent_node, grouped, root);
+                if aspect.drives_pending_height() { node.height = PreparedHeight::Deferred { entity, source: CanvasLayoutAxisSource::AspectRatioFitter }; }
+                node.aspect = Some(aspect);
+            }
+            nodes.push(node);
             if let Some(parent) = parent {
                 nodes[parent].children.push(index);
                 if rect.is_some() && !element.ignore_layout && let Some(group) = &mut nodes[parent].group { group.children.push(index); }
@@ -251,6 +270,8 @@ struct SolveNode {
     slot: Option<CanvasRect>,
     placed: CanvasRect,
     local: CanvasRect,
+    height: PreparedHeight,
+    aspect: Option<AspectSolve>,
 }
 
 impl SolveNode {
@@ -269,6 +290,14 @@ impl SolveNode {
             let pivot = min + (max - min) * rect.pivot[axis];
             around_pivot(pivot, size, rect.pivot[axis])
         })
+    }
+
+    fn arrange_aspect(&mut self, parent: CanvasRect, axis: usize, baseline: [f32; 2], grouped: bool) -> Option<[f32; 2]> {
+        let aspect = self.aspect.as_mut()?;
+        let pivot = self.rect?.pivot;
+        let interval = aspect.arrange(axis, baseline, parent, self.local.size().x, pivot, grouped)?;
+        self.source[axis] = CanvasLayoutAxisSource::AspectRatioFitter;
+        Some(interval)
     }
 }
 
@@ -292,6 +321,10 @@ fn arrange_node(nodes: &mut [SolveNode], index: usize, axis: usize, root: Canvas
         range(parent, axis)
     } else {
         node.slot.map_or_else(|| node.authored_axis(parent, axis), |slot| range(slot, axis))
+    };
+    let interval = if node.slot.is_some() { interval } else {
+        let baseline = if index == 0 { [0.0; 2] } else { interval };
+        node.arrange_aspect(parent, axis, baseline, false).unwrap_or(interval)
     };
     set_range(&mut node.placed, axis, interval);
     let local = if index == 0 || node.rect.is_none() { interval } else {
@@ -325,10 +358,11 @@ fn arrange_group(nodes: &mut [SolveNode], index: usize, mut group: SolveGroup, a
         if axis == 1 { group.info = Some(group_info(&group, placed.inner, placed.content, placed.grid)); }
     } else {
         let items: Vec<_> = group.children.iter().map(|&child| {
-            let child = &nodes[child];
+            let child = &mut nodes[child];
             let mut item = child.item;
             if !control_axes[axis] {
-                let [min, max] = child.authored_axis(local, axis);
+                let baseline = child.authored_axis(local, axis);
+                let [min, max] = child.arrange_aspect(local, axis, baseline, true).unwrap_or(baseline);
                 item.authored_size[axis] = max - min;
             }
             item
