@@ -1,4 +1,4 @@
-use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 pub(crate) use me_ecs::SceneRecordId;
@@ -31,6 +31,7 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     }));
     occupied.extend(world.query::<&UiNavigation>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiSlider>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
+    occupied.extend(world.query::<&UiScrollbar>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiToggle>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&UiDropdown>().iter(world).flat_map(|dropdown| dropdown.bindings()).filter_map(|binding| missing_id(binding, world)));
     occupied.extend(world.query::<&ScriptComponents>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
@@ -113,4 +114,16 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
     crate::joint_bindings::reassign_target_ids(world, &restored);
     crate::format::camera_follow::sync_document_ids(world);
     crate::format::camera_stack::reassign_world(world, &stack_ids);
+    if !restored.is_empty() {
+        for mut scrollbar in world.query::<&mut UiScrollbar>().iter_mut(world) {
+            let updated = scrollbar.map_bindings(|binding| {
+                if let Some(entity) = binding.target() && let Some(&stable_id) = restored.get(&entity) {
+                    RuntimeCanvasEntityBinding::Entity { entity, stable_id }
+                } else {
+                    binding
+                }
+            });
+            if scrollbar.bindings() != updated.bindings() { *scrollbar = updated; }
+        }
+    }
 }

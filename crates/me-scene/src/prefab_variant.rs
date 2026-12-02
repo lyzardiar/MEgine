@@ -215,6 +215,7 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
     let target = match key.as_str() {
         "ui_canvas.camera_binding" | "ui_canvas.first_selected" | "ui_navigation.select_on_up" | "ui_navigation.select_on_down"
         | "ui_navigation.select_on_left" | "ui_navigation.select_on_right" | "ui_scroll_rect.viewport" | "ui_scroll_rect.content"
+        | "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect"
         | "ui_input_field.text_entity" | "ui_input_field.placeholder_entity" | "ui_slider.fill_rect" | "ui_slider.handle_rect"
         | "ui_slider.target_graphic" | "ui_toggle.group" | "ui_toggle.graphic" | "ui_toggle.target_graphic"
         | "ui_dropdown.caption_text" | "ui_dropdown.caption_image" | "ui_dropdown.target_graphic" => match value.decode()? {

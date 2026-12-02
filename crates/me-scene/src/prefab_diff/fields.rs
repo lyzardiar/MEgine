@@ -140,6 +140,7 @@ const CANVAS: &[Component] = &[
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),

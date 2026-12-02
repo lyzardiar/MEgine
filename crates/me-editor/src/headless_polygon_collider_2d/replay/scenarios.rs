@@ -285,7 +285,8 @@ pub(super) fn overlap(editor: &mut Editor) -> Result {
 fn ray_at(editor: &mut Editor, toi: f32) -> Result {
     let entity = editor.entity(POLYGON_ID)?;
     let sample = editor.physics([2., 5.], [0.5, 2.], 6.)?;
-    require(sample.fixed_step == 0 && sample.rays[0].len() == 1 && sample.rays[0][0].entity == entity
+    require(sample.fixed_step == 0 && (!editor.state.is_playing || editor.state.play_step_count == 0)
+        && sample.rays[0].len() == 1 && sample.rays[0][0].entity == entity
         && (sample.rays[0][0].toi - toi).abs() <= EPS, || format!("expected F0 TOI {toi}, got {sample:?}"))
 }
 

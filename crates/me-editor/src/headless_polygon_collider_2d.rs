@@ -1,17 +1,16 @@
-//! Windowless replay of the production Scene vertex editor (PC-03/06/07).
+//! Windowless replay of the production Scene editor and polygon runtime.
 
 mod replay;
+mod runtime;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, write_json};
 use me_scene::format::SCENE_SCHEMA_VERSION;
+use runtime::{EVIDENCE, FLAG, U};
 use serde_json::json;
 use std::{fs, path::Path};
 
-const FLAG: &str = "--verify-polygon-collider-2d";
-const EVIDENCE: &str = "tmp/docs-artifacts/polygon-collider-2d";
 const MAIN: [u32; 2] = [1280, 720];
 const NARROW: [u32; 2] = [880, 640];
-const U: [[f32; 2]; 8] = [[0., 0.], [4., 0.], [4., 4.], [3., 4.], [3., 1.], [1., 1.], [1., 4.], [0., 4.]];
 const CROSSING: [[f32; 2]; 4] = [[0., 0.], [2., 2.], [0., 2.], [2., 0.]];
 const POLYGON_ID: u64 = 1;
 const OTHER_ID: u64 = 2;
@@ -25,14 +24,46 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("missing polygon proof directory")?.clone();
         let capture = args.iter().any(|arg| arg == "--polygon-collider-capture");
         let narrow = args.iter().any(|arg| arg == "--polygon-collider-narrow");
+        let args = args.to_vec();
         std::thread::Builder::new().name("polygon-collider-2d-verify".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output), capture, narrow)).map_err(io)?
+            .spawn(move || verify(Path::new(&output), capture, narrow, &args)).map_err(io)?
             .join().map_err(|_| "polygon Scene verification thread panicked".to_owned())?
     })())
 }
 
-fn verify(requested: &Path, capture: bool, narrow: bool) -> Result {
+fn verify(requested: &Path, capture: bool, narrow: bool, args: &[String]) -> Result {
     let output = output_directory_under(requested, EVIDENCE)?;
+    let author = verify_author(&output, capture, narrow);
+    let saved = output.join("project/assets/restore.mscene.ron");
+    let runtime = runtime::run(&mut EditorRuntime::default(), "editor", &output, &saved, args);
+    match (author, runtime) {
+        (Err(a), Err(b)) => Err(format!("{a}\n{b}")),
+        (a, b) => a.and(b),
+    }
+}
+
+#[derive(Default)]
+struct EditorRuntime(Option<(crate::state::EditorState, me_app::App)>);
+
+impl runtime::Host for EditorRuntime {
+    fn load(&mut self, root: &Path, scene: &Path) -> Result {
+        let (state, app) = self.0.get_or_insert_with(|| (crate::state::EditorState::for_project(root.to_owned(), root.join("assets")), crate::build_editor_app(true)));
+        state.open_scene_document(scene, app)?;
+        require(state.active_scene_path.as_deref() == Some(scene), || format!("Editor did not open {}", scene.display()))?;
+        state.enter_play_mode(app);
+        require(state.is_playing && !state.is_paused && state.play_step_count == 0, || "Editor failed to enter Play at zero steps".into())
+    }
+
+    fn app(&mut self) -> &mut me_app::App { &mut self.0.as_mut().expect("loaded Editor runtime").1 }
+}
+
+impl Drop for EditorRuntime {
+    fn drop(&mut self) {
+        if let Some((state, app)) = &mut self.0 && state.is_playing { state.exit_play_mode(app); }
+    }
+}
+
+fn verify_author(output: &Path, capture: bool, narrow: bool) -> Result {
     // Reserve a fresh directory before opening a project, saving a scene or writing a frame.
     let project = output.join("project");
     fs::create_dir(&project).map_err(|error| format!("create fresh isolated project {}: {error}", project.display()))?;
@@ -52,7 +83,7 @@ fn verify(requested: &Path, capture: bool, narrow: bool) -> Result {
             fs::write(assets.join(format!("{name}.mscene.ron")), &bytes).map_err(io)?;
             fixture_hashes[name] = json!(blake3::hash(bytes.as_bytes()).to_hex().as_str());
         }
-        let mut editor = replay::Editor::new(&project, &output, size, capture)?;
+        let mut editor = replay::Editor::new(&project, output, size, capture)?;
         for (id, run) in replay::CASES {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut editor)))
                 .unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned()
