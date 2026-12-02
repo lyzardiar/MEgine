@@ -28618,6 +28618,14 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 沿用 `a8403cc` 的 14 项定向结果。合流后复算上述五个归档见证的 SHA-256 并与签收回执比对。按上一节命令复跑归档 5/5 通过，Editor、Player 单包检查均退出 `0`。日志及逐条命令在 `tmp/docs-artifacts/canvas-image-mask/task_78a46785/merge-2ceb90d/`。
 - `task_ba011f6d` 以已签收的 `0e41302` 为接线基线，按遮罩 UE §2～5 交付。编辑器接线签收后，由 `task_3f81d152` 冻结同源 Release，沿用已签收夹具与原版 CGE 对账器执行原矩阵和受归档合流影响的旧档复验。
 
+## Frame Debugger 独立 Stencil 检视（`subtask_f0495a94`）
+
+- `crates/me-editor/src/frame_debugger_*.rs` 接入 `Tab_FdAttachStencil`、`S`、`FdStencilLegend` 和 `MaskPush`／`MaskedDraw`／`MaskPop` 行。`crates/me-render/src/frame_debug{ger.rs,_preview.rs}`、`frame_debugger/ordered.rs` 与 `shaders/frame_debug_preview.wgsl` 使用同一份 0～8 级色表，保留 `canvas_mask_stencil` 的截断快照。`S` 沿现有 Frame Debugger 输入路由分发。
+- `cargo test --locked --offline -q -p me-render --lib canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects -- --nocapture` 在 AMD Radeon RX 6800 XT／Vulkan 上 1 通过、0 失败，覆盖八层模板、逐级 Pop、投影 Canvas、Push／Pop 颜色保持与无遮罩旁路。`python -B scripts/check-arch.py` 通过，有 19 项既有文件行数提示。
+- Editor 定向入口位于 `crates/me-editor/src/headless_frame_debugger/stencil_checks.rs`。运行 `cargo run --locked --offline -q -p me-editor --bin me-editor -- --nographics --verify-frame-debugger-stencil tmp/docs-artifacts/testing-batches/canvas-image-mask/subtask_f0495a94 --no-gpu-timestamps`，在 `im12-stencil.json` 记录夹具事件编号、Color0 像素差、Zone C 模板深度与无遮罩页签状态。
+- **Editor IM-12 无头通过。** AMD Radeon RX 6800 XT／Vulkan，目标 758×426，事件 #6／#7／#8 的 Color0 变化像素为 0／9860／0。Zone C 在 #14／#15／#17／#18 为 1→2→1→0，末步 #22 全幅归零。九个图例色块与无遮罩页签置灰均通过。主工作区 `im12-stencil.json` SHA-256 为 `fb7d32055e5f7e251733f528920ebbad213c09eeaf875ca3924ca79d9717928e`。
+- 待同源候选批次复验 IM-12 和 CGE-03／CGE-UE-06，关注后续 Scene 叠层步和双端效果仍使用原有模板顺序与颜色输出。
+
 ## 2D CPU 粒子碰撞归档与编辑事务（`subtask_87ce0810`）
 
 - 以 `746624d` 为基线，`crates/me-scene/src/format/` 冻结实际 `MSCENE24` 布局，保留旧 RON、无前缀 v2 和已发布二进制读档。该基线的碰撞写档版本为 `MSCENE25`。合入时须按已落地写档版本顺延，Canvas 字体候选 `0a0a2c7` 也占用 `MSCENE25`。

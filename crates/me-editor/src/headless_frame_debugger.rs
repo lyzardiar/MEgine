@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod graph_checks;
+mod stencil_checks;
 mod workspace_checks;
 
 use crate::compositor::{EditorCompositor, GameFrameStats};
@@ -21,11 +22,14 @@ const PBR: &str = "assets/pbr-showcase/scenes/Main.mscene";
 const FULL: [u32; 2] = [1600, 900];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
-    let index = args.iter().position(|arg| arg == "--verify-frame-debugger")?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-frame-debugger" | "--verify-frame-debugger-stencil"))?;
     Some((|| {
-        require(args.iter().any(|arg| arg == "--nographics"), "--verify-frame-debugger requires --nographics")?;
-        let dir = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected --verify-frame-debugger <output directory>")?;
-        verify(Path::new(dir), args.iter().any(|arg| arg == "--no-gpu-timestamps"))
+        let flag = &args[index];
+        require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
+        let dir = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or_else(|| format!("expected {flag} <output directory>"))?;
+        let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
+        if flag == "--verify-frame-debugger-stencil" { stencil_checks::run(Path::new(dir), no_timestamps) }
+        else { verify(Path::new(dir), no_timestamps) }
     })())
 }
 

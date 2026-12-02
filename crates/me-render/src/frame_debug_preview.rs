@@ -6,6 +6,16 @@ use wgpu::util::DeviceExt;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+pub const CANVAS_STENCIL_PALETTE: [u32; 9] = [0x10141C, 0x38BDF8, 0x3FB950, 0xF5A524, 0xF97316, 0xF04D58, 0xE879F9, 0xA78BFA, 0xFFFFFF];
+
+fn stencil_color(rgb: u32) -> [f32; 4] {
+    let [r, g, b] = [16, 8, 0].map(|shift| {
+        let srgb = ((rgb >> shift) & 0xffu32) as f32 / 255.0;
+        if srgb <= 0.04045 { srgb / 12.92 } else { ((srgb + 0.055) / 1.055).powf(2.4) }
+    });
+    [r, g, b, 1.0]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PreviewUniform {
@@ -16,6 +26,7 @@ struct PreviewUniform {
     range_min: f32,
     range_max: f32,
     decode_srgb: u32,
+    stencil_palette: [[f32; 4]; 9],
 }
 
 pub struct FrameDebugPreview {
@@ -43,6 +54,18 @@ impl FrameDebugPreview {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, me_gpu::GpuError> { self.target.readback_rgba8(gpu) }
 
+    pub(crate) fn clear_stencil(&mut self, gpu: &GpuDevice) {
+        let [r, g, b, a] = stencil_color(CANVAS_STENCIL_PALETTE[0]).map(f64::from);
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Debugger stencil before Canvas") });
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.target.view, depth_slice: None, resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store } })],
+            ..Default::default()
+        }));
+        gpu.queue.submit(Some(encoder.finish()));
+        self.attachment = Some(InspectAttachmentKind::Stencil);
+    }
+
     pub(crate) fn encode(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, source: &wgpu::TextureView,
         options: FrameDebugPreviewOptions, camera_depth: [f32; 2], orthographic: bool) {
         let (mode, [range_min, range_max]) = match options.depth {
@@ -50,7 +73,8 @@ impl FrameDebugPreview {
             DepthMapping::Linear => (if orthographic { 2 } else { 1 }, camera_depth),
         };
         let uniform = PreviewUniform { size: self.size().map(|n| n as f32), channel: options.channel as u32, mode,
-            exposure: options.exposure_ev.exp2(), range_min, range_max, decode_srgb: u32::from(needs_srgb_encoding(source.texture().format())) };
+            exposure: options.exposure_ev.exp2(), range_min, range_max, decode_srgb: u32::from(needs_srgb_encoding(source.texture().format())),
+            stencil_palette: CANVAS_STENCIL_PALETTE.map(stencil_color) };
         let pipeline = match options.attachment {
             InspectAttachmentKind::Depth => &mut self.depth,
             InspectAttachmentKind::Stencil => &mut self.stencil,
