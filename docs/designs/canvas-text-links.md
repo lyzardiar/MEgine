@@ -238,7 +238,7 @@ stateDiagram-v2
 
 ## 4. 原创可测夹具、双分辨率真值与双端可失败断言
 
-### 4.1 确定性几何测试字体与场景夹具（`assets/canvas-text-links/`）
+### 4.1 确定性几何测试字体与场景夹具（`assets/canvas-text-inline-sprites/`）
 
 复用 [canvas-font-assets.md](file:///G:/work/github/MEgine/docs/designs/canvas-font-assets.md) 程序化实心矩形测试字体构造规程（配对 `.meta` 并通过 `npm run check:asset-meta`）：
 - **测试字体度量**：`units_per_em = 1000`，`ascender = 800`，`descender = -200`，`line_gap = 0`；ASCII 可见字符与空格推进宽固定 `0.50 em`（`font_size = 20.0` 时精确 `10.0 px`），CJK 表意文字与全角标点推进宽固定 `1.00 em`（`font_size = 20.0` 时精确 `20.0 px`）。
@@ -251,7 +251,7 @@ stateDiagram-v2
    - 第 1 行（`y ∈ [70, 100)`）：`lore_north` 折行尾分片 `(span=0, line=1)` `"警"`（**`rect = [40, 70, 20, 30]`**）+ 紧邻 `act_join` `(span=1, line=1)` `"参战"`（**`rect = [60, 70, 40, 30]`**）+ 紧邻 `act_skip` `(span=2, line=1)` `"略过"`（**`rect = [100, 70, 40, 30]`**）+ 行尾留白 `x ∈ [140, 240)`；底部留白 `y ∈ [100, 160)`。
 2. **`Txt_Rotated`**（中心锚点位于屏幕逻辑 `(480, 120)` 即根平面 `(-160, +240)`，`pivot = (0.5, 0.5)`，`size_delta = (200, 60)`，**`rotation_degrees = 30.0`**，`h_align = Center, v_align = Middle, rich_text = true`）：
    文案：`"<link=\"rot_portal\">星门跃迁</link>"`（局部顶向下链接盒精确为 **`x ∈ [-40, +40), y ∈ [-15, +15)`**）。
-3. **`Clip_Viewport` -> `Txt_Clipped`**（`RectMask2D` 逻辑裁剪窗 `[720, 40, 220, 60]` 即 `y ∈ [40, 100)`；子文本上移使第 0 行在 `[720, 55, 120, 30]`，第 1 行 `<link="clip_half">半裁边链</link>` 位于 **`y ∈ [85, 115)`**［上半 `15 px` `85..100` 可见、下半 `15 px` `100..115` 被裁］，第 2 行 `<link="clip_out">全裁外链</link>` 位于 `y ∈ [115, 145)` 全裁）。
+3. **`Clip_Viewport` -> `Txt_Clipped`**（`RectMask2D` 逻辑裁剪窗 `[720, 40, 220, 60]`，即 `y ∈ [40, 100)`）。子文本从 `y=48` 开始，第 0 行为 `[720, 48, 120, 30]`。第 1 行 `<link="clip_half">半裁边链</link>` 为 `[720, 78, 80, 30]`，`[78, 100)` 内有固定字形可见，`[100, 108)` 被裁。第 2 行 `<link="clip_out">全裁外链</link>` 为 `[720, 108, 80, 30]`，整行被裁。
 4. **`Txt_Volatile`**（逻辑框 `[40, 240, 240, 60]`，`rich_text = true`）：文案 `"<link=\"claim_once\">领取首通奖励</link>"`（`rect = [40, 240, 120, 30]`），用于验证按下后禁用、改词与失焦失效。
 5. **`Txt_LegacyLiteral` & `Txt_EscapedBroken`**：
    - `Txt_LegacyLiteral`（逻辑框 `[40, 340, 360, 60]`，省略 `rich_text` 字段验证默认 `false`，`raycast_target = true`）：`"<link=\"legacy_id\">旧版字面量</link>"`。
@@ -269,7 +269,7 @@ stateDiagram-v2
 | **LK-02 同行紧邻双链与半开边界** | 1) 点击 `(80, 85)` / `(60, 63.75)`<br/>2) 点击精确分界 `(100, 85)` / `(75, 63.75)`<br/>3) 在 `(80, 85)` 按下 -> 移至 `(120, 85)` 释放 | 1) `act_join` `[60, 100)`<br/>2) 半开边界 `x=100` 归属 `act_skip` `[100, 140)`<br/>3) `span 1 -> span 2` 跨链释放 | 1) `act_join (span=1, count=1)`<br/>2) `act_skip (span=2, count=1)`<br/>3) **`0` 次事件** | 若采用闭区间 `[60, 100]` 将导致双触发或错中 `act_join` 而失败 |
 | **LK-03 四类空白与纯文本点击** | 依次点击：行首纯文本 `(70, 55)`、第 1 行右侧空白 `(180, 85)`、末行下方空白 `(120, 130)` | 若误将 `lore_north` 两行合并为 `[40..240, 40..100]` 外包框，`(70, 55)` 与 `(180, 85)` 将误触发！ | **全部 `0` 次事件** | **外包框反证陷阱**：任何外包框合并实现必在 `(70, 55)` 与 `(180, 85)` 处失败 |
 | **LK-04 `+30°` 旋转命中与 AABB 陷阱** | 1) 点击旋转中心 `(480, 120)` / `(360, 90)`<br/>2) 点击旋转右翼 `(505.98, 105.00)` / `(379.49, 78.75)`<br/>3) 点击陷阱点 `(510.00, 132.00)` / `(382.50, 99.00)`<br/>4) 点击框内留白 `(490.65, 88.45)` / `(367.99, 66.34)` | 1) `local=(0, 0)` 命中<br/>2) `local=(+30, 0)` 命中<br/>3) `local=(+19.98, +25.39)`（越出 `[-15,+15)` 行高）<br/>4) `local=(+25, -22)` 框内留白 | 1) `rot_portal (count=1)`<br/>2) `rot_portal (count=2)`<br/>3) **`0` 次事件**<br/>4) **`0` 次事件** | **旋转反证陷阱**：未旋转 `[440..520, 105..135]` 屏幕框实现会在 `(510, 132)` 产生伪命中而失败 |
-| **LK-05 `RectMask2D` 半行可见与裁出拦截** | 1) 点击半裁行可见上半部 `(760, 92)` / `(570, 69)`<br/>2) 点击同字下半被裁处 `(760, 108)` / `(570, 81)`<br/>3) 点击全裁行 `(760, 125)` / `(570, 93.75)` | 1) `y=92 < 100`（`in_clip=true`）<br/>2) `y=108 >= 100`（`in_clip=false`）<br/>3) `y=125 >= 100`（`in_clip=false`） | 1) `clip_half (count=1)`<br/>2) **`0` 次事件**<br/>3) **`0` 次事件** | 验证半行不被提前整行剔除，且越过 `y=100` 裁剪线 `1 px` 后绝不响应点击 |
+| **LK-05 `RectMask2D` 半行可见与裁出拦截** | 1) 点击半裁行可见部 `(760, 96)` / `(570, 72)`<br/>2) 点击同一行裁出部 `(760, 101)` / `(570, 75.75)`<br/>3) 点击全裁行 `(760, 125)` / `(570, 93.75)` | 1) `y=96 < 100`（`in_clip=true`）<br/>2) `y=101 >= 100`（`in_clip=false`）<br/>3) `y=125 >= 100`（`in_clip=false`） | 1) `clip_half (count=1)`<br/>2) **`0` 次事件**<br/>3) **`0` 次事件** | `(750,96)` 取常态色，`(750,100)` 取底色。扫描裁剪线下方两个链接覆盖区域，验证无像素泄漏。 |
 | **LK-06 按下后禁用与“禁用再恢复”取消** | 在 `Txt_Volatile` `(100, 255)` `Press(Left)` -> 置 `interactable = false` -> 再置回 `interactable = true` -> 同点 `Release(Left)` | 按下期间触发 `I-4` 单向失效 | **`0` 次事件** | 精确记录 `1` 条 `CanvasLinkCancel { reason: Disabled }`，验证单向不可复活铁律 |
 | **LK-07 按下后文本改写防串号** | 在 `(100, 255)` `Press(Left)`（原 `claim_once`） -> 保持按住将文本改为 `"<link=\"wipe_all\">清空存档</link>"` -> 同点 `Release(Left)` | `link_id` 由 `"claim_once"` 变为 `"wipe_all"`，触发 `I-5` | **`0` 次事件**（严禁误触 `wipe_all`） | 精确记录 `1` 条 `CanvasLinkCancel { reason: LinkMutated }` |
 | **LK-08 按下后失焦与 `ScrollRect` 抢占** | 1) 按下后注入 `FocusLost` 再释放<br/>2) 在可滚容器内链接按下后垂直拖拽 `24 px` 触发滚动再释放 | 1) 触发 `I-8`<br/>2) 触发 `ScrollCapture` | **全部 `0` 次事件** | 分别记录 `Host` 与 `ScrollCapture` 取消事件 |
@@ -298,3 +298,5 @@ LK-09 的保存门禁走 Editor `Save Scene` 命令。打开包含字面量标�
    & $player --nographics --verify-canvas-text-links "$outDir/player-report.ron"
    ```
    验收通过判据：Editor 与 Player 双端退出码均为 `0`，`LK-01..LK-10` 的 `Canvas link-click` 与 `Canvas link-cancel` 行序列双端逐行一致，祖先 `UiButton` 误触发计数为 `0`，双分辨率离屏 PNG 在链接常态／悬停／按压／裁剪采样点处与真值误差 `<= 2` LSB。
+
+3. **固定字体 Editor Game 定向探针**复用 Game 指针回放，采集 LK-01 的跨行状态色和 LK-05 的裁剪像素与点击。复跑命令见 [共用夹具](../../assets/canvas-text-inline-sprites/README.md)。

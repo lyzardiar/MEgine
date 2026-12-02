@@ -39,6 +39,13 @@ python -B scripts/verify-canvas-inline-sprites.py capture-editor --binary $edito
 
 输出包含 `editor-game-raw.json`、带二进制与证据 SHA-256 的 `editor.json`，以及 `editor-game/<分辨率>/<用例>/<步骤>/` 下的 PNG 和资源见证。断言失败时进程返回非零，已采样的步骤、错误和证据保存在回执中。需要直接复现采集和断言时，在仓库根目录运行 `& $editor --verify-inline-sprite-game "$out/editor-is-raw" --nographics`。
 
+固定字体 Editor Game 定向探针采集 LK-01 与 LK-05 两档。报告 `editor-link-game.json` 保存字体指纹、实际链接分片、事件和 RGBA。LK-05 保留逻辑裁剪线 `y=100`，子文本移至 `y=48`，使 `clip_half` 在裁剪线上方有可见固定字形。探针检查线下像素和三个点击点，并将跨行常态、悬停、按压色逐通道与真值对账。缺少固定字体或任一断言失败时返回非零。
+
+```powershell
+python -B scripts/verify-canvas-inline-sprites.py prepare "$out/lk-link-game" --profile LK
+& $editor --nographics --verify-canvas-link-game "$out/lk-link-game" 'tmp/docs-artifacts/canvas-text-links/lk-game'
+```
+
 由候选回放器读取 `truth.json` 的 `scene`、`steps` 与 `actions`，从实际布局、离屏 PNG、事件 trace、语义快照及 Cook 清单生成报告。`click` 是左键按下和释放，其前置移动由回放器处理。`events` 是该检查点新增的有序事件，`count` 为同会话的点击计数。`button_clicks` 读取祖先按钮的事件计数。`hit_rects` 按段序号和行号排序。`Missing`、`Atlas` 和取消原因按真值字段从候选诊断归一。
 
 `InlineLink` 的文字通过 `UiTextLinks` 分片接收指针。透明孔派发一次 `reward`，父按钮计数为 0。第二行分片外只有父按钮点击，计数为 1。按压后裁出记录一次 `ClippedOrMovedOut`，当前会话父按钮计数为 0。Editor 回执用 `session` 和 `button_clicks_before` 见证每次输入前的重置，`button_clicks_cumulative` 汇总三个独立分支，依次为 0、1、1。
