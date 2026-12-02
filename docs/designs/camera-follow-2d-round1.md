@@ -71,3 +71,17 @@ Windows 桌面使用 AMD Radeon RX 6800 XT／Vulkan。双屏有效 DPI 均为 14
 | CF-UE-10 DPI／IME | 150% DPI 下操作了菜单、拾取器和预览，调整过分隔条并仍见 Inspector 控件。 | 缺少精确 200 px 栏宽测量、零横向溢出判据及 IME 组字记录，仍待原生补测。 |
 
 正式夹具与二进制未修改。原生截图仅供本轮核对，最终依据为上面的控件反馈、采样坐标和事务栈读数。剩余用例保留待测状态。
+
+### 制作人退回复验准备（`task_4af744dd`）
+
+复算固定 `feb9c18` Editor 和既有双端摘要指纹。按 [原生复现文档](camera-follow-2d-native-repro.md) 用同一生成器创建 `physical-keyboard`、`windowmcp`、`edit-menu`、`modifiers-and-layout` 四个平铺副本。每套 17 对资产及工程清单字节一致，Case02 脚本与纹理的 GUID、路径和两枚切片通过生成器验证。同一 Editor 在每个工程根执行 `--project . --scene scenes/Case02_BoundsClampAndCenter.mscene.ron --hub-result <回执> --nographics`，四次退出 `0` 并返回 Editor Ready。工程仍为平铺，文件指纹保持。 [四个工程、启动及指纹][cf-desk-preflight]
+
+| 复验范围 | 现场要求与当前判定 |
+| --- | --- |
+| CF-UE-02 三路撤销重做 | 三个输入各从对应干净副本开始，固定窗口、DPI、Scene 缩放与焦点，执行同一编辑。分别用实体键盘、WindowMcp、Edit 菜单 Undo／Redo，记录初态、提交、Undo、Redo 的字段、标签、栈深与脏标。菜单组单列结果。三路本轮均未执行，既有 WindowMcp 与菜单行为差异尚未形成同条件缺陷复现。 |
+| CF-UE-02／03 修饰键与取消 | 在 `modifiers-and-layout` 验证真实 Shift 单轴、Alt 对称，分别以 Esc 或外窗失焦取消，并核对字段、旧捕获、Undo／Redo 及脏标。保持左键按下返回后移动并松手，以验证零事务。本轮未执行。 |
+| CF-UE-10 窄栏及 IME | 实拖至 `200 px` 逻辑栏宽，记录客户区、DPI、边界和中心命中，核对 Tab／Esc 与中文 IME 预编辑、提交及取消。本轮未执行。 |
+
+当前会话只具备无头验收条件。实际窗口、DPI、Scene 缩放、焦点、输入与原生结果均待独立 Windows 桌面采证，已有逐项回执仍可复用。
+
+[cf-desk-preflight]: ../../tmp/docs-artifacts/testing-batches/camera-follow-2d/task_9cbe46e2/task_4af744dd-recheck/desktop-preflight.json
