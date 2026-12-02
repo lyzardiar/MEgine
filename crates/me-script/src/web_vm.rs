@@ -55,6 +55,8 @@ pub struct WebJsVm {
     pub(crate) global_api: JsValue,
     pub(crate) clone_behavior: Function,
     pub(crate) ignore_promise: Function,
+    pub(crate) has_own: Function,
+    pub(crate) freeze: Function,
     _host_call: Closure<HostCall>,
     packed: Vec<PackedEntityTransform>,
     writeback: Uint8Array,
@@ -75,9 +77,11 @@ impl WebJsVm {
         let context = get(&bridge, "context")?.dyn_into()?;
         let global_api = get(&bridge, "global")?;
         let ignore_promise = get(&bridge, "ignorePromise")?.dyn_into()?;
+        let has_own = get(&bridge, "hasOwn")?.dyn_into()?;
+        let freeze = get(&bridge, "freeze")?.dyn_into()?;
         let clone_behavior = js_sys::eval(include_str!("clone_behavior.js"))?.dyn_into()?;
         Ok(Self {
-            script, modules: WebJsModules::default(), entry: None, bridge, context, global_api, clone_behavior, ignore_promise,
+            script, modules: WebJsModules::default(), entry: None, bridge, context, global_api, clone_behavior, ignore_promise, has_own, freeze,
             _host_call: host_call, packed: Vec::new(), writeback: Uint8Array::new_with_length(0), commands: Vec::new(),
         })
     }

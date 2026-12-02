@@ -1,0 +1,17 @@
+(
+    version: 1,
+    name: "FaultIsolation", ticks_per_second: 60, duration_ticks: 30, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1)),
+            (tick: 10, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 2)),
+            (tick: 20, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 3)),
+            (tick: 25, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 4)),
+        ])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.25), (tick: 15, value: 0.75), (tick: 30, value: 0.25)])),
+    ],
+    events: [
+        (tick: 15, slot: 0, function: "onImpactCheck", param: String("impact")),
+        (tick: 20, slot: 2, function: "onBannerFollowUp", param: None),
+    ],
+)

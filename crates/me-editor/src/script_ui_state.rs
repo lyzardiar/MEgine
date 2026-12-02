@@ -47,6 +47,8 @@ pub(crate) struct Popup {
 #[derive(Default)]
 pub(crate) struct ScriptUiState {
     schema: RefCell<SchemaState>,
+    event_methods: RefCell<Option<(std::path::PathBuf, me_script::RawJsSourceLoader)>>,
+    pub event_binding_slot: Option<u32>,
     pub folded_slots: HashSet<SlotKey>,
     pub orphans: HashMap<SlotKey, bool>,
     pub draft: Option<Draft>,
@@ -82,7 +84,23 @@ pub(crate) struct SchemaRead {
 }
 
 impl ScriptUiState {
-    pub fn invalidate_assets(&mut self) { self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; }
+    pub fn invalidate_assets(&mut self) { self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; *self.event_methods.get_mut() = None; }
+
+    pub fn event_methods(&self, root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<Arc<[String]>, ScriptError> {
+        self.with_event_source(root, |loader| loader.event_methods(guid, path))
+    }
+
+    pub fn event_source_path(&self, root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<String, ScriptError> {
+        self.with_event_source(root, |loader| loader.event_source_path(guid, path))
+    }
+
+    fn with_event_source<T>(&self, root: &Path, read: impl FnOnce(&me_script::RawJsSourceLoader) -> Result<T, ScriptError>) -> Result<T, ScriptError> {
+        let mut loader = self.event_methods.borrow_mut();
+        if loader.as_ref().is_none_or(|(cached_root, _)| cached_root != root) {
+            *loader = Some((root.to_owned(), me_script::RawJsSourceLoader::new(root)?));
+        }
+        read(&loader.as_ref().unwrap().1)
+    }
 
     pub fn schema(&self, root: &Path, guid: Option<AssetGuid>, path: &str, slot: Option<(SlotKey, String)>) -> SchemaRead {
         let mut state = self.schema.borrow_mut();

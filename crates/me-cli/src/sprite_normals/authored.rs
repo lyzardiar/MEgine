@@ -1,5 +1,6 @@
 //! Authored Sprite dependencies shared by all runtime packages.
 
+mod motions;
 mod particles;
 
 use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
@@ -15,6 +16,7 @@ pub(crate) struct AuthoredSprites {
     pub(crate) startup: PathBuf,
     pub(super) keys: BTreeSet<SpriteKey>,
     pub(super) motions: BTreeSet<String>,
+    pub(crate) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
 }
 
@@ -61,7 +63,7 @@ impl AuthoredSprites {
     }
 
     fn collect_from(project: &Path, sprites: &SpriteAssetIndex, scene_dir: PathBuf, startup: PathBuf, paths: impl IntoIterator<Item = PathBuf>, web: bool) -> Result<Self, String> {
-        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), required: BTreeSet::new() };
+        let mut authored = Self { scene_dir, startup, keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new() };
         let mut world = World::new();
         let mut drivers = Vec::new();
         for path in paths {
@@ -89,7 +91,10 @@ impl AuthoredSprites {
                 }
             }
         }
-        if !drivers.is_empty() { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
+        if !drivers.is_empty() {
+            if web { authored.collect_web_motions(project, sprites, &mut world, &drivers)?; }
+            else { authored.collect_motions(project, sprites, &mut world, &drivers)?; }
+        }
         Ok(authored)
     }
 

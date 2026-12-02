@@ -1,0 +1,21 @@
+(
+    version: 1,
+    name: "InvalidTargets", ticks_per_second: 60, duration_ticks: 30, wrap_mode: Loop,
+    tracks: [
+        (slot: 6, kind: SpriteFrame(keys: [
+            (tick: 0, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 1)),
+            (tick: 10, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 2)),
+            (tick: 20, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 3)),
+            (tick: 25, value: (sprite_guid: ((186, 216, 240, 142, 68, 176, 93, 50, 161, 200, 93, 180, 222, 110, 36, 49)), sprite_path: "assets/animation-clip-events/Textures/EventStrip.png", sprite_slice_id: 4)),
+        ])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "onCycleHealthyStart", param: None),
+        (tick: 10, slot: 1, function: "onMissingEntityHit", param: None),
+        (tick: 15, slot: 2, function: "onInactivePanelHit", param: None),
+        (tick: 20, slot: 0, function: "onUndefinedHandlerX", param: None),
+        (tick: 25, slot: 3, function: "onUnboundSlotHit", param: None),
+        (tick: 25, slot: 4, function: "onScriptlessTargetHit", param: None),
+        (tick: 30, slot: 5, function: "onHealthyBannerEnd", param: None),
+    ],
+)

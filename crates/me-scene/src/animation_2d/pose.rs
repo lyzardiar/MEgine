@@ -160,6 +160,25 @@ impl AnimationPose2D {
         if self.fault_keys.insert(fault.dedup_key()) { self.diagnostics.push(fault); }
     }
 
+    pub(super) fn blend_faults(&mut self, pose: &Self) {
+        for fault in pose.diagnostics() { self.record_fault(fault.clone()); }
+    }
+
+    pub(super) fn publish_write(&mut self, write: AnimationWrite2D, asset: AssetGuid, target_id: Option<u64>) {
+        match self.winners.entry(write.channel) {
+            Entry::Vacant(winner) => { winner.insert(write.player); self.writes.push(write); }
+            Entry::Occupied(winner) => {
+                let winner = *winner.get();
+                let target = write.channel.target;
+                self.record_fault(AnimationDiagnostic2D {
+                    key: AnimationFaultKey2D { player: write.player, asset, slot: Some(write.slot),
+                        target_id, property: Some(write.channel.property), kind: AnimationFaultKind2D::Overridden },
+                    target: Some(target), winner: Some(winner), sprite: None, detail: String::new(),
+                });
+            }
+        }
+    }
+
     pub(super) fn sample(&mut self, world: &World, owner: Entity, player: &AnimationPlayer2D, asset: AssetGuid, samples: impl Iterator<Item = TrackSample2D>, sprite_faults: &SpriteFaults2D) {
         for sample in samples {
             let value = AnimationValue2D::from(sample.value);
@@ -188,16 +207,7 @@ impl AnimationPose2D {
                 self.record_fault(fault(AnimationFaultKind2D::MissingSpriteSlice, None, Some(reference.clone()), error.clone()));
                 continue;
             }
-            match self.winners.entry(channel) {
-                Entry::Vacant(winner) => {
-                    winner.insert(owner);
-                    self.writes.push(AnimationWrite2D { channel, player: owner, slot: sample.slot, value });
-                }
-                Entry::Occupied(winner) => {
-                    let winner = *winner.get();
-                    self.record_fault(fault(AnimationFaultKind2D::Overridden, Some(winner), None, String::new()));
-                }
-            }
+            self.publish_write(AnimationWrite2D { channel, player: owner, slot: sample.slot, value }, asset, target_id);
         }
     }
 }

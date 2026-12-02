@@ -250,7 +250,7 @@ PAGE_STATE = """(() => {
 })()"""
 
 
-def visit(browser, profile, bundle, size, timeout, evidence, row, capture):
+def visit(browser, profile, bundle, size, timeout, evidence, row, capture, *, before_navigate=None, after_ready=None):
     width, height = size
     argv = [str(browser), "--headless=new", f"--user-data-dir={profile}",
             "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
@@ -274,6 +274,8 @@ def visit(browser, profile, bundle, size, timeout, evidence, row, capture):
             cdp.call("Emulation.setDeviceMetricsOverride",
                      {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
             row["url"] = f"{url}/?{urlencode(dict(frames=0, width=width, height=height, dpr=1))}"
+            if before_navigate:
+                before_navigate(cdp, url)
             reply = cdp.call("Page.navigate", {"url": row["url"]})
             require(not reply.get("errorText"), f"Navigation failed: {reply.get('errorText')}")
             while True:
@@ -293,6 +295,8 @@ def visit(browser, profile, bundle, size, timeout, evidence, row, capture):
                         png = base64.b64decode(raw.removeprefix("data:image/png;base64,"), validate=True)
                         (evidence / "first-frame.png").write_bytes(png)
                         row["png_sha256"] = sha(evidence / "first-frame.png")
+                    if after_ready and report["status"] == "Ready":
+                        after_ready(cdp, state)
                     return state
                 time.sleep(min(0.05, cdp.remaining()))
         finally:
