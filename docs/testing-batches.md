@@ -4,6 +4,13 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
+
+- 在 `rewrite/v2@9c2f9e3` 上确认四个子单均已合流，涵盖 `crates/me-editor/src/{script_hot_reload,script_debug_ui,script_ui_state,inspector_script,headless_script_hot_reload}*`、Play／Stop 与 Console 接线，以及 `crates/me-script/src/{hot_reload,debug_control,debug_hook,debug_protocol,diagnostics,lib}.rs`。集成 Editor 直接注册 `--verify-script-hot-reload`。
+- `crates/me-script/src/loader/revision.rs` 在冻结探测中保留 QuickJS 解析器转成文本前的编译诊断，按入口隔离故障。覆盖共享 TS 依赖和导入 JS 的原文件行列。`cargo test --locked --offline -q -p me-script --lib -- source_revision hr_fixed_boundary_transaction_and_event_dispatch` 退出 0，9 项通过。日志及回执在 `tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_c2a3081a/`。
+- `cargo run --locked --offline -q -p me-editor -- --nographics --verify-script-hot-reload tmp/docs-artifacts/testing-batches/script-play-hot-reload/task_c2a3081a/verify` 退出 0。37 条回执无失败，HR-02 共享错误落在 `assets/script-play-hot-reload/Scripts/step.ts:2:21`。DAP 挂栈及单步期间保留旧代和原断点，继续后首个合格固定步提交一次并重绑，Pending Stop 提交零次并恢复作者快照。`verify/run-7d96a62d73bb0b989fb22ec67b6e9f02/steps.jsonl` 的 SHA-256 为 `b393e7e00fca5921701ffab1fa8470a2f41a860ec8b8e792e2216d246a4c5ae3`。
+- 待 `task_e5d2b23a` 固定同源 Release Editor，按规格 §4 运行 HR-01～06、生命周期、DAP 和动画事件回归，并核查受影响的 Player 入口。`task_7b760de8` 复用同一候选走查暂停、失败定位和重试反馈。重点验证真实保存通知、挂栈门控、首个合格固定步和 Stop 快照恢复。
+
 ## 组件脚本热重载｜Editor 文件观测、固定步与 Stop（`subtask_03f59cde`）
 
 - `crates/me-editor/src/script_hot_reload.rs` 用每次 Play 独立的后台线程和有界邮箱合并定时观测、窗口焦点和显式重试。复用 hr-core 的 50 ms 双读、最多 6 次重试和内容去重。主线程交接票据、处理待处理状态并同步门控。收到 `SourceChanged` 或 `SlotsChanged` 后要求重新采集。hr-core 执行起始基线和发布前最终指纹复核。

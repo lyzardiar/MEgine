@@ -20,7 +20,6 @@ pub(crate) struct ScriptReloadEditorState {
 }
 
 impl ScriptReloadEditorState {
-    #[cfg_attr(not(any(test, script_hot_reload_verifier)), allow(dead_code, reason = "used by reload feedback and the companion verifier"))]
     pub(crate) fn has_queued_observation(&self) -> bool {
         self.worker.as_ref().is_some_and(|worker| worker.watch.has_queued_observation())
     }
@@ -186,7 +185,6 @@ pub(crate) fn focus_changed(state: &mut EditorState) {
     if let Some(worker) = &state.script_reload.worker { worker.request(Request::Recheck); }
 }
 
-#[cfg_attr(not(any(test, script_hot_reload_verifier)), allow(dead_code, reason = "used by reload feedback and the companion verifier"))]
 pub(crate) fn retry(state: &mut EditorState, app: &mut App) {
     state.script_reload.failed_worker = None;
     poll(state, app);

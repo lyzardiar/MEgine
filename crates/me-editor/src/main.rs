@@ -115,7 +115,6 @@ mod scene_document;
 mod scene_ops;
 mod script_debug_ui;
 mod script_hot_reload;
-#[cfg(script_hot_reload_verifier)]
 mod headless_script_hot_reload;
 mod sprite_importer;
 #[cfg(test)]
@@ -630,13 +629,7 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    #[cfg(script_hot_reload_verifier)]
     if headless_script_hot_reload::run_if_requested(&args) { return; }
-    #[cfg(not(script_hot_reload_verifier))]
-    if args.iter().any(|arg| arg == "--verify-script-hot-reload") {
-        eprintln!("--verify-script-hot-reload requires the integrated Editor verifier");
-        std::process::exit(2);
-    }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
         return;
