@@ -6290,6 +6290,13 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 在 `0e9700e` 解决 `1120b5a` 的六处冲突。Windows 保留物化后归档、动画依赖清单和启用场景预检。Web 与正式 Android APK 接线共用已物化的场景记录，同时保留严格动画诊断、Android 启动场景验证和载荷索引。Android 归档对显式选中的 BIN 执行字节复制。
 - `cargo test --locked --offline -p me-cli --bin me-cli --test prefab_variant_cook --message-format=short -q --config profile.test.package.me-asset.debug=0 --config profile.test.package.me-scene.debug=0 --config profile.test.package.me-cli.debug=0 -- prefab_variant_cook_materializes android_payload::tests:: web_build::animation_tests::` 退出 0，4/4 通过。Windows 用例核对 Cook、坏链保持原包与原字节 BIN。Android 用例核对变体继承的动画、Sprite 和脚本进入载荷，也核对损坏依赖预检。Web 用例核对动画依赖清单、错误码和暂存发布，使用测试绑定。主工作区日志为 `tmp/docs-artifacts/prefab-variants/task_20c0b18a/merge-1120b5a/me-cli.log`，SHA-256 `eda3fe2d266499e50f8f2563feed0a733cf6259ef13094ba37c48de59920bfe8`。
 - 随后合入主线 `495c32b` 的 Canvas 读屏提交。增量涉及 Editor、Player、UI 桥接和相应锁文件条目，CLI、场景和本次测试输入一致，沿用上述定向回执。固定 Release 双端和正式 APK 验收仍按批次执行。
+## Prefab 变体创建入口与资产还原面板（`subtask_0db61219`）
+
+- `crates/me-editor/src/{asset_db.rs,context_menus.rs,control_actions.rs}` 在 Project 选择合法 Base 后创建相邻的空补丁变体，生成独立 GUID 与侧车并选中新资产。执行时重验来源身份、版本与精确字节。资产实例化读取同一 Registry 的物化模板。
+- `crates/me-editor/src/{inspector_panel.rs,inspector_prefab.rs,inspector_prefab_variant_asset.rs,controls.rs,keyboard.rs}` 在 `InspPrefabVariantAsset` 锚点展示 Base／Variant 路径、成员和值来源、暂挂／孤儿覆盖及失效诊断。字段、组件和整资产还原接共享确认，支持键盘滚动露出、取消返焦和已写回待刷新时的重扫。
+- 独立工作树首轮 `cargo check --locked --offline -p me-editor --bin me-editor --message-format=short` 在缺少并行 `open_variant_revert` 接口处退出 101。使用 `subtask_343b3dbd` 候选 `b917d9e` 的共享确认、交互与测试文件组合运行 `cargo test --locked --offline -p me-editor --bin me-editor --message-format=short -q --config profile.test.package.me-editor.debug=0 prefab_variant_asset_`，退出 0，4/4。核对 Base／侧车字节、新 GUID、选中与实例化、异 GUID 抢占、循环诊断、200 px 路径换行及各动作露出、192 px 确认区按钮命中、默认 Cancel 与取消零写盘。验证用的并行文件已恢复，随父任务合流。
+- 主工作区日志与验证输入清单位于 `tmp/docs-artifacts/prefab-variants/subtask_0db61219/`，`integration.log` SHA-256 为 `a3b452ae55fc564fa23d0e77874cb3ad380ed7a9209802ed9ba8e700ca99b81f`。固定批次以 PV-05、PV-07 和 PF-AP-06 复验 880×640／200 px，重点观察真实 Project 选择、长路径、键盘确认、刷新失败和撤销后的覆盖来源。
+
 ## Prefab 变体六实例夹具（`task_948f92c3`）
 
 - `assets/prefab-variants/` 固定 B、V1、V2、六实例场景和 [PV-01～08 真值](../assets/prefab-variants/repros/pv-truth.json)，共 29 个检查点。两档均取 `(60+72i,76)`。基础／变体的补丁与场景本地覆盖各自寻址，成员 12 的内部控件引用重映射到本实例成员 11。

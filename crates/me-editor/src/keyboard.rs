@@ -132,7 +132,8 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && !(shift && code == Some(KeyCode::Space))
             && state.active_modal == ActiveModal::None && let Some(code) = code
-            && crate::inspector_panel::prefab::prefab_ops::key(code, shift, state, app) { return; }
+            && (crate::inspector_panel::prefab::variant_asset::key(code, shift, repeat, state, app)
+                || crate::inspector_panel::prefab::prefab_ops::key(code, shift, state, app)) { return; }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
