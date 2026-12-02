@@ -73,7 +73,7 @@ pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11y
 pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
 pub use canvas_text_links_verify::verify_canvas_text_links;
-pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
+pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_mask::{CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
