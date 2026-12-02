@@ -1,6 +1,7 @@
 //! Fixed Canvas content-fit acceptance through the native Editor host.
 
 mod authoring;
+pub(super) use authoring::set_narrow_inspector;
 
 use super::{DIMENSIONS, Verification, VerifyResult, copy_fixture};
 use super::auto_layout::{center, click, drag, history, key, label, node, pick, redo, select, undo};
@@ -80,13 +81,13 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
 
 fn slot([w, h]: [u32; 2]) -> UiRect { UiRect { x: 0., y: 0., width: w as f32, height: h as f32 } }
 
-fn sync(editor: &mut Verification, size: [u32; 2]) {
+pub(super) fn sync(editor: &mut Verification, size: [u32; 2]) {
     editor.state.sync_game_slot(&mut editor.app, slot(size));
     assert_eq!(frame(editor).view().unwrap().viewport.target_size, size);
 }
 
 fn runtime(editor: &Verification) -> &CanvasRuntime { editor.app.world.resource() }
-fn frame(editor: &Verification) -> &CanvasFrame { runtime(editor).frame() }
+pub(super) fn frame(editor: &Verification) -> &CanvasFrame { runtime(editor).frame() }
 
 fn geometry(editor: &mut Verification, name: &str) -> [f32; 4] {
     let entity = editor.entity(name);

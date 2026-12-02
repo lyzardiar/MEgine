@@ -11,6 +11,7 @@ use me_project::ProjectError;
 use me_ui::{DockTab, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasMaskAssets, CanvasNavOutput, CanvasRuntime, CanvasWheelDelta, canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, KeyPhase, parse_a11y_event_script}};
 use me_ui_bridge::canvas_a11y::replay::CanvasA11yCallbackTrace;
+use me_ui_bridge::canvas_a11y::replay::scrollbar::{ScrollbarReplayEdit, ScrollbarReplayTrace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, ffi::OsString, path::{Path, PathBuf}, sync::Arc};
@@ -76,6 +77,7 @@ enum HostEvent {
     Capture(bool),
     CtrlPanel(u8),
     Modal(bool),
+    ScrollbarEdit(ScrollbarReplayEdit),
 }
 
 fn load(path: &Path) -> Result<Vec<Frame>, String> {
@@ -102,6 +104,7 @@ pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> 
     if options.evidence {
         app.world.init_resource::<CanvasA11yCallbackTrace>();
         app.world.init_resource::<GameWheelTrace>();
+        app.world.init_resource::<ScrollbarReplayTrace>();
     }
     let mut replay = Replay {
         app, state, reader: EditorScreenReader::default(), playback: CanvasA11yReplay::default(), size: options.size,
@@ -216,7 +219,7 @@ impl Replay<'_> {
             let diff = self.previous_tree.as_ref().map(|previous| tree_diff(previous, tree));
             let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
             value["evidence"] = json!({ "tree_update": tree, "tree_diff": diff, "callbacks": callbacks,
-                "viewport": viewport, "client_origin_px": self.client_origin });
+                "viewport": viewport, "client_origin_px": self.client_origin, "scrollbar": ScrollbarReplayTrace::sample(&mut self.app.world) });
             if let Some(mut trace) = self.app.world.get_resource_mut::<GameWheelTrace>() && !trace.0.is_empty() {
                 value["evidence"]["game_wheel"] = json!(std::mem::take(&mut trace.0));
             }
@@ -363,6 +366,7 @@ impl Replay<'_> {
                 self.reader.refresh(self.state, self.app, None, false);
             }
             HostEvent::OpenScene(path) => self.state.open_scene_document(&path, self.app)?,
+            HostEvent::ScrollbarEdit(edit) => edit.apply(&mut self.app.world)?,
         }
         Ok(())
     }

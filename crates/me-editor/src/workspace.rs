@@ -133,13 +133,14 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
+            if !settings && node.name == crate::canvas_layout_actions::aspect::PICK && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
             if node.style.hit_test_transparent && (field == "UiText" || field.starts_with("InlineSprite")) { return None; }
             if field.starts_with("Lighting2dIntensity@") { return None; }
-            if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor")) { return None; }
+            if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor") || field == crate::canvas_layout_actions::aspect::RATIO) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
             Some((field.to_owned(), node.computed_rect))
         }));

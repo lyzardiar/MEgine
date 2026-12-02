@@ -4,6 +4,9 @@ use crate::rect_tool_projection::rect_point;
 use me_scene::{CanvasScaleMode, CanvasScaler, GridLayout, LayoutGroupKind, LayoutPadding, LinearLayout, SceneName, SiblingIndex, TransactionLog, UiImage, UiLayoutGroup};
 use winit::event::{ElementState, MouseButton};
 
+#[path = "aspect_tests.rs"]
+mod aspect_tests;
+
 const VP: UiRect = UiRect { x: 0.0, y: 0.0, width: 640.0, height: 360.0 };
 
 #[test]

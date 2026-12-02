@@ -629,6 +629,7 @@ impl EditorState {
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
+        crate::canvas_layout_actions::aspect::close_picker(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);

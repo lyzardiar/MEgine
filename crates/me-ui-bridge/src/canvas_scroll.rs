@@ -1,6 +1,6 @@
 //! Scroll geometry, viewport picking and physical-pointer arbitration.
 
-use crate::canvas_fit_scroll::{FittedScroll, FittedScrolls, is_fitted_content, transformed_rect};
+use crate::canvas_fit_scroll::{FittedScroll, FittedScrolls, LegacyScroll, authored_position, transformed_rect};
 use crate::{CanvasControlIssue, CanvasFrame, CanvasReceiver, CanvasView};
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Vec2};
@@ -44,6 +44,7 @@ pub struct CanvasScrollStatus {
     pub offset: [f32; 2],
     pub viewport_size: [f32; 2],
     pub content_size: [f32; 2],
+    /// The offset is session state, independent of the authored RectTransform.
     pub fitted: bool,
 }
 
@@ -220,6 +221,13 @@ pub(crate) fn scrollbar_target_geometry(frame: &CanvasFrame, world: &World, owne
     compute_scroll_geometry(frame, world, owner, true)
 }
 
+pub(crate) fn legacy_scroll_snapshot(frame: &CanvasFrame, world: &World, owner: Entity) -> Option<LegacyScroll> {
+    let geometry = scroll_geometry(frame, world, owner)?;
+    if geometry.fitted.is_some() { return None; }
+    Some(LegacyScroll { viewport: geometry.target.viewport, content: geometry.target.content,
+        authored: authored_position(geometry.scroll), offset: geometry.offset })
+}
+
 fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, for_scrollbar: bool) -> Option<ScrollGeometry> {
     let scroll = *world.get::<ScrollRect>(owner)?;
     if !scroll.enabled || (!scroll.horizontal && !scroll.vertical) { return None; }
@@ -230,7 +238,7 @@ fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, fo
     if viewport_node.children_clipped_out || !viewport_node.local_rect.size().cmpgt(Vec2::ZERO).all()
         || for_scrollbar && viewport_node.local_from_plane.is_none() { return None; }
     let fitted = frame.fitted_scrolls.get(owner, viewport, content);
-    if fitted.is_none() && (is_fitted_content(world, content) || !for_scrollbar && !content_node.local_rect.size().cmpgt(Vec2::ZERO).all()) { return None; }
+    if fitted.is_none() && (frame.fitted_scrolls.manages(content) || !for_scrollbar && !content_node.local_rect.size().cmpgt(Vec2::ZERO).all()) { return None; }
     if ![owner, viewport, content].into_iter().all(|entity| frame.active_in_world(world, entity, owner_node.canvas)) { return None; }
     let viewport_from_content = viewport_node.plane_from_local.try_inverse()? * content_node.plane_from_local;
     let parent_from_viewport = content_node.plane_from_parent.try_inverse()? * viewport_node.plane_from_local;
@@ -337,13 +345,14 @@ pub(crate) fn reconcile_scrolls(frame: &CanvasFrame, world: &mut World, initiali
     layout_changed
 }
 
-pub(crate) fn store_position(world: &mut World, status: CanvasScrollStatus) {
+pub(crate) fn store_position(world: &mut World, fitted: &mut FittedScrolls, status: CanvasScrollStatus) {
     if status.fitted { return; }
     if let Some(mut scroll) = world.get_mut::<ScrollRect>(status.receiver.entity) {
         let [x, y] = status.normalized_position;
         let previous = scroll.normalized_position;
         let next = [if scroll.horizontal { x } else { previous[0] }, if scroll.vertical { y } else { previous[1] }];
         if previous != next { scroll.normalized_position = next; }
+        fitted.store_legacy_position(status.receiver.entity, authored_position(*scroll));
     }
 }
 
@@ -365,7 +374,9 @@ pub(crate) fn reveal(frame: &mut CanvasFrame, world: &mut World, entity: Entity,
             if geometry.move_content(world, &mut frame.fitted_scrolls, geometry.bounds.clamp_delta(delta)) {
                 frame.rebuild(world, view, Some(inputs));
                 if frame.clipped_screen_rect(entity).is_some() {
-                    if let Some(updated) = geometry_for(frame, world, geometry.target) { store_position(world, updated.status()); }
+                    if let Some(updated) = geometry_for(frame, world, geometry.target) {
+                        store_position(world, &mut frame.fitted_scrolls, updated.status());
+                    }
                     changed = true;
                 } else {
                     if let Some(fitted) = geometry.fitted {

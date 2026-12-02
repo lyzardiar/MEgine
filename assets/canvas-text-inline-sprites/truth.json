@@ -111,11 +111,13 @@
       {"name": "blank", "actions": [["click",490.65,88.45]],
        "expect": {"events":[],"button_clicks":0}}
     ]},
-    "LK-05": {"scene": "LinkMatrix", "steps": [
-      {"name": "visible", "actions": [["click",760,92]],
+    "LK-05": {"scene": "LinkMatrix", "clip_rect": [720,40,220,60], "steps": [
+      {"name": "segments", "actions": [],
+       "expect": {"events":[],"button_clicks":0,"hit_rects":[{"id":"clip_half","span":0,"line":1,"rect":[720,78,80,30]},{"id":"clip_out","span":1,"line":2,"rect":[720,108,80,30]}],"pixels":[{"at":[750,96],"rgba":[61,185,255,255]},{"at":[750,100],"rgba":[24,28,36,255]}]}},
+      {"name": "visible", "actions": [["click",760,96]],
        "expect": {"events":[{"kind":"click","id":"clip_half","span":0,"count":1}],"button_clicks":0}},
-      {"name": "clipped", "actions": [["click",760,108]],
-       "expect": {"events":[],"button_clicks":0,"pixels":[{"at":[750,108],"rgba":[24,28,36,255]},{"at":[750,128],"rgba":[24,28,36,255]}]}},
+      {"name": "clipped", "actions": [["click",760,101]],
+       "expect": {"events":[],"button_clicks":0,"pixels":[{"at":[750,101],"rgba":[24,28,36,255]},{"at":[750,128],"rgba":[24,28,36,255]}]}},
       {"name": "fully_culled", "actions": [["click",760,125]],
        "expect": {"events":[],"button_clicks":0}}
     ]},

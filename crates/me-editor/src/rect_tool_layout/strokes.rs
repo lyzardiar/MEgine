@@ -60,7 +60,7 @@ pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport
         let pos = center - size * 0.5;
         let id = tree.spawn(name, WidgetKind::Panel, UiStyle {
             absolute_pos: Some(pos.to_array()), width: Some(size.x), height: Some(size.y), overlay: true,
-            fill_color: color, corner_radius: 0.0, hit_test_transparent: name.starts_with("scene_view::polygon_"), ..Default::default()
+            fill_color: color, corner_radius: 0.0, hit_test_transparent: name.starts_with("scene_view::polygon_") || name == "scene_view::aspect_parent_stroke", ..Default::default()
         });
         tree.add_child(parent, id);
         step = next;
@@ -73,7 +73,7 @@ pub(crate) fn finalize_strokes(tree: &mut UiTree) {
     // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
     let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
         let polygon = node.name.starts_with("scene_view::polygon_") && node.name != "scene_view::polygon_label";
-        if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::cam_follow_stroke" | crate::scene_sprite_mask_overlay::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_") { return None; }
+        if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::cam_follow_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_") { return None; }
         let bounds = tree.get(node.parent?)?.computed_rect;
         let [x, y] = node.style.absolute_pos?;
         Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))

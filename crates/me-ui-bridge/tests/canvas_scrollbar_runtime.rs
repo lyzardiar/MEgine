@@ -326,6 +326,58 @@ fn set_height(f: &mut Fixture, fitted: bool, height: f32) {
 }
 
 #[test]
+fn scrollbar_replay_samples_resize_and_drains_only_delivered_events() {
+    use me_ui_bridge::canvas_a11y::replay::scrollbar::{ScrollbarReplayEdit, ScrollbarReplayTrace};
+    use serde_json::{Value, json};
+
+    let mut f = Fixture::new();
+    let sample = |f: &mut Fixture| -> Value {
+        f.world.insert_resource(std::mem::take(&mut f.runtime));
+        let sample = ScrollbarReplayTrace::sample(&mut f.world).unwrap();
+        f.runtime = f.world.remove_resource::<CanvasRuntime>().unwrap();
+        serde_json::to_value(sample).unwrap()
+    };
+    let assert_pixels = |value: &Value, expected: &[f32]| {
+        let actual = value.as_array().unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (value, &expected) in actual.iter().zip(expected) {
+            near(value.as_f64().unwrap() as f32, expected, POSITION_TOLERANCE);
+        }
+    };
+    assert!(ScrollbarReplayTrace::sample(&mut f.world).is_none());
+    f.world.init_resource::<ScrollbarReplayTrace>();
+    let initial = sample(&mut f);
+    assert_pixels(&initial["bars"][1]["track_rect"], &[260.0, 40.0, 24.0, 200.0]);
+    assert_pixels(&initial["bars"][1]["handle_rect"], &[260.0, 40.0, 24.0, 50.0]);
+
+    let press = f.pointer(PointerAction::Press(Left), [272.0, 140.0]);
+    ScrollbarReplayTrace::record(&mut f.world, &press, false);
+    let clicked = sample(&mut f);
+    assert_eq!(clicked["scrollbar_capture"], 40);
+    assert_eq!(clicked["pointers"][0]["hit"], 40);
+    assert_eq!(clicked["changes"], json!([{"stable_id":20,"axis":"Vertical","old_progress":0.0,"new_progress":0.5,"source":"TrackClick"}]));
+    f.pointer(PointerAction::Release(Left), [272.0, 140.0]);
+    f.pointer(PointerAction::Press(Left), [272.0, 140.0]);
+
+    ScrollbarReplayEdit::ContentHeight(22, 250.0).apply(&mut f.world).unwrap();
+    f.layout();
+    for event in f.runtime.take_pointer_cancels() { ScrollbarReplayTrace::record(&mut f.world, &event, true); }
+    let resized = sample(&mut f);
+    assert_eq!(resized["scrollbar_capture"], Value::Null);
+    assert_pixels(&resized["scroll_rects"][0]["offset"], &[0.0, 75.0]);
+    assert_pixels(&resized["bars"][1]["handle_rect"], &[260.0, 100.0, 24.0, 80.0]);
+    assert_eq!(resized["changes"], json!([]));
+    assert_eq!(resized["cancels"], json!([{"pointer":0,"action":"Cancel","hit":null,"receiver":40,"capture":40,
+        "consumed":true,"clicked":false,"reason":"ReceiverInvalid"}]));
+    let release = f.pointer(PointerAction::Release(Left), [272.0, 140.0]);
+    ScrollbarReplayTrace::record(&mut f.world, &release, false);
+    let released = sample(&mut f);
+    assert_eq!(released["pointers"][0]["clicked"], false);
+    assert_eq!(released["cancels"], json!([]));
+    assert_eq!(released["changes"], json!([]));
+}
+
+#[test]
 fn sb03_regular_and_fitted_resize_keep_progress_silently_then_reset_at_zero_overflow() {
     for fitted in [false, true] {
         let mut f = Fixture::new();
