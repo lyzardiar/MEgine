@@ -4,11 +4,39 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D CPU 粒子碰撞 Inspector 与轨迹走查（`task_7609bf88`）
+
+复核 `1d6d721` 冻结双端和 T1～T6／T5b 签收回执。四次隔离启动 Ready，固定 Editor 离屏五组轨迹两轮逐字节一致。同源 Inspector 专项 2/2 通过，覆盖层 31、单笔撤销、200 px 下五个控件中心命中。签收 `a57246c` 的窄栏夹具修正，P2DC-10 单项 1/1、Scene 预览 15/15 均退出 `0`，保留原退出 `101` 证据。已复算冻结 Editor 指纹及两套隔离工程的 28 项文件指纹。原生复核待交互式 Windows 桌面，范围含实际窗口与 DPI、层与预算、F2 Scrub 往返和障碍快照换代、预脏六要素恢复。逐项判定及复现命令见原视觉单。本条随碰撞母任务登记。 [原视觉单](designs/particles-2d-collision-ue.md#54-固定候选走查回填task_7609bf88) · [隔离工程与证据索引](../tmp/docs-artifacts/testing-batches/particles-2d-collision/task_7609bf88/evidence-index.json)
+
 ## v2 · 矩形动画瓦片夹具与双端逐帧对账（`subtask_144ebaaa`）
 
 - 范围为 `assets/tilemap-animated-tiles/` 和 `scripts/verify-animated-tiles.py`。九对资产及侧车与 `77419ec` 字节一致。`python scripts/verify-animated-tiles.py --fixture-only`、`--self-test`、`npm run check:asset-meta` 均通过。自测覆盖 61 步正例及 14 类拒绝，其中包括缺步、重步、未知层／块、上传越预算、冷抓计数和像素误差。
 - `task_75a6d39a` 接入 [系统 §5.4](designs/tilemap-animated-tiles.md#54-当前接线与固定候选判据task_2f7bd767) 连续报告。两个输出目录各写 `frames.json` 和 `frames/F00.png` 至 `frames/F60.png`。报告根对象含 `host`（`editor` 或 `tile_player`）、`mode: "continuous"` 和 `frames`。按顺序写入 `step`（0～60）及 `layers` 对象，层名固定为 `AnimLayer`、`ConveyorLayer`。各层记录 `visible_chunks`、`culled_chunks`、`uploaded_chunks`、`uploaded_bytes` 和 `uploads`，其中 `uploads` 是 `{"chunk":[x,y],"bytes":n}` 的逐块数组，数据取自该帧实际上传点，包含零上传帧。字节统计为实际块实例数据（128 B／格），F00 共 10 块，AnimLayer 为 8 块／1408 B、ConveyorLayer 为 2 块／512 B。两端从各自空缓存开始，以同一缓存连续渲染；主轨迹采集每步一次，重复步零上传在独立探针中核验。
 - **待集成候选验证。** `task_b6654b4e` 固定同一提交的 Release Editor、Player 和 CLI 后运行 `python scripts/verify-animated-tiles.py --binary-dir target/release --candidate <集成SHA>`。脚本按序执行 Editor `--nographics --verify-animated-tiles <out>/editor` 与 Player `--project <out>/editor/project --scene assets/tilemap-animated-tiles/scenes/Main.mscene.ron --width 320 --height 180 --frames 60 --nographics --out <out>/tile_player --animated-tiles-report <out>/tile_player`。可用 `--editor-report <Editor frames.json> --player-report <Player frames.json>` 单独复验主轨迹。风险为两端的真实上传遥测和连续报告仍需集成；同候选还需跑缺帧、缺基底、重烘焙、图集回源和 §5.4 的物理／阴影回归。证据目录为 `tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/`。
+## Canvas 项目字体 Importer 与字体栈走查（`task_fdf19896`）
+
+固定 `ef9ce8a` Release Editor 离屏控件走查退出 `0`，22 个隔离夹具文件指纹一致。真 TTC Apply 保持 GUID，失败保留侧车。200 px 下 Importer 7 个和 UiText 11 个控件中心命中，横向溢出 `0 px`。局部字体单笔撤销及热更光标通过，同源 `me-project` 字体配置定向测试 2/2。FA-01～08 复用已签收回执。实体输入、错误卡及四态页面逐键、混合 DPI 下实际栏宽与 IME 候选定位待交互式桌面补验。本条随字体母任务登记。 [原视觉单](designs/canvas-font-assets-ue.md#63-importer-与字体栈走查回填task_fdf19896) · [证据索引](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_fdf19896/evidence-index.json)
+
+## 3D 关节 Inspector 与 Scene 锚点走查（`task_90092a0b`）
+
+复核 `d2dfd15` 冻结双端和 QA 十对零差帧，按原视觉单回填 J3DUE-01～10 的离屏证据及差额。四工位隔离副本的 Main／BrokenRef 由同候选 Editor 无窗口打开，两次退出 `0` 且返回 Ready，9 个文件指纹保持。实际刚体绑定和手柄拖拽、窗口失焦与迟到松手、200 px 原生命中和键盘返焦、Scene 3D 选中态隔离及实际 DPI 待独立 Windows 桌面验证。本条随关节母任务登记。 [原视觉单](designs/physics-3d-joints-ue.md#53-inspector-与-scene-锚点走查回填task_90092a0b) · [证据索引](../tmp/docs-artifacts/testing-batches/physics-3d-joints/task_90092a0b/evidence-index.json)
+
+## Hub 缓存诊断与恢复走查（`task_a11ee928`）
+
+复核 `b8b7438` 冻结四程序与正式矩阵，HCU-01～10 逐项沿用离屏通过回执。另以同候选准备隔离工程，直接执行重建、检视及后台 Player Ready，三项退出 `0`。重建保持 14 个受保护文件和原时间戳，匹配 Ready 后才更新 `last_opened_at`。首次队列包装超时记录已留档。HCU-DESK-01 的资源管理器定位、真实窗口持锁、窄窗键盘返焦及混合 DPI 未执行，待独立 Windows 桌面复验。本条随 Hub 母任务登记。 [原视觉单](designs/native-hub-project-cache-ue.md#61-缓存诊断与恢复走查回填task_a11ee928) · [证据索引](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_a11ee928/evidence-index.json)
+
+## 矩形动画瓦片 Inspector 与 Palette 走查（`task_11c9133c`）
+
+本轮复核 `e44e3e4` 冻结 Release Editor、复用的 `aa7a412` Player／CLI 和 25 个隔离夹具文件。AT-01～12 沿用 QA 签收的后台回执，覆盖创建、帧表、逐帧预览、混排保层、跨块笔刷、缺帧恢复、三档布局与 200 px 逻辑栏命中。DESK-AT-01～04 的真实拖放和自动滚动、窗口化双预览、中文 IME、混合 DPI 迁移未执行，待独立 Windows 桌面补验并登记实际窗口与 DPI。本条随既有母任务登记。 [原视觉单](designs/tilemap-animated-tiles-ue.md#64-inspector-与-palette-走查回填task_11c9133c) · [QA 台账](https://github.com/lyzardiar/MEgine/commit/6752400efeee154f5bad0ff8bea1379c152cea82) · [证据索引](../tmp/docs-artifacts/testing-batches/tilemap-animated-tiles/task_11c9133c/evidence-index.json)
+
+## WAV／OGG 导入与 Inspector 原生走查（`task_b5dee2bf`）
+
+复核 `72379da` 冻结三程序与 QA 的 AUD-01～12 回执，从 `native-fixture` 按原字节准备隔离夹具。`DESK-AUD-03` 的真实跨窗口拖拽、资源管理器替换／重命名，以及 `DESK-AUD-04` 的 `150%`／`200%` DPI 及 `200 px` 原生命中均未执行，待人工桌面。Mock 48 kHz 的草稿、试听、播控与离屏布局证据沿用 `task_2593f37f`（QA 台账提交 `31ee149`）。物理听测／热拔插由 `task_5f9e0128` 负责。本条随既有母任务登记。 [逐项走查](designs/audio-streaming-ue.md#importerinspector-走查回填task_b5dee2bf) · [证据索引](../tmp/docs-artifacts/testing-batches/audio-streaming/task_b5dee2bf/evidence-index.json)
+
+### WAV／OGG 物理听测与热拔插（`task_5f9e0128`）
+
+复核 `72379da` 冻结三程序、QA 音频回执及隔离副本，枚举到 USB 音频、S/PDIF 和显示器音频端点。`DESK-AUD-01` 的 WAV／OGG 接缝、Seek 和声像听感，以及 `DESK-AUD-02` 的物理拔出、Mock 徽章与重连 Retry 后实际出声均未执行。需人工在交互式 Windows 桌面监听并操作可断开的物理输出设备，记录实际端点、DPI、游标和结果。本条随已有母任务登记。 [物理设备回执](designs/audio-streaming-ue.md#物理听测与热拔插回执task_5f9e0128) · [证据索引](../tmp/docs-artifacts/testing-batches/audio-streaming/task_5f9e0128/evidence-index.json)
+
 
 ## v2 · 2D 单向平台物理内核交接（`task_aafc201b`）
 
@@ -4446,7 +4474,7 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 
 ## v2 批次 14 · 蒙皮、Canvas 填充与粒子序列帧合并验证（`task_3a8f7d39`，接续 `task_722e1166`）
 
-批次范围 **3/3**，验证已执行，**Canvas CIFU-01 门禁失败，批次未整体通过**。从 `e8ef2979a5e261fa020bb01d6be367ce7f215c44` 的隔离源码补测，冻结 Release 程序沿用 `task_ae14e91c`。以下三个集成锚点均已核实为候选祖先。分项提交及其与候选的关系见[范围与前置核对](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/provenance/summary.md)。
+批次范围 **3/3**，首轮 Canvas CIFU-01 门禁失败，返工定向复测已通过。从 `e8ef2979a5e261fa020bb01d6be367ce7f215c44` 的隔离源码补测，冻结 Release 程序沿用 `task_ae14e91c`。以下三个集成锚点均已核实为候选祖先。分项提交及其与候选的关系见[范围与前置核对](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/provenance/summary.md)。
 
 | 功能 | 锁定的实现与集成范围 |
 | --- | --- |
@@ -4470,7 +4498,17 @@ crew-build -- python -B assets/particles-2d-flipbook/verify.py --editor "$bin/me
 | `crew-build -- python -B scripts/verify-canvas-image-fill.py --binary-dir G:/work/github/MEgine/target/particle-flipbook-release-e8ef297/bin --report tmp/docs-artifacts/canvas-report.json` | `1` | 19 个子命令均退出 `0`。CIFU-02、03、05～10 通过，CIFU-12 离屏通过，CIFU-04、11 部分通过。填充矩阵、遮罩、输入回放、缺图恢复、脚本与动画及 Scene／Game 隔离均通过已执行探针，S0～S3 两端全屏最大通道差为 `0`。CIFU-01 原始基线五文件零净增断言失败。[逐项摘要](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/canvas/summary.md) · [逐命令报告](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/canvas/report.json) SHA-256 `e86baaf426d13a4c97824cc4c35695aa2dcc4dd80bd5d1f8a719f6c68573b39e` |
 | `cargo test --locked -q -p me-base sprite_geometry`（共享主仓 `target/`） | `0` | 3 通过、0 失败，覆盖切片平铺镜像、压缩边框、空区域及非法边框回退。历史归档复核候选写 `MSCENE24`、保留旧档读取，并将蒙皮 v18～20、填充 v21、粒子 v22、相机 v22／23 对应到既有 `format::` 覆盖。独立复算十个冻结归档的候选 Git blob SHA-256。[共享渲染与归档摘要](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/shared/summary.md) · [归档指纹](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/shared/fixture-sha256.txt) |
 
-CIFU-01 归因：`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>` 确认原功能五文件满足增删行数相等。`76af5b2 → e8ef297` 后续 `controls.rs` 增 19／删 55、`scene_ops.rs` 增 3／删 0、`me-scene/src/transaction.rs` 增 52／删 2。脚本实际在 `controls.rs` 的累计增 27／删 63 处中止，原门禁仍记失败，复测保留该断言。
+CIFU-01 首轮归因。`git diff --numstat af8b921 76af5b2 -- <五个高水位文件>` 确认原功能五文件满足增删行数相等。`76af5b2 → e8ef297` 后续 `controls.rs` 增 19／删 55、`scene_ops.rs` 增 3／删 0、`me-scene/src/transaction.rs` 增 52／删 2。首轮脚本在 `controls.rs` 的累计增 27／删 63 处停止该断言，整体退出 `1`。[首轮失败报告](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/canvas/report.json)
+
+#### CIFU-01 返工定向复测
+
+以 `e8ef297` 干净隔离树为候选，仅用 `36da84527c63d0f4ca47b242c149489e3f665833` 的 `scripts/verify-canvas-image-fill.py` 覆盖工作树脚本，Git 索引保持候选字节。复测以 `af8b921 → 76af5b2` 核对五文件增删行数相等，祖先检查确认该功能范围包含在 `e8ef297`。复测命令如下，整体退出 `0`，8 个子命令均退出 `0`。
+
+```powershell
+python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b921 --feature-ref 76af5b2 --report tmp/docs-artifacts/cifu01-retest.json
+```
+
+CIFU-01 四项均通过，分别为架构、已暂存资产侧车、五文件零净增和 Editor 模块行数。本轮只运行定向门禁，复用原固定候选及其它已通过回执。脚本在此模式展示的 CIFU-02～12 待测字段表示本轮未运行。CIFU-11 关联实例与原生桌面余项沿原依赖。复测报告 SHA-256 `1d20f073850d607ce805503b3b7183e5016b19ce9519f4cea8b28eb46326c1c3`。[逐项复测报告](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/cifu01-retest/gates.json) · [脚本与命令复测清单](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/cifu01-retest/retest.json) · [控制台日志](../tmp/docs-artifacts/testing-batches/task_3a8f7d39/cifu01-retest/gates.log)
 
 未执行项继续挂原依赖。CIFU-11 关联实例四键标记、菜单还原、源传播、覆盖集事务等待 `task_d56b1fda`／`task_d791b644` 的固定集成候选，见本台账 `task_a057d7e1`。Canvas 真实 Shift、Alt+Tab 和原生窗口盒模型由 `task_2a12d1fc` 补验。蒙皮保留真实键鼠／焦点／DPI、坏 Rig 就地修复、未知轨显式重绑和完整窄栏等未覆盖项。粒子原生拖放、滑轨、失焦与窄栏留 `task_db060a10` 及接续 `task_1d8f56d7`，Windows 导出包窗口、Web 浏览器和 Android 真机运行沿 `task_21414115` 登记的批次。隔离补测树已清理，冻结程序与精简回执保留。
 
@@ -4679,6 +4717,48 @@ python -B scripts/verify-canvas-image-fill.py --gates-only --baseline-ref af8b92
 - 在无源码差异的 `07c9db0` 检出复跑 `MENGINE_QA_CLI=<原固定 Release CLI> cargo test --locked -q -p me-cli --test sprite_normal --message-format=short -- --nocapture`，2 项通过、退出 `0`。该轮未复现前次 E0425。记录了源码树、前后状态、固定 CLI 指纹，复用共享 `target/`。
 - `cargo build --locked -q -p me-editor --bin me-editor --message-format=short` 构建的修正 Debug Editor 与原固定 Release Cook CLI 组合实跑，pad2 5 项通过、ui 6 项通过，两个进程均退出 `0`。夹具检查通过 10 对资产及 39 个像素点，架构门禁退出 `0`。定向范围为 Editor 探针及 Debug CLI 编译复核。
 - 回执目录为 `tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_3aed457e/`。修正后 `fixed-r2.json` SHA-256 为 `1396f12d4c93556d13a62666ca43de24676921a95e111f2d6f3ed12faf269f5d`，其中含二进制、两份探针源码及逐进程命令指纹。可在候选源码根执行 `python -B <回执目录>/run-editor-probes.py <Debug Editor> <固定 Cook CLI> <新运行目录名>` 单独复验。固定 Release Editor 回归交 QA。
+## Sprite 法线与 Light2D 固定 Release 验收（`task_da4d63c0`）
+
+固定候选 `07c9db03abad2e020ffa5e9358cd1e82ae16ec40`，实现 `d9391c0`，两提交仅差台账。Windows x86_64 MSVC，Rust/Cargo 1.100.1，`--locked`、默认 Release ThinLTO／16 个 codegen units。隔离源码构建前后无暂存、未暂存或未跟踪变更，Cargo 使用主仓共享 `target/`。采用 AMD Radeon RX 6800 XT／Vulkan 执行同机双端对账。实际命令、锁文件与配置指纹见[源码清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/source-inputs.json)和[候选清单](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/candidate.json)。
+
+| 固定程序（`target/sprite-normal-release-07c9db0/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `c5fa558c612726ea8922f07ba8fdeb8df6765af616f72b54224eef40d6cf378a` |
+| `me-player.exe` | `19ae961bf1c52d3eae96e0705370c52bf459d39ca885325a319c278271d6c552` |
+| `me-cli.exe` | `771a83cae6ee5d63902d8d41c93bd879407e199c599d9d2f10608073cbfb5cc6` |
+
+`cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short -v` 退出 `0`。三程序的 `--engine-info` 均退出 `0`，双端矩阵前后指纹一致。候选清单 SHA-256 `7dbf6944ac440d029d53ab53de07f6d2f4a620845863373d21669a767909aa3b`。
+
+架构检查 `python -B scripts/check-arch.py`、资产检查 `npm.cmd run check:asset-meta` 及固定夹具检查 `python -B scripts/verify-sprite-normal-2d.py --fixtures-only --staged-fixtures` 均退出 `0`。架构门禁扫描 23 crate，有 17 项文件长度软告警。资产门禁检查候选索引的 25 项受支持资源，无缺件或错误。夹具检查独立验证四场景、十对资产与侧车、39 个闭式像素点。`d9391c0` 的 53 项跨包测试日志指纹均匹配前序回执，代码及锁文件在 `07c9db0` 相同，复用这些结果及 MSCENE23／24 冻结见证。[架构、资产和归档回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/gates/summary.md) · [前序跨包回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_49e1fe62/receipt.json)
+
+基线复用功能合入前 `e8ef297` 的冻结双端，目录 `target/particle-flipbook-release-e8ef297/bin/`。Editor SHA-256 `668f6c2b0922f39ae5837aa16a51a8bace4999960ed02d98c31e3baca23102cb`，Player `e6486dd5f5e0f9814af654b084e18f715c9c4212f5557951e6ae112602f25a47`，均匹配 `d1f2c9c`。本机未找到匹配 `965faf9` 台账指纹的原程序。历史 Light2D 和旧图集夹具在 `965faf9`、`e8ef297`、`07c9db0` 内容一致。[旧双端基线核对](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/baseline/summary.md)
+
+```powershell
+$bin = 'G:/work/github/MEgine/target/sprite-normal-release-07c9db0/bin'
+$old = 'G:/work/github/MEgine/target/particle-flipbook-release-e8ef297/bin'
+crew-build -- python -B scripts/verify-sprite-normal-2d.py --candidate 07c9db03abad2e020ffa5e9358cd1e82ae16ec40 --binary-dir $bin --baseline-editor "$old/me-editor.exe" --baseline-player "$old/me-player.exe" --out tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/full-run
+$env:MENGINE_QA_CLI = "$bin/me-cli.exe"
+cargo test --locked --release -p me-cli --test sprite_normal --message-format=short -- --nocapture
+```
+
+| 验收项 | 实测判定 |
+| --- | --- |
+| FlipRotation 镜像与旋转、四种主图／法线驻留 | 通过。覆盖 X/Y 翻转、90°、负 X 缩放抵消与透明边。Editor 实测主图矩形与法线绑定，Player 实测主图散图／图集和两页缺失回退证据。覆盖散图／散图、图集／图集、图集／散图、散图／图集。独立纹理与 UV 的 GPU 读回复用同源码 `sprite_normal_samples_all_residency_combinations`。 |
+| 四阶段像素、异常与修复 | 通过。散图、pad=2、pad=8、删线性页四阶段 48 组双端端内采样比较，另有 8 组删彩色页对照，最大通道差均为 `0 LSB`。缺失、异尺寸与 sRGB 法线均触发预期平面回退与单次诊断。GUID 改名、重导入和 Fix Now 恢复通过。 |
+| MixedOrder、ScaleAndShadow、AtlasFallbackCompat | 通过。实际提交依次为 `BottomNormalGem → MidTranslucentFlat → TopNormalGem → TopUnlitBadge → HudTitleText`。四个世界图元同一 Pass，HUD 在后。硬阴影绘制与本影像素通过。开关灯与双端 Overlay 对照均为 `0 LSB`。 |
+| 旧场景、旧图集与硬阴影 | 通过。两份 Editor 的旧 Light2D 自检各 16 通过，含 SelfShadowOn。11 个旧 Editor 整帧和 2 个旧 Player 整帧对 `e8ef297` 均为 `0 LSB`，另外 2 个新双端旧场景整帧为 `0 LSB`。旧 MSCENE08 及 RON 只读探针通过。 |
+| 固定 Cook CLI 三端载荷 | Release 命令退出 `0`，2 通过、0 失败。验证 Windows／Web／Android 导出载荷、GUID、线性页、主资源严格失败与次资源回退。首轮 Debug 测试在 `me-render` 编译阶段报 `E0425` 缺 `me_asset` 符号，退出 `101`，未进入测试。Release 复跑继续使用同一冻结 CLI，运行前后 CLI／Player 指纹一致。[Debug 失败日志](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/fixed-cli.log) · [Release 回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/fixed-cli-release.json) |
+
+完整矩阵退出 `1`，**232 通过、2 个探针失败、0 个脚本待测**。54 个子进程中 52 个退出 `0`，`pad2` 与 `ui` 两个 Editor 各退出 `1`。失败点如下：
+
+- **NL-08**。图集 Inspector 缺 `Page 00 sRGB` 标签，实际双页烘焙、线性页格式与像素对照通过。
+- **NL-10**。脏场景测试准备阶段未达到 Undo／Redo `(1, 1)`，本分支未进入 Play，无法判定脏态恢复。
+- **NL-01／NL-11**。窄栏探针未找到 `SpriteAtlasPagePreview`，对应命中与滚动判据未通过。
+
+从新隔离夹具仅复跑 `pad2` 和 `ui`，`crew-build -- python -B <证据目录>/retry-editor-probes.py <固定程序目录>` 退出 `1`，4 通过、2 个探针失败，三条失败点逐项一致。完整回执 SHA-256 `19c7b23da93981b95ee149db99d214e9f4d0bd27ba9fe0c5c0718d121b8b55bc`，复跑回执 SHA-256 `176189e4cf8b44aaa4d6e107baedbce68b6c2cd8a7171cd1d1e99a37b38f4e35`。精简证据保留逐进程命令、日志和 Editor 摘要。[完整回执](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/full-run/receipt.json) · [定向复跑](../tmp/docs-artifacts/testing-batches/sprite-normal-lighting-2d/task_da4d63c0/retry/receipt.json)
+
+**首轮验收结论：渲染、历史零退化和载荷通过，Editor 界面验收未整体通过。** `task_e3686917`／`task_8aa1b31f` 共用上述固定候选与回执。真实鼠标拖放／环绕、连续光源移动、原生窄栏及 DPI 走查（DESK-NL-01～03）待各自执行。本次实测后端为 Vulkan，DX12、WARP 和目标平台原生运行未执行。
+
 
 ### Sprite 法线 Editor 返工定向复验（task_da4d63c0）
 
@@ -4731,6 +4811,56 @@ python -B "$proof/check-pngs.py" $proof
 - 基线为 `03a1698`。Editor 工具初始化与后处理重置从共享 `SceneEnvironment` 取默认值。Editor Game 抓帧继续使用生产视图准备和原调用接口，离屏颜色、深度和读回由 Player 已使用的 `SceneRenderer::render_headless_capture_with_draws` 处理。
 - `cargo test --locked -q -p me-editor --bin me-editor physics_3d_capture_color_receipt -- --ignored --exact --nocapture` 通过验证补丁调用原有无头探针，退出 `0`，Editor 八项通过。F0／F30／F60／F46／F90 的 1280×720 RGBA 与冻结 Player 原图最大通道差均为 `0` LSB；原门槛为 `≤2`。在相同共享路径只把 IBL 由 `0.45` 恢复到 `1.0`，五帧均逐字节复现冻结 Editor 的 RGBA。旧 PBR 内容门槛同时通过。
 - 原图与配置取自 `task_c63bbb57/retest-03a1698`。本次只补抓 Editor；固定 Release 双端回归保留在 QA 批次。[命令、抓帧配置和逐帧指纹](../tmp/docs-artifacts/testing-batches/physics-3d-capture-parity/subtask_ea8df009/commands.json)
+
+## Frame Debugger 固定 Release 双端捕获回归（`task_3e650705`）
+
+**固定 Release 捕获、像素和同配置图对账通过。** 从干净隔离树 `576b1f76517fdef97ca685f3017f97786501e197` 构建，Git 树 `721c9d2c0bf0484560ee4f816316d0d126407556`。Rust／Cargo 1.100.1，`x86_64-pc-windows-msvc`，`--locked`，默认 Release ThinLTO／16 codegen units，复用主仓 `target/`。构建前后无未提交和未跟踪源码变动。`cargo build --locked --release -p me-editor -p me-player --message-format=short -v` 及双端 `--engine-info` 均退出 `0`。[构建输入](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/source-inputs.json) · [固定候选清单](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/candidate.json)
+
+| 固定程序（`target/render-graph-release-576b1f7/bin/`） | SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `c8393d5d770b02ea9c4a8e75a7bf092ae5d5a95eea8b336288827946e47832e1` |
+| `me-player.exe` | `be560f3cc13ecb29175301a5d0187616ff0a7fc4a10e5fd7b257fdcbbe866c19` |
+
+沿用本台账 `task_9dfcc2c0` 的 `582c67b` Debug 基线、Canvas 和旧 PBR 夹具及末步比常规的对账口径。前序 `task_f5a82fa6` 的 Editor 12 项及两档 Debug 回执保留，兼容性复核已匹配其日志指纹。本轮独立实测使用固定 Release。[前序证据核对](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/coverage.md)
+
+### SG-01～06 及实际图
+
+`cargo test --locked --release -p me-gpu -p me-render --lib --message-format=short -- --test-threads=1 graph::inspect::tests frame_debugger::graph_tests` 退出 `0`。GPU 7 项、渲染 2 项通过，0 失败。[跨包日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/graph/release-cross-package.log)
+
+| 用例 | Release 实测 |
+| --- | --- |
+| SG-01 | 5 节点中 2 存活、3 剔除，闲置原因和单槽符合断言。 |
+| SG-02 | S4 读取 R_b 与 R_c，两者末步均为 S4。R_a [0,1] 与 R_c [2,4] 共槽，R_b [1,4] 单占，合计两槽。6,291,456 B 降至 4,194,304 B，节省 2,097,152 B。 |
+| SG-03 | 闭区间在端点相接时使用两槽，节省 0 B。 |
+| SG-04 | 不兼容描述各占独立槽，外部资源无瞬态槽。 |
+| SG-05 | 两种 WAW 顺序场景通过。渲染包用真实 GPU 命令编码核对零／多 Pass、事件映射和截断重放冻结快照。 |
+| SG-06 | 无输出、未知资源和依赖环均按预期拒绝。 |
+
+实际 1280×720 PBR 捕获为 **7 个存活节点、0 剔除、9 个 Bloom 子 Pass、5 个槽**。Editor 半分 SSAO 复用 `ssao_raw [2,3]` 与 `bloom_mip0 [4,5]`，节省 1,843,200 B。RX 6800 XT／Vulkan 实测全分 SSAO 有效，Editor 全分及 Player 全分均由 `ssao_raw [2,3]` 与 `tonemapped_color [5,6]` 复用槽 2，节省 7,372,800 B。主深度为外部资源，不入瞬态池。真实报告包含 5 个阴影 Pass。[Editor 半分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/editor-hw-rgi-pbr-half.ron) · [Editor 全分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/editor-hw-rgi-pbr-full-request.ron) · [Player 全分报告](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/reports/player-pbr-hw.ron)
+
+### RGI-01～08、报告与像素
+
+在隔离树用 `crew-build -- python -B <证据目录>/capture/run-fixed.py <证据目录>/capture`，调用固定 Editor `--nographics --verify-frame-debugger <out>` 和固定 Player `--frame-debug-capture <out> --headless-capture <png>`。两端各跑硬件计时与 `--no-gpu-timestamps`，Player 另跑独立常规抓帧，PBR／混合用 F2，纯 2D 用 F1。驱动及 11 个子进程均退出 `0`。实际 argv、后端、帧尺寸、全帧 SHA-256 和最大通道差见回执，SHA-256 `593b44a6e347d2aa45b225b80081f7ed49c629e9e482617034b6153001517c85`。[逐命令和像素回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/receipt.json) · [复现驱动](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/run-fixed.py)
+
+| 用例 | 固定 Editor 两计时模式均通过 |
+| --- | --- |
+| RGI-01 | 常规渲染 0 次图检视，捕获 1 次，34 个控件命中及几何断言。架构门禁退出 0、17 个文件长度软告警。集成提交 `controls.rs` 净增 0。 |
+| RGI-02 | 筛选、搜索、闲置资源及原因显示。 |
+| RGI-03 | 同尺寸半分和全分 SSAO 槽位、资源预览和分组。 |
+| RGI-04 | 图／事件双向跳转、剔除与零 Pass、截断冻结不变。Editor 和 Player 均捕获混合 3D/2D 提交，后续的 2D 提交处于 3D 图之外。 |
+| RGI-05 | 后台键盘输入及 Scene／Game 隔离。 |
+| RGI-06 | 离屏窄栏、布局与缩放后的捕获。 |
+| RGI-07 | 两种计时、纯 2D 无图、v1 兼容见证及重捕。 |
+| RGI-08 | Resume、载入、Play／Stop、资产代际变化使旧会话失效，重捕恢复。 |
+
+Editor 两种计时各 14 条 RGI 断言通过。Editor PBR 与 Canvas 的 4 组 `1298×426`、Player PBR／纯 2D／混合的 12 组 `1280×720` 对照，常规渲染对各自捕获末步全帧最大 RGBA 通道差均为 `0`，变化像素均为 `0`。Player 既和独立常规进程对照，也和捕获进程中的常规渲染路径对照。Editor 混合夹具记录提交、定位与冻结验证，混合分支没有单独导出 Editor 像素对。[Editor 硬件日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/editor-hw.log) · [Editor 禁用计时日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/editor-disabled.log) · [Player 混合夹具](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/capture/mixed-player-fixture.ron)
+
+### RON 回读、计时与交接
+
+`cargo test --locked --release -p me-render --test qa_frame_graph_reports --message-format=short -- --nocapture --test-threads=1`，使用临时探针及 `MENGINE_QA_GRAPH_REPORTS=<证据目录>/capture/reports`。首轮对照错误选用了 Editor 半分报告与 Player 全分报告，资源和物理槽不一致，退出 `101`。同一批原始捕获改按双方全分配对后，2 项通过、0 失败，退出 `0`。以 `FrameCaptureReport` 回读并序列化再读回 16 份报告，结构完整相等。双端全分拓扑、资源、寿命、槽、内存总量、Pass／Event 映射同构。单宿主计时开关前后结构一致，禁用时 GPU 总计、Pass 及节点耗时全为空，CPU 耗时有限且非负。纯 2D 报 `NotApplicable(PureOrtho2DBypass)`，v1 缺图字段默认无捕获且可重捕。[首轮对照差异](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/typed-reports.log) · [同配置复核日志](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/compat/typed-reports-r2.log)
+
+固定 Editor、冻结报告和逐项回执供 `task_0c9c276a`／`task_6b925492`。原生拖拽、焦点、窗口停靠与 DPI 走查待视觉单，DX12／WARP 未执行。隔离抓帧、工程和临时测试树已清理。
+
 ## 3D 物理固定 Release 双端与四轨验收（task_c63bbb57）
 
 **四轨事件、位姿与归档通过，Editor 抓帧门禁失败。** 同次构建的固定 Windows x64 Release 双端来自干净的 `88c35fdff8969d7200f0601b58a45ecf0036f94d`。远端合并分支 SHA 匹配，双亲为 `a580d1a`／`60edd82`，源码树 `444c5d2e9fbe41af914607065de1670c1a993c7a`，夹具树 `6ff1f207dd1cc28bb6132a249146020602ef1e68`。Rust／Cargo 1.100.1，`x86_64-pc-windows-msvc`，默认 Release ThinLTO／16 codegen units，使用共享 `target/`。构建前后源码干净。构建、双端 `--engine-info` 均退出 `0`，运行前后指纹一致。[构建输入](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_c63bbb57/candidate.json)
@@ -4885,6 +5015,85 @@ Editor 离屏 8 组通过，退出 `0`。五个检查点的两端状态（共 10
 - `cargo test --locked --release -p me-scene --lib --test prefab_override_fixtures --message-format=short -- --test-threads=1 format:: prefab_diff:: prefab_transaction_tests asset_pairs_and_fixed_guids banner_topology_components_and_instance_local_references frozen_v4_migrates_without_diffs_or_writes orthographic_projection_matches_twenty_probe_coordinates` 退出 `0`，场景 124 通过、夹具 4 通过、0 失败。覆盖旧 RON、无前缀 v2、MSCENE22～26 和写入 MSCENE27。v26 原写入器样本 BIN SHA-256 `5e68c94a48e14be917eae95ec6ce5a1e0d0e594e5d0618fdbb20fac53b0d20d4`，保留相机跟随、Normal Scale 1.75、点光 Height 2.5、3D Layer 31。v4 Prefab 源只读迁移无磁盘改动。[Release 回归日志](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/release-scene-regression.log) · [历史见证指纹](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_78bfcbd2/provenance/sha256.txt)
 
 隔离包与原图已回收。保留冻结程序、两份包内清单、逐项回执和精简日志。
+## Hub 缓存固定四程序 Release 与恢复验收（task_34e6c02b）
+
+**正式矩阵退出 `1`。定向复核确认锁阻断、重启恢复、四个匹配 Ready；Hub 启动回执仍外露扩展路径前缀。** 从干净的合并提交 `bfa2df211306f08f7118df1f5947aca6906d71f5` 一次构建 Release Hub／CLI／Editor／Player，Git 树 `2744724c3cbda09d007b8cf22ab5a7f86f801f58`。Windows x64 MSVC，Rust／Cargo 1.100.1，锁定 Cargo 清单与锁文件，复用共享 `target/`。前置 Debug 回执仅用于溯源。本轮正式驱动从 `46265982c8fdad664b66230a13cf9b7cafaba98d` 按原 Git blob `62d0bcf10487a8feea8bfeebd2a2e4ed0278ca78` 提取，候选源码及夹具原样。[构建输入](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/candidate.json)
+
+| 固定目录 `target/hub-cache-release-bfa2df2/bin/` | SHA-256 |
+| --- | --- |
+| `me-hub.exe` | `e8ffb04b3e9fdbe0e5ed1de62948ba4935a9848206ad7a9885cff3eb488cfd56` |
+| `me-cli.exe` | `c1725de4c887eb0094895e6b3de41861f453421a42ad032b6ae30b4c3e6613c9` |
+| `me-editor.exe` | `a4e32696966dbd642f88926b0c6f72143e8ca6f0f83d4143518ca286e5163c0d` |
+| `me-player.exe` | `f7d3e7864edfc95330cfefce3533ed79e787d8a635d7cff3007a7fc88b8b7039` |
+
+### 实际命令与退出码
+
+在 `tmp/hub-qa-34e6` 的候选隔离树执行。构建退出 `0`。CLI、Editor、Player 的 `--engine-info` 均退出 `0`。Hub 的该参数退出 `2`，正式身份入口 `me-hub --state-dir <隔离路径> engine describe` 退出 `0`，版本／build ID 与其余三端一致。架构检查退出 `0`，17 条软告警。跨包命令退出 `0`，Hub 11、工程 10、CLI 2，合计 23 通过、0 失败。[构建日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/release-build.log) · [Hub 身份](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/hub-identity.json) · [跨包日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/cross-package.log) · [架构日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/architecture.log)
+
+```powershell
+cargo build --locked --release -p me-hub -p me-cli -p me-editor -p me-player --message-format=short -v
+cargo test --locked -p me-project -p me-hub -p me-cli --lib --bins --test project_templates --test sprite_normal --message-format=short -- cache active_lock activity launch_runner startup delegat --test-threads=1
+python -B scripts/check-arch.py
+crew-build -- pwsh -NoProfile -File <隔离树原版驱动绝对路径> -BinDir <冻结目录>
+crew-build -- pwsh -NoProfile -File <隔离树定向驱动绝对路径> -BinDir <冻结目录>
+```
+
+正式驱动逐步命令、退出码、前后指纹见原始日志，观察器仅在自动清理前留存原始 Ready 和离屏 UI RON。定向驱动第一条命令误传了隔离树自身 `target`，在解析目录处退出 `1`。改用共享冻结目录原件复跑，选中的 HC-02／04／06／08 与 HCU-01～10 执行完毕。该次隔离驱动的汇总仍退出 `1`，因为另外四个 HC 有意跳过，且 Ready 前缀门禁降为仅记录供独立取证。附加驱动只在临时树，原版脚本未变。[正式命令](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/matrix-command.json) · [正式逐步日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/hub-cache-verify.log) · [首次定向路径失败](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-console.log) · [定向命令](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-r2-command.json) · [定向逐步日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused/hub-cache-verify.log)
+
+### HC-01～08
+
+| 用例 | 原版 | 同候选定向核对 |
+| --- | --- | --- |
+| HC-01 | 通过 | 四类缓存字节与未管理目录守恒，清空后复查和再次清理均退出 0。 |
+| HC-02 | 失败 | 两次重建分别生成新图集，工程根 343、深页 523 UTF-16 单元。两次 Player Ready 身份、工程、场景和 1280×720 PNG 校验通过，`project open` stdout／原始 Ready 的 `project` 仍含 Windows 扩展路径前缀 `\\?\`。 |
+| HC-03 | 通过 | 平铺和旧只读 3D 工程查验零写入，重建、清理退出 0，未创建 `assets`。 |
+| HC-04 | 失败 | 原驱动用错侧车 `mode: SharedSession` 和未加引号的 `operation`，字段校验未通过。按真实类型改为 `Shared` 和字符串后，持有者 PID／Editor 角色匹配。共享锁和外部句柄持有时，清理与重建均退出 5，四次缓存清单前后恒等。释放后重建、孤儿侧车清扫和清理通过。 |
+| HC-05 | 通过 | 只读、缓存根及子图集 Junction 阻断均退出 3，缓存与外部诱饵未变。显式只读授权清理退出 0。 |
+| HC-06 | 失败 | 原驱动 33 位事务 ID 使恢复场景未进入预期状态，改用 32 位合法 ID 后，重启回滚、提交中只准清除、孤儿清除保留新缓存、准备态重建均通过。坏图与 1 ms 超时均退出 5、旧缓存逐字节恢复。恢复后两次匹配 Ready 已取证，输出仍有前缀。 |
+| HC-07 | 失败 | 受 HC-02／04／06 未完影响，原版覆盖汇总失败。两次共 203 条实际指纹比较均恒等，其中 57 条是维护／错误前后完整 Hub 工程清单比较。受保护路径、长度、只读位、SHA-256、侧车 GUID、外部诱饵、宿主 `.mengine` 和候选文件无观察到差异。 |
+| HC-08 | 失败 | 原版同目录硬链接布局下，十项 UI 真实执行，9 通过、HCU-07 失败，进程退出 5，原版汇总中的 HCU 行为 NotRun。定向从冻结 Hub 目录启动并将注册引擎放在单独隔离目录，十项通过、12 张离屏截图，UI 退出 0。 |
+
+### HCU-01～10 与 Ready 交接
+
+| 用例 | 原版候选实际 | 定向 |
+| --- | --- | --- |
+| HCU-01 空工程预检 | 通过 | 通过 |
+| HCU-02 管理入口、Esc、清理与保护 | 通过 | 通过 |
+| HCU-03 长路径重建与日志 | 通过 | 通过 |
+| HCU-04 活动锁、外部句柄与重试 | 通过 | 通过 |
+| HCU-05 只读确认 | 通过 | 通过 |
+| HCU-06 重解析点与重查 | 通过 | 通过 |
+| HCU-07 绑定 CLI | 失败，初始引擎门禁假设受 Hub 同目录自动发现影响 | 通过，独立放置 Hub 与引擎夹具 |
+| HCU-08 重建失败与取消排空 | 通过 | 通过 |
+| HCU-09 日志回滚与清除 | 通过 | 通过 |
+| HCU-10 窄抽屉、DPI 与焦点 | 通过 | 通过 |
+
+| Ready 检查点 | `last_opened_at` 前 → 后 |
+| --- | --- |
+| 首次中文长路径重建 | 未打开 → 1796145304610 |
+| 再次中文长路径重建 | 1796145304610 → 1796145306378 |
+| 重启后回滚 | 未打开 → 1796145311098 |
+| 重启后重建 | 1796145311098 → 1796145313607 |
+
+四条 `result.ron` 均有 schema、PID、Player 角色、engine_version、build_id、project、scene 与 Ready，逐字段匹配对应 stdout，PNG 哈希及时间戳见总回执。两轮均完成隔离工程、state-dir、硬链接和抓帧临时数据清理。向 `task_f47f1395`／`task_a11ee928` 交同一冻结 Hub、恢复后的 Ready 与时间戳回执。真实窗口持锁、资源管理器跳转和混合 DPI 归 HCU-DESK-01。正式门禁待 Hub 启动回执路径显示修正及原版驱动夹具校正后复审。[原版回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron) · [原版 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/observed/5bac74267ae64497b767c2855aaee9b9-hub-cache-ui.ron) · [定向 UI 实测](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused-r2-raw/hub-cache-ui.ron) · [定向驱动](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/verify-hub-cache-focused-qa.ps1) · [Ready 和文件指纹总回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json)
+
+### Hub 缓存返工候选核对（task_34e6c02b）
+
+本轮复核确认两项修正尚无可读集成交付。远端 `codex/task-8bfe1bd6-hub-cache` 仍为 `bfa2df211306f08f7118df1f5947aca6906d71f5`。检查远端 37 个分支头，均已有本地提交对象。按启动回执、Hub 启动和正式驱动路径核对 Git 历史。原实现检出干净，主工作区未跟踪的 `scripts/verify-hub-project-cache.ps1` 与 `4626598` 同一 blob `62d0bcf10487a8feea8bfeebd2a2e4ed0278ca78`。本轮 `git ls-remote`、`git status`、`git rev-parse`、`git hash-object` 和工具链核对均退出 `0`。[实际命令及候选核对](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/retest-preflight.json)
+
+复算原构建源码树、清单、锁文件、四程序与 134 份证据的 SHA-256，核对 Rust／Cargo 版本及 `x86_64-pc-windows-msvc` Release 构建记录。原版正式矩阵退出 `1`，回执 SHA-256 `46a2b38db8b50d7638301189deb438bd9d91f1e30b71aa1d754b44c333f19883`。四份原始 Ready 均在 `project` 字段保留 Windows 扩展路径前缀，原版驱动仍含错误的锁侧车类型、33 位恢复 ID 和同目录引擎自动发现干扰。该结论来自原始回执复核。本轮新 Release 构建、正式 HC-01～08／HCU-01～10 和返工候选交接均未执行。仍需同时交付启动回执修正和正式驱动修正，届时从同一集成提交固定四程序并重验正式矩阵。[原版退出 1 回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron)
+
+## 动画片段事件夹具与顺序对账联合审查（task_73fe7b36）
+
+**验收未通过，两个交付阻塞项。** 两份子 QA 的缺件结论经主工作区与 Git 历史交叉复核。基线 `746624d7ca717fa26368e36287b186b044d1d804`，Git 树 `0944d6e48451aac7235d0606a8352cb35eabc5b8`。验收依据为工作区未提交的 [规格 §5.1～5.6](designs/animation-clip-events.md#51-原创确定性夹具包assetsanimation-clip-events)，SHA-256 `17e6ebeb6e361a8062340eebe7ec005bc290bc792c10b72693823b3d024648a9`。本地已有片段扫掠和 QuickJS 的分支提交，尚未取得含完整入口的固定双端候选。[实际命令及回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/task_73fe7b36/review.json)
+
+| 编号与级别 | 去重后的审查结论 | 收口判据 |
+| --- | --- | --- |
+| AE-QA-01 · 阻塞 | `assets/animation-clip-events/` 缺件，Git 跟踪清单与该路径历史为空。23 对资产／侧车、9 个场景文件和稳定 `record_id`／脚本槽绑定归同一交付。 | 资产及 schema v2 侧车完整性退出 0。3A、3B 分场景，Edit 复用 ForwardOnce，G1 使用隔离副本。清单可供对账器锁定实体与槽位。 |
+| AE-QA-02 · 阻塞 | 独立固定日志真值及双端逐行驱动缺件。源码扫描未找到 `--verify-animation-events` 或对应结构化追踪入口。 | 固定双端与 Edit 入口实跑，四类追踪行按原顺序逐字符对账。漏行、增行、换序、重复和计数差各有独立错例且退出非零。 |
+
+只读命令正常完成，`rg` 无匹配退出 `1`。按规格独立静态复算，3B 的 F0～F3 分别为 1／3／4／5 共 13 次，Animator G2／G1 各 6／5 次，F42 为 Attack T12，InvalidTargets 三圈跳过 15 次、5 类首次告警。以上均为规格真值。资产完整性、对账器正反例、Editor Edit 零派发与双端运行均未执行，未产生功能通过判定或实测失败用例。本轮仅提交台账，未派新子任务。
+
 ## Prefab Apply 固定 Release 与写回回归（task_5806975d）
 
 **PF-AP-01～06、写回归档及 Player 加载通过。** 从干净的 `4eff489446ca429890cab85738318e401364feed` 同次构建 Release Editor／Player，Git 树 `fbd46e807094acaf3665c8b7efb4290d1a8d3abf`。Windows x86_64 MSVC、Rust／Cargo 1.100.1、`--locked`、Release ThinLTO／16 codegen units，使用共享 `target/`。构建前后无未提交源码变更。两程序 `--engine-info` 与构建均退出 `0`。前置 `4eff489` 的五份证据复算匹配，`9c7e97a` 的 40 项回执保留。本轮在 Release Editor 重新执行受影响交互，并实际覆盖写回后归档与双格式 Player 加载。[构建输入](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/prefab-instance-overrides/task_5806975d/candidate.json)
@@ -5511,6 +5720,8 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 按 `a157a25` 驱动在本地 HTTP、无头 Edg 158.0.4370.45 / BrowserWebGpu 实测，驱动退出 `0`。浏览器报告 `is_fallback_adapter=false`，名称和描述为空，原始设备能力完整保留。1280×720、1024×768 两档均为 DPR 1、frame 0、1 帧已呈现，四字体、侧车、设置挂载→字体快照→帧 0 次序为 1→2→3，实际布局 epoch=1。两档各八个 FA 节点和 20 个像素探针通过。缺字体、侧车、工程设置均报 `AssetMissing`，等长篡改报 `AssetIntegrityMismatch`。四个反例的路径、`asset_preload` 和 `rendered_frames=0` 均通过。
 - WGP-05 使用新冻结同源 Windows 发布包，四组源工程对独立包的两档首帧及点击均 0 LSB，包启动于空工作目录。受共享着色器影响的五套 Windows PBR 用原 `0a0a2c7` 冻结 Player 作为同输入基线，AMD Radeon RX 6800 XT／Vulkan 下五组 1280×720 全帧零差。Windows 驱动退出 `0`。
 - 回执根 `tmp/docs-artifacts/testing-batches/webgpu-player/task_8c24640e/` 保留实际命令、源码、指纹、逐项退出码及两档 PNG，独立汇总退出 `0`，`receipt.json` SHA-256 `c60b85cdf51fd521886d05d1fe203bc68f38be30fc34c0e6bad1e150ca230adb`。签收 FA-08 实际生产 Web 首帧，回填 `task_4bbc6c87`。
+
+
 ## Canvas 项目字体 FA 夹具与度量真值联合审查（task_47d99a79）
 
 **验收未通过，两个交付阻塞项。** 已交叉复核两份只读子 QA 结论、工作区、Git 跟踪状态和本地历史。核对基线为 `746624d7ca717fa26368e36287b186b044d1d804`，Git 树 `0944d6e48451aac7235d0606a8352cb35eabc5b8`。依据工作区未提交的 [Canvas 字体规格](designs/canvas-font-assets.md) §4.1～4.3，SHA-256 `6ccac3d1ddcfce7aeb89ba8b02dfa85524100037eff484e23772b8a77d7445f5`。[实际命令、退出码与审查回执](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_47d99a79/review.json)
@@ -5561,3 +5772,50 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+## 实时 GPU Profiler 固定 Release 采样与捕获回归（task_35205c5e）
+
+**GP-07 两次失败，其他 GP 用例和捕获回归通过。** 从干净的 `a20f2250fdbcf4e2bdb41bc3b8b4dff2f62ceb89` 同次构建并冻结 Release Editor／Player，Git 树 `3d85be4ad8a73fa0013bcdf265b3d6a919284702`。Rust／Cargo 1.100.1，Windows x86_64 MSVC，`--locked`，Release ThinLTO／16 codegen units，使用共享 `target/`。构建及双端 `--engine-info` 退出 `0`，构建前后源码干净。复算前置 18 份证据，沿用历史 Debug 结果及 `task_9dfcc2c0` 的 Frame Debugger 对照口径，本次 Release 实跑独立取证。[构建输入](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/source-inputs.json) · [候选清单](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/candidate.json) · [前置证据核对](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/prior-evidence.json)
+
+| 固定产物 | SHA-256 |
+| --- | --- |
+| `target/gpu-profiler-release-a20f225/bin/me-editor.exe` | `a34000927c646e08889a738e086915ac8da6f0e7c037fcac55f1f061fcf79d1a` |
+| `target/gpu-profiler-release-a20f225/bin/me-player.exe` | `3d4a5bdd339e1f06ceb54fb0c510f9fec6effb0db1be2470dbde05679e7dc203` |
+
+隔离工作目录 `tmp/gp-qa-3520`。实际构建、测试与驱动命令如下。驱动保存每个宿主的完整 argv、退出码和日志 SHA-256。首轮驱动退出 `1`，唯一非零子进程为 GP-07。余下 7 个离屏子进程均退出 `0`，4 组独立像素比较通过。单独复跑 GP-07 亦退出 `1`。[构建日志](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/release-build.log) · [逐命令与像素回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/run-receipt.json) · [GP-07 复跑 argv](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/overhead-r2-command.json)
+
+```powershell
+cargo build --locked --release -p me-editor -p me-player --message-format=short -v
+cargo test --locked -p me-gpu -p me-render -p me-editor -p me-player --lib --bins --message-format=short -- timestamp gpu_profiler gpu_profile_runner args::tests frame_debugger::graph_tests --test-threads=1
+python -B scripts/check-arch.py
+crew-build -- python -B <证据目录>/run-fixed.py <证据目录> <隔离源码根>
+crew-build -- <冻结Player> --project <隔离源码根> --scene assets/lighting-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --gpu-profile-report <证据目录>/player-overhead-r2.json --benchmark-overhead
+```
+
+### GP-UT 与运行矩阵
+
+跨包退出 `0`，35 通过、0 失败，1 个既有 GPU smoke 保持忽略，实际离屏验证由冻结 Editor 入口完成。架构退出 `0`，17 条文件长度软告警。GP-UT-01 乱序回填及轮询上限、02 区间并集、03 迟到／中止与世代隔离、04 四槽耗尽和复用、05 回绕／异常／截断、06 分位数均通过。[跨包逐项日志](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/cross-package.log)
+
+| 用例 | 固定 Release 实测 |
+| --- | --- |
+| GP-01 | 通过。Editor 180／180 就绪，180 次轮询、零等待、零槽耗尽。Player 硬件档 180 帧，179 就绪、1 收尾中止、182 次含收尾轮询，映射请求与结算数相等。 |
+| GP-02 | 通过。SSAO 开启／关闭各 60 帧，关闭时两节点均剔除、零 SSAO 查询。仅雾效 8 帧均有独立 `depth_coverage_pass`，两 SSAO 节点仍剔除。 |
+| GP-03 | 通过。两种窗口尺寸固定 Game 目标时 Pass 序列一致，Game 隐藏／复现及 Scene 切换世代隔离。 |
+| GP-04 | 通过。暂停只收割 1 次，冻结 F399、前向 F398 和 Clear 世代 17→18 通过。同目标捕获 F453 实时写入 0，旧冻结报告及预览相同，随后恢复实时采样。 |
+| GP-05 | 通过。双端硬禁用零 QuerySet／Buffer 创建、写入、解析、拷贝、映射、轮询及等待，Player 保留 180 条 CPU 样本，GPU 耗时为空。 |
+| GP-06 | 通过。真实未启用 TIMESTAMP_QUERY 的注入设备降级为 AdapterFeatureMissing，零 GPU 采样交通，CPU 继续工作。Compute 缺失对照保留 Render 计时。 |
+| GP-07 | 失败。两轮录制工况均出现槽耗尽丢样，详见下表。 |
+| GP-08 | 通过。880×640／180 px 面板内两条 Pass 行完整，4 处中心命中及 6 个键盘操作通过。 |
+
+实机为 AMD Radeon RX 6800 XT／Vulkan，AMD 驱动 26.11.2。启用档设备具有 TIMESTAMP_QUERY，硬禁用档没有。原 Frame Debugger Editor Canvas／PBR 两组 1298×426，以及 Player 1280×720 PBR 常规对捕获末步、常规对捕获进程常规输出，共四组最大 RGBA 通道差及变化像素均为 `0`。原捕获 RON 与 PNG 已留存。[Editor 采样明细](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/editor-hardware/summary.json) · [禁用回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/editor-disabled/summary.json) · [Player 冻结报告](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-frame-debugger/report.ron)
+
+### GP-07 两轮证据
+
+两轮都每工况预热 60 帧，按 A→B→C→C→B→A 交错 5 轮，每段 150 帧，A／B／C 分别实测 1500 帧。A／B 的初始化及稳态采样交通均为零，C 两轮各轮询 1500 次，稳态分配与等待均为零。复跑预热另有 1 次槽耗尽，表中只计测量段。
+
+| 轮次 | 直接开销 P50／P95（µs） | B−A 绝对差（µs） | C−B CPU 差（µs） | 稳态槽耗尽丢样 | 退出码 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 首轮 | 31.4／49.2 | 1.1 | 53.9 | 23 | 1 |
+| 复跑 | 31.3／55.4 | 8.1 | 69.4 | 5 | 1 |
+| §3.3 门槛 | ≤50／≤150 | ≤15 | ≤100 | 0 | 0 |
+
+保持 GP-07 门禁失败，冻结候选及回执供修复复现，`task_87127957` 的通过后正式交接暂未执行。真实停靠与 DPI 归原生批次。自动审批拦截本单抓帧工程的递归删除，已从证据目录移至 `tmp/gpu-profiler-35205c5e-capture-scratch`，约 867 MiB，尚未删除。[首轮基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead.json) · [复跑基准](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/player-overhead-r2.json) · [总回执](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_35205c5e/receipt.json)
