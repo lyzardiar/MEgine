@@ -110,7 +110,8 @@ impl CanvasFrame {
                 }
                 child.legacy = axis_aligned;
                 let mut node = CanvasNode {
-                    entity, canvas: root.entity, logical_rect, parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
+                    entity, canvas: root.entity, logical_rect, effective_parent_rect: placed,
+                    parent_rect: if axis_aligned { branch.parent_logical } else { branch.parent_local }, parent_local_rect: branch.parent_local,
                     target_rect, clip, clip_chain: branch.chain, children_clip_chain: child.chain, children_clipped_out: child.clipped_out,
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
