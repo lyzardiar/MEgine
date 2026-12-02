@@ -5561,3 +5561,10 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## 浏览器动画事件槽与 VFS 启动（`subtask_0452afbe`）
+
+- 基于 `59977ba`，在 `crates/me-script/src/` 的事件入口、槽调用和两端 VM 接入 `2b0d06e` 的事件参数与事务回执。Web JS 从既有预链接命名空间获得行为模板，按实例自有属性查找事件方法，直接传递 JS 原类型并冻结事件上下文及玩家句柄。Promise 与异常按槽回滚，已提交写入对后续槽可见。
+- `crates/me-web-player/src/runner{.rs,/frame.rs,/sprites.rs,/hooks.rs,/evidence.rs}` 从共享 `AnimationAssets2D::load_from_vfs` 加载运动资产与可达帧 Sprite。脚本会话建立后派发 F0，后续沿用固定步。启动回执及 `__MENGINE_ADVANCE_FRAMES__(n)` 的返回值含 `animation_events`，提供步骤、派发、提交、回滚、跳过、告警及按场景 ID 排序的文本。
+- `cargo test --locked --offline -q -p me-script --lib anim_events_tests -- --nocapture` 通过 4 项。独立 `me-script` 和合并共享运行时快照的 `cargo check --locked --offline -p me-web-player --target wasm32-unknown-unknown --message-format=short` 均退出 0。Node 使用现有 JS 绑定桥调用两个真实夹具模块，核对 ForwardOnce 五笔文字写入。输入指纹和日志位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_0452afbe/`。
+- 待批次合并动画运行时、夹具和 Web 导出闭包，使用生产包与无头浏览器核对 ForwardOnce F0／F15／F30／F60。预期依次观察 ClipStart、ComboWeight、Banner Pulse、ClipTail，F60 累计派发与提交各 5 次、回滚为 0。验证风险集中在打包侧车与可达帧 Sprite 是否全部进入必需 VFS，及浏览器的预链接与渲染收到同一份会话状态。

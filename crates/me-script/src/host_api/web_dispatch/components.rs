@@ -158,6 +158,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             if op == "setAnimatorFloat" { AnimatorFloat(name, scalar(&field)?) } else { AnimatorBool(name, boolean(&field)?) }
         }
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
+        "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(interval(0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(value)?),
