@@ -1,0 +1,10 @@
+(
+    version: 1,
+    name: "Hot Reload Markers",
+    ticks_per_second: 60, duration_ticks: 6, wrap_mode: Once,
+    tracks: [],
+    events: [
+        (tick: 2, slot: 0, function: "onMarker", param: String("F2")),
+        (tick: 3, slot: 0, function: "onMarker", param: String("F3")),
+    ],
+)
