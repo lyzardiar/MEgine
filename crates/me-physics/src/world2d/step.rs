@@ -160,9 +160,12 @@ impl PhysicsWorld2D {
                 collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
             }
             collector.reconcile_composite_contacts(&self.narrow_phase, &self.rigid_body_set, &self.composite_colliders, &self.overlaps);
-            let triggers = self.boundary_trigger_pairs();
-            let boundaries = |handle| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle);
-            self.overlaps.collect(collector, &self.collider_to_entity, boundaries, triggers, &self.orders, events);
+            // A sensor moving between a composite and a member's Tilemap chunk sees both at the final pose.
+            let tilemap_handles = self.composite_member_tilemap_handles();
+            let triggers = self.final_pose_trigger_pairs(&tilemap_handles);
+            let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
+                || (sensor && tilemap_handles.contains(&handle));
+            self.overlaps.collect(collector, &self.collider_to_entity, final_state, triggers, &self.orders, events);
         }
         self.one_way.dirty_colliders.clear();
         for replacement in self.replaced_colliders.drain(..) {

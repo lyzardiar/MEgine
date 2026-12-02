@@ -84,6 +84,13 @@ impl PhysicsWorld2D {
         self.composites.groups.get(&group)?.issue
     }
 
+    pub(super) fn composite_member_tilemap_handles(&self) -> HashSet<ColliderHandle> {
+        self.composites.members.iter().filter(|(_, status)| matches!(status, CompositeMemberStatus2D::Consumed { .. }))
+            .filter_map(|(member, _)| self.entity_to_colliders.get(member))
+            .flat_map(|bindings| bindings.iter().filter_map(|(slot, binding)| matches!(slot, ColliderSlot::Chunk(_)).then_some(binding.handle)))
+            .collect()
+    }
+
     pub(super) fn sync_composites(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, events: &mut PhysicsEvents2D) {
         let mut group_query = world.query::<(Entity, &CompositeCollider2D)>();
         let mut groups: Vec<_> = group_query.iter(world).map(|(entity, config)| (entity, *config, group_issue(world, hierarchy, entity, *config))).collect();

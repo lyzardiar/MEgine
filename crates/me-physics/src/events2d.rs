@@ -246,21 +246,21 @@ impl Overlaps {
         intersections
     }
 
-    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, has_boundary: impl Fn(ColliderHandle) -> bool,
-        boundary_triggers: HashSet<ColliderPair>,
+    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, final_state: impl Fn(ColliderHandle, bool) -> bool,
+        final_pose_triggers: HashSet<ColliderPair>,
         orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
     ) {
         let mut incoming = incoming.0.into_inner().unwrap();
-        let boundary_pair = |(a, b)| has_boundary(a) || has_boundary(b);
+        let final_state_pair = |(a, b), sensor| final_state(a, sensor) || final_state(b, sensor);
         // The backend may leave sensor intersections at the pre-integration pose
-        // or report a transient CCD crossing. Recheck boundary shapes at final poses.
-        incoming.retain(|raw| !raw.event.sensor() || !boundary_pair((raw.event.collider1(), raw.event.collider2())));
+        // or report a transient CCD crossing. Use final positions for reconciled triggers.
+        incoming.retain(|raw| !raw.event.sensor() || !final_state_pair((raw.event.collider1(), raw.event.collider2()), true));
         let flags = CollisionEventFlags::SENSOR;
-        incoming.extend(boundary_triggers.iter().filter(|pair| !self.pairs.contains_key(pair)).map(|&(a, b)| {
+        incoming.extend(final_pose_triggers.iter().filter(|pair| !self.pairs.contains_key(pair)).map(|&(a, b)| {
             RawEvent { event: CollisionEvent::Started(a, b, flags), contact: Contact::default() }
         }));
         incoming.extend(self.pairs.iter().filter_map(|(&(a, b), pair)| {
-            (pair.kind == PairKind::Trigger && boundary_pair((a, b)) && !boundary_triggers.contains(&(a, b))).then_some(
+            (pair.kind == PairKind::Trigger && final_state_pair((a, b), true) && !final_pose_triggers.contains(&(a, b))).then_some(
                 RawEvent { event: CollisionEvent::Stopped(a, b, flags), contact: Contact::default() })
         }));
         incoming.sort_by_key(|raw| {
@@ -273,10 +273,10 @@ impl Overlaps {
         }) {
             let last = group.last().unwrap().event;
             let handles = pair_key(last.collider1(), last.collider2());
-            let boundary_pair = boundary_pair(handles);
+            let final_state = final_state_pair(handles, last.sensor());
             if !self.pairs.contains_key(&handles)
-                && (!boundary_pair || last.started())
-                && let Some(raw) = if boundary_pair { group.last() } else { group.iter().find(|raw| raw.event.started()) }
+                && (!final_state || last.started())
+                && let Some(raw) = if final_state { group.last() } else { group.iter().find(|raw| raw.event.started()) }
                 && let (Some(&a), Some(&b)) = (owners.get(&raw.event.collider1()), owners.get(&raw.event.collider2()))
                 && a.entity != b.entity
             {

@@ -37,6 +37,35 @@ fn f0(app: &mut App) {
 
 fn at_step(app: &App, step: u64) { assert_eq!(physics(app).fixed_steps, step); }
 
+#[test]
+#[ignore = "the individual scenarios already run in the default test set"]
+fn composite_fixed_step_co_01_through_06() {
+    macro_rules! cases {
+        ($($case:ident),+ $(,)?) => { [$( (stringify!($case), $case as fn()) ),+] };
+    }
+    let cases = cases![
+        co_01_slides_across_the_shared_edge_for_210_steps,
+        co_02_overlap_queries_and_events_use_group_identity_and_both_masks,
+        co_03_concave_queries_agree_at_f0_and_f1_with_polygon_winding_and_inherited_mirror,
+        co_04_hole_is_empty_and_its_inner_walls_have_outward_normals,
+        co_05_disconnected_and_point_touching_islands_query_once_per_group,
+        co_05_circle_and_both_capsule_axes_bound_the_inscribed_error_and_hit_the_poles,
+        co_06_surface_updates_and_zero_step_replacements_keep_logical_overlap,
+        co_06_moving_a_member_retires_the_generation_and_emits_one_real_exit,
+        co_06_removing_a_member_preserves_overlap_until_the_last_member_unbinds,
+        co_06_disabled_failed_and_deleted_groups_restore_independent_identity,
+        co_06_same_entity_tilemap_chunk_keeps_its_handle_query_and_trigger_identity,
+    ];
+    let mut failures = Vec::new();
+    for (name, run) in cases {
+        let passed = std::panic::catch_unwind(run).is_ok();
+        println!("{} {name}", if passed { "PASS" } else { "FAIL" });
+        if !passed { failures.push(name); }
+    }
+    println!("CO-01 through CO-06: {} passed, {} failed", cases.len() - failures.len(), failures.len());
+    assert!(failures.is_empty(), "failed composite scenarios: {failures:?}");
+}
+
 fn group(app: &mut App, id: u32, mask: u32) -> Entity {
     app.world.spawn((LocalTransform::IDENTITY, HierarchyOrder(id), SceneRecordId(u64::from(id)), SceneLayer(GROUP_LAYER),
         CompositeCollider2D { friction: 0.0, restitution: 0.0, collision_mask: mask, ..Default::default() })).id()
