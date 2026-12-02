@@ -51,7 +51,7 @@ fn legacy_scrollbar_archive_has_no_bar_and_preserves_scroll_rect() {
     assert_eq!(scroll.normalized_position, [0.125, 0.75]);
     let text = ron::to_string(&ron).unwrap();
     assert!(!text.contains("ui_scrollbar"));
-    assert!(encode_scene_bin(&ron).unwrap().starts_with(b"MSCENE40"));
+    assert!(encode_scene_bin(&ron).unwrap().starts_with(binary::SCENE_BIN_MAGIC));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn scrollbar_archive_ron_bin_and_play_remap_live_bindings_only() {
     let authored = scene();
     let ron = ron::to_string(&authored).unwrap();
     let bytes = encode_scene_bin(&authored).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE40");
+    assert_eq!(&bytes[..8], binary::SCENE_BIN_MAGIC);
     assert_eq!(decode_scene_ron(&ron).unwrap(), authored);
     let decoded = decode_scene_bin(&bytes).unwrap();
     assert_eq!(decoded, authored);

@@ -12,7 +12,7 @@ use crate::record_keys::{assign_document_ids, record_id};
 #[cfg(test)]
 use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
-use crate::{ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
+use crate::{AspectRatioFitter, ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 pub use crate::{SerializedUiDropdown, SerializedUiNavigation, SerializedUiSlider, SerializedUiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
@@ -99,6 +99,8 @@ mod control_tests;
 mod standard_control_tests;
 #[cfg(test)]
 mod scrollbar_archive_tests;
+#[cfg(test)]
+mod aspect_ratio_archive_tests;
 mod scripts;
 mod lighting_2d;
 #[cfg(test)]
@@ -141,7 +143,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 40;
+pub const SCENE_SCHEMA_VERSION: u32 = 41;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -386,6 +388,8 @@ pub struct EntityRecord {
     pub ui_text_links: Option<UiTextLinks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_stack_2d: Option<SerializedCameraStack2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio_fitter: Option<AspectRatioFitter>,
 }
 
 #[derive(
@@ -557,6 +561,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
         content_size_fitter: world.get::<ContentSizeFitter>(e).copied(),
+        aspect_ratio_fitter: world.get::<AspectRatioFitter>(e).copied(),
         grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
         tilemap: world.get::<Tilemap>(e).map(|map| SerializedTilemap {
             light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
