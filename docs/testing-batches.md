@@ -5552,18 +5552,9 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 
 初次 QA 汇总的空日志和缺省 face_index 处理已修正，原输出留在 `first-attempt/`。本轮回执 SHA-256 为 `65d410604bc4432e2ad8c82975de0708ba92a3ce9b35d822cb1ceaf3c2c20223`。将 `0a0a2c7`、原始夹具、宽体指纹和隔离变异证据交 `task_4bbc6c87`，由其汇合实现候选后验证运行时状态切换、发布帧和 FA-08 独立包。
 
-## task_505276d7 · 第 1／2 轮签收候选集成
-
-- 基线为 `746624d7ca717fa26368e36287b186b044d1d804`。按两轮看板、HANDOVER_MANIFEST 及各正式回执核对依赖和新增历史。Canvas 填充、2D 相机和粒子序列帧沿用基线。依序纳入 3D 物理／关节、Prefab／Apply、Sprite 法线、Frame Debugger、Hub 缓存、动画瓦片、WAV／OGG、桌面字体和 WebGPU 签收提交。
-- `crates/me-scene/src/format/` 保留 MSCENE25 并行候选的严格读取与既有 MSCENE27／28 兼容。合并音频及字体属性后的归档写入 MSCENE30。Editor、Player 和 CLI 接线保留共享抓帧、场景生命周期、Cook 资产闭包及 Hub 工程锁。Web 导出保留独立缓存、原子挂载与首帧 Ready 门禁。
-- 复验使用同一干净源码和共享 `target/`。设置 `MENGINE_BUILD_ID` 为完整候选 SHA，执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli -p me-hub --message-format=short`、`python -B scripts/check-arch.py`、`npm run check:asset-meta` 和定向无头回归。验证重点为旧归档、Editor／Player 固定步与抓帧、缓存锁、项目音频与 Canvas 字体首帧。Web 包使用同源 CLI 的 `build --target web-wasm --release` 生成，并执行 `scripts/verify-webgpu-font-first-frame.py`。
-- GP-07 子修正已签收，GPU Profiler 同源 Release 双端与 Frame Debugger 交替的正式门禁仍在 `task_35205c5e` 执行。动画片段事件、Canvas 投影描边及粒子碰撞继续跟踪各自实现和验收。原生走查余项沿用各自冻结候选。
-- 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
-
-- 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
-
 ## subtask_b06bdf4a · Android NativeActivity 与固定步事件
 
+- 实测回执为 Windows Player 定向离线测试 6 通过、1 个整合后事件用例未运行，`cargo test --locked --offline -q -p me-asset --lib cooker::audio::tests` 的 11 项通过，ARM64 Debug 链接和 x86_64 类型检查退出 0。两 ABI 的运行／构建依赖树中，四组禁止依赖命中均为 0。ARM64 库位于共享 `target/aarch64-linux-android/debug/libme_android_player.so`，四个 `PT_LOAD` 段均为 `0x4000`，两个 NativeActivity 入口均已导出，SHA-256 为 `5b0b2edfca6ca7b88c041bf7b5ffbb967d93cc8416a3e20efd4eede03939de26`。
 - 实现路径为 `crates/me-android-player/`。共享接线在 `crates/me-platform` 的 APK／Save VFS、`crates/me-gpu` 与 `crates/me-render` 的移动图形和表面附件、`crates/me-audio` 与 `crates/me-asset` 的 MECOOK2R 音频、`crates/me-scene` 与 `crates/me-script` 的挂载态动画和 QuickJS。启动索引对每条文件做长度及 BLAKE3 核验。场景、脚本 VM 和 GPU 设备在 Surface 释放及重建期间保留。
 - Windows 离线检查使用 `cargo test --locked --offline -q -p me-android-player --lib`。覆盖索引缺失、格式错误、路径重复、场景缺失、相同长度篡改、长度不匹配和错误 Cook 魔数，以及 VFS 场景和 TypeScript 模块的 F0 初始化、固定步与脚本故障。便携音频检查使用 `cargo test --locked --offline -q -p me-asset --lib portable_audio_uses_raw_bounded_payload_for_each_load_type`。
 - 两个 Android 目标均须运行 `cargo check --locked --offline -q --message-format=short -p me-android-player --target <triple>`，并用 `cargo tree --locked --offline -p me-android-player --target <triple> -e normal,build` 审计缺失 `intel_tex_2`、`zstd`、`memmap2`、`tiny_http`。适用三元组为 `aarch64-linux-android` 与 `x86_64-linux-android`。交叉编译用 NDK r27c 的 clang 加 `--target=<triple>26`，链接附加 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`。QuickJS 0.15.0 的发行包缺少 Android 预生成绑定，Android 构建需通过 `LIBCLANG_PATH` 定位主机 libclang，并将 NDK 的 `--sysroot` 与 `-resource-dir` 传入 `BINDGEN_EXTRA_CLANG_ARGS`。锁表新增依赖只用于生成 QuickJS 绑定。
@@ -5601,3 +5592,13 @@ adb -s $serial logcat -d --pid=$playerPid -v raw -s MEnginePlayer:I RustStdoutSt
 ```
 
 QA 事件包使用在 tick 0 与 tick 1 各放一个标记的剪辑及带对应接收函数的脚本。冷启动应出现一条 `Booting`、一条 `Ready` 且 `rendered_frames >= 1`。逐行核对 F0 和 F1 接收槽各一次。恢复后 PID 相同、`surface_dropped=true`、`frame_restored=true`，呈现帧计数继续增长，F0 不重复派发。缺文件及等长篡改包在重新对齐签名后分别验证 `AssetMissing` 和 `AssetIntegrityMismatch`。
+
+## task_505276d7 · 第 1／2 轮签收候选集成
+
+- 基线为 `746624d7ca717fa26368e36287b186b044d1d804`。按两轮看板、HANDOVER_MANIFEST 及各正式回执核对依赖和新增历史。Canvas 填充、2D 相机和粒子序列帧沿用基线。依序纳入 3D 物理／关节、Prefab／Apply、Sprite 法线、Frame Debugger、Hub 缓存、动画瓦片、WAV／OGG、桌面字体和 WebGPU 签收提交。
+- `crates/me-scene/src/format/` 保留 MSCENE25 并行候选的严格读取与既有 MSCENE27／28 兼容。合并音频及字体属性后的归档写入 MSCENE30。Editor、Player 和 CLI 接线保留共享抓帧、场景生命周期、Cook 资产闭包及 Hub 工程锁。Web 导出保留独立缓存、原子挂载与首帧 Ready 门禁。
+- 复验使用同一干净源码和共享 `target/`。设置 `MENGINE_BUILD_ID` 为完整候选 SHA，执行 `cargo build --locked --offline --release -p me-editor -p me-player -p me-cli -p me-hub --message-format=short`、`python -B scripts/check-arch.py`、`npm run check:asset-meta` 和定向无头回归。验证重点为旧归档、Editor／Player 固定步与抓帧、缓存锁、项目音频与 Canvas 字体首帧。Web 包使用同源 CLI 的 `build --target web-wasm --release` 生成，并执行 `scripts/verify-webgpu-font-first-frame.py`。
+- GP-07 子修正已签收，GPU Profiler 同源 Release 双端与 Frame Debugger 交替的正式门禁仍在 `task_35205c5e` 执行。动画片段事件、Canvas 投影描边及粒子碰撞继续跟踪各自实现和验收。原生走查余项沿用各自冻结候选。
+- 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
+
+- 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。

@@ -317,7 +317,7 @@ fn invalid(f: &Fixture, name: &str, bytes: &[u8], check: impl FnOnce(AudioImport
     let AssetError::AudioImport(error) = err else { panic!("{name}: {err}"); };
     assert!(check(error.clone()), "{name}: {error}");
     assert!(!AssetMeta::sidecar_path(&path).exists(), "{name} wrote a sidecar");
-    assert_eq!(fs::read_dir(&f.cache.root).unwrap().count(), 0, "{name} wrote a Cook artifact");
+    assert_eq!(fs::read_dir(f.cache.root()).unwrap().count(), 0, "{name} wrote a Cook artifact");
 }
 
 #[test]
