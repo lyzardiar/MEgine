@@ -5562,6 +5562,15 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
 
+## Canvas 遮罩 Alpha 驻留与 CPU 采样（`subtask_0c924f28`）
+
+- 基线 `42cfd2c`。`crates/me-render/src/sprite_assets.rs` 的 `SpriteAssets::resolve_with_alpha` 返回实际绘制绑定、采样来源和上传数据的逐行原始 Alpha，每像素一个字节。源图按文件指纹重载，图集按发布页更新。同页切片共享字节，帧可持有独立快照。
+- `crates/me-ui/src/{lib.rs,image_mask.rs,image_mask/tests.rs}` 提供 `canvas_mask_geometry`、`CpuMaskSampler` 和 `effective_alpha_cutoff`。绘制与命中可消费同一组分块，采样接口使用绑定的 `texture_size`、`rect_px` 与 `filter`。输入为左上原点坐标，局部 Y-up 点使用 `[x, -y]`。
+- 定向命令为 `cargo test --locked -q -p me-ui --lib image_mask::tests` 和 `cargo test --locked -q -p me-render --lib sprite_assets::tests::sprite_alpha_follows_source_atlas_and_fallback_bindings`。后者的夹具随测试清理，路径为 `tmp/docs-artifacts/sprite-alpha-*/`，用例位于 `crates/me-render/src/sprite_assets/tests.rs`。
+- 定向检查通过，`me-ui` 4/4，`me-render` 无窗口 1/1。`python -B scripts/check-arch.py` 通过，保留基线的 20 个文件行数软警告。
+- 零间距邻片由纯算法用例覆盖。生产图集门禁实测拒绝规格 §6 的 `padding_px: 0`。在驻留用例的 `SpriteAtlas { entries, ..Default::default() }` 中加上 `padding_px: 0` 后重跑上面的 `me-render` 命令，可复现 `Padding is 0 px; enter an integer in 2..=8 px`。驻留用例使用当前允许发布的图集配置。
+- 待批次验证 Editor／Player 的模板绘制与命中一致性，重点覆盖画布逆投影、像素对齐、几何接缝以及图集热更新后命中帧的绑定同步。
+
 ## CGE Inspector、交互草稿与 Scene 导引（`subtask_731afb5a`）
 
 基于固定规格 `02f46e2`，候选接入场景事务与 Prefab 契约 `821fc94`，本单提交范围为 `crates/me-editor/src/` 与此台账。控件主体位于 `inspector_graphic_effects.rs` 和同名子目录。可按 `Add2D_Shadow`、`Add2D_Outline`、`CgeOffsetX`／`CgeOffsetY`／`CgeWidth`、`OpenColor_UiShadow`／`OpenColor_UiOutline` 和 `scene_view::cge::` 定位。

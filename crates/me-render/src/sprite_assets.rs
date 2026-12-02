@@ -5,6 +5,9 @@ pub mod sprite_normal_assets;
 pub mod vfs;
 pub use vfs::VfsSpriteAssets;
 
+#[cfg(test)]
+mod tests;
+
 use crate::SceneRenderer;
 use sprite_normal_assets::NormalCache;
 use crate::sprite_pass::SpriteTexture;
@@ -14,6 +17,7 @@ use me_base::AssetGuid;
 use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -39,6 +43,14 @@ pub struct LoadedSprite {
     pub texture: SpriteTexture,
 }
 
+/// The resolved draw binding and its immutable base-level Alpha, stored row-major at 1 B/px.
+/// Size, slice and filter come from `sprite.texture` for either an atlas page or a source image.
+pub struct LoadedSpriteAlpha {
+    pub sprite: LoadedSprite,
+    pub sampling: SpriteSampling,
+    pub alpha: Arc<[u8]>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SpriteAtlasBinding {
     pub guid: AssetGuid,
@@ -50,7 +62,7 @@ pub struct SpriteAtlasBinding {
 struct ResidentTextures {
     source_slots: HashMap<AssetGuid, u16>,
     page_slots: HashMap<(AssetGuid, u32), u16>,
-    source_sizes: HashMap<AssetGuid, [u32; 2]>,
+    source_sizes: HashMap<AssetGuid, (Option<FileStamp>, [u32; 2])>,
     sources: HashMap<AssetGuid, ResidentSource>,
     pages: HashMap<(AssetGuid, u32), ResidentPage>,
 }
@@ -59,7 +71,22 @@ struct ResidentSource {
     path: PathBuf,
     stamp: Option<FileStamp>,
     srgb: bool,
-    image: AtlasPageTexture,
+    image: ResidentImage,
+}
+
+struct ResidentImage {
+    gpu: AtlasPageTexture,
+    alpha: Arc<[u8]>,
+}
+
+impl ResidentImage {
+    fn upload(renderer: &mut SceneRenderer, previous: Option<u16>, cooked: &CookedTexture) -> Result<Self, String> {
+        let gpu = renderer.upload_sprite_page(previous, cooked)?;
+        // The upload validates all RGBA8 mip ranges. Read only the base level used by the mask.
+        let base = &cooked.data[..cooked.mips[0].byte_len as usize];
+        let alpha = base.chunks_exact(4).map(|pixel| pixel[3]).collect();
+        Ok(Self { gpu, alpha })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -68,7 +95,7 @@ pub(crate) struct FileStamp(SystemTime, u64);
 struct ResidentPage {
     path: Option<PathBuf>,
     modified: Option<FileStamp>,
-    texture: Result<AtlasPageTexture, String>,
+    image: Result<ResidentImage, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -94,7 +121,7 @@ pub enum SpriteSampling {
 }
 
 /// Refreshes the asset index and validated atlas catalog together, then resolves scene references.
-/// Callers retain only SpriteTexture descriptors for drawing and pointer frames.
+/// Mask callers can retain an immutable Alpha snapshot alongside the draw descriptor.
 pub struct SpriteAssets {
     project: PathBuf,
     index: SpriteAssetIndex,
@@ -127,7 +154,7 @@ impl SpriteAssets {
         for (path, stamp) in &mut self.flipbook_sources { *stamp = flipbook_source_stamp(path); }
         self.resident.pages.retain(|&(guid, page), cached| {
             self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
-                && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.texture.is_ok()
+                && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.image.is_ok()
         });
         for warning in warnings { self.warn_once(warning); }
         Ok(())
@@ -181,9 +208,10 @@ impl SpriteAssets {
             self.flipbook_sources.entry(source.path.clone()).or_insert_with_key(|path| flipbook_source_stamp(path));
         }
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
-        let size = if let Some(&size) = self.resident.source_sizes.get(&key.guid) { size } else {
+        let stamp = file_stamp(&source.path);
+        let size = if let Some(&(_, size)) = self.resident.source_sizes.get(&key.guid).filter(|&&(cached, _)| cached == stamp) { size } else {
             let size = source.dimensions().map_err(|err| format!("Sprite {}: {err}", source.relative))?;
-            self.resident.source_sizes.insert(key.guid, size);
+            self.resident.source_sizes.insert(key.guid, (stamp, size));
             size
         };
         let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| format!("Sprite {}: {err}", source.relative))?;
@@ -209,6 +237,16 @@ impl SpriteAssets {
     /// Resolve a Sprite and report the actual source or atlas sampling path.
     pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
         self.resolve_sample(renderer, reference, false)
+    }
+
+    /// Resolve through the draw path and share the exact pixels uploaded for that binding.
+    pub fn resolve_with_alpha(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSpriteAlpha, String> {
+        let (sprite, sampling) = self.resolve_with_sampling(renderer, reference)?;
+        let image = match &sampling {
+            SpriteSampling::Atlas(atlas) => self.resident.pages.get(&(atlas.guid, atlas.page)).and_then(|page| page.image.as_ref().ok()),
+            _ => self.resident.sources.get(&sprite.key.guid).map(|source| &source.image),
+        }.ok_or_else(|| format!("missing resident Alpha for Sprite {:?}", sprite.key))?;
+        Ok(LoadedSpriteAlpha { sprite, sampling, alpha: Arc::clone(&image.alpha) })
     }
 
     /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
@@ -291,9 +329,9 @@ impl ResidentTextures {
         let srgb = source.meta.sprite.srgb;
         if let Some(resident) = self.sources.get(&guid)
             && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
-            && linear_size.is_none_or(|size| !srgb && resident.image.size == size)
+            && linear_size.is_none_or(|size| !srgb && resident.image.gpu.size == size)
         {
-            return Ok(resident.image);
+            return Ok(resident.image.gpu);
         }
         let cooked = cook_source(project, cache, &source.path, &source.meta.sprite)?;
         if let Some(size) = linear_size
@@ -301,10 +339,11 @@ impl ResidentTextures {
         {
             return Err(format!("Sprite {} changed format or dimensions while loading the normal map", source.relative));
         }
-        let image = renderer.upload_sprite_page(self.source_slots.get(&guid).copied(), &cooked)?;
-        self.source_slots.insert(guid, image.texture);
+        let image = ResidentImage::upload(renderer, self.source_slots.get(&guid).copied(), &cooked)?;
+        let gpu = image.gpu;
+        self.source_slots.insert(guid, gpu.texture);
         self.sources.insert(guid, ResidentSource { path: source.path.clone(), stamp, srgb, image });
-        Ok(image)
+        Ok(gpu)
     }
 }
 
@@ -328,14 +367,15 @@ fn open_catalog(project: &Path, index: &SpriteAssetIndex) -> (SpriteAtlasCatalog
 
 fn load_page(atlas: &SpriteAtlasCatalog, manifest: &SpriteAtlasManifest, page_index: u32, resident: &mut ResidentTextures, renderer: &mut SceneRenderer) -> Result<AtlasPageTexture, String> {
     let page_key = (manifest.atlas_guid, page_index);
-    if let Some(page) = resident.pages.get(&page_key) { return page.texture.clone(); }
+    if let Some(page) = resident.pages.get(&page_key) { return page.image.as_ref().map(|image| image.gpu).map_err(Clone::clone); }
     let path = atlas.page_path(manifest, page_index);
     let modified = path.as_deref().and_then(file_stamp);
-    let page = atlas.load_page(manifest, page_index).map_err(|err| err.to_string())
-        .and_then(|cooked| renderer.upload_sprite_page(resident.page_slots.get(&page_key).copied(), &cooked));
-    if let Ok(image) = &page { resident.page_slots.insert(page_key, image.texture); }
-    resident.pages.insert(page_key, ResidentPage { path, modified, texture: page.clone() });
-    page
+    let image = atlas.load_page(manifest, page_index).map_err(|err| err.to_string())
+        .and_then(|cooked| ResidentImage::upload(renderer, resident.page_slots.get(&page_key).copied(), &cooked));
+    let gpu = image.as_ref().map(|image| image.gpu).map_err(Clone::clone);
+    if let Ok(gpu) = gpu { resident.page_slots.insert(page_key, gpu.texture); }
+    resident.pages.insert(page_key, ResidentPage { path, modified, image });
+    gpu
 }
 
 pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
