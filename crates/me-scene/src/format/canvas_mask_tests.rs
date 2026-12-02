@@ -86,7 +86,7 @@ fn canvas_mask_roundtrips_new_scene_and_prefab_without_normalizing_author_values
     let scene = capture_scene_document(&mut world, "Canvas mask");
     let id = scene_record_id(&world, mask).unwrap();
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE33");
+    assert_eq!(&bytes[..8], binary::SCENE_BIN_MAGIC);
     let decoded = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(decoded, scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);

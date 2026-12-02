@@ -6159,3 +6159,9 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - IM-12 截断 #6／#7／#8，Color0 改变像素 0／9860／0，Zone C 模板 1→2→1→0，末步全幅归零，无遮罩帧 Stencil 页签置灰。原始回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_ba011f6d/editor-debug/receipt.json`，SHA-256 `c319f2385d57ae4e96fa50124ec82af8af1366e7a8c1ea7942be6255cd757fb4`。
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-ui-bridge --lib image_mask` 首轮共享缓存引用旧粒子接口，退出 101。通过受管队列刷新当前工作树的 `me-app` 与 `me-physics` 入口时间戳后复跑，退出 0，6 通过、0 失败。日志及退出码与 Editor 回执同属本任务证据目录。
 - 同源 Release 双端与原版 CGE 对账由 `task_3f81d152` 执行 IM-01～14、CGE-03、CGE-UE-06、原确认轮 20 项失败关闭及归档回归。当前回执为 Editor Debug 与真值对照。
+
+## 2D CPU 子发射场景与 Prefab 引用归档（`subtask_04a19e38`）
+
+- 依赖 `ab63bd1` 的作者类型和共享 `me_ecs::SceneRecordId`。归档在 `crates/me-scene/src/format/` 写 `MSCENE34`，用 `17fc6d5` 的实际写入器生成并保留 `fixtures/subemitters_v33.bin`，同时保留 MSCENE31 碰撞读档见证。旧档缺省为空槽与 `trigger_only = false`。
+- `particle_references.rs`、`record_keys.rs`、`scene_copy.rs` 和 Prefab 投影、事务路径共用作者记录 ID。普通场景保留坏槽，目标身份预留。模板拒绝跨边界目标，实例按独立映射投影两槽。跨场景剪贴板遇到复制树外的子发射目标时拒绝粘贴，防止相同数值的记录 ID 在目标场景误绑。
+- 在同一源码组合上复跑 `cargo test --locked --offline -p me-scene --lib --message-format=short -q format::`、`particle_2d_transaction::` 和 `prefab_transaction::`。覆盖保存重开、复制与重做、Play／Stop 快照、模板封闭、双实例隔离和同一会话中删除后恢复原身份。固定 Release 双端与旧轨迹归入 `task_d35f1849`。[命令与实测回执](../tmp/docs-artifacts/subtask_04a19e38/receipt.json)

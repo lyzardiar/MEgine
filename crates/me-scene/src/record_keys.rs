@@ -39,6 +39,8 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
                 if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
             _ => None,
         }));
+    occupied.extend(world.query::<&me_vfx::ParticleSystem2D>().iter(world).flat_map(crate::particle_references::slots)
+        .filter_map(|(_, slot)| slot.map(|slot| slot.target.record_id())));
     crate::joint_bindings::reserve_missing_ids(world, &mut occupied);
     occupied
 }
@@ -92,12 +94,15 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
     if !ids.iter().any(Option::is_some) { return; }
     let mut occupied: HashSet<_> = world.query::<&SceneRecordId>().iter(world).map(|id| id.0).collect();
     let mut restored = HashMap::new();
+    let mut particle_ids = HashMap::new();
     for (&entity, id) in entities.iter().zip(ids) {
         if let Some(id) = id && let Ok(mut live) = world.get_entity_mut(entity) && occupied.insert(id.0) {
+            if let Some(current) = live.get::<SceneRecordId>() { particle_ids.insert(current.0, id.0); }
             live.insert(*id);
             restored.insert(entity, id.0);
         }
     }
+    crate::particle_references::remap_live(world, entities.iter().copied(), &particle_ids);
     crate::joint_bindings::reassign_target_ids(world, &restored);
     crate::format::camera_follow::sync_document_ids(world);
 }
