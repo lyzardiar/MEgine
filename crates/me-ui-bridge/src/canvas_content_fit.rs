@@ -15,7 +15,7 @@ mod aspect_math;
 use aspect::{AspectSolve, PreparedHeight};
 pub use aspect::{CanvasAspectFitIssue, CanvasAspectFitStatus};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum CanvasLayoutAxisSource { ScreenCanvasRoot, ParentGroup, SelfFitter, AuthoredRect, AspectRatioFitter }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

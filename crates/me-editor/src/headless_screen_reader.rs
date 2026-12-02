@@ -11,6 +11,7 @@ use me_project::ProjectError;
 use me_ui::{DockTab, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasMaskAssets, CanvasNavOutput, CanvasRuntime, CanvasWheelDelta, canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, KeyPhase, parse_a11y_event_script}};
 use me_ui_bridge::canvas_a11y::replay::CanvasA11yCallbackTrace;
+use me_ui_bridge::canvas_a11y::replay::scrollbar::{ScrollbarReplayEdit, ScrollbarReplayTrace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, ffi::OsString, path::{Path, PathBuf}, sync::Arc};
@@ -19,6 +20,7 @@ pub(crate) struct Options {
     script: PathBuf,
     pub(crate) report: PathBuf,
     size: [u32; 2],
+    render_scale: Option<f32>,
     evidence: bool,
 }
 
@@ -34,7 +36,13 @@ impl Options {
             args.get(index + 1).and_then(|value| value.to_str()?.parse::<u32>().ok()).filter(|value| (1..=16384).contains(value))
                 .ok_or_else(|| error("Canvas screen reader viewport dimensions must be positive integers up to 16384"))
         };
-        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?],
+        let flag = "--canvas-screen-reader-render-scale";
+        let render_scale = if let Some(index) = args.iter().position(|arg| arg == flag) {
+            if args[index + 1..].iter().any(|arg| arg == flag) { return Err(error("duplicate screen reader render scale")); }
+            Some(args.get(index + 1).and_then(|value| value.to_str()?.parse::<f32>().ok()).filter(|scale| (0.5..=2.0).contains(scale))
+                .ok_or_else(|| error("Canvas screen reader render scale must be between 0.5 and 2.0"))?)
+        } else { None };
+        Ok(Self { script, report, size: [dimension("--width", 1280)?, dimension("--height", 720)?], render_scale,
             evidence: args.iter().any(|arg| arg == "--canvas-screen-reader-evidence") })
     }
 }
@@ -76,6 +84,7 @@ enum HostEvent {
     Capture(bool),
     CtrlPanel(u8),
     Modal(bool),
+    ScrollbarEdit(ScrollbarReplayEdit),
 }
 
 fn load(path: &Path) -> Result<Vec<Frame>, String> {
@@ -99,9 +108,11 @@ fn load(path: &Path) -> Result<Vec<Frame>, String> {
 
 pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> Result<(), String> {
     let commands = load(&options.script)?;
+    if let Some(scale) = options.render_scale { app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = scale; }
     if options.evidence {
         app.world.init_resource::<CanvasA11yCallbackTrace>();
         app.world.init_resource::<GameWheelTrace>();
+        app.world.init_resource::<ScrollbarReplayTrace>();
     }
     let mut replay = Replay {
         app, state, reader: EditorScreenReader::default(), playback: CanvasA11yReplay::default(), size: options.size,
@@ -216,7 +227,7 @@ impl Replay<'_> {
             let diff = self.previous_tree.as_ref().map(|previous| tree_diff(previous, tree));
             let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
             value["evidence"] = json!({ "tree_update": tree, "tree_diff": diff, "callbacks": callbacks,
-                "viewport": viewport, "client_origin_px": self.client_origin });
+                "viewport": viewport, "client_origin_px": self.client_origin, "scrollbar": ScrollbarReplayTrace::sample(&mut self.app.world) });
             if let Some(mut trace) = self.app.world.get_resource_mut::<GameWheelTrace>() && !trace.0.is_empty() {
                 value["evidence"]["game_wheel"] = json!(std::mem::take(&mut trace.0));
             }
@@ -363,6 +374,7 @@ impl Replay<'_> {
                 self.reader.refresh(self.state, self.app, None, false);
             }
             HostEvent::OpenScene(path) => self.state.open_scene_document(&path, self.app)?,
+            HostEvent::ScrollbarEdit(edit) => edit.apply(&mut self.app.world)?,
         }
         Ok(())
     }

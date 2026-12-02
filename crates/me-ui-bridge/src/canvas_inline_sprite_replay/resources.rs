@@ -1,18 +1,19 @@
-//! Isolated asset mutations and observations of the Editor-published sample.
+//! Isolated asset mutations and witnesses of the host-published sample.
 
-use super::{GameHost, TARGET, VerifyResult, digest, observe, require};
+use super::{TARGET, VerifyResult, digest, observe, require};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, bake_sprite_atlases};
 use me_render::sprite_assets::{AtlasSample, InlineSpriteState, SpriteReference, SpriteSampling};
-use me_ui_bridge::CanvasRuntime;
+use crate::CanvasRuntime;
+use me_ecs::World;
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use tracing::{Event, Metadata, Subscriber, field::{Field, Visit}, span::{Attributes, Id, Record}};
 
-const SOURCE: &str = "assets/Sprites/Geometry.png";
+pub const SOURCE: &str = "assets/Sprites/Geometry.png";
 const ATLAS: &str = "assets/Sprites/Inline.spriteatlas.ron";
 const SLICE: u32 = 1;
 
-pub(super) struct Assets {
+pub struct Assets {
     original_meta: Vec<u8>,
     page: PathBuf,
     commands: Vec<String>,
@@ -21,17 +22,17 @@ pub(super) struct Assets {
     loaded_page: Option<PathBuf>,
 }
 
-pub(super) struct Observation {
+pub struct Observation {
     pub state: &'static str,
     pub statuses: Vec<Value>,
     pub evidence: Value,
 }
 
 impl Assets {
-    pub fn new(root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(root: &Path, bake: bool) -> Result<Self, Box<dyn std::error::Error>> {
         let original_meta = fs::read(AssetMeta::sidecar_path(&root.join(SOURCE)))?;
         let mut assets = Self { original_meta, page: PathBuf::new(), commands: Vec::new(), last_epoch: None, identity: None, loaded_page: None };
-        assets.bake(root)?;
+        if bake { assets.bake(root)?; }
         Ok(assets)
     }
 
@@ -94,11 +95,10 @@ impl Assets {
         Ok(())
     }
 
-    pub fn observe(&mut self, editor: &GameHost, root: &Path, relative: &Path, output: &Path, logged: &[Value], chain: bool)
+    pub fn observe(&mut self, world: &World, root: &Path, relative: &Path, output: &Path, logged: &[Value], chain: bool, host: &str)
         -> Result<Option<Observation>, Box<dyn std::error::Error>>
     {
-        let Some(target) = observe::entity(editor, TARGET) else { return Ok(None); };
-        let world = &editor.app.world;
+        let Some(target) = observe::entity(world, TARGET) else { return Ok(None); };
         let frame = world.resource::<CanvasRuntime>().frame();
         let Some(probe) = frame.inline_sprite_probes(world, target).next() else { return Ok(None); };
         let sample = probe.sample.ok_or("no Game inline Sprite publication")?;
@@ -145,13 +145,13 @@ impl Assets {
         }
         let statuses = warnings.iter().map(|warning| warning["status"].clone()).collect();
         let path_in_project = path.strip_prefix(root)?;
-        require(path.is_file() && path.canonicalize()?.starts_with(root), "resource witness escaped or was missing from the isolated project")?;
+        require(path.is_file() && path.canonicalize()?.starts_with(root.canonicalize()?), "resource witness escaped or was missing from the isolated project")?;
         let artifact = relative.join(path.file_name().ok_or("resource has no filename")?);
         fs::copy(&path, output.join(&artifact))?;
         let sidecar = relative.join("source-sidecar.ron");
         fs::copy(AssetMeta::sidecar_path(&root.join(SOURCE)), output.join(&sidecar))?;
-        let command = if self.commands.is_empty() { vec!["Editor Game capture".to_owned()] }
-            else { self.commands.iter().cloned().chain(["Editor asset refresh / Game capture".to_owned()]).collect() };
+        let command = if self.commands.is_empty() { vec![format!("{host} capture")] }
+            else { self.commands.iter().cloned().chain([format!("{host} asset refresh / capture")]).collect() };
         let evidence = json!({"epoch": epoch, "generation": sample.generation, "path": path_in_project, "artifact": artifact, "source_sidecar": sidecar,
             "blake3": digest(&output.join(&artifact))?, "source_sidecar_blake3": digest(&output.join(&sidecar))?,
             "command": command, "exit_code": 0, "atlas": atlas, "reason": reason, "trace": warnings, "binding_guid": probe.reference.guid,
@@ -163,13 +163,13 @@ impl Assets {
 
 fn atlas_page(root: &Path, sample: &AtlasSample) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let catalog = SpriteAtlasCatalog::open(root, &SpriteAssetIndex::scan(root)?)?;
-    let manifest = catalog.manifest(sample.guid).ok_or("Game reported an unknown atlas")?;
-    require(manifest.content_key == sample.content_key && catalog.generation(sample.guid) == Some(sample.generation.as_str()), "Game sampled a stale atlas publication")?;
-    catalog.page_path(manifest, sample.page).ok_or_else(|| "Game sample page unavailable".into())
+    let manifest = catalog.manifest(sample.guid).ok_or("host reported an unknown atlas")?;
+    require(manifest.content_key == sample.content_key && catalog.generation(sample.guid) == Some(sample.generation.as_str()), "host sampled a stale atlas publication")?;
+    catalog.page_path(manifest, sample.page).ok_or_else(|| "host sample page unavailable".into())
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Diagnostics(Arc<Mutex<Vec<Value>>>);
+pub struct Diagnostics(Arc<Mutex<Vec<Value>>>);
 
 impl Diagnostics {
     pub fn len(&self) -> usize { self.0.lock().unwrap().len() }

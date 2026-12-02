@@ -67,9 +67,10 @@ pub(super) fn creation_and_persistence(editor: &mut Verification, project: &Path
     open(editor)?;
     let path = project.join(SCENE);
     let original = fs::read(&path)?;
+    let scene_name = load_scene_ron(&path)?.name;
     let sidecar = me_asset::AssetMeta::sidecar_path(&path);
     let original_meta = fs::read(&sidecar)?;
-    let before = capture_scene_document(&mut editor.app.world, "Main");
+    let before = capture_scene_document(&mut editor.app.world, &scene_name);
     let empty = editor.entity("Empty_Dropdown");
     assert_eq!(editor.app.world.get::<UiDropdown>(empty).unwrap().value, -1);
     editor.state.save_current_scene(&mut editor.app);
@@ -80,7 +81,7 @@ pub(super) fn creation_and_persistence(editor: &mut Verification, project: &Path
     save_scene_bin(&bin, &saved)?;
     assert_eq!(load_scene_bin(&bin)?, saved, "scene archive round trip");
     editor.state.open_scene_document(&path, &mut editor.app)?;
-    assert_eq!(capture_scene_document(&mut editor.app.world, "Main"), saved, "saved RON reopen");
+    assert_eq!(capture_scene_document(&mut editor.app.world, &scene_name), saved, "saved RON reopen");
     assert_eq!(fs::read(&sidecar)?, original_meta, "scene GUID/import settings bytes");
     fs::write(&path, original)?;
 
@@ -285,4 +286,40 @@ fn number(editor: &mut Verification, id: &str, value: &str) {
     click_inspector(editor, id);
     editor.controls.handle_ime_commit(value, &mut editor.state);
     editor.controls.route_key(EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: false, text: None }, &mut editor.state, &mut editor.app, None);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a headless GPU"]
+fn standard_controls_save_reopen_and_replay() {
+    fn run() -> VerifyResult {
+        use crate::game_input::GameViewportMetrics;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize()?;
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let output = repo.join(format!("tmp/docs-artifacts/canvas-standard-controls/save-reopen-{nonce}"));
+        let project = output.join("project");
+        let pack = project.join(super::PACK);
+        super::copy_fixture(&repo.join(super::PACK), &pack)?;
+        let fixture = pack.join("repros");
+        let truth: Vec<super::Truth> = serde_json::from_slice(&fs::read(fixture.join("steps-truth.json"))?)?;
+        let events = fs::read_to_string(fixture.join("events-truth.txt"))?;
+        let mut editor = Verification::new(&project)?;
+        let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
+        editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
+        editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+        editor.state.console_clear_on_play = false;
+
+        println!("Canvas standard save/reopen evidence: {}", output.display());
+        creation_and_persistence(&mut editor, &project, &output)?;
+        println!("Canvas standard save/reopen: full RON, BIN round trip and sidecar PASS");
+        transactions_and_bindings(&mut editor)?;
+        narrow(&mut editor, &output)?;
+        super::verify_replay(&mut editor, &fixture, &output, &truth, &events.lines().collect::<Vec<_>>(), WIDE, "720p")?;
+        println!("Canvas standard save/reopen: 720p Slider/Dropdown replay PASS");
+        Ok(())
+    }
+
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| run().unwrap()).unwrap().join().unwrap();
 }
