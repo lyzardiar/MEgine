@@ -4594,6 +4594,13 @@ CIFU-01 四项均通过，分别为架构、已暂存资产侧车、五文件零
 - 按包定向通过 35 项，失败 0 项。`me-physics` 11 项覆盖 F0、固定子步、Layer 31、热改和删除唯一退出、重分类和查询。`me-scene` 15 项覆盖归档与相机见证、事务和真实脚本宿主。`me-script` 8 项覆盖 QuickJS 查询、掩码和去重，`me-editor` 1 项经实际 Play／Step／Stop 核对作者值、事件清空及撤销／重做。Editor 类型检查和架构门禁通过，架构报告 18 项长度软警告。[命令、退出码与见证指纹](../tmp/docs-artifacts/testing-batches/physics-3d-events-and-layers/task_9cac5b95/receipt.json)，SHA-256 `1481cb0b776288e225e380e2a80756f738b4f2ab57e8a443ce6ca837eedfea40`。
 - `task_7f0a1bf2` 使用 `sync_bodies_and_colliders_3d`、`PhysicsEvents3D`、`QueryFilter3D` 和 `reset_physics_3d` 完成宿主 UI 与回放。固定 Release 双端四轨及 F45 热改对账进入 `task_c63bbb57`。风险为两端固定步边界、脚本启动前注册以及回放与生产宿主的一致性。依据 [3D 物理系统规格](designs/physics-3d-events-and-layers.md)。
 
+## 世界 Sprite Mask 保序裁剪与冻结回放（`subtask_be75a010`）
+
+- `crates/me-render/src/{sprite_mask.rs,sprite_mask/,sprite_pass.rs,extract.rs,frame_2d.rs,tilemap/pass.rs,frame_debugger.rs,frame_debugger/ordered.rs,shaders/world_sprite_mask*.wgsl}` 提供组件、闭区间、原画家序混排、原始 Alpha 二值并集和截断事件。遮罩段把同格式的当前世界色复制到绘制暂存，使用原颜色管线，按只读 R8 覆盖挑选写回像素。Light2D 与 Canvas Stencil8 保持各自的附件生命周期。无接收者沿原路径。
+- `crates/me-render/src/sprite_assets{.rs,/vfs.rs}` 复用稳定切片和上传，`SceneRenderer::bind_sprite_mask_sample` 接受 `SpriteReference` 与不可变 Alpha 样本，空样本即时撤回。在同一引用的源、图集、源回退或页代际变化时更新采样代际。Frame Debugger 记录建立附件、范围、采样和接收模式，遮罩捕获保留颜色、法线、Tilemap 与遮罩的原绑定，并允许旧页重建。
+- 按 `docs/designs/sprite-mask-2d.md` §1–3、SM-01～04 与 SM-06 定向检查。复现为 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- sprite_mask canvas_stencil8`。固定双档 Release Editor／Player、Cook 与归档迁移留父单和 `task_310a3af8` 汇总。父单接线需为 `me-scene` 旧版 SpriteRenderer 转换填 `mask_interaction: None`，并沿合流时实际版本保留旧 BIN 见证。
+- Windows 共享缓存单包离屏复测通过 4 项、失败 0 项。覆盖闭区间和同序裁决、透明孔和 Alpha 127／128、X／Y 镜像及负缩放和旋转、父级失活、无效范围及缺片诊断去重。Lit 通过点与控制色一致，拒绝点为黑，Tilemap、粒子及 Canvas 模板混排可见。截断可检查 R8 覆盖和接收结果，采样重绑后旧捕获仍能重建，同帧常规和冻结末步全帧最大通道差为 0。回执 `tmp/docs-artifacts/sprite-mask-2d/subtask_be75a010/me-render-final.log` 的 SHA-256 为 `6831de82e7e2743d00aeafe17e627a6c3099cac3497935d2c4c1ba83caadbe35`。
+
 ## Sprite 法线与 Light2D 方向光场集成（`task_49e1fe62`）
 
 - 基线 `f48984e`，复用 `696b9e0` 的法线配对、线性图集、散图回退和 Cook。合入 `548e686`、`1eb86d2`、`0bac623`、`a74ca1f` 与 `487effb` 的实现及用例。归档冻结 `MSCENE24`，新写 `MSCENE25`，保留 v24 相机、v23 粒子翻页及历史读档。法线强度和点光高度默认 `1.0`。v24 固定见证 SHA-256 `decf7a1bc31a6c4207092686234b584671fc446fe35dc05b12bad86a1a508ee2`。
