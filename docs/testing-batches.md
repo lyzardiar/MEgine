@@ -6150,3 +6150,21 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - IM-12 截断 #6／#7／#8，Color0 改变像素 0／9860／0，Zone C 模板 1→2→1→0，末步全幅归零，无遮罩帧 Stencil 页签置灰。原始回执位于 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_ba011f6d/editor-debug/receipt.json`，SHA-256 `c319f2385d57ae4e96fa50124ec82af8af1366e7a8c1ea7942be6255cd757fb4`。
 - `cargo check --locked --offline -p me-player --message-format=short` 退出 0。`cargo test --locked --offline -q -p me-ui-bridge --lib image_mask` 首轮共享缓存引用旧粒子接口，退出 101。通过受管队列刷新当前工作树的 `me-app` 与 `me-physics` 入口时间戳后复跑，退出 0，6 通过、0 失败。日志及退出码与 Editor 回执同属本任务证据目录。
 - 同源 Release 双端与原版 CGE 对账由 `task_3f81d152` 执行 IM-01～14、CGE-03、CGE-UE-06、原确认轮 20 项失败关闭及归档回归。当前回执为 Editor Debug 与真值对照。
+
+## 2D CPU 子发射离屏逐步探针（`subtask_72185cba`）
+
+- `crates/me-scene/src/particle_subemitter_evidence.rs` 统一双端报告。根对象含 `fixed_dt`、`budgets`、`frames`。各帧保留原碰撞投影的 `frame` 与 `emitters`，并附 `subemitters` 的 `requested`、`born`、`rejected`、`dropped`、`alive`、原因计数和顺序固定的 `requests`、`births`。拒绝计的是未取得目标序号的批，丢弃计的是已请求但未出生的粒子，`requested = born + dropped`。出生保留稳定父子 ID、双方 ordinal、触发类型、实际 seed、未舍入世界坐标和出生年龄。旧碰撞报告继续使用原入口与结构。
+- `crates/me-editor/src/headless_particles_2d/subemitters.rs` 走 Editor 的真实场景载入、Play 固定步与 Stop，可选末步 Game PNG。`crates/me-player/src/{args,headless_capture}.rs` 走同一 Player 离屏固定步路径。两个主机按 F0 至 `--frames`（包含末步）逐行取样。预算旗标只对该次探针会话生效，省略时沿用运行时默认值。场景路径相对于 `--project`，输出相对于调用工作目录的 `tmp/docs-artifacts/`。
+- 给 `task_cb8ffccb` 和 `task_d35f1849` 的 SE-03 复跑模板如下。从仓库根调用，`$project` 指 QA 隔离工程，`$scene` 指该工程的 SE-03 场景相对路径，`$out` 指独立证据目录。可将场景替换为同夹具的 RON 或 BIN。目标容量变体使用场景中的 `max_particles`。会话容量变体只传 `--particle-2d-session-capacity N`，按当步普通粒子占用量配置 N。SE-05 无扫掠变体传 `--particle-2d-collision-query-budget 0`。各变体单独用新路径输出。
+
+```powershell
+$project = '<隔离工程>'
+$scene = 'assets/particles-2d-subemitters/scenes/<SE-03场景>.mscene.ron'
+$out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-budget'
+& $editor --nographics --verify-particles-2d-subemitters "$out/editor.json" --project $project --scene $scene --frames 4 --particle-2d-subemitter-step-budget 2 --headless-capture "$out/editor-f4.png"
+& $player --nographics --particle-2d-subemitters-report "$out/player.json" --project $project --scene $scene --frames 4 --particle-2d-subemitter-step-budget 2 --width 320 --height 180 --headless-capture "$out/player-f4.png"
+```
+
+- 旧碰撞无子发射对照可用 `assets/particles-2d-collision/scenes/SweepAndFilter.mscene.ron`，推进 `--frames 2`，省略预算参数。Player 可同时加 `--particle-2d-collision-report "$out/player-collision.json"`，逐帧核对旧文件的 `frames[].emitters` 与新报告的同名字段。旧 BIN 另换场景和输出路径复跑。
+- 先合入 se-sim `ab63bd1` 与旧归档适配，再运行 `cargo check --locked --offline -p me-editor -p me-player --tests --message-format=short`。本单隔离联检的初次退出 101，旧归档三处构造缺少 `trigger_only` 与 `sub_emitters` 默认值。隔离树补默认值后的下一次退出 101 读到了同一共享缓存中的旧 ECS／VFX 元数据。静态检查、隔离联检和最终实测状态见 `tmp/docs-artifacts/testing-batches/particles-2d-subemitters/subtask_72185cba/receipt.json`。
+- 待固定候选运行 SE-01～06，两端各两轮。整数、顺序、原因和 seed 精确相等，世界坐标分量误差 ≤1e-4。重点核对 F0 零出生、预算丢弃仍推进 ordinal、断链时稳定 ID 保留、Stop 清理及旧碰撞轨迹。报告记录每步拒绝批数，实际会话 WARN 去重由双端日志单独计数。报告采样启用全量跟踪并保留每帧证据，正式验收使用规格中的短轨迹。
