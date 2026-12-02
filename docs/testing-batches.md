@@ -8,6 +8,10 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 - 合入三份子单 `4b7bbb2`、`415e089`、`060cb58` 和多边形碰撞体基线 `fce6b82`。最终写入格式为 `MSCENE36`。`crates/me-scene/src/format/legacy/v35.rs` 冻结基线多边形碰撞体的 `MSCENE35` 布局，`v31.rs` 保留含旧碰撞体与粒子子发射的 `MSCENE34` 解码。旧档补空堆叠配置，子单的临时 35 版堆叠布局由集成版取代。
 - `crates/me-render/src/camera_stack_2d/`、`camera_stack_2d.rs` 和 `frame_debugger.rs` 共用成员顺序、相机身份、掩码和附件操作。`crates/me-ui-bridge/src/canvas_screen.rs`、`canvas_input.rs` 以同一计划处理绘制与命中。`crates/me-scene/src/camera_stack_transaction.rs` 和 `format/` 提供稳定绑定、场景事务、Prefab 与迁移。作者入口使用 `TransactionBatch::set_camera_stack_2d`、`camera_stack_overlay_binding` 及 `CameraStackPlan2D::diagnostics`。
+- **场景定向检查 13 项通过、0 项失败。** `cargo test --locked --offline -q -p me-scene --lib --message-format=short -- camera_stack pre_polygon_v34 polygon_collider archive_and_play_stop_keep_authored_ids`。覆盖 CS-04 的删除和撤销重绑、CS-08 的旧 RON／BIN 读取、35 版多边形迁移、34 版粒子记录及 36 版共同往返。冻结布局与基线逐字段核对一致（场景头 5 项、实体 61 项）。
+- **渲染定向检查 4 项通过、0 项失败。** `cargo test --locked --offline -q -p me-render --lib --message-format=short camera_stack`。覆盖 CS-01、03、04、06、09 的组合、过滤、停用恢复、两档尺寸、辅助目标排除、附件操作和末步回放。离屏中心像素按规格容差校验，普通帧与末步回放逐通道最大差为 0。
+- **Canvas 定向检查 4 项通过、0 项失败。** `cargo test --locked --offline -q -p me-ui-bridge --lib --message-format=short camera_stack`。覆盖 CS-03、05、06、09 的重排与 Resize 捕获、零尺寸及相机归属变化只取消一次、辅助目标屏蔽、指针及键盘单次派发、绘制与命中顺序及末步像素一致。首跑共享缓存中的渲染产物缺少堆叠导出（E0432）。复跑在同一受管队列槽刷新 `me-render`、`me-scene`、`me-ui-bridge` 的 `src/lib.rs` 时间戳后用 PATH 中的 Cargo 执行，退出 0。
+- 合流代码提交 `a9711c20b184d9db6af58647a55f89cf227d5925`。本轮共 21 项通过，架构门禁、资产 sidecar 检查和合入预检通过。
 - **下游批次待测。** `task_4667393c` 同提交双端 Release 跑 CS-01～09，包含旧单相机的双端同适配器像素、指针与 Pixel Perfect 基线。Editor 入口为 `--nographics --canvas-stack-probe <project> <scene> <width> <height> <script> <output directory>`。Player 入口使用 `--headless-capture`、`--canvas-event-script`、`--frame-debug-capture`、`--replay-step`。两端探针数据契约在 `crates/me-ui-bridge/src/canvas_stack_probe.rs`。约定的 `scripts/verify-camera-stack-2d.py` 和双端真值夹具由 QA 批次补齐。CS-06 本候选覆盖辅助目标分类隔离，命名 RT 生产与主屏首帧采样随生产模块验证。留存路径为 `tmp/docs-artifacts/camera-stack-2d/`。
 
 ## 2D 相机堆叠｜场景引用、事务与归档（`subtask_ac2e0676`）
