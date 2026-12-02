@@ -7048,6 +7048,22 @@ APK SHA-256 为 `4c4cdc278f20d588a66c0db2bf2b7c4d14c5a517ddf84ad451ff650a1a4e173
 - 本次提交受管队列运行 Lethal 第二轮、SameTick、Capacity、Recovery、LocalPose、Boundaries 两端各两轮的连续帧；队列未启动并在等待后中止，未产生运行结果，不能记录通过或失败退出码。完整真值对账与负例、预算变体、同身份恢复、Stop／停用、旧 RON／BIN 双端各两轮及 Editor F2／F3／Scrub 会话均待补验。原 `se01-05/summary.md` 与预期清单保留。
 
 
+## Canvas 内联精灵固定双端与独立包验收（`task_57e18577`）
+
+**候选 `72995a9` 验收未通过，`task_a708c34d` 暂不放行。** 固定 Windows x64 MSVC Release 三端已复算。Editor 复用 `559eb68` 的产物，两棵树只差验收台账。Player／CLI 由受管队列执行 `cargo build --locked --offline --release -p me-player -p me-cli --message-format=json-render-diagnostics`，退出 0。相对本次工作树 `599c628` 的唯一程序差异位于 GLES 专用分支和定向测试，本轮复跑实测为 Vulkan，沿用冻结候选。[三端候选清单](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/candidate.json)
+
+| 用例 | 判定 |
+| --- | --- |
+| IS-01／02 | 独立包 320×180、640×360 的混排边缘与孔、折行后的图标与旧位置均符合取样真值。Editor Game 指定尺寸输出、双端首选尺寸、基线及高图标布局证据缺失。 |
+| IS-03 | **行外点击验收失败。** 原工程 Player 与包内 BIN 场景，两档点击透明孔 `(67,52)` 均派发一次 `reward`，按钮零点击。独立会话点击 `(51,70)` 均无链接事件，祖先按钮计数为 `[0,0,1]`，夹具要求零。该点在祖先按钮 `[40,40,80,96]` 内，链接规范只要求命中有效分片时抑制祖先按钮。请策划和程序确认行外点击契约及夹具；裁剪后取消仍缺证。 |
+| IS-04 | Player 实测按钮朗读名为 `中金币A`，子单记录失效切片仍保留名称。空 alt 前后像素／布局、密码隐私及双端语义矩阵缺证。 |
+| IS-05 | 独立包隔离副本移走图集页后，两档青色边缘与透明孔保持；移走源图后两档出现白色占位。需补取同会话换页和恢复、代际、链接分片及真实取样来源。 |
+| IS-06 | 正例 Cook 和 Windows 打包退出 0，34 个包文件指纹全部匹配。坏切片 Cook 和 Build 均退出 1，Build 报 `InlineInputs/PlainMirror`、`coin`、切片 1。真值指定的 `InlineMixed/ProbeText` 诊断和旧文本字面量门禁仍缺证。 |
+| LK-01～10 | 同候选双端 CPU 回放在 1280×720、960×540 各共 20 条 OK，报告逐字节相同。**LK-01 固定字体像素门禁失败。** 两档指定点均为背景，最大通道差 219 LSB。隔离对照仅将 `LinkMatrix` 场景头从 v33 改为 v34，两个采样点在两档均恢复为 `[61,185,255,255]`。v33 会走纯文本旧档迁移并清除链接字段，先修正夹具版本，再复跑固定字体像素和 LK-09 保存门禁。 |
+
+最小复现为冻结 Player 的 `--nographics --project <工程或冻结包> --scene assets/scenes/InlineLink.mscene.<ron 或 bin> --width 320 --height 180 --canvas-screen-reader-script <outside.ron> --canvas-screen-reader-report <输出 JSON> --canvas-screen-reader-evidence`，输入 `[Press(51.0,70.0), Release(51.0,70.0)]`。两类工程、两档进程均退出 0，按钮计数断言失败。LK 对照以 `--headless-capture` 运行原版及 v34 隔离夹具，退出 0，逐点颜色见回执。补齐 Editor Game 固定尺寸采集、事件和资源刷新入口后方可双端对账。[逐项签收回执](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/acceptance.json) · [父单实际命令](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/final-audit/receipt.json) · [诊断对照](../tmp/docs-artifacts/testing-batches/canvas-text-inline-sprites/task_57e18577/release-72995a9/final-audit/diagnostic-controls.json)
+
+
 ## 2D CPU 子发射引用与 Scene 预览走查（`task_fdf0134d`）
 
 依据 [子发射规格 §4](designs/particles-2d-subemitters.md#4-inspector-与预览)。复用 `task_d35f1849` 的同源 Windows x64 Release 候选 `fce6b82`。清单、Editor、Player 和原 Lethal 冒烟回执中的双端报告指纹均经复算。当前两个粒子夹具目录的版本文件与冻结候选逐字节相符。运行证据按冻结 Editor 与源码操作探针标注。
