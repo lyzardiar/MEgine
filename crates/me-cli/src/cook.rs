@@ -3,9 +3,11 @@
 use crate::sprite_normals::{AuthoredSprites, SpriteNormals};
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, TileAssetIndex, TileSpriteDependency, bake_sprite_atlases_for_cook, cook_gltf_mesh,
-    cook_texture_bc5_normal, cook_texture_bc7, import_sprite, load_cooked_mesh, load_cooked_texture,
+    cook_texture_bc5_normal, cook_texture_bc7, import_sprite_readonly, load_cooked_mesh, load_cooked_texture,
 };
 use me_base::AssetGuid;
+use me_project::{Project, ProjectError};
+use me_project::active_lock::{ActiveRole, ExclusiveProjectLock, SharedProjectLock, verify_delegated_lock_tx};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -49,20 +51,26 @@ impl SourceItem {
     }
 }
 
-fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<SourceItem>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+fn collect_sources(project: &Path, dir: &Path, strict: bool, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if strict => return Err(err),
+        Err(_) => return Ok(()),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry { Ok(entry) => entry, Err(err) if strict => return Err(err), Err(_) => continue };
+        if dir == project && !me_project::asset_entry_visible(&entry) { continue; }
         let p = entry.path();
-        let Ok(metadata) = std::fs::symlink_metadata(&p) else { continue };
+        let metadata = match std::fs::symlink_metadata(&p) {
+            Ok(meta) => meta, Err(err) if strict => return Err(err), Err(_) => continue,
+        };
         if is_link(&metadata) { continue; }
         if metadata.is_dir() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if name.starts_with('.') || name == "target" || p == cache_dir {
+            if name.starts_with('.') || name == "target" {
                 continue;
             }
-            collect_sources(project, &p, cache_dir, out);
+            collect_sources(project, &p, strict, out)?;
         } else if metadata.is_file() {
             let ext = p
                 .extension()
@@ -97,6 +105,7 @@ fn collect_sources(project: &Path, dir: &Path, cache_dir: &Path, out: &mut Vec<S
             }
         }
     }
+    Ok(())
 }
 
 fn is_link(metadata: &std::fs::Metadata) -> bool {
@@ -139,11 +148,35 @@ fn clean_cache_except_atlases(cache_dir: &Path, atlas_dir: &Path) -> std::io::Re
 }
 
 pub fn cook_project(project_dir: &Path, clean_cache: bool) -> Result<CookSummary, String> {
-    let sprites = SpriteAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
-    cook_with_sprites(project_dir, clean_cache, &sprites, None)
+    cook_locked(project_dir, clean_cache, None).map_err(|err| err.to_string())
+}
+
+pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Option<&str>) -> me_project::Result<CookSummary> {
+    let path = me_project::cache_paths::to_verbatim_fs_path(project_dir)
+        .map_err(|err| ProjectError::at("ProjectUnreadable", project_dir, err))?;
+    let root = if delegation.is_some() { Project::open(&path)?.root }
+        else { path.canonicalize().map_err(|err| ProjectError::at("ProjectUnreadable", &path, err))? };
+    let (_shared, _exclusive, _lease);
+    if let Some(token) = delegation {
+        if !clean_cache { return Err(ProjectError::new("CacheInUse", "Hub rebuild requires cook --clean")); }
+        _lease = verify_delegated_lock_tx(&root, token)?;
+    } else if clean_cache {
+        _exclusive = ExclusiveProjectLock::acquire(&root, ActiveRole::Cli, "CookClean", None)?;
+        let cache = root.join("Library/Cache");
+        me_project::cache_journal::preflight_cache_tree(&root, &cache, false, false)?;
+    } else {
+        _shared = SharedProjectLock::acquire(&root, ActiveRole::Cli, "Cook")?;
+    }
+    let failed = |message| ProjectError::new("CookFailed", message);
+    let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
+    cook_impl(&root, clean_cache, delegation.is_some(), &sprites, None).map_err(failed)
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
+    cook_impl(project_dir, clean_cache, false, sprites, authored)
+}
+
+fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: Option<&AuthoredSprites>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let tile_dependencies = tiles.validate_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
@@ -154,7 +187,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         let authored = match authored {
             Some(authored) => authored,
             None => {
-                collected = AuthoredSprites::collect(project_dir, sprites)?;
+                collected = AuthoredSprites::collect_for_cook(project_dir, sprites)?;
                 &collected
             }
         };
@@ -174,7 +207,9 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
     );
 
     let mut items = Vec::new();
-    collect_sources(project_dir, project_dir, &cache_dir, &mut items);
+    let mount = me_project::asset_mount(project_dir);
+    let source_root = if delegated && mount.is_dir() { mount } else { project_dir.to_owned() };
+    collect_sources(project_dir, &source_root, clean_cache, &mut items).map_err(|err| format!("enumerate Cook sources: {err}"))?;
     items.sort_by(|a, b| a.path().cmp(b.path()));
 
     let tex_count = Arc::new(AtomicUsize::new(0));
@@ -210,9 +245,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
                         if let Err(error) = (|| -> Result<(), me_asset::AssetError> {
                             let size = std::fs::metadata(&path)?.len();
                             src_bytes.fetch_add(size, Ordering::Relaxed);
-                            let (meta, _) = import_sprite(&cache, &path, &relative)?;
-                            let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
-                            let key = CookKey::compute(&std::fs::read(&path)?, &[], tag);
+                            let (_, _, key) = import_sprite_readonly(&cache, &path, &relative)?;
                             tex_count.fetch_add(1, Ordering::Relaxed);
                             cooked_keys.lock().unwrap().push((true, key));
                             Ok(())
@@ -221,8 +254,9 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
                         }
                     }
                     SourceItem::Texture { path, is_normal, .. } => {
-                        let Ok(raw) = std::fs::read(&path) else {
-                            return;
+                        let raw = match std::fs::read(&path) {
+                            Ok(raw) => raw,
+                            Err(err) => { errors.lock().unwrap().push(format!("{}: {err}", me_project::cache_paths::display(&path))); return; }
                         };
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
                         let tag: &[u8] = if is_normal { b"bc5_mips" } else { b"bc7_srgb_mips" };
@@ -257,8 +291,9 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
                         }
                     }
                     SourceItem::Mesh { path } => {
-                        let Ok(raw) = std::fs::read(&path) else {
-                            return;
+                        let raw = match std::fs::read(&path) {
+                            Ok(raw) => raw,
+                            Err(err) => { errors.lock().unwrap().push(format!("{}: {err}", me_project::cache_paths::display(&path))); return; }
                         };
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
                         let key = CookKey::compute(&raw, &[], b"gltf_mesh_v2");
@@ -281,24 +316,33 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
             });
         }
     });
-    let errs = errors.lock().unwrap();
-    if !errs.is_empty() {
+    let mut errs = errors.lock().unwrap();
+    if !clean_cache && !errs.is_empty() {
         tracing::warn!(count = errs.len(), first = %errs[0], "some assets failed to cook");
+        errs.clear();
     }
     let mut sprite_failures = sprite_errors.lock().unwrap();
     if !sprite_failures.is_empty() {
         sprite_failures.sort_unstable();
-        let errors: Vec<_> = sprite_failures.iter().map(|(relative, error)| {
+        errs.extend(sprite_failures.iter().map(|(relative, error)| {
             let dependents: Vec<_> = tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative)
                 .map(|dep| format!("Tile {} (GUID {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, dep.sprite.guid, dep.sprite.slice_id))
                 .chain(rule_tile_dependencies.iter().filter(|dep| dep.sprite_path == *relative).map(|dep| {
                     format!("RuleTile {} (GUID {}, {}) -> Sprite {} #{}", dep.tile_path, dep.tile_guid, rule_label(dep.rule_id), dep.sprite.guid, dep.sprite.slice_id)
                 })).collect();
             if dependents.is_empty() { format!("{relative}: {error}") } else { format!("{} ({relative}): {error}", dependents.join(", ")) }
-        }).collect();
-        return Err(errors.join("; "));
+        }));
+    }
+    if !errs.is_empty() {
+        errs.sort_unstable();
+        return Err(errs.join("\n"));
     }
     let atlases = bake_sprite_atlases_for_cook(project_dir, clean_cache, &sprite_normals.unavailable).map_err(|error| error.to_string())?;
+    // A skipped atlas can contain an unavailable optional normal. Baking still
+    // validates every required atlas and the Hub verifies the published catalog.
+    if delegated && sprite_normals.unavailable.is_empty() && atlases.len() != items.iter().filter(|item| matches!(item, SourceItem::Atlas { .. })).count() {
+        return Err("Cook did not rebuild every authored Sprite Atlas".into());
+    }
     sprite_normals.report();
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 
@@ -373,7 +417,7 @@ pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: 
         cook_seconds,
         throughput_mb_s,
         warm_load_ms,
-        cache_dir: cache_dir.display().to_string(),
+        cache_dir: me_project::cache_paths::display(&cache_dir),
     })
 }
 

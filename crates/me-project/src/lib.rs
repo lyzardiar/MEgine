@@ -1,12 +1,20 @@
 //! Shared on-disk project and engine launch contracts.
 
+pub mod active_lock;
+pub mod cache_inspect;
+pub mod cache_journal;
+pub mod cache_paths;
+mod cache_platform;
+pub mod cache_verify;
+#[cfg(test)]
+mod cache_tests;
 mod paths;
 mod publish;
 mod startup;
 
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path, same_directory};
 pub use publish::{StagingDir, atomic_ron, unique_id};
-pub use startup::{EngineInfo, EngineManifest, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
+pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, StartupReporter, print_engine_info};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectError {
@@ -20,7 +28,10 @@ impl ProjectError {
     }
 
     pub fn at(code: &str, path: &std::path::Path, message: impl std::fmt::Display) -> Self {
-        Self::new(code, format!("{}: {message}", path.display()))
+        Self::new(code, format!("{}: {message}", cache_paths::display(path)))
+    }
+    pub fn is_activity_conflict(&self) -> bool {
+        matches!(self.code.as_str(), "CacheInUse" | "CacheMaintenanceInProgress")
     }
 }
 

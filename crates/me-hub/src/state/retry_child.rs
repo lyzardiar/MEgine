@@ -23,6 +23,8 @@ fn main() {
     let result = arg("--hub-result");
     let behavior = fs::read_to_string(project.join(&scene)).unwrap();
     if behavior == "timeout" { std::thread::sleep(Duration::from_secs(60)); }
+    if behavior == "handoff" { wait_for_file(&result.with_extension("start")); }
+    let activity_root = project.clone();
     let (status, code) = if behavior == "failed" { ("Failed", "Some(\"SceneLoadFailed\")") } else { ("Ready", "None") };
     let pid = std::process::id();
     let (schema, pid, role, version, build, project, scene) = match behavior.as_str() {
@@ -38,8 +40,36 @@ fn main() {
     println!("{}", exe.parent().unwrap().file_name().unwrap().to_string_lossy());
     let report = format!("(schema_version:{schema},pid:{pid},role:{role},engine_version:{version:?},build_id:{build:?},project:{project:?},scene:{scene:?},status:{status},error_code:{code},message:None)");
     let temporary = result.with_extension("tmp");
+    let activity = (status == "Ready" && behavior != "unlocked-ready").then(|| {
+        let library = activity_root.join("Library");
+        let sentinel = fs::File::options().read(true).write(true).open(library.join(".project-active.lock")).unwrap();
+        sentinel.try_lock_shared().unwrap();
+        let session_path = library.join(".active-sessions").join(format!("{pid}-c0ffee00.ron"));
+        fs::write(&session_path, format!("(schema_version:{schema},pid:{pid},role:{role},mode:Shared,operation:\"Run\",engine_version:{version:?},build_id:{build:?},started_at_ms:0)")).unwrap();
+        let session = fs::File::open(&session_path).unwrap();
+        session.try_lock_shared().unwrap();
+        (sentinel, session, session_path)
+    });
     fs::write(&temporary, report).unwrap();
-    fs::rename(temporary, result).unwrap();
+    fs::rename(temporary, &result).unwrap();
+    if activity.is_some() && env::var_os("MENGINE_HUB_READY_ACK").is_some_and(|value| value == "1") {
+        wait_for_file(&result.with_extension("ack"));
+    }
+    if matches!(behavior.as_str(), "handoff" | "unlocked-ready") {
+        wait_for_file(&result.with_extension("exit"));
+    }
+    if let Some((_sentinel, session, session_path)) = activity {
+        drop(session);
+        fs::remove_file(session_path).unwrap();
+    }
+}
+
+fn wait_for_file(path: &std::path::Path) {
+    for _ in 0..1200 {
+        if path.is_file() { return; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("missing {}", path.display());
 }
 
 fn scaffold(args: &[std::ffi::OsString], engine: &std::path::Path, version: &str, build: &str, schema: u32) {

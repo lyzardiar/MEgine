@@ -372,6 +372,7 @@ fn run() -> me_project::Result<()> {
             });
             (scene, me_project::conventional_script_entry(&project))
         };
+        reporter.acquire_project_activity(&project)?;
         let app = load_app(&project, scene.as_deref()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
         Ok((app, project, scene, legacy, script_entry))
@@ -422,7 +423,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("me-player: {err}");
-            ExitCode::FAILURE
+            ExitCode::from(if err.is_activity_conflict() { 5 } else { 1 })
         }
     }
 }

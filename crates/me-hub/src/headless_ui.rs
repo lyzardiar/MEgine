@@ -358,7 +358,7 @@ fn ready(state: &mut State, install: &Install, root: &Path, scene: &Path, role: 
     check(!state.diagnostics.contains_key(root), &format!("launch retained diagnostic {:?}", state.diagnostics.get(root)))?;
     let report = read_receipt(&new_attempt(&state.store, &baseline.dirs)?.join("result.ron"))?;
     check(report.status == LaunchStatus::Ready && report.schema_version == SCHEMA_VERSION && report.role == role && report.pid != 0
-        && report.project == root && report.scene == scene && report.build_id == install.manifest.build_id && report.engine_version == install.manifest.engine_version,
+        && report.matches_paths(root, scene) && report.build_id == install.manifest.build_id && report.engine_version == install.manifest.engine_version,
         &format!("unexpected Ready receipt: {report:?}"))?;
     let opened = opened_at(&state.store, root)?;
     check(opened > baseline.opened, "matching Ready did not advance last_opened_at")?;

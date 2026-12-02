@@ -276,6 +276,73 @@ fn retry_timeout_keeps_attempt_locked_and_leaves_new_override_for_next_launch() 
 }
 
 #[test]
+fn activity_lock_overlaps_matching_ready_and_survives_through_child_exit() {
+    use crate::launch_runner::Poll;
+    use me_project::active_lock::{ActiveRole, ExclusiveProjectLock, probe_active_sessions};
+
+    let fixture = Fixture::new();
+    for role in [Role::Editor, Role::Player] {
+        let project = fixture.project(role.flag(), "handoff");
+        let engine = fixture.engine("Handoff", &[Role::Editor, Role::Player], false);
+        let request = Request { root: project.root.clone(), role, engine: Some(engine), scene: None, headless: true };
+        let mut attempt = Attempt::start(fixture.store.clone(), request.clone(), WAIT).unwrap();
+        let exclusive = || ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Clean", None);
+        let holders = || probe_active_sessions(&project.root).unwrap().1.into_iter().map(|holder| holder.role).collect::<Vec<_>>();
+        assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
+        assert_eq!(holders(), [ActiveRole::Hub]);
+        assert_eq!(fixture.opened(&project), None);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let receipt = attempt.dir.join("result.ron");
+        fs::write(receipt.with_extension("start"), "").unwrap();
+        while !receipt.is_file() {
+            assert!(Instant::now() < deadline, "child never wrote Ready");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let overlapping = holders();
+        assert_eq!(overlapping.len(), 2);
+        assert!(overlapping.contains(&role.into()));
+        assert!(overlapping.contains(&ActiveRole::Hub));
+        assert!(!receipt.with_extension("ack").exists());
+        assert!(matches!(attempt.poll(), Poll::Pending));
+        assert!(receipt.with_extension("ack").is_file());
+        assert_eq!(holders(), [ActiveRole::from(role)]);
+        assert_eq!(fixture.opened(&project), None);
+        assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
+        assert_eq!(Attempt::start(fixture.store.clone(), request, WAIT).err().unwrap().error.code, "LaunchInProgress");
+
+        fs::write(receipt.with_extension("exit"), "").unwrap();
+        let report = loop {
+            match attempt.poll() {
+                Poll::Finished(result) => break result.unwrap(),
+                Poll::Pending if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                _ => panic!("child failed to exit"),
+            }
+        };
+        assert_eq!(report.role, role);
+        assert!(fixture.opened(&project).is_some());
+        assert!(holders().is_empty());
+        assert!(exclusive().is_ok());
+    }
+
+    let project = fixture.project("Unlocked Child", "unlocked-ready");
+    let engine = fixture.engine("Handoff", &[Role::Editor], false);
+    let request = Request { root: project.root.clone(), role: Role::Editor, engine: Some(engine), scene: None, headless: true };
+    let mut attempt = Attempt::start(fixture.store.clone(), request, Duration::ZERO).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !attempt.dir.join("result.ron").is_file() {
+        assert!(Instant::now() < deadline, "unlocked child never wrote Ready");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches!(attempt.poll(), Poll::Finished(Err(failure)) if failure.error.code == "InvalidLaunchReceipt"));
+    let exclusive = || ExclusiveProjectLock::acquire(&project.root, ActiveRole::Hub, "Clean", None);
+    assert_eq!(exclusive().err().unwrap().code, "CacheInUse");
+    assert_eq!(fixture.opened(&project), None);
+    drop(attempt);
+    assert!(exclusive().is_ok());
+}
+
+#[test]
 fn four_template_headless_checks_use_native_ui_routes_and_child_receipts() {
     let fixture = Fixture::new();
     let engine = fixture.engine("Four Templates", &[Role::Cli, Role::Editor, Role::Player], false);

@@ -18,6 +18,25 @@ fn command(project: &Path, args: &[&str]) -> (i32, String) {
     (result.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr)))
 }
 
+fn maintenance_cook(project: &Path) -> (i32, String) {
+    use me_project::{active_lock::{ActiveRole, ExclusiveProjectLock, HUB_LOCK_TX}, cache_journal::{CacheJournal, CacheTxMode, CacheTxStage}, unique_id};
+
+    let project = project.canonicalize().unwrap();
+    let main = project.join(SCENE);
+    let secondary = main.with_file_name("Secondary.mscene.ron");
+    fs::rename(&main, &secondary).unwrap();
+    let tx = unique_id().unwrap();
+    let _lock = ExclusiveProjectLock::acquire(&project, ActiveRole::Hub, "Rebuild", Some(&tx)).unwrap();
+    let mut journal = CacheJournal::new(tx.clone(), CacheTxMode::Rebuild, false, false, None);
+    journal.transition(&project, CacheTxStage::Rebuilding).unwrap();
+    let cli = std::env::var_os("MENGINE_QA_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_me-cli").into());
+    let output = Command::new(cli).arg("cook").arg(&project).arg("--clean")
+        .env(HUB_LOCK_TX, format!("{tx}:{}", std::process::id())).output().unwrap();
+    CacheJournal::clear(&project).unwrap();
+    fs::rename(secondary, main).unwrap();
+    (output.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+}
+
 fn build(project: &Path, output: &Path, target: &str) -> (i32, String) {
     command(project, &["build", "--target", target, "--out", output.to_str().unwrap()])
 }
@@ -192,6 +211,11 @@ fn sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblock
         let (exit, log) = command(&project, &["cook", "--clean"]);
         assert_eq!(exit, 0, "{case}: {log}");
         assert_eq!(log.matches(code).count(), 1, "{case}: {log}");
+        if case == "corrupt" {
+            let (exit, log) = maintenance_cook(&project);
+            assert_eq!(exit, 0, "{case} during Hub maintenance: {log}");
+            assert!(log.contains("MENGINE_HUB_COOK ") && log.matches(code).count() == 1, "{log}");
+        }
         let cache = CookCache::new(&project.join("Library/Cache"), 100_000_000).unwrap();
         assert!(!cache.path_for(CookKey::compute(&good_png, &[], b"bc5_mips")).exists(), "{case}");
         let output = stage.path().join(case);

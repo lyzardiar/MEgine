@@ -212,7 +212,7 @@ mod path_fmt_view {
 
     #[test]
     fn recovery_actions_contribute_their_rows_to_height() {
-        let failure = Failure { error: ProjectError::new("UnsupportedSceneForTarget", "Choose a compatible scene."), attempt_dir: Some("logs".into()) };
+        let failure = Failure { error: ProjectError::new("UnsupportedSceneForTarget", "Choose a compatible scene."), attempt_dir: Some("logs".into()), lock_conflict: None };
         let wide = LaunchDiagnosticsCard::new(&failure, None, 520.0);
         let narrow = LaunchDiagnosticsCard::new(&failure, None, 248.0);
         assert_eq!(wide.rows, 1);

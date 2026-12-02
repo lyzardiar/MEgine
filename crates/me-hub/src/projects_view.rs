@@ -110,6 +110,7 @@ fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize,
     }
     let label = match status.as_str() {
         "Opening…" => "Opening…",
+        "Maintaining…" => "Maintaining…",
         "ProjectMissing" | "ProjectUnreadable" => "Relocate…",
         "SelectEngine" => "Choose…",
         "VersionMismatch" | "EngineUnavailable" | "EngineIdentityMismatch" => if has_engine_choices(ui.state, item) { "Choose…" } else { "Installs…" },
@@ -117,19 +118,22 @@ fn project_row(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize,
         _ => "Open",
     };
     if !recent { ui.button(row, &format!("ProjImport_{index}"), "Import", (Some(58.0), 25.0), CARD, true); }
-    ui.button(row, &format!("ProjQuick_{index}"), label, (Some(77.0), 25.0), if label == "Open" { PINK } else { CARD }, !ui.state.active.contains(&item.entry.root));
+    ui.button(row, &format!("ProjQuick_{index}"), label, (Some(77.0), 25.0), if label == "Open" { PINK } else { CARD },
+        !ui.state.active.contains(&item.entry.root) && !ui.state.cache.is_running(&item.entry.root));
     ui.icon_button(row, &format!("ProjMenu_{index}"), lucide::ELLIPSIS, None, [28.0, 25.0], false);
 }
 
 fn row_menu(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize, recent: bool) {
     let slot = ui.panel(list, "HubRowMenu::slot", UiStyle { direction: FlexDir::Row, height: Some(MENU_HEIGHT), flex_shrink: 0.0, justify: Some(Align::End), ..Default::default() });
-    let menu = ui.panel(slot, "HubRowMenu", UiStyle { direction: FlexDir::Row, width: Some(340.0), height: Some(MENU_HEIGHT), flex_shrink: 0.0,
-        align_items: Some(Align::Center), gap: 6.0, fill_color: DETAIL, border_width: 1.0, border_color: EDGE, ..Default::default() });
-    let pending = ui.state.active.contains(&item.entry.root);
-    ui.button(menu, &format!("ProjMenuPlayer_{index}"), "Run in Player", (Some(98.0), 24.0), DETAIL, item.project.is_ok() && !pending);
-    ui.button(menu, &format!("ProjMenuReveal_{index}"), "Reveal in Explorer", (Some(118.0), 24.0), DETAIL, item.entry.root.exists());
-    ui.action(menu, &format!("ProjMenuRemove_{index}"), UiStyle { width: Some(112.0), height: Some(24.0), flex_shrink: 0.0, fill_color: DETAIL,
-        text_color: RED, text_align: TextAlign::Center, padding: 3.0, ..Default::default() }, recent, WidgetKind::Button { label: "Remove Record…".into(), hovered: false, pressed: false });
+    let menu = ui.panel(slot, "HubRowMenu", UiStyle { direction: FlexDir::Row, width: Some(420.0), height: Some(MENU_HEIGHT), flex_shrink: 0.0,
+        align_items: Some(Align::Center), gap: 4.0, pad: Some([3.0, 0.0, 3.0, 0.0]), fill_color: DETAIL, border_width: 1.0, border_color: EDGE, ..Default::default() });
+    let maintenance = ui.state.cache.is_running(&item.entry.root);
+    let pending = maintenance || ui.state.active.contains(&item.entry.root);
+    ui.button(menu, &format!("ProjMenuPlayer_{index}"), "Run in Player", (Some(92.0), 24.0), DETAIL, item.project.is_ok() && !pending);
+    ui.button(menu, &format!("ProjMenuCache_{index}"), "Manage Cache", (Some(96.0), 24.0), DETAIL, item.project.is_ok() && !maintenance);
+    ui.button(menu, &format!("ProjMenuReveal_{index}"), "Reveal in Explorer", (Some(110.0), 24.0), DETAIL, item.entry.root.exists());
+    ui.action(menu, &format!("ProjMenuRemove_{index}"), UiStyle { width: Some(104.0), height: Some(24.0), flex_shrink: 0.0, fill_color: DETAIL,
+        text_color: RED, text_align: TextAlign::Center, padding: 3.0, ..Default::default() }, recent && !pending, WidgetKind::Button { label: "Remove Record…".into(), hovered: false, pressed: false });
 }
 
 fn opened(time: Option<u64>) -> String {
@@ -144,6 +148,7 @@ fn opened(time: Option<u64>) -> String {
 }
 
 pub fn status(state: &State, row: &ProjectRow) -> (String, Color) {
+    if state.cache.is_running(&row.entry.root) { return ("Maintaining…".into(), AMBER); }
     if state.active.contains(&row.entry.root) { return ("Opening…".into(), AMBER); }
     let project = match &row.project {
         Ok(project) => project,
@@ -178,11 +183,12 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     let (code, color) = status(ui.state, row);
     ui.label(pane, "HubSelectedName", &row.entry.name, TEXT, 17.0, 26.0);
     let actions = ui.row(pane, "HubLaunchActions", Some(30.0), CLEAR);
-    let pending = ui.state.active.contains(&row.entry.root);
+    let maintenance = ui.state.cache.is_running(&row.entry.root);
+    let pending = maintenance || ui.state.active.contains(&row.entry.root);
     if row.project.as_ref().is_err_and(|err| matches!(err.code.as_str(), "ProjectMissing" | "ProjectUnreadable")) {
         ui.button(actions, "HubRelocateBtn", "Relocate…", (Some(98.0), 28.0), CARD, !pending);
     } else {
-        ui.button(actions, "HubOpenEditorBtn", if pending { "Opening…" } else { "Open in Editor" }, (Some(107.0), 28.0), PINK, project.is_some() && !pending);
+        ui.button(actions, "HubOpenEditorBtn", if maintenance { "Maintaining…" } else if pending { "Opening…" } else { "Open in Editor" }, (Some(107.0), 28.0), PINK, project.is_some() && !pending);
         ui.button(actions, "HubRunPlayerBtn", "Run in Player", (Some(103.0), 28.0), CARD, project.is_some() && !pending);
     }
     let content = ui.detail_content(pane, width);
@@ -205,6 +211,7 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
             ui.label(content, "HubScriptMissing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
         }
     }
+    crate::cache_view::build(ui, content, row, width - 5.0);
     let tools = ui.row(content, "HubDetailActions", Some(28.0), CLEAR);
     ui.button(tools, "HubRevealBtn", "Reveal", (Some(65.0), 26.0), CARD, row.entry.root.exists());
     ui.button(tools, "HubRemoveRecordBtn", "Remove Record", (Some(110.0), 26.0), CARD, ui.state.snapshot.catalog.lookup(&row.entry.root).is_some() && !pending);
@@ -212,7 +219,7 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
 
 fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: &Project) {
     ui.label(pane, "HubDetails::engine", "Engine Installation", MUTED, 11.0, 18.0);
-    let engines = ui.state.snapshot.project_engines(project);
+    let engines = ui.state.project_engine_choices(project);
     let selected = engines.iter().find(|install| row.entry.engine.as_ref().is_some_and(|root| same_directory(&install.root, root)))
         .copied().or_else(|| (engines.len() == 1).then(|| engines[0]));
     if let Some(engine) = selected {

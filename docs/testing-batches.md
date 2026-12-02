@@ -5014,3 +5014,102 @@ crew-build -- python -B <证据目录>/run-mixed.py <证据目录>
 | 禁用计时，实测关闭 | 1280×720／193 | 0 | 0 | 0 | [常规](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed-live.png) · [末步](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed-last.png) · [RON](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/timestamps-disabled/rgi-mixed.ron) |
 
 RX 6800 XT／Vulkan 下，两档均确认精灵改变 19,598 个像素，并保留 902,001 个非背景 3D 像素。Editor 内部断言与独立解码的全帧结果一致，四个 RGBA 缓冲 SHA-256 均为 `e31d8c3c83601293ccadf90f0d79a8154e05d5d86966952237cf3968f2fac49e`。本轮定向 2 通过、0 失败、0 未执行，DX12／WARP 未执行。新 Editor 和本次证据交 `task_6b925492` 原生走查。[逐命令及逐帧回执](../tmp/docs-artifacts/testing-batches/render-graph-inspection/task_3e650705/retest-594b0a8/receipt.json)
+## Hub 缓存事务内核与活动锁（`subtask_597adbd3`）
+
+- 变更路径为 `crates/me-project/src/{cache_paths,cache_inspect,active_lock,cache_journal,cache_platform,cache_verify}.rs`、`crates/me-hub/src/{cache_tx,cache_process,cli,launch_runner}.rs`、`crates/me-cli/src/{cook,main}.rs`、`crates/me-asset/src/cooker/sprite.rs` 及 Editor／Player 的启动入口。维护命令复用同一排他事务，供原生 Hub 状态层接入阶段回调与取消标志。Cook 同时校验父进程、排他锁侧写与事务日志，并在自身仍存活时持有可探测的租约。
+- 单包定向场景覆盖四类统计和字节守恒、旧工程无 Library 零落盘、联接点和共享句柄阻断、只读硬链接保护、四种重启形态，以及子进程必先退出的取消／超时／失败回滚。命令为 `cargo test -q -p me-project --lib cache_`、`cargo test -q -p me-hub --bin me-hub cache_tx::tests`，CLI／Editor／Player 分别做 `cargo check -p <包名> --message-format=short`。本地回执路径为 `tmp/docs-artifacts/testing-batches/hub-cache-subtask-597adbd3/receipt.ron`。
+- 待批次用集成后的固定四程序执行 HC-01～08、HCU-01～10。重点覆盖真实 Cook 连续两轮生成图集、超长路径、匹配 Ready 后才写入最近打开时间、离屏界面取消和重启后的启动回归。回收一旦进入物理删除阶段，再启动时只允许继续清退该隔离树。
+
+## 四端工程活动锁与 Ready 交接（`subtask_3024a5fd`）
+
+变更涉及 `crates/me-project/src/{lib,startup}.rs`、`crates/me-hub/src/{launch_runner,state/retry_child,state/retry_tests}.rs`、`crates/me-editor/src/{main,project_startup}.rs`、`crates/me-player/src/main.rs` 和 `crates/me-cli/{src/main.rs,src/cook.rs,src/sprite_normals/authored.rs,tests/project_templates.rs,tests/sprite_normal.rs}`。Hub 在 spawn 前持共享锁。子进程先取得共享锁再发布 Ready，并在等待 Hub 确认时保持持锁。Hub 核对 Ready 身份及存活会话后写入确认文件并释放活动锁，原 Attempt 串行锁保留至尝试结束。启动失败或取消时，Attempt 先排空子进程再释放活动锁。维护 Cook 校验实际父进程、排他锁侧写和事务日志，必需资产烘焙失败汇总并返回非零，可选 Sprite 法线允许平面回退。
+
+- `cargo test -p me-project --lib startup_activity_survives_ready_for_both_runtime_roles` 通过 1 项。验证两个运行角色在 Ready 后持锁至报告器释放。
+- `cargo test -p me-hub state::retry_tests` 通过 8 项。验证两种角色在 Ready 前与 Hub 重叠持锁，交接后继续阻止排他维护，进程退出后可获取排他锁。无活动锁或身份不匹配的 Ready 被拒绝，最近打开时间保持原值。
+- `cargo test -p me-cli --test project_templates activity_` 通过 2 项。共享与排他冲突均返回 `5` 并保全缓存，匹配的维护委托成功，无效阶段、事务 ID、父进程或缺少活跃锁的委托被拒绝。外部和委托 Clean Cook 均汇总损坏贴图、网格与 Sprite 并返回 `1`。`cargo test -p me-cli --test sprite_normal sprite_normal_build_keeps_main_failure_strict_and_secondary_failures_nonblocking` 通过 1 项，覆盖外部与委托 Cook 的可选法线回退。
+- 单包 Debug 构建 Hub、Editor、Player、CLI 均通过。固定四程序用 `crew-build -- pwsh -NoProfile -File ../../tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/run-activity-checks.ps1` 完成隔离工程无头验证。Hub 对两端均收到了匹配 Ready 并确认交接，真实 Editor／Player 持锁期间外部 Clean Cook 退出 `5` 且缓存字节保持，进程退出后工程恢复未加锁。委托重建清除了旧图集目录，坏贴图触发失败回滚并恢复原缓存。程序 SHA-256 见 `debug-binaries.sha256`，实测见 `native-activity.log`。
+- `python scripts/check-arch.py` 通过，报告 17 项既有文件长度告警。回执与复现驱动位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/subtask_3024a5fd/`。
+- 固定 Release 候选的 HC-01～08 与 HCU-01～10 使用本节上方命令按批次执行，重点覆盖超长路径、连续图集重建、占用与恢复。实体窗口生命周期由 QA 独立验证。
+
+## Hub 缓存命令、后台状态与离屏验收（`subtask_68753b71`）
+
+- `crates/me-hub/src/{cli/cache,cache_backend,state/cache,cache_view,projects_view,input}.rs` 接通四个缓存命令、每工程扫描代际、清理／重建确认、进度、取消排空和恢复卡。CLI 与 Hub 复用 `cache_tx`，界面复用详情滚动与路径格式化。`state/retry.rs` 在项目维护期间阻断同工程启动。作业与近期打开记录分别更新。
+- 单包 `cargo test --locked -p me-hub --bin me-hub -- --test-threads=1` 首轮 24 项通过。两项既有焦点顺序断言增加 `Manage Cache` 和 `Re-scan`，定向复跑 `shell::detail_scroll::input_tests` 后 3 项通过、0 项失败。覆盖过期扫描、同工程双向互斥、跨工程可用、取消等待完成、恢复和 `last_opened_at` 保持。[单包回执](../tmp/docs-artifacts/subtask_68753b71-hub.log) · [焦点复跑](../tmp/docs-artifacts/subtask_68753b71-focus.log)
+- 隔离工程直接调用 CLI，9 个探针全部通过。检查、只读授权清理、重建和回滚返回规格 RON。实测成功 `0`、参数错误 `2`、只读阻断 `3`、引擎不可用 `4`、外部句柄占用 `5`。[CLI 回执](../tmp/docs-artifacts/subtask_68753b71-cli.log)
+- `me-hub --state-dir <隔离状态目录> --verify-hub-cache-ui <输出目录>` 复用固定 Debug CLI 实跑，HCU-01～10 全通过，退出 `0`。覆盖 360+ UTF-16 路径、真实 NTFS Junction、句柄占用、坏图与取消后原字节回滚、三种隔离恢复及 `640×480`、`680×560`、`840×600`、`1260×900 @ 150%` 焦点与滚动。`4626598` 的原版 `Test-Ui` 拒绝有失败的回执，接受最终十项和 12 张离屏抓帧。[HCU 回执](../tmp/docs-artifacts/subtask_68753b71-hcu-verified/hub-cache-ui.ron) · [脚本复核](../tmp/docs-artifacts/subtask_68753b71-driver.log)
+- HCU RON SHA-256 `922a60c255d726ce0f4af3b5cdd09eb08d4f1a7b9c75052831e4cd580558216f`，CLI 回执 SHA-256 `6d8d46b77e9d1481e92a662dd1553a655aa16c973891d9fceae400630d98b7da`。
+- 后续批次用 `4626598` 的 `scripts/verify-hub-project-cache.ps1` 对固定四程序 Release 执行 HC-01～08 与 HCU-01～10。原生跨屏 DPI、资源管理器定位和有窗口 Editor 占用留 HCU-DESK-01 人工复核。
+
+## Hub 缓存事务、工程活动锁与维护入口集成（task_8bfe1bd6）
+
+- 合入共享事务 `4439b03`、活动锁与 Ready 确认 `bd0a43b`、维护状态与入口 `cf3084b`。共享扫描、锁和日志位于 `crates/me-project/src/{cache_*,active_lock.rs,startup.rs}`，事务和进程排空位于 `crates/me-hub/src/{cache_tx.rs,cache_process.rs}`。Hub 的 `cli/cache.rs`、`state/cache.rs`、`cache_view.rs` 与 `headless_cache_ui*` 共用后端。四端接线见 `crates/me-hub/src/launch_runner.rs`、`crates/me-editor/src/project_startup.rs`、`crates/me-player/src/main.rs`、`crates/me-cli/src/{main,cook}.rs`。
+- 检视旧工程保持零写入。清理与重建持排他锁，先做路径和句柄预检，再同卷隔离受管缓存。取消、超时和失败按子进程排空后回滚。四种重启形态均有定向用例。Hub 持共享锁等待匹配 Ready 和存活侧写，确认交接后运行端继续持锁。维护、跨工程切换和重试保留 `last_opened_at`，仅匹配 Ready 更新。
+- 集成树的 me-project 10 项、me-hub 26 项通过。Editor／Player 单包检查、Hub Debug 构建、架构门禁和差异检查均退出 `0`。架构门禁有 17 条文件尺寸软告警。CLI 代码、依赖及验证输入与 `bd0a43b` 一致，复用其 2 项锁／委托和 1 项 Sprite 法线回退回执，以及真实离屏 Editor／Player Ready 交接回执。集成 Hub 使用同指纹 Debug CLI 重新实跑业务入口。
+- HCU-01～10 全部通过并退出 `0`，覆盖重解析点、原字节恢复、取消排空、跨工程互斥、超长路径及窄窗焦点。9 项真实 CLI 探针核对退出码 `0 / 2 / 3 / 4 / 5` 及受保护源文件 SHA-256。回执位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_8bfe1bd6/`，`receipt.json` 的 SHA-256 为 `00ecfef1fd552265c1ca54e83bec7959f68fcb63fe7d29000ecd5296399cfabf`，`hcu/hub-cache-ui.ron` 的 SHA-256 为 `922a60c255d726ce0f4af3b5cdd09eb08d4f1a7b9c75052831e4cd580558216f`。
+- 固定四程序 Release 及 HC-01～08 全矩阵由 `task_34e6c02b` 使用 `4626598` 的 `scripts/verify-hub-project-cache.ps1` 执行。重点保留连续两次重建、重启后真实 Ready 和逐步源数据守恒。原生 `HCU-DESK-01` 交 `task_a11ee928`。
+
+```powershell
+cargo test --locked -q -p me-project --lib --message-format=short -- --test-threads=1 cache_tests:: startup::tests::
+cargo test --locked -q -p me-hub --bin me-hub --message-format=short -- --test-threads=1
+cargo check --locked -q -p me-editor --message-format=short
+cargo check --locked -q -p me-player --message-format=short
+cargo build --locked -q -p me-hub --bin me-hub --message-format=short
+python -B scripts/check-arch.py
+```
+
+真实入口使用同批回执目录中的 `verify-hub-cli.ps1`。将脚本放入空验证目录，用 `pwsh -NoProfile -File <脚本路径> -HubExe <Debug Hub> -CliExe <Debug CLI> -FixtureImage assets/tilemap-grid/Textures/Green.png` 复现。脚本启动 `--state-dir <隔离目录> --verify-hub-cache-ui <输出目录>`，随后逐条调用 `project cache-*`。
+
+## Hub 启动回执路径（task_d353b1bc）
+
+- 基于 `bfa2df2`。在 `crates/me-project/src/startup.rs` 的 LaunchReport 序列化边界调用 `to_display_path`。`crates/me-hub/src/{cli,launch_runner,headless_ui}.rs` 输出可读启动日志目录，并按同一契约匹配规范工程路径或其展示形式及确切的工程相对场景。内部文件访问、锁和启动参数继续使用规范路径。
+- Windows 定向测试 4 项通过。覆盖本地盘与 UNC 的 RON 往返、中文与空格、不同共享或场景拒绝、旧回执兼容。Hub 回归测试拒绝错误的 schema、PID、角色、引擎版本、构建 ID、工程或场景。活动锁实测 Hub 与子进程先重叠，再由子进程单独持有。两阶段均保持 `last_opened_at`，无头子进程成功退出后更新。
+- HC-02 与 HC-06 定向驱动退出 0。345 UTF-16 单元中文工程连续重建两次，最深图集页 525 单元。两次重建、重启回滚与重启重建各得到一份真实 Player Ready。四次 `project open` 均退出 0，四对原始 stdout／result.ron 的身份字段一致、无扩展前缀，与预期工程及场景匹配，均生成 1280×720 PNG。显式以扩展状态目录启动，核对 ACK 与进程退出后的活动侧写清理。维护前后工程受保护文件、外部对照夹具与 Hub 台账指纹一致。
+- 定向组装使用本提交的 Debug Hub／Player，复用 `bfa2df2` 固定候选的 Release CLI 执行 Cook，并用同候选 Editor 核对工具链身份。UNC 使用序列化与匹配用例。风险集中于原生启动展示与固定四程序的完整矩阵，由 `task_34e6c02b` 从本修正提交重新固定候选，并交 `task_a11ee928` 原生走查。
+
+```powershell
+cargo build --locked --offline -q -p me-hub --bin me-hub --message-format=short
+cargo build --locked --offline -q -p me-player --bin me-player --message-format=short
+cargo test --locked --offline -q -p me-project --lib --message-format=short startup::tests
+cargo test --locked --offline -q -p me-hub --bin me-hub --message-format=short -- retry_uses_one_scene_override_and_only_matching_ready_updates_recency activity_lock_overlaps_matching_ready_and_survives_through_child_exit
+$proof = (Resolve-Path 'tmp/docs-artifacts/testing-batches/hub-project-cache/task_d353b1bc').Path
+$env:MENGINE_QA_HUB_DIAG = Join-Path $proof 'raw-repro'
+crew-build -- pwsh -NoProfile -File "$proof/verify-ready-hc02-hc06.ps1" -BinDir "$proof/verification-bin"
+```
+
+[退出码、指纹及原始证据索引](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d353b1bc/receipt.json) · [定向驱动结果](../tmp/docs-artifacts/testing-batches/hub-project-cache/0a8b5d86c3294a5892a0944d6c60a2f8/receipt.ron)
+
+## Hub 缓存正式矩阵夹具校正（task_263f74d4）
+
+`scripts/verify-hub-project-cache.ps1` 以 `4626598` 为基线，使用 `mode: Shared` 和字符串 `operation: "EditorSession"` 生成活动锁侧车，恢复日志使用 32 位小写十六进制事务 ID。Hub 单独硬链接至 `work/hub-bin`，CLI／Editor／Player 和引擎清单位于注册引擎目录，避免 HCU-07 被 Hub 同目录自动发现提前启用。两个硬链接目录均纳入只读属性保护，沿用逐操作指纹和隔离树清理。路径前缀检查保持硬失败，语法检查与普通路径、原始和转义前缀测试退出 `0`。[静态检查](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/gate-self-check.json)
+
+复用同源 `bfa2df2` 的四个冻结 Release，核对源码树、未提交状态、构建清单、锁文件、工具链和四程序 SHA-256。实际运行 `crew-build -- pwsh -NoProfile -File <校正版脚本绝对路径> -BinDir <bfa2df2 冻结目录>`，退出 `1`。校正版脚本 SHA-256 `a98cd43b1b9f7af6e5035f0a601677b6637573682b2b12e5dcba77c03bfd3e2c`。本轮未构建新程序。[命令与候选指纹](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/matrix-command.json)
+
+| 项目 | 校正后同候选实测 |
+| --- | --- |
+| HC-04 | 通过。共享锁活跃时识别 PID／Editor 角色。共享锁和外部句柄分别阻断清理与重建，退出 5，四次缓存清单均恒等。释放后重建、孤儿侧车扫除和清理通过。 |
+| HC-06 | 坏图与 1 ms 超时均退出 5，重启识别隔离状态并成功回滚，三次恢复指纹均与原缓存一致。首次回滚后的 `project open` 退出 0，Ready 输出仍含扩展路径前缀，HC-06 硬失败，本轮后续清除、重建及 Ready 未执行。完整后续恢复沿用同程序的先前定向证据。 |
+| HCU-07 | 通过。独立部署复现引擎绑定流程，HCU-01～10 全部通过，12 张离屏抓帧，离屏入口退出 0。 |
+| 其余 HC | HC-01／03／05／08 通过。HC-02 在首次中文长路径重建后撞到同一 Ready 前缀门禁，工程根 343、图集页 523 UTF-16 单元。HC-07 因 HC-02／06 未走完而失败。 |
+
+137 条实际指纹对照全部相同，含 39 条工程清单对照。隔离工程、state-dir 与硬链接已清理。保留首轮退出 `1` 回执。脚本修正可并入后续 Hub 启动回执修正候选，正式矩阵需在该集成候选再验。[首轮回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/formal/receipt.ron) · [先前恢复定向证据](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/focused/hub-cache-verify.log) · [本轮逐操作日志](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/formal/hub-cache-verify.log) · [本轮总回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_263f74d4/receipt.json)
+
+## Hub Ready 路径及正式矩阵汇合（task_d5508b7f）
+
+- 基于 `33a162a` 汇入 `904d8ed` 的 `scripts/verify-hub-project-cache.ps1` 与上节 QA 原始验收记录。脚本 Git blob 为 `397f8c11319e66a18a087696083bb597683c710b`。保留旧候选矩阵退出 1 与 137 项一致的指纹证据。
+- PowerShell AST 语法与路径门禁定向检查退出 0。普通盘符及 UNC 路径通过，原始和序列化的扩展盘符／UNC 前缀均拒绝。`git diff --cached --check` 退出 0。[定向回执](../tmp/docs-artifacts/testing-batches/hub-project-cache/task_d5508b7f/receipt.json)
+- 由 `task_34e6c02b` 从本候选四程序同源冻结后运行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir <冻结目录>`。重点复验 HC-02、HC-06 后续清除与重建、HC-07 以及 HCU-01～10，继续核对 Ready 路径、身份、指纹和隔离清理。静态验证已通过，正式矩阵待同源候选。
+
+### Hub 项目缓存四程序 Release 正式复验（task_5e17ed21）
+
+- 候选为远端已核对的 `b8b74382c87a96697eae849b82c50107ffc2df9d`。与原候选 `bfa2df2` 的工具链、配置、锁文件及目标一致，旧产物四份 SHA-256 均复算相符。Hub 启动与共享项目初始化源码已有差异，本轮在干净隔离树使用共享 `target/`，执行 `cargo build --locked --release -p me-hub -p me-cli -p me-editor -p me-player --message-format=short -v`，退出 `0`。冻结目录为 `target/hub-cache-release-b8b7438/bin`。Hub `engine describe` 与 CLI／Editor／Player `--engine-info` 均退出 `0`，矩阵核对身份一致。
+- 冻结程序 SHA-256：Hub `881c8895e57e9352412b48647fc7de5c66fe96f4d69151672ae47c9759cb7748`，CLI `c5f991ef828aab5f38bf2eaa30b764d9abaf9976b969f264fa9c60cef6deadd8`，Editor `eb303c180fc8db6038d4c46ae382006f3a58ecd0927b7a5802c618100973ec39`，Player `f586f788afe75da324a828738092e496e41678614f2383e43d32ec727cfab3a6`。候选清单 SHA-256 `651cda825766ba9bf53346614bdef6709e67213778b598daba8abe2bb1343136`。
+- 在候选根执行 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir G:/work/github/MEgine/target/hub-cache-release-b8b7438/bin`。HC-01～08 与 HCU-01～10 共 18 项逐项通过。HC-02 两代图集路径均 523 个 UTF-16 单元，工程根为 343；两次重建后、重启回滚后及重启重建后共四次核对 Ready 路径、场景、身份及相应的 `last_opened_at` 推进。HC-04 锁占用拦截及释放重试通过，保留的 173 组指纹比较均相同，离屏 UI 生成 12 张抓帧并逐项报告 HCU 通过。
+- 正式矩阵退出 `1`，唯一失败为脚本收尾的 `Evidence log exceeded 64 KB.`。截减后的日志为 39,128 B，逐文件清单已由脚本省略。失败归入矩阵证据输出，原脚本与回执保留，`task_a11ee928` 的放行条件仍未满足。首轮退出 `1` 回执保存在 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_34e6c02b/receipt.json`，SHA-256 `c1c708c615755b9630d5f464655860aa57068ead66990e69064d7e3141c9e5b4`。
+- 本轮证据位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/`，包含实际命令、工具链、源码差异、复用判断、逐项退出码及原生 `formal/receipt.ron`。独立汇总退出 `0`，`receipt.json` SHA-256 为 `98e8b04e84ca1a0f8a3ff8ca28224e6786f5b006b3ee7f558cbb2f66bfb5d20e`。
+
+### Hub 正式矩阵留档收口（task_5e17ed21）
+
+- 修正提交 `e4930c17d8e9078072ce4479cae789415fdbed80` 调整 `scripts/verify-hub-project-cache.ps1`。仍逐文件计算 SHA-256、大小、只读属性与侧车 GUID，逐操作比较完整清单的摘要，留档记录前后条目数、摘要与结果，同步保留失败诊断、命令退出码、Ready 与 `last_opened_at`。两份留档各自以 UTF-8 字节数执行严格小于 65,536 B 的硬门禁。
+- 修正树干净，与原冻结候选 `b8b7438` 的差异仅为矩阵脚本和台账。Windows x64 Release 工具链、构建设置和四程序 SHA-256 复核匹配，复用 `target/hub-cache-release-b8b7438/bin` 中同源 Hub／CLI／Editor／Player。实际命令为 `crew-build -- pwsh -NoProfile -File scripts/verify-hub-project-cache.ps1 -BinDir G:/work/github/MEgine/target/hub-cache-release-b8b7438/bin`，退出 `0`。
+- HC-01～08、HCU-01～10 共 18 项全部通过。中文长路径、重启恢复、锁交接及 4 次 Ready／`last_opened_at` 对账通过，173 组前后摘要和条目数相等。隔离工作目录已清理，仅留 `hub-cache-verify.log` 44,749 B、`receipt.ron` 1,185 B。定向检查通过同长度内容变更、条目新增和 65,535／65,536 B 阈值，独立汇总退出 `0`。
+- 两轮退出 `1` 回执保留于 `task_34e6c02b/receipt.json` 和 `task_5e17ed21/receipt.json`。复验原始留档、命令、逐项回执和清理见证位于 `tmp/docs-artifacts/testing-batches/hub-project-cache/task_5e17ed21/retest-e4930c1/`，汇总 `receipt.json` SHA-256 为 `40c15219f9a11138a9aed70b1733936cc75e859dc29b34a10bba1bc418fd565e`。同一冻结四程序交 `task_a11ee928` 复用。

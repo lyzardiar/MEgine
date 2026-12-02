@@ -290,9 +290,19 @@ fn missing_path_eq(a: &Path, b: &Path) -> bool {
 
 #[cfg(windows)]
 fn directory_id(path: &Path) -> std::io::Result<(u64, [u8; 16])> {
+    windows_directory_id(path, 0)
+}
+
+#[cfg(windows)]
+pub(crate) fn cache_directory_id(path: &Path) -> std::io::Result<(u64, [u8; 16])> {
+    windows_directory_id(path, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
+}
+
+#[cfg(windows)]
+fn windows_directory_id(path: &Path, flags: u32) -> std::io::Result<(u64, [u8; 16])> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
-    let dir = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?;
+    let dir = fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | flags).open(path)?;
     let mut info = FILE_ID_INFO::default();
     // The open directory handle and writable FILE_ID_INFO remain valid throughout the call.
     let success = unsafe { GetFileInformationByHandleEx(dir.as_raw_handle(), FileIdInfo, (&raw mut info).cast(), size_of::<FILE_ID_INFO>() as u32) };
@@ -304,5 +314,12 @@ fn directory_id(path: &Path) -> std::io::Result<(u64, [u8; 16])> {
 fn directory_id(path: &Path) -> std::io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let info = path.metadata()?;
+    Ok((info.dev(), info.ino()))
+}
+
+#[cfg(unix)]
+pub(crate) fn cache_directory_id(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let info = path.symlink_metadata()?;
     Ok((info.dev(), info.ino()))
 }

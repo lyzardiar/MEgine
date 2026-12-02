@@ -1,7 +1,11 @@
+mod cache_backend;
+mod cache_view;
 mod catalog;
+mod cache_tx;
 mod cli;
 mod diagnostics_view;
 mod headless_ui;
+mod headless_cache_ui;
 mod install;
 mod launch_runner;
 mod installs_view;
@@ -45,6 +49,11 @@ fn run() -> Result<(), launch_runner::Failure> {
     if args == ["--help"] || args == ["-h"] {
         println!("{}", cli::USAGE);
         return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-cache-ui") {
+        let [_, output] = args.as_slice() else { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); };
+        if output.is_empty() || output.to_string_lossy().starts_with("--") { return Err(cli::error("--verify-hub-cache-ui requires an output directory").into()); }
+        return headless_cache_ui::verify(store, std::path::Path::new(output));
     }
     if let Some(command) = args.first().and_then(|arg| arg.to_str()).filter(|arg| matches!(*arg, "--verify-hub-ui" | "ui-selfcheck")) {
         let output = match (command, args.as_slice()) {

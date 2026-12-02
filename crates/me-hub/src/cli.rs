@@ -1,15 +1,23 @@
 use crate::{catalog::{Entry, Store, import_project}, install::{Install, scaffold}, launch_runner::{Attempt, Failure, Poll, Request, WAIT}};
 use me_project::{EngineInfo, EngineManifest, Project, ProjectError, ProjectTemplate, Role, same_directory};
+use me_project::active_lock::{CacheLockConflict, ConflictReason, probe_active_sessions};
 use serde::Serialize;
 use std::{ffi::OsString, path::{Path, PathBuf}, thread, time::Duration};
+
+mod cache;
 
 pub const USAGE: &str = "\
 me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
 me-hub [--state-dir DIR] ui-selfcheck --out-dir DIR
+me-hub [--state-dir DIR] --verify-hub-cache-ui DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
 me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty --name NAME --engine DIR
-me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]";
+me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]
+me-hub [--state-dir DIR] project cache-inspect DIR
+me-hub [--state-dir DIR] project cache-clean DIR [--clear-readonly]
+me-hub [--state-dir DIR] project cache-rebuild DIR [--engine DIR] [--clear-readonly] [--timeout-ms MS]
+me-hub [--state-dir DIR] project cache-recover DIR --action rollback|purge [--clear-readonly]";
 
 #[derive(Serialize)]
 struct Listing {
@@ -30,6 +38,7 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<(), Failure> {
     let name = |i: usize| args.get(i).and_then(|arg| arg.to_str()).unwrap_or_default();
     let path = |i: usize| args.get(i).map(PathBuf::from).ok_or_else(|| error("missing path"));
     match (name(0), name(1), args.len()) {
+        ("project", command @ ("cache-inspect" | "cache-clean" | "cache-rebuild" | "cache-recover"), _) => return cache::execute(store, command, &args[2..]),
         ("engine", "describe", 2) => {
             let info = EngineInfo::current(Role::Cli);
             let binary = |role: Role| PathBuf::from(format!("me-{}{}", role.flag(), std::env::consts::EXE_SUFFIX));
@@ -81,7 +90,7 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<(), Failure> {
                 match attempt.poll() {
                     Poll::Pending => thread::sleep(Duration::from_millis(20)),
                     Poll::Timeout => return Err(attempt.failure("StartupTimeout", "child did not report Ready before the deadline")),
-                    Poll::Finished(result) => { emit(&(result?, &attempt.dir)); break; }
+                    Poll::Finished(result) => { emit(&(result?, me_project::cache_paths::to_display_path(&attempt.dir))); break; }
                 }
             }
         }
@@ -140,9 +149,25 @@ pub fn failure_exit(failure: &Failure) -> u8 {
     match failure.error.code.as_str() {
         "InvalidArgument" => 2,
         "EngineUnavailable" | "EngineIdentityMismatch" | "VersionMismatch" | "SelectEngine" | "UnsupportedTemplate" => 4,
-        "LaunchInProgress" | "LaunchLogFailed" => 5,
+        "LaunchInProgress" | "LaunchLogFailed" | "CacheInUse" | "CacheMaintenanceInProgress" | "RebuildFailedRestored" |
+        "RebuildCancelled" | "RebuildFailedEmpty" | "RebuildRollbackFailed" | "CacheLogFailed" | "CacheIoFailed" => 5,
         _ => 3,
     }
+}
+
+pub(crate) fn cache_failure(root: &Path, mut error: ProjectError) -> Failure {
+    let conflict = match error.code.as_str() {
+        "CacheInUse" if error.message.contains("OsHandleSharingViolation") =>
+            Some(CacheLockConflict { reason: ConflictReason::OsHandleSharingViolation, active_holders: Vec::new() }),
+        "CacheInUse" | "CacheMaintenanceInProgress" => {
+            let active_holders = Project::open(root).and_then(|project| probe_active_sessions(&project.root))
+                .map(|(_, holders)| holders).unwrap_or_default();
+            Some(CacheLockConflict { reason: ConflictReason::ActiveLockHeld, active_holders })
+        }
+        _ => None,
+    };
+    error.message = crate::path_fmt::clean_error_text(&error.message);
+    Failure { error, attempt_dir: None, lock_conflict: conflict }
 }
 
 struct Options<'a>(Vec<(&'a str, Option<&'a std::ffi::OsStr>)>);

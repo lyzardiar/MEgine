@@ -32,10 +32,16 @@ impl Startup {
         }
         let mut reporter = StartupReporter::new(result, Role::Editor, project.as_deref().unwrap_or(std::path::Path::new(".")), scene.as_deref())?;
         let resolved = (|| {
-            let Some(path) = project else { return Ok((None, legacy)); };
+            let Some(path) = project else {
+                let root = std::env::current_dir().and_then(std::fs::canonicalize)
+                    .map_err(|err| ProjectError::new("ProjectUnreadable", err.to_string()))?;
+                reporter.acquire_project_activity(&root)?;
+                return Ok((None, legacy));
+            };
             let project = Project::open(&path)?;
             let scene = project.scene(scene.as_deref(), Role::Editor, nographics)?;
             reporter.resolved(&project, &scene)?;
+            reporter.acquire_project_activity(&project.root)?;
             Ok((Some(project), Some(project_path(&scene))))
         })();
         let (project, scene) = match resolved {

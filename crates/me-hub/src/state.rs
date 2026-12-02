@@ -5,6 +5,7 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, th
 
 mod new_project;
 mod retry;
+mod cache;
 
 pub use new_project::Draft;
 
@@ -124,6 +125,7 @@ pub struct State {
     pub detail_offset: usize,
     pub headless: bool,
     pub active: HashSet<PathBuf>,
+    pub cache: cache::Cache,
     pub timeouts: HashSet<PathBuf>,
     pub diagnostics: HashMap<PathBuf, Failure>,
     requests: HashMap<PathBuf, Request>,
@@ -144,6 +146,7 @@ enum Update {
     Created(Result<Project>, Option<PathBuf>),
     Attempt(PathBuf, u64, Box<std::result::Result<Attempt, Failure>>),
     Engine(Result<Install>),
+    Cache(Box<cache::Event>),
 }
 
 impl State {
@@ -153,7 +156,7 @@ impl State {
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
             row_menu: None, state_error, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
-            active: HashSet::new(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
+            active: HashSet::new(), cache: cache::Cache::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
         state.refresh_snapshot();
@@ -162,6 +165,7 @@ impl State {
 
     pub fn refresh(&mut self) {
         self.verifying_engines = true;
+        self.scan_cache();
         self.refresh_snapshot();
     }
 
@@ -172,7 +176,7 @@ impl State {
     }
 
     pub fn poll(&mut self) -> bool {
-        let mut redraw = false;
+        let mut redraw = self.cache_tick();
         while let Ok(update) = self.rx.try_recv() {
             redraw = true;
             match update {
@@ -206,6 +210,7 @@ impl State {
                     self.refresh();
                 }
                 Update::Engine(Err(error)) => self.notice = error.to_string(),
+                Update::Cache(event) => self.accept_cache(*event),
             }
         }
 
@@ -243,9 +248,11 @@ impl State {
         let verifying = std::mem::take(&mut self.verifying_engines);
         match snapshot {
             Ok(snapshot) => {
+                let needs_scan = self.selected_row().is_none();
                 self.snapshot = snapshot;
                 self.state_error = None;
                 if verifying { self.verified_generation = id; }
+                if needs_scan && self.selected_row().is_some() { self.scan_cache(); }
                 let roots: Vec<_> = self.diagnostics.keys().filter(|root| verifying || self.retry_engines.contains_key(*root)).cloned().collect();
                 for root in roots { self.recheck_retry_engine(&root); }
             }
@@ -255,13 +262,15 @@ impl State {
     }
 
     pub fn select(&mut self, path: PathBuf) {
-        if self.selected.as_ref() != Some(&path) {
+        let changed = self.selected.as_ref() != Some(&path);
+        if changed {
             self.row_menu = None;
             self.engine_menu = false;
             self.detail_offset = 0;
         }
         self.selected = Some(path);
         self.detail = true;
+        if changed { self.cache_selection_changed(); }
     }
 
     pub fn rows(&self, recent: bool) -> impl Iterator<Item = &ProjectRow> {
@@ -287,6 +296,7 @@ impl State {
     }
 
     pub fn open_prompt(&mut self, kind: Prompt) {
+        if kind == Prompt::Remove && self.selected.as_deref().is_some_and(|root| self.cache.is_running(root)) { return; }
         self.add_menu = false;
         self.scene_prompt_root = if kind == Prompt::Scene { self.selected.clone() } else { None };
         self.modal = Some(Modal::Path { kind, value: String::new(), duplicate: false });
@@ -316,11 +326,14 @@ impl State {
             Prompt::Scene => self.scene_prompt_root.clone().ok_or_else(|| ProjectError::new("ProjectMissing", "select a project"))
                 .and_then(|root| self.set_override(&root, &path)),
             Prompt::Remove => self.selected.clone().map_or(Ok(()), |root| {
+                if self.cache.is_running(&root) { return Err(ProjectError::new("CacheMaintenanceInProgress", "Project cache maintenance is running")); }
                 self.store.update(|catalog| {
                     if let Some(index) = catalog.lookup(&root) { catalog.entries.remove(index); }
                     Ok(())
                 })?;
                 self.selected = None;
+                self.cache.results.remove(&root);
+                self.cache_selection_changed();
                 self.row_menu = None;
                 self.scene_overrides.remove(&root);
                 self.queued_retries.remove(&root);
@@ -365,7 +378,7 @@ impl State {
     pub fn choose_project_engine(&mut self, index: usize) {
         let Some(row) = self.selected_row() else { return; };
         let Ok(project) = &row.project else { return; };
-        let engines = self.snapshot.project_engines(project);
+        let engines = self.project_engine_choices(project);
         let Some(engine) = engines.get(index) else { return; };
         let selection = engine.root.clone();
         let root = project.root.clone();
@@ -377,6 +390,7 @@ impl State {
             Ok(())
         });
         self.engine_menu = false;
+        self.cache.engine_picker = false;
         if let Err(err) = result { self.notice = err.to_string(); return; }
         if let Some(request) = self.requests.get_mut(&root) { request.engine = None; }
         if compatible { self.retry_engines.insert(root.clone(), RetryEngine::Rebound(selection)); }

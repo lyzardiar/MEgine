@@ -151,6 +151,7 @@ mod input_tests {
         let failure = crate::launch_runner::Failure {
             error: ProjectError::at("SceneLoadFailed", &root.join("Main.mscene.ron"), "1:1: expected scene magic or RON header"),
             attempt_dir: Some(fixture.0.join("attempt")),
+            lock_conflict: None,
         };
         state.diagnostics.insert(root.clone(), failure.clone());
         for (size, dpi, expected_height) in [([680, 560], 1.0, 235.2), ([640, 480], 1.0, 210.0), ([960, 720], 1.5, 210.0)] {
@@ -171,7 +172,7 @@ mod input_tests {
             }
             let max = first.detail_scroll.as_ref().unwrap().max_offset;
             assert!(max > 4);
-            let ids = ["HubProjEnginePickBtn", "HubProjectEngine_0", "HubProjectEngine_1", "HubSceneOverridePickBtn", "HubRevealBtn", "HubRemoveRecordBtn"];
+            let ids = ["HubProjEnginePickBtn", "HubProjectEngine_0", "HubProjectEngine_1", "HubSceneOverridePickBtn", "HubCacheRescanBtn", "HubRevealBtn", "HubRemoveRecordBtn"];
             let mut seen = std::collections::HashSet::new();
             for _ in 0..=max {
                 let layout = build(&state);
@@ -242,7 +243,7 @@ mod input_tests {
         let row = node(&layout, "ProjRow_0").unwrap().computed_rect;
         assert_eq!(menu.height, 42.0);
         assert_eq!(menu.x + menu.width, row.x + row.width);
-        for id in ["ProjMenuPlayer_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
+        for id in ["ProjMenuPlayer_0", "ProjMenuCache_0", "ProjMenuReveal_0", "ProjMenuRemove_0"] {
             assert!(hit(&layout, id));
             input::key(&mut state, &layout, &Key::Named(NamedKey::Tab), ModifiersState::empty(), None);
             assert_eq!(state.focus, id);

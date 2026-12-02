@@ -122,7 +122,16 @@ fn main() {
                 .ok_or_else(|| "missing <project>".to_string());
             let clean = args.iter().any(|a| a == "--clean");
             dir.and_then(|d| {
-                let s = cook::cook_project(&d, clean)?;
+                let delegation = std::env::var_os(me_project::active_lock::HUB_LOCK_TX);
+                let token = delegation.as_deref().map(|value| value.to_str().unwrap_or_default());
+                let s = match cook::cook_locked(&d, clean, token) {
+                    Ok(summary) => summary,
+                    Err(err) if err.is_activity_conflict() => {
+                        eprintln!("me-cli error: {err}");
+                        std::process::exit(5);
+                    }
+                    Err(err) => return Err(err.to_string()),
+                };
                 if s.sprite_atlases_cooked != 0 {
                     println!("Sprite Atlas catalog: {} atlas(es), {} page(s)", s.sprite_atlases_cooked, s.sprite_atlas_pages);
                 }
@@ -136,6 +145,13 @@ fn main() {
                     s.throughput_mb_s,
                     s.warm_load_ms,
                 );
+                if token.is_some() {
+                    use me_project::cache_verify::{COOK_RECEIPT_PREFIX, CacheCookReceipt};
+                    let receipt = CacheCookReceipt { textures_cooked: s.textures_cooked, meshes_cooked: s.meshes_cooked,
+                        sprite_atlases_cooked: s.sprite_atlases_cooked, sprite_atlas_pages: s.sprite_atlas_pages };
+                    let receipt = ron::to_string(&receipt).map_err(|err| err.to_string())?;
+                    println!("{COOK_RECEIPT_PREFIX}{receipt}");
+                }
                 Ok(())
             })
         }
@@ -157,10 +173,19 @@ fn main() {
                 .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
             project.and_then(|p| {
                 let target = export::ExportTarget::parse(target_str)?;
+                let root = p.canonicalize().map_err(|err| format!("{}: {err}", p.display()))?;
+                let _cache_lock = match me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build") {
+                    Ok(lock) => lock,
+                    Err(err) if err.is_activity_conflict() => {
+                        eprintln!("me-cli error: {err}");
+                        std::process::exit(5);
+                    }
+                    Err(err) => return Err(err.to_string()),
+                };
                 let (s, manifest) = match target {
-                    export::ExportTarget::Windows => build_cmd::build_project(&p, &out_dir)?,
-                    export::ExportTarget::WebWasm => export::export_web_wasm(&p, &out_dir)?,
-                    export::ExportTarget::Android => export::export_android(&p, &out_dir)?,
+                    export::ExportTarget::Windows => build_cmd::build_project(&root, &out_dir)?,
+                    export::ExportTarget::WebWasm => export::export_web_wasm(&root, &out_dir)?,
+                    export::ExportTarget::Android => export::export_android(&root, &out_dir)?,
                 };
                 println!(
                     "Built {:?} package at {} ({} textures, {} meshes, manifest: {})",
