@@ -4,7 +4,7 @@ pub(crate) mod client;
 mod checks;
 
 use crate::{controls_ctx::find_named_rect, script_debug_ui as ui, state::{EditorLayout, EditorState}};
-use client::{Client, DEADLINE};
+use client::{Client, DEADLINE, MessageTiming, TimedResponse};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneName, SceneOp, TransactionBatch, TransactionLog, UiText};
@@ -156,10 +156,14 @@ fn verify(output: &Path, project: &Path) {
     assert_frame(&mut app, 0);
 
     assert!(latency_ready.recv_timeout(DEADLINE).is_ok());
+    let bridge_timings = state.script_debug.measure_bridge_latency().unwrap();
     state.enter_play_mode(&mut app);
     for _ in 0..21 { tick(&mut state, &mut app, |_, _| None); }
     let samples = driver.join().expect("DAP verification client");
     state.exit_play_mode(&mut app);
+    let bridge_samples: Vec<ui::BridgeTiming> = bridge_timings.try_iter().collect();
+    assert_eq!(bridge_samples.len(), samples.len());
+    fs::write(output.join("bridge-latency-report.ron"), ron::ser::to_string_pretty(&bridge_samples, Default::default()).unwrap()).unwrap();
     checks::write_latency(output, samples, stop_ms, checks::hook_probe(project));
     checks::faults(project, &mut state, &mut app);
     println!("Script debugger verified S1-S9, paused Editor geometry at three widths, and uninstrumented TS playback");
@@ -295,16 +299,55 @@ fn instance(client: &mut Client, frame: &Value, name: &str) -> Value {
     named(&client.vars(&named(&scopes, "Instance (this)")["variablesReference"]), name)["value"].clone()
 }
 
-fn latency(client: &mut Client, hit: &Mutex<Option<Instant>>) -> Vec<f64> {
+#[derive(serde::Serialize)]
+struct LatencySegment {
+    // From the VM hit or request start to the complete TCP payload.
+    receive_ms: f64,
+    parse_ms: f64,
+    total_ms: f64,
+}
+
+impl LatencySegment {
+    fn new(started_at: Instant, timing: &MessageTiming) -> Self {
+        Self {
+            receive_ms: timing.received_at.duration_since(started_at).as_secs_f64() * 1000.0,
+            parse_ms: timing.parsed_at.duration_since(timing.received_at).as_secs_f64() * 1000.0,
+            total_ms: timing.parsed_at.duration_since(started_at).as_secs_f64() * 1000.0,
+        }
+    }
+
+    fn request(response: &TimedResponse) -> Self {
+        Self::new(response.started_at, &response.timing)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct LatencySample {
+    total_ms: f64,
+    stopped: LatencySegment,
+    stack_trace: LatencySegment,
+    scopes: LatencySegment,
+    variables: LatencySegment,
+}
+
+fn latency(client: &mut Client, hit: &Mutex<Option<Instant>>) -> Vec<LatencySample> {
     (0..21).map(|_| {
-        client.event("stopped");
-        let time = hit.lock().unwrap().expect("VM breakpoint timestamp");
-        let frames = client.frames();
-        assert_site(&frames[0], "DebugMover.ts", 21);
-        let raw = local(client, &frames[0], "rawDelta");
-        let elapsed = time.elapsed().as_secs_f64() * 1000.0;
-        assert_eq!(raw["value"], "0.5");
+        let (event, stopped) = client.timed_event("stopped");
+        let hit_at = hit.lock().unwrap().expect("VM breakpoint timestamp");
+        assert_eq!(event["reason"], "breakpoint");
+        let stack_trace = client.timed_frames();
+        let frame = &stack_trace.body[0];
+        assert_site(frame, "DebugMover.ts", 21);
+        let scopes = client.timed_scopes(frame);
+        let variables = client.timed_vars(&named(&scopes.body, "Locals")["variablesReference"]);
+        assert_eq!(named(&variables.body, "rawDelta")["value"], "0.5");
         client.resume("continue");
-        elapsed
+        LatencySample {
+            total_ms: variables.timing.parsed_at.duration_since(hit_at).as_secs_f64() * 1000.0,
+            stopped: LatencySegment::new(hit_at, &stopped),
+            stack_trace: LatencySegment::request(&stack_trace),
+            scopes: LatencySegment::request(&scopes),
+            variables: LatencySegment::request(&variables),
+        }
     }).collect()
 }

@@ -49,6 +49,7 @@ pub struct DebugStop {
     pub reason: DebugStopReason,
     pub location: SourceLocation,
     pub hit_at: Instant,
+    pub emitted_at: Instant,
     pub function: String,
     pub entity: Option<me_ecs::Entity>,
     pub site_id: Option<u32>,
@@ -128,9 +129,16 @@ pub enum ScriptDebugEvent {
 pub struct DebugTransport {
     requests: Arc<Mutex<mpsc::Receiver<DebugRequest>>>,
     events: mpsc::Sender<ScriptDebugEvent>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DebugTransport {
+    /// Notify the event consumer after a successful enqueue. The callback runs on the VM thread and must not block.
+    pub fn with_event_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = Some(wake);
+        self
+    }
+
     pub(crate) fn try_recv(&self) -> Result<DebugRequest, mpsc::TryRecvError> {
         self.requests.lock().expect("debug receiver lock").try_recv()
     }
@@ -139,7 +147,9 @@ impl DebugTransport {
         self.requests.lock().expect("debug receiver lock").recv_timeout(timeout)
     }
 
-    pub(crate) fn send(&self, event: ScriptDebugEvent) { let _ = self.events.send(event); }
+    pub(crate) fn send(&self, event: ScriptDebugEvent) {
+        if self.events.send(event).is_ok() && let Some(wake) = &self.wake { wake(); }
+    }
 }
 
 pub struct DebugClient {
@@ -150,7 +160,7 @@ pub struct DebugClient {
 pub fn script_debug_channel() -> (DebugTransport, DebugClient) {
     let (requests, request_rx) = mpsc::channel();
     let (events, event_rx) = mpsc::channel();
-    (DebugTransport { requests: Arc::new(Mutex::new(request_rx)), events }, DebugClient { requests, events: event_rx })
+    (DebugTransport { requests: Arc::new(Mutex::new(request_rx)), events, wake: None }, DebugClient { requests, events: event_rx })
 }
 
 /// A channel-backed hook with an optional main-thread keep-alive callback.
