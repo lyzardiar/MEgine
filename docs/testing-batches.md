@@ -5147,9 +5147,13 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 同源 Release 执行 `scripts/run-animation-event-verification.py` 和 `--nographics --verify-animation-events`，13 个运行检查点、Edit 零派发及 UE-AE-01～06 通过。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-e52d668/`，冻结程序位于 `target/animation-events-release-e52d668/bin/`。
 
 - Windows 九场景独立包导出、包内冻结 Player 的 F60 真值对账及历史 MSCENE24 原字节导出均退出 0。候选正常写出同期 MSCENE30。WebGPU 首轮因绑定工具未登记退出 4。设置已签收的 wasm-bindgen 0.2.130 后，生产 WebGPU Release 共 10/10 通过。ForwardOnce 浏览器回执为 Ready，F0～F61 采样和事件证据已保存，另 9 个预检与容错用例见 `web-final/receipt.json`。
-- Windows 固定 CLI 补测矩阵 6/9。启用的非启动场景缺控制器或控制器可达剪辑时，`build --target windows` 错误退出 0 且生成发布目录，合并为一项 P1。缺源 Sprite 阻断发布，退出 1，与规格要求的 3 不符，登记 P2。三种容错输入均退出 0。逐项命令、退出码和是否出包见 `windows-preflight.json`。
-- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的六个缺件或损坏用例均退出 3，未创建发布目录，详见 `android-preflight-final/receipt.json`。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。同源 Release 的两个 Android ABI 已编译，正例首次打包在 Gradle 组装阶段缺少离线 `com.android.tools.lint:lint-gradle:31.7.2`，退出 5 且无发布目录，见 `android-forward-final/receipt.json`。补齐 Release 缓存后复跑正例和容错矩阵。整体发布仍未放行。
+- Windows 固定 CLI 补测矩阵 6/9。启用的非启动场景缺控制器或控制器可达剪辑时，`build --target windows` 错误退出 0 且生成发布目录，合并为一项 P1。缺源 Sprite 阻断发布，退出 1，与规格要求的 3 不符，登记 P2。三种容错输入均退出 0。将 `AnimatorSwitch` 设为启动场景的 2/2 对照均正确退出 3 且无输出目录，定位至 `crates/me-cli/src/sprite_normals/authored.rs` 的 Windows 场景收集。逐项证据见 `windows-preflight.json` 与 `windows-startup-control/windows-preflight.json`。
+- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的六个缺件或损坏用例均退出 3，未创建发布目录，详见 `android-preflight-final/receipt.json`。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。同源 Release 的两个 Android ABI 已编译，正例首次打包在 Gradle 组装阶段缺少离线 `com.android.tools.lint:lint-gradle:31.7.2`，退出 5 且无发布目录，见 `android-forward-final/receipt.json`。用已安装 Build-Tools 35.0.0 完成独立 `assembleRelease` 缓存预热，退出 0。固定 CLI 复跑 `build <隔离工程> --target android-apk --release --abi arm64-v8a,x86_64 --out <隔离输出>`，Gradle 因 Manifest 显式设置 `android:debuggable` 触发 `HardcodedDebugMode`，CLI 退出 5 且无发布目录，登记 P1。APK 内部校验、Android 容错正例和模拟器运行因正例构建失败未执行。完整命令及日志见 `android-forward-warm/receipt.json`、`android-forward-warm/forward.log`。
 - 构建、复算和逐项证据见同目录 `candidate.json`、`replay/verification.json`、`ue/ue-animation-events.txt`、`exports.json`、`web-bindgen/forward/`。冻结清单 SHA-256 `09dd05be4e5e390d7e0ea7c6ea55e32af5d0a14e76c6171d9e1586fac7b41ef5`。
+
+跨包定向回归 47 项通过，分别为 `me-anim --lib anim2d` 37 项、`me-scene --lib clip_event` 5 项、`me-script --lib anim_events_tests` 4 项、Editor 同值保存 v1 片段及侧车 1 项。实际命令及退出码见 `cross-commands.json`、`cross-final.json`。同一 Editor 进程连续两轮故障场景 Play→F15→Stop 仍未覆盖。
+
+**本轮整体发布不通过。** 同源双端、Windows 正例和生产 WebGPU 正例已通过。Windows 启用场景收集 P1 与 Android Release Manifest P1 退回修复。总回执 `final-receipt.json` SHA-256 `2cc5831074105aa0637d386e7b8e3b6e1c6d6678720fbb82582d415a5d4c4b42`。
 
 ## Prefab Apply 固定 Release 与写回回归（task_5806975d）
 
