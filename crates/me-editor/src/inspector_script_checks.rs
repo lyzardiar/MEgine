@@ -83,7 +83,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     script_ui::consume_diagnostics(&mut state, &mut app);
     let receipt = script_ui::reload_for_slot(&state, (entity, 1)).unwrap();
     assert_eq!(script_ui::reload_label(receipt), "Applied · Generation 1");
-    assert_eq!(script_ui::reload_slots(receipt), "Behaviour.ts #1 · Gen 1 · Active");
+    assert_eq!(script_ui::reload_slots(&app, receipt), format!("Reload owner ({entity}) · Behaviour.ts #1 · Gen 1 · Active"));
 
     write("export default {\n  onStart() {\n    throw Error('candidate rejected');\n  }\n};");
     let rejected_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.message.contains("Rejected · onStart")).count();

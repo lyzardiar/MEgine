@@ -101,7 +101,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
 
     let body = column(tree, &format!("ScriptSlot_{id}::body"), 4.0, ROW_PAD);
     tree.add_child(parent, body);
-    if let Some(receipt) = reload { reload_card(tree, state, body, width, id, receipt); }
+    if let Some(receipt) = reload { reload_card(tree, app, state, body, width, id, receipt); }
     let narrow = width < 260.0;
     let row = property(tree, body, &format!("ScriptAsset_{id}"), "Script", "asset", narrow, false, 24.0);
     let asset_id = format!("ScriptAssetPick_{id}");
@@ -163,7 +163,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     }
 }
 
-fn reload_card(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, id: u32, receipt: &ScriptReloadReceipt) {
+fn reload_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, id: u32, receipt: &ScriptReloadReceipt) {
     let (fill, tint) = match &receipt.state {
         ScriptReloadState::Pending(_) => (DRIFT, pk::WARN),
         ScriptReloadState::Applied { .. } => (hex(0x1B2E24), pk::OK),
@@ -173,7 +173,7 @@ fn reload_card(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: 
     let card = card(tree, parent, &format!("ScriptReloadStatus_{id}"), fill, tint);
     let width = (width - 32.0).max(24.0);
     wrapped(tree, card, "ScriptReloadStatus::state", &script_ui::reload_label(receipt), tint, width);
-    let slots = script_ui::reload_slots(receipt);
+    let slots = script_ui::reload_slots(app, receipt);
     if !slots.is_empty() { wrapped(tree, card, "ScriptReloadStatus::slots", &slots, pk::TEXT, width); }
     if let ScriptReloadState::Rejected(failure) = &receipt.state {
         let fault = &failure.fault;

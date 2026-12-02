@@ -202,10 +202,12 @@ pub(crate) fn reload_label(receipt: &ScriptReloadReceipt) -> String {
     }
 }
 
-pub(crate) fn reload_slots(receipt: &ScriptReloadReceipt) -> String {
+pub(crate) fn reload_slots(app: &App, receipt: &ScriptReloadReceipt) -> String {
     receipt.slots.iter().map(|slot| {
         let file = slot.script_path.rsplit(['/', '\\']).next().unwrap_or(&slot.script_path);
-        format!("{file} #{} · Gen {} · {}", slot.slot.slot_id, slot.generation, if slot.active { "Active" } else { "Inactive" })
+        let entity = slot.slot.entity;
+        let name = super::script_actions::entity_name(app, entity);
+        format!("{name} ({entity}) · {file} #{} · Gen {} · {}", slot.slot.slot_id, slot.generation, if slot.active { "Active" } else { "Inactive" })
     }).collect::<Vec<_>>().join("\n")
 }
 
