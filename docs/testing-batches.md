@@ -7114,7 +7114,14 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 ## Canvas 宽高比适配 · 功能规格（`task_748ff30c`）
 
 - 主干 `830ae82` 纳入 `d2da827`，增加 [AspectRatioFitter 规格](designs/canvas-aspect-ratio-fitter.md) 并衔接 [Canvas 自动布局 §4](designs/canvas-auto-layout.md#4-仍需独立规格的后续布局能力)。以 PowerShell 将 Python 几何断言送入 `python -`，退出 `0`。核对 AR-01～08、引用、四种拟合模式、非中心枢轴、父框调整、Clip 探针与滚动钳制。复算确认 16:9 单轴解为 `320×180`，`400×300` 父框的适配为 `400×225`、覆盖为 `1600/3×300`，示例滚动偏移从 `180` 同帧钳到 `80`。Git 差异检查退出 `0`。本次静态证据为终端输出。
-- 待 `task_52e180ed` 按规格 §5 固定同提交 Release Editor／Player，验证 AR-01～08 的矩形、像素、命中、窄栏、事务、旧档与 Play／Stop。`task_54419eec` 复用该 Editor 走查。候选原始产物使用 `tmp/docs-artifacts/canvas-aspect-ratio-fitter/`。
+- `task_52e180ed` 已按规格 §5 完成 Release 验收，结果见下方双端回执。`task_54419eec` 复用同一 Editor 走查。
+
+## AspectRatioFitter｜Release 双端验收（`task_52e180ed`）
+
+- 同源 Windows x64 Release Editor／Player 固定在 `e113df3`，包含取证提交 `d23da6d` 和 L15 修正 `8cfc05a`。受管构建 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics` 与两端身份检查均退出 0。QA 记录提交为 `b9b9b00`。 [冻结候选清单](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/candidate.json)
+- **AR-01～07 通过。** 按源码、配置和输入等价性复用原 16 组 Overlay 和 AR-01；在新候选上运行 `crew-build -- python -B scripts/verify-canvas-aspect-ratio-fitter.py --editor <Editor> --player <Player> --candidate <清单> --legacy-reference <历史回执> --output <新目录>`，21 个场景、42 次宿主运行、150 帧通过，退出 0。覆盖折行、0.5 倍投影、三种投影的裁剪与命中、降级和恢复首帧。AR-06 的 Clamped／Unrestricted 偏移为 80／180。 [逐帧矩阵](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/matrix/4b255bb8f4d54c61a36b7d235be20990/report.json)
+- **AR-08 通过。** 历史基准使用构建输入与 `e6700b0` 等价的 `083da9a`。同一旧 RON／MSCENE40 在双端的静态和滚动全帧共 8 对，逐宿主最大差均为 0 LSB。历史 Editor 靠真实 Wheel 回执验证路由、消费和偏移，再以同偏移拖动取得像素对照帧。作者探针退出 0，172 条断言、35 张离屏帧。新 RON／BIN 四次宿主重开均退出 0，同宿主画面最大差 0 LSB。 [历史比较](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/history-comparison.json) · [滚轮路由](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/legacy-editor-routing/receipt.json) · [重开复验](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/authoring-reopen-retry/receipt.json)
+- 复用原 19 项通过回执，新 Release Editor Auto Layout 16 项通过，L15 退出 0。保留 `0888a74` 历史对照 196 LSB、L15 退出 101，以及重开探针首轮坐标原点误判退出 1。独立视觉走查待 `task_54419eec` 使用同一冻结 Editor 完成。 [原失败](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-0888a74/acceptance.json) · [重开首轮](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/authoring-reopen/receipt.json) · [最终回执](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/acceptance.json) · [视觉交接](../tmp/docs-artifacts/canvas-aspect-ratio-fitter/task_52e180ed/release-e113df3/editor-handoff-task_54419eec.json)
 
 ## AspectRatioFitter · 窄栏与驱动反馈设计（`task_e016ce46`）
 
