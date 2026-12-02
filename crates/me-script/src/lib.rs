@@ -80,6 +80,8 @@ pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
+#[cfg(not(target_arch = "wasm32"))]
+pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 mod joints_3d_host;

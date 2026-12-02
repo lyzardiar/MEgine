@@ -1,6 +1,8 @@
 mod cache;
+pub mod revision;
 
 pub use cache::CachedTsTranspileLoader;
+use revision::ScriptDependencyGraph;
 use crate::{ScriptError, ScriptFault, ScriptFaultKind, SourceLocation, StackFrameMapper, sourcemap::{SourceMapError, SourceMapV3}, ts_strip::StripError};
 use me_asset::{ScriptAssetIndex, is_script_asset};
 use me_base::AssetGuid;
@@ -43,6 +45,9 @@ impl LoadedScriptModule {
 
 pub trait ScriptSourceLoader: Send + Sync {
     fn load(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<LoadedScriptModule, ScriptError>;
+
+    /// Frozen loaders can require that an import was discovered before evaluation.
+    fn permits_import(&self, _importer: &str, _requested: &str) -> bool { true }
 
     fn preflight(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<(), ScriptError> {
         self.load(guid, rel_path).map(|_| ())
@@ -142,8 +147,9 @@ fn check_extension(path: &Path, relative: &str) -> Result<(), ScriptFault> {
 
 fn is_ts(path: &Path) -> bool { path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) }
 
+const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+
 fn read_source(path: &Path, module: &str) -> Result<String, ScriptFault> {
-    const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
     let mut contents = String::new();
     fs::File::open(path).and_then(|file| file.take(MAX_SOURCE_BYTES + 1).read_to_string(&mut contents))
         .map_err(|error| io_fault(module, error))?;
@@ -189,6 +195,7 @@ pub(crate) struct ProjectResolver {
     pub loader: Arc<dyn ScriptSourceLoader>,
     pub sources: ModuleSources,
     pub imported: Rc<Cell<bool>>,
+    pub graph: Rc<RefCell<ScriptDependencyGraph>>,
 }
 
 impl Resolver for ProjectResolver {
@@ -212,10 +219,20 @@ impl Resolver for ProjectResolver {
         }
         let requested = parts.join("/");
         let relative = validate_project_path(&requested).map_err(|fault| Error::new_resolving_message(base, name, fault.to_string()))?;
-        if self.sources.borrow().contains_key(&relative) { return Ok(relative); }
-        let loaded = self.loader.load(None, &relative).map_err(|error| Error::new_resolving_message(base, name, error.to_string()))?;
+        if !self.loader.permits_import(base, &relative) {
+            return Err(Error::new_resolving_message(base, name, "import is outside the frozen dependency graph"));
+        }
+        if self.sources.borrow().contains_key(&relative) {
+            self.graph.borrow_mut().record(base, &relative, Some(&relative));
+            return Ok(relative);
+        }
+        let loaded = self.loader.load(None, &relative).map_err(|error| {
+            self.graph.borrow_mut().record(base, &relative, None);
+            Error::new_resolving_message(base, name, error.to_string())
+        })?;
         let key = validate_project_path(&loaded.module_specifier).map_err(|fault| Error::new_resolving_message(base, name, fault.to_string()))?;
         self.sources.borrow_mut().entry(key.clone()).or_insert_with(|| Rc::new(loaded));
+        self.graph.borrow_mut().record(base, &relative, Some(&key));
         Ok(key)
     }
 }
