@@ -6,7 +6,7 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 ## 实时 GPU Profiler 帧时间线与 Pass 明细走查（`task_87127957`）
 
-复用 `0bab626` 冻结 Release Editor 和 QA 场景。后台硬件档 8 项、禁用档 1 项通过，均退出 `0`。880×640／180 px 离屏布局四处中心命中并完整显示两行 Pass。Frame Debugger 在 F453 捕获时零实时查询写入，冻结报告及 RGBA 一致，F479 恢复 Game 采样。迟到回填复用已核对的 UI 单测及 GP-UT-01。逐项判定与复现命令见原视觉单 §6.1。原生窗口与 DPI、实际键鼠和跨面板联动待交互式 Windows 桌面复验。本条随 GPU Profiler 母任务登记。[原视觉单](designs/gpu-profiler-live-ue.md#61-固定候选走查回填task_87127957) · [复验索引](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_87127957/evidence-index.json)
+复用 `0bab626` 冻结 Release Editor 和 QA 场景。后台硬件档 8 项、禁用档 1 项通过，均退出 `0`。880×640／180 px 离屏布局四处中心命中并完整显示两行 Pass。Frame Debugger 在 F453 捕获时零实时查询写入，冻结报告及 RGBA 一致，F479 恢复 Game 采样。迟到回填复用已核对的 UI 单测及 GP-UT-01。逐项判定与复现命令见原视觉单 §6.1。交互式 Windows 桌面可用时恢复原生补测，复用同指纹 Editor 和隔离夹具，按 UE §5.2／§6.1 登记实际 880×640 客户区、DPI、180 px 停靠栏、真实键鼠及同目标捕获恢复的结果和证据路径。本条随 GPU Profiler 母任务登记。[原视觉单](designs/gpu-profiler-live-ue.md#61-固定候选走查回填task_87127957) · [复验索引](../tmp/docs-artifacts/testing-batches/gpu-profiler-live/task_87127957/evidence-index.json)
 
 ## 2D CPU 粒子碰撞 Inspector 与轨迹走查（`task_7609bf88`）
 
