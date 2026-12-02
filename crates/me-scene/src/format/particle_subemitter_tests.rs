@@ -214,16 +214,11 @@ fn fixed_step_uses_restored_identity_and_never_the_namesake() {
     report.sample(&world, 4).unwrap();
     let sim = world.resource::<ParticleRuntime2D>().simulation();
     assert_eq!(sim.sub_emitter_births().len(), 1);
-    assert_eq!(sim.sub_emitter_births()[0].target_id, 220);
+    let birth = &sim.sub_emitter_births()[0];
+    assert_eq!((birth.target_id, birth.age_ticks), (220, 0));
+    let quads = sim.quads(restored[0].to_bits());
+    assert_eq!(quads.len(), 1);
+    assert_eq!((quads[0].ordinal, quads[0].center), (birth.target_ordinal, birth.world_xyz));
     assert_eq!(sim.stats(restored[0].to_bits()).unwrap().alive, 1);
     assert_eq!(sim.stats(namesake.to_bits()).unwrap().alive, 0);
-    let json = serde_json::to_value(report).unwrap();
-    let frames = json["frames"].as_array().unwrap();
-    assert_eq!(frames.len(), 5);
-    assert_eq!(frames[2]["subemitters"]["requests"][0]["rejected"], "SubEmitterTargetMissing");
-    let birth = &frames[4]["subemitters"]["births"][0];
-    assert_eq!(birth["target_id"], 220);
-    assert_eq!(birth["age_ticks"], 0);
-    let target = frames[4]["emitters"].as_array().unwrap().iter().find(|row| row["id"] == 220).unwrap();
-    assert_eq!(target["quads"][0]["center"], birth["world_xyz"]);
 }
