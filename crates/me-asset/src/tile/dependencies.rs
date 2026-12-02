@@ -73,7 +73,7 @@ impl TileAssetIndex {
             if entry.importer != ImporterKind::Tile { continue; }
             let tile = match self.entry_source(relative, entry) {
                 Ok(TileSource::Static(tile)) => tile,
-                Ok(TileSource::Rule(_)) => unreachable!("Tile entry"),
+                Ok(_) => unreachable!("Tile entry"),
                 Err(error) => { errors.push(diagnostic(&error)); continue; }
             };
             let mut seen = BTreeSet::new();

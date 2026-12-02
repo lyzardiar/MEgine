@@ -35,6 +35,7 @@ pub(super) fn preflight(project: &Path, scene: &Path, world: &mut World) -> Resu
                     })?;
                 }
             }
+            ResolvedTileAsset::Variant(tile) => return Err(format!("{context}: RuleTileVariant {} requires runtime variant resolution", tile.source.relative)),
         }
     }
     Ok(())

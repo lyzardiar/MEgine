@@ -227,6 +227,12 @@ fn load_tile(project: &Path, renderer: &mut SceneRenderer, index: &Result<TileAs
             }).collect();
             (outputs[&None].clone(), Some(Arc::new(RuleTileState { asset: asset.clone(), outputs })))
         }
+        Ok(ResolvedTileAsset::Variant(tile)) => {
+            tile_path = Some(tile.source.path.clone());
+            paths.insert(tile.base.source.path.clone());
+            let reason = format!("RuleTileVariant {} requires runtime variant resolution", tile.source.relative);
+            (TileAssetState::Missing { sprite: None, reason }, None)
+        }
         Err(reason) => (TileAssetState::Missing { sprite: None, reason }, None),
     };
     paths.extend(tile_path.iter().cloned());
