@@ -259,7 +259,7 @@ impl SceneRenderer {
             Some(texture) => self.frame_2d.sprite_normals.insert(key, texture),
             None => self.frame_2d.sprite_normals.remove(&key),
         };
-        if previous != texture { self.invalidate_frame_debug_resources(); }
+        if previous != texture { self.sprite_bindings_changed(); }
     }
 }
 

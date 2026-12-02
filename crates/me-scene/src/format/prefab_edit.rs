@@ -107,6 +107,7 @@ pub(crate) fn apply_record_patch(
         put(&mut owner, after.point_light.as_ref().map(|l| PointLight { color: l.color, intensity: l.intensity, range: l.range }));
     }
     component!(sprite);
+    component!(sprite_mask_2d);
     component!(rect_transform);
     if before.ui_canvas != after.ui_canvas {
         if let Some(canvas) = after.ui_canvas { owner.insert(canvas.into_components()); }

@@ -49,7 +49,7 @@ fn canvas_inline_sprites_roundtrip_scene_prefab_and_cross_world_paste() {
     let document = capture_scene_document(&mut world, "Inline sprites");
     let id = scene_record_id(&world, root).unwrap();
     let bytes = encode_scene_bin(&document).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE38");
+    assert_eq!(&bytes[..8], SCENE_BIN_MAGIC);
     let ron_path = std::env::temp_dir().join(format!("me-scene-inline-sprites-{}.mscene.ron", std::process::id()));
     save_scene_ron(&ron_path, &document).unwrap();
     let ron = load_scene_ron(&ron_path).unwrap();
