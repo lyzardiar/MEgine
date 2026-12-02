@@ -5561,3 +5561,9 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - 合并过程、依赖清单、命令、退出码、产物指纹及验证报告见 `tmp/docs-artifacts/testing-batches/integration/task_505276d7/`。
 
 - 首轮 Release 的 2D 焦点、3D 四轨、动画瓦片和字体动态用例通过，Prefab 与音频使用各自规定的证据目录复跑通过。保留旧字体二进制读档、关节版本断言、Frame Debugger Canvas 回放和 HC-08 首次失败回执。修正冻结旧 Sprite／Light 布局、当前格式门禁、回放字形图集和 Hub 夹具场景后，重新冻结同源候选复验。
+
+## 动画事件生产 Web 闭包（`subtask_db32cd5f`）
+
+- 变更位于 `crates/me-cli/src/sprite_normals/authored{.rs,/motions.rs}`、`web_build.rs` 和 `web_manifest.rs`。预检按启用场景与启动覆盖项枚举 Timeline、控制器默认状态及可达转换，按 GUID 解析当前资产路径。源 Sprite 校验切片并完整解码，发布清单核对片段、控制器、Sprite 及侧车挂载项。脚本、字体、纹理和原子发布沿用现有 Web 构建。
+- 单包检查命令为 `cargo check --locked -p me-cli --message-format=short`。定向用例 `cargo test --locked -q -p me-cli --bin me-cli web_animation_closure_preflight_and_manifest -- --nocapture` 使用真实场景选择、预检、Sprite cook、脚本暂存和清单发布，正例仅替换 Wasm 绑定生成。单包检查和定向用例均退出 0。16 个原始载荷文件字节数与 BLAKE3 一致，11 个缺失、损坏和像素流截断反例均返回错误码 3，发布目录不存在。
+- 待集成批次使用同源 CLI 的 `build --target web-wasm --debug` 验证实际 Wasm／JS ABI、脚本预链接和浏览器首帧。风险集中在当前集成分支与动画事件分支的解析器版本差异。[回执](../tmp/docs-artifacts/testing-batches/animation-clip-events/subtask_db32cd5f/receipt.json)
