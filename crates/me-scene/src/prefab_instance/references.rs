@@ -67,6 +67,20 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(stack) = &mut record.camera_stack_2d {
+        for row in &mut stack.overlays {
+            let (id, missing) = match row.camera {
+                SceneEntityBinding::Entity(id) => (id, false),
+                SceneEntityBinding::Missing(id) => (id, true),
+                SceneEntityBinding::Unassigned => continue,
+            };
+            row.camera = match map("camera_stack_2d.overlays", id, missing) {
+                Some((id, false)) => SceneEntityBinding::Entity(id),
+                Some((id, true)) => SceneEntityBinding::Missing(id),
+                None => SceneEntityBinding::Missing(id),
+            };
+        }
+    }
     if let Some(animation) = &mut record.animation_player_2d {
         animation.bindings.retain_mut(|binding| {
             let (id, missing) = match binding.target {

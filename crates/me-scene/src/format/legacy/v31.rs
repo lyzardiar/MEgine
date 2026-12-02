@@ -171,7 +171,7 @@ where ParticleV23<C>: Into<SerializedParticleSystem2D> {
             prefab_link: row.prefab_link,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_mask: mask(row.ui_mask),
+            ui_mask: mask(row.ui_mask), camera_stack_2d: None,
         }).collect(),
     }
 }

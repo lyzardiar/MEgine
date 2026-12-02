@@ -46,16 +46,20 @@ mod sprite_skin_2d_transaction;
 mod canvas_binding_tests;
 #[path = "camera_follow_transaction.rs"]
 mod camera_follow_transaction;
+#[path = "camera_stack_transaction.rs"]
+mod camera_stack_transaction;
 #[cfg(test)]
 #[path = "camera_follow_transaction_tests.rs"]
 mod camera_follow_transaction_tests;
 pub use camera_follow_transaction::is_camera_follow_target_allowed;
+pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
 use camera_follow_transaction::CameraFollowBefore;
 use crate::format::camera_follow;
+use crate::format::camera_stack;
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn};
 use lighting_transaction::{LightingComponentBefore, LightingOp};
 use removed_entity::RemovedEntity;
@@ -68,7 +72,7 @@ use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
-use me_render::{Camera3D, CameraFollow2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -145,6 +149,10 @@ pub enum TxError {
     InvalidCameraFollowPosition,
     #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
     CameraFollowBlocksCameraRemoval,
+    #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
+    CameraStackRequiresOrthographic(u64),
+    #[error("Camera Stack 2D on entity {owner} has an ineligible overlay at index {index}")]
+    InvalidCameraStackOverlay { owner: u64, index: usize },
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -230,6 +238,8 @@ pub enum SceneOp {
     #[serde(skip)]
     SpawnCameraFollow2D { parent: Option<Entity>, position: [f32; 2], sibling_index: u32 },
     RemoveCamera3D { entity_bits: u64 },
+    #[serde(skip)]
+    SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
     RemoveLight2D { entity_bits: u64 },
@@ -288,6 +298,7 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreCameraFollow(Entity, CameraFollowBefore),
+    RestoreCameraStack(Entity, Option<CameraStack2D>),
     RestoreCamera3D(Entity, Camera3D),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
@@ -410,6 +421,7 @@ impl TransactionLog {
         for op in &mut batch.ops {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
+        camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned_entities);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
@@ -501,7 +513,7 @@ impl TransactionLog {
         camera_follow_transaction::preflight(world, &tx.forward_ops)?;
         let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
         let label = tx.label.clone();
-        let batch = TransactionBatch {
+        let mut batch = TransactionBatch {
             label: tx.label,
             ops: tx.forward_ops,
         };
@@ -526,8 +538,10 @@ impl TransactionLog {
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
+            camera_stack::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
         }
+        camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         self.undo_stack.push(CommittedTransaction {
@@ -616,6 +630,7 @@ fn apply_single_op(
         SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
+        SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),
@@ -816,6 +831,7 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
     joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
     camera_follow::rebind_world(world, &remapped);
+    camera_stack::rebind_world(world, &remapped);
     remapped
 }
 
@@ -858,6 +874,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => {
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }

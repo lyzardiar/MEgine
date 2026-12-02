@@ -4,6 +4,14 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D 相机堆叠｜场景引用、事务与归档（`subtask_ac2e0676`）
+
+- 相机数据契约位于 `crates/me-render/src/camera_stack_data.rs`。场景存盘、快照及旧档读取位于 `crates/me-scene/src/format/`。复制与 Prefab 复用文档 ID 和第二遍解析，涉及 `scene_copy.rs`、`record_keys.rs`、`prefab_instance/references.rs`、`prefab_diff/fields.rs`、`prefab_variant.rs` 和 `prefab_transaction.rs`。删除记录保存在 `removed_entity.rs`，仅 Undo 显式重连由该操作断开的行。
+- 给 `task_7647a467` 的入口为 `TransactionBatch::set_camera_stack_2d(base: Entity, stack: Option<me_render::CameraStack2D>) -> TransactionBatch`，对应 `SceneOp::SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> }`。用 `camera_stack_overlay_binding(world: &World, base: Entity, target: Entity) -> Option<RuntimeEntityBinding>` 取得拾取绑定，释放时由 `TransactionLog::apply` 复核当前绑定和资格。整栈更新、移除均为一笔，同值返回 `NOOP_TRANSACTION_ID`。参考 [稳定引用及 Inspector 规格](designs/camera-stack-2d.md#4-inspector快照与归档)。
+- 以 `ea11309759b1e479e95fe4d8cbbfa17f7fad14cf` 为集成基线。粒子子发射已使用 schema 34，本单写 schema **35**／`MSCENE35`。`format/legacy/v34.rs` 的 61 个记录字段与该基线的顺序一致，33 及更早格式沿用旧解码器。旧档的相机堆叠默认为空缺。
+- CS-08 的 `crates/me-scene/src/format/fixtures/camera_stack_v33.{ron,bin}` 使用基线 `30992639b0c35141be859bb88f6ec7cdd6036357` 的场景写入器。一次性 `cs08_baseline` 示例断言 `SCENE_SCHEMA_VERSION == 33`，用 `load_scene_ron` 读取固定 RON，再以 `save_scene_bin` 写入同名 BIN。执行命令为 `cargo run --locked --offline -q -p me-scene --example cs08_baseline -- crates/me-scene/src/format/fixtures/camera_stack_v33.ron`，退出 0。提交版 RON 行尾使用 LF。SHA-256 为 RON `23348811fc0d5ec5edece7a5ff0032999cc2736db5638f3666dbb0428c41ea21`，BIN `975ab845871c7a24333c03168b8de0af9cd95fe1fedd5e6fee9e81a1da31990e`。
+- **定向复跑已入队。** `cargo test --locked --offline -q -p me-scene --lib -- camera_stack old_collision_archives_and_ron_default_to_no_subemitters canvas_mask_reads canvas_mask_roundtrips_new_scene`。范围为历史 RON／BIN、新档往返、丢失 ID、删除／撤销／重做、同场景和跨场景粘贴，以及 Prefab 覆盖。日志写入 `tmp/docs-artifacts/subtask_ac2e0676/me-scene-tests.log`。待同提交双端批次验证 CS-08 像素和指针派发，以及 RT 目标分类接入后对 Inspector 拾取的影响。
+
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
 
 - 在 `rewrite/v2@9c2f9e3` 上确认四个子单均已合流，涵盖 `crates/me-editor/src/{script_hot_reload,script_debug_ui,script_ui_state,inspector_script,headless_script_hot_reload}*`、Play／Stop 与 Console 接线，以及 `crates/me-script/src/{hot_reload,debug_control,debug_hook,debug_protocol,diagnostics,lib}.rs`。集成 Editor 直接注册 `--verify-script-hot-reload`。
