@@ -5569,3 +5569,8 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 - `cargo test --locked -q -p me-editor cge_editor_` 6 通过、0 失败，退出 0。880×640 停靠树的 200 px Inspector 内容净宽 184 px，控件零重叠、零横溢且中心命中。覆盖 Tab／Shift+Tab、Enter 打开取色器与 Esc 返焦，非法数字／颜色保留最后合法预览，负零规范化，Reset 和 Undo 恢复异常值。
 - 同组回执覆盖拖动松手单笔、Esc／失焦／跨窗口／切选取消及迟到松手、Play／Stop 恢复、双实例 Offset 覆盖共键、字段与整组件分别还原、Game UI 树零 Scene 导引。共享输入回归 `cargo test --locked -q -p me-editor image_fill_` 8 通过、0 失败，退出 0。
 - 两条命令复用主工作区 `target/`。日志位于 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask-731afb5a/editor-tests.log`。待固定渲染候选完成 CGE-UE-01～06 全矩阵，包含 CGE-UE-04 的源传播与保存重开、CGE-UE-05／06 像素和双端对账，以及系统规格性能预算。200 px 签收需记录原生 DPI，局部预览与合成风险随渲染单覆盖。
+## Canvas 投影与描边共享绘制（`subtask_e9ae816c`）
+
+- 基于 `02f46e2`。`me-ui-bridge/src/canvas_draw` 复用 Image 区域和 Text 字形，在 CanvasGroup 与祖先裁剪之前收集每宿主覆盖。`me-gpu/src/ordered_quad/canvas_effect` 生成共享覆盖图并过滤描边，按 Shadow → Outline → 原图保序。`me-render/src/frame_2d.rs` 记录每目标样本、临时显存、空覆盖、颜色层、pass 及预算旁路。冻结基线缺少组件定义，`me-scene` 通过独立提交提供字段和校验契约，场景归档和事务由集成单承接。
+- 局部命令为 `cargo check --locked -p me-ui-bridge --message-format=short` 及 `cargo test --locked -q -p me-ui-bridge --lib canvas_graphic_effects_local_coverage_and_order_offscreen -- --nocapture`。[快检回执](../tmp/docs-artifacts/testing-batches/canvas-graphic-effects/subtask_e9ae816c/receipt.json)
+- 待合入 Canvas UiMask 模板路径后核对祖先模板只读，以及自身遮罩隐藏或在父深度先画效果的顺序。冻结基线只有矩形 ClipChain。CGE-01～06 的固定候选双端像素、旧档与默认／满参数／压力组 Release 性能由集成批次执行。性能风险集中在多字形宿主的二次提取和满宽过滤。
