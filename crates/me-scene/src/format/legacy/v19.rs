@@ -159,7 +159,7 @@ impl From<EntityV19> for EntityRecord {
             ui_canvas_group: entity.ui_canvas_group.map(Into::into),
             ui_shadow: None,
             ui_outline: None,
-            ui_mask: None, camera_stack_2d: None,
+            ui_mask: None, ui_text_links: None, camera_stack_2d: None,
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),
             skinned_mesh_3d: None,

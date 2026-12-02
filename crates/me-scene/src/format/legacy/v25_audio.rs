@@ -132,7 +132,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             ui_canvas_group: row.ui_canvas_group,
             ui_shadow: None,
             ui_outline: None,
-            ui_mask: None, camera_stack_2d: None,
+            ui_mask: None, ui_text_links: None, camera_stack_2d: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,

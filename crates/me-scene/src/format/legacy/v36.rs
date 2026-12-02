@@ -1,11 +1,11 @@
-//! Frozen MSCENE35 scene and entity layout, including polygon colliders.
+//! Frozen MSCENE36 scene and entity layout, including polygon colliders and Canvas text links.
 
 use crate::format::*;
 use rkyv::rancor::Error;
 
 #[derive(Archive, RkyvDeserialize, RkyvSerialize)]
 #[cfg_attr(test, derive(Default))]
-struct EntityV35 {
+struct EntityV36 {
     stable_id: u64,
     name: String,
     tag: String,
@@ -68,11 +68,12 @@ struct EntityV35 {
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
     ui_mask: Option<SerializedUiMask>,
+    ui_text_links: Option<UiTextLinks>,
 }
 
 #[cfg(test)]
 #[test]
-fn camera_stack_migrates_mscene35_with_polygon_and_particle_sub_emitters() {
+fn camera_stack_migrates_mscene36_with_polygon_particles_and_text_links() {
     use me_physics::ColliderShape2D;
     use me_vfx::{ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
 
@@ -80,34 +81,39 @@ fn camera_stack_migrates_mscene35_with_polygon_and_particle_sub_emitters() {
     particle.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D { target: ParticleSubEmitterTarget2D::Entity(20), count: 2 });
     let polygon = Collider2D { shape: ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]] },
         offset: [0.5, -0.25], ..Collider2D::default() };
-    let historical = SceneV35 {
-        schema_version: 35, name: "MSCENE35 polygon witness".into(), physics_2d: Default::default(), physics_3d: Default::default(),
-        entities: vec![EntityV35 { stable_id: 10, collider_2d: Some(polygon.clone()), particle_system_2d: Some(particle.clone()), ..Default::default() },
-            EntityV35 { stable_id: 20, particle_system_2d: Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), ..Default::default() }],
+    let text = SerializedUiText { text: "<link=open>Open</link>".into(), rich_text: true, ..Default::default() };
+    let links = UiTextLinks { interactable: false, ..Default::default() };
+    let historical = SceneV36 {
+        schema_version: 36, name: "MSCENE36 text link witness".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV36 { stable_id: 10, collider_2d: Some(polygon.clone()), particle_system_2d: Some(particle.clone()),
+            ui_text: Some(text.clone()), ui_text_links: Some(links.clone()), ..Default::default() },
+            EntityV36 { stable_id: 20, particle_system_2d: Some(SerializedParticleSystem2D { trigger_only: true, ..Default::default() }), ..Default::default() }],
     };
-    let mut bytes = b"MSCENE35".to_vec();
+    let mut bytes = b"MSCENE36".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&historical).unwrap());
     let migrated = decode_scene_bin(&bytes).unwrap();
     assert_eq!(migrated.schema_version, SCENE_SCHEMA_VERSION);
     assert!(migrated.entities.iter().all(|entity| entity.camera_stack_2d.is_none()));
     assert_eq!(migrated.entities[0].collider_2d.as_ref(), Some(&polygon));
+    assert_eq!(migrated.entities[0].ui_text.as_ref(), Some(&text));
+    assert_eq!(migrated.entities[0].ui_text_links.as_ref(), Some(&links));
     assert_eq!(migrated.entities[0].particle_system_2d.as_ref(), Some(&particle));
     assert_eq!(decode_scene_bin(&encode_scene_bin(&migrated).unwrap()).unwrap(), migrated);
     assert!(migrated.entities[1].particle_system_2d.as_ref().unwrap().trigger_only);
 }
 
 #[derive(Archive, RkyvDeserialize, RkyvSerialize)]
-struct SceneV35 {
+struct SceneV36 {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV35>,
+    entities: Vec<EntityV36>,
 }
 
-pub(in crate::format) fn decode_bin_v35(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV35, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if scene.schema_version != 35 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+pub(in crate::format) fn decode_bin_v36(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV36, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 36 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
@@ -172,6 +178,7 @@ pub(in crate::format) fn decode_bin_v35(payload: &[u8]) -> Result<SceneAsset, Sc
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
+            ui_text_links: row.ui_text_links,
             camera_stack_2d: None,
         }).collect(),
     })

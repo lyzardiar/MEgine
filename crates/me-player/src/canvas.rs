@@ -111,7 +111,7 @@ impl PlayerCanvas {
                         _ => {}
                     }
                     self.report_cancels(app);
-                    self.report_cancel(result);
+                    self.report_cancel(&app.world, &result);
                     report_standard_logs(app);
                     if let Some(click) = result.click { self.trace.click(&app.world, click); }
                     if result.click.is_some() { self.refresh(app); }
@@ -266,11 +266,15 @@ impl PlayerCanvas {
 
     fn report_cancels(&self, app: &mut App) {
         for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
-            self.report_cancel(event);
+            self.report_cancel(&app.world, &event);
         }
     }
 
-    fn report_cancel(&self, event: CanvasPointerEvent) {
+    fn report_cancel(&self, world: &World, event: &CanvasPointerEvent) {
+        if let Some(cancel) = &event.link_cancel {
+            println!("{}", CanvasTrace::link_cancel_line(world, cancel));
+            return;
+        }
         match event.cancel_reason {
             Some(CanvasCancelReason::ViewUnavailable) if self.target_size().contains(&0) => println!("Canvas cancel: reason=ZeroViewport"),
             Some(reason) => println!("Canvas cancel: reason={reason:?}"),

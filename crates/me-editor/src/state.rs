@@ -212,6 +212,7 @@ pub struct EditorState {
     pub numeric_draft: String,
     pub active_scene_name: String,
     pub active_scene_path: Option<std::path::PathBuf>,
+    pub(crate) opened_scene_title: Option<(std::path::PathBuf, String)>,
 
     pub hovered: String,
     pub hier_scroll: f32,
@@ -454,6 +455,7 @@ impl EditorState {
             numeric_draft: String::new(),
             active_scene_name: "Main.mscene.ron".into(),
             active_scene_path: None,
+            opened_scene_title: None,
             hovered: String::new(),
             hier_scroll: 0.0,
             assets_scroll: 0.0,

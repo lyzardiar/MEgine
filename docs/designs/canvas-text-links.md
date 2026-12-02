@@ -99,7 +99,7 @@ impl Default for UiTextLinks {
 
 ### 1.3 场景持久化、本地化协作与旧文本兼容契约
 
-1. **归档字段与升版**：`EntityRecord` 末尾新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_text_links: Option<UiTextLinks>`。合入时将当前主线 `SCENE_SCHEMA_VERSION = N`（当前 `19` / `MSCENE19`）冻结至 `legacy/v{N}.rs` 并升至 `N + 1`；历史 `v2..=N` 场景无损升级为 `ui_text_links: None` 且 `rich_text: false`。
+1. **归档字段与升版**：`EntityRecord` 末尾新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_text_links: Option<UiTextLinks>`。合流写入 `MSCENE36`，保留主线多边形 `MSCENE35` 与两种历史 `MSCENE34` 布局的读取能力。未写入链接字段的旧档升级为 `ui_text_links: None`、`rich_text: false`，已写入链接字段的历史文本链接档保持原值。
 2. **`UiInputField` 强制隔离**：绑定为 `UiInputField.text_entity` 或 `placeholder_entity` 的 `UiText` 节点，无论其 `rich_text` 字段为何值，运行时一律按纯字面量渲染与光标定位，**严禁**在输入框内触发链接捕获或吞吃选区拖拽。
 3. **本地化参数安全拼接顺序**：启用 [canvas-localization.md](file:///G:/work/github/MEgine/docs/designs/canvas-localization.md) 时，先完成 `{param}` 占位符替换得到完整字符串，再在 `rich_text == true` 下解析 `<link=...>`；动态玩家昵称拼入富文本前通过 `escapeRichText` 转义 `<`、`>`、`\`，防止伪造恶意链接标签。
 
@@ -276,6 +276,8 @@ stateDiagram-v2
 | **LK-09 旧字面量 `rich_text: false` 兼容** | 点击 `Txt_LegacyLiteral` 内 `<link=` 标签字形处与 `"旧版字面量"` 中心 `(180, 355)` | `rich_text == false` 零链接区段 | **`0` 次事件** | 画面可见完整 `<link="legacy_id">` 字形，`0` 条诊断，重存 RON 零差异 |
 | **LK-10 转义与损坏标签隔离** | 在 `Txt_EscapedBroken` 依次点击转义区、空 ID 区与尾部 `"有效"` 链接区 | 仅尾部 `<link="ok">有效</link>` 生成唯一 `span=0` | 前两处 `0` 次，第 3 处触发 `ok (span=0, count=1)` | 精确产出 `1` 条 `EmptyLinkId` 诊断（转义区 `0` 诊断），局部坏标签不波及后续好链接 |
 
+LK-09 的保存门禁走 Editor `Save Scene` 命令。打开包含字面量标记、原有 `.meta`、注释及 CRLF 的旧场景后直接保存，逐字节对比两份原文件。通过 Editor 事务编辑文本，再保存、重开并核对值与场景标题。第二次直接保存核对场景与现有侧车再次保持字节一致。命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor lk09_editor_save_preserves_legacy_ron_and_existing_sidecar -- --nocapture`。
+
 ---
 
 ### 4.3 定向检查与双端后台无窗口验收规程
@@ -286,14 +288,13 @@ stateDiagram-v2
    ```powershell
    python scripts/check-arch.py
    npm run check:asset-meta
-   cargo test --offline -p me-ui -p me-scene -p me-ui-bridge
+   cargo test --locked --offline -q -p me-ui-bridge --lib -- canvas_text_links_
    ```
-2. **批次合并双端无窗口验收命令（`--nographics`，覆盖 `1280×720` 与 `960×540`）**：
+2. **固定候选的双端无窗口共享回放**（`$editor`、`$player` 为同源候选程序）。每个入口运行 LK-01～10，覆盖 `1280×720` 与 `960×540`，输出 RON 事件与几何断言。固定字体场景的抓帧与像素采样另由批次按 §4.1 执行。
    ```powershell
    $outDir = "tmp/docs-artifacts/canvas-text-links"
    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-   cargo run --offline -p me-editor -- --nographics --verify-canvas-text-links "$outDir/editor-report.ron"
-   cargo run --offline -p me-player -- --project assets/canvas-text-links --scene scenes/LinkMatrix.mscene.ron --width 1280 --height 720 --event-script repros/links-720p.ron --headless-capture "$outDir/player-720p.png" > "$outDir/player-720p.log"
-   cargo run --offline -p me-player -- --project assets/canvas-text-links --scene scenes/LinkMatrix.mscene.ron --width 960 --height 540 --event-script repros/links-540p.ron --headless-capture "$outDir/player-540p.png" > "$outDir/player-540p.log"
+   & $editor --nographics --verify-canvas-text-links "$outDir/editor-report.ron"
+   & $player --nographics --verify-canvas-text-links "$outDir/player-report.ron"
    ```
    验收通过判据：Editor 与 Player 双端退出码均为 `0`，`LK-01..LK-10` 的 `Canvas link-click` 与 `Canvas link-cancel` 行序列双端逐行一致，祖先 `UiButton` 误触发计数为 `0`，双分辨率离屏 PNG 在链接常态／悬停／按压／裁剪采样点处与真值误差 `<= 2` LSB。

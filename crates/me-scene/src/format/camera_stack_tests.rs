@@ -55,11 +55,13 @@ fn camera_stack_v33_cs08_reads_old_ron_and_binary() {
 }
 
 #[test]
-fn camera_stack_mscene36_ron_bin_and_play_snapshot_preserve_order_and_missing() {
+fn camera_stack_ron_bin_and_play_snapshot_preserve_order_and_missing() {
     let mut authored = scene();
     authored.entities[0].collider_2d = Some(Collider2D {
         shape: me_physics::ColliderShape2D::Polygon { vertices: vec![[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]] }, ..Collider2D::default()
     });
+    authored.entities[1].ui_text = Some(UiText { text: "<link=open>Open</link>".into(), rich_text: true, ..Default::default() });
+    authored.entities[1].ui_text_links = Some(UiTextLinks { interactable: false, ..Default::default() });
     let text = ron::to_string(scene_for_save(&authored).unwrap().as_ref()).unwrap();
     assert!(text.contains("camera_stack_2d"));
     let decoded = upgrade_scene(ron::from_str(&text).unwrap()).unwrap();

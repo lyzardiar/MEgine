@@ -3,7 +3,7 @@ use crate::{
     ScriptCanvasState, ScriptGameInput, ScriptHost, ScriptHostAdapter, ScriptInputSample, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptSourceLoader, StackFrameMapper,
     host_api::{Invocation, LOGS_PER_FRAME, ScriptTime},
     lifecycle::{PlaySession, SlotKey, world_slots},
-    runtime_api::ScriptCanvasInputClaim,
+    runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim},
     callback::SlotArgs,
 };
 use me_ecs::{Entity, World};
@@ -300,6 +300,22 @@ pub fn dispatch_canvas_click(world: &mut World, entity: Entity, count: u32, fn_n
         invoke_entity(host, world, entity, SlotArgs::Click(count));
         result
     }).unwrap_or(Ok(()))
+}
+
+/// Dispatch one committed link click. The optional authored binding names a synchronous
+/// method on the Canvas root's active behaviors with the same arguments as the entity hook.
+/// The return value requests same-frame layout and pointer refresh after committed writes.
+pub fn dispatch_canvas_link_click(
+    world: &mut World, canvas: Entity, entity: Entity, link_id: &str, span_index: u32, count: u32, fn_name: Option<&str>,
+) -> bool {
+    with_host(world, |host, world| {
+        world.init_resource::<CanvasLinkLayoutChanged>();
+        if let Some(function) = fn_name.filter(|name| !name.is_empty() && !crate::is_reserved_animation_event_function(name)) {
+            invoke_entity(host, world, canvas, SlotArgs::LinkClick { function: Some(function), link_id, span_index, count });
+        }
+        invoke_entity(host, world, entity, SlotArgs::LinkClick { function: None, link_id, span_index, count });
+        world.remove_resource::<CanvasLinkLayoutChanged>().is_some_and(|changed| changed.0)
+    }).unwrap_or(false)
 }
 
 fn invoke_entity(host: &mut ScriptHost, world: &mut World, entity: Entity, args: SlotArgs<'_>) {

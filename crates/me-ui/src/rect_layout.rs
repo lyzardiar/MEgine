@@ -125,7 +125,11 @@ impl CanvasViewport {
     pub fn window_to_target(self, position: [f32; 2]) -> Option<[f32; 2]> {
         let [x, y_up] = self.window_fraction(position)?;
         let target = self.target_rect();
-        Some([x * target.width, (1.0 - y_up) * target.height])
+        let slot = self.window_slot;
+        // Keep exact coordinates in a 1:1 viewport, including half-open hit boundaries.
+        let x = if slot.width == target.width { position[0] - slot.x } else { x * target.width };
+        let y = if slot.height == target.height { position[1] - slot.y } else { (1.0 - y_up) * target.height };
+        Some([x, y])
     }
 }
 

@@ -179,6 +179,39 @@ fn camera_stack_canvas_cancels_an_open_dropdown_press_on_owner_change() {
 }
 
 #[test]
+fn camera_stack_canvas_text_link_keeps_screen_plan_and_cancels_on_owner_change() {
+    use me_scene::{UiText, UiTextAlignV, UiTextLinks};
+
+    let mut f = Fixture::new();
+    let link = f.world.spawn((ParentEntity(f.roots[1]), RectTransform { size_delta: [140.0, 48.0], ..Default::default() },
+        UiText { text: "<link=stack>Stack</link>".into(), rich_text: true, font_size: 20.0, v_align: UiTextAlignV::Top, ..Default::default() },
+        UiTextLinks::default())).id();
+    let point = |runtime: &CanvasRuntime| {
+        let rect = runtime.frame().text_link_segments(link)[0].rect;
+        [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
+    };
+    f.layout([320, 180]);
+    let [x, y] = point(&f.runtime);
+    assert_eq!(f.pointer(PointerAction::Press(Left), x, y).capture.unwrap().entity, link);
+    f.world.get_mut::<CameraStack2D>(f.cameras[0]).unwrap().overlays.reverse();
+    f.layout([400, 240]);
+    let [x, y] = point(&f.runtime);
+    assert_eq!(f.pointer(PointerAction::Release(Left), x, y).link_click.unwrap().entity, link);
+    assert!(f.runtime.take_pointer_cancels().is_empty());
+    assert_eq!(f.runtime.frame().owner(f.roots[1]), Some(CanvasOwner::Camera(f.cameras[1])));
+
+    f.pointer(PointerAction::Press(Left), x, y);
+    f.world.get_mut::<UiCanvas>(f.roots[1]).unwrap().camera_binding = RuntimeCanvasCameraBinding::bind(f.cameras[2]);
+    f.layout([400, 240]);
+    f.layout([400, 240]);
+    let events = f.runtime.take_pointer_cancels();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].cancel_reason, Some(CanvasCancelReason::CameraOwnerChanged));
+    assert_eq!(events[0].link_cancel.as_ref().unwrap().entity, link);
+    assert!(f.pointer(PointerAction::Release(Left), x, y).link_click.is_none());
+}
+
+#[test]
 fn camera_stack_canvas_offscreen_packets_match_hit_order_and_final_replay() {
     use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, wgpu};
     use me_render::{SceneRenderer, frame_debugger::PreviewOptions};

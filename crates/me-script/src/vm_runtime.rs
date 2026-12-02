@@ -171,12 +171,12 @@ impl QuickJsVm {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
-                let function = if let SlotArgs::Animation { function, .. } = callback.args {
+                let function = if let Some(function) = callback.args.named_function() {
                     let has_own: Function = bridge.get("hasOwn")?;
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
                     let handler: Value = instance.get(function)?;
                     if handler.is_undefined() || handler.is_null() { return Ok(false); }
-                    handler.into_function().ok_or_else(|| exception(&ctx, &format!("animation event handler {function} must be a function")))?
+                    handler.into_function().ok_or_else(|| exception(&ctx, &format!("script event handler {function} must be a function")))?
                 } else {
                     let hook = callback.args.hook().unwrap();
                     let Some(handler) = &behavior.hooks[hook as usize] else { return Ok(false); };
@@ -188,6 +188,7 @@ impl QuickJsVm {
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
                     SlotArgs::Lifecycle(_) => function.call((This(instance), arg))?,
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
+                    SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
                     SlotArgs::Physics3D(event, sequence) => {

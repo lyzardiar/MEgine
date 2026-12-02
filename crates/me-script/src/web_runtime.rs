@@ -57,11 +57,11 @@ impl WebJsVm {
 
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<bool, ScriptFault> {
         let run = || {
-            let function = if let SlotArgs::Animation { function: name, .. } = callback.args {
+            let function = if let Some(name) = callback.args.named_function() {
                 if !self.has_own.call2(&self.bridge, instance, &name.into())?.as_bool().unwrap_or(false) { return Ok(false); }
                 let handler = get(instance, name)?;
                 if handler.is_null() || handler.is_undefined() { return Ok(false); }
-                handler.dyn_into().map_err(|_| type_error(&format!("animation event handler {name} must be a function")))?
+                handler.dyn_into().map_err(|_| type_error(&format!("script event handler {name} must be a function")))?
             } else {
                 let Some(function) = &behavior.hooks[callback.args.hook().unwrap() as usize] else { return Ok(false); };
                 function.clone()
@@ -87,6 +87,7 @@ impl WebJsVm {
                 SlotArgs::Lifecycle(Hook::FixedUpdate) => { args.push(&callback.time.fixed_dt.into()); }
                 SlotArgs::Lifecycle(_) => {}
                 SlotArgs::Click(count) => { args.push(&count.into()); }
+                SlotArgs::LinkClick { link_id, span_index, count, .. } => { args.push(&link_id.into()); args.push(&span_index.into()); args.push(&count.into()); }
                 SlotArgs::Canvas(value) => push_canvas(&args, value),
                 SlotArgs::TriggerEnter2D(sensor, other) => { args.push(&entity(sensor)); args.push(&entity(other)); }
                 SlotArgs::Physics3D(event, sequence) => { args.push(&physics_event(event, sequence)?); }

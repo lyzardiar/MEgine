@@ -203,6 +203,7 @@ pub struct CanvasFrame {
     auto_layout: CanvasAutoLayout,
     pub(crate) fonts: CanvasFrameFonts,
     pub(crate) fitted_scrolls: FittedScrolls,
+    pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
 }
 
 impl CanvasRoot {
@@ -304,7 +305,8 @@ impl CanvasFrame {
         let old_target = viewport.window_to_target(window);
         let mut current_root = None;
         let mut sample = None;
-        self.nodes.iter().rev().filter(|node| node.raycast_candidate() && !node.clipped_out).find_map(|node| {
+        self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
+            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out).find_map(|node| {
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -318,7 +320,8 @@ impl CanvasFrame {
                 }
                 self.local_at(node, target, old_target, sample?)?
             };
-            (point.in_view && point.in_frustum && point.in_rect && point.in_clip).then_some(CanvasHitDetail {
+            (point.in_view && point.in_frustum && point.in_rect && point.in_clip
+                && (node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some())).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button, input: node.input,
                 interactable: node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
@@ -347,9 +350,10 @@ impl CanvasFrame {
         self.control_diagnostics.clear();
         self.input_text_owners.clear();
         self.view = Some(view);
-        if !view.viewport.is_valid() { return; }
+        if !view.viewport.is_valid() { self.text_links.clear(); return; }
         if world.query::<&UiCanvas>().iter(world).next().is_none() {
             self.fitted_scrolls.clear();
+            self.text_links.clear();
             return;
         }
         let hierarchy = CanvasHierarchy::extract(world);
@@ -380,6 +384,7 @@ impl CanvasFrame {
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
+        self.rebuild_text_links(world, &text_overrides);
     }
 
     fn report(&mut self, world: &World, view_id: u64, canvas: Entity, entity: Entity, authored: UiCanvas, reason: CanvasIssue) {
