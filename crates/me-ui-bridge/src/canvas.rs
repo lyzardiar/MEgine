@@ -522,7 +522,13 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
         } else {
             let rect = world.get::<RectTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
             let modes = world.get::<ContentSizeFitter>(entity).map_or([ContentFitMode::Unconstrained; 2], |fit| fit.modes());
-            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| modes[axis] == ContentFitMode::Unconstrained && rect.size_delta[axis] <= 0.0) {
+            let allows_zero = world.get::<me_scene::AspectRatioFitter>(entity).is_some_and(|fit| {
+                matches!(fit.mode, me_scene::AspectRatioFitMode::WidthControlsHeight | me_scene::AspectRatioFitMode::HeightControlsWidth)
+            });
+            if !rect.size_delta.into_iter().all(f32::is_finite) || (0..2).any(|axis| {
+                let size = rect.size_delta[axis];
+                modes[axis] == ContentFitMode::Unconstrained && (size < 0.0 || (size == 0.0 && !allows_zero))
+            }) {
                 return Err(CanvasIssue::InvalidCanvasTransform);
             }
             let size = Vec2::from_array(rect.size_delta).max(Vec2::ZERO);
