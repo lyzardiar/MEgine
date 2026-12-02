@@ -3,7 +3,8 @@
 use me_asset::{AssetMeta, FontAssetIndex, FontAssetSource, FontImportSettings, FontSummary, ImporterKind, is_font_asset};
 use me_base::FontAssetRef;
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, asset_entry_visible, asset_mount, relative_path};
-use me_scene::{EntityRecord, PrefabAsset, SceneAsset};
+use me_scene::{EntityRecord, SceneAsset};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}, sync::Arc};
 
 #[derive(Default)]
@@ -16,6 +17,21 @@ struct PackedFont {
     bytes: Arc<[u8]>,
     sidecar: Vec<u8>,
     sources: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct LoosePrefabFonts {
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
+    #[serde(rename = "name")]
+    _name: String,
+    #[serde(default, rename = "base", deserialize_with = "has_prefab_base")]
+    has_base: bool,
+    entities: Vec<EntityRecord>,
+}
+
+fn has_prefab_base<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(deserializer).map(|_| true)
 }
 
 impl FontPack {
@@ -44,7 +60,8 @@ impl FontPack {
             // Loose ordinary Prefabs contribute fonts as before. Variant source validation
             // belongs to the selected scene's resolver, even when the document is corrupt.
             let Ok(text) = fs::read_to_string(&prefab) else { continue; };
-            let Ok(prefab_asset) = ron::from_str::<PrefabAsset>(&text) else { continue; };
+            let Ok(prefab_asset) = ron::from_str::<LoosePrefabFonts>(&text) else { continue; };
+            if prefab_asset.has_base { continue; }
             let relative = prefab.strip_prefix(&root).expect("prefab is inside project");
             text_refs("prefab", relative, &prefab_asset.entities, &mut references);
         }

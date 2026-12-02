@@ -96,7 +96,10 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let variant_meta = sidecar(&project, VARIANT, ImporterKind::Prefab);
     fs::write(project.join(UNUSED), variant("Unused", &PrefabSourceRef { guid: None, path: "assets/prefabs/Absent.prefab.ron".into() })).unwrap();
     let unused_meta = sidecar(&project, UNUSED, ImporterKind::Prefab);
-    fs::write(project.join(CORRUPT), "(name:\"Corrupt\",base:(").unwrap();
+    let mut corrupt = base.clone();
+    corrupt.entities[0].ui_text.as_mut().unwrap().font = Some(FontAssetRef { guid: None, path: "assets/Missing.ttf".into() });
+    let mixed = ron::to_string(&corrupt).unwrap().replacen('(', "(base:(),", 1);
+    fs::write(project.join(CORRUPT), mixed).unwrap();
     sidecar(&project, CORRUPT, ImporterKind::Prefab);
     let disabled = linked(scene.clone(), 7, PrefabSourceRef { guid: Some(unused_meta.guid), path: UNUSED.into() });
     save_scene_ron(&project.join(DISABLED), &disabled).unwrap();
