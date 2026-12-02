@@ -8,6 +8,7 @@ mod cook;
 mod export;
 mod font_pack;
 mod package_output;
+mod package_scenes;
 mod scaffold;
 mod sprite_normals;
 mod toolchain_check;

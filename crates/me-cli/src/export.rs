@@ -1,6 +1,6 @@
 //! Build target names and Android Gradle/NDK export.
 
-use crate::build_cmd::copy_asset_with_meta;
+use crate::{font_pack::FontPack, package_scenes::PackageScenes};
 use crate::cook::CookSummary;
 use crate::sprite_normals::SpritePayload;
 use std::path::{Path, PathBuf};
@@ -26,14 +26,19 @@ impl ExportTarget {
 }
 
 pub fn export_android(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), String> {
-    let (summary, payload) = SpritePayload::cook(project_dir)?;
+    let scenes = PackageScenes::read(project_dir, true)?;
+    let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
+    let (mut summary, payload) = SpritePayload::cook(project_dir, &scenes, false).map_err(String::from)?;
+    summary.fonts_packaged = fonts.count();
+    summary.font_bytes = fonts.bytes();
     let app_src = out_dir.join("app").join("src").join("main");
     let kotlin_dir = app_src.join("java").join("dev").join("mengine").join("player");
     let assets_dir = app_src.join("assets");
     std::fs::create_dir_all(&kotlin_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&assets_dir).map_err(|e| e.to_string())?;
 
-    stage_export_assets(project_dir, &assets_dir, &summary, &payload)?;
+    stage_export_assets(project_dir, &assets_dir, &summary, &payload, &scenes)?;
+    fonts.stage(&assets_dir)?;
 
     let project_name = project_dir
         .file_name()
@@ -90,14 +95,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     Ok((summary, manifest_path))
 }
 
-fn stage_export_assets(project: &Path, output: &Path, summary: &CookSummary, payload: &SpritePayload) -> Result<(), String> {
-    let scene_dir = payload.authored.scene_dir.as_path();
-    for sub in [scene_dir, Path::new("scripts")] {
-        let source = project.join(sub);
-        if source.is_dir() { copy_dir(&source, &output.join(sub))?; }
-    }
-    let startup = &payload.authored.startup;
-    if !startup.starts_with(scene_dir) { copy_asset_with_meta(&project.join(startup), &output.join(startup))?; }
+fn stage_export_assets(project: &Path, output: &Path, summary: &CookSummary, payload: &SpritePayload, scenes: &PackageScenes) -> Result<(), String> {
+    let scripts = project.join("scripts");
+    if scripts.is_dir() { copy_dir(&scripts, &output.join("scripts"))?; }
+    scenes.archive(project, output)?;
     payload.stage(project, output, summary)
 }
 

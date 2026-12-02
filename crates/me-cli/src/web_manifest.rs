@@ -1,24 +1,11 @@
 //! Scene selection and the browser package's ordered integrity index.
 
-use crate::{font_pack::FontPack, toolchain_check::{BINDINGS_JS, BINDINGS_WASM}, web_build::{Profile, WebBuildError}};
+use crate::{font_pack::FontPack, package_scenes::{SceneSettings, is_scene, read_scene}, toolchain_check::{BINDINGS_JS, BINDINGS_WASM}, web_build::{Profile, WebBuildError}};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_project::{ENGINE_VERSION, PROJECT_FILE, Project, ProjectManifest, SCHEMA_VERSION, contained_file, relative_path};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
-
-#[derive(Deserialize)]
-pub(crate) struct SceneSettings { #[serde(default)] pub(crate) scenes: Option<Vec<SceneSetting>> }
-
-#[derive(Deserialize)]
-pub(crate) struct SceneSetting {
-    guid: AssetGuid,
-    pub(crate) path: String,
-    #[serde(default = "enabled")]
-    pub(crate) enabled: bool,
-}
-
-fn enabled() -> bool { true }
 
 struct SelectedScene {
     path: PathBuf,
@@ -55,17 +42,18 @@ impl ScenePlan {
             project.script_entry = slash(&path);
         }
         let mut scenes = Vec::new();
+        let mut registry = None;
         match settings {
             Some(settings) => {
                 for entry in settings.into_iter().filter(|item| item.enabled) {
-                    scenes.push(checked_scene(root, Path::new(&entry.path), Some(entry.guid), Some(scenes.len() as u32))?);
+                    scenes.push(checked_scene(root, Path::new(&entry.path), Some(entry.guid), Some(scenes.len() as u32), &mut registry)?);
                 }
             }
             None => {
                 let value = Path::new(&project.startup_scene);
                 let legacy = me_project::asset_mount(root) == root && !root.join(value).exists();
                 let source = if legacy { value.strip_prefix("assets").unwrap_or(value) } else { value };
-                scenes.push(checked_scene(root, source, None, Some(0))?);
+                scenes.push(checked_scene(root, source, None, Some(0), &mut registry)?);
             }
         }
         let mut guids = BTreeSet::new();
@@ -79,7 +67,7 @@ impl ScenePlan {
         let startup = if let Some(request) = scene_override {
             let normalized = web_path(request)?;
             if !scenes.iter().any(|scene| scene.path == normalized) {
-                let scene = checked_scene(root, &normalized, None, None)?;
+                let scene = checked_scene(root, &normalized, None, None, &mut registry)?;
                 if !guids.insert(scene.guid) || !paths.insert(bundle_path(&scene.path)) {
                     return Err(WebBuildError::scene("SceneGuidMismatch", format!("duplicate override: {}", scene.path.display())));
                 }
@@ -92,7 +80,7 @@ impl ScenePlan {
         Ok(Self { project, scenes, startup })
     }
 
-    pub(crate) fn source_paths(&self) -> Vec<PathBuf> { self.scenes.iter().map(|scene| scene.path.clone()).collect() }
+    pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
     pub(crate) fn startup(&self) -> &Path { &self.startup }
     pub(crate) fn script_entry(&self) -> &str { &self.project.script_entry }
 
@@ -102,7 +90,11 @@ impl ScenePlan {
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
-            me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
+            if is_scene(&scene.path, ".mscene.bin") {
+                fs::copy(&source, &target).map_err(WebBuildError::io)?;
+            } else {
+                me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
+            }
             fs::write(AssetMeta::sidecar_path(&target), &scene.sidecar).map_err(WebBuildError::io)?;
             if profile == Profile::Debug && archived != scene.path {
                 let debug_source = stage.join(&scene.path);
@@ -166,7 +158,7 @@ impl ScenePlan {
     }
 }
 
-fn checked_scene(root: &Path, path: &Path, expected: Option<AssetGuid>, build_index: Option<u32>) -> Result<SelectedScene, WebBuildError> {
+fn checked_scene(root: &Path, path: &Path, expected: Option<AssetGuid>, build_index: Option<u32>, registry: &mut Option<me_scene::PrefabSourceRegistry>) -> Result<SelectedScene, WebBuildError> {
     let path = web_path(path)?;
     if !slash(&path).ends_with(".mscene.ron") && !slash(&path).ends_with(".mscene.bin") {
         return Err(WebBuildError::scene("SceneCorruptOrUnsupported", format!("unsupported scene archive: {}", path.display())));
@@ -178,8 +170,7 @@ fn checked_scene(root: &Path, path: &Path, expected: Option<AssetGuid>, build_in
     if meta.importer != ImporterKind::Scene || meta.guid.is_zero() || expected.is_some_and(|guid| guid != meta.guid) {
         return Err(WebBuildError::scene("SceneGuidMismatch", format!("unexpected scene sidecar identity: {}", path.display())));
     }
-    let asset = if path.extension().is_some_and(|ext| ext == "bin") { me_scene::load_scene_bin(&source) } else { me_scene::load_scene_ron(&source) }
-        .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
+    let asset = read_scene(root, &path, &source, registry).map_err(scene_error)?;
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
     Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar })
