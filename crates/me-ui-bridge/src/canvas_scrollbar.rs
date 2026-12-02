@@ -221,7 +221,7 @@ mod tests {
     use crate::{CanvasRuntime, CanvasViewport};
     use me_ecs::ParentEntity;
     use me_scene::{CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, GridLayout, LayoutGroupKind, RectMask2D,
-        RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiLayoutGroup};
+        RectTransform, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiImage, UiLayoutGroup};
 
     fn rect([x, y]: [f32; 2], size_delta: [f32; 2]) -> RectTransform {
         RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], anchored_position: [x, -y], size_delta, ..Default::default() }
