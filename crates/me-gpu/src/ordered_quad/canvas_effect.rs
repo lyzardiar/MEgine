@@ -1,8 +1,8 @@
 //! Per-target coverage atlas and separable square dilation for shared Canvas paint.
 
-use super::{OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, QuadBlend,
-    begin_quad_pass_with_debug, create_ordered_pipeline, draw_instances, trace_parts};
-use crate::quad_batch::{begin_quad_pass, quad_instances, quad_primitive};
+use super::{CanvasMaskStencil, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats,
+    QuadBlend, create_ordered_pipeline, draw_instances, trace_parts};
+use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_attachment, quad_instances, quad_primitive};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrientedClip, ProjectedQuad};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, UnitPolygonList, Vec3};
@@ -84,10 +84,7 @@ struct EffectPlan<'a> {
 
 impl<'a> EffectPlan<'a> {
     fn new(primitives: &'a [OrderedPrimitive], texture_limit: u32) -> Option<Self> {
-        let mut effects = primitives.iter().enumerate().filter_map(|(index, primitive)| match primitive {
-            OrderedPrimitive::CanvasEffect(effect) => Some((index, effect.as_ref())),
-            _ => None,
-        }).peekable();
+        let mut effects = primitives.iter().enumerate().filter_map(|(index, primitive)| primitive.effect().map(|(effect, _)| (index, effect))).peekable();
         effects.peek()?;
         let mut layouts = Vec::new();
         for width in [512, 1024, 2048, 4096, texture_limit].map(|width| width.min(texture_limit)) {
@@ -134,17 +131,17 @@ impl<'a> EffectPlan<'a> {
         let mut accepted = self.accepted.iter().peekable();
         let mut composed = Vec::with_capacity(primitives.len() + self.stats.color_layers as usize);
         for (index, primitive) in primitives.iter().enumerate() {
-            if !matches!(primitive, OrderedPrimitive::CanvasEffect(_)) {
+            let Some((_, stencil_ref)) = primitive.effect() else {
                 composed.push(primitive.clone());
                 continue;
-            }
+            };
             let Some(job) = accepted.next_if(|job| job.index == index) else { continue; };
             let effect = job.effect;
             if let Some(shadow) = &effect.shadow {
-                composed.push(OrderedPrimitive::Projected(shadow.clone().with_effect_atlas(job.edges, self.atlas.extent, false)));
+                composed.push(OrderedPrimitive::Projected(shadow.clone().with_effect_atlas(job.edges, self.atlas.extent, false)).with_stencil_depth(stencil_ref));
             }
             if let Some((outline, _)) = &effect.outline {
-                composed.push(OrderedPrimitive::Projected(outline.clone().with_effect_atlas(job.edges, self.atlas.extent, true)));
+                composed.push(OrderedPrimitive::Projected(outline.clone().with_effect_atlas(job.edges, self.atlas.extent, true)).with_stencil_depth(stencil_ref));
             }
         }
         composed
@@ -284,6 +281,15 @@ impl OrderedQuadRenderer {
     pub fn render_canvas_primitives(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>,
         lightmap: Option<&LightMap2D>, trace: Option<OrderedPassTrace<'_>>,
     ) -> (OrderedQuadStats, CanvasEffectStats) {
+        let stencil = CanvasMaskStencil::for_primitives(gpu, frame.target, frame.primitives, trace.is_some());
+        self.render_canvas_primitives_with_stencil(gpu, encoder, textures, frame, lightmap, stencil.as_ref(), trace)
+    }
+
+    /// Use the Canvas pass attachment also held by the caller for Frame Debugger inspection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_canvas_primitives_with_stencil(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable,
+        frame: OrderedPrimitivePass<'_>, lightmap: Option<&LightMap2D>, stencil: Option<&CanvasMaskStencil>, trace: Option<OrderedPassTrace<'_>>,
+    ) -> (OrderedQuadStats, CanvasEffectStats) {
         let plan = EffectPlan::new(frame.primitives, gpu.device.limits().max_texture_dimension_2d);
         let effects = plan.as_ref().map_or_else(CanvasEffectStats::default, |plan| plan.stats);
         let mut scratch = plan.as_ref().filter(|plan| plan.has_work()).map(|_| self.effect_scratch.lock().expect("Canvas scratch pool"));
@@ -296,16 +302,16 @@ impl OrderedQuadRenderer {
         });
         let composed = plan.as_ref().filter(|plan| plan.has_work()).map(|plan| plan.compose(frame.primitives));
         let primitives = composed.as_deref().unwrap_or(frame.primitives);
-        if primitives.iter().all(|item| matches!(item, OrderedPrimitive::CanvasEffect(_))) && frame.clear.is_none() {
+        if primitives.iter().all(|item| item.effect().is_some()) && frame.clear.is_none() {
             return (OrderedQuadStats::default(), effects);
         }
         let (label, writes, mut observer) = trace_parts(trace);
-        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
+        let mut pass = begin_quad_pass_with_attachment(encoder, frame.target, frame.clear, stencil.map(CanvasMaskStencil::attachment), label, writes);
         if primitives.is_empty() { return (OrderedQuadStats::default(), effects); }
         if observer.is_some() { pass.push_debug_group(label); }
         let normals = self.bind_shared_with_masks(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap, masks.as_ref());
         let mut stats = OrderedQuadStats::default();
-        self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, None, &mut observer);
+        self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, None, stencil.is_some(), &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         (stats, effects)
     }

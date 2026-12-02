@@ -5608,3 +5608,11 @@ FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-edit
 | CGE-06 | 关闭组样本、临时显存、效果层和 pass 均为零。压力组 3,830,912 样本，15,323,808 B，8 宿主旁路，原图 ROI 通过 | 同源 Release 按 120 帧预热、300 帧采样执行 CPU／GPU p95 和诊断去重门槛 |
 
 命令、退出码和二进制指纹见 `tmp/docs-artifacts/testing-batches/canvas-graphic-effects/task_6cb0982d/reproduce.md`。从本集成检出的同名证据目录读取 `debug-matrix-r1/debug-comparison.json` 与 `debug-matrix-r2/debug-comparison.json`。确认轮回执 SHA-256 为 `c2e08b5a67633b753601201931dfe10b7ca28e87ce3ac88f6cb08e09068f64db`。夹具复生成对比、35 对资产侧车、对账器正反例、WASM 类型检查、架构、暂存区资产配对及差异检查均完成，退出 0。同源 Release 以同一候选继续执行，保留图像模板遮罩判据和两轮 Debug 回执。
+
+## Canvas Stencil8 绘制与截断回放（`subtask_755687c3`）
+
+- 基于 `42cfd2c` 实现[图像遮罩规格](designs/canvas-image-mask.md) §2、§3.3、§7 的渲染侧契约。图元入口为 `crates/me-gpu/src/ordered_mask.rs` 的 `CanvasMask::new(projected_pieces, alpha_cutoff)?.pair(parent_depth, show_graphic)` 和 `ordered_quad/primitive.rs` 的 `OrderedPrimitive::with_stencil_depth(depth)`。共享 Canvas 将同一对边界插入子树前后，给宿主效果、同实体文本与后代颜色传入各自的只读深度。
+- `crates/me-render/src/frame_2d.rs` 在 Overlay、Camera、World 共享通道中按需清零 Stencil8。常规帧使用 `Discard`，调试帧使用 `Store`。Frame Debugger 以 `canvas_mask_push`、`canvas_mask_pop` 记录边界，通过 `InspectAttachmentKind::Stencil` 回放 `canvas_mask_stencil`。模板深度 0～8 映射为 0～255 的灰阶。
+- 局部命令为 `cargo check --locked --offline -p me-render --message-format=short` 和 `cargo test --locked --offline -q -p me-render --lib canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects -- --nocapture`。测试位于 `crates/me-render/src/frame_debugger/canvas_mask_tests.rs`，覆盖多页边界原子性、重叠分块、源 Alpha 阈值、八层回零、隐显、效果色层只读和无遮罩附件旁路。
+- **局部通过。** `me-gpu`、`me-render` 单包类型检查和架构门禁通过。AMD Radeon RX 6800 XT／Vulkan 无头定向测试 1 通过、0 失败，耗时 1.38 秒。Overlay、相机平面和旋转世界平面的常规捕获与末步回放颜色差均为 0 LSB。并行工作树覆盖共享缓存时，在 `crew-build` 队列内刷新本工作树的 `me-gpu/src/lib.rs` 与 `me-render/src/lib.rs` 时间戳后执行同一定向测试。
+- **待集成批次验证。** 共享 Canvas、Inspector、Frame Debugger 面板及夹具接线后，在同一候选上执行 IM-01～14、CGE-03 和 CGE-UE-06。主要联调风险为源图效果及同实体文本的模板深度、图集回退和双端冻结时的资源一致性。
