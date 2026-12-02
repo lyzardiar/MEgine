@@ -62,17 +62,17 @@ impl ParticleCollision2D {
 | 8 | `max_queries_per_step` | `u32` | `512` | 闭区间 `1..=65_536` | `"collision.max_queries_per_step"` | 越界报 `OutOfRange("[1, 65536]")` | 本发射器在单个固定步内允许发起的底层空间查询最大次数。 |
 
 `ParticleSystem2D::validate(&self)` 按声明序执行校验：
-1. 先依次校验既有字段（`duration` 至 `sprite_path`），既有非法输入的返回字段名与原因保持不变。
+1. 先按当前 `ParticleSystem2D::validate` 的原有顺序校验存量字段，含 `flipbook.validate()`。既有非法输入优先返回原字段名与原因，之后再校验碰撞字段。
 2. 无论 `collision.enabled` 取何值，均依次校验 `collision.radius_scale` 至 `collision.max_queries_per_step`。浮点字段先验 `is_finite()` 再验闭区间边界。
 3. 场景加载与快照恢复遇到手写越界参数时保留原始 `ParticleSystem2D` 供 Inspector 修复；运行时 `Emitter::sync` 标记 `ParticleDiagnostic2D::InvalidParameters(error)` 并停用该发射器，输出单次去重告警；显式保存场景与预制体实例化拒绝写出未修复的非法参数。
 
 ### 1.3 默认关闭零开销与场景归档兼容（`MSCENE12 ..= MSCENE{N} -> MSCENE{N+1}`）
 
 1. **默认关闭运行时零损耗**：
-   - `ParticleCollision2D::default().enabled == false`。当 `collision.enabled == false` 时，发射器在 `advance_particles` 外层直接走无碰撞积分循环：每固定步发起 `0` 次物理查询、执行 `0` 次逐粒子碰撞分支、执行 `0` 次 `Local <-> World` 碰撞矩阵往返映射，且不占用任何 PCG 出生随机槽位（槽位 `0..=5` 定义不变）。
-   - 在 `collision.enabled == false` 下，既有粒子夹具（`Main`、`Seed8`、`Blend`）的粒子浮点坐标、Quad 尺寸、颜色、`ordinal` 及五项基础统计与首版逐位一致。
+   - `ParticleCollision2D::default().enabled == false`。当 `collision.enabled == false` 时，发射器在 `advance_particles` 外层直接走无碰撞积分循环：每固定步发起 `0` 次物理查询、执行 `0` 次逐粒子碰撞分支、执行 `0` 次 `Local <-> World` 碰撞矩阵往返映射。碰撞占用零 PCG 槽，保留粒子出生采样槽位 `0..=5` 与序列帧随机起相槽位 `6`。
+   - 在 `collision.enabled == false` 下，以碰撞接入前的同配置候选为基线。既有粒子夹具（`Main`、`Seed8`、`Blend`）及序列帧随机起相的浮点坐标、Quad 尺寸、颜色、`ordinal`、可用帧索引与五项基础统计逐位一致。
 2. **场景归档升版与往返兼容**：
-   - 设功能合入时主线当前 `SCENE_SCHEMA_VERSION` 为 `N`（当前基线 `N = 16`）：在 `crates/me-scene/src/format/legacy/` 下新增 `v{N}.rs` 冻结版本 `N` 二进制布局并补齐 `ParticleCollision2D::default()`；保留 `MSCENE02 ..= MSCENE{N}` 全部历史解码路径；将 `SCENE_SCHEMA_VERSION` 升至 `N + 1` 并同步更新 `SCENE_BIN_MAGIC` 为 `b"MSCENE{N+1}"`。
+   - 设合入时主线版本为 `N`。校准基线 `746624d` 当前写 `MSCENE24`，合入前若有其他升版则按当时版本顺延。在 `crates/me-scene/src/format/legacy/` 冻结版本 `N` 的实际 RKYV 布局，历史记录补 `ParticleCollision2D::default()`。保留无前缀 v2 与全部已发布解码路径，验证 `MSCENE22` Canvas、`MSCENE23` 粒子序列帧、`MSCENE24` 相机各自字段保真。写出 `SCENE_SCHEMA_VERSION = N + 1` 及其对应二进制魔数。
    - 保存 `.mscene.ron` 时：若 `collision.is_default() == true` 则省略 `collision` 键；若用户修改了任意子字段（即使 `enabled == false`，如 `restitution == 0.8`），`is_default() == false` 完整写出 `collision` 块，重开不丢参。
 
 ---
@@ -83,19 +83,19 @@ impl ParticleCollision2D {
 
 在每个 `Stage::FixedUpdate` 子步（`dt = Time.fixed_step_seconds()`，默认 `1.0 / 60.0` 秒，合法域 `[0.0001, 0.25]` 秒）内，引擎严格按以下顺序执行：
 
-1. **`ScriptUpdate`（固定步脚本）**：执行脚本 `onFixedUpdate` 并刷新延迟命令，落定本步变换、刚体速度、碰撞体启用态、`SceneLayer` 及粒子参数变更。
-2. **`PhysicsFixedUpdate`（2D 物理步进）**：`step_physics_2d_system` 同步激活态 `RigidBody2D`、`Collider2D` 与 `TilemapCollider2D` 至 `PhysicsWorld2D`，步进动力学求解，将刚体新位姿写回 `LocalTransform`／`WorldTransform`，并刷新广相与窄相查询加速结构。
+1. **`ScriptFixedUpdate`（固定步脚本）**：在 `Stage::FixedUpdate` 内执行 `onFixedUpdate` 并应用本步命令。独立的 `Stage::ScriptUpdate` 对应可变帧脚本。
+2. **`PhysicsFixedUpdate`（2D 物理步进）**：`me-physics/src/lib.rs` 在此集合内调度 `world2d::step_physics_2d_system`。它在 `world2d/step.rs` 同步本步刚体、普通碰撞体及瓦片轮廓，推进 2D 物理并完成位姿写回。粒子读取该子步完成后的世界快照，对运动碰撞体也使用其快照位姿，扫掠期间几何视为静止。
 3. **发射器 `WorldTransform` 层级同步**：`ParticlePlugin2D` 在 `.after(PhysicsFixedUpdate)` 约束下运行 `propagate_transforms_system`，刷新所有发射器（含挂接在刚体或骨骼父节点下的子发射器）在当前子步的世界矩阵。
 4. **`particle_fixed_update_2d`（2D 粒子步进）**：
    - `runtime.sync` 按 `(hierarchy_order, entity.to_bits())` 升序同步全部发射器；
    - 只读借用 `Option<Res<PhysicsWorld2D>>`，调用 `simulation.step_with_collision` 分两阶段推进单步模拟：
      - **阶段 A（存量推进、连续扫掠与即时释放）**：清零会话当步查询计数 `session_queries_used = 0`，按发射器排序遍历，每个发射器清零当步计数后按存活粒子 `ordinal` 严格升序（使用 `Vec::retain_mut` 保序）执行：① `age_ticks += 1`，若 `age_ticks >= life_ticks` 则递增 `stats.expired` 并立即回收（`0` 次查询）；② 半隐式积分 `velocity += acceleration * dt`；③ 快路径直推或碰撞路径多段扫掠，若因 `lifetime_loss` 达到 `age_ticks >= life_ticks`，**当场回收粒子并同步递增 `stats.expired` 与 `stats.collision.killed_collision`，立即释放本发射器 `max_particles` 与全局 `MAX_PARTICLES_PER_SESSION_2D`（`262,144`）容量名额**；④ `is_finite` 校验。
      - **阶段 B（新粒子发射）**：按同一发射器顺序分配剩余容量（直接包含阶段 A 自然到期与碰撞消亡刚刚释放的名额），依次处理当步 Burst 与连续发射。新出生粒子 `age_ticks = 0`，**在出生当步不积分速度、不发生位移、不发起碰撞查询**，直接进入本帧渲染提取，下一固定步首次移动。
-   - `runtime.report_diagnostics()` 输出去重诊断日志。
+   - `runtime.report_diagnostics()` 输出去重诊断日志。场景接线显式将粒子步排在同子步的 `ScriptPhysicsEvents` 回调之前。回调中的配置／几何变更在下一子步进入粒子查询视图；此约束在已有场景调度层建立，无需 `me-vfx` 依赖脚本。
 
 ```mermaid
 flowchart TD
-    A["Stage::FixedUpdate 子步开始 (dt = fixed_dt)"] --> B["1. ScriptUpdate: 脚本固定步回调与命令刷新"]
+    A["Stage::FixedUpdate 子步开始 (dt = fixed_dt)"] --> B["1. ScriptFixedUpdate: 固定步回调与命令刷新"]
     B --> C["2. PhysicsFixedUpdate: 刚体与碰撞体同步 -> Rapier2D 步进与位姿写回"]
     C --> D["3. propagate_transforms_system: 刷新粒子发射器最新 WorldTransform"]
     D --> E["4. particle_fixed_update_2d: sync_inputs 按 (hierarchy_order, key) 排序"]
@@ -159,6 +159,8 @@ QueryFilter2D {
 | 挂载在发射器自身实体上的激活实心 `Collider2D` | `!= 0` | **命中** | `exclude_entity: None`，发射器自身 `SceneLayer` 不参与过滤。 |
 | 目标 `Collider2D.collision_mask == 0`，但目标 `SceneLayer` 被 `collides_with` 包含 | `!= 0` | **命中** | 单向查询仅检验 `owner.group & collides_with`，不受刚体对 `collision_mask` 影响。 |
 
+`Collider2D` 的单向接触策略属于刚体求解，粒子按现有空间查询语义对其有效实心几何从两侧扫掠。候选来自本步实际注册的 Collider `accepts_query` 过滤。没有物理资源或没有已注册实心几何时走空查询旁路；世界有实心几何但本掩码未命中时，实际发出的扫掠仍按一次计费。
+
 ### 2.4 单向只读物理隔离与动态变更规则
 
 1. **单向只读四不变量**：粒子系统仅持有 `&PhysicsWorld2D` 共享引用：① **零动力学反作用**（不对任何刚体施加力、冲量或力矩，不唤醒休眠刚体）；② **零物理事件与回调**（不写入 `PhysicsEvents2D`，不触发脚本 `onCollision*2D`／`onTrigger*2D`）；③ **材质参数单源**（完全由发射器 `restitution` 与 `dampen` 决定，忽略 `Collider2D` 摩擦／弹性及刚体表面速度）；④ **无粒子间互碰**（不在 `PhysicsWorld2D` 注册粒子句柄）。
@@ -210,9 +212,11 @@ QueryFilter2D {
 
 $$\mathcal{K}(h) = \Big(\text{order\_key}(\text{orders},\; h.\text{entity}),\; \text{sub\_key}(h),\; h.\text{handle}.\text{into\_raw\_parts}()\Big)$$
 
-1. **主键 `order_key`**：具 `HierarchyOrder(ord)` 的实体按 `(0u8, ord, entity.to_bits())` 升序排列，无 `HierarchyOrder` 的实体排后并按 `entity.to_bits()` 升序排列（对齐 `PhysicsWorld2D::raycast`）。
+1. **主键 `order_key`**：直接沿用 `events2d::order_key` 的 `(orders.get(entity).unwrap_or(u32::MAX), entity.to_bits())`。无记录与显式最大值同档，按实体键决胜。双端夹具给同距的不同实体明确且相异的 `HierarchyOrder`；报告以场景稳定实体 ID 或夹具内唯一名称关联，运行时 Entity 和 Rapier 句柄仅作进程内诊断。
 2. **次键 `sub_key`**：单体槽 `ColliderSlot::Single` 映射为 `(0u8, 0i32, 0i32, sub_shape_index: u32)`；瓦片分块槽 `ColliderSlot::Chunk([chunk_x, chunk_y])` 映射为 `(1u8, chunk_y, chunk_x, sub_shape_index: u32)`（分块坐标按 `(chunk_y, chunk_x)` 升序，后接 `Compound`／`Polyline` 子形状索引），使同实体跨块接缝决胜完全独立于 Rapier `ColliderSet` 历史增删顺序。
 3. **末键 `handle.into_raw_parts()`**：`(u32, u32)` 原始句柄升序兜底，构成严格反对称全序。
+
+`raycast_all` 已按实体压缩结果，现有 `raycast` 在由此生成的实体去重结果上挑选同距赢家。粒子新增的 `sweep_particle_2d` 从底层查询收集过滤后的原始命中，保留命中的注册槽和子形状直至同距决胜。注册槽使用 `world2d.rs` 的真实 `ColliderSlot` 绑定，同步更新、删除与重建元数据；Edit 快照沿用同一键规则。现有 `raycast`、`raycast_all`、`intersect_point` 及脚本查询的返回语义保持。无效、超出 `[0,L]` 的 TOI 先剔除；取全体有限候选的最早世界距离建立容差窗，随后从赢家读取 TOI 和法线。
 
 该机制同时保障两类核心几何场景的确定性闭式行为：
 - **平直跨格／跨块 `Tilemap` 接缝单次干净反射**：共面邻块 $C_L, C_R$ 在接缝处的外膨胀面光滑相接且内侧拼接竖边在 $10^{-6}$ 同距窗口内不可达（射线命中顶面或圆盘 $r_{\text{world}} > 10^{-5}$ 命中顶面膨胀线均返回一致顶面外法线 $\hat{n}$）；首段由 $\mathcal{K}(h)$ 唯一选定一块推进至表面外 $\varepsilon_{\text{skin}} = 10^{-4}$ 并使反射后法向速度 $v'_n = -\text{restitution}\cdot v_n \ge 0$，次段剩余扫掠全程与整个共面地面保持 $\ge 10^{-4}$ 正间隙，对邻块产生 **`0` 次误撞**。
@@ -226,7 +230,7 @@ $$\mathcal{K}(h) = \Big(\text{order\_key}(\text{orders},\; h.\text{entity}),\; \
    $$f = \operatorname{clamp}\!\left(\frac{d_{\text{hit}}}{L},\; 0.0,\; 1.0\right), \qquad t_{\text{hit}} = f \cdot t_{\text{rem}}, \qquad \vec{p}_{\text{contact}} = \vec{p} + \hat{d} \cdot d_{\text{hit}} + \hat{n} \cdot \varepsilon_{\text{skin}}$$
    令 $\vec{p} \leftarrow \vec{p}_{\text{contact}}$，递增 `collided_hits += 1` 并记录 `last_hit`。
 2. **寿命折损量化与消亡守恒**：当 `lifetime_loss > 0.0` 时，向上取整扣除至少 `1` tick：
-   $$\text{penalty\_ticks} = \max\!\big(1,\; \lceil \text{lifetime\_loss} \times \text{life\_ticks as f64} \rceil \text{ as u32}\big)$$
+   $$\text{penalty\_ticks} = \max\!\big(1,\; \lceil \operatorname{f64}(\text{lifetime\_loss}) \times \operatorname{f64}(\text{life\_ticks}) \rceil \text{ as u64}\big)$$
    $$\text{age\_ticks} \leftarrow \text{age\_ticks}.\text{saturating\_add}(\text{penalty\_ticks as u64})$$
    若 `age_ticks >= life_ticks`，同步递增 `stats.expired += 1` 与 `stats.collision.killed_collision += 1`（保持 `spawned == alive + expired` 不变量，其中 `killed_collision <= expired` 为碰撞致死子集），立即回收槽位并结束该粒子循环。
 3. **法向恢复与切向阻尼分解**：若粒子存活，计算 $v_n = \vec{v} \cdot \hat{n}$；仅当 $v_n < 0.0$ 时分解并更新速度：
@@ -295,6 +299,7 @@ while bounces < collision.max_bounces_per_step && t_rem > EPS_REM_TIME {
 计费铁律：
 - 仅当粒子通过全部零开销短路条件（`collision.enabled == true`、`collides_with != 0`、`query.has_active_colliders() == true`、未自然到期、非出生当步、且待扫掠位移 $L > 10^{-6}$）并实际调用 `query.sweep_particle_2d` 时，计 **`1` 次查询**（无论命中与否；反弹后若仍有 $b < \text{max\_bounces\_per\_step}$、$t_{\text{rem}} > 10^{-7}$ 且剩余位移 $L_{\text{rem}} > 10^{-6}$，验证反射路径畅通的二次扫掠同样计 **`1` 次查询**）。
 - 所有零开销短路必须在预算耗尽谓词求值之前执行，确保静止粒子、自然到期粒子与未开启碰撞的发射器绝不消耗预算、不计入跳过计数、不触发预算告警。
+- 单段广相候选遍历、同距复核与获胜零距命中的一次表面投影均归入该段费用。成功触顶但无后续待扫掠时，跳过／钳制计数保持零。反弹次数上限先结束子段，单独触达该上限时预算诊断保持原状态。
 
 ### 4.2 预算耗尽双分支降级与去重诊断契约
 
@@ -340,7 +345,7 @@ pub struct ParticleCollisionStats2D {
 ```
 
 离屏结构化日志遵循双行零破坏契约：
-1. **首行完全不变**：`Particle2D frame=<步数> emitter=<实体名> seed=<seed|none> requested=<u64> spawned=<u64> expired=<u64> dropped_capacity=<u64> alive=<usize> quads=<usize> first_ordinal=<u64|none> last_ordinal=<u64|none>` 保持原格式，确保既有 `particles-2d` 解析器零改动兼容。
+1. **首行完全不变**：`Particle2D frame=<步数> emitter=<实体名> seed=<seed|none> requested=<u64> spawned=<u64> expired=<u64> dropped_capacity=<u64> alive=<usize> quads=<usize> first_ordinal=<u64|none> last_ordinal=<u64|none>` 保持原格式及已有的可选 `frame_indices` 后缀，既有粒子与序列帧解析器继续读取同一语义。
 2. **次行碰撞诊断**：紧随其后输出独立碰撞统计行（浮点采用 `{:.4}` 且将 `-0.0` 归一化为 `0.0000`）：
    ```text
    Particle2DCollision frame=<步数> emitter=<实体名> enabled=<bool> step_queries=<u32> total_queries=<u64> step_hits=<u32> total_hits=<u64> step_killed=<u32> total_killed=<u64> step_skipped=<u32> total_skipped=<u64> step_clamped=<u32> total_clamped=<u64> hit_entities=<逗号分隔当步命中实体名|none> last_hit_point=<x,y|none> last_hit_normal=<nx,ny|none>
@@ -409,7 +414,7 @@ pub struct ParticleCollisionStats2D {
 6. **轨迹 T4b（有限半径圆扫掠跨分块 `Tilemap` 平直接缝单次反弹，场景 `TieAndCorner`）**
    - `SeamTilemap`：位置 `(3.0000, -2.5000, 0.0)`，`HierarchyOrder(41)`，挂载 `Tilemap`（`cell_size = [1.0, 1.0]`）与 `TilemapCollider2D`，在格子 `(-1, -1)`（分块 `[-1, -1]`，世界 `[2.0, 3.0] × [-3.5, -2.5]`）与格子 `(0, -1)`（分块 `[0, -1]`，世界 `[3.0, 4.0] × [-3.5, -2.5]`）放置 `SeamBlock.tile.ron`（占据屏幕 `u ∈ [200, 240], v ∈ [140, 160]`），在 `(3.0000, -2.5000)` 形成真实跨分块水平接缝。
    - `T4b_Emitter`：位置 `(2.6000, -2.0000, 0.0)`，`HierarchyOrder(40)`，`bursts = [(0.0, 1)]`，`direction_degrees = [315.0, 315.0]`，`start_speed = [84.852814, 84.852814]`（`v_0 = (+60.0000, -60.0000)`），`lifetime = [4.0/60.0; 2]`，`start_color = [0.0, 1.0, 0.0, 1.0]`（纯绿），`seed = Fixed(4)`。碰撞：`enabled = true, collides_with = 1 << 0, radius_scale = 0.5`（$r_{\text{world}} = 0.1000$），`restitution = 0.5, dampen = 0.2, lifetime_loss = 0.0, max_bounces_per_step = 2`。
-   - 闭式真值：`F2` 第 1 次圆扫掠在 `f = 0.40`（圆心 `(3.0000, -2.4000)`，底点正中跨块接缝 `(3.0000, -2.5000)`）按次键 `(chunk_y = -1, chunk_x = -1)` 唯一选定左分块顶面外法线 `(0.0000, +1.0000)`，推出至 `(3.0000, -2.3999)`，`v_1 = (+48.0000, +30.0000)`；第 2 次扫掠掠过右分块保持 `1e-4` 正间隙零误撞，终点精确为 **`(3.4800, -2.0999)`**（`queries = 2, hits = 1`）。
+   - 闭式真值：`F2` 第 1 次圆扫掠在 `f = 0.40`（圆心 `(3.0000, -2.4000)`，底点正中跨块接缝 `(3.0000, -2.5000)`）命中实际瓦片轮廓的顶面外法线 `(0.0000, +1.0000)`，推出至 `(3.0000, -2.3999)`，`v_1 = (+48.0000, +30.0000)`。第 2 次扫掠零误撞，终点为 **`(3.4800, -2.0999)`**（`queries = 2, hits = 1`）。若瓦片轮廓已连通，生产夹具只要求同一实体、顶面法线及一次反射；在几何单测中为同实体单独注入两条等距分块候选，验证左分块 `(chunk_y = -1, chunk_x = -1)` 获胜，逆序注入结果相同。
 
 7. **轨迹 T5、T5b 与 T6（每步采样预算耗尽降级与自动恢复 + 默认关闭零开销，场景 `BudgetAndRegression`）**
    - `T6_LegacyEmitter`：`HierarchyOrder(5)`（排在 `T5_Emitter` 之前，验证未开启碰撞的发射器消耗 `0` 次预算），位置 `(0.0000, -2.5000, 0.0)`，省略 `collision` 字段（缺省 `enabled = false`），`bursts = [(0.0, 1)]`，`direction_degrees = [0.0, 0.0]`，`start_speed = [60.0, 60.0]`，`lifetime = [4.0/60.0; 2]`，`start_color = [1.0, 1.0, 1.0, 1.0]`（纯白），`seed = Fixed(1)`。前方放置实心墙 `T6_SolidWall`（中心 `(0.5000, -2.5000, 0.0)`，`half_extents = [0.1000, 0.6000]`），`T6` 粒子在 `F2` 无视该墙直穿至 `(1.0000, -2.5000)`，全程 `queries = 0`。
@@ -545,3 +550,24 @@ foreach ($frame in 0, 1, 2, 3, 4, 5, 6, 10) {
     Capture-CollisionScene -SceneRelPath 'assets/particles-2d/scenes/Main.mscene.ron' -Tag 'LegacyMain' -Frame $frame
 }
 ```
+
+### 5.5 当前入口与可失败验收（`task_e3d053d3`）
+
+沿用同批「Inspector 与轨迹预览 UE」和「共享求解与编辑接线」两单。正式 Editor／Player 从同一集成提交冻结，交独立候选验收。实现沿用下列入口。
+
+| 路径 | 接线约束 |
+| --- | --- |
+| `crates/me-physics/src/queries2d.rs`、`world2d/step.rs` | 复用 `QueryFilter2D` 过滤和完成步的 Rapier 注册表。新增只读扫掠及命中表面投影，底层候选的槽信息供 §3.3 使用。 |
+| `crates/me-vfx/src/runtime.rs`、`simulation.rs` | `particle_fixed_update_2d` 在原 `.chain().after(PhysicsFixedUpdate)` 之后读查询世界。沿用已有 `step()` 的全发射器先回收后发射，以及 `retain_mut` 保序。碰撞开放后所有预算仍在单一共享模拟器结算。 |
+| `crates/me-editor/src/particle_preview.rs` | 顺序播放和 Scrub 都从同一代际、固定种子和配置调用共享内核，沿用快照重放入口。 |
+| `crates/me-player/src/presentation/particles.rs` | 原日志保持兼容，候选对账另读取共享模拟器的无舍入状态。为验收所需的命中序列开按需采集，常规运行统计无需常驻逐命中轨迹。 |
+
+| 验收项 | 失败条件及观测点 |
+| --- | --- |
+| 默认关闭（T6、§5.4） | 省略字段的场景保存重开仍无 `collision` 键，旧 BIN 补默认。开启物理并放置挡墙后 T6 的 F2 仍为 `(1,-2.5)`，查询与退化计数全零。对接入前同配置候选逐步比较基础统计及粒子／Quad 浮点位模式，含序列帧随机起相索引；任何变化或同宿主基线 RGBA 最大通道差非零即失败。 |
+| 扫掠、过滤和寿命（T1、T2、T3a、T4a／b） | T1 F2 穿墙或没有 `2` 查／`1` 命中即失败；T2 传感器或层外墙进入命中、致死未回收、替补粒子 F2 当步被查询均失败；T3a 零距推出多查、T4a 反弹上限追加未扫掠位移、T4b 接缝二次反射均失败。另验证第 31 位、零掩码、无查询资源、自然到期，以及分数寿命折损（例 `life_ticks=8`、`lifetime_loss=0.25` 每命中扣 2 tick）。 |
+| 同距决胜（T3b、T4b） | T3b 任意反转候选／注册顺序，F2 始终为 TieWall_A；在合成候选中，`earliest + 0.5e-6` 可由更小键胜出，`earliest + 1.5e-6` 即使键最小也必须排除。含中间候选 `earliest + 0.75e-6` 时窗口仍以全体最早值为锚。另验同实体分块／子形状决胜，顺序、赢家法线或安全落点偏离真值即失败。 |
+| 双层预算（T5、T5b） | F2 配额 4 时两粒反弹、两粒首段回退（`queries/hits/skipped/clamped=4/2/2/0`）；配额 3 时 `3/2/2/1`，`ord 1` 停在 `x=0.3999` 且 `vx=-30`。两场景分别用发射器上限与等额会话上限触发同一分支。用两个活动发射器验证全局配额按既定顺序耗用，并测会话上限 0 与关闭、静止、出生、自然到期的组合。查询越限、拒绝后误扣寿命、反弹后裸推、下一步未重置诊断均失败。T5 F3 四次查询刚好触顶，跳过和钳制仍为零。 |
+| 双端确定性（§5.1～5.4） | 固定种子、步骤数、候选和场景，Editor Play 实际固定步及 Player 均采样 F0～F5，同端复跑两次。以步号、发射器稳定身份、粒子 ordinal 比对存活记录，命中身份及顺序、基础／碰撞计数、年龄／寿命 tick、诊断及 Quad 顺序必须完全一致。同端两轮的有限浮点位模式一致，双端世界位置、速度和报告中命中点／法线的逐分量误差 `≤1e-4`。按 §5.3 查纯色与严格黑底点。以未舍入数据计算误差；§4.3 的四位小数摘要只作人读。缺帧、重复帧、字段缺失、非有限数或越差均使验证失败退出。 |
+
+§5.4 的命令负责生成隔离场景与捕获。验收驱动须实际执行上表的机器对账并在不符时返回非零，单有 PNG 或成功启动不能关闭用例。UE 单引用 §4.2～4.4 的诊断、预览与六要素恢复契约，沿用同一 T 系列真值。

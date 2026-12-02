@@ -148,6 +148,37 @@ mod tests {
     }
 
     #[test]
+    fn collision_toggle_restores_the_preconfigured_emitter_in_one_undo_and_redo() {
+        let mut world = World::new();
+        let mut initial = ParticleSystem2D::default();
+        initial.collision.collides_with = 1 << 31;
+        initial.collision.restitution = 0.8;
+        let emitter = world.spawn(initial.clone()).id();
+        let mut enabled = initial.clone();
+        enabled.collision.enabled = true;
+        let mut log = TransactionLog::default();
+
+        let apply = |settings| batch(vec![replace(emitter, settings)]);
+        assert_ne!(log.apply(&mut world, apply(enabled.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+        assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&enabled));
+
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&initial));
+        assert_eq!(log.apply(&mut world, apply(initial.clone())).unwrap().0, NOOP_TRANSACTION_ID);
+        let mut invalid = initial.clone();
+        invalid.collision.max_bounces_per_step = 0;
+        assert!(matches!(log.apply(&mut world, apply(invalid)),
+            Err(TxError::InvalidParticleSettings { source, .. }) if source.field == "collision.max_bounces_per_step"));
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&initial));
+        assert_eq!((log.undo_len(), log.redo_len()), (0, 1));
+
+        log.redo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(emitter), Some(&enabled));
+        assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+    }
+
+    #[test]
     fn repair_undo_restores_the_invalid_loaded_values() {
         let mut world = World::new();
         let emitter = world.spawn(ParticleSystem2D { duration: f64::NAN, rate_per_second: 100_001.0, ..Default::default() }).id();

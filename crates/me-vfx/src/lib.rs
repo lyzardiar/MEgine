@@ -1,6 +1,9 @@
 //! Author data shared by the 2D particle systems.
 
+pub mod collision;
 pub mod config;
+
+pub use collision::{DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D, ParticleCollision2D, ParticleCollisionHit2D, ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleCollisionTraceKind2D, ParticleMotionSample2D};
 pub mod flipbook;
 mod sampling;
 mod simulation;

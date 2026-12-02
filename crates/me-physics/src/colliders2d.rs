@@ -100,7 +100,7 @@ impl Geometry {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum ColliderSlot {
+pub enum ColliderSlot {
     Single,
     Chunk([i32; 2]),
 }

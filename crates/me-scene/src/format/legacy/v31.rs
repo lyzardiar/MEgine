@@ -1,10 +1,12 @@
-//! Frozen MSCENE31 layout from 42cfd2c.
+//! Frozen Canvas effects (MSCENE31) and image mask (MSCENE32) layouts.
+
+use super::v14::particle_v23::ParticleV23;
 
 use crate::format::*;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
 
 #[derive(Archive, Deserialize, Serialize)]
-struct EntityV31 {
+struct EntityV31<M> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -47,7 +49,7 @@ struct EntityV31 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV23>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -70,21 +72,35 @@ struct EntityV31 {
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
+    // MSCENE31 had no mask field. Unit adds no archived bytes.
+    ui_mask: M,
 }
 
 #[derive(Archive, Deserialize, Serialize)]
-struct SceneV31 {
+struct SceneV31<M> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV31>,
+    entities: Vec<EntityV31<M>>,
 }
 
-pub(in crate::format) fn decode_bin_v31(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV31, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+pub(in crate::format) fn decode_bin_v31_canvas(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<()>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if scene.schema_version != 31 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset {
+    let encoded = rkyv::to_bytes::<Error>(&scene).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE31 Canvas layout".into())); }
+    Ok(into_current(scene, |()| None))
+}
+
+pub(in crate::format) fn decode_bin_v32(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let scene = rkyv::from_bytes::<SceneV31<Option<SerializedUiMask>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 32 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    Ok(into_current(scene, |mask| mask))
+}
+
+fn into_current<M>(scene: SceneV31<M>, mask: impl Fn(M) -> Option<SerializedUiMask>) -> SceneAsset {
+    SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
             stable_id: row.stable_id,
@@ -125,7 +141,7 @@ pub(in crate::format) fn decode_bin_v31(payload: &[u8]) -> Result<SceneAsset, Sc
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into),
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle,
@@ -147,7 +163,7 @@ pub(in crate::format) fn decode_bin_v31(payload: &[u8]) -> Result<SceneAsset, Sc
             prefab_link: row.prefab_link,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_mask: None,
+            ui_mask: mask(row.ui_mask),
         }).collect(),
-    })
+    }
 }

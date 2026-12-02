@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
-use me_app::{App, PhysicsFixedUpdate, Plugin, Stage, Time};
+use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
 use me_ecs::propagate_transforms_system;
-use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, World, WorldTransform};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 
+use me_physics::PhysicsWorld2D;
 use crate::ParticleSystem2D;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
@@ -18,7 +19,7 @@ impl Plugin for ParticlePlugin2D {
     fn name(&self) -> &'static str { "me.vfx.particle_2d" }
 
     fn build(&self, app: &mut App) {
-        app.add_systems(Stage::FixedUpdate, (propagate_transforms_system.run_if(any_with_component::<ParticleSystem2D>), particle_fixed_update_2d)
+        app.add_systems(Stage::FixedUpdate, (propagate_transforms_system.run_if(any_with_component::<ParticleSystem2D>), particle_fixed_update_2d.in_set(ParticleFixedUpdate2D))
             .chain().after(PhysicsFixedUpdate).run_if(resource_exists::<ParticleRuntime2D>));
     }
 }
@@ -28,6 +29,7 @@ impl Plugin for ParticlePlugin2D {
 pub struct ParticleRuntime2D {
     simulation: ParticleSimulation2D,
     reported: HashMap<u64, ParticleDiagnostic2D>,
+    budget_reported: HashMap<u64, u64>,
 }
 
 impl ParticleRuntime2D {
@@ -46,8 +48,15 @@ impl ParticleRuntime2D {
 
     fn report_diagnostics(&mut self) {
         let simulation = &self.simulation;
+        self.budget_reported.retain(|key, generation| simulation.emitter(*key).and_then(|emitter| emitter.session_generation) == Some(*generation));
         self.reported.retain(|key, _| simulation.emitter(*key).is_some_and(|emitter| emitter.diagnostic.is_some()));
         for emitter in simulation.emitters() {
+            if emitter.diagnostic == Some(&ParticleDiagnostic2D::CollisionBudgetExhausted) {
+                if let Some(generation) = emitter.session_generation && self.budget_reported.insert(emitter.key, generation) != Some(generation) {
+                    tracing::warn!(entity = emitter.key, diagnostic = %ParticleDiagnostic2D::CollisionBudgetExhausted, "ParticleSystem2D");
+                }
+                continue;
+            }
             if let Some(diagnostic) = emitter.diagnostic
                 && self.reported.get(&emitter.key) != Some(diagnostic)
             {
@@ -62,7 +71,7 @@ impl ParticleRuntime2D {
 pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), InvalidParticleFixedStep2D> {
     reset_particle_simulation_2d(world);
     let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
-    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new() });
+    world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
     world.run_system_once(|mut runtime: ResMut<ParticleRuntime2D>, emitters: EmitterQuery, hierarchy: SceneHierarchy| {
         runtime.sync(&emitters, &hierarchy);
         runtime.report_diagnostics();
@@ -74,9 +83,9 @@ pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), Invali
 pub fn reset_particle_simulation_2d(world: &mut World) { world.remove_resource::<ParticleRuntime2D>(); }
 
 /// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
-pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy) {
+pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>) {
     let Some(mut runtime) = runtime else { return };
     runtime.sync(&emitters, &hierarchy);
-    runtime.simulation.step();
+    if let Some(physics) = physics { runtime.simulation.step_with_collision(&*physics); } else { runtime.simulation.step(); }
     runtime.report_diagnostics();
 }

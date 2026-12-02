@@ -19,7 +19,7 @@ use std::sync::Arc;
 const MAX_REPORTED_PARTICLE_FRAMES: usize = 64;
 
 /// Statistics and the submitted sampling count for one emitter in a prepared frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleEmitterDrawStats2D {
     pub entity: Entity,
     pub frame: u64,

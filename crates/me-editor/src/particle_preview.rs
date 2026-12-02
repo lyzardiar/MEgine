@@ -2,6 +2,7 @@
 
 use me_base::Mat4;
 use me_ecs::Entity;
+use me_physics::ParticleQuerySnapshot2D;
 use me_vfx::{ParticleQuad2D, ParticleSeed, ParticleSimulation2D, ParticleStats2D, ParticleSystem2D};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -12,6 +13,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod input;
 #[path = "particle_preview_scene.rs"]
 mod scene;
+#[path = "particle_preview_collision_overlay.rs"]
+pub(crate) mod collision_overlay;
 #[path = "particle_preview_ui.rs"]
 pub(crate) mod ui;
 #[cfg(test)]
@@ -89,6 +92,8 @@ struct Replay {
 #[derive(Default)]
 pub(crate) struct ParticlePreview {
     target: Option<Target>,
+    collision_query: Option<ParticleQuerySnapshot2D>,
+    refresh_after_stop: bool,
     completed: Option<Rc<CompletedFrame>>,
     mode: Playback,
     suspended: bool,
@@ -117,6 +122,7 @@ impl ParticlePreview {
             next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
         });
         let resume = flipbook_edit.then(|| self.seed().map(|seed| (self.axis_frame(), seed))).flatten();
+        let contacts = self.input.contacts;
         let details_open = flipbook_edit && self.input.details_open;
         let invalid_settings = std::mem::take(&mut self.invalid_settings);
         self.reset();
@@ -124,6 +130,7 @@ impl ParticlePreview {
         self.axis_end = target.as_ref().filter(|target| target.error.is_none()).map_or(1, Target::initial_end);
         self.target = target;
         self.input.details_open = details_open;
+        self.input.contacts = contacts;
         if let Some((frame, seed)) = resume { self.seek(frame, || seed); }
     }
 
@@ -140,7 +147,11 @@ impl ParticlePreview {
             target.entity = entity;
         }
         self.invalid_settings = self.invalid_settings.drain().filter_map(|(entity, reason)| ids.get(&entity.to_bits()).map(|&mapped| (mapped, reason))).collect();
+        if let Some(frame) = self.completed.as_mut().and_then(Rc::get_mut) {
+            frame.simulation.remap_collision_entities(|entity| ids.get(&entity.to_bits()).copied().unwrap_or(entity));
+        }
         self.suspended = false;
+        self.refresh_after_stop = true;
         self.stop_clock();
     }
 
@@ -200,7 +211,7 @@ impl ParticlePreview {
     fn fixed_step(&mut self) {
         // Dragging pauses playback, leaving its retained snapshot immutable.
         let completed = Rc::get_mut(self.completed.as_mut().unwrap()).expect("exclusive live preview");
-        completed.simulation.step();
+        scene::step(&mut completed.simulation, self.collision_query.as_ref());
         completed.quads.take();
         completed.frame += 1;
         let frame = completed.frame;
@@ -218,6 +229,19 @@ impl ParticlePreview {
         frame.quads.take();
         frame.frame = 0;
         self.mode = Playback::Paused;
+    }
+
+    pub(crate) fn reset_clock(&mut self) { self.stop_clock(); }
+
+    pub(crate) fn disabled_colliders(&self) -> usize { self.collision_query.as_ref().map_or(0, ParticleQuerySnapshot2D::disabled_colliders) }
+
+    pub(crate) fn collision_layers(&self) -> Option<me_physics::ParticleCollisionLayers2D> {
+        self.collision_query.as_ref().map(|snapshot| snapshot.queries().particle_collision_layers_2d())
+    }
+
+    pub(crate) fn collision_budget(&self) -> Option<(me_vfx::ParticleCollisionStats2D, u32, u32)> {
+        let sim = &self.completed.as_ref()?.simulation;
+        Some((sim.stats(scene::EMITTER)?.collision, sim.step_collision_queries_used(), sim.max_collision_queries_per_step()))
     }
 
     fn stop_clock(&mut self) {
@@ -261,7 +285,7 @@ impl ParticlePreview {
         let deadline = Instant::now() + REPLAY_TIME_PER_UPDATE;
         for _ in 0..max_steps {
             if replay.simulated == replay.target { break; }
-            replay.simulation.step();
+            scene::step(&mut replay.simulation, self.collision_query.as_ref());
             replay.simulated += 1;
             if Instant::now() >= deadline { break; }
         }

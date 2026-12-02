@@ -33,7 +33,7 @@ impl GameFrame {
             .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-            .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D);
+            .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
 
@@ -60,6 +60,8 @@ impl GameFrame {
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+        me_vfx::initialize_particle_simulation_2d(&mut app.world)
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?;
 
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         let sprites = super::sprites::load(&mut app.world, &mut renderer, vfs, mounted_paths)?;

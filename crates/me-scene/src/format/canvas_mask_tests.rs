@@ -34,7 +34,7 @@ fn canvas_mask_reads_original_v30_and_v31_and_defaults_old_ron() {
     expected.entities[1].ui_shadow = Some(UiShadow { enabled: false, offset: [-7.0, 12.0], ..Default::default() });
     expected.entities[1].ui_outline = Some(UiOutline { width: 3.5, ..Default::default() });
     assert_eq!(binary::decode_scene_bin(v31).unwrap(), expected);
-    assert_eq!(expected.schema_version, 32);
+    assert_eq!(expected.schema_version, SCENE_SCHEMA_VERSION);
     assert!(!ron::to_string(&expected).unwrap().contains("ui_mask"));
 
     let legacy_canvas = decode_scene_ron(LEGACY_CANVAS).unwrap();
@@ -45,6 +45,32 @@ fn canvas_mask_reads_original_v30_and_v31_and_defaults_old_ron() {
 }
 
 #[test]
+fn canvas_mask_reads_particle_writer_v31_with_all_collision_fields() {
+    let bytes = include_bytes!("fixtures/particle_collision_v31.bin");
+    assert_eq!(&bytes[..8], b"MSCENE31");
+    let scene = binary::decode_scene_bin(bytes).unwrap();
+    let authored = decode_scene_ron(include_str!("../../../../assets/particles-2d-collision/scenes/SweepAndFilter.mscene.ron")).unwrap();
+    assert_eq!(scene, authored);
+    for (id, layers, radius, loss) in [(10, u32::MAX, 0.5, 0.0), (20, 2, 0.0, 1.0)] {
+        let emitter = scene.entities.iter().find(|entity| entity.stable_id == id).unwrap();
+        assert_eq!(emitter.particle_system_2d.as_ref().unwrap().collision, me_vfx::ParticleCollision2D {
+            enabled: true, collides_with: layers, radius_scale: radius, restitution: 0.5, dampen: 0.0,
+            lifetime_loss: loss, max_bounces_per_step: 2, max_queries_per_step: 64,
+        });
+    }
+    assert!(scene.entities.iter().all(|entity| entity.ui_shadow.is_none() && entity.ui_outline.is_none() && entity.ui_mask.is_none()));
+}
+
+#[test]
+fn canvas_mask_reads_original_v32_without_collision() {
+    let bytes = include_bytes!("fixtures/canvas_mask_v32.bin");
+    assert_eq!(&bytes[..8], b"MSCENE32");
+    let mut expected = decode_scene_ron(V30_RON).unwrap();
+    expected.entities[1].ui_mask = Some(UiMask { enabled: false, show_mask_graphic: false, alpha_cutoff: 0.625 });
+    assert_eq!(binary::decode_scene_bin(bytes).unwrap(), expected);
+}
+
+#[test]
 fn canvas_mask_roundtrips_new_scene_and_prefab_without_normalizing_author_values() {
     assert_eq!(MAX_UI_MASK_DEPTH, 8);
     assert_eq!(ron::from_str::<SerializedUiMask>("()").unwrap(), UiMask { enabled: true, show_mask_graphic: true, alpha_cutoff: 0.05 });
@@ -52,15 +78,23 @@ fn canvas_mask_roundtrips_new_scene_and_prefab_without_normalizing_author_values
     let mut log = TransactionLog::default();
     let (mask, _) = mask_subtree(&mut world, &mut log);
     log.apply(&mut world, batch(vec![edit(mask, Some(AUTHORED_MASK))])).unwrap();
+    let shadow = UiShadow { offset: [-7.0, 12.0], ..Default::default() };
+    let outline = UiOutline { width: 3.5, ..Default::default() };
+    let particle = SerializedParticleSystem2D { collision: me_vfx::ParticleCollision2D { enabled: true, collides_with: 2,
+        restitution: 0.25, max_queries_per_step: 64, ..Default::default() }, ..Default::default() };
+    world.entity_mut(mask).insert((shadow, outline, particle.clone()));
     let scene = capture_scene_document(&mut world, "Canvas mask");
     let id = scene_record_id(&world, mask).unwrap();
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE32");
+    assert_eq!(&bytes[..8], b"MSCENE33");
     let decoded = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(decoded, scene);
     assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
     let restored = restore_scene_snapshot(&mut world, &decoded)[&id];
     assert_eq!(world.get::<UiMask>(restored), Some(&AUTHORED_MASK));
+    assert_eq!(world.get::<UiShadow>(restored), Some(&shadow));
+    assert_eq!(world.get::<UiOutline>(restored), Some(&outline));
+    assert_eq!(world.get::<SerializedParticleSystem2D>(restored), Some(&particle));
     assert!(world.get::<UiImage>(restored).is_some());
     let prefab = crate::capture_prefab_subtree(&mut world, restored).unwrap().prefab;
     let decoded_prefab = crate::upgrade_prefab(ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap()).unwrap();

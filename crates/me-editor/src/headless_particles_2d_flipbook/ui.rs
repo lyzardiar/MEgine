@@ -140,13 +140,13 @@ impl Editor {
 
     pub(super) fn seek(&mut self, frame: u64) -> Result {
         let now = Instant::now();
-        particle_preview::sync(&mut self.state, &self.app, now);
+        particle_preview::sync(&mut self.state, &mut self.app, now);
         self.click("ParticlePreviewFrame")?;
         let text = frame.to_string();
         let key = match frame { 0 => KeyCode::Digit0, 1 => KeyCode::Digit1, 2 => KeyCode::Digit2, 3 => KeyCode::Digit3, 4 => KeyCode::Digit4, _ => return Err("unsupported fixture seek".into()) };
         self.key(key, ModifiersState::empty(), Some(&text));
         self.key(KeyCode::Enter, ModifiersState::empty(), None);
-        for _ in 0..8 { particle_preview::sync(&mut self.state, &self.app, now); }
+        for _ in 0..8 { particle_preview::sync(&mut self.state, &mut self.app, now); }
         require(self.state.particle_preview.frame() == frame && self.state.particle_preview.playback() == Playback::Paused, format!("preview seek did not reach Paused · F{frame}"))
     }
 
@@ -172,16 +172,16 @@ impl Editor {
         self.open(&path)?;
         self.select("Cycle2Loop_Emitter")?;
         let now = Instant::now();
-        particle_preview::sync(&mut self.state, &self.app, now);
+        particle_preview::sync(&mut self.state, &mut self.app, now);
         self.click("ParticlePreviewPlay")?;
-        particle_preview::sync(&mut self.state, &self.app, now);
-        particle_preview::sync(&mut self.state, &self.app, now + Duration::from_millis(51));
+        particle_preview::sync(&mut self.state, &mut self.app, now);
+        particle_preview::sync(&mut self.state, &mut self.app, now + Duration::from_millis(51));
         self.click("ParticlePreviewPlay")?;
         let f3 = self.preview_snapshot()?;
         require(f3.0 == 3 && f3.1 == Some(7) && f3.2 == [(0, Some(2))] && self.state.particle_preview.playback() == Playback::Paused, "Pause did not freeze F3")?;
         self.click("ParticlePreviewDetails")?;
         require(has(&self.tree(), "ParticlePreview::Frames"), "expanded Details did not expose the painter-order readout")?;
-        particle_preview::sync(&mut self.state, &self.app, now + Duration::from_secs(1));
+        particle_preview::sync(&mut self.state, &mut self.app, now + Duration::from_secs(1));
         require(self.preview_snapshot()? == f3, "paused redraw changed F3")?;
         self.click("ParticlePreviewStep")?;
         let f4 = self.preview_snapshot()?;
