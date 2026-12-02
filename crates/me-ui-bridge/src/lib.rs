@@ -23,6 +23,8 @@ mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
 mod canvas_inline_sprites;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_inline_sprite_replay;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;

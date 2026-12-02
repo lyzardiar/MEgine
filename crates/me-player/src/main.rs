@@ -10,6 +10,7 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod headless_inline_sprites;
 mod headless_screen_reader;
 mod legacy_scene;
 mod canvas_events;
@@ -427,6 +428,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = headless_inline_sprites::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CanvasInlineSpriteVerificationFailed", error));
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
         let output = args.get(index + 1).filter(|output| !output.to_string_lossy().starts_with("--"));
         if !args.iter().any(|arg| arg == "--nographics") || output.is_none() {

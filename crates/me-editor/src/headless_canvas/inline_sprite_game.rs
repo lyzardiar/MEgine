@@ -1,8 +1,5 @@
 //! Replays the published inline Sprite matrix through the offscreen Editor Game host.
 
-mod observe;
-mod resources;
-
 use super::{VerifyResult, copy_fixture};
 use crate::{compositor::EditorCompositor, state::{EditorState, FocusPanel, GameAspect}};
 use me_app::App;
@@ -10,47 +7,14 @@ use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_platform::MouseButton;
 use me_scene::{RectTransform, UiText};
 use me_ui::{UiRect, pointer::PointerAction};
-use serde::Deserialize;
+use me_ui_bridge::canvas_inline_sprite_replay::{Step, Truth, digest, number, observe, require, resources, string};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc, time::Instant};
+use std::{fs, path::Path, sync::Arc, time::Instant};
 
 const FLAG: &str = "--verify-inline-sprite-game";
 const FIXTURE: &str = "assets/canvas-text-inline-sprites";
 const FONTS: &str = "assets/canvas-font-assets";
 const REPORT: &str = "editor-game-raw.json";
-const TARGET: &str = "ProbeText";
-
-#[derive(Deserialize)]
-struct Truth {
-    profiles: BTreeMap<String, Profile>,
-    cases: BTreeMap<String, Case>,
-}
-
-#[derive(Deserialize)]
-struct Profile {
-    sizes: Vec<[u32; 2]>,
-    pixel_tolerance: u8,
-}
-
-#[derive(Deserialize)]
-struct Case {
-    scene: String,
-    steps: Vec<Step>,
-}
-
-#[derive(Deserialize)]
-struct Step {
-    name: String,
-    scene: Option<String>,
-    environment: Option<String>,
-    resource_chain: Option<String>,
-    #[serde(default)]
-    reset_scene: bool,
-    actions: Vec<Vec<Value>>,
-    expect: Map<String, Value>,
-    same_frame_as: Option<String>,
-}
-
 pub(super) fn run(args: &[String], index: usize) -> bool {
     let result = (|| -> VerifyResult {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
@@ -161,7 +125,7 @@ impl Replay {
             let pack = if dir == "assets/Sprites" { FIXTURE } else { FONTS };
             copy_fixture(&repository.join(pack).join(dir), &root.join(dir))?;
         }
-        let assets = resources::Assets::new(root)?;
+        let assets = resources::Assets::new(root, true)?;
         let texture_limit = gpu.device.limits().max_texture_dimension_2d;
         let project = me_project::Project::open(root)?;
         let scene_path = project.scene(Some(Path::new(&filename)), me_project::Role::Editor, true)?.absolute;
@@ -190,7 +154,7 @@ impl Replay {
         fs::create_dir_all(&evidence)?;
         let log_start = self.editor.state.console_logs.len();
         let button_clicks_before = if step.reset_scene {
-            let button = observe::entity(&self.editor, "ProbeButton").ok_or("missing reset branch parent button")?;
+            let button = observe::entity(&self.editor.app.world, "ProbeButton").ok_or("missing reset branch parent button")?;
             let clicks = self.editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().click_count(button);
             require(clicks == 0, "parent button count was not reset before input")?;
             Some(clicks)
@@ -204,8 +168,9 @@ impl Replay {
         let frame_path = output.join(&frame);
         image.save(&frame_path)?;
         editor.state.log_canvas_diagnostics(&mut editor.app);
-        let mut observation = observe::frame(editor, &mut self.a11y)?;
-        let (events, trace) = observe::events(editor, log_start)?;
+        require(editor.app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().is_some_and(|view| view.id == 2), "missing production Game Canvas frame")?;
+        let mut observation = observe::frame(&editor.app.world, &mut self.a11y)?;
+        let (events, trace) = observe::events(editor.state.console_logs.iter().skip(log_start).map(|entry| entry.message.as_str()))?;
         observation.insert("frame".into(), json!(frame));
         observation.insert("frame_blake3".into(), json!(digest(&frame_path)?));
         observation.insert("events".into(), json!(events));
@@ -215,7 +180,7 @@ impl Replay {
         observation.insert("session".into(), json!(self.stage.path().file_name()));
         observation.insert("resource_chain".into(), json!(step.resource_chain));
         let logged = diagnostics.since(diagnostic_start);
-        if let Some(resource) = self.assets.observe(editor, self.stage.path(), &relative, output, &logged, step.resource_chain.is_some())? {
+        if let Some(resource) = self.assets.observe(&editor.app.world, self.stage.path(), &relative, output, &logged, step.resource_chain.is_some(), "Editor Game")? {
             observation.insert("resource_state".into(), json!(resource.state));
             observation.insert("diagnostics".into(), json!(resource.statuses));
             observation.insert("resource".into(), resource.evidence);
@@ -249,11 +214,11 @@ impl Replay {
                 if kind != "press" { editor.state.route_game_pointer(&mut editor.app, self.view, point, PointerAction::Release(left)); }
             }
             [kind, target, width, height] if kind == "set_rect_size" => {
-                let target = observe::entity(editor, string(target)?).ok_or("missing rect target")?;
+                let target = observe::entity(&editor.app.world, string(target)?).ok_or("missing rect target")?;
                 editor.app.world.get_mut::<RectTransform>(target).ok_or("missing RectTransform")?.size_delta = [number(width)?, number(height)?];
             }
             [kind, target, key, alt] if kind == "set_alt" => {
-                let target = observe::entity(editor, string(target)?).ok_or("missing alt target")?;
+                let target = observe::entity(&editor.app.world, string(target)?).ok_or("missing alt target")?;
                 let mut text = editor.app.world.get_mut::<UiText>(target).ok_or("missing UiText")?;
                 let key = string(key)?;
                 text.inline_sprite_bindings.iter_mut().find(|binding| binding.key == key).ok_or("missing inline Sprite binding")?.alt = string(alt)?.into();
@@ -289,11 +254,6 @@ fn compare(output: &Path, actual: &Map<String, Value>, step: &Step, earlier: &Ma
     }
     Ok(())
 }
-
-fn string(value: &Value) -> Result<&str, Box<dyn std::error::Error>> { value.as_str().ok_or_else(|| format!("expected text, got {value}").into()) }
-fn number(value: &Value) -> Result<f32, Box<dyn std::error::Error>> { value.as_f64().map(|number| number as f32).ok_or_else(|| format!("expected number, got {value}").into()) }
-fn require(ok: bool, message: impl Into<String>) -> VerifyResult { if ok { Ok(()) } else { Err(message.into().into()) } }
-fn digest(path: &Path) -> std::io::Result<String> { Ok(blake3::hash(&fs::read(path)?).to_hex().to_string()) }
 
 #[cfg(test)]
 #[test]
