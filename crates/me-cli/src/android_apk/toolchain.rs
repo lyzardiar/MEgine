@@ -128,7 +128,7 @@ fn ndk(sdk: &Path, abis: &[AndroidAbi]) -> Result<(PathBuf, PathBuf)> {
         other => return Err(missing("AndroidNdkMissing", format!("unsupported NDK host {other}"), HINT)),
     };
     let llvm = ndk.join("toolchains/llvm/prebuilt").join(host);
-    for tool in ["clang", "llvm-readelf", "llvm-ar"] {
+    for tool in ["clang", "llvm-readelf", "llvm-ar", "llvm-strip"] {
         require_file(&executable(&llvm.join("bin"), tool), "AndroidNdkMissing", HINT)?;
     }
     for abi in abis {

@@ -24,7 +24,9 @@ pub(super) fn build(tools: &AndroidToolchain, abis: &[AndroidAbi], profile: Andr
         run(&mut cargo, 5, "AndroidCargoBuildFailed", CARGO_HINT)?;
         let artifact = tools.target.join(triple).join(profile.name()).join(PLAYER_LIB);
         let player = directory.join(PLAYER_LIB);
-        fs::copy(&artifact, &player).map_err(|error| AndroidBuildError::new(5, "AndroidCargoBuildFailed", format!("{}: {error}", artifact.display()), CARGO_HINT))?;
+        // Keep debugging information in Cargo's artifact while shipping a deployable APK copy.
+        let strip = executable(&tools.llvm.join("bin"), "llvm-strip");
+        run(command(strip).arg("--strip-debug").arg("-o").arg(&player).arg(&artifact), 5, "AndroidNativeStripFailed", ELF_HINT)?;
         let (info, needs_cxx) = inspect(tools, abi, &player)?;
         libraries.push(info);
         if needs_cxx {

@@ -68,7 +68,7 @@ impl Fixture {
         controller.current_state = "Entry".into();
         controller.states = [("Entry", None), ("Reached", Some(reached)), ("Dormant", Some(dormant))].into_iter()
             .map(|(name, motion_2d)| { let mut state = prototype.clone(); state.name = name.into(); state.motion_2d = motion_2d; state }).collect();
-        controller.transitions = vec![AnimatorTransition { from_state: "Any State".into(), to_state: "Reached".into(), duration: 0.0,
+        controller.transitions = vec![AnimatorTransition { from_state: "Any State".into(), to_state: "Reached".into(), duration: 0.0, blend_2d: Default::default(),
             has_exit_time: false, exit_time: 0.0, condition: None }];
         let controller = fixture.asset(CONTROLLER, &ron::to_string(&controller).unwrap(), ImporterKind::AnimatorController);
         let mut scene: SceneAsset = ron::from_str(r#"(schema_version: 12, name: "Payload", entities: [(
