@@ -72,9 +72,8 @@ pub(crate) fn locate(state: &mut EditorState, reference: &InlineSpriteRef) -> Re
     let parent = source.path.parent().ok_or_else(|| format!("{} has no Project folder", source.relative))?.to_owned();
     let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
     let has_slice = source.meta.sprite.mode == SpriteMode::Multiple && slice_by_id(&source.meta.sprite.slices, key.slice_id).is_some();
-    if !state.asset_index.iter().any(|asset| asset.path == source.path) || (has_slice && !state.project_slice_is_current(&source.path, key)) {
-        state.refresh_assets();
-    }
+    let cached_slice = state.project_sprite_sources.get(&source.path).is_some_and(|known| known.guid == key.guid && slice_by_id(&known.slices, key.slice_id).is_some());
+    if !state.asset_index.iter().any(|asset| asset.path == source.path) || has_slice != cached_slice { state.refresh_assets(); }
     state.project_search.clear();
     state.open_folder(parent);
     state.selected_asset = Some(source.path.clone());
@@ -217,6 +216,7 @@ mod tests {
         locate(&mut state, &reference).unwrap();
         assert_eq!(state.selected_asset.as_ref(), Some(&moved));
         assert_eq!(state.project_sprite_slice, 0);
+        assert!(entries(&state).iter().all(|choice| choice.reference.path != MOVED || choice.reference.slice_id != 1));
 
         fs::remove_file(&moved).unwrap();
         fs::remove_file(AssetMeta::sidecar_path(&moved)).unwrap();
