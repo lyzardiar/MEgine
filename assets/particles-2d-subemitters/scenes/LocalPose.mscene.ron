@@ -1,0 +1,31 @@
+(
+    schema_version: 33, name: "LocalPose", entities: [
+        (stable_id: 1, name: "MainCamera", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true))),
+        (stable_id: 10, name: "Parent", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 10,
+            translation: (0.0, 0.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_2d: Some((
+                simulation_space: World, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 1)], max_particles: 8,
+                direction_degrees: (0.0, 0.0), start_speed: (60.0, 60.0), lifetime: (0.03333333333333333, 0.03333333333333333),
+                start_size: (0.4, 0.4), start_color: (1.0, 0.5, 0.0, 1.0),
+                seed: Fixed(11), light_mode: Unlit, play_on_awake: true,
+                collision: (enabled: true, collides_with: 1, radius_scale: 0.0, restitution: 1.0, dampen: 0.0, lifetime_loss: 0.5, max_bounces_per_step: 2, max_queries_per_step: 64),
+                sub_emitters: (on_collision: Some((target: Entity(42), count: 1))),
+            ))),
+        (stable_id: 90, name: "Wall90", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 90,
+            translation: (0.625, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.125, 0.25)), is_sensor: false))),
+        (stable_id: 42, name: "Target42", tag: "", active: true, layer: 0, parent_id: None, sibling_index: 42,
+            translation: (10.0, 10.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (-2.0, 0.5, 1.0),
+            particle_system_2d: Some((
+                simulation_space: Local, shape: Point, acceleration: (0.0, 0.0),
+                rate_per_second: 0.0, looping: false, duration: 1.0, bursts: [(time_seconds: 0.0, count: 7)], max_particles: 8,
+                direction_degrees: (0.0, 0.0), start_speed: (0.0, 0.0), lifetime: (0.016666666666666666, 0.016666666666666666),
+                start_size: (0.4, 0.4), start_color: (0.0, 1.0, 1.0, 1.0),
+                seed: Fixed(37), light_mode: Unlit, play_on_awake: true,
+                trigger_only: true,
+            ))),
+    ],
+)
