@@ -5455,3 +5455,30 @@ Editor 对开发 Player Horizon／Windows 包 Horizon／Player Pulse 的最高�
 - 以 `0a0a2c7` 汇合 `462fb9f` 与 `e6a6a9b`。旧基线使用 `origin/codex/subtask-13aea16e-legacy` 的 `613c6a3`。`headless_canvas{.rs,/legacy_composite.rs}` 在构建取证树时固定 Play／载入耗时、Console 时间和两种机器路径，保留完整 1600×900 RGBA 复合帧及事件语义。用 `scripts/verify-canvas-editor-legacy.py` 重算原冻结 PNG，原始八组失败，退出 1。修正后的两次自复抓与两次跨版本共 64 项比较全部零差，退出 0。
 - `headless_font_assets{.rs,/formal.rs,/formal/truth.rs}` 对正式 FA 场景执行生产发布和事务。两档均记录 TTC Face 1→0 的首发布帧（130→100 px）、调序一笔事务和单步 Undo（40→50→40 px）、`A龘B` 退格后索引 1 与 Stop 恢复、Latin 移除／恢复帧（纪元 2／3），以及宽体首发布帧（150×50→180×75）。半写和重复通知保持像素与纪元。`docs/designs/canvas-font-assets.md` 的 FA-07 宽度已同步为批准的 180 px。
 - 集成 Debug Editor 单包构建退出 0，验证程序使用 16 MiB Windows 主线程栈。复跑 `--nographics --verify-canvas-editor <out>` 和 `--nographics --verify-canvas-font-assets <out> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收宽体>`。原夹具和引用闭包未改动。候选交 `task_4bbc6c87` 固定同源 Release 复跑两条入口及受影响回归。[命令、退出码与指纹](../tmp/docs-artifacts/testing-batches/canvas-font-assets/task_07beb6da/receipt.json)
+### Canvas 项目字体 Release、双端与独立包验收（task_4bbc6c87）
+
+- 签收含实现与夹具的干净候选 `0a0a2c7c670d8d5e90d8d95d6f2d7340b31484b7`，祖先 `15de481`、远端和 `task_47d99a79` 夹具回执 SHA-256 已核对。通过共享 `target/` 执行 `cargo build --locked --release -p me-editor -p me-player -p me-cli --message-format=short`，构建和三端 `--engine-info` 均退出 `0`。Windows x64 产物在 `target/canvas-font-release-0a0a2c7/bin`，Editor SHA-256 `5ef60a6cb4b6d25206487a1f2e9bfa3ae806fe86fe8b3f670c6a2d115a789f1a`，Player `22d2412f3118bc8a5956f7c8c88d478b19fe5fc11c0c4683cc76ef17f97fc17c`，CLI `0275d49e9539221819b2907b4fac297dd90104c7c00723f0b7554b9f0a11bbb9`。
+- FA-01～07 固定状态实测通过。两档各 9 项 RON 真值通过，FA-05 六步 Player 输入回放通过，六种变异各两档共 12 对 Editor／Player 全帧零差。85 px 约束下，FA-03 首选 150×50，FA-07 宽体按获批真值为 180×75。失效序列中的隔离缺失状态实测顺延，恢复副本复测通过。通用 Editor 无头输入、导入与发布探针退出 `0`，含真实半写延期及同帧 epoch、布局、光标与像素更新。正式 Main 场景的动态首发布帧、FA-04 调序后的实际 Undo、FA-05 的 Editor Stop 回放仍缺直接取证。
+- FA-08 Windows 独立包的两档均从空 CWD 正常启动，各 9 项通过，与 Editor Game RGBA 最大差均为 `0`。包内 Player 与冻结文件 SHA-256 相同，四字体／五字面及侧车、工程设置均匹配。主夹具及独立闭包的 Windows／WebGPU 清单通过。同一冻结 CLI 的隔离闭包补验退出 `0`，覆盖工程设置、非激活记录 41、Prefab 独占记录 99 和游离字体排除。限制嵌入和缺失资产在两目标均准确退出 `1`（`FontEmbeddingRestricted`、`FileMissing`），无半成品。Web 包实际缺少 `pkg/me_web_player_bg.wasm`，首帧 VFS 未验证。
+- 旧档读取与写盘定向检查通过。跨包 21 项通过，生成器 1 项按标记忽略，沿用夹具签收。架构和侧车检查通过。与干净的功能前 `746624d` 同工具链 Release 基线对账，Player 旧两场景两档共 4 对帧零差。Editor／Player 合计 31 对中 23 对零差，旧 Editor MVP 8 对复合抓帧超差，最大 215 LSB。相同程序自比也出现差异，重复检查 8 项仍超差，当前证据尚不能归因于字体渲染。旧档源目录指纹完整且无自动字体设置文件。FA-08 总体未放行。
+- 实际命令、源码与产物指纹、退出码、FA 逐项结果和独立重算在 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/release-0a0a2c7/`。汇总 `receipt.json` SHA-256 `7c63616a5435d11a864c702e2287f22761e0b65349aad0a699e81f334c5f9a1e`。保留 QA 首次真值引用处理、闭包工作目录和参数错误的退出 `1` 记录，闭包隔离补跑通过。保留跨包初次共享缓存失效退出 `101`，刷新隔离树已变更源码的时间戳后相同测试通过。保持 `task_fdf19896` 的放行条件。
+
+### Canvas 字体旧 Editor 与正式动态证据复验（task_4bbc6c87）
+
+- 从干净的修正候选 `ef9ce8a6b7a50d8bf3d7c576b5ebe0e70244adda` 与配套旧基线 `613c6a333a1b78c6f2a00c22fa2d991698e116e5`，分别使用共享 `target/` 执行 `cargo build --locked --release -p me-editor --message-format=short`。两次构建与两个 `--engine-info` 均退出 `0`。冻结 Editor 为 `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。旧基线目录为 `target/canvas-font-editor-release-613c6a3/bin`，Editor SHA-256 `68b889c853a3365a19f8fa3672daa6427ec81349a3e097204d6e610492067447`。
+- 在 AMD Radeon RX 6800 XT／Vulkan 上，各候选两次执行 `crew-build -- <冻结 Editor> --nographics --verify-canvas-editor <输出>`。四次均退出 `0`，每次 16 帧。实际 `scripts/verify-canvas-editor-legacy.py` 对账退出 `0`，1600×900 RGBA 的 16 组、64 次复抓或跨基线比较全部 0 LSB，每组四帧 PNG SHA-256 相同。保留原八组超差、最大 215 LSB 和退出 `1` 回执。
+- 修正 Editor 的 `--nographics --verify-canvas-font-assets <输出> --fa-dynamics --project assets/canvas-font-assets --wide-font <已签收的宽体>` 退出 `0`，独立校验也退出 `0`。两档共 10 例、34 帧、86 个像素探针通过。FA-02 TTC 首发布帧、FA-04 调序与 Undo、FA-05 输入与 Stop、FA-06 失效顺延和恢复、FA-07 半写延期及 150×50 到 180×75 的首发布帧均按真值通过，源工程指纹一致。
+- Player、CLI、共享渲染、夹具与锁文件未变，构建工具链和配置与 `0a0a2c7` 匹配。复算原冻结程序和 469 份留档，复用已签收的固定状态、两档 Windows 独立包、旧档、字体闭包、打包负例和 WebGPU 清单。证据根 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/retest-ef9ce8a/` 记录实际命令、各退出码和指纹。汇总退出 `0`，`receipt.json` SHA-256 `23130b5913ac00da3ad533d396f9858d1ed08789f002fbac208b88c44220779c`。
+- 桌面修正门禁已通过。已查到 Web 启动和挂载组件提交、Debug 原始 WASM 及合成驱动回执，生产导出包的实际 Web Canvas 帧 0 报告和 PNG 尚缺。FA-08 Web 首帧结论未验证，`task_fdf19896` 整体移交条件仍待 `task_8c24640e` 的生产证据。
+
+### FA-08 生产 Web 首帧补验签收（task_4bbc6c87）
+
+接续 `e5008f6` 桌面门禁，签收 `task_8c24640e` 的同源 Release WebGPU 候选 `85ae498` 以及已推送台账 `c370012`。生产无头 Edge 两档帧 0 和四项故障注入均通过，浏览器驱动退出 `0`。四字体／侧车／设置的 BLAKE3 与 `0a0a2c7` 原清单一致。独立 Windows WGP-05 四组和受影响 PBR 五组均 0 LSB。回执 `tmp/docs-artifacts/testing-batches/webgpu-player/task_8c24640e/receipt.json` SHA-256 `c60b85cdf51fd521886d05d1fe203bc68f38be30fc34c0e6bad1e150ca230adb`。
+
+FA-08 Web 首帧门禁结案，`task_fdf19896` 复用原签收桌面 Editor `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，已复算 SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`。
+
+### Canvas 字体 FA-01～08 整单复审（task_4bbc6c87）
+
+复核 `0a0a2c7` 固定状态及 Windows 包、`ef9ce8a` 桌面动态与旧像素修正、`85ae498` 生产 Web 首帧。核对三条源码树、构建配置、冻结产物和留存证据。原八组旧 Editor 超差及退出 `1` 证据保留。整单复审退出 `0`，逐项行文本、度量、矩形、诊断、动态发布帧和浏览器两档帧 0／四项故障收录于 `tmp/docs-artifacts/testing-batches/canvas-font-assets/task_4bbc6c87/final-review/receipt.json`，SHA-256 `6503f2b0008a39ff146d5523301e0a5ee9dba01efa542cc38186958735369400`。
+
+FA-01～08 放行。原生走查 `task_fdf19896` 复用 `target/canvas-font-editor-release-ef9ce8a/bin/me-editor.exe`，SHA-256 `6137aa608709c9f96fa68e0aba26e54267a8a1af17676d8f79ce688d19835cb8`，本轮复算一致，`--engine-info` 退出 `0`。
