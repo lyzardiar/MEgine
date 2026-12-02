@@ -16,6 +16,10 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 
 差异检查和 20 个变更 Rust 文件的语法解析均退出 `0`。定向测试使用共享 `target/`，原始输出写入 `tmp/docs-artifacts/canvas-aspect-ratio-fitter/subtask_081d552d/run.log`。
 
+- 实现 `499f5a2bae2a7ba3eb47a3b647a17c53694ce1c8` 的 `me-editor` 定向输入回放 **2 通过、0 失败、退出 0**，273 项按过滤器跳过。实测值域宽 `184 px`、高至少 `24 px`，模式中心和箭头命中，边外点无编辑动作。五种模式均经键盘与指针确认。非法比例保持原作者值和历史，Play 内确认后 Stop 恢复组件、Rect 和撤销深度。主工作区同路径归档了日志，SHA-256 `37d5ab22a3c64277931fd80caf55775ab36a51a45f96104a1822dbc0942f7383`。
+- Scene 子单 `b9d6d42` 集成同一实现并运行 `cargo check -p me-editor --tests --message-format=short`，退出 `0`。已核验的日志副本位于同一产物目录的 `scene-integrated-check.log`，SHA-256 `5d48ff6faa92627e9e830c0426b77bc2e4fc2725e6ed7888f0d7349fafd142fd`。Git 架构和资产完整性门禁均通过。
+- 相对作者父分支 `230530b` 和基线 `9f9bfa4` 的试合入均退出 `0`。运行时父分支 `4d9cc9c` 与共享求解器各自新增了 `crates/me-ui-bridge/src/canvas_content_fit/aspect_math.rs`，`git merge-tree --write-tree 4d9cc9c 499f5a2` 退出 `1`。`task_296d0358` 合流时须统一该文件，双端 QA 使用统一后的运行时。
+
 ## 待批次验证
 
 `task_75bf3361` 复用同帧反馈接入 Scene Rect Tool。`task_52e180ed` 使用同提交 Release Editor／Player 跑 AR-01～08。`task_54419eec` 复用冻结 Editor 候选完成 AR-UE-01～04 离屏画面与热区验收。
