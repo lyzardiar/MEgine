@@ -6402,6 +6402,13 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - CGE 双端 30 对全帧最大 RGBA 差为 0 LSB，分项 121/123 通过。三组 Frame Debugger 报告仅 Push／Pop 写模板，隐藏组效果层数为 0，`mask_hidden`／`mask_control` 两端两档全帧相同。**P1 CGE-UE-06** 原版 `--compare` 退出 1，`mask_shown` 两档的双端探针实测红色 `[255,0,0,255]`，旧真值为黑色 `[0,0,0,255]`。坐标为 320×180 的 (44,46) 和 1280×720 的 (178,186)。只关闭 Shadow 的隔离对照四点均为黑色，定位为遮罩源在父深度绘制的投影。按系统 §2.1／§7 复核旧探针预期，原真值维持原样。
 - 历史确认轮原始 20 条失败明细未在可读存档中找到，本轮保留原汇总以及可复现的新断言结果，验收门禁保持失败。实际命令、退出码、证据路径和逐项结果见同一证据目录的 `receipt.json`、`im-result.json` 和 `cge-result.json`。候选可供定位，`task_0400124b` 的正式放行条件仍须满足。
 
+### f926fc8 同源 Release 复验
+
+- **本轮可执行遮罩范围通过。** `f926fc8` 与已冻结的 `6da5723` 仅相差本台账，均为干净检出。复算 Cargo.lock、Rust／Cargo 1.100.1、Windows x64 MSVC Release 配置、双端 SHA-256 和 `--engine-info`，复用同一次受管构建产物。候选及两端路径登记在 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/f926fc8/candidate.json`，SHA-256 `fab6e520d43a420ddf3f2d6b88b185f78c3c0449b67fff50a9bcb71a76fb893c`。`ef9d952` 首轮失败和通过回执原样保留。
+- IM 的 Editor 离屏入口退出 0，10/10；逐步输入和透视命中 31/31，21 步均匹配。两端各 17 Click／2 Cancel。Step 15 为 Wheel，Step 16 为 Host，Step 17 切换到 960×540。grouped／split 均为零点击、一次 Host Cancel。1280×720／960×540 的 Main 和 WorldTilt 四对全帧最大差为 0 LSB，五份旧 BIN 读取和 IM-12 模板截断通过。
+- CGE-03／CGE-UE-06 的 124 条当前断言通过。320×180／1280×720 共 30 对全帧最大差为 0 LSB，两档 MaskShown 的投影探针在两端均为红，独立关闭 Shadow 后均为黑。分主体层数两档均为 `0／0／0／1`，依次对应 ZeroFill、EmptyText、ZeroGroupImage、ZeroParameters。六组截断均为 Push／Pop 独占模板写入，效果写入零，Pop 无颜色变化，隐藏源 Push 无颜色变化。
+- 当前 `--compare` 的 CGE-UE-06 判定通过。原版全组命令退出 1，记录的其他分组缺少本单范围外的观测。历史 20 条的原始索引仍缺失，按 `task_18023c95` 恢复了三种遮罩显隐／对照、孔径、隐藏颜色及模板零写入的断言范围，当前复验均通过。另保留 `task_caf3f237` 与 `task_b6c4a67f` 定向回执。实际命令、退出码、镜像与截断指纹及同一 Editor 的 `task_0400124b` 交接见该目录 `receipt.json`。
+
 ## Canvas 读屏共享语义与 Windows 宿主集成（`task_06544e33`）
 
 - 合流范围为 `crates/me-ui-bridge`、`crates/me-editor`、`crates/me-player`、`Cargo.lock` 和 [Canvas 读屏规格](designs/canvas-screen-reader.md)。四类 Overlay 控件共享语义、焦点和动作通道。Windows Player 挂窗口根，Editor Game Play 挂现有 Game 分支。合流补足控件重新显现后的 ID 稳定性、旧授权失效以及 Editor 离屏回放的语义先发阶段。
