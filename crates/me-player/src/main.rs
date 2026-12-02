@@ -395,7 +395,11 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     let redraw = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_) | WindowEvent::Occluded(false));
                     #[cfg(windows)]
                     let focus_lost = matches!(event, WindowEvent::Focused(false));
-                    self.canvas_input.handle(window, canvas, &mut self.app, event);
+                    if let Err(err) = self.canvas_input.handle(window, canvas, &mut self.app, event) {
+                        self.error = Some(err);
+                        event_loop.exit();
+                        return;
+                    }
                     #[cfg(windows)]
                     if focus_lost && let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
                     if redraw { window.request_redraw(); }

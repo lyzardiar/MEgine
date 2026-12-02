@@ -75,11 +75,10 @@ impl PlayerCanvas {
     pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
     {
-        let focus_lost = events.iter().any(|event| matches!(event, CanvasEvent::FocusLost));
-        if focus_lost { self.focus_lost(app); }
         self.sample_time = self.sample_time.wrapping_add(1);
         let time = self.sample_time;
         let mut refresh = false;
+        let mut focus_lost = false;
         for event in events {
             match event {
                 CanvasEvent::Resize(width, height) => {
@@ -125,10 +124,16 @@ impl PlayerCanvas {
                 CanvasEvent::GamepadButton(button, pressed) => self.input.gamepad_button(button, pressed),
                 CanvasEvent::GamepadStick(axes) => self.input.gamepad_stick(axes),
                 CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
-                CanvasEvent::FocusLost => unreachable!(),
+                CanvasEvent::FocusLost => {
+                    self.focus_lost(app);
+                    focus_lost = true;
+                }
             }
         }
-        if focus_lost { return Ok(None); }
+        if focus_lost {
+            if refresh { self.refresh(app); }
+            return Ok(None);
+        }
         let input = self.input.nav_input(dt, pads, clipboard);
         let (output, previous) = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let previous = canvas.focused_input().or_else(|| canvas.focused_entity());
@@ -273,6 +278,41 @@ mod tests {
 
     fn top_left(size_delta: [f32; 2], anchored_position: [f32; 2]) -> RectTransform {
         RectTransform { anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta, anchored_position, ..Default::default() }
+    }
+
+    #[test]
+    fn focus_lost_discards_queued_and_late_text_and_keys_but_applies_geometry() {
+        use me_scene::UiInputField;
+        use me_ui_bridge::canvas_replay::parse_event_script;
+
+        let mut app = crate::build_app(Path::new("."), None, None).unwrap();
+        let root = app.world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, ..Default::default() })).id();
+        let field = app.world.spawn((ParentEntity(root), top_left([100.0, 40.0], [0.0; 2]), UiInputField { text: "kept".into(), ..Default::default() })).id();
+        let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+        canvas.refresh(&mut app);
+        let replay = |canvas: &mut PlayerCanvas, app: &mut App, script| {
+            for events in parse_event_script(script, Path::new("focus-loss.ron")).unwrap() {
+                canvas.apply_frame(app, events, 0.0, &[], None).unwrap();
+            }
+        };
+        replay(&mut canvas, &mut app, r#"[Frame([Press(30,20), Release(30,20)]), ImePreedit("old",None)]"#);
+        assert!(app.world.resource::<CanvasRuntime>().input_is_composing());
+        let source = r#"[Frame([ImeCommit("before"), Text("queued"), KeyDown(A), FocusLost, ImeCommit("after"), Text("late"), KeyDown(Enter), Resize(320,200)])]"#;
+        let mut events = parse_event_script(source, Path::new("focus-loss.ron")).unwrap().pop().unwrap();
+        events.push(CanvasEvent::Dpi(1.5));
+        canvas.apply_frame(&mut app, events, 0.0, &[], None).unwrap();
+
+        let runtime = app.world.resource::<CanvasRuntime>();
+        assert_eq!(runtime.focused_input(), None);
+        assert!(!runtime.input_is_composing());
+        assert_eq!(runtime.input_history(&app.world, field).value_changed, 0);
+        assert_eq!(app.world.get::<UiInputField>(field).unwrap().text, "kept");
+        assert_eq!(canvas.target_size(), [320, 200]);
+        assert_eq!(runtime.frame().view().unwrap().viewport.dpi_scale, 1.5);
+        let game = &app.world.resource::<GameInputState>().keyboard_pointer;
+        assert_eq!(game.keys_down().count(), 0);
+        assert_eq!(game.keys_just_pressed().count(), 0);
+        assert!(game.typed_chars.is_empty() && game.ime.committed.is_empty());
     }
 
     #[test]
