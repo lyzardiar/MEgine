@@ -6,7 +6,7 @@ use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_platform::{GamepadButton, GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
-use me_ui_bridge::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasRuntime};
+use me_ui_bridge::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput, CanvasRuntime};
 use winit::keyboard::KeyCode as NativeKey;
 use winit::window::Window;
 
@@ -82,21 +82,29 @@ impl EditorState {
     pub(crate) fn flush_game_input(&mut self, app: &mut App) { self.flush_game_input_frame(app, 0.0, &[], None); }
 
     pub(crate) fn flush_game_input_frame(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<(&Window, [f32; 2])>) {
+        self.flush_game_input_frame_with(app, dt, pads, window, |_, _, _, _| {});
+    }
+
+    pub(crate) fn flush_game_input_frame_with(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<(&Window, [f32; 2])>,
+        dispatch: impl FnOnce(&Self, &mut CanvasRuntime, &mut me_ecs::World, &CanvasNavOutput),
+    ) {
         self.game_input.gamepads.clear();
         self.game_input.gamepads.extend_from_slice(pads);
         self.flush_game_pointer(app);
-        self.publish_game_input(app, dt, self.game_captured(), window);
+        self.publish_game_input(app, dt, self.game_captured(), window, dispatch);
     }
 
     pub(crate) fn flush_game_step(&mut self, app: &mut App, dt: f32) {
         self.flush_game_pointer(app);
         let captured = self.game_capture_owned() && !self.tools.frame_dbg.frozen(2);
         if captured { set_nav_paused(app, false); }
-        self.publish_game_input(app, dt, captured, None);
+        self.publish_game_input(app, dt, captured, None, |_, _, _, _| {});
         if captured { set_nav_paused(app, true); }
     }
 
-    fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>) {
+    fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>,
+        dispatch: impl FnOnce(&Self, &mut CanvasRuntime, &mut me_ecs::World, &CanvasNavOutput),
+    ) {
         let mut snapshot = GameInputState::default();
         let mut ime_request = CanvasImeRequest::default();
         if captured {
@@ -107,7 +115,9 @@ impl EditorState {
             {
                 input.clipboard = window.and_then(|(window, _)| me_platform::clipboard::read(window));
             }
-            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.route_nav_input(world, &input));
+            let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
+                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
+            });
             self.log_canvas_diagnostics(app);
             for click in output.clicks.iter().copied() { self.log_canvas_click(app, click); }
             if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
@@ -130,6 +140,10 @@ impl EditorState {
                 ime_request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
                 snapshot = self.game_input.filtered_snapshot(&output.consumption);
             }
+        } else {
+            let mut output = CanvasNavOutput::default();
+            output.consumption.blocked = true;
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| dispatch(self, &mut canvas, world, &output));
         }
         if !self.game_capture_owned() || !captured {
             if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() { *input = Default::default(); }

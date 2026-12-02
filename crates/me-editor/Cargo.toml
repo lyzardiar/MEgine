@@ -7,6 +7,7 @@ authors.workspace = true
 description = "MEngine v2 Layer-5 pure-Rust native editor built 100% on dogfooded me-ui, zero-copy multi-viewport me-gpu, unified TransactionLog, and built-in me-agent Copilot"
 
 [dependencies]
+accesskit.workspace = true
 me-project.workspace = true
 me-base.workspace = true
 me-vfx.workspace = true
@@ -36,4 +37,5 @@ winit.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+accesskit_winit = { version = "=0.34.2", default-features = false, features = ["rwh_06"] }
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
