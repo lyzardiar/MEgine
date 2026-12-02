@@ -11,6 +11,8 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 - `scripts/generate-sprite-mask-2d-fixture.py` 与 `assets/sprite-mask-2d/assets/scenes/` 对齐 `lower/upper` 归档字段。夹具 `check` 确认 25 个文件与生成结果逐字节相同，7 例每档 99 探针。资产侧车检查 59 项，缺失、未跟踪和错误均为 0。
 - 前一集成提交 `661e998` 的场景格式测试通过 156 项，覆盖旧 BIN、作者字段往返和七个验收场景读取。离屏命令 `cargo test --locked --offline -q -p me-render --lib --message-format=short -- sprite_mask canvas_stencil8 world_mask_stable` 通过 5 项，含闭区间、同序、透明孔、镜像、图集换页与失效恢复、Light2D／Canvas 隔离。旧采样回放末步与常规帧最大通道差为 0。后续合流的渲染代码、依赖和图集夹具一致，沿用离屏结果。日志见 `tmp/docs-artifacts/sprite-mask-2d/task_3820c1dd/`。
 - `661e998` 的 `cargo test --locked --offline -q -p me-cli --bin me-cli --message-format=short -- world_mask_sprites_stage_scene_and_prefab_atlases_and_source_slices` 通过 1 项，验证场景和 Prefab 都可以从包内按稳定身份读取图集页和源切片。
+- 最终实现 `7c25769` 用 `cargo test --locked --offline -q -p me-scene --lib --message-format=short -- format:: --test-threads=1` 复验 161 项，退出 0。含 `MSCENE35` 多边形及子发射器迁移、`MSCENE36` 往返和正式读取器加载七个验收场景。
+- Editor／Player／CLI 单包范围快检退出 0。常规快检曾读取旧依赖元数据，使用共享 `target/` 以包级配置重建受影响元数据后通过。复现为 `cargo check --locked --offline -q -p me-editor -p me-player -p me-cli --message-format=short --config profile.dev.package.me-render.opt-level=1 --config profile.dev.package.me-scene.opt-level=1 --config profile.dev.package.me-physics.opt-level=1`。最终日志为 `hosts-verified.log`，原失败记录为 `final-hosts.log`。
 - 待 `task_310a3af8` 使用同提交 Release 双端候选按规范 §5 运行 SM-01～07、独立 Cook 包、资产重烘焙前后冻结回放及 Canvas 共帧回归。夹具真值为 `assets/sprite-mask-2d/repros/sm-truth.json`，产物目录为 `tmp/docs-artifacts/sprite-mask-2d/`。
 
 ## 组件脚本热重载｜Editor 接线集成候选（`task_c2a3081a`）
