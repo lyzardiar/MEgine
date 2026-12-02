@@ -3,11 +3,17 @@
 use super::{EntityRecord, SCENE_SCHEMA_VERSION, apply_record_patch, live_ids, node, prepare_map_patch, record_id};
 use crate::format::{SceneFormatError, capture_scene};
 use crate::prefab_diff::{PrefabDiffError, PrefabDifferenceKind, PrefabFieldId, PrefabFieldValue, diff_prefab_instance, read_prefab_field, reconcile_selected_prefabs, write_raw};
-use crate::prefab_instance::map_references;
-use crate::{PrefabAsset, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneAsset, upgrade_prefab};
+use crate::prefab_instance::{RegisteredPrefabSource, RegisteredPrefabVariant, map_references};
+use crate::prefab_variant::{PrefabVariantDocument, PrefabVariantError, PrefabVariantOp};
+use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneAsset, upgrade_prefab};
 use bevy_ecs::prelude::*;
 use me_asset::{PrefabAssetIndex, PrefabAssetLocation, PrefabIndexError};
-use std::{collections::{HashMap, HashSet}, io, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet}, io, path::Path};
+
+#[path = "source_edit.rs"]
+mod source_edit;
+pub(in crate::transaction) use source_edit::{PendingPrefabSourceEdit, PrefabSourceEdit};
+use source_edit::{EditSide, SceneFileRevision, SourceRevision, affected_records, linked_roots, publication_lock, refresh_pending};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PrefabApplyScope {
@@ -22,6 +28,7 @@ pub struct PrefabApplyItem {
     pub member_name: String,
     pub field: PrefabFieldId,
     pub kind: PrefabDifferenceKind,
+    pub base_value: Option<PrefabFieldValue>,
     pub before: Option<PrefabFieldValue>,
     pub after: Option<PrefabFieldValue>,
 }
@@ -34,25 +41,44 @@ pub struct PrefabApplyImpact {
     pub removed_sibling_overrides: Vec<(u64, String)>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrefabApplyPreview {
-    entity: Entity,
+    entity: Option<Entity>,
+    revert_member: Option<u64>,
     instance_root_id: u64,
     scope: PrefabApplyScope,
     source: PrefabSourceRef,
-    source_file: PathBuf,
+    base: Option<PrefabSourceRef>,
     source_version: u32,
     instance_name: String,
     items: Vec<PrefabApplyItem>,
     kept: Vec<String>,
     impact: PrefabApplyImpact,
-    revision: (Vec<u8>, Vec<u8>),
+    affected_instances: Vec<(u64, String)>,
+    affected_sources: Vec<PrefabSourceRef>,
+    side: SourceRevision,
+    dependencies: Vec<SourceRevision>,
+    records: Vec<EntityRecord>,
     replacement: Vec<u8>,
+    scene_file: Option<SceneFileRevision>,
 }
 
 impl PrefabApplyPreview {
     pub fn scope(&self) -> &PrefabApplyScope { &self.scope }
+    /// The resolved direct source and actual write target.
     pub fn source(&self) -> &PrefabSourceRef { &self.source }
+    pub fn base_source(&self) -> &PrefabSourceRef { self.base.as_ref().unwrap_or(&self.source) }
+    pub fn is_variant(&self) -> bool { self.base.is_some() }
+    pub fn is_variant_revert(&self) -> bool { self.entity.is_none() }
+    pub fn affected_instances(&self) -> &[(u64, String)] { &self.affected_instances }
+    /// The direct source and any linked variants included in this publication.
+    pub fn affected_sources(&self) -> &[PrefabSourceRef] { &self.affected_sources }
+
+    /// Bind the opened scene's on-disk revision when the editor has a saved scene path.
+    pub fn with_scene_file(mut self, path: &Path) -> Result<Self, PrefabApplyError> {
+        self.scene_file = Some(SceneFileRevision::read(path)?);
+        Ok(self)
+    }
     pub fn source_version(&self) -> u32 { self.source_version }
     pub fn instance_name(&self) -> &str { &self.instance_name }
     pub fn items(&self) -> &[PrefabApplyItem] { &self.items }
@@ -68,8 +94,12 @@ pub enum PrefabApplyError {
     NoOverrides,
     #[error("Prefab or overrides changed; review the current changes")]
     Changed,
+    #[error("Prefab was saved; re-scan to complete scene reconciliation")]
+    PendingRefresh,
     #[error("{0}")]
     Unsupported(String),
+    #[error(transparent)]
+    Variant(#[from] PrefabVariantError),
     #[error("{path}: {source}")]
     File { path: String, #[source] source: io::Error },
     #[error(transparent)]
@@ -82,22 +112,25 @@ pub enum PrefabApplyError {
 
 struct ApplyPlan {
     preview: PrefabApplyPreview,
-    target: PrefabAssetLocation,
-    template: PrefabAsset,
-    before: SceneAsset,
-    after: SceneAsset,
-    sources: HashSet<PrefabSourceRef>,
+    edit: PrefabSourceEdit,
 }
 
 /// Read disk and prepare the exact change for the confirmation UI. The caller gates Play Mode.
 pub fn preview_prefab_apply(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplyScope) -> Result<PrefabApplyPreview, PrefabApplyError> {
-    Ok(plan(world, project, entity, scope)?.preview)
+    Ok(plan(world, project, Some(entity), None, None, scope)?.preview)
 }
 
-/// Publish the confirmed source and update existing instance handles. Marks neither editor history
-/// nor the scene file; the Editor marks its document dirty and refreshes the view on success.
+/// Preview clearing variant keys. A member is required for Field and Component.
+/// Pass no member with Instance scope to revert the whole variant asset.
+pub fn preview_prefab_variant_revert(world: &mut World, project: &Path, direct: &PrefabSourceRef, member: Option<u64>, scope: PrefabApplyScope) -> Result<PrefabApplyPreview, PrefabApplyError> {
+    Ok(plan(world, project, None, Some(direct), member, scope)?.preview)
+}
+
+/// Publish the confirmed source and update live handles. Variant edits use the world's TransactionLog.
 pub fn commit_prefab_apply(world: &mut World, project: &Path, confirmed: &PrefabApplyPreview) -> Result<usize, PrefabApplyError> {
-    commit_prefab_apply_with_refresh(world, project, confirmed, || Ok(())).map(|result| result.applied_overrides)
+    let result = commit_prefab_apply_with_refresh(world, project, confirmed, || Ok(()))?;
+    if result.refresh_error.is_some() { return Err(PrefabApplyError::PendingRefresh); }
+    Ok(result.applied_overrides)
 }
 
 pub struct PrefabApplyCommit {
@@ -105,42 +138,30 @@ pub struct PrefabApplyCommit {
     pub refresh_error: Option<String>,
 }
 
-/// The refresh hook runs after the atomic source replacement and before publishing the live patches.
+/// Confirm a preview from either Apply or variant Revert. The hook runs after the source replacement.
 pub fn commit_prefab_apply_with_refresh(
     world: &mut World, project: &Path, confirmed: &PrefabApplyPreview, before_refresh: impl FnOnce() -> Result<(), String>,
 ) -> Result<PrefabApplyCommit, PrefabApplyError> {
-    let plan = match plan(world, project, confirmed.entity, confirmed.scope.clone()) {
-        Err(PrefabApplyError::NoOverrides) => return Err(PrefabApplyError::Changed),
+    let _write = publication_lock()?;
+    if refresh_pending(world, confirmed) { return Err(PrefabApplyError::PendingRefresh); }
+    let mut plan = match plan(world, project, confirmed.entity, Some(&confirmed.source), confirmed.revert_member, confirmed.scope.clone()) {
+        Err(PrefabApplyError::NoOverrides | PrefabApplyError::Unresolved(_) | PrefabApplyError::Variant(_) | PrefabApplyError::Format(_) | PrefabApplyError::Index(_)) => return Err(PrefabApplyError::Changed),
         result => result?,
     };
+    plan.preview.scene_file = confirmed.scene_file.clone();
+    plan.edit.scene_file = confirmed.scene_file.clone();
     if plan.preview != *confirmed { return Err(PrefabApplyError::Changed); }
+    let refresh_error = plan.edit.publish(world, confirmed, before_refresh)?;
+    Ok(PrefabApplyCommit { applied_overrides: confirmed.items.len(), refresh_error })
+}
 
-    let ids = live_ids(world);
-    let mut patches = Vec::new();
-    for (before, after) in plan.before.entities.iter().zip(&plan.after.entities) {
-        if before == after { continue; }
-        let entity = *ids.get(&before.stable_id).ok_or(PrefabApplyError::Changed)?;
-        patches.push((entity, before, after, prepare_map_patch(world, entity, before, after)?));
-    }
-    plan.target.replace_for_apply(&confirmed.revision, &confirmed.replacement).map_err(|source| {
-        if source.kind() == io::ErrorKind::AlreadyExists { PrefabApplyError::Changed }
-        else { file_error(&plan.target, source) }
-    })?;
+/// Finish a previously written Apply or Revert without replacing the file again.
+pub fn recover_prefab_source_edit(world: &mut World, confirmed: &PrefabApplyPreview) -> Result<Option<crate::prefab_diff::PrefabReconcileReport>, PrefabApplyError> {
+    source_edit::recover(world, confirmed)
+}
 
-    let result = PrefabApplyCommit { applied_overrides: confirmed.items.len(), refresh_error: before_refresh().err() };
-    if result.refresh_error.is_some() { return Ok(result); }
-    // All fallible scene preparation is complete. These patches preserve entity handles.
-    let state = source_state(&plan.target, SCENE_SCHEMA_VERSION);
-    {
-        let registry = world.get_resource_or_insert_with(PrefabSourceRegistry::default);
-        let registry = registry.into_inner();
-        for source in &plan.sources { registry.remember(source.clone(), state.clone(), plan.template.clone()); }
-    }
-    for (entity, before, after, tilemap) in patches { apply_record_patch(world, entity, before, after, &ids, tilemap); }
-    for mut node in world.query::<&mut PrefabInstanceNode>().iter_mut(world) {
-        if plan.sources.contains(&node.source) && node.source_state != state { node.source_state.clone_from(&state); }
-    }
-    Ok(result)
+pub(super) fn pending_source_refs(world: &World) -> HashSet<PrefabSourceRef> {
+    source_edit::pending_source_refs(world)
 }
 
 // A normal source rescan relocates a locally added script slot which collides with a source slot.
@@ -169,61 +190,145 @@ pub(super) fn consume_published_script_slots(scene: &mut SceneAsset, registry: &
     changed
 }
 
-fn plan(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {
+fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Option<&PrefabSourceRef>, revert_member: Option<u64>, scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {
     if let PrefabApplyScope::Component(component) = &scope && component.component_key() != Some(component.as_str()) {
         return Err(PrefabApplyError::Unsupported(format!("{component} is not a component key")));
     }
-    let (_, selected) = node(world, entity.to_bits()).map_err(|error| PrefabApplyError::Unsupported(error.to_string()))?;
-    let source = &selected.source;
-    let Some(resolved) = selected.source_state.resolved_source() else { return Err(PrefabApplyError::Unresolved(source.path.clone())); };
-    let root_id = selected.instance_root_id;
-    let selected_id = record_id(world, entity);
+    let (requested, resolved, root_id, selected_id) = if let Some(entity) = entity {
+        let (_, selected) = node(world, entity.to_bits()).map_err(|_| PrefabApplyError::Changed)?;
+        let resolved = selected.source_state.resolved_source().ok_or_else(|| PrefabApplyError::Unresolved(selected.source.path.clone()))?;
+        (selected.source.clone(), resolved, selected.instance_root_id, record_id(world, entity))
+    } else {
+        let source = direct.expect("Revert has a direct source");
+        if revert_member.is_none() && scope != PrefabApplyScope::Instance {
+            return Err(PrefabApplyError::Unsupported("Select a Prefab variant member to revert".into()));
+        }
+        (source.clone(), source.clone(), 0, 0)
+    };
     let index = PrefabAssetIndex::scan(project)?;
-    let target = index.resolve(resolved.guid.or(source.guid), &source.path)?.source.clone();
-    if target.guid.is_none() || source.guid.is_some_and(|guid| Some(guid) != target.guid) || resolved.guid.is_some_and(|guid| Some(guid) != target.guid) {
-        return Err(PrefabApplyError::Unresolved(source.path.clone()));
+    let target = index.resolve(resolved.guid.or(requested.guid), &requested.path)?.source.clone();
+    if target.guid.is_none() || [requested.guid, resolved.guid].into_iter().flatten().any(|guid| Some(guid) != target.guid) {
+        return Err(PrefabApplyError::Unresolved(requested.path));
     }
-    let revision = target.read_for_apply().map_err(|error| file_error(&target, error))?;
-    let text = std::str::from_utf8(&revision.0).map_err(|error| file_error(&target, io::Error::new(io::ErrorKind::InvalidData, error)))?;
-    let prefab: PrefabAsset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(SceneFormatError::from)?;
-    let source_version = prefab.schema_version;
-    let original = upgrade_prefab(prefab)?;
+    let revision = SourceRevision::read(target.clone())?;
+    let mut registry = PrefabSourceRegistry::scan(project)?;
+    let loaded = registry.register(&requested).clone();
+    let original = loaded.template.as_ref().ok_or_else(|| PrefabApplyError::Unresolved(format!("{} ({:?})", requested.path, loaded.state)))?;
+    let variant = loaded.variant.as_ref();
+    let base_revision = if let Some(variant) = variant {
+        if variant.source != target || variant.source_revision != revision.bytes { return Err(PrefabApplyError::Changed); }
+        Some(SourceRevision { location: variant.base.clone(), bytes: variant.base_revision.clone() })
+    } else {
+        let text = std::str::from_utf8(&revision.bytes.0).map_err(|error| file_error(&target, io::Error::new(io::ErrorKind::InvalidData, error)))?;
+        let prefab: PrefabAsset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(SceneFormatError::from)?;
+        if upgrade_prefab(prefab)? != *original { return Err(PrefabApplyError::Changed); }
+        None
+    };
+    let source_version = match &loaded.state {
+        PrefabSourceState::Resolved { source_schema_version, .. } => *source_schema_version,
+        _ => return Err(PrefabApplyError::Unresolved(requested.path)),
+    };
 
     // Keep provisional IDs of unrelated scene objects out of the live world until a normal save.
     let before = capture_scene(world, String::new(), record_id);
     if before.entities.iter().map(|record| record.stable_id).collect::<HashSet<_>>().len() != before.entities.len() {
         return Err(PrefabApplyError::Unsupported("Scene record IDs are ambiguous; save the scene before applying".into()));
     }
-    let mut roots = HashSet::new();
-    let mut sources = HashSet::new();
-    for record in &before.entities {
-        let Some(link) = &record.prefab_link else { continue; };
-        if link.source.guid.is_some_and(|guid| Some(guid) != target.guid) { continue; }
-        if index.resolve(link.source.guid, &link.source.path).is_ok_and(|found| *found.source == target) {
-            sources.insert(link.source.clone());
-            if record.stable_id == link.instance_root_id { roots.insert(link.instance_root_id); }
+
+    let (mut items, kept, replacement, next) = if entity.is_some() {
+        let (items, kept, template) = project_instance_apply(&before, root_id, selected_id, &scope, original)?;
+        let (replacement, next) = if let Some(variant) = variant {
+            let document = write_variant_fields(&variant.document, &variant.base_template, &items)?;
+            let replacement = document.to_ron()?.into_bytes();
+            let next = materialized_entry(variant, document, &variant.base_template, Some(&replacement), None)?;
+            validate_scope(original, next.template.as_ref().expect("prepared variant template"), &items)?;
+            (replacement, next)
+        } else {
+            let bytes = ron::ser::to_string_pretty(&template, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
+            (bytes, RegisteredPrefabSource { state: source_state(&target, SCENE_SCHEMA_VERSION), template: Some(template), variant: None, variant_issue: None })
+        };
+        (items, kept, replacement, next)
+    } else {
+        let variant = variant.ok_or_else(|| PrefabApplyError::Unsupported("Select a Prefab variant asset to revert".into()))?;
+        let (items, document) = revert_variant_fields(variant, original, revert_member, &scope)?;
+        let replacement = document.to_ron()?.into_bytes();
+        let next = materialized_entry(variant, document, &variant.base_template, Some(&replacement), None)?;
+        (items, Vec::new(), replacement, next)
+    };
+    if revision.bytes.0 == replacement { return Err(PrefabApplyError::NoOverrides); }
+    if let Some(variant) = variant {
+        for item in &mut items {
+            item.base_value = variant.base_template.entities.iter().find(|record| record.stable_id == item.source_entity_id)
+                .map(|record| read_prefab_field(record, &item.field)).transpose()?.flatten();
         }
     }
-    if !roots.contains(&root_id) { return Err(PrefabApplyError::Changed); }
 
+    let mut locations = vec![target.clone()];
+    let mut dependencies: Vec<_> = base_revision.into_iter().collect();
+    let mut entries = HashMap::from([(target.clone().relative, (loaded.clone(), next))]);
+    let mut links: Vec<_> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| link.source.clone())).collect();
+    links.push(PrefabSourceRef::from(&target));
+    links.sort_unstable_by(|left, right| left.path.cmp(&right.path).then_with(|| left.guid.cmp(&right.guid)));
+    links.dedup();
+    let mut old_entries = Vec::new();
+    let mut new_entries = Vec::new();
+    for link in links {
+        let Ok(found) = index.resolve(link.guid, &link.path) else { continue; };
+        let location = found.source;
+        if link.guid.is_some_and(|guid| Some(guid) != location.guid) { continue; }
+        if !entries.contains_key(&location.relative) && variant.is_none() {
+            let child = registry.register(&link).clone();
+            let Some(info) = &child.variant else { continue; };
+            if info.base != target { continue; }
+            if info.base_revision != revision.bytes || info.source != *location { return Err(PrefabApplyError::Changed); }
+            let base = entries[&target.relative].1.template.as_ref().expect("prepared base template");
+            let updated = materialized_entry(info, info.document.clone(), base, None, Some(&replacement))?;
+            dependencies.push(SourceRevision { location: location.clone(), bytes: info.source_revision.clone() });
+            locations.push(location.clone());
+            entries.insert(location.relative.clone(), (child, updated));
+        }
+        if let Some((old, new)) = entries.get(&location.relative) {
+            old_entries.push((link.clone(), old.clone()));
+            new_entries.push((link, new.clone()));
+        }
+    }
+    dependencies.sort_unstable_by(|left, right| left.location.relative.cmp(&right.location.relative));
+    let roots = linked_roots(&before, &index, &locations);
+    if entity.is_some() && !roots.contains(&root_id) { return Err(PrefabApplyError::Changed); }
+    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries)?;
+    let records = affected_records(&before, &roots);
+    let affected_instances = records.iter().filter(|record| roots.contains(&record.stable_id)).map(|record| (record.stable_id, record.name.clone())).collect();
+    let instance_name = records.iter().find(|record| record.stable_id == root_id).map_or_else(|| original.name.clone(), |record| record.name.clone());
+    let preview = PrefabApplyPreview { entity, revert_member, instance_root_id: root_id, scope, source: PrefabSourceRef::from(&target),
+        base: variant.map(|info| PrefabSourceRef::from(&info.base)), source_version, instance_name, items, kept, impact, affected_instances,
+        affected_sources: locations.iter().map(PrefabSourceRef::from).collect(),
+        side: revision.clone(), dependencies: dependencies.clone(), records: records.clone(), replacement: replacement.clone(), scene_file: None };
+    let edit = PrefabSourceEdit { project: project.to_owned(), dependencies, scene_file: None, locations,
+        before: EditSide { source: revision.clone(), records, entries: old_entries },
+        after: EditSide { source: SourceRevision { location: target, bytes: (replacement, revision.bytes.1) }, records: affected_records(&after, &roots), entries: new_entries },
+    };
+    Ok(ApplyPlan { preview, edit })
+}
+
+fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, scope: &PrefabApplyScope, original: &PrefabAsset) -> Result<(Vec<PrefabApplyItem>, Vec<String>, PrefabAsset), PrefabApplyError> {
     let members: HashMap<_, _> = before.entities.iter().filter_map(|record| {
         let link = record.prefab_link.as_ref().filter(|link| link.instance_root_id == root_id)?;
         Some((link.source_entity_id, record))
     }).collect();
     let source_to_live: HashMap<_, _> = members.iter().map(|(&source, record)| (source, record.stable_id)).collect();
     let live_to_source: HashMap<_, _> = source_to_live.iter().map(|(&source, &live)| (live, source)).collect();
-    let root = members.get(&original.entities[0].stable_id).filter(|record| record.stable_id == root_id).ok_or(PrefabApplyError::Changed)?;
+    members.get(&original.entities[0].stable_id).filter(|record| record.stable_id == root_id).ok_or(PrefabApplyError::Changed)?;
     let mut template = original.clone();
     let mut items = Vec::new();
     for (source, next) in original.entities.iter().zip(&mut template.entities) {
         let local = members.get(&source.stable_id).ok_or(PrefabApplyError::Changed)?;
-        if scope != PrefabApplyScope::Instance && local.stable_id != selected_id { continue; }
+        if *scope != PrefabApplyScope::Instance && local.stable_id != selected_id { continue; }
         let keys = &local.prefab_link.as_ref().expect("grouped member").overridden_fields;
         // Reject a stored unknown key in the chosen scope, even if the diff registry cannot describe it.
-        for key in keys.iter().filter(|key| in_scope(&scope, key)) { key.parse::<PrefabFieldId>()?; }
+        for key in keys.iter().filter(|key| in_scope(scope, key)) { key.parse::<PrefabFieldId>()?; }
         for diff in diff_prefab_instance(local, Some(source), &source_to_live)? {
             let key = diff.field.as_str();
-            if diff.is_root_placement || (local.stable_id == root_id && key == "name") || !keys.contains(key) || !in_scope(&scope, key) { continue; }
+            if diff.is_root_placement || (local.stable_id == root_id && key == "name") || !keys.contains(key) || !in_scope(scope, key) { continue; }
             if matches!(scope, PrefabApplyScope::Field(_)) && diff.kind != PrefabDifferenceKind::Field {
                 return Err(PrefabApplyError::Unsupported(format!("{key} must be applied as a component")));
             }
@@ -237,12 +342,23 @@ fn plan(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplySco
             remap_selected_references(&mut authored, &live_to_source, key)?;
             let value = read_prefab_field(&authored, &diff.field)?;
             write_raw(next, key, value.as_ref())?;
-            items.push(PrefabApplyItem { source_entity_id: source.stable_id, member_name: local.name.clone(), before: read_prefab_field(source, &diff.field)?, after: value, field: diff.field, kind: diff.kind });
+            let before = read_prefab_field(source, &diff.field)?;
+            items.push(PrefabApplyItem { source_entity_id: source.stable_id, member_name: local.name.clone(), base_value: before.clone(), before, after: value, field: diff.field, kind: diff.kind });
         }
     }
     if items.is_empty() { return Err(PrefabApplyError::NoOverrides); }
     let template = upgrade_prefab(template)?;
-    validate_scope(&original, &template, &items)?;
+    validate_scope(original, &template, &items)?;
+    let mut kept = Vec::new();
+    if *scope == PrefabApplyScope::Instance {
+        kept.push("Root placement and name".into());
+        let attachments = before.entities.iter().filter(|record| record.parent_id.is_some_and(|id| live_to_source.contains_key(&id)) && !live_to_source.contains_key(&record.stable_id)).count();
+        if attachments > 0 { kept.push(format!("{attachments} attached scene object(s)")); }
+    }
+    Ok((items, kept, template))
+}
+
+fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)]) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
     let mut after = before.clone();
     let chosen: HashSet<_> = items.iter().map(|item| (item.source_entity_id, item.field.as_str())).collect();
     for record in &mut after.entities {
@@ -251,23 +367,100 @@ fn plan(world: &mut World, project: &Path, entity: Entity, scope: PrefabApplySco
         }
     }
     let mut staged = PrefabSourceRegistry::default();
-    let state = source_state(&target, SCENE_SCHEMA_VERSION);
-    for source in &sources { staged.remember(source.clone(), state.clone(), template.clone()); }
-    let report = reconcile_selected_prefabs(&mut after, &mut staged, &roots)?;
+    for (source, entry) in entries {
+        staged.remember(source.clone(), entry.state.clone(), entry.template.clone().expect("prepared source template"));
+    }
+    let report = reconcile_selected_prefabs(&mut after, &mut staged, roots)?;
     if (report.added_entities, report.removed_entities, report.rescued_entities, report.unresolved_instances) != (0, 0, 0, 0) {
         return Err(PrefabApplyError::Unsupported("Prefab membership changed; re-scan the source before applying".into()));
     }
-    let impact = sibling_impact(&before, &after, &roots, root_id, &items);
-    let mut kept = Vec::new();
-    if scope == PrefabApplyScope::Instance {
-        kept.push("Root placement and name".into());
-        let attachments = before.entities.iter().filter(|record| record.parent_id.is_some_and(|id| live_to_source.contains_key(&id)) && !live_to_source.contains_key(&record.stable_id)).count();
-        if attachments > 0 { kept.push(format!("{attachments} attached scene object(s)")); }
-    }
-    let replacement = ron::ser::to_string_pretty(&template, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
-    let preview = PrefabApplyPreview { entity, instance_root_id: root_id, scope, source: PrefabSourceRef::from(&target), source_file: target.path.clone(), source_version, instance_name: root.name.clone(), items, kept, impact, revision, replacement };
-    Ok(ApplyPlan { preview, target, template, before, after, sources })
+    let impact = sibling_impact(before, &after, roots, root_id, items);
+    Ok((after, impact))
 }
+
+fn materialized_entry(previous: &RegisteredPrefabVariant, document: PrefabVariantDocument, base: &PrefabAsset, source_bytes: Option<&[u8]>, base_bytes: Option<&[u8]>) -> Result<RegisteredPrefabSource, PrefabApplyError> {
+    let mut variant = previous.clone();
+    let materialized = document.materialize(base)?;
+    variant.document = document;
+    variant.base_template = base.clone();
+    variant.effective_keys = materialized.effective_keys;
+    variant.dormant_keys = materialized.dormant_keys;
+    variant.orphan_keys = materialized.orphan_keys;
+    if let Some(bytes) = source_bytes { variant.source_revision.0 = bytes.to_vec(); }
+    if let Some(bytes) = base_bytes { variant.base_revision.0 = bytes.to_vec(); }
+    Ok(RegisteredPrefabSource { state: source_state(&variant.source, variant.document.schema_version), template: Some(materialized.template), variant: Some(variant), variant_issue: None })
+}
+
+fn write_variant_fields(document: &PrefabVariantDocument, base: &PrefabAsset, items: &[PrefabApplyItem]) -> Result<PrefabVariantDocument, PrefabApplyError> {
+    let mut document = document.clone();
+    for patch in &mut document.patches {
+        patch.fields.retain(|field| !items.iter().any(|item| item.source_entity_id == patch.source_entity_id
+            && (item.field.as_str() == field.key || item.kind != PrefabDifferenceKind::Field && within(&field.key, item.field.as_str()))));
+    }
+    // Keep authored keys outside the selection, even if the base now has the same value.
+    let inherited = document.materialize(base)?.template;
+    for item in items {
+        let key = item.field.as_str();
+        let base_record = base.entities.iter().find(|record| record.stable_id == item.source_entity_id).ok_or(PrefabApplyError::Changed)?;
+        let inherited_record = inherited.entities.iter().find(|record| record.stable_id == item.source_entity_id).ok_or(PrefabApplyError::Changed)?;
+        let upstream = read_prefab_field(inherited_record, &item.field)?;
+        if item.after == upstream { continue; }
+        let base_value = read_prefab_field(base_record, &item.field)?;
+        if item.after == base_value && let Some(host) = item.field.component_key().filter(|host| *host != key)
+            && let Some(field) = document.patches.iter_mut().find(|patch| patch.source_entity_id == item.source_entity_id)
+                .and_then(|patch| patch.fields.iter_mut().find(|field| field.key == host))
+            && let PrefabVariantOp::Set(raw) = &field.op {
+            // Edit only the selected field inside an authored component payload.
+            let mut payload = base_record.clone();
+            let component = PrefabFieldValue::from_variant_ron(raw);
+            write_raw(&mut payload, host, Some(&component))?;
+            write_raw(&mut payload, key, item.after.as_ref())?;
+            let value = read_prefab_field(&payload, &host.parse()?)?.ok_or(PrefabApplyError::Changed)?;
+            field.op = PrefabVariantOp::set(&value)?;
+            continue;
+        }
+        let op = match &item.after {
+            Some(value) => PrefabVariantOp::set(value)?,
+            None => PrefabVariantOp::Remove,
+        };
+        document.set_patch(item.source_entity_id, &item.field, Some(op))?;
+    }
+    document.patches.retain(|patch| !patch.fields.is_empty());
+    Ok(document)
+}
+
+fn revert_variant_fields(variant: &RegisteredPrefabVariant, original: &PrefabAsset, member: Option<u64>, scope: &PrefabApplyScope) -> Result<(Vec<PrefabApplyItem>, PrefabVariantDocument), PrefabApplyError> {
+    let mut document = variant.document.clone();
+    for patch in &mut document.patches {
+        if member.is_none_or(|id| id == patch.source_entity_id) { patch.fields.retain(|field| !in_scope(scope, &field.key)); }
+    }
+    document.patches.retain(|patch| !patch.fields.is_empty());
+    let mut items = Vec::new();
+    let after = document.materialize(&variant.base_template)?.template;
+    for patch in &variant.document.patches {
+        if member.is_some_and(|id| id != patch.source_entity_id) { continue; }
+        let old = original.entities.iter().find(|record| record.stable_id == patch.source_entity_id);
+        let new = after.entities.iter().find(|record| record.stable_id == patch.source_entity_id);
+        for field in patch.fields.iter().filter(|field| in_scope(scope, &field.key)) {
+            let key: PrefabFieldId = field.key.parse()?;
+            if matches!(scope, PrefabApplyScope::Field(_)) && key.component_key() == Some(key.as_str()) {
+                return Err(PrefabApplyError::Unsupported(format!("{key} must be reverted as a component")));
+            }
+            let before = old.map(|record| read_prefab_field(record, &key)).transpose()?.flatten();
+            let after = new.map(|record| read_prefab_field(record, &key)).transpose()?.flatten();
+            let kind = match (key.component_key() == Some(key.as_str()), before.is_some(), after.is_some()) {
+                (true, false, true) => PrefabDifferenceKind::AddedComponent,
+                (true, true, false) => PrefabDifferenceKind::RemovedComponent,
+                _ => PrefabDifferenceKind::Field,
+            };
+            let member_name = old.map_or_else(|| format!("Member {}", patch.source_entity_id), |record| record.name.clone());
+            items.push(PrefabApplyItem { source_entity_id: patch.source_entity_id, member_name, field: key, kind, base_value: None, before, after });
+        }
+    }
+    if items.is_empty() { return Err(PrefabApplyError::NoOverrides); }
+    Ok((items, document))
+}
+
 
 fn in_scope(scope: &PrefabApplyScope, key: &str) -> bool {
     match scope {
