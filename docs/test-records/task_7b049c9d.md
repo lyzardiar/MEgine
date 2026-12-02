@@ -33,6 +33,19 @@ $player = (Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json).rows.'mixe
 crew-build -- python -B scripts/verify-sprite-mask-mixed.py --editor "$env:CARGO_TARGET_DIR/debug/me-editor.exe" --player $player --baseline-receipt $receipt --out tmp/docs-artifacts/task_7b049c9d/recheck
 ```
 
+## 同步后接线
+
+`c774a84` 合入的 AspectRatioFitter 回放将共享的 `replay_inputs` 改为返回 `GameInputReport`。Mixed 的 `click` 探针现在传播路由错误，成功后返回 `()`。它继续从布局和捕获状态读取 IM-06 断言所需的证据。
+
+同步后的同源 Debug Editor／Player 使用仓库内 Mixed 夹具。与冻结输入对比时，统一换行并补上用于点击取证的按钮后，场景文本一致。两端两档的正例为 `0→1→1`，真缺图负控为 `0→0→0`。两档 Editor 的深度 `1→2→2→2→1→0`、裁空零回调、效果零模板写入和全帧回放零差均再次通过。
+
+```powershell
+cargo build -p me-editor -p me-player --bins --message-format=short
+crew-build -- python -B scripts/verify-sprite-mask-mixed.py --editor "$env:CARGO_TARGET_DIR/debug/me-editor.exe" --player "$env:CARGO_TARGET_DIR/debug/me-player.exe" --out tmp/docs-artifacts/task_7b049c9d/verify-sync-c774a84
+```
+
+构建、验证驱动和 10 次离屏进程均退出 `0`。首轮 `verify-2` 的 12 次离屏运行记录及日志、报告指纹已复核。主工作区保存本轮 `tmp/docs-artifacts/task_7b049c9d/verify-sync-c774a84/receipt.json`，SHA-256 `56b0f27646346c5473ec9c19fca1bca8bbc5ca58787e1fa8d45fd4975c3c10d4`。
+
 ## 待批次验证与风险
 
-定向验收使用当前分支的 Debug Editor 和上游冻结 Release Player `5a08bf4`。同源 Release 双端和 Sprite Mask §5 全量用例交给 QA 批次。改动涉及公用的离屏 Editor Game 回放入口，同批应回归相机堆叠和复用该入口的固定字体文本链接。
+首轮定向验收使用 Debug Editor 和上游冻结 Release Player `5a08bf4`，同步后用同源 Debug 双端复验。同源 Release 双端和 Sprite Mask §5 全量用例交给 QA 批次。改动涉及公用的离屏 Editor Game 回放入口，同批覆盖相机堆叠、AspectRatioFitter 和固定字体文本链接。

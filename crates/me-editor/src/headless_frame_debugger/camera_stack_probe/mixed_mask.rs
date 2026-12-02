@@ -145,7 +145,8 @@ fn verify_invalidation(editor: &mut Editor, slot: &mut UiRect, tree: &mut UiTree
 }
 
 fn click(editor: &mut Editor, slot: &mut UiRect, tree: &mut UiTree, point: [f32; 2]) -> Result {
-    replay_inputs(editor, slot, tree, vec![CanvasEvent::Pointer(PointerAction::Press(Left), Some(point)), CanvasEvent::Pointer(PointerAction::Release(Left), Some(point))])
+    replay_inputs(editor, slot, tree, vec![CanvasEvent::Pointer(PointerAction::Press(Left), Some(point)), CanvasEvent::Pointer(PointerAction::Release(Left), Some(point))])?;
+    Ok(())
 }
 
 fn read(editor: &mut Editor, capture: &mut FrozenFrameSession, step: u32, attachment: InspectAttachmentKind) -> Result<RgbaImage> {
