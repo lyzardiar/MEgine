@@ -160,8 +160,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             prefab_link: row.prefab_link,
             ui_shadow: None,
             ui_outline: None,
-            ui_mask: None,
-            ui_text_links: None,
+            ui_mask: None, ui_text_links: None, camera_stack_2d: None,
         }).collect(),
     }
 }

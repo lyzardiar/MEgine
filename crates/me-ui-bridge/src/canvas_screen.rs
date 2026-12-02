@@ -1,0 +1,142 @@
+//! Screen presentation data used by Canvas layout, painting and input.
+
+use crate::{CanvasOwner, CanvasView, CanvasViewport};
+use bevy_ecs::{prelude::*, system::SystemState};
+use me_ecs::{HierarchyOrder, SceneHierarchy, WorldTransform};
+use me_gpu::{GlyphAtlas, OrderedPrimitive};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, CameraStackCanvas2D, CameraStackDiagnostics2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackTarget2D,
+    ExtractedScene, FrameCamera, RuntimeEntityBinding, ScreenCameraCandidate2D, ScreenCameraTarget2D};
+use me_scene::CanvasRenderMode;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasScreenSpan {
+    pub owner: CanvasOwner,
+    pub mode: CanvasRenderMode,
+    pub primitives: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasScreenCamera {
+    pub entity: Option<Entity>,
+    pub frame: Option<FrameCamera>,
+    pub layer_mask: u32,
+}
+
+impl CanvasScreenCamera {
+    pub(crate) fn includes_layer(self, layer: u8) -> bool { self.layer_mask & (1_u32 << layer.min(31)) != 0 }
+}
+
+/// The Canvas projection of a shared screen presentation plan, in submission order.
+pub struct CanvasScreenPlan {
+    target_size: [u32; 2],
+    pub(crate) stacked: bool,
+    cameras: Vec<CanvasScreenCamera>,
+    presented_auxiliary: HashSet<Entity>,
+}
+
+impl CanvasScreenPlan {
+    fn new(target_size: [u32; 2], stacked: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
+        Self { target_size, stacked, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
+    }
+
+    pub(crate) fn view(&self, id: u64, viewport: CanvasViewport) -> CanvasView {
+        let primary = self.cameras.first();
+        let mut view = CanvasView::new(id, CanvasViewport { target_size: self.target_size, ..viewport }, primary.and_then(|camera| camera.frame));
+        view.presented_camera = primary.and_then(|camera| camera.entity);
+        view
+    }
+
+    pub(crate) fn member(&self, entity: Entity) -> Option<(usize, CanvasScreenCamera)> {
+        self.cameras.iter().copied().enumerate().find(|(_, camera)| camera.entity == Some(entity))
+    }
+
+    pub(crate) fn cameras(&self) -> &[CanvasScreenCamera] { &self.cameras }
+
+    pub(crate) fn is_presented_auxiliary(&self, entity: Entity) -> bool { self.presented_auxiliary.contains(&entity) }
+}
+
+/// Target classification supplied by the auxiliary producer before main-screen planning.
+#[derive(Resource, Default)]
+pub struct ScreenCameraTargets2D(HashMap<Entity, ScreenCameraTarget2D>);
+
+impl ScreenCameraTargets2D {
+    pub fn set(&mut self, entity: Entity, target: ScreenCameraTarget2D) {
+        if target == ScreenCameraTarget2D::Screen { self.0.remove(&entity); } else { self.0.insert(entity, target); }
+    }
+}
+
+/// One shared plan and layer snapshot used by the screen router and the renderer.
+pub struct CanvasScreenPresentation {
+    pub plan: CameraStackPlan2D,
+    layers: HashMap<Entity, u8>,
+    canvas: Arc<CanvasScreenPlan>,
+}
+
+#[derive(Resource, Default)]
+struct ScreenDiagnostics(CameraStackDiagnostics2D);
+
+impl CanvasScreenPresentation {
+    pub fn is_configured(world: &mut World) -> bool {
+        world.query::<&CameraStack2D>().iter(world).next().is_some()
+            || world.get_resource::<ScreenCameraTargets2D>().is_some_and(|targets| targets.0.keys().any(|&entity| world.get::<Camera3D>(entity).is_some()))
+    }
+
+    /// Return the legacy path when there is no stack or auxiliary classification.
+    pub fn build(world: &mut World, scene: &ExtractedScene, target: CameraStackTarget2D) -> Option<Arc<Self>> {
+        if !Self::is_configured(world) { return None; }
+        let mut cameras = world.query::<(Entity, &Camera3D, &WorldTransform, Option<&CameraFollow2D>)>();
+        let mut stacks = world.query::<&CameraStack2D>();
+        let references: HashSet<_> = stacks.iter(world).flat_map(|stack| &stack.overlays).filter_map(|entry| match entry.camera {
+            RuntimeEntityBinding::Entity { entity, .. } => Some(entity),
+            _ => None,
+        }).collect();
+        let mut hierarchy = SystemState::<SceneHierarchy>::new(world);
+        let mut extra = world.query_filtered::<Entity, Or<(With<Camera3D>, With<CameraStack2D>)>>();
+        let mut layer_query = world.query::<(Entity, &me_scene::SceneLayer)>();
+        let hierarchy = hierarchy.get(world).expect("SceneHierarchy only reads optional components");
+        let targets = world.get_resource::<ScreenCameraTargets2D>();
+        let candidate = |entity| ScreenCameraCandidate2D {
+            entity, stable_id: me_scene::scene_record_id(world, entity),
+            hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), hierarchy_active: hierarchy.is_active(entity),
+            target: targets.and_then(|targets| targets.0.get(&entity)).copied().unwrap_or_default(), camera: world.get::<Camera3D>(entity),
+            transform: world.get::<WorldTransform>(entity), follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
+        };
+        let mut seen = HashSet::new();
+        let candidates: Vec<_> = cameras.iter(world).map(|(entity, ..)| entity).chain(extra.iter(world)).chain(references)
+            .filter(|&entity| world.get_entity(entity).is_ok() && seen.insert(entity)).map(candidate).collect();
+        let presented_auxiliary = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::AuxiliaryPresented).map(|candidate| candidate.entity);
+        let plan = CameraStackPlan2D::build(scene, &candidates, target);
+        let cameras = plan.members().iter().map(|member| CanvasScreenCamera { entity: member.entity(), frame: member.frame, layer_mask: member.layer_mask });
+        let canvas = Arc::new(CanvasScreenPlan::new(plan.target().size, plan.mode() == CameraStackMode2D::Stacked, cameras, presented_auxiliary));
+        let layers = layer_query.iter(world).filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, layer.0)).collect();
+        Some(Arc::new(Self { plan, layers, canvas }))
+    }
+
+    pub fn canvas_plan(&self) -> Arc<CanvasScreenPlan> { Arc::clone(&self.canvas) }
+
+    pub fn report_diagnostics(world: &mut World, presentation: Option<&Self>) {
+        if let Some(presentation) = presentation {
+            let mut diagnostics = world.get_resource_or_insert_with(ScreenDiagnostics::default);
+            for issue in diagnostics.0.update(&presentation.plan) {
+                tracing::warn!(base = ?issue.base, slot = ?issue.slot, reference = ?issue.reference, reason = ?issue.issue, "2D camera stack member unavailable or paused");
+            }
+        } else if let Some(mut diagnostics) = world.get_resource_mut::<ScreenDiagnostics>() {
+            *diagnostics = ScreenDiagnostics::default();
+        }
+    }
+
+    pub fn with_draws<'a, R>(&'a self, scene: &'a ExtractedScene, primitives: &'a [OrderedPrimitive], spans: &[CanvasScreenSpan], atlas: Option<&'a GlyphAtlas>,
+        draw: impl for<'packet> FnOnce(CameraStackDrawInput2D<'packet>) -> R) -> R
+    {
+        let band = |owner, mode| spans.iter().find(|span| span.owner == owner && span.mode == mode).map_or(&[][..], |span| &primitives[span.primitives.clone()]);
+        let members: Vec<_> = self.plan.members().iter().map(|member| member.entity().map_or_else(CameraStackMemberCanvas2D::default, |entity| {
+            let owner = CanvasOwner::Camera(entity);
+            CameraStackMemberCanvas2D { world: band(owner, CanvasRenderMode::WorldSpace), camera: band(owner, CanvasRenderMode::ScreenSpaceCamera) }
+        })).collect();
+        let canvas = CameraStackCanvas2D { members: &members, overlay: band(CanvasOwner::Overlay, CanvasRenderMode::ScreenSpaceOverlay), glyph_atlas: atlas };
+        draw(CameraStackDrawInput2D { scene, plan: &self.plan, entity_layers: &self.layers, canvas })
+    }
+}

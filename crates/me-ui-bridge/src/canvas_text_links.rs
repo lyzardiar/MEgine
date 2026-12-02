@@ -237,7 +237,7 @@ impl LinkPointer {
             }) { LinkMutated }
             else if modal { ModalOccluded }
             else if frame.clipped_screen_rect(entity).is_none() { ClippedOrMovedOut }
-            else if press.was_over && hit != Some(press.target) {
+            else if !frame.screen.as_ref().is_some_and(|plan| plan.stacked) && press.was_over && hit != Some(press.target) {
                 if position.and_then(|position| frame.window_to_local(entity, position)).and_then(|point| frame.raycast_text_link(entity, point)) == Some(press.target) {
                     ModalOccluded
                 } else { ClippedOrMovedOut }

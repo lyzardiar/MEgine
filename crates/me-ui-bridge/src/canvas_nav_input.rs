@@ -238,7 +238,9 @@ impl CanvasRuntime {
     fn route_nav_frame(&mut self, world: &mut World, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], pointer_clicked: bool, output: &mut CanvasNavOutput) {
         let cancel = input.cancel_source(pads);
         let script_canvas = if self.standard.playing {
-            self.frame().roots.iter().rev().find_map(|root| {
+            let stacked = self.frame().screen.as_ref().is_some_and(|plan| plan.stacked);
+            let focused_root = self.focused_entity().and_then(|entity| self.frame().node(entity)).map(|node| node.canvas);
+            self.frame().roots.iter().rev().filter(|root| !stacked || focused_root == Some(root.entity)).find_map(|root| {
                 world.get::<ScriptCanvasState>(root.entity).filter(|state| state.input_enabled).map(|state| (root.entity, state.modal.is_some()))
             })
         } else { None };
@@ -473,7 +475,7 @@ impl CanvasRuntime {
 
     pub(crate) fn refresh_after_nav_callback(&mut self, world: &mut World, changed: bool) {
         let Some(view) = self.frame().view() else { return; };
-        if changed { self.layout_frame(world, view); } else { self.sync_focus(world, view); }
+        if changed { self.relayout(world, view); } else { self.sync_focus(world, view); }
     }
 
     fn consume_composing(&mut self, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], consumed: &mut CanvasNavConsumption) {

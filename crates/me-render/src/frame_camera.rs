@@ -1,4 +1,4 @@
-use crate::extract::{CameraProjection, ExtractedScene};
+use crate::extract::{CameraProjection, ExtractedCamera, ExtractedScene};
 use crate::pixel_perfect::{PixelPerfectLayout, reference_projection};
 use crate::sprite_pass::PixelGrid2D;
 use me_base::{Mat4, Vec3};
@@ -52,9 +52,26 @@ impl ExtractedScene {
     /// Describe the camera using the same device limits, target and extraction as rendering.
     /// Returns `None` for an empty target or an invalid view/projection.
     pub fn frame_camera(&self, target: [u32; 2], max_texture_side: u32) -> Option<FrameCamera> {
+        FrameCamera::from_extracted(self.camera, self.active_camera, target, max_texture_side, !self.draws.is_empty())
+    }
+
+    pub(crate) fn frame_projection(&self, target: [u32; 2], pixel_layout: Option<PixelPerfectLayout>) -> FrameProjection {
+        FrameProjection::from_camera(&self.camera, target, pixel_layout)
+    }
+}
+
+impl FrameCamera {
+    pub(crate) fn from_extracted(camera: ExtractedCamera, entity: Option<Entity>, target: [u32; 2], max_texture_side: u32, has_3d: bool) -> Option<Self> {
         if target.contains(&0) { return None; }
-        let pixel_layout = self.pixel_perfect_layout(target, max_texture_side).unwrap_or_default();
-        let frame = self.frame_projection(target, pixel_layout);
+        let pixel_layout = entity.and_then(|_| camera.pixel_perfect_layout_for_target(target, max_texture_side, has_3d).unwrap_or_default());
+        Self::describe(&camera, entity, target, FrameProjection::from_camera(&camera, target, pixel_layout), pixel_layout)
+    }
+
+    pub(crate) fn from_stack_camera(camera: &ExtractedCamera, entity: Entity, target: [u32; 2]) -> Option<Self> {
+        Self::describe(camera, Some(entity), target, FrameProjection { view: camera.view, projection: camera.proj, grid: None }, None)
+    }
+
+    fn describe(camera: &ExtractedCamera, entity: Option<Entity>, target: [u32; 2], frame: FrameProjection, pixel_layout: Option<PixelPerfectLayout>) -> Option<Self> {
         let (projection_rect, visible_rect) = pixel_layout.map_or_else(|| {
             let [w, h] = target;
             ([0, 0, i64::from(w), i64::from(h)], [0, 0, w, h])
@@ -68,7 +85,7 @@ impl ExtractedScene {
         let [near, far] = [0.0, 1.0].map(|ndc| clip_depth(frame.projection, ndc));
         if !near.is_finite() || !far.is_finite() || near >= far { return None; }
         Some(FrameCamera {
-            entity: self.active_camera, projection: self.camera.projection,
+            entity, projection: camera.projection,
             position: pose.w_axis.truncate(), right: pose.x_axis.truncate().try_normalize()?,
             up: pose.y_axis.truncate().try_normalize()?, forward: -pose.z_axis.truncate().try_normalize()?,
             near, far, view: frame.view, view_proj, inv_view_proj,
@@ -76,12 +93,15 @@ impl ExtractedScene {
         })
     }
 
-    pub(crate) fn frame_projection(&self, [w, h]: [u32; 2], pixel_layout: Option<PixelPerfectLayout>) -> FrameProjection {
+}
+
+impl FrameProjection {
+    fn from_camera(camera: &ExtractedCamera, [w, h]: [u32; 2], pixel_layout: Option<PixelPerfectLayout>) -> Self {
         if let Some(layout) = pixel_layout {
-            let (projection, view, grid) = reference_projection(&self.camera, layout);
+            let (projection, view, grid) = reference_projection(camera, layout);
             FrameProjection { projection, view, grid: Some(grid) }
         } else {
-            FrameProjection { projection: self.camera.projection_for_target(w, h), view: self.camera.view, grid: None }
+            FrameProjection { projection: camera.projection_for_target(w, h), view: camera.view, grid: None }
         }
     }
 }

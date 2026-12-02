@@ -1,7 +1,7 @@
 //! Per-viewport Canvas paint packets and Sprite asset resolution for the editor compositor.
 
 use crate::controls::tile_brush;
-use crate::game_input::game_view;
+use crate::game_input::{GameScreenPlan, game_view, layout_game_canvas};
 use crate::inspector_particle_2d::flipbook_actions::sync_frame_assets;
 use crate::inspector_panel::tile_inspector_actions::preview as tile_preview;
 use crate::state::{EditorState, ViewportTab};
@@ -17,10 +17,11 @@ use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime};
+use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod geometry;
@@ -35,6 +36,8 @@ pub(crate) struct CanvasPreview {
     scene_without_camera_runtime: CanvasRuntime,
     overlay_scene_runtime: CanvasRuntime,
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
+    pub(crate) game_screen: Option<Arc<CanvasScreenPresentation>>,
+    pub(crate) game_spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
     pub(crate) tiles: TileAssets,
     pub(crate) tile_brush_active: bool,
@@ -108,6 +111,8 @@ impl CanvasPreview {
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
+        self.game_screen = None;
+        self.game_spans.clear();
         self.normal_preview.begin_frame();
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
@@ -254,9 +259,12 @@ impl CanvasPreview {
                 tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, brush_texture, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
+                self.game_screen = app.world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.clone());
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
-                    runtime.layout_frame_with_text(world, view, &mut *resources.text);
-                    runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    layout_game_canvas(world, &mut runtime, view);
+                    if self.game_screen.is_some() {
+                        runtime.append_screen_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives, &mut self.game_spans);
+                    } else { runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives); }
                 });
                 state.log_canvas_diagnostics(app);
             }
