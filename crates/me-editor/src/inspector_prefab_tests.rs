@@ -19,18 +19,23 @@ const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
 
 struct Project {
     root: PathBuf,
+    assets: &'static str,
     files: Vec<PathBuf>,
 }
 
 impl Project {
     fn stage() -> Self {
+        Self::stage_fixture(ASSETS, &[SOURCE, SCENE])
+    }
+
+    fn stage_fixture(assets: &'static str, names: &[&str]) -> Self {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
         let fixture = std::env::var_os("ME_PREFAB_FIXTURE_ROOT").map_or_else(|| repo.clone(), PathBuf::from);
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         let root = repo.join("tmp/docs-artifacts").join(format!("prefab-ui-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed)));
-        let mut project = Self { root, files: Vec::new() };
-        for name in [SOURCE, SCENE, "Prefabs/BannerUnit.prefab.ron.meta", "scenes/DualInstances.mscene.ron.meta"] {
-            let relative = Path::new(ASSETS).join(name);
+        let mut project = Self { root, assets, files: Vec::new() };
+        for name in names.iter().flat_map(|name| [(*name).into(), format!("{name}.meta")]) {
+            let relative = Path::new(assets).join(name);
             let file = project.root.join(&relative);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::copy(fixture.join(relative), &file).unwrap();
@@ -39,13 +44,13 @@ impl Project {
         project
     }
 
-    fn asset(&self, name: &str) -> PathBuf { self.root.join(ASSETS).join(name) }
+    fn asset(&self, name: &str) -> PathBuf { self.root.join(self.assets).join(name) }
 }
 
 impl Drop for Project {
     fn drop(&mut self) {
         for file in &self.files { let _ = fs::remove_file(file); }
-        for dir in [self.asset("Prefabs"), self.asset("scenes"), self.root.join(ASSETS), self.root.join("assets"), self.root.clone()] {
+        for dir in [self.asset("Prefabs"), self.asset("scenes"), self.root.join(self.assets), self.root.join("assets"), self.root.clone()] {
             let _ = fs::remove_dir(dir);
         }
     }
@@ -60,14 +65,17 @@ struct Inspector {
 
 impl Inspector {
     fn new() -> Self {
-        let project = Project::stage();
+        Self::open(Project::stage(), SCENE)
+    }
+
+    fn open(project: Project, scene: &str) -> Self {
         let mut app = crate::build_editor_app(true);
         let mut state = EditorState::default();
         state.project_root = project.root.clone();
         state.assets_root = project.root.join("assets");
         state.current_dir = state.assets_root.clone();
         state.apply_layout(crate::state::EditorLayout::Default);
-        state.open_scene_document(&project.asset(SCENE), &mut app).unwrap();
+        state.open_scene_document(&project.asset(scene), &mut app).unwrap();
         state.focus_panel = FocusPanel::Inspector;
         Self { project, app, state, input: EditorInputController::default() }
     }
@@ -378,4 +386,132 @@ fn prefab_ui_fixture_headless_added_and_removed_components() {
     let restored = inspector.tree(200.0);
     assert!(find_rect(&restored, "PrefabRemovedComp_sprite").is_none());
     assert_eq!(prefab_ops::keyboard_target(&inspector.state).as_deref(), Some("Fold_Sprite"));
+}
+
+#[test]
+fn prefab_variant_inspector_sources_and_recovery() {
+    use me_scene::{CanvasEntityBinding, PrefabSourceRegistry, SerializedUiNavigation, UiImage, UiNavigation, prefab_diff::PrefabFieldValue, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}, transaction::PrefabApplyScope};
+    const B: &str = "Prefabs/B.prefab.ron";
+    const V1: &str = "Prefabs/V1.prefab.ron";
+    const V2: &str = "Prefabs/V2.prefab.ron";
+    const SIX: &str = "scenes/SixInstances.mscene.ron";
+    const COLOR: &str = "ui_image.color";
+    let project = Project::stage_fixture("assets/prefab-variants", &[B, V1, V2, SIX]);
+    let base = project.asset(B);
+    let sidecar = project.asset("Prefabs/B.prefab.ron.meta");
+    let original_base = fs::read_to_string(&base).unwrap();
+    let original_meta = fs::read_to_string(&sidecar).unwrap();
+    let v1 = project.asset(V1);
+    let mut doc = PrefabVariantDocument::from_ron(&fs::read_to_string(&v1).unwrap()).unwrap();
+    let requested_guid = doc.base.guid.unwrap();
+    let pending = "ui_navigation.select_on_up";
+    let navigation = PrefabFieldValue::new(&CanvasEntityBinding::Entity(11)).unwrap();
+    doc.set_patch(11, &pending.parse().unwrap(), Some(PrefabVariantOp::set(&navigation).unwrap())).unwrap();
+    fs::write(&v1, doc.to_ron().unwrap()).unwrap();
+    let v2 = project.asset(V2);
+    let mut doc = PrefabVariantDocument::from_ron(&fs::read_to_string(&v2).unwrap()).unwrap();
+    doc.set_patch(12, &"ui_navigation".parse().unwrap(), Some(PrefabVariantOp::Remove)).unwrap();
+    fs::write(v2, doc.to_ron().unwrap()).unwrap();
+
+    let mut inspector = Inspector::open(project, SIX);
+    let origin = |inspector: &Inspector, id, key| super::origin_label(&inspector.app, inspector.entity(id), key);
+    let color = |inspector: &Inspector, id| inspector.app.world.get::<UiImage>(inspector.entity(id)).unwrap().color;
+    let red = [1.0, 0.0, 0.0, 1.0];
+    let yellow = [1.0, 1.0, 0.0, 1.0];
+    let cyan = [0.0, 1.0, 1.0, 1.0];
+    assert_eq!([origin(&inspector, 101, COLOR), origin(&inspector, 201, COLOR), origin(&inspector, 301, COLOR), origin(&inspector, 501, COLOR)], ["Base", "Variant", "Instance", "Base"]);
+    assert_eq!(origin(&inspector, 501, "tag"), "Variant");
+    assert_eq!([color(&inspector, 101), color(&inspector, 201), color(&inspector, 301)], [red, GREEN, yellow]);
+    assert_eq!(inspector.node(201).source_entity_id, 11);
+    inspector.select(201);
+    let tree = inspector.tree(200.0);
+    has_text(&tree, "PrefabOrigin_ui_image.color", "Variant");
+    has_text(&tree, "PrefabOrigin_tag", "Base");
+    has_text(&tree, "PrefabOrigin_pending_ui_navigation.select_on_up", "Variant Pending");
+    inspector.state.hovered = "PrefabOrigin_ui_image.color".into();
+    assert!(super::hover_status(&inspector.app, &inspector.state).unwrap().contains("Base: #FF0000 → Variant: #00FF00"));
+    hit_row(&tree, &["PrefabSelectBaseBtn"]);
+    assert_eq!(super::base_path(&inspector.app, &inspector.state, inspector.node(201)), Some(base.clone()));
+
+    let set_base_color = |color| original_base.replace("color: (1.0, 0.0, 0.0, 1.0)", color);
+    fs::write(&base, set_base_color("color: (0.0, 1.0, 0.0, 1.0)")).unwrap();
+    prefab_ops::rescan_sources(&mut inspector.state, &mut inspector.app);
+    assert_eq!(color(&inspector, 501), GREEN);
+    assert_eq!(origin(&inspector, 201, COLOR), "Variant");
+    assert!(super::hover_status(&inspector.app, &inspector.state).unwrap().contains("Base: #00FF00 → Variant: #00FF00"));
+    assert_eq!(origin(&inspector, 501, COLOR), "Base");
+
+    inspector.select(301);
+    let revert = "RevertField_ui_image.color";
+    super::focus(&mut inspector.state, revert.into());
+    let tree = inspector.tree(200.0);
+    inspector.click(&tree, revert, MouseButton::Left);
+    assert_eq!(color(&inspector, 301), GREEN);
+    assert_eq!(origin(&inspector, 301, COLOR), "Variant");
+    inspector.state.undo(&mut inspector.app).unwrap();
+    assert_eq!(color(&inspector, 301), yellow);
+    assert_eq!(origin(&inspector, 301, COLOR), "Instance");
+    inspector.state.redo(&mut inspector.app).unwrap();
+    assert_eq!(color(&inspector, 301), GREEN);
+    let entity = inspector.entity(301);
+    let remove = me_scene::SceneOp::SetPrefabField { entity_bits: entity.to_bits(), field_key: "ui_image".into(), value: None };
+    inspector.state.commit_tx(&mut inspector.app, me_scene::TransactionBatch { label: "Remove Image".into(), ops: vec![remove] }).unwrap();
+    let tree = inspector.tree(200.0);
+    has_text(&tree, "PrefabOrigin_ui_image", "Instance Removed");
+    inspector.state.undo(&mut inspector.app).unwrap();
+    assert_eq!(color(&inspector, 301), GREEN);
+
+    inspector.select(502);
+    assert!(inspector.app.world.get::<UiNavigation>(inspector.entity(502)).is_none());
+    let tree = inspector.tree(200.0);
+    has_text(&tree, "PrefabOrigin_ui_navigation", "Variant Removed");
+    inspector.field(502, "ui_navigation", &SerializedUiNavigation::default());
+    assert!(inspector.app.world.get::<UiNavigation>(inspector.entity(502)).is_some());
+    assert_eq!(origin(&inspector, 502, "ui_navigation"), "Instance");
+    assert_eq!(origin(&inspector, 502, pending), "Instance");
+
+    fs::remove_file(&base).unwrap();
+    fs::remove_file(&sidecar).unwrap();
+    prefab_ops::rescan_sources(&mut inspector.state, &mut inspector.app);
+    inspector.select(401);
+    let entity = inspector.entity(401);
+    assert_eq!(color(&inspector, 401), GREEN);
+    assert_eq!(origin(&inspector, 401, COLOR), "Stored");
+    inspector.field(401, COLOR, &cyan);
+    let tree = inspector.tree(200.0);
+    has_text(&tree, "PrefabOverridesBtn::lbl", "Stored (1)");
+    has_text(&tree, "PrefabVariantIssue::0", "Base Prefab is missing");
+    has_text(&tree, "PrefabBaseGuid::0", "Base GUID:");
+    assert!(find_rect(&tree, "PrefabSelectBaseBtn").is_none());
+    assert!(find_rect(&tree, "PrefabRevertAllBtn").is_none());
+    assert!(!super::fields::enabled(revert, &inspector.app, &inspector.state, entity));
+    assert_eq!(super::apply::scope_reason(&inspector.app, &inspector.state, entity, &PrefabApplyScope::Field(COLOR.parse().unwrap())), Some("Prefab source unresolved"));
+    let banner = rect(&tree, "InspPrefabBanner");
+    let path_rows = tree.iter().filter(|(_, node)| node.name.starts_with("PrefabBasePath::") && !node.name.ends_with("::row")).collect::<Vec<_>>();
+    assert!(path_rows.len() > 1);
+    for (_, row) in path_rows {
+        assert!(row.computed_rect.x >= banner.x && row.computed_rect.x + row.computed_rect.width <= banner.x + banner.width);
+    }
+    let rescan = "PrefabRescanSourceBtn";
+    assert_eq!(rect(&tree, rescan).height, 24.0);
+    hit_row(&tree, &[rescan]);
+    let different_guid = "(guid: ((1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)), importer: Prefab, schema_version: 2)";
+    fs::write(&base, set_base_color("color: (0.0, 0.0, 1.0, 1.0)")).unwrap();
+    fs::write(&sidecar, different_guid).unwrap();
+    inspector.click(&tree, rescan, MouseButton::Left);
+    assert!(!super::resolved(inspector.node(401)));
+    assert_eq!(color(&inspector, 401), cyan);
+    let registry = inspector.app.world.resource::<PrefabSourceRegistry>();
+    assert_eq!(registry.get(&inspector.node(401).source).unwrap().variant_issue.as_ref().unwrap().base.guid, Some(requested_guid));
+    let tree = inspector.tree(200.0);
+    fs::write(&sidecar, original_meta).unwrap();
+    inspector.click(&tree, rescan, MouseButton::Left);
+    assert_eq!(inspector.entity(401), entity);
+    assert!(inspector.node(401).overridden_fields.contains(COLOR));
+    assert_eq!([color(&inspector, 201), color(&inspector, 401), color(&inspector, 501)], [GREEN, cyan, BLUE]);
+    assert_eq!([origin(&inspector, 201, COLOR), origin(&inspector, 401, COLOR), origin(&inspector, 501, COLOR)], ["Variant", "Instance", "Base"]);
+    let tree = inspector.tree(200.0);
+    has_text(&tree, "PrefabOrigin_ui_image.color", "Instance");
+    assert!(find_rect(&tree, "PrefabVariantIssue::0").is_none());
+    hit_row(&tree, &["PrefabSelectBaseBtn"]);
 }
