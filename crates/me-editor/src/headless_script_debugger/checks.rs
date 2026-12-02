@@ -108,22 +108,24 @@ pub(super) fn hook_probe(project: &Path) -> f64 {
     ms
 }
 
-pub(super) fn write_latency(output: &Path, mut samples: Vec<f64>, stop_ms: f64, vm_hook_probe_ms: f64) {
+pub(super) fn write_latency(output: &Path, mut samples: Vec<LatencySample>, stop_ms: f64, vm_hook_probe_ms: f64) {
     #[derive(serde::Serialize)]
     struct Report {
         vm_hook_probe_ms: f64,
         dap_roundtrip_ms: Vec<f64>,
         first_ms: f64, min_ms: f64, median_ms: f64, p95_ms: f64, max_ms: f64,
         editor_stop_ms: f64,
+        first_sample: LatencySample,
+        dap_samples: Vec<LatencySample>,
     }
     assert_eq!(samples.len(), 21);
-    let first_ms = samples.remove(0);
-    let mut sorted = samples.clone();
+    let first_sample = samples.remove(0);
+    let mut sorted: Vec<_> = samples.iter().map(|sample| sample.total_ms).collect();
     sorted.sort_by(f64::total_cmp);
     let report = Report {
-        vm_hook_probe_ms, dap_roundtrip_ms: samples, first_ms, min_ms: sorted[0],
+        vm_hook_probe_ms, dap_roundtrip_ms: samples.iter().map(|sample| sample.total_ms).collect(), first_ms: first_sample.total_ms, min_ms: sorted[0],
         median_ms: (sorted[9] + sorted[10]) / 2.0, p95_ms: sorted[18], max_ms: sorted[19],
-        editor_stop_ms: stop_ms,
+        editor_stop_ms: stop_ms, first_sample, dap_samples: samples,
     };
     fs::write(output.join("latency-report.ron"), ron::ser::to_string_pretty(&report, Default::default()).unwrap()).unwrap();
     assert!(report.p95_ms < 50.0, "DAP p95 {:.3} ms", report.p95_ms);
