@@ -6394,6 +6394,21 @@ crew-build -- python -B scripts/verify-canvas-image-mask-atlas.py --cli "$env:CA
 - 待固定候选验证（`task_9dd47f47`）。同源 Windows Release Editor／Player 各从同一 JSON 回放适用用例，比较规范化语义节点、真实回调和回显，并复用 `python scripts/check-canvas-focus.py` 回归。宿主接线后确认离屏入口及候选命令。重点核对 DPI、同帧确认仲裁、驻留 Alpha 遮罩和窗口／会话迟到请求。证据写入 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/`。Narrator 实测由 `task_2ae2afaf` 承接。
 - 合流复验基线为 `rewrite/v2@af29f1b`，实测合流提交 `1154df5`。原夹具和真值与 `7bc9a36` 字节一致，指定夹具测试再次无头通过 1/1，退出 0。日志位于 `tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_486772b9/1154df5/fixture-test.log`。
 
+## Canvas 图像遮罩固定双端候选与 CGE 联验（`task_3f81d152`）
+
+- **验收未通过。** 源码 `ef9d952a0347a3e954c878ff0809894e77653558` 为干净工作树，Windows x64 Release 走共享 Cargo 队列，`cargo build --locked --release --message-format=short -p me-editor -p me-player -p me-cli` 退出 0。两端及 CLI 的 `--engine-info` 均退出 0。冻结路径、工具链、配置与三份 SHA-256 见 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/ef9d952/candidate.json`。
+- Editor `--nographics --verify-canvas-image-mask` 通过 10/10。1280×720 和 960×540 共四对 Main／WorldTilt 全帧最大 RGBA 差为 0 LSB，49 个真值采样及 WorldTilt 双端命中通过。IM-12 截断 #6/#7/#8 的 Color0 改变像素为 0/9860/0，Zone C 模板深度 1→2→1→0，末帧模板全零。Release Editor 成功读取五份 MSCENE30／双 MSCENE31／MSCENE32 归档，沿用 `0e41302` 的 MSCENE33 精确往返回执。
+- IM-01～09、IM-11～13 通过。**P1 IM-10／14** 共用失败点为 Player 原 21 步回放第 16 步。Editor 17 Click／2 Cancel，Player 17 Click／1 Cancel，泄漏按钮和取消目标均零点击。Player `--headless-capture --frames 0 --canvas-event-script` 进程退出 0，逐步对账失败。最小复现使用 `player/focus-grouped.ron`。将同一 Press 放到前一帧的 `player/focus-split.ron` 后实测收到 1 次 Host Cancel，零点击。Player 的 `crates/me-player/src/canvas.rs` `apply_frame` 先处理帧中任意 FocusLost，再跳过整帧的指针输入。
+- CGE 双端 30 对全帧最大 RGBA 差为 0 LSB，分项 121/123 通过。三组 Frame Debugger 报告仅 Push／Pop 写模板，隐藏组效果层数为 0，`mask_hidden`／`mask_control` 两端两档全帧相同。**P1 CGE-UE-06** 原版 `--compare` 退出 1，`mask_shown` 两档的双端探针实测红色 `[255,0,0,255]`，旧真值为黑色 `[0,0,0,255]`。坐标为 320×180 的 (44,46) 和 1280×720 的 (178,186)。只关闭 Shadow 的隔离对照四点均为黑色，定位为遮罩源在父深度绘制的投影。按系统 §2.1／§7 复核旧探针预期，原真值维持原样。
+- 历史确认轮原始 20 条失败明细未在可读存档中找到，本轮保留原汇总以及可复现的新断言结果，验收门禁保持失败。实际命令、退出码、证据路径和逐项结果见同一证据目录的 `receipt.json`、`im-result.json` 和 `cge-result.json`。候选可供定位，`task_0400124b` 的正式放行条件仍须满足。
+
+### f926fc8 同源 Release 复验
+
+- **本轮可执行遮罩范围通过。** `f926fc8` 与已冻结的 `6da5723` 仅相差本台账，均为干净检出。复算 Cargo.lock、Rust／Cargo 1.100.1、Windows x64 MSVC Release 配置、双端 SHA-256 和 `--engine-info`，复用同一次受管构建产物。候选及两端路径登记在 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_3f81d152/f926fc8/candidate.json`，SHA-256 `fab6e520d43a420ddf3f2d6b88b185f78c3c0449b67fff50a9bcb71a76fb893c`。`ef9d952` 首轮失败和通过回执原样保留。
+- IM 的 Editor 离屏入口退出 0，10/10；逐步输入和透视命中 31/31，21 步均匹配。两端各 17 Click／2 Cancel。Step 15 为 Wheel，Step 16 为 Host，Step 17 切换到 960×540。grouped／split 均为零点击、一次 Host Cancel。1280×720／960×540 的 Main 和 WorldTilt 四对全帧最大差为 0 LSB，五份旧 BIN 读取和 IM-12 模板截断通过。
+- CGE-03／CGE-UE-06 的 124 条当前断言通过。320×180／1280×720 共 30 对全帧最大差为 0 LSB，两档 MaskShown 的投影探针在两端均为红，独立关闭 Shadow 后均为黑。分主体层数两档均为 `0／0／0／1`，依次对应 ZeroFill、EmptyText、ZeroGroupImage、ZeroParameters。六组截断均为 Push／Pop 独占模板写入，效果写入零，Pop 无颜色变化，隐藏源 Push 无颜色变化。
+- 当前 `--compare` 的 CGE-UE-06 判定通过。原版全组命令退出 1，记录的其他分组缺少本单范围外的观测。历史 20 条的原始索引仍缺失，按 `task_18023c95` 恢复了三种遮罩显隐／对照、孔径、隐藏颜色及模板零写入的断言范围，当前复验均通过。另保留 `task_caf3f237` 与 `task_b6c4a67f` 定向回执。实际命令、退出码、镜像与截断指纹及同一 Editor 的 `task_0400124b` 交接见该目录 `receipt.json`。
+
 ## Canvas 读屏共享语义与 Windows 宿主集成（`task_06544e33`）
 
 - 合流范围为 `crates/me-ui-bridge`、`crates/me-editor`、`crates/me-player`、`Cargo.lock` 和 [Canvas 读屏规格](designs/canvas-screen-reader.md)。四类 Overlay 控件共享语义、焦点和动作通道。Windows Player 挂窗口根，Editor Game Play 挂现有 Game 分支。合流补足控件重新显现后的 ID 稳定性、旧授权失效以及 Editor 离屏回放的语义先发阶段。
