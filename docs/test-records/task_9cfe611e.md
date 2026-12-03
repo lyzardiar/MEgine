@@ -1,10 +1,62 @@
 # task_9cfe611e · Android Player SwiftShader Vulkan 首次取帧
 
-## 返工 · 可见呈现
+## 双 ABI APK 实测
 
 - `task_b32b04ef` 冻结候选 `0374bb737008915a4abb04d789c5fd7e63bcf8e5` 的生产双 ABI APK SHA-256 为 `ec9c339187838e24a767fcd5fb78532b7f35e1b06b83b95f5072a650c5c0e56f`。SwiftShader 已越过首次取帧，F0／F1 各一次且有序。应用焦点下首帧和恢复帧均为全黑，补采恢复线程栈停在 `gfxstream_vk_CreateFramebuffer`。另有同适配器独立 Vulkan 探针通过二值同步和 UNORM 交换链传输操作呈现可见纯色，应用焦点下平均亮度为 111.000。
-- `crates/me-android-player/src/surface.rs` 对 Vulkan / gfxstream / SwiftShader 且支持对应 UNORM 格式与 `COPY_DST` 的表面，改为用同尺寸的 sRGB 离屏纹理渲染，再逐字节复制到 UNORM 交换链图像。冷启动和窗口重建复用此路径。继续使用 FIFO 交换链与既有 Vulkan fence pool。
-- 快速审查确认 wgpu 30.0.2 按去除 sRGB 后缀后的格式判断纹理复制兼容性，且复制完整表面尺寸。实际包体和设备结果待登记。
+- 实验候选 `3c5d28c8ad3fdf60212d3aa8d709b9176b4f653b` 用同尺寸 sRGB 离屏渲染并复制到 UNORM FIFO 交换链。冷启动和恢复日志均确认命中，首帧和恢复帧仍全黑。生产 CLI 生成的 Debug 双 ABI APK SHA-256 为 `b15b65641a992acd04b7d3ef901beac50e27357c1f5308d890a12bd51abad15f`。受管构建、V1/V2 签名、ZIP 和 ELF 16 KiB 对齐及 26 项载荷审计均退出 0。审计 SHA-256 为 `b6e627c975ea19b268e8b1616f1e5bda34d679c86d99ff2c74d784dc0c9bfbb5`。
+- 四种模式在 API 36 x86_64 无头 AVD 安装同一 APK。原始回执、焦点、运行日志和无损帧位于主工作区 `tmp/docs-artifacts/task_9cfe611e/candidate-3c5d28c/device-*/`，构建命令见同目录下的 `build-inputs.json`。
+
+| 模式与实际适配器 | 退出码 | 平均亮度，首帧／恢复 | PID 与帧事件 | 回执 SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| SwiftShader Vulkan · Vulkan / Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) | 1 | 0.000／0.000 | 2604 全程一致，F0／F1 各一次且有序 | `ef006a37fdaa3c1a1bf5d594e95cc7927b58d64b53fe6c91fa68c00577d54228` |
+| 宿主 Vulkan · Vulkan / Goldfish GFXStream (AMD Radeon RX 6800 XT) | 0 | 25.521／27.232 | 2744 全程一致，F0／F1 各一次且有序 | `e3ccfeb182b4476c1f03b8d942f0ef8179ce18460ee44021745227f48a520202` |
+| SwANGLE · Gl / Android Emulator OpenGL ES Translator (Google SwiftShader) | 0 | 24.517／26.329 | 2629 全程一致，F0／F1 各一次且有序 | `1801994e50013b7c5ab707130a0de1779f5ab5c9f4dbc890e6779e834adb7285` |
+| 宿主 GLES · Gl / Android Emulator OpenGL ES Translator (AMD Radeon RX 6800 XT)，同包重跑 | 0 | 21.830／27.232 | 2579 全程一致，F0／F1 各一次且有序 | `e9eab5adedeea135dbd3bff6a4b897c696b147c369a09945cfa1c44ecab00179` |
+
+宿主 GLES 首轮 Activity 恢复超时，退出 1，回执 SHA-256 为 `b987eef53c6edbf05cc2f7c9c39e481cee7f93ea2fed0bf5d1ecd9f68a0275ee`。初轮与重跑证据分别位于 `device-host-gles/host-gles/` 和 `device-host-gles-retry/host-gles/`。四模式初轮命令、退出码和汇总为 `device-*.log`、`device-*.exit` 和 `device-summary.json`。
+
+用保留 APK 复现失败。其余模式逐个将 `--mode` 改为 `host-vulkan`、`swangle` 或 `host-gles`，各用独立输出目录。
+
+```powershell
+$shared = 'G:/work/github/MEgine'
+$out = "$shared/tmp/docs-artifacts/task_9cfe611e"
+python -B -u scripts/probe-android-first-frame.py "$out/candidate-3c5d28c/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$out/repro-3c5d28c-swiftshader-vulkan" --mode swiftshader-vulkan
+$LASTEXITCODE
+```
+
+### GPU 读回
+
+`diagnostic-readback/` 保存单 ABI 诊断包、源码、日志和回执。APK SHA-256 为 `9bef5d20a4b52b5b065458aa5e2149095cdad06b723855a16cb43dd896ac2429`，受管构建退出 0，设备门禁退出 1，回执 SHA-256 为 `eb6116640e8db7276a42556da73abd19e7c88883c905ec2bf857fe5802fe0a19`。冷启动和恢复 PID 均为 2547。首帧离屏纹理／交换链 GPU 读回的非黑像素数为 0／2048，恢复为 2048／0。两张系统抓帧的平均亮度均为 0.000。原始采样见 `device-swiftshader-vulkan/swiftshader-vulkan/cold.log` 与 `resumed.log` 中的 `SwiftShader pixel probe`。离屏输出已异常，进一步检查 2D 参考纹理和合成输出。
+
+`diagnostic-reference/` 将读回插在同一渲染命令缓冲的参考纹理清屏、绘制和像素完美合成后。首帧 `320×180` 参考纹理清屏后为 57,344 个非黑像素，绘制后为 56,576 个，`1280×720` 合成结果为 0 个。接下来的两帧参考纹理绘制后均有 56,656 个非黑像素，合成结果分别为 1,024 和 0 个。APK SHA-256 为 `1902b01562a5b1a1baf14d6c7f5d6d9a5d07d074649f0984ea5cce99e3488042`，构建退出 0，设备门禁退出 1，PID 2624 全程一致，首帧与恢复帧均全黑。回执 SHA-256 为 `7d1c4c4d72527169f18d9218ed630a306b460e1673c2d1765c11054e511cbc4a`。三阶段采样见 `device-swiftshader-vulkan/swiftshader-vulkan/cold.log` 中的 `SwiftShader reference diagnostic`。
+
+模拟器参数对照使用原冻结双 ABI APK。`control-no-deferred-submit/` 请求禁用 `VulkanQueueSubmitWithCommands`，启动日志仍报告 `useDeferredCommands: true`，因此该轮仅确认黑帧可复现。回执 SHA-256 为 `6b0b32166a34a841ab9ac7ce8e4fc63b6958ddae239567c03d89cbe10fc0afa7`。`control-host-memory/` 请求打开 `VulkanAllocateHostMemory`，设备门禁退出 1，首帧／恢复亮度均为 0.000，PID 2524 全程一致。回执 SHA-256 为 `aabfa83ee5a7e9b65ab71845e1302420aa2d96fbf79e0c36d08c41aa3f39400f`。参数和实际启动命令均在各自回执的 `argv` 中。
+
+### 合成候选
+
+`crates/me-render/src/pixel_perfect.rs` 与 `crates/me-render/src/shaders/pixel_perfect.wgsl` 用整数布局计算可见视口与裁剪后的纹理坐标，再用最近邻采样完成合成。像素中心仍按参考纹理整数缩放，黑边由原有清屏产生。离屏交换链复制试验已撤回。新候选需在同一双 ABI APK 上执行四模式设备门禁。
+
+### 同 AVD 对照
+
+沿用 `task_b32b04ef` 的 API 36 x86_64 AVD、旧包及 1280×720 固定横屏，用现有 `scripts/probe-android-first-frame.py` 和独立 Vulkan 清屏探针复跑。目录相对主工作区为 `tmp/docs-artifacts/task_9cfe611e/wsi-format/`。
+
+| 实测 | 退出码与结果 | 回执 SHA-256 |
+| --- | --- | --- |
+| `baseline-control/swiftshader-vulkan/` | Player 门禁退出 1。首帧／恢复亮度均为 0.000，焦点在应用，PID 2641 全程一致，F0／F1 各一次且有序。独立二值与补值混合提交的清屏均可见，亮度 111.000。 | `d8fce2231f71bec23ae67097f32245a974d792f95e6cd14aa2b616bb52db17c7` |
+| `format-control/swiftshader-vulkan/` | 旧 Player 门禁退出 1，PID 2411 全程一致，首帧／恢复均为 0.000。独立清屏四项均完成 acquire、submit、present，UNORM 传输／附件亮度 111.000，sRGB 传输／附件亮度 165.000。 | `89834200fc8e0165fb145bbcb965b4e9b7ba527238faad4c4d131e142cd39667` |
+
+四组清屏结果表明简单交换链呈现可用，黑帧发生于完整 Player 路径，尚未隔离到单一驱动调用。差分探针 APK SHA-256 为 `b70e0f3648428e52dfd0b3616d7a33a09e89a9467cbcf978a266b12ba7cd3e01`，受管构建退出 0。探针源码和构建命令在该目录的 `src/`，复跑脚本为 `probe.py`，原始日志及帧与回执同目录。
+
+```powershell
+$shared = 'G:/work/github/MEgine'
+$artifacts = "$shared/tmp/docs-artifacts"
+$wsi = "$artifacts/task_9cfe611e/wsi-format"
+$baseline = "$artifacts/task_b32b04ef/android-production.json"
+python -B -u scripts/probe-android-first-frame.py $baseline --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5674 --display-size 1280x720 --rotation 0 --out "$wsi/baseline-control-repro" --mode swiftshader-vulkan --vulkan-control "$artifacts/subtask_f7829ce4/vulkan-probe/vulkan-probe.apk"
+$LASTEXITCODE
+python -B -u "$wsi/probe.py" $baseline --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5674 --display-size 1280x720 --rotation 0 --out "$wsi/format-control-repro" --mode swiftshader-vulkan --vulkan-control "$wsi/apk/vulkan-probe.apk"
+$LASTEXITCODE
+```
 
 ## 定位与变更
 
@@ -32,7 +84,6 @@ $LASTEXITCODE
 
 - 修复代码候选 `8008c3a02621d3e63d34bdaf6104e563d2cbc6dc` 已推送 `agentcrew/task_9cfe611e`。`rustfmt --edition 2021 --check third_party/wgpu-hal/src/vulkan/adapter.rs` 与 `git diff --check a4148ec` 均退出 **0**。
 - `cargo check -p me-android-player --target x86_64-linux-android --message-format=short` 使用主工作区共享 `target/`。排队超过 11 分钟，取消前仍未获得受管构建锁，未进入编译。会话退出 **1**，证据为 `android-check.log` 和 `android-check-session.exit`。可用同一命令重新排队。
-- 本轮未生成修复候选 APK，因此没有新包指纹或四模式设备结果。
 
 ## 待批次验证
 
@@ -51,7 +102,7 @@ $env:ME_ENGINE_ROOT = (Get-Location).Path
 $env:MENGINE_BUILD_ID = (git rev-parse HEAD).Trim()
 $env:ME_GRADLE_BIN = "$artifacts/testing-batches/animation-clip-events/task_51e958a6/release-79a0539/android-closeout/toolchain/gradle-8.10.2/bin/gradle.bat"
 $fixture = "$out/fixture"
-crew-build -- "$shared/tmp/shared-release-candidates/c2aff3a/me-cli.exe" build $fixture --target android-apk --release --abi arm64-v8a,x86_64 --out "$out/apk"
+crew-build -- "$shared/tmp/shared-release-candidates/57029e4/me-cli.exe" build $fixture --target android-apk --debug --abi arm64-v8a,x86_64 --out "$out/apk"
 $LASTEXITCODE
 if ($LASTEXITCODE -ne 0) { throw 'Android production build failed' }
 $manifestFile = Get-Item "$out/apk/mengine-android-manifest.json"

@@ -6,7 +6,6 @@ use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPipeline, FrameDe
 use crate::sprite_pass::PixelGrid2D;
 use me_base::{Mat4, Vec3};
 use me_gpu::{wgpu, GpuDevice};
-use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -131,14 +130,6 @@ pub(crate) fn reference_projection(camera: &ExtractedCamera, layout: PixelPerfec
     (proj, view, grid)
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CompositeUniform {
-    offset: [i32; 2],
-    scale: i32,
-    padding: i32,
-}
-
 struct ReferenceTarget {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -149,6 +140,7 @@ struct ReferenceTarget {
 struct CompositePipeline {
     pipeline: DebugPipeline,
     bindings: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
 }
 
 #[derive(Default)]
@@ -178,7 +170,8 @@ impl PixelPerfectRenderer {
     pub(crate) fn composite(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, layout: PixelPerfectLayout, format: wgpu::TextureFormat,
         debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        self.blit(gpu, encoder, inter, target, format, CompositeUniform { offset: layout.offset.map(|v| v as i32), scale: layout.scale as i32, padding: 0 },
+        let (world, visible) = layout.rectangles();
+        self.blit(gpu, encoder, inter, target, format, world, visible,
             "pixel_perfect_upscale", "pixel_perfect_blit", &["Integer offset and scale", "pixel-perfect reference color"], wgpu::LoadOp::Clear(wgpu::Color::BLACK), debug);
     }
 
@@ -204,24 +197,30 @@ impl PixelPerfectRenderer {
     pub(crate) fn resolve_srgb_world(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, encoded: &wgpu::TextureView,
         target: &wgpu::TextureView, format: wgpu::TextureFormat, load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
-        self.blit(gpu, encoder, encoded, target, format, CompositeUniform { offset: [0, 0], scale: 1, padding: 0 },
+        let size = encoded.texture().size();
+        self.blit(gpu, encoder, encoded, target, format, [0, 0, i64::from(size.width), i64::from(size.height)], [0, 0, size.width, size.height],
             "world_srgb_resolve", "world_srgb_blit", &["Integer offset and scale", "encoded world color"], load, debug);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn blit(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, inter: &wgpu::TextureView, target: &wgpu::TextureView, format: wgpu::TextureFormat,
-        uniforms: CompositeUniform, label: &'static str, draw: &'static str, inputs: &'static [&'static str], load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
+        world: [i64; 4], viewport: [u32; 4], label: &'static str, draw: &'static str, inputs: &'static [&'static str], load: wgpu::LoadOp<wgpu::Color>, debug: &mut Option<&mut dyn FrameDebug3d>,
     ) {
         use wgpu::util::DeviceExt;
         let pipeline = self.pipelines.entry(format).or_insert_with(|| CompositePipeline::new(gpu, format));
-        let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("pixel-perfect composition uniforms"), contents: bytemuck::bytes_of(&uniforms), usage: wgpu::BufferUsages::UNIFORM,
+        let [x, y, width, height] = viewport;
+        // Interpolate coordinates across the visible integer-scaled rectangle, including a cropped source on small targets.
+        let u = (i64::from(x) - world[0]) as f32 / world[2] as f32;
+        let v = (i64::from(y) - world[1]) as f32 / world[3] as f32;
+        let uv = [[u, v], [u + 2.0 * width as f32 / world[2] as f32, v], [u, v + 2.0 * height as f32 / world[3] as f32]];
+        let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("pixel-perfect composition coordinates"), contents: bytemuck::cast_slice(&uv), usage: wgpu::BufferUsages::VERTEX,
         });
         let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pixel-perfect composition textures"), layout: &pipeline.bindings,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(inter) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(inter) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&pipeline.sampler) },
             ],
         });
         let info = debug.is_some().then(|| crate::frame_2d::color_pass(label, "target_color", target, load));
@@ -235,6 +234,9 @@ impl PixelPerfectRenderer {
         }, info.as_ref());
         pass.set_pipeline(&pipeline.pipeline.raw);
         pass.set_bind_group(0, &bindings, &[]);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0.0, 1.0);
+        pass.set_scissor_rect(x, y, width, height);
         encode_draw(debug, &mut pass, DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
             draw, inputs[1], Some(&pipeline.pipeline), inputs, None);
         close_pass(pass, info.as_ref());
@@ -255,21 +257,24 @@ impl CompositePipeline {
             label: Some("pixel-perfect composition bindings"),
             entries: &[
                 wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering), count: None },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pixel-perfect composition pipeline layout"), bind_group_layouts: &[Some(&bindings)], immediate_size: 0,
         });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("pixel-perfect nearest sampler"), ..Default::default() });
         let pipeline = DebugPipeline::new(gpu, "pixel-perfect integer resolve", wgpu::RenderPipelineDescriptor {
             label: None, layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[] },
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[wgpu::VertexBufferLayout {
+                array_stride: 8, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+            }] },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
             primitive: wgpu::PrimitiveState::default(), depth_stencil: None, multisample: wgpu::MultisampleState::default(), multiview_mask: None, cache: None,
         });
-        Self { pipeline, bindings }
+        Self { pipeline, bindings, sampler }
     }
 }
