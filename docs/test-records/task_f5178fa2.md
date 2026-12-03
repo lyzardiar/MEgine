@@ -197,4 +197,3 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 旧 Release 证据独立复审：`python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor` 退出 0；12 对、24 张原图，26 条轨迹运行，每象限至少 10 个线框像素。报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，轨迹 SHA-256 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`。这些只证明旧候选 RI-06，不覆盖新候选新增探针。
 
 仍需在队列可用时冻结同源 Release Editor／Player／CLI、记录指纹并重跑 RI-06、Player Cook 物理与跟随相机跨包回放、Play 独立与复合回退线框像素；然后交 `task_2f63ff5f`。复合回退入口：`me-editor --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_f5178fa2-new --composite-collider-play-scene-only`。Player 物理入口：`me-player --nographics --project <Cook目录> --physics-2d-mvp-report <报告JSON>`。RI-08 旧档和保存件跨包缺口仍按先前记录处理，不能判完整通过。
-
