@@ -18,6 +18,9 @@ cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=sh
 本轮产物位于主工作区 `tmp/docs-artifacts/canvas-rect-mask-softness/task_b65fc31b/`。命令输出为 `authoring.log`，结构化报告为 `authoring/editor-authoring-report.json`，生成的测试项目和归档位于 `authoring/authoring-project/`。
 
 - 首轮退出 1。实测停靠栏宽 200 px、值域 184×24 px、行间距 4 px，字段中心及轴标命中通过，行间、框外与裁剪处均为零次 Softness 命中。裁剪点选择了上方的邻接停靠标签，后续找不到 Inspector 字段。回放现使用真实 Ctrl+3 恢复 Inspector。首轮报告和日志为 `authoring-initial-report.json`、`authoring-initial.log`。
+- 候选 `f2cd35939187a5f3ebdb044aee2a1d31efe738dd` 复跑退出 0，报告有 61 条观测记录，`frame_checks: false`。880×640 下再次测得 200 px 停靠栏、184×24 px 值域及 4 px 行间距，Tab 焦点为 X → Y → X，并揭示被滚动裁剪的 X。
+- X、Y 确认与连续拖动各增加一笔 Undo，成功提交后的值分别为 `[9,0]`、`[9,9]`、`[15,9]`。Esc、非法输入、同值确认、指针失焦和窗口失焦均为零笔。Play 确认 `[3,4]` 实时显示且两个字段跳过 Tab，Stop 恢复 `[9,9]`、Undo 深度 2、Redo 深度 1。RON 和 MSCENE44 重开均读回 `[15,9]`，旧 RON 缺省与旧字段非零留值通过。
+- 最终报告 BLAKE3 为 `2b055fd17d777fe05a31b504e63166915db5f76d6c70069513febe230a589570`，SHA-256 为 `1f33f60e5a81201a2d28b3916750a623afb54e7a5667191aaf9b502219ae1f9c`。
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout --quiet <本单 Rust 路径>`、`git diff --cached --check` 和 `python scripts/check-arch.py` 均通过。
 
 ## 待批次验证
