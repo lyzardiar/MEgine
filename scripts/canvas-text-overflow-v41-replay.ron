@@ -1,0 +1,8 @@
+CanvasTextOverflowReplay(frames: [
+    (id: "legacy-idle", texts: ["Label", "Literal", "EventEcho"], semantics: ["LinkButton", "LiteralButton"], capture: true,
+        points: [(id: "inside-link", at: Logical(57.0,52.0)), (id: "literal", at: Logical(54.0,82.0))]),
+    (id: "legacy-link", texts: ["Label", "Literal", "EventEcho"], semantics: ["LinkButton", "LiteralButton"], capture: true,
+        input: "[Press(57,52), Release(57,52)]", points: [(id: "inside-link", at: Logical(57.0,52.0))]),
+    (id: "legacy-literal", texts: ["Label", "Literal", "EventEcho"], semantics: ["LinkButton", "LiteralButton"], capture: true,
+        input: "[Press(54,82), Release(54,82)]", points: [(id: "literal", at: Logical(54.0,82.0))]),
+])
