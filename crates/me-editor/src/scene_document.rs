@@ -40,7 +40,7 @@ impl EditorState {
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -50,6 +50,7 @@ impl EditorState {
             crate::inspector_components::physics_3d::cancel_field(self);
             self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
+            self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
                 self.focused_input = crate::state::FocusedInput::None;

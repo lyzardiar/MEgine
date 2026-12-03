@@ -25,8 +25,9 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             name.starts_with("CanvasEdit_P2_Gravity_") || matches!(name, "P2ResetEarth" | "P2ZeroGravity")
         } else {
             let button = matches!(node.kind, me_ui::WidgetKind::Button { .. });
+            if node.style.hit_test_transparent { continue; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
-            name == "InspLayerPick" || name.starts_with("CanvasEdit_") && !read_only || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
+            name == "InspLayerPick" || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")

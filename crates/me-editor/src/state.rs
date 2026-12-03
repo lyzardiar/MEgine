@@ -641,6 +641,7 @@ impl EditorState {
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
+        self.physics_ui.dismiss_composite_picker();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
