@@ -2,14 +2,14 @@
 
 use crate::canvas_binding_ui::{property_row, wrapped_label};
 use crate::canvas_ops::edit_components;
-use crate::insp_widgets::{field_box, inspector_available_width, picker_field};
+use crate::insp_widgets::{compact_inspector_section, field_box, inspector_available_width, picker_field};
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::{kit, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, World};
 use me_scene::{CanvasComponentEdit, UiText, UiTextOverflow as Mode};
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::keyboard::KeyCode;
 
 pub(crate) const PICK: &str = "UiTextOverflowPickBtn";
@@ -17,6 +17,7 @@ pub(crate) const WRAP: &str = "UiTextWrapToggle";
 pub(crate) const RAYCAST: &str = "UiTextRaycastToggle";
 pub(crate) const ROW: &str = "UiTextOverflowRow";
 pub(crate) const READ_ONLY: &str = "UiTextOverflow::read_only";
+pub(crate) const READ_ONLY_MESSAGE: &str = "Read-only while playing";
 const OPTION: &str = "UiTextOverflowOption_";
 const MODES: [(Mode, &str); 3] = [(Mode::Legacy, "Legacy"), (Mode::Clip, "Clip"), (Mode::Ellipsis, "Ellipsis")];
 
@@ -32,7 +33,7 @@ fn editable(state: &EditorState, entity: Entity) -> bool {
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity) {
-    let row = property_row(tree, body, ROW, "Overflow");
+    let row = if state.is_playing || state.is_paused { read_only_row(tree, body) } else { property_row(tree, body, ROW, "Overflow") };
     let value = MODES[selected(world, entity)].1;
     let field = if editable(state, entity) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
         let field = field_box(tree, PICK, false);
@@ -44,10 +45,33 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body:
         field
     };
     tree.add_child(row, field);
-    if state.is_playing || state.is_paused {
-        let width = (inspector_available_width(tree, body) - 16.0).max(1.0);
-        wrapped_label(tree, body, READ_ONLY, "Read-only while playing", pk::MUTED, width);
+}
+
+fn read_only_row(tree: &mut UiTree, body: UiNodeId) -> UiNodeId {
+    let width = inspector_available_width(tree, body);
+    compact_inspector_section(tree, body, width);
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    let inner_width = (width - left - right).max(1.0);
+    if width >= 260.0 {
+        wrapped_label(tree, body, READ_ONLY, READ_ONLY_MESSAGE, pk::MUTED, inner_width - 2.0);
+        return property_row(tree, body, ROW, "Overflow");
     }
+
+    let group = tree.spawn(format!("{ROW}Group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
+    let heading = tree.spawn(format!("{ROW}::heading"), WidgetKind::Panel, UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center), gap: 6.0, ..Default::default() });
+    let title = kit::text(tree, format!("{ROW}::lbl"), "Overflow", 11.0, pk::TEXT, FontKind::Sans, None);
+    let notice = tree.spawn(format!("{ROW}::notice"), WidgetKind::Panel, UiStyle::default());
+    let title_width = tree.get(title).unwrap().style.width.unwrap();
+    let notice_width = inner_width - title_width - 6.0;
+    let inline = notice_width >= kit::measure("Read-only", 11.0, FontKind::Sans) + 2.0;
+    tree.add_child(heading, title);
+    tree.add_child(group, heading);
+    tree.add_child(if inline { heading } else { group }, notice);
+    wrapped_label(tree, notice, READ_ONLY, READ_ONLY_MESSAGE, pk::MUTED, (if inline { notice_width } else { inner_width }) - 2.0);
+    let row = kit::row(tree, ROW, 24.0, 4.0, [0.0; 2]);
+    tree.add_child(group, row);
+    tree.add_child(body, group);
+    row
 }
 
 pub(crate) fn tab_control(id: &str) -> bool { matches!(id, PICK | WRAP | RAYCAST) }

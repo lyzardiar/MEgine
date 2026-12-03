@@ -79,12 +79,13 @@ mod v42;
 pub(super) use v42::decode_bin_v42;
 mod v43;
 pub(super) use v43::decode_bin_v43;
+mod particle_v44;
 mod v44;
 pub(super) use v44::decode_bin_v44;
 mod v45;
 pub(super) use v45::decode_bin_v45;
 mod v46;
-pub(super) use v46::decode_bin_v46;
+pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]
 fn assert_priority_migration(bytes: &[u8]) -> SceneAsset {
