@@ -162,6 +162,7 @@ pub struct SpriteAssets {
     watched_sources: HashMap<PathBuf, (Option<FileStamp>, Option<FileStamp>)>,
     catalog_stamp: Option<FileStamp>,
     inline: inline::InlineSpriteCache,
+    atlas_draw_filter: Option<(SpriteKey, me_asset::SpriteFilterMode)>,
 }
 
 impl SpriteAssets {
@@ -170,7 +171,7 @@ impl SpriteAssets {
         let (atlas, warnings) = open_catalog(project, &index);
         let catalog_stamp = file_stamp(&SpriteAtlasCatalog::index_path(project));
         let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(),
-            normals: NormalCache::default(), watched_sources: HashMap::new(), catalog_stamp, inline: Default::default() };
+            normals: NormalCache::default(), watched_sources: HashMap::new(), catalog_stamp, inline: Default::default(), atlas_draw_filter: None };
         for warning in warnings { assets.warn_once(warning); }
         Ok(assets)
     }
@@ -190,6 +191,14 @@ impl SpriteAssets {
                 && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.image.is_ok()
         });
         for warning in warnings { self.warn_once(warning); }
+        Ok(())
+    }
+
+    /// Override one atlas draw binding without changing its source-import sampling metadata.
+    pub fn set_atlas_draw_filter(&mut self, reference: &SpriteReference, filter: me_asset::SpriteFilterMode) -> Result<(), String> {
+        let key = self.validate_source(reference)?;
+        if self.atlas.lookup(key).is_none() { return Err("draw-filter override needs a live atlas entry".into()); }
+        self.atlas_draw_filter = Some((key, filter));
         Ok(())
     }
 
@@ -359,7 +368,8 @@ impl SpriteAssets {
             } else { load_page(&self.atlas, manifest, entry.page_index, &mut self.resident, renderer) };
             match page {
                 Ok(page) => {
-                    let texture = describe(page, region, rect);
+                    let mut texture = describe(page, region, rect);
+                    if let Some((target, filter)) = self.atlas_draw_filter && key == target { texture.filter = sprite_filter(filter); }
                     tracing::debug!(source_guid = %key.guid, slice = key.slice_id, atlas = %atlas.guid, page = atlas.page, slot = page.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite atlas binding");
                     return Ok((LoadedSprite { key, texture }, SpriteSampling::Atlas(atlas)));
                 }
