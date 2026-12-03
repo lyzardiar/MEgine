@@ -41,4 +41,23 @@ $editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
 
 共享目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_8caa8107/` 保存五张 PNG、JSON 和执行日志。`debug-first/p3d-04-workspace.json` 含点击矩形、字段矩形、状态、键盘结果和输入指纹，SHA-256 `b71c3e642a28c42cf1406a5563bc182f626c23e698415001ddf3dd82a5c8aead`。复跑报告为 `debug-replay/p3d-04-workspace.json`，SHA-256 `0186b488431d8f59c6e4620fcd73c66c977f47dc1995c548135bbfc97c8f3c2b`。`capture-integrity.json` 记录五张 PNG 指纹和逐像素对账，SHA-256 `6909b36d63364c10ec9e341d88bfb91fce27796d582c0385af5fa08e07acd1b6`。`debug-exits.json` 记录复跑进程退出码及复跑前后 Editor 指纹。
 
-待批次验证为修复后的 Max Alive 实际焦点与冻结候选复测。本单使用原冻结二进制复跑原门禁，新增补证使用合入相同粒子生产源码的 Debug，未重新冻结 Release。
+## 制作人签收与补验交接
+
+制作人签收 `de82f88291f8b558c5a957b802dd20f2dbbb849a` 的 Finished／Unavailable、Texture 定位及清空引用。上节两份退出 `1` 的报告已复算 SHA-256，均与登记值一致。保留 `debug-first/` 和 `debug-replay/` 供修复前后对照。
+
+本轮核对远端任务分支 `de82f88`、`rewrite/v2` 的 `0177834`、视觉复审分支 `42687be`，以及共享冻结候选目录。`p3d04-max-alive-focus` 的修复提交及修正候选尚未交付。当前生产代码仍走原 Max Alive 定位路径，最新视觉规格变更涉及 S2 的 Seeking 步号显示。修复后的 Debug 与共享 Release 门禁本轮均未执行。
+
+修复合入后，在包含修复提交和 `de82f88` 探针的工作树复用原夹具。QA 在定向通过后冻结同源共享 Release Editor，再运行同一门禁。使用新的证据子目录，保留修复前报告。
+
+```powershell
+$proof = 'tmp/docs-artifacts/task_8caa8107'
+cargo build -q -p me-editor
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-particles-3d "$proof/focus-fixed-debug" --workspace-replay
+$LASTEXITCODE
+# QA 将 $releaseEditor 指向已冻结的共享 Release Editor。
+& $releaseEditor --nographics --verify-particles-3d "$proof/focus-fixed-release" --workspace-replay
+$LASTEXITCODE
+```
+
+Debug 与 Release 均须退出 `0`、回放 3/3。重点核对 `groups.budget` 的 Enter 结果为 `focused_input=InspectorCanvas`、`numeric_field=Particle3DField_max_particles`，以及 `groups.texture` 的 Enter 仍打开 `Particle3DTexture` 选择器，清空后仍仅保留预算告警。QA 在放行 `task_7d98b273` 复审前，登记修复提交、冻结源码提交及树、Editor SHA-256、夹具输入指纹、完整命令、实际进程退出码和共享报告及五张 PNG 的路径。
