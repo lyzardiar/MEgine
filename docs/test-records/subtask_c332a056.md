@@ -14,7 +14,7 @@
 ## 本次定向验证
 
 - `git diff --cached --check` 退出码 0。逐文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>`，15 个改动的 Rust 文件均解析成功，退出码 0。
-- `cargo test -q -p me-vfx particle_3d` 已提交受管队列，等待执行。
+- `cargo test -q -p me-vfx particle_3d` 首次退出码 1，编译器报告 E0616。共享发射时序移出后，2D 会话仍需读取发射结束步。已补齐 crate 内可见性，定向重跑待回执。
 - `cargo test -q -p me-scene --lib particle_3d_samples_after_script_physics_and_events` 已提交受管队列，验证固定阶段顺序、父级禁用及 Stop 清池。
 - 以上检查使用共享 `G:/work/github/MEgine/target/`。交付内核测试位于 `crates/me-vfx/src/simulation_3d/tests.rs`，场景接线测试位于 `crates/me-scene/src/hierarchy.rs`。
 

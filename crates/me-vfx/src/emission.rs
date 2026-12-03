@@ -5,7 +5,7 @@ const EMISSION_PHASE_UNIT: u64 = 1 << 32;
 pub(crate) fn quantize_ticks(seconds: f64, fixed_dt: f64) -> u64 { (seconds / fixed_dt).round() as u64 }
 
 pub(crate) struct EmissionSchedule {
-    duration: u64,
+    pub(crate) duration: u64,
     bursts: Vec<(u64, u32)>,
     increment: u64,
 }
