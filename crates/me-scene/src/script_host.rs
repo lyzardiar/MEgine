@@ -146,9 +146,7 @@ impl ScriptHostAdapter for SceneScriptHost {
             ScriptAudioCommand::SetMute(id, muted, fade) => engine.set_mixer_group_muted(MixerGroupId(id), muted, fade),
             ScriptAudioCommand::Transition(id, duration, curve) => {
                 let curve = match curve { ScriptAudioCurve::Linear => MixerCurve::LinearAmplitude, ScriptAudioCurve::SmoothStep => MixerCurve::SmoothStep, ScriptAudioCurve::EqualPower => MixerCurve::EqualPower };
-                let Some((_, name)) = engine.mixer_snapshot(&id.to_string()) else { return; };
-                let name = name.to_owned();
-                engine.transition_to_snapshot(&name, duration, curve)
+                engine.transition_to_snapshot(&id.to_string(), duration, curve)
             }
             ScriptAudioCommand::SetSourceGroup(..) => unreachable!("source group handled before borrowing AudioEngine"),
         };

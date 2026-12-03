@@ -250,8 +250,7 @@ impl From<DrawModeV4> for SpriteDrawMode {
 }
 
 /// Audio source layout shared by historical archives through MSCENE51.
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
+#[derive(Archive, Deserialize, Serialize)]
 pub(super) struct AudioSourceV51 {
     pub(super) clip: AudioClipRef,
     pub(super) bus: AudioBus,

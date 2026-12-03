@@ -266,10 +266,25 @@ impl AudioEngine {
 
     pub fn is_snapshot_transitioning(&self) -> bool { self.mixer.transitioning() }
 
-    pub fn transition_to_snapshot(&mut self, name: &str, duration_seconds: f64, curve: MixerCurve) -> Result<(), AudioError> {
-        let Some(index) = self.mixer.asset.snapshots.iter().position(|snapshot| snapshot.name.eq_ignore_ascii_case(name)) else {
-            if self.mixer_diagnostics.snapshots.insert(name.to_ascii_lowercase()) { tracing::warn!(snapshot = name, "unknown audio mixer snapshot"); }
-            return Err(AudioError::SnapshotNotFound(name.into()));
+    fn snapshot_index(&self, key: &str) -> Option<usize> {
+        let snapshots = &self.mixer.asset.snapshots;
+        if matches!(key.len(), 32 | 36) && let Ok(guid) = key.parse::<me_base::AssetGuid>()
+            && let Some(index) = snapshots.iter().position(|snapshot| snapshot.id.0 == guid) {
+            return Some(index);
+        }
+        snapshots.iter().position(|snapshot| snapshot.name == key)
+            .or_else(|| snapshots.iter().position(|snapshot| snapshot.name.eq_ignore_ascii_case(key)))
+    }
+
+    pub fn mixer_snapshot(&self, key: &str) -> Option<(MixerSnapshotId, &str)> {
+        let snapshot = &self.mixer.asset.snapshots[self.snapshot_index(key)?];
+        Some((snapshot.id, &snapshot.name))
+    }
+
+    pub fn transition_to_snapshot(&mut self, key: &str, duration_seconds: f64, curve: MixerCurve) -> Result<(), AudioError> {
+        let Some(index) = self.snapshot_index(key) else {
+            if self.mixer_diagnostics.snapshots.insert(key.to_ascii_lowercase()) { tracing::warn!(snapshot = key, "unknown audio mixer snapshot"); }
+            return Err(AudioError::SnapshotNotFound(key.into()));
         };
         self.mixer.snapshot = index;
         self.mixer.queue_snapshot(duration_frames(duration_seconds), curve);
