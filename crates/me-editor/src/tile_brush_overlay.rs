@@ -1,12 +1,12 @@
 //! Target-pixel Scene composition for the Grid and its transient brush previews.
 
-use super::{Mode, Target, TileBrush};
+use super::{Mode, TileBrush};
 use crate::state::EditorState;
 use crate::tile_brush_rule_preview::{self as rules, Paint};
 use me_app::App;
 use me_asset::QuadTransform2D;
 use me_base::{Vec2, Vec3};
-use me_ecs::tilemap::{CELL_MAX, CELL_MIN, CHUNK_SIZE, CellCoord, GridGeometry2D, Tilemap};
+use me_ecs::tilemap::{CELL_MAX, CELL_MIN, CHUNK_SIZE, CellCoord, GridGeometry2D, GridLayout2D, Tilemap};
 use me_gpu::{OrderedPrimitive, OrderedQuad};
 use me_render::tile_assets::{ReadyTile, TileAssets, tile_tint};
 use std::collections::HashMap;
@@ -62,7 +62,10 @@ impl Projection {
     }
 
     fn corners(&self, grid: GridGeometry2D, cell: CellCoord) -> Option<[Vec2; 4]> {
-        let [a, b, c, d] = grid.cell_world_corners(cell)?;
+        self.project_corners(grid.cell_world_corners(cell)?)
+    }
+
+    fn project_corners(&self, [a, b, c, d]: [Vec3; 4]) -> Option<[Vec2; 4]> {
         Some([self.project(a)?, self.project(b)?, self.project(c)?, self.project(d)?])
     }
 }
@@ -75,34 +78,69 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     if state.show_grid { draw_grid(&view, target.grid, out); }
     let Some(mode) = brush.mode() else { return; };
     let tilemap = app.world.get::<Tilemap>(target.layer).expect("validated target");
-    let Some(hover) = brush.hover else { return; };
+    let hover = brush.hover;
+    let isometric = target.grid.layout() == GridLayout2D::Isometric;
     let mut edits: HashMap<_, _> = brush.stroke.iter().flat_map(|stroke| stroke.changes()).map(|edit| (edit.coord, edit.after.as_ref())).collect();
-    match mode {
-        Mode::Paint if brush.can_paint() => { edits.entry(hover).or_insert_with(|| brush.tile()); }
-        Mode::Erase if tilemap.tile_at(hover).is_some() => { edits.entry(hover).or_insert(None); }
-        _ => {}
+    if let Some(hover) = hover {
+        match mode {
+            Mode::Paint if brush.can_paint() => { edits.entry(hover).or_insert_with(|| brush.tile()); }
+            Mode::BoxFill if brush.stroke.is_none() && brush.can_paint() => { edits.insert(hover, brush.tile()); }
+            Mode::Erase if tilemap.tile_at(hover).is_some() => { edits.entry(hover).or_insert(None); }
+            _ => {}
+        }
     }
     let preview = rules::preview(tilemap, assets, &edits);
     scene.tilemaps.mask_preview_cells(target.layer, preview.iter().filter(|entry| entry.mask).map(|entry| entry.cell));
+    let mut ghosts = Vec::new();
     for entry in &preview {
-        let texture = if entry.direct && mode == Mode::Paint { brush_texture(entry.cell) } else { None };
-        draw_preview(&view, target, entry.cell, entry.paint, texture, if entry.direct { PREVIEW_ALPHA } else { 1.0 }, out);
+        let texture = (entry.direct && mode.paints()).then(|| brush_texture(entry.cell)).flatten();
+        let alpha = if entry.direct { PREVIEW_ALPHA } else { 1.0 };
+        if isometric {
+            if let Paint::Cell { sample, .. } = entry.paint
+                && let Some(world) = me_render::tilemap::tile_visual_corners(target.grid, entry.cell, sample)
+                && let Some(projected) = view.project_corners(world)
+                && on_screen(projected, view.target)
+            {
+                ghosts.push((entry.cell, preview_quad(world, target.color, entry.paint, texture, alpha)));
+                if entry.direct && let Some(sample) = sample {
+                    draw_tall_outline(&view, projected, target.grid.cell_size(), sample, out);
+                }
+            }
+        } else if let Some(corners) = view.corners(target.grid, entry.cell) && on_screen(corners, view.target) {
+            out.push(OrderedPrimitive::Quad(preview_quad(corners.map(|point| point.extend(0.0)), target.color, entry.paint, texture, alpha)));
+        }
     }
-    for entry in preview.iter().filter(|entry| entry.direct && entry.cell != hover) { draw_hover(&view, brush, target.grid, entry.cell, mode, out); }
-    draw_hover(&view, brush, target.grid, hover, mode, out);
+    if isometric { scene.tilemaps.set_isometric_preview(target.layer, ghosts); }
+    for entry in preview.iter().filter(|entry| entry.direct && Some(entry.cell) != hover) {
+        draw_hover(&view, brush, target.grid, entry.cell, mode, out);
+    }
+    if let Some(hover) = hover { draw_hover(&view, brush, target.grid, hover, mode, out); }
 }
 
-fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint<'_>, texture: Option<SpriteTexture>, alpha: f32, out: &mut Vec<OrderedPrimitive>) {
-    let Some(corners) = view.corners(target.grid, cell) else { return; };
-    if !on_screen(corners, view.target) { return; }
+pub(crate) fn uses_isometric_grid(app: &App, state: &EditorState) -> bool {
+    !state.is_playing && !state.tools.frame_dbg.frozen(0)
+        && state.tile_brush.target_for(app, state).is_ok_and(|target| target.grid.layout() == GridLayout2D::Isometric)
+}
+
+fn draw_tall_outline(view: &Projection, [bl, br, tr, tl]: [Vec2; 4], [w, h]: [f32; 2], sample: &ReadyTile, out: &mut Vec<OrderedPrimitive>) {
+    let [width, height] = sample.source_size_px.map(|size| size.max(1) as f32);
+    let full_height = w * height / width;
+    if full_height <= h { return; }
+    let color = [PAINT[0], PAINT[1], PAINT[2], 0.45];
+    line(view, bl.lerp(tl, h / full_height), tl, 1.0, color, true, out);
+    line(view, tl, tr, 1.0, color, true, out);
+    line(view, tr, br.lerp(tr, h / full_height), 1.0, color, true, out);
+}
+
+fn preview_quad(corners: [Vec3; 4], color: [f32; 4], paint: Paint<'_>, texture: Option<SpriteTexture>, alpha: f32) -> OrderedQuad {
     let transform = match &paint { Paint::Cell { sample: Some(_), transform } => *transform, _ => QuadTransform2D::Identity };
     let [bl, _, tr, tl] = transform.quad_corner_indices().map(|index| corners[index]);
-    let axes = [(tr - tl).extend(0.0).to_array(), (bl - tl).extend(0.0).to_array()];
-    let origin = tl.extend(0.0).to_array();
-    let quad = match paint {
+    let axes = [(tr - tl).to_array(), (bl - tl).to_array()];
+    let origin = tl.to_array();
+    match paint {
         Paint::Cell { sample: Some(ReadyTile { texture: base, tint, .. }), .. } => {
             let texture = texture.as_ref().unwrap_or(base);
-            let mut tint = tile_tint(target.color, *tint);
+            let mut tint = tile_tint(color, *tint);
             tint[3] *= alpha;
             let quad = OrderedQuad::world_sprite(origin, axes, texture.uv_rect(), tint, texture.texture, texture.filter);
             let region = texture.source_rect();
@@ -110,28 +148,30 @@ fn draw_preview(view: &Projection, target: Target, cell: CellCoord, paint: Paint
         }
         Paint::Cell { sample: None, .. } => OrderedQuad::world_solid(origin, axes, [1.0, 0.0, 1.0, alpha]),
         Paint::Erase => OrderedQuad::world_solid(origin, axes, [PAINT[0], PAINT[1], PAINT[2], 0.16]),
-    };
-    out.push(OrderedPrimitive::Quad(quad));
+    }
 }
 
 fn draw_hover(view: &Projection, brush: &TileBrush, grid: GridGeometry2D, cell: CellCoord, mode: Mode, out: &mut Vec<OrderedPrimitive>) {
     let Some(corners) = view.corners(grid, cell) else { return; };
-    let color = match mode { Mode::Pick => PICK, Mode::Paint if !brush.can_paint() => NEUTRAL, _ => PAINT };
+    let color = match mode { Mode::Pick => PICK, Mode::Paint | Mode::BoxFill if !brush.can_paint() => NEUTRAL, _ => PAINT };
+    let isometric = grid.layout() == GridLayout2D::Isometric;
+    let width = if isometric { 2.0 } else { 1.6 };
     for i in 0..4 {
         let corner = corners[i];
         let next = corners[(i + 1) % 4];
-        if mode == Mode::Pick {
+        if mode == Mode::Pick && !isometric {
             let prev = corners[(i + 3) % 4];
             let part = |other| corner.lerp(other, 0.28);
             line(view, corner, part(next), 1.7, color, false, out);
             line(view, corner, part(prev), 1.7, color, false, out);
         } else {
-            line(view, corner, next, 1.6, color, false, out);
+            line(view, corner, next, width, color, false, out);
         }
     }
     if mode == Mode::Erase {
-        line(view, corners[0].lerp(corners[2], 0.12), corners[0].lerp(corners[2], 0.88), 1.6, color, false, out);
-    } else if mode == Mode::Pick {
+        line(view, corners[0].lerp(corners[2], 0.12), corners[0].lerp(corners[2], 0.88), width, color, false, out);
+        if isometric { line(view, corners[1].lerp(corners[3], 0.12), corners[1].lerp(corners[3], 0.88), width, color, false, out); }
+    } else if mode == Mode::Pick && !isometric {
         let point = |u, v| corners[3] + (corners[2] - corners[3]) * u + (corners[0] - corners[3]) * v;
         let tip = point(0.25, 0.75);
         let neck = point(0.58, 0.42);
@@ -165,14 +205,36 @@ fn draw_grid(view: &Projection, grid: GridGeometry2D, out: &mut Vec<OrderedPrimi
     let area = logical_basis[0].perp_dot(logical_basis[1]).abs();
     let spacing = [area / logical_basis[1].length(), area / logical_basis[0].length()];
     let show_cells = spacing.into_iter().all(|pixels| pixels >= f64::from(MIN_GRID_PX));
-    for axis in 0..2 {
+    let visible = [0, 1].map(|axis| {
         let min = clips.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min).floor().max(0.0);
         let max = clips.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max).ceil().min(span);
-        if min > max { continue; }
+        (min, max)
+    });
+    if visible.iter().any(|(min, max)| min >= max) { return; }
+    for axis in 0..2 {
+        let (min, max) = visible[axis];
         let draw = |index: i32, chunk, out: &mut Vec<_>| {
-            let start = origin + basis[axis] * f64::from(index);
-            let end = start + basis[1 - axis] * span;
-            line(view, start.as_vec2(), end.as_vec2(), 1.0, if chunk { CHUNK } else { GRID }, chunk, out);
+            let endpoints = if grid.layout() == GridLayout2D::Isometric {
+                // A one-cell-wide lattice strip gives the exact integer corners of the line.
+                let upper_edge = index as f64 == span;
+                let fixed = CELL_MIN + index - i32::from(upper_edge);
+                let (lo, hi) = visible[1 - axis];
+                let lo = CELL_MIN + lo as i32;
+                let hi = CELL_MIN + hi as i32 - 1;
+                let (min, max, edge) = match (axis, upper_edge) {
+                    (0, false) => (CellCoord::new(fixed, lo), CellCoord::new(fixed, hi), [0, 3]),
+                    (0, true) => (CellCoord::new(fixed, lo), CellCoord::new(fixed, hi), [1, 2]),
+                    (1, false) => (CellCoord::new(lo, fixed), CellCoord::new(hi, fixed), [0, 1]),
+                    _ => (CellCoord::new(lo, fixed), CellCoord::new(hi, fixed), [3, 2]),
+                };
+                grid.world_rect_corners(min, max).and_then(|corners| Some([view.project(corners[edge[0]])?, view.project(corners[edge[1]])?]))
+            } else {
+                let start = origin + basis[axis] * f64::from(index);
+                Some([start.as_vec2(), (start + basis[1 - axis] * span).as_vec2()])
+            };
+            if let Some([start, end]) = endpoints {
+                line(view, start, end, 1.0, if chunk { CHUNK } else { GRID }, chunk, out);
+            }
         };
         if show_cells {
             for index in min as i32..=max as i32 {

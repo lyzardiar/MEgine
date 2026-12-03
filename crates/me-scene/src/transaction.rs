@@ -11,6 +11,9 @@ mod audio_transaction;
 #[path = "particle_2d_transaction.rs"]
 mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
+#[path = "trail_2d_transaction.rs"]
+mod trail_2d_transaction;
+pub use trail_2d_transaction::TrailEdit;
 #[path = "physics_3d_transaction.rs"]
 mod physics_3d_transaction;
 pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
@@ -62,7 +65,7 @@ pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
-pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
+pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry, validate_tilemap_grid};
 use camera_follow_transaction::CameraFollowBefore;
 use crate::format::camera_follow;
 use crate::format::camera_stack;
@@ -76,7 +79,7 @@ use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
+use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
@@ -135,6 +138,12 @@ pub enum TxError {
     ParticleAlreadyAttached(u64),
     #[error("entity {0} has no Particle System 2D")]
     MissingParticleComponent(u64),
+    #[error("entity {0} already has Trail Renderer 2D")]
+    TrailAlreadyAttached(u64),
+    #[error("entity {0} has no Trail Renderer 2D")]
+    MissingTrailComponent(u64),
+    #[error("entity {entity}: invalid Trail Renderer 2D field {field}")]
+    InvalidTrailSettings { entity: u64, field: &'static str },
     #[error("entity {0} has no SkinnedMesh3D")]
     MissingSkinnedMesh3D(u64),
     #[error("entity {0} has no Animator state '{1}'")]
@@ -185,6 +194,8 @@ pub enum SceneOp {
     SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
     #[serde(skip)]
     EditParticle2D { entity_bits: u64, edit: ParticleEdit },
+    #[serde(skip)]
+    EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
@@ -286,7 +297,8 @@ pub enum SceneOp {
     SpawnPhysics3D { preset: Physics3DPreset, local: LocalTransform, sibling_index: u32 },
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
-    SpawnTilemap { grid: Option<Entity> },
+    SpawnTilemap { grid: Option<Entity>, layout: GridLayout2D },
+    SetGridLayout { entity_bits: u64, layout: GridLayout2D },
     #[serde(skip)]
     SetGridCellSize { entity_bits: u64, cell_size: [f32; 2] },
     #[serde(skip)]
@@ -325,6 +337,7 @@ enum InverseOp {
     RestorePrefabNode(Box<prefab_transaction::PrefabNodeSnapshot>),
     RestorePrefabInstance(Box<prefab_transaction::PrefabInstanceBefore>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
+    RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     RestoreScripts(Entity, ScriptComponents),
@@ -621,15 +634,15 @@ fn apply_single_op(
 ) -> Result<InverseOp, TxError> {
     match op {
         SceneOp::PatchTileCells { entity_bits, edits } => effects.apply(world, entity_from_bits(*entity_bits)?, edits),
-        SceneOp::SpawnTilemap { grid } => {
-            let created = tilemap_transaction::spawn(world, *grid)?;
+        SceneOp::SpawnTilemap { grid, layout } => {
+            let created = tilemap_transaction::spawn(world, *grid, *layout)?;
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+        SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } => {
             let entity = entity_from_bits(*entity_bits)?;
             let previous = get_grid(world, entity)?;
-            let next = tilemap_transaction::grid_cell_size(previous, entity, *cell_size)?;
+            let next = tilemap_transaction::edit_grid(previous, entity, op)?;
             if next == previous { return Ok(InverseOp::Noop); }
             *world.get_mut::<Grid2D>(entity).expect("validated Grid2D") = next;
             Ok(InverseOp::RestoreGrid2D(entity, previous))
@@ -671,6 +684,7 @@ fn apply_single_op(
             prefab_transaction::apply_command(world, op, spawned),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
                 let live = world.get_entity_mut(entity_from_bits(*entity_bits)?).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
@@ -920,6 +934,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
+        InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {

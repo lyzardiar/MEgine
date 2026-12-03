@@ -1,0 +1,56 @@
+{
+  "clips": {
+    "A": "6e3b6d76-6632-5ef0-b9ae-1358a9b0706e",
+    "B": "9bb7e2d9-3add-51c1-a062-9de5ea2526e7",
+    "C": "72ce3be8-5b93-5989-b115-81779b238a21",
+    "D": "c0b15178-c716-5364-93aa-07be8ad389a1",
+    "C_missing": "2b1fcf20-9ddb-51e6-9590-c5d0f41bc0b8"
+  },
+  "frame_guid": "99b042cf-3839-514e-874d-317d874fb1b8",
+  "events": {
+    "A0": {
+      "slot": 0,
+      "parameter": null
+    },
+    "A2": {
+      "slot": 0,
+      "parameter": null
+    },
+    "A8": {
+      "slot": 0,
+      "parameter": null
+    },
+    "B0": {
+      "slot": 0,
+      "parameter": null
+    },
+    "B2": {
+      "slot": 0,
+      "parameter": null
+    },
+    "B4": {
+      "slot": 0,
+      "parameter": null
+    },
+    "C0": {
+      "slot": 0,
+      "parameter": null
+    },
+    "C4": {
+      "slot": 0,
+      "parameter": null
+    },
+    "C6": {
+      "slot": 0,
+      "parameter": null
+    },
+    "D0": {
+      "slot": 0,
+      "parameter": null
+    },
+    "D1": {
+      "slot": 0,
+      "parameter": null
+    }
+  }
+}

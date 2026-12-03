@@ -1,5 +1,7 @@
 # 2D 物理与场景持久化规格
 
+区域定向施力扩展见 [2D 区域定向力](physics-2d-area-force.md)，沿用本篇传感器、层过滤与固定步契约。
+
 - **任务编号**：`task_e2a27a44`
 - **所属分期**：[unity-capability-roadmap.md](unity-capability-roadmap.md) Phase 2C（2D 物理闭环与持久化底座）
 - **实现基线**：`rewrite/v2` 提交 `b9707a4`（含 `rapier2d 0.36.1`、`SceneAsset` v3、Canvas 2D MVP 与独立 `me-player`）

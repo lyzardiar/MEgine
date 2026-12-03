@@ -160,6 +160,9 @@ impl TrailRuntime2D {
 
     pub fn end_session(world: &mut me_ecs::World) { world.remove_resource::<Self>(); }
 
+    /// Timestamp the next fixed observation will use, in seconds from Play start.
+    pub fn next_sample_time_seconds(&self) -> f64 { self.now }
+
     pub fn last_step(&self, entity: Entity, config: &TrailRenderer2D) -> Option<TrailStep> {
         let track = self.tracks.get(&entity)?;
         let mut step = track.last_step.clone()?;

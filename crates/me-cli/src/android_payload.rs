@@ -9,7 +9,7 @@ mod tests;
 pub(crate) use settings::validate_package;
 pub(crate) use settings::Orientation;
 
-use crate::{build_cmd::copy_script_with_meta, cook::CookSummary, font_pack::{FontPack, regular_source},
+use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, cook::CookSummary, font_pack::{FontPack, regular_source},
     sprite_normals::SpritePayload, web_build::WebBuildError as BuildError, web_manifest::{ScenePlan, slash}};
 use serde::Serialize;
 use settings::Settings;
@@ -28,10 +28,12 @@ pub(crate) struct AndroidPayload {
     fonts: FontPack,
     input_settings: Option<PathBuf>,
     audio: audio::Audio,
+    mixer: AudioMixerPack,
 }
 
 impl AndroidPayload {
     pub(crate) fn preflight(root: &Path, startup: Option<&Path>, package_id: Option<&str>) -> Result<Self, BuildError> {
+        let mixer = AudioMixerPack::preflight(root)?;
         let scenes = ScenePlan::read_android(root, startup)?;
         let mut settings = Settings::load(root)?;
         let slug = settings::slug(scenes.project_name());
@@ -45,11 +47,11 @@ impl AndroidPayload {
         let fonts = FontPack::collect(root, true, scenes.records()).map_err(asset_error)?;
         let input_settings = regular_source(root, Path::new("ProjectSettings/InputActions.ron")).map_err(asset_error)?;
         let audio = audio::Audio::collect(root, scenes.assets()).map_err(asset_error)?;
-        Ok(Self { scenes, settings, package_id, app_slug, sprites, scripts, fonts, input_settings, audio })
+        Ok(Self { scenes, settings, package_id, app_slug, sprites, scripts, fonts, input_settings, audio, mixer })
     }
 
     pub(crate) fn stage(self, root: &Path, payload: &Path, cache: PathBuf) -> Result<StagedPayload, BuildError> {
-        let Self { mut scenes, settings, package_id, app_slug, sprites, scripts, fonts, input_settings, audio } = self;
+        let Self { mut scenes, settings, package_id, app_slug, sprites, scripts, fonts, input_settings, audio, mixer } = self;
         let (mut summary, sprites) = sprites.cook_mobile(root, cache.clone()).map_err(asset_error)?;
         let cooked_sprites = sprites.stage_assets(root, payload, &summary).map_err(asset_error)?;
         audio.stage(&cache, payload).map_err(asset_error)?;
@@ -70,6 +72,7 @@ impl AndroidPayload {
             fs::copy(source, payload.join("ProjectSettings/InputActions.ron")).map_err(BuildError::io)?;
         }
         let startup = scenes.archive_android(root, payload, cooked_sprites)?;
+        mixer.stage(payload).map_err(BuildError::io)?;
         write_index(payload, &startup)?;
         Ok(StagedPayload { startup, settings, package_id, app_slug, scenes, summary })
     }

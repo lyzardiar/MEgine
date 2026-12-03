@@ -15,6 +15,21 @@ pub(crate) fn inspector_pointer(tree: &UiTree, point: [f32; 2], button: MouseBut
         || crate::inspector_lod_group::pointer(tree, point, button, event, state, app)
 }
 
+pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, state: &mut EditorState, app: &mut App) -> Option<(String, UiRect)> {
+    if let Some(panel) = crate::physics_2d::popup::area_popup_panel(state)
+        && (button != MouseButton::Left || region_at(tree, x, y, &[panel]).is_none()) {
+        state.close_menus();
+        return None;
+    }
+    let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
+    if hit.is_none() {
+        if crate::physics_2d::area_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
+        crate::inspector_panel::script_input::blur(state, app);
+        state.close_menus();
+    }
+    hit
+}
+
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
@@ -402,7 +417,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -424,6 +439,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
         Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }
+        Some("scene_view::weight_brush_details") => state.skin2d.brush.scroll_details(lines),
         Some("scene_view") if !state.tools.frame_dbg.frozen(0) => zoom_camera(state, app, lines),
         None if tree.is_none() => zoom_camera(state, app, lines),
         _ => {}

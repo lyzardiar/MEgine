@@ -28,6 +28,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --nographics --project DIR --canvas-image-alpha-hit-report DIR
        me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR [--inline-sprite-package]
        me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
+       me-player --nographics --verify-physics-2d-area-force DIR [--area-force-project DIR]
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
@@ -36,6 +37,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
        me-player --nographics --project DIR --script-execution-priority-report DIR
        me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
+       me-player --nographics --project COOKED_DIR --physics-2d-mvp-report JSON
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
@@ -63,6 +65,7 @@ pub struct Options {
     pub nographics: bool,
     pub animated_tiles_report: Option<PathBuf>,
     pub rigidbody_2d_interpolation_report: Option<PathBuf>,
+    pub physics_2d_mvp_report: Option<PathBuf>,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
@@ -116,6 +119,7 @@ impl Options {
             nographics: false,
             animated_tiles_report: None,
             rigidbody_2d_interpolation_report: None,
+            physics_2d_mvp_report: None,
             hub_result: None,
             frames: 1,
             benchmark: None,
@@ -187,6 +191,13 @@ impl Options {
                     if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
                     options.rigidbody_2d_interpolation_report = Some(dir.into());
                 }
+                "--physics-2d-mvp-report" => {
+                    let path = PathBuf::from(value()?);
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                        return Err(format!("{flag} requires a JSON output file"));
+                    }
+                    options.physics_2d_mvp_report = Some(path);
+                }
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
@@ -247,9 +258,12 @@ impl Options {
             (None, None) => {}
             _ => return Err("--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together".into()),
         }
-        if options.rigidbody_2d_interpolation_report.is_some() {
+        if options.rigidbody_2d_interpolation_report.is_some() && options.physics_2d_mvp_report.is_some() {
+            return Err("Cooked physics reports require separate runs".into());
+        }
+        if let Some(flag) = options.cooked_physics_report_flag() {
             if !options.nographics || !explicit_project {
-                return Err("--rigidbody-2d-interpolation-report requires --nographics --project COOKED_DIR".into());
+                return Err(format!("{flag} requires --nographics --project COOKED_DIR"));
             }
             if options.scene.is_some() || output_dir.is_some() || explicit_viewport || frames.is_some() || warmup.is_some() || samples.is_some()
                 || options.replay_step.is_some() || !options.clicks.is_empty() || options.camera_follow_lifecycle_check
@@ -260,8 +274,10 @@ impl Options {
                     &options.camera_follow_report, &options.particle_2d_collision_report, &options.particle_2d_subemitters_report,
                     &options.event_script, &options.canvas_aspect_report, &options.canvas_text_overflow_report].into_iter().any(Option::is_some)
             {
-                return Err("--rigidbody-2d-interpolation-report uses the cooked startup scene and its own frame schedule and outputs".into());
+                return Err(format!("{flag} uses the cooked startup scene and its own frame schedule and outputs"));
             }
+        }
+        if options.rigidbody_2d_interpolation_report.is_some() {
             [options.width, options.height] = me_scene::rigidbody_2d_interpolation_probe::OUTPUT_SIZE;
         }
         if let Some(report) = &options.animated_tiles_report {
@@ -287,7 +303,7 @@ impl Options {
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
                 && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
-                && options.rigidbody_2d_interpolation_report.is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.cooked_physics_report_flag().is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -445,7 +461,13 @@ impl Options {
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.rigidbody_2d_interpolation_report.is_some() }
+    pub fn cooked_physics_report_flag(&self) -> Option<&'static str> {
+        if self.rigidbody_2d_interpolation_report.is_some() { Some("--rigidbody-2d-interpolation-report") }
+        else if self.physics_2d_mvp_report.is_some() { Some("--physics-2d-mvp-report") }
+        else { None }
+    }
+
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -487,6 +509,17 @@ mod tests {
         assert!(parse(&[&replay[..], &["--project", "cooked"]].concat()).is_err());
         assert!(parse(&[&args[..], &["--frames", "1"]].concat()).is_err());
         assert!(parse(&[&args[..], &["--headless-capture", "frame.png"]].concat()).is_err());
+    }
+
+    #[test]
+    fn physics_2d_mvp_report_uses_only_the_cooked_startup_scene() {
+        let args = ["--nographics", "--project", "cooked", "--physics-2d-mvp-report", "evidence/player.json"];
+        let options = parse(&args).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.physics_2d_mvp_report, Some("evidence/player.json".into()));
+        assert!(parse(&args[1..]).is_err());
+        assert!(parse(&[&args[..], &["--scene", "other.mscene.bin"]].concat()).is_err());
+        assert!(parse(&[&args[..], &["--rigidbody-2d-interpolation-report", "other"]].concat()).is_err());
     }
 
     #[test]

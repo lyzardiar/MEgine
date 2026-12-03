@@ -6,13 +6,13 @@ mod pass;
 use crate::LightMode2D;
 pub use clock::{register_tile_animation_clock, reset_tile_animation_clock, tile_animation_clock};
 pub use me_asset::TileAnimationClock;
-pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapChunkStats, TilemapStats, tile_quad, tile_quad_from_corners};
+pub use pass::{TileSamplingStats, TileSurface, TileSurfaceRevision, TilemapChunkStats, TilemapStats, tile_quad, tile_quad_from_corners, tile_visual_corners};
 pub(crate) use pass::{TilemapCache, WorldStream};
 
 use crate::sprite_pass::{World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::bevy_ecs::system::SystemParam;
-use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, TileChunk, TileRef, Tilemap};
+use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, GridLayout2D, TileChunk, TileRef, Tilemap};
 use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::{DetectChanges, Entity, HierarchyOrder, LocalTransform, ParentEntity, Query, Ref, SceneHierarchy, WorldTransform};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -45,6 +45,7 @@ pub struct ExtractedTilemaps {
     animation_clock: Option<TileAnimationClock>,
     /// Per-view exclusions for an editor preview. The authored chunks stay shared.
     pub(crate) preview_mask: Option<(Entity, Arc<PreviewMask>)>,
+    iso_preview: Option<(Entity, Arc<[(CellCoord, me_gpu::OrderedQuad)]>)>,
 }
 
 pub(crate) type PreviewMask = HashMap<[i32; 2], HashSet<u8>>;
@@ -59,7 +60,21 @@ pub struct ExtractedTilemap {
     color: [f32; 4],
     grid: Option<GridGeometry2D>,
     pub issue: Option<String>,
+    invalid_size: Option<InvalidGridCellSize>,
     chunks: Arc<BTreeMap<(i32, i32), Arc<ExtractedChunk>>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct InvalidGridCellSize {
+    grid: Entity,
+    layout: GridLayout2D,
+    bits: [u32; 2],
+}
+
+impl InvalidGridCellSize {
+    fn message(self) -> String {
+        format!("InvalidGridCellSize on Grid {:?} ({:?}, {:?}): {}", self.grid, self.layout, self.bits.map(f32::from_bits), me_ecs::tilemap::GridError2D::InvalidCellSize)
+    }
 }
 
 struct ExtractedChunk {
@@ -106,6 +121,20 @@ impl ExtractedTilemaps {
             chunks.entry(chunk).or_default().insert(index);
         }
         self.preview_mask = (!chunks.is_empty()).then(|| (layer, Arc::new(chunks)));
+    }
+
+    /// Per-view brush quads merged into the isometric layer's normal painter order.
+    pub fn set_isometric_preview(&mut self, layer: Entity, mut quads: Vec<(CellCoord, me_gpu::OrderedQuad)>) {
+        quads.sort_unstable_by_key(|(cell, _)| pass::isometric_order(*cell));
+        self.iso_preview = (!quads.is_empty()).then(|| (layer, quads.into()));
+    }
+
+    fn isometric_preview(&self, layer: Entity) -> &[(CellCoord, me_gpu::OrderedQuad)] {
+        self.iso_preview.as_ref().filter(|(entity, _)| *entity == layer).map_or(&[], |(_, quads)| quads)
+    }
+
+    fn is_drawable(&self, layer: &ExtractedTilemap) -> bool {
+        layer.visible && layer.grid.is_some() && (!layer.chunks.is_empty() || !self.isometric_preview(layer.entity).is_empty())
     }
 
     pub fn scene_instance(&self) -> Option<TilemapSceneInstance> { self.instance }
@@ -183,7 +212,7 @@ impl TilemapQueries<'_, '_> {
             let active = tilemap.enabled && hierarchy.is_active(entity);
             let grid_entity = parent.map(|parent| parent.0);
             let mut layer = ExtractedTilemap { entity, grid_entity, visible: active, sort_key: world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, 0.0, entity, order),
-                color: tilemap.color, light_mode: light_mode.copied().unwrap_or_default(), grid: None, issue: None, chunks };
+                color: tilemap.color, light_mode: light_mode.copied().unwrap_or_default(), grid: None, issue: None, invalid_size: None, chunks };
             if active { self.update_geometry(&mut layer, &tilemap, local, order, display); }
             out.layers.push(layer);
         }
@@ -203,17 +232,24 @@ impl TilemapQueries<'_, '_> {
     }
 
     fn update_geometry(&self, layer: &mut ExtractedTilemap, tilemap: &Tilemap, local: Option<&LocalTransform>, order: Option<&HierarchyOrder>, display: Option<&RuntimeDisplayTransforms>) {
-        (layer.grid, layer.issue) = match self.geometry(tilemap, layer.grid_entity, local, display) {
-            Ok(grid) => (Some(grid), None),
-            Err(error) => (None, Some(error)),
+        let parent = layer.grid_entity.and_then(|entity| self.grids.get(entity).ok().map(|(grid, world)| (entity, grid, world)));
+        layer.invalid_size = parent.filter(|(_, grid, _)| grid.validate().is_err()).map(|(entity, grid, _)| {
+            InvalidGridCellSize { grid: entity, layout: grid.layout, bits: grid.cell_size.map(f32::to_bits) }
+        });
+        (layer.grid, layer.issue) = if let Some(issue) = layer.invalid_size {
+            (None, Some(issue.message()))
+        } else {
+            match Self::geometry(tilemap, parent, local, display) {
+                Ok(grid) => (Some(grid), None),
+                Err(error) => (None, Some(error)),
+            }
         };
         let z = layer.grid.map_or(0.0, |grid| grid.world_z());
         layer.sort_key = world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, z, layer.entity, order);
     }
 
-    fn geometry(&self, tilemap: &Tilemap, parent: Option<Entity>, local: Option<&LocalTransform>, display: Option<&RuntimeDisplayTransforms>) -> Result<GridGeometry2D, String> {
-        let (entity, grid, world) = parent.and_then(|entity| self.grids.get(entity).ok().map(|(grid, world)| (entity, grid, world)))
-            .ok_or("Tilemap requires a direct Grid2D parent with a world transform")?;
+    fn geometry(tilemap: &Tilemap, parent: Option<(Entity, &Grid2D, &WorldTransform)>, local: Option<&LocalTransform>, display: Option<&RuntimeDisplayTransforms>) -> Result<GridGeometry2D, String> {
+        let (entity, grid, world) = parent.ok_or("Tilemap requires a direct Grid2D parent with a world transform")?;
         if let Some(local) = local
             && (local.translation_vec() != Vec3::ZERO || local.scale_vec() != Vec3::ONE || !matches!(local.rotation, [0.0, 0.0, 0.0, 1.0 | -1.0]))
         {

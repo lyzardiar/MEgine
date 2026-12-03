@@ -85,6 +85,7 @@ pub struct EditorState {
     pub(crate) polygon_vertices: crate::polygon_vertices::PolygonVertexTool,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
+    pub(crate) trail_inspector: crate::inspector_panel::trail::Inspector,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
     pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
@@ -341,6 +342,7 @@ impl EditorState {
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
+            trail_inspector: Default::default(),
             graphic_effects: Default::default(),
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
@@ -640,6 +642,7 @@ impl EditorState {
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
+        crate::inspector_panel::trail::close_popup(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
@@ -651,6 +654,7 @@ impl EditorState {
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
+        self.physics_ui.dismiss_popups();
         self.physics_ui.dismiss_composite_picker();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;

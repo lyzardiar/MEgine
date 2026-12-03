@@ -190,7 +190,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && crate::tile_palette::picker_focused(state, id);
+                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
@@ -203,7 +203,7 @@ fn spawn_menu_card<'a>(
                         pad: Some([8.0, 0.0, 10.0, 0.0]),
                         corner_radius: 4.0,
                         fill_color: if hov { pk::PINK } else { pk::CLEAR },
-                        border_width: if key_focus { 1.0 } else { 0.0 },
+                        border_width: if key_focus || id == crate::inspector_panel::trail::SEARCH { 1.0 } else { 0.0 },
                         border_color: pk::PINK,
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
@@ -224,7 +224,14 @@ fn spawn_menu_card<'a>(
                     None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),
                 };
                 tree.add_child(r, icn);
-                let t = text_grow(tree, format!("{card_id}_{i}::lbl"), label, 12.0, fg, FontKind::Sans);
+                let mut title = label.as_str();
+                if id.starts_with("TilePaletteLayer_") && let Some((tag, path)) = label.split_once(' ')
+                    && let Some(color) = crate::tile_palette::topology_badge(tag) {
+                    let badge = text(tree, format!("{card_id}_{i}::badge"), tag, 12.0, if *enabled { color } else { pk::DIM }, FontKind::Sans, None);
+                    tree.add_child(r, badge);
+                    title = path;
+                }
+                let t = text_grow(tree, format!("{card_id}_{i}::lbl"), title, 12.0, fg, FontKind::Sans);
                 tree.add_child(r, t);
                 if !shortcut.is_empty() {
                     let k = text(
@@ -232,7 +239,7 @@ fn spawn_menu_card<'a>(
                         format!("{card_id}_{i}::key"),
                         shortcut,
                         11.0,
-                        if hov { pk::WHITE } else { pk::MUTED },
+                        if shortcut == crate::tile_palette::INVALID_SIZE { pk::WARN } else if hov { pk::WHITE } else { pk::MUTED },
                         FontKind::Sans,
                         None,
                     );

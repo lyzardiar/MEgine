@@ -1,5 +1,6 @@
 //! Frozen MSCENE25 layout from ef9ce8a.
 
+use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
 use super::{v12::LightV12, v22::SpriteV22};
@@ -40,7 +41,7 @@ struct EntityFontV25 {
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
     layout_element: Option<UiLayoutElement>,
-    grid_2d: Option<SerializedGrid2D>,
+    grid_2d: Option<GridV9>,
     tilemap: Option<SerializedTilemap>,
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
@@ -84,7 +85,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 Canvas font layout".into())); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(),
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -113,7 +114,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
             layout_element: row.layout_element,
-            grid_2d: row.grid_2d,
+            grid_2d: row.grid_2d.map(Into::into),
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
