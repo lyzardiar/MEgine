@@ -45,10 +45,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let enabled = readonly("TilemapEnabledToggle", disabled);
         let row = crate::insp_widgets::prop_row(tree, body, &format!("{enabled}_Row"), "Enabled");
         let toggle = crate::insp_widgets::checkbox_box(tree, enabled, tilemap.enabled);
-        if width < 260.0 {
-            let style = tree.get(toggle).unwrap().style;
-            tree.set_style(toggle, me_ui::UiStyle { width: Some(20.0), height: Some(20.0), ..style });
-        }
+        let style = tree.get(toggle).unwrap().style;
+        tree.set_style(toggle, me_ui::UiStyle { width: Some(20.0), height: Some(20.0), ..style });
         tree.add_child(row, toggle);
         picker(tree, state, body, readonly("TilemapSortingLayerPickBtn", disabled), "Sorting Layer", &tilemap.sorting_layer);
         let row = field(tree, state, body, readonly("TilemapOrder", disabled), "Order in Layer", &tilemap.order_in_layer.to_string(), 24.0);
