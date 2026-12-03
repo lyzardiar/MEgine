@@ -14,7 +14,9 @@
 | 命令 | 结果 |
 | --- | --- |
 | `cargo check -p me-scene --message-format=short` | 退出 0 |
+| `cargo build -q -p me-player --bin me-player` | 退出 0，复用共享 Debug 缓存 |
 | `cargo test -q -p me-script --lib script_priority` | 退出 0，1 通过。固定步当前派发保持原顺序，下一阶段采用回调中经宿主写入的新优先级，三个实例的代号保持 0 |
+| `cargo test -q -p me-scene --lib script_priority` | 首轮退出 1，MSCENE28 和 MSCENE44 两项迁移通过，Prefab 测试输入有两个根实体。Prefab 夹具已改为单根子树，定向复测进行中 |
 | `npm run check:asset-meta` | 退出 0，检查 75 个资产，缺失、未跟踪及错误各 0 |
 | `python scripts/check-arch.py` | 退出 0，25 个 crate，34 个文件长度提示 |
 | `git diff --cached --check` | 退出 0 |

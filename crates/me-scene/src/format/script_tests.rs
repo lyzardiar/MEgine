@@ -308,6 +308,7 @@ fn script_priority_prefab_whole_slot_override_survives_save_refresh_and_revert()
     use crate::{PrefabInstanceNode, PrefabSourceRef, instantiate_linked_prefab, prefab_diff::{PrefabFieldId, PrefabFieldValue},
         prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
     let mut scene = decode_scene_ron(include_str!("../../../../assets/script-execution-priority/scenes/Main.mscene.ron")).unwrap();
+    scene.entities.retain(|record| record.stable_id != 503);
     let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Slot priority".into(), entities: std::mem::take(&mut scene.entities) };
     let source = PrefabSourceRef { guid: None, path: "assets/Priority.prefab.ron".into() };
     let dir = test_artifact("prefab-priority");
