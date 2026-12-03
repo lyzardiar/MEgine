@@ -11,6 +11,7 @@ mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
 pub mod lod_group;
+pub mod lod_draw_evidence;
 pub mod frame_debugger;
 mod frame_debug_preview;
 pub mod gizmo;

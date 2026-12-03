@@ -215,6 +215,9 @@ impl PhysicsWorld2D {
         self.collider_to_entity.get(&handle).map(|owner| owner.entity)
     }
 
+    /// Check the Rapier slot independently of the entity reverse index.
+    pub fn collider_handle_is_live(&self, handle: ColliderHandle) -> bool { self.collider_set.get(handle).is_some() }
+
     pub fn polygon_collider_diagnostic(&self, entity: Entity) -> Option<PolygonColliderDiagnostic2D> {
         let issue = *self.polygon_cache.get(&entity)?.result.as_ref().err()?;
         Some(PolygonColliderDiagnostic2D { issue, occurrences: self.polygon_diagnostic_counts[&entity] })

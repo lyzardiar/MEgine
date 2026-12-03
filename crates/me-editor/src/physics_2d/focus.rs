@@ -73,7 +73,9 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
             (name.clone(), offset)
         };
         if state.focused_input == FocusedInput::InspectorCanvas && !super::same_draft_group(state, &name) {
-            if !crate::canvas_layout_actions::aspect::cancel_ratio(state) { crate::inspector_2d_actions::commit_field(state, app); }
+            if !crate::canvas_layout_actions::aspect::cancel_ratio(state) && !crate::inspector_canvas_control_actions::cancel_softness_draft(state) {
+                crate::inspector_2d_actions::commit_field(state, app);
+            }
             if state.focused_input == FocusedInput::InspectorCanvas { return true; }
         }
         let scroll = if settings_focus(state) { &mut state.physics_ui.settings_scroll } else { &mut state.insp_scroll };

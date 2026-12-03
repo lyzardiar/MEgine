@@ -24,6 +24,7 @@ pub(crate) mod anim2d;
 mod skinning_2d;
 mod auto_layout;
 pub(crate) use auto_layout::{click as author_click, key as author_key, label as author_label, node as author_node, reveal as author_reveal, select as author_select};
+mod authoring_input;
 mod aspect_ratio_fitter_authoring;
 pub(crate) use aspect_ratio_fitter_authoring::verify as verify_aspect_ratio_fitter_authoring;
 mod canvas_group;
@@ -36,6 +37,8 @@ mod image_fill;
 mod inline_sprite_game;
 mod inline_sprite_authoring;
 mod text_overflow_authoring;
+mod rect_mask_softness_authoring;
+pub(crate) use rect_mask_softness_authoring::verify as verify_rect_mask_softness_authoring;
 mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
 #[path = "headless_canvas_controls.rs"]
@@ -85,6 +88,19 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == text_overflow_authoring::FLAG) { return text_overflow_authoring::run(args, index); }
+    if let Some(index) = args.iter().position(|arg| arg == rect_mask_softness_authoring::FLAG) {
+        let result = (|| -> VerifyResult {
+            if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-rect-mask-softness-authoring requires --nographics".into()); }
+            let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected an authoring output directory")?;
+            if args.iter().any(|arg| arg == "--authoring-only") {
+                rect_mask_softness_authoring::verify_authoring_only(Path::new(output))
+            } else {
+                verify_rect_mask_softness_authoring(Path::new(output))
+            }
+        })();
+        if let Err(error) = result { eprintln!("RectMask2D Softness authoring: {error}"); std::process::exit(1); }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-game") { return inline_sprite_game::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-aspect-ratio-fitter-authoring") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-aspect-ratio-fitter-authoring requires --nographics");

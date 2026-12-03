@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
+                 [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particle-2d-subemitters-report JSON --scene PATH]
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
@@ -51,6 +52,7 @@ pub struct Options {
     pub capture: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
+    pub static_mesh_lod_plan: Option<PathBuf>,
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
     pub nographics: bool,
@@ -101,6 +103,7 @@ impl Options {
             capture: None,
             sprite_skin_report: None,
             frame_debug_capture: None,
+            static_mesh_lod_plan: None,
             replay_step: None,
             no_gpu_timestamps: false,
             nographics: false,
@@ -180,6 +183,11 @@ impl Options {
                     let dir = value()?;
                     if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
                     options.frame_debug_capture = Some(dir.into());
+                }
+                "--static-mesh-lod-plan" => {
+                    let path = value()?;
+                    if path.is_empty() { return Err(format!("{flag} requires a plan file")); }
+                    options.static_mesh_lod_plan = Some(path.into());
                 }
                 "--replay-step" => options.replay_step = Some(unsigned_integer(value()?, flag)?),
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
@@ -264,7 +272,7 @@ impl Options {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
-                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none()
+                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
                 && options.rigidbody_2d_interpolation_report.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
@@ -399,6 +407,19 @@ impl Options {
             }
         } else if !options.particle_2d_budgets.is_default() {
             return Err("particle budget flags require --particle-2d-subemitters-report".into());
+        }
+        if options.static_mesh_lod_plan.is_some() {
+            if options.capture.is_none() && options.frame_debug_capture.is_none() {
+                return Err("--static-mesh-lod-plan requires --headless-capture or --frame-debug-capture".into());
+            }
+            if frames.is_some() || options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
+                || options.audio_report.is_some() || options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some()
+                || options.screen_reader_replay.is_some() || options.camera_follow_report.is_some() || options.platformer_state_report.is_some()
+                || options.sprite_skin_report.is_some() || options.physics_2d_joints_state.is_some() || options.particle_2d_collision_report.is_some()
+                || options.particle_2d_subemitters_report.is_some() || options.canvas_aspect_report.is_some() || options.canvas_text_overflow_report.is_some()
+            {
+                return Err("--static-mesh-lod-plan owns the frame schedule and requires its own capture outputs".into());
+            }
         }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
@@ -543,6 +564,16 @@ mod tests {
     fn frame_debug_modifiers_require_frame_debug_capture() {
         assert_eq!(parse(&["--headless-capture", "--replay-step", "0"]).err().unwrap(), "--replay-step requires --frame-debug-capture");
         assert_eq!(parse(&["--no-gpu-timestamps"]).err().unwrap(), "--no-gpu-timestamps requires --frame-debug-capture");
+    }
+
+    #[test]
+    fn static_mesh_lod_plan_uses_the_headless_capture_and_replay_flags() {
+        let options = parse(&["--static-mesh-lod-plan", "plan.json", "--headless-capture", "frame.png", "--frame-debug-capture", "debug", "--replay-step", "0"]).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.static_mesh_lod_plan.as_deref(), Some(std::path::Path::new("plan.json")));
+        assert_eq!(options.replay_step, Some(0));
+        assert!(parse(&["--static-mesh-lod-plan", "plan.json"]).is_err());
+        assert!(parse(&["--static-mesh-lod-plan", "plan.json", "--headless-capture", "frame.png", "--frames", "0"]).is_err());
     }
 
     #[test]

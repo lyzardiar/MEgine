@@ -1,7 +1,10 @@
-//! Scene 2D Canvas clip outlines and independently undoable padding handles.
+//! Scene 2D Canvas clip guides and independently undoable padding handles.
 
-use crate::canvas_ops::{edit_components, rgba};
-use crate::inspector_canvas_control_actions::{Geometry, is_descendant};
+mod softness;
+pub(crate) use softness::{STROKE_PREFIX, append_bands};
+
+use crate::canvas_ops::{canvas_ancestor, edit_components, rgba};
+use crate::inspector_canvas_control_actions::Geometry;
 use crate::rect_tool_layout::{stroke_quad, stroke_segment};
 use crate::rect_tool_projection::{corners, node_point, rect_point};
 use crate::state::EditorState;
@@ -13,7 +16,7 @@ use me_scene::{RectMask2D, RectTransform, ScrollRect, UiImage};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::scroll_math::padded_mask_rect;
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource};
+use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode};
 use std::sync::Arc;
 
 const SIDES: [(i8, i8); 4] = [(-1, 0), (0, -1), (1, 0), (0, 1)];
@@ -104,28 +107,28 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
     let Some(selected) = state.selected.filter(|e| !state.hidden_entities.contains(&e.to_bits())) else { return; };
     let green = rgba(0x3FB950FF);
     let quad = |e, rect| corners(rect).map(|p| node_point(frame, e, p, None));
-    for node in &frame.nodes {
+    let mut legend_y = viewport.height - 6.0;
+    for (node, mask) in selected_masks(frame, world, state) {
         let e = node.entity;
-        if let Some(mask) = world.get::<RectMask2D>(e) && is_descendant(world, selected, e) {
-            let rect = node.local_rect;
-            let padded = raw_padding(rect, mask.padding);
-            stroke_quad(tree, parent, viewport, quad(e, rect), rgba(0x528BFF80), 1.0, true);
-            stroke_quad(tree, parent, viewport, quad(e, padded), green, 1.5, true);
-            if e == selected && state.rect_tool && !state.is_playing && !state.locked_entities.contains(&e.to_bits()) {
-                for (i, point) in side_points(frame, e, padded).into_iter().enumerate() {
-                    let Some(p) = point else { continue; };
-                    if p.x < 0.0 || p.y < 0.0 || p.x > viewport.width || p.y > viewport.height { continue; }
-                    let handle = tree.spawn(format!("scene_view::MaskPad{}", SIDE_NAMES[i]), WidgetKind::Panel, UiStyle {
-                        absolute_pos: Some((p - Vec2::splat(3.0)).to_array()), width: Some(6.0), height: Some(6.0), overlay: true,
-                        corner_radius: 0.0, fill_color: green, ..Default::default()
-                    });
-                    tree.add_child(parent, handle);
-                    if state.canvas_controls.mask_drag_side == Some(i) {
-                        guide_text(tree, parent, viewport, p, &format!("Pad {}: {:.1}", SIDE_NAMES[i], mask.padding[i]), green);
-                    }
+        softness::draw_guides(tree, parent, viewport, frame, node, mask, world, &mut legend_y);
+        if e == selected && state.rect_tool && !state.is_playing && !state.locked_entities.contains(&e.to_bits()) {
+            let padded = raw_padding(node.local_rect, mask.padding);
+            for (i, point) in side_points(frame, e, padded).into_iter().enumerate() {
+                let Some(p) = point else { continue; };
+                if p.x < 0.0 || p.y < 0.0 || p.x > viewport.width || p.y > viewport.height { continue; }
+                let handle = tree.spawn(format!("scene_view::MaskPad{}", SIDE_NAMES[i]), WidgetKind::Panel, UiStyle {
+                    absolute_pos: Some((p - Vec2::splat(3.0)).to_array()), width: Some(6.0), height: Some(6.0), overlay: true,
+                    corner_radius: 0.0, fill_color: green, ..Default::default()
+                });
+                tree.add_child(parent, handle);
+                if state.canvas_controls.mask_drag_side == Some(i) {
+                    guide_text(tree, parent, viewport, p, &format!("Pad {}: {:.1}", SIDE_NAMES[i], mask.padding[i]), green);
                 }
             }
         }
+    }
+    for node in &frame.nodes {
+        let e = node.entity;
         if world.get::<ScrollRect>(e).is_some() && let Some(g) = Geometry::measure(frame, world, e)
             && [e, g.viewport, g.content].contains(&selected) {
             let content = frame.node(g.content).unwrap();
@@ -153,6 +156,18 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
     }
 }
 
+pub(crate) fn selected_masks<'a>(frame: &'a CanvasFrame, world: &'a World, state: &'a EditorState) -> impl Iterator<Item = (&'a CanvasNode, &'a RectMask2D)> {
+    let selected = state.selected.filter(|e| state.scene_is_2d && state.show_gizmos && !state.hidden_entities.contains(&e.to_bits()) && !state.locked_entities.contains(&e.to_bits()));
+    let canvas = selected.and_then(|entity| canvas_ancestor(world, entity));
+    std::iter::successors(selected, move |entity| {
+        if Some(*entity) == canvas { return None; }
+        world.get::<ParentEntity>(*entity).map(|parent| parent.0)
+    }).take(world.entities().len() as usize).filter_map(move |entity| {
+        if state.hidden_entities.contains(&entity.to_bits()) { return None; }
+        Some((frame.node(entity)?, world.get::<RectMask2D>(entity)?))
+    })
+}
+
 fn dot_dash(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, a: Vec2, b: Vec2, color: [f32; 4]) {
     let len = a.distance(b);
     if !len.is_finite() || len <= 0.0 { return; }
@@ -175,7 +190,7 @@ fn guide_text(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, p: Vec2, te
     let label = crate::kit::text(tree, "scene_view::MaskGuideLabel", text, 11.0, color, FontKind::Mono, Some(width));
     tree.set_style(label, UiStyle {
         absolute_pos: Some([(p.x + 7.0).clamp(0.0, (viewport.width - width).max(0.0)), (p.y + 7.0).clamp(0.0, (viewport.height - 18.0).max(0.0))]),
-        overlay: true, fill_color: rgba(0x14171CF2), height: Some(17.0), text_align: me_ui::TextAlign::Center,
+        overlay: true, hit_test_transparent: true, fill_color: rgba(0x14171CF2), height: Some(17.0), text_align: me_ui::TextAlign::Center,
         ..tree.get(label).unwrap().style
     });
     tree.add_child(parent, label);

@@ -4,7 +4,7 @@ use crate::lighting_frame_debug::{LightMapTrace, StoppingLightMapObserver};
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedScene};
 use crate::frame_camera::FrameCamera;
 use crate::pbr_pipeline::SceneRenderer;
-use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, DebugStencilAttachment, FrameDebug3d, elapsed_us, record_clear};
+use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, DebugStencilAttachment, FrameDebug3d, FrameDebugFeatures, elapsed_us, record_clear};
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
 use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder};
@@ -246,6 +246,11 @@ impl SceneRenderer {
         let presented_world_color = world_color;
         let world_color = mask_target.as_ref().filter(|_| pixel_layout.is_none() && stack_load.is_none()).unwrap_or(world_color);
         let pure_ortho = stack_load.is_some() || bypasses_3d_graph(scene);
+        let geometry_only = debug.as_ref().is_some_and(|trace| trace.features().contains(FrameDebugFeatures::GEOMETRY_ONLY));
+        if pure_ortho && geometry_only && let Some(trace) = debug.as_deref_mut() {
+            let auto = (lod_plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
+            trace.geometry_view(None, scene, lod_plan.or(auto.as_ref()));
+        }
         if !pure_ortho {
             let target = FrameTarget { color: world_color, format: world_format, ..target };
             let frozen = debug.as_ref().and_then(|trace| trace.frozen_lod_plan());
@@ -258,6 +263,7 @@ impl SceneRenderer {
             }
             if stopped(&debug) || (scene.sprites.is_empty() && !has_world_stream && canvas.is_empty()) { return stats; }
         }
+        if geometry_only { debug = None; }
 
         let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
             else { scene.frame_projection(target.size, pixel_layout) };
