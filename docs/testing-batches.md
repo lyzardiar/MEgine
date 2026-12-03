@@ -6457,7 +6457,7 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 
 - 同提交冻结 Editor／Player／CLI。复跑九场景 13 个检查点，Edit 派发、Play VM 实例化、作者写入均为 0，UE-AE-01～06 全过。同 PID `26156` 两轮 Play → F15 → Stop 均记录故障槽 `ROLLBACK ops=2`、健康槽 `COMMIT ops=1`、零事件告警与作者恢复。
 - Windows 正式扫描与出包矩阵 13/13 通过。启用次场景与启动场景的八条拒绝输入均退出 3，无发布目录。正常出包核对 18 项闭包。独立包 Player 指纹匹配，实际启动生成 320×180 画面，原始夹具 F0 派发一次。WebGPU Release 矩阵 10/10 通过，无头浏览器正例达到 Ready，F0 和 F60 对账通过。
-- Android 生产负例六项均退出 3，无发布目录。正例前两次因 Windows 主机 libclang 和 Android 资源头配置缺失于原生阶段退出 5。配置 libclang 18.1.1、NDK sysroot 和 Clang 资源目录后，双 ABI 的 QuickJS 头文件解析预检通过，生产正例已重新排队。历史重组 Release 的 `lintVitalRelease`、载荷和 F0 证据以及 x86_64 Debug 的设备证据分别保留。逐项命令、指纹及发布覆盖见 [独立验收记录](test-records/task_51e958a6.md)。
+- Android 生产负例六项均退出 3，无发布目录。解决主机 libclang 和 NDK 资源头配置后，冻结 CLI 生产双 ABI Release APK 退出 0，Release lint、v2 签名、16 KB 对齐及 26 项索引载荷通过。宿主 GLES 在同一 APK 上通过可见首帧、F0／F1 和同 PID 恢复。宿主 Vulkan 停于 `frame_submit`，SwANGLE 达到 Ready 并派发、恢复，但应用前台黑帧。整单暂不放行。历史重组 Release 和 x86_64 Debug 的设备证据分别保留。逐项命令、指纹及发布覆盖见 [独立验收记录](test-records/task_51e958a6.md)。
 
 ## task_1b5490a4 · Canvas 图像遮罩夹具返工复核
 
