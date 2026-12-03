@@ -3,7 +3,8 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE48";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE49";
+const SCENE_BIN_MAGIC_V48: &[u8; 8] = b"MSCENE48";
 const SCENE_BIN_MAGIC_V47: &[u8; 8] = b"MSCENE47";
 const SCENE_BIN_MAGIC_V46: &[u8; 8] = b"MSCENE46";
 const SCENE_BIN_MAGIC_V45: &[u8; 8] = b"MSCENE45";
@@ -78,6 +79,7 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V48) { return upgrade_scene(legacy::decode_bin_v48(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V47) { return upgrade_scene(legacy::decode_bin_v47(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V46) { return upgrade_scene(legacy::decode_bin_v46(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V45) { return upgrade_scene(legacy::decode_bin_v45(payload)?); }

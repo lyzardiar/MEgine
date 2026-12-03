@@ -226,9 +226,9 @@ impl SceneRenderer {
             &combined
         } else { external };
         let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
-        let has_world_stream = has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
+        let has_world_stream = !scene.trails_2d.is_empty() || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
             || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
-        let srgb_world = requires_srgb_world(target.format, external)
+        let srgb_world = (requires_srgb_world(target.format, external) || (!scene.trails_2d.is_empty() && needs_srgb_encoding(target.format)))
             .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
         let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
@@ -269,13 +269,20 @@ impl SceneRenderer {
             else { scene.frame_projection(target.size, pixel_layout) };
         let state = &mut self.frame_2d;
         let view_proj = frame.view_proj();
+        let trails: Vec<_> = scene.trails_2d.iter().map(|trail| (trail.order, trail.project(view_proj))).collect();
+        let combined;
+        let external = if trails.is_empty() { external } else {
+            combined = external.iter().copied().chain(trails.iter().map(|(order, geometry)| World2dDraw::new(*order,
+                OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit))).collect::<Vec<_>>();
+            &combined
+        };
         let effective_masks = state.mask_assets.prepare(&scene.sprite_masks, frame.grid, debug.is_none());
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
         state.lit_ranges.clear();
         if !pure_ortho && !has_world_stream {
             state.world_quads.clear();
             append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
-                lighting_enabled.then_some(SpriteQuadLighting { view_proj, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
+                lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
             if state.world_quads.is_empty() && canvas.is_empty() { return stats; }
         }
         let gpu = &self.gpu;
@@ -295,13 +302,13 @@ impl SceneRenderer {
                 if has_world_stream {
                     state.tilemaps.set_mask_receivers(&scene.sprite_mask_receivers);
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
-                        sprite_textures: &state.sprites, sprite_normals: &state.sprite_normals, projection: &frame, external,
+                        sorting_groups: &scene.sorting_groups_2d, sprite_textures: &state.sprites, sprite_normals: &state.sprite_normals, projection: &frame, external,
                         capture_sources: debug.is_some(), lit_external: &scene.lighting_2d.lit_external }, &mut state.world_quads,
                         lighting_enabled.then_some(&mut state.lit_ranges));
                 } else if pure_ortho {
                     state.world_quads.clear();
                     append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, debug.is_some(),
-                        lighting_enabled.then_some(SpriteQuadLighting { view_proj, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
+                        lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
                 }
                 let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank))
                     | if has_world_stream { state.tilemaps.lit_layers() } else { 0 };

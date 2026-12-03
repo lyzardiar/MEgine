@@ -415,30 +415,44 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, siz
     curve::attach(tree, root, state, size)
 }
 
+pub(crate) fn curve_open(state: &EditorState) -> bool { state.particle_inspector.curve.is_some() }
+
+fn curve_focus_section(name: &str) -> u8 {
+    match name {
+        "Particle2DCurveClose" => 0,
+        "Particle2DCurveCancel" | "Particle2DCurveApply" => 2,
+        _ => 1,
+    }
+}
+
 pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
     let inspector = &state.particle_inspector;
     let mut order = inspector.order.borrow_mut();
     order.clear();
     inspector.inspector_bounds.set(find_rect(tree, "InspectorBody").unwrap_or_default());
     inspector.curve_bounds.set(find_rect(tree, curve::SCROLL).unwrap_or_default());
-    if let Some(content) = find_rect(tree, "Particle2DCurveContent") {
-        inspector.scroll_max.set((content.height - inspector.curve_bounds.get().height).max(0.0));
-    }
-    let curve_open = inspector.curve.is_some();
+    let scroll_max = find_rect(tree, "Particle2DCurveContent").map_or(0.0, |content| (content.height - inspector.curve_bounds.get().height).max(0.0));
+    inspector.scroll_max.set(scroll_max);
     let color_open = color_target(state) && state.open_menu == OpenMenu::ColorPicker;
+    let curve = inspector.curve.as_ref().filter(|_| !color_open);
     let mut highlight = None;
     for (id, node) in tree.iter() {
         let name = node.name.as_str();
         if !name.starts_with("Particle2D") || name.contains("::") || !matches!(node.kind, WidgetKind::Button { .. }) { continue; }
         let eligible = if color_open { matches!(name, "Particle2DColorApply" | "Particle2DColorCancel") }
-            else if curve_open { name.starts_with("Particle2DCurve") || matches!(name, GRADIENT | curve::PLOT) || name.starts_with("Particle2DField_key.") }
+            else if curve.is_some() { name.starts_with("Particle2DCurve") || matches!(name, GRADIENT | curve::PLOT) || name.starts_with("Particle2DField_key.") }
             else { true };
         if eligible {
-            order.push((name.into(), node.computed_rect));
+            let mut rect = node.computed_rect;
+            if let Some(curve) = curve.filter(|_| curve_focus_section(name) == 1) { rect.y += curve.scroll; }
+            order.push((name.into(), rect));
             if inspector.focus.as_deref() == Some(name) { highlight = Some((id, node.style)); }
         }
     }
-    order.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    order.sort_by(|a, b| {
+        let section = if curve.is_some() { curve_focus_section(&a.0).cmp(&curve_focus_section(&b.0)) } else { std::cmp::Ordering::Equal };
+        section.then(a.1.y.total_cmp(&b.1.y)).then(a.1.x.total_cmp(&b.1.x))
+    });
     if let Some((id, style)) = highlight {
         let flipbook = inspector.focus.as_deref().is_some_and(|name| name.starts_with(flipbook_actions::PREFIX) || name.starts_with("Particle2DField_flipbook.") || name == "Particle2DFoldFlipbook");
         let border_color = if style.border_color == pk::ERR && !flipbook { pk::ERR } else { pk::PINK };
@@ -498,7 +512,7 @@ pub(crate) fn window_unfocus(state: &mut EditorState, app: &mut App) {
 
 pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, cursor: [f32; 2], delta: f32) -> bool {
     if collision::popup::scroll(state, tree, cursor, delta) { return true; }
-    if crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &["Particle2DCurvePopup"]).is_none() { return false; }
+    if crate::controls_ctx::region_at(tree, cursor[0], cursor[1], &[curve::POPUP]).is_none() { return false; }
     let max = state.particle_inspector.scroll_max.get();
     if let Some(curve) = &mut state.particle_inspector.curve { curve.scroll = (curve.scroll - delta * 24.0).clamp(0.0, max); }
     true
@@ -560,14 +574,18 @@ fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool {
     };
     if state.focused_input == FocusedInput::InspectorCanvas && fields::current(state).is_none() { return false; }
     if !fields::same_group(state, &target) { fields::finish(state, app, false); }
+    let color_open = color_target(state) && state.open_menu == OpenMenu::ColorPicker;
     let inspector = &mut state.particle_inspector;
-    let reveal = |bounds: UiRect| if rect.y < bounds.y { rect.y - bounds.y } else { (rect.y + rect.height - bounds.y - bounds.height).max(0.0) };
+    let reveal = |rect: UiRect, bounds: UiRect| if rect.y < bounds.y { rect.y - bounds.y } else { (rect.y + rect.height - bounds.y - bounds.height).max(0.0) };
     if let Some(curve) = &mut inspector.curve {
-        if inspector.curve_bounds.get().height > 0.0 && !matches!(target.as_str(), "Particle2DCurveClose" | "Particle2DCurveCancel" | "Particle2DCurveApply" | "Particle2DColorCancel" | "Particle2DColorApply") {
-            curve.scroll = (curve.scroll + reveal(inspector.curve_bounds.get())).clamp(0.0, inspector.scroll_max.get());
+        let bounds = inspector.curve_bounds.get();
+        if bounds.height > 0.0 && curve_focus_section(&target) == 1 && !color_open {
+            let rect = UiRect { y: rect.y - curve.scroll, ..rect };
+            let delta = if rect.height > bounds.height { rect.y - bounds.y } else { reveal(rect, bounds) };
+            curve.scroll = (curve.scroll + delta).clamp(0.0, inspector.scroll_max.get());
         }
     } else if !color_target(state) {
-        state.insp_scroll = (state.insp_scroll + reveal(state.particle_inspector.inspector_bounds.get())).max(0.0);
+        state.insp_scroll = (state.insp_scroll + reveal(rect, state.particle_inspector.inspector_bounds.get())).max(0.0);
     }
     state.particle_inspector.focus = Some(target.clone());
     if let Some(field) = target.strip_prefix(fields::PREFIX) { fields::begin(field, state, app); }

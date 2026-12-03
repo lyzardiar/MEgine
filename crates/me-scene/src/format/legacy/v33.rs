@@ -303,7 +303,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| {
             let (ui_text_links, sprite_mask_2d, camera_stack_2d) = tail(row.ui_text_links, row.sprite_mask_2d);
-            EntityRecord {
+            EntityRecord { trail_renderer_2d: None, sorting_group: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,

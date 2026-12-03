@@ -1,0 +1,22 @@
+(
+    schema_version: 49, name: "Trail Renderer 2D", entities: [
+        (stable_id: 1, name: "Camera", tag: "", parent_id: None,
+            translation: (48.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 48.0, fov_y_degrees: 60.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), near: 0.1, far: 100.0, active: true))),
+        (stable_id: 2, name: "Group", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sorting_group: Some((sorting_layer: "Gameplay"))),
+        (stable_id: 3, name: "Trail", tag: "", parent_id: Some(2),
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            trail_renderer_2d: Some((min_sample_distance: 2.0, lifetime_seconds: 2.0, teleport_distance: 8.0, max_samples: 8))),
+        (stable_id: 4, name: "Blue", tag: "", parent_id: None,
+            translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (4.0, 2.0, 1.0),
+            sprite: Some((sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, color: (0.0, 0.0, 1.0, 1.0), light_mode: Unlit, sorting_layer: "Gameplay", order_in_layer: -1))),
+        (stable_id: 5, name: "Yellow", tag: "", parent_id: Some(2),
+            translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 2.0, 1.0),
+            sprite: Some((sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, color: (1.0, 1.0, 0.0, 1.0), light_mode: Unlit, sorting_layer: "Foreground", order_in_layer: 60))),
+        (stable_id: 6, name: "Green", tag: "", parent_id: None,
+            translation: (2.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.0, 1.0),
+            sprite: Some((sprite_path: "assets/Textures/MaskSheet.png", sprite_slice_id: 6, color: (0.0, 1.0, 0.0, 1.0), light_mode: Unlit, sorting_layer: "Gameplay", order_in_layer: 1))),
+    ],
+)
