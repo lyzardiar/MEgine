@@ -4,6 +4,7 @@
 mod android_build;
 mod android_payload;
 mod audio_assets;
+mod audio_mixer_pack;
 mod bench;
 mod build_cmd;
 mod cook;
@@ -201,6 +202,7 @@ fn main() {
                 .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
             project.and_then(|p| {
                 let root = p.canonicalize().map_err(|err| format!("{}: {err}", p.display()))?;
+                let mixer = audio_mixer_pack::AudioMixerPack::preflight(&root).unwrap_or_else(|error| fail_web_build(error));
                 let _cache_lock = match me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build") {
                     Ok(lock) => lock,
                     Err(err) if err.is_activity_conflict() => {
@@ -209,7 +211,7 @@ fn main() {
                     }
                     Err(err) => return Err(err.to_string()),
                 };
-                let (s, manifest) = match build_cmd::build_project(&root, &out_dir) {
+                let (s, manifest) = match build_cmd::build_project(&root, &out_dir, mixer) {
                     Ok(package) => package,
                     Err(build_cmd::BuildError::AnimationPreflight(message)) => {
                         drop(_cache_lock);
