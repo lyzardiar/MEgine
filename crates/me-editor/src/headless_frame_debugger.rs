@@ -177,8 +177,7 @@ impl Editor {
     fn frame_with_tree(&mut self) -> Result<UiTree> {
         let mut tree = self.tree();
         let mut paint = self.compositor.collect_ui_paint(&tree);
-        let (mut scene, preview, mut game) = crate::collect_active_views(&mut self.app, &self.state, &paint);
-        self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
+        let (scene, preview, game) = self.compositor.prepare_viewports(&mut self.app, &mut self.state, &paint);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let lod = self.compositor.plan_lod_views(&views, &mut self.state);

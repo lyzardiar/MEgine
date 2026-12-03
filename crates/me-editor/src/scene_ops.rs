@@ -261,6 +261,7 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
+        app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
         me_render::TrailRuntime2D::end_session(&mut app.world);
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
