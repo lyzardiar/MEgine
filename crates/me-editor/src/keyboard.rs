@@ -91,6 +91,34 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if crate::physics_2d::popup::area_popup_panel(state).is_some() {
+            if pressed && let Some(code) = code {
+                if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
+                if !repeat && crate::physics_2d::popup::area_popup_panel(state).is_none() { self.editor_shortcut_keys.insert(code); }
+            }
+            return;
+        }
+        if crate::physics_2d::area_draft_active(state) {
+            if !pressed { return; }
+            match code {
+                Some(KeyCode::KeyA) if ctrl || modifiers.super_key => state.canvas_replace_draft = true,
+                Some(KeyCode::Backspace) if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
+                Some(KeyCode::Backspace) => { state.numeric_draft.pop(); }
+                Some(KeyCode::Escape) => crate::physics_2d::cancel_draft(state),
+                Some(KeyCode::Enter | KeyCode::NumpadEnter) => { crate::physics_2d::commit_field(state, app, true); }
+                Some(KeyCode::Tab) if !ctrl && !alt && !modifiers.super_key => { crate::physics_2d::navigate_focus(KeyCode::Tab, shift, state, app); }
+                _ => {
+                    if !ctrl && !alt && !modifiers.super_key && let Some(text) = text {
+                        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !clean.is_empty() { push_text(state, &clean); }
+                    }
+                }
+            }
+            if !repeat && !crate::physics_2d::area_draft_active(state) && let Some(code) = code { self.editor_shortcut_keys.insert(code); }
+            return;
+        }
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code
+            && crate::physics_2d::area_focus_active(state) && crate::physics_2d::navigate_focus(code, shift, state, app) { return; }
         if pressed && state.active_modal == ActiveModal::None {
             use crate::inspector_panel::trail;
             if let Some(code) = code && trail::key(code, ctrl || modifiers.super_key, shift, alt, state, app) {

@@ -114,6 +114,10 @@ mod v50;
 pub(super) use v50::decode_bin_v50;
 #[cfg(test)]
 pub(super) use v50::encode_v50_for_test;
+mod v51;
+pub(super) use v51::decode_bin_v51;
+#[cfg(test)]
+pub(super) use v51::encode_v51_for_test;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]

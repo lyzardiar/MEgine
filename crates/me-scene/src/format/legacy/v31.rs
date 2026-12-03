@@ -1,5 +1,6 @@
 //! Frozen entity layouts from Canvas effects through polygon colliders (MSCENE31–35).
 
+use super::v9::GridV9;
 #[cfg(test)]
 use super::particle_v44::ParticleV44;
 use super::v22::ImageV22;
@@ -45,7 +46,7 @@ struct EntityV31<M, P, C> {
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
     layout_element: Option<UiLayoutElement>,
-    grid_2d: Option<SerializedGrid2D>,
+    grid_2d: Option<GridV9>,
     tilemap: Option<SerializedTilemap>,
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
@@ -178,7 +179,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
             layout_element: row.layout_element,
-            grid_2d: row.grid_2d,
+            grid_2d: row.grid_2d.map(Into::into),
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,

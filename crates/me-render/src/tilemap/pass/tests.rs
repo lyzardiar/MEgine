@@ -8,6 +8,8 @@ use me_ecs::{LocalTransform, ParentEntity, SceneActive, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileRef, Tilemap};
 use me_gpu::{GpuDeviceConfig, QuadFilter, wgpu};
 
+mod isometric;
+
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -41,7 +43,7 @@ fn particle_lighting_keeps_tilemap_modes_blends_and_debug_sources_independent() 
     let page = renderer.upload_sprite_page(None, &CookedTexture { width: 1, height: 1, format: CookedTextureFormat::Rgba8Srgb,
         mips: vec![MipSlice { width: 1, height: 1, offset: 0, byte_len: 4 }], data: RED.to_vec() }).unwrap();
     renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path.clone()), Some(Arc::new(ReadyTile {
-        tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "assets/red.png".into() },
+        source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "assets/red.png".into() },
         texture: SpriteTexture { texture: page.texture, texture_size: [1, 1], rect_px: [0, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
         tint: [1.0; 4], normal: None, gpu: TileGpuBinding { slot: page.texture, binding_page: renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture), generation: 1 },
         sprite: SpriteKey { guid: AssetGuid::from_hash(b"particle lighting red tile"), slice_id: 7 },
@@ -175,7 +177,7 @@ fn tilemap_world_stream_reuses_visible_chunks_and_preserves_sampling_order() {
     for (index, tile) in [red, blue].into_iter().enumerate() {
         let reference = (tile.tile_guid, tile.tile_path);
         let sample = Arc::new(ReadyTile {
-            tile_path: reference.1.clone(),
+            source_size_px: [1, 1], tile_path: reference.1.clone(),
             sampling: SpriteSampling::Source { path: "assets/swatch.png".into() },
             texture: SpriteTexture { texture: source.texture, texture_size: [2, 1], rect_px: [index as u32, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
             tint: [1.0; 4], normal: None, gpu: TileGpuBinding { slot: source.texture, binding_page, generation: 1 },
@@ -302,7 +304,7 @@ fn tile_world_stream_keeps_three_binding_runs_and_exposes_surfaces() {
         }).unwrap();
         let table = renderer.frame_2d.textures.as_ref().unwrap();
         let reference = (tile.tile_guid, tile.tile_path.clone());
-        let sample = Arc::new(ReadyTile { tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 0 },
+        let sample = Arc::new(ReadyTile { source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 0 },
             texture: SpriteTexture { texture: uploaded.texture, texture_size: [1, 1], rect_px: [0, 0, 1, 1], filter: QuadFilter::Nearest, ..Default::default() },
             tint: [1.0; 4], normal: None, sampling: SpriteSampling::Source { path: format!("{}.png", tile.tile_path) },
             gpu: TileGpuBinding { slot: uploaded.texture, binding_page: table.binding_page(uploaded.texture),
