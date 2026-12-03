@@ -1,8 +1,34 @@
 # task_550ddb1f · RectMask2D Softness 冻结 Editor 离屏视觉走查
 
-**修复版冻结 Debug Editor 的 MS-04 透视 Scene 定向复验通过。200 px Inspector 的 `1024` 补帧在原 Release 与修复 Debug 均通过。** 原 Release `73058df` 的 MS-02～06 Game 画面与输入、正交 Scene 图例及 MS-06 作者事务保持原判定。含修复的正式 Release Editor 待 QA 候选批次复跑 MS-04。依据 [上游 §3～5](../designs/canvas-rect-mask-softness.md)、[UE §1～3](../designs/canvas-rect-mask-softness-ue.md)、[QA 冻结回执](task_65ec9988.md) 和 [程序修复回执](task_31864d3a.md)。
+**冻结 Release Editor `6cff10a` 的 MS-04 透视 Scene、正交对照、Game 像素与命中通过，MS-06 的 200 px Inspector 和作者事务通过。** MS-02、MS-03、MS-05 及双端回归沿用 `73058df` 的实测证据。依据 [上游 §3～5](../designs/canvas-rect-mask-softness.md)、[UE §1～3](../designs/canvas-rect-mask-softness-ue.md)、[原 QA 回执](task_65ec9988.md) 和 [Release 定向回执](task_b969dc6c.md)。
 
-## 修复后复验
+## 正式 Release 复验 · 6cff10a
+
+复用集成提交 `6cff10ae460abb4086e6610f528811e07795083e` 的 Windows x64 MSVC Release Editor，包含投影修复 `bdc481d` 和选中后切回透视的抓帧入口 `d493b78`。主工作区 `tmp/shared-release-candidates/6cff10a/me-editor.exe` SHA-256 为 `acb1b4b0bc99202cd5cf9251f3af4bb36912db0db97ed78f3d57c4d7dc3948bd`。QA 交接清单 SHA-256 为 `56df6bb392a54876e5b467e5bfb9dff5f95237e4b6a83328ee6d1bed5e719cf8`，清单中的 13 项指纹均复算匹配。
+
+`$root` 为主工作区的 `tmp/docs-artifacts/canvas-rect-mask-softness/`，`$qa` 为 `$root/task_b969dc6c/release-6cff10a`，`$out` 为 `$root/ui-walkthrough/task_550ddb1f/release-6cff10a`。本轮原帧、回放和对账均写入 `$out`。
+
+| 用例 | 本轮判定与证据 |
+| --- | --- |
+| MS-04 透视 Scene | 选中 RectMask 本体时，Hierarchy 与 Inspector 均显示选中状态，Scene 保持透视。两条硬边长虚线在 x=270／511，内偏点线在 x=337／477，点距 4 px、两侧跨度 152／120 px。渐变带随投影收敛，带内色差向内递减，图例标出 X 两侧各 8.0 逻辑像素。选中后代时同一投影的图例保留。本体和后代原帧与 QA 同名 PNG 字节一致。本体原帧 `perspective-RectMask.png` SHA-256 为 `e113f7a8fd92e968f4a3d85fcb25f3244b61ec8a7def8afb71cff76de9e1097f`。 |
+| MS-04 正交与 Game | `orthographic-RectMask.png` 与原 Release 正交帧最大 RGBA 通道差 0。Game 23 例、116 帧、324 个取样通过，对比 `73058df` 最大 RGBA 通道差 0。透视三点为 184／0／255，子按钮点击增量 1／0／1。`ms04-game/frames.json` 与 QA 字节一致。 |
+| MS-06 窄栏与恢复 | 200 px Inspector 的两个操作区各高 24 px，实际命中与焦点顺序沿用 QA 回放真值。Undo／Redo、Play／Stop、保存重开均通过。86 条观测报告与 QA 字节一致，25 张 Editor／Game 原帧逐像素一致。另在 873×960、DPI 1 补抓 200 px 窄栏，X `1024`、Y `0` 和折行范围可读。补帧 `inspector-1024.png` 与旧候选补帧字节一致。 |
+| MS-02、MS-03、MS-05 | 沿用本文原 Release 逐项判定，覆盖零值、双轴、嵌套边缘、模板孔和滚动。 |
+
+本轮沿用 QA 的三张 Scene 与 Game 回放参数，将脚本输出重定向至 `$out`，Game 读取 `$qa/ms04-project/manifest.json`。以原始夹具选中 RectMask 并追加 `--scene-perspective` 复跑本体透视，去掉该参数得到正交对照。改为 `--select PerspectiveSelection` 复跑后代透视。完整参数及四条宿主退出码见 `$out/replay-exits.json`。
+
+```powershell
+$editor = 'G:/work/github/MEgine/tmp/shared-release-candidates/6cff10a/me-editor.exe'
+& "$out/replay.ps1" -Editor $editor -Root $root
+python -B "$out/scene-audit.py" $root
+python -B "$out/game-audit.py" $root
+& $editor --nographics --verify-canvas-rect-mask-softness-authoring "$out/authoring"
+& $editor --nographics --capture-editor "$out/inspector-1024.png" --width 873 --height 960 --dpi-scale 1 --mscene 'assets/canvas-rect-mask-softness/assets/scenes/half-width.mscene.ron' --select RectMask
+```
+
+六次 Editor 调用和两项像素／命中对账均退出 0。作者及窄栏退出码见 `$out/authoring-exits.json`。抽检图为 `visual-perspective-mask.jpg` 与 `visual-inspector-1024.jpg`。本轮 `scene-audit.json` SHA-256 为 `2a9155a21264f4192f4e214a5be31f16e37cb5e0daf8934fbbedd144e8c52fd0`，`game-audit.json` SHA-256 为 `ea0518f9ce19b02013dee5540ae3bb23f0ac5d5fda1ea4301a219d532eb4dec5`。本轮复用候选，无新增构建。Player 和全量回归结论对应原冻结双端 `73058df`。
+
+## 历史复验 · 修复版 Debug
 
 修复提交 `bdc481d24b8c4460185ef7344def4c637b15d430`。复用主工作区 `tmp/shared-debug-candidates/task_31864d3a/me-editor.exe`，配置 Windows x64 Debug，SHA-256 `2b4114bae6774570c5e2749f969649006ec3e0c57aea766a5c7ecdffa050324e`，候选源码树 `a2a6662ba66111b7ea2b05a4ec5c99ba8b42a2dc`。核对修复交接的 13 项指纹。已检查共享 Release 候选清单及提交祖先，正式 Release 的修复复验需要包含该修复的冻结候选。
 
@@ -31,7 +57,7 @@ python -B "$recheck/scene-audit.py" $root
 python -B "$recheck/game-audit.py" $root
 ```
 
-回放退出码见 `$recheck/exits.json`，字形补帧退出码与夹具指纹见 `$recheck/inspector-1024-exits.json`。本轮抽检 `visual-perspective.jpg` 与 `visual-1024.jpg`，像素与输入结论来自原始 PNG 和回放。MS-02、MS-03、MS-05 沿用下方原 Release 证据。本轮未触发构建，包含修复的 Release Editor 复跑沿用上述透视／正交抓帧与 MS-04 Game 命令。
+回放退出码见 `$recheck/exits.json`，字形补帧退出码与夹具指纹见 `$recheck/inspector-1024-exits.json`。Debug 阶段抽检 `visual-perspective.jpg` 与 `visual-1024.jpg`，像素与输入结论来自原始 PNG 和回放。正式 Release 复跑见本文首节。
 
 ## 候选与原帧
 
