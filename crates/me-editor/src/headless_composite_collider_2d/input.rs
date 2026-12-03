@@ -66,7 +66,8 @@ impl Probe {
         let before = self.history();
         self.editor.key(key, mods);
         self.steps.push(json!({"input": "key", "key": format!("{key:?}"), "modifiers": format!("{mods:?}"), "selected": self.selected(),
-            "history_before": before, "history_after": self.history(), "focus": format!("{:?}", self.editor.state.focused_input)}));
+            "history_before": before, "history_after": self.history(), "focus_panel": format!("{:?}", self.editor.state.focus_panel),
+            "focus": format!("{:?}", self.editor.state.focused_input)}));
     }
 
     pub fn hover(&mut self, id: &str) -> Result {
@@ -177,6 +178,8 @@ impl Probe {
     }
 
     pub fn check_read_only_tab_order(&mut self, locate: &str, excluded: &[&str]) -> Result {
+        self.key(KeyCode::Digit3, CTRL);
+        require(self.editor.state.focus_panel == crate::state::FocusPanel::Inspector, || "Ctrl+3 did not focus the Inspector for Tab traversal".into())?;
         let mut targets = Vec::new();
         for _ in 0..64 {
             self.editor.tree();

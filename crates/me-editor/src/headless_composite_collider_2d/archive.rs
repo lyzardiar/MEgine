@@ -107,7 +107,6 @@ pub(super) fn tilemap_slot(probe: &mut Probe) -> Result {
     author::add_group(probe, TILE_GROUP)?;
     sync_bodies_and_colliders_2d(&mut probe.editor.app.world);
     let tilemap = probe.entity(TILEMAP)?;
-    let group = probe.entity(TILE_GROUP)?;
     let slots = [[0, 0], [1, 0]].map(|coord| physics(probe).chunk_collider_handle(tilemap, coord));
     require(slots.iter().all(Option::is_some) && physics(probe).collider_handles(tilemap).count() == 3
         && owners(probe, PRIMITIVE_POINT) == [TILEMAP] && owners(probe, TILE_POINT) == [TILEMAP], || "Tilemap fixture needs two chunks and one independent Collider2D".into())?;

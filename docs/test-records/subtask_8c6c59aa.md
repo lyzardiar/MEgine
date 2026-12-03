@@ -11,6 +11,8 @@
 - `rustfmt --edition 2024 --emit stdout --quiet --config skip_children=true <变更的 Rust 文件>` 退出码 `0`，检查语法解析。
 - `cargo test -q -p me-scene --lib generate_co07_frozen_witness` 退出码 `0`，生成时临时测试 1 通过、0 失败。逐字段比对 `426d4b9` 写入布局与现有冻结 v41 类型，生成 `MSCENE41` 后用现有读取入口与旧 RON 对账。生成器已清理，冻结二进制为 29,808 字节，SHA-256 `6ac602ac00af2a75d63ad2f7b7d8c4d7f01a88ae8455871342123cbb1a19fd7c`。
 - 首轮 `cargo run -q -p me-editor -- --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/co07-debug-01` 退出码 `101`。联调使用的早期归档源码在 `prefab_instance/references.rs` 和 `prefab_transaction.rs` 分别报 `E0499`、`E0500`，未进入 CLI。源码清单在 `tmp/docs-artifacts/composite-collider-2d/co07-debug-01-overlay.json`，下轮使用归档提交 `0b462a3` 自动合流后的代码。
+- 第二轮在合流树 `11befceff3171ba9c61d43747748d1ac932956bd` 上运行，退出码 `1`。`CO-07.legacy` 和 `CO-07.tilemap-slot` 通过。`CO-UE-03` 已验证 `200 px` 布局、5 次滚动和 Play 只读中心命中，Tab 时焦点仍在 Hierarchy。探针已用正式 `Ctrl+3` 路由聚焦 Inspector，并在键盘事件回执中记录焦点面板。
+- 第二轮报告 `tmp/docs-artifacts/composite-collider-2d/subtask_8c6c59aa/co07-debug-02-editor-author-receipt.json` 已保存在主工作区，SHA-256 `4bc29f59af851c05a8a96e34dcbf819ead9240e9cfd0eefa66264b0364c52f0f`。
 
 ## 复跑与批次
 
