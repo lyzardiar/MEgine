@@ -303,7 +303,7 @@ fn isometric_preview_is_occluded_by_front_tile_and_renders_on_empty_layer() {
     let ghost = me_gpu::OrderedQuad::world_solid(bl.to_array(), [(br - bl).to_array(), (tl - bl).to_array()], [0.0, 1.0, 0.0, 1.0]);
     scene.tilemaps.set_isometric_preview(editor.layer, vec![(rear, ghost)]);
     let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()).expect("offscreen adapter");
-    let mut renderer = me_render::SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut renderer = me_render::SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
     let center = |rgba: &[u8]| -> [u8; 4] { rgba[(32 * 64 + 32) * 4..][..4].try_into().unwrap() };
     let (rgba, _) = renderer.render_headless_capture(&scene, 64, 64).unwrap();
     assert_eq!(center(&rgba), [255, 0, 255, 255]);

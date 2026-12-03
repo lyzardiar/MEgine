@@ -1,6 +1,6 @@
 //! Target-pixel Scene composition for the Grid and its transient brush previews.
 
-use super::{Mode, Target, TileBrush};
+use super::{Mode, TileBrush};
 use crate::state::EditorState;
 use crate::tile_brush_rule_preview::{self as rules, Paint};
 use me_app::App;
