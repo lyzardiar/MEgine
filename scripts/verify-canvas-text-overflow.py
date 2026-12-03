@@ -482,8 +482,8 @@ def shell_command(argv):
 def rerun(args, manifest, case=None):
     argv = ["crew-build", "--", "python", "scripts/verify-canvas-text-overflow.py",
             "--editor", args.editor, "--player", args.player, "--manifest", manifest, "--output", args.output]
-    if case:
-        argv += ["--case", case]
+    for selection in (case,) if case else args.case or ():
+        argv += ["--case", selection]
     return shell_command(argv)
 
 
@@ -670,6 +670,7 @@ def summarize(result, selected, args, manifest):
         failures = [failure for row in items for failure in row["failures"]]
         expected = EXPECTED_RESULTS[case]
         if len(items) != expected:
+            failures.extend(result["errors"])
             failures.append(f"回执缺项: {len(items)}/{expected}")
         for row in items:
             row["status"] = "failed" if row["failures"] else "passed"
