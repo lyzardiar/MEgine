@@ -52,14 +52,16 @@ impl Replay {
             sample
         }).collect();
         let chunks = self.chunks();
-        let labels = if inspector {
+        let (labels, editor_hash) = if inspector {
             let tree = self.driver.editor.tree();
-            let image = self.driver.editor.capture_tree(&tree, None, &self.driver.output.join(format!("{name}-editor.png")))?;
+            let path = self.driver.output.join(format!("{name}-editor.png"));
+            let image = self.driver.editor.capture_tree(&tree, None, &path)?;
+            assert_eq!([image.width(), image.height()], WINDOW, "{name}: incorrect whole-window capture size");
             inspect(self, &tree, &image);
-            view_labels(&tree)
-        } else { Vec::new() };
+            (view_labels(&tree), Some(hash(&path)?))
+        } else { (Vec::new(), None) };
         assert_eq!(self.asset_revision(), generation, "{name}: Game and Editor captured different publication generations");
-        self.steps.push(json!({"checkpoint":name, "game_png":format!("{name}-game.png"), "editor_png":inspector.then(|| format!("{name}-editor.png")),
+        self.steps.push(json!({"checkpoint":name, "game_png":format!("{name}-game.png"), "editor_png":inspector.then(|| format!("{name}-editor.png")), "editor_blake3":editor_hash,
             "asset_index_generation":generation, "scene_history":self.driver.history(), "chunks":chunks,
             "collision_chunks":physics.receipt()["chunks"], "physics":physics.receipt(), "cells":cells, "inspector_labels":labels,
             "uploaded_chunks":stats.uploaded_chunks, "visible_chunks":stats.visible_chunks, "quads":stats.quads,
@@ -146,7 +148,7 @@ impl Replay {
     }
 }
 
-fn view_labels(tree: &UiTree) -> Vec<(String, String)> {
+pub(super) fn view_labels(tree: &UiTree) -> Vec<(String, String)> {
     tree.iter().filter_map(|(_, node)| match &node.kind {
         WidgetKind::Label { text, .. } if node.name.starts_with("RuleTileVariant") || node.name.starts_with("SceneCell::") || text.contains("Scene Cell") => Some((node.name.clone(), text.clone())),
         _ => None,

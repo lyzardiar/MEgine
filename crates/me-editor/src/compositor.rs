@@ -48,6 +48,7 @@ pub struct EditorCompositor {
     pub overlay_text_renderer: UiTextRenderer,
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
+    repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
     pub(crate) canvas_atlas: GlyphAtlas,
@@ -94,6 +95,7 @@ impl EditorCompositor {
             overlay_text_renderer,
             popup_text_renderer,
             blitters,
+            repeated_thumbnail_blitters: Vec::new(),
             pixel_game_blitter: None,
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
@@ -391,6 +393,8 @@ impl EditorCompositor {
             &self.glyph_atlas,
             &paint.text_quads,
         );
+        let mut drawn_thumbnails = std::collections::HashSet::new();
+        let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
             if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
                 && let Some(blitters) = &self.frame_debug_blitters {
@@ -411,6 +415,14 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
                 && let Some(blitter) = blitter
             {
+                // A shared thumbnail texture can be drawn in several locations before the queue is submitted.
+                let blitter = if slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL && !drawn_thumbnails.insert(slot.view_id) {
+                    let pool = &mut self.repeated_thumbnail_blitters;
+                    let index = repeats;
+                    repeats += 1;
+                    if index == pool.len() { pool.push(blitter.with_separate_uniform(&self.gpu)); }
+                    &pool[index]
+                } else { blitter };
                 let params = BlitParams {
                     dst_size: swapchain_size,
                     rect_px: [

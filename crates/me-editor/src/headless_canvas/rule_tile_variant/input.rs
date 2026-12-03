@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::{controls_ctx::hover_name, state::OpenMenu};
+use me_asset::SpriteKey;
+use me_base::AssetGuid;
 use me_ui::{UiRect, UiTree, WidgetKind};
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 
@@ -68,35 +70,53 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn preview_geometry(&mut self, tree: &UiTree, dormant: bool) {
+    pub(super) fn preview_geometry(&mut self, tree: &UiTree, image: &image::RgbaImage, frame: &str, sheet: AssetGuid, dormant: bool) {
         let pane = geometry(tree, "InspectorBody").0;
         assert!((pane.width - 200.0).abs() < 0.1, "expected 200 px Inspector: {pane:?}");
         let mut fields = vec!["RuleTileVariant::preview_title", "RuleTileVariant::preview_base", "RuleTileVariant::preview_rule",
             "RuleTileVariant::preview::base_label", "RuleTileVariant::preview::override_label", "RuleTileVariant::preview::override::thumbnail",
             "RuleTileVariant::preview::override::name", "RuleTileVariant::preview::final_label"];
-        if dormant {
-            fields.extend(["RuleTileVariant::preview::status_0", "RuleTileVariant::preview::final_value"]);
-        } else {
+        if !dormant {
             fields.extend(["RuleTileVariant::preview::base::thumbnail", "RuleTileVariant::preview::base::name", "RuleTileVariant::preview::final::thumbnail",
                 "RuleTileVariant::preview::final::name", "RuleTileVariant::preview::final_source", "RuleTileVariant::preview::sampling"]);
         }
         let mut rows = Vec::new();
         for id in fields {
-            let (rect, clip, button) = geometry(tree, id);
-            assert!(!button && rect.width > 0.0 && rect.height > 0.0 && rect.x >= clip.x - 0.1 && rect.y >= clip.y - 0.1
-                && rect.x + rect.width <= clip.x + clip.width + 0.1 && rect.y + rect.height <= clip.y + clip.height + 0.1, "{id} is clipped: {rect:?} in {clip:?}");
+            let (rect, clip) = visible_geometry(tree, id);
             rows.push(json!({"id":id, "rect":bounds(rect), "clip":bounds(clip)}));
         }
-        let has_label = |id: &str, value: &str| tree.iter().any(|(_, node)| node.name.starts_with(id)
-            && matches!(&node.kind, WidgetKind::Label { text, .. } if text == value));
-        assert!(has_label("RuleTileVariant::preview_rule", "Rule ID 10"));
-        if dormant {
-            assert!(has_label("RuleTileVariant::preview::final_value", "—"));
-            assert!(!tree.iter().any(|(_, node)| node.name == "RuleTileVariant::preview::final::thumbnail"), "dormant slot produced a final sprite");
-        } else {
-            assert!(has_label("RuleTileVariant::preview::final_source", "From override"));
+        let mut labels = vec![preview_label(tree, "RuleTileVariant::preview_rule", "Rule ID 10")];
+        let mut thumbnails = Vec::new();
+        for (role, slice_id, rgba) in [("base", 2, super::observations::BLUE), ("override", 6, super::observations::CYAN), ("final", 6, super::observations::CYAN)] {
+            if dormant && role != "override" { continue; }
+            let id = format!("RuleTileVariant::preview::{role}::thumbnail");
+            thumbnails.push(self.thumbnail_sample(tree, image, &id, SpriteKey { guid: sheet, slice_id }, rgba));
         }
-        self.steps.push(json!({"checkpoint":"slot-preview-geometry", "slot_id":10, "dormant":dormant, "inspector":bounds(pane), "fields":rows}));
+        if dormant {
+            labels.push(preview_label(tree, "RuleTileVariant::preview::status_0", "Dormant · Rule missing"));
+            labels.push(preview_label(tree, "RuleTileVariant::preview::final_value", "—"));
+            assert!(!tree.iter().any(|(_, node)| node.name == "RuleTileVariant::preview::final::thumbnail" || node.name == "RuleTileVariant::preview::placeholder"), "dormant slot produced a final image");
+        } else {
+            labels.push(preview_label(tree, "RuleTileVariant::preview::final_source", "From override"));
+        }
+        self.steps.push(json!({"checkpoint":"slot-preview-geometry", "editor_png":frame, "asset_index_generation":self.asset_revision(),
+            "slot_id":10, "dormant":dormant, "inspector":bounds(pane), "fields":rows, "labels":labels, "thumbnails":thumbnails}));
+    }
+
+    pub(super) fn thumbnail_sample(&self, tree: &UiTree, image: &image::RgbaImage, id: &str, sprite: SpriteKey, expected: [u8; 4]) -> Value {
+        let (rect, clip) = visible_geometry(tree, id);
+        let view = tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::ViewportSlot { view_id, .. } if node.name == id => Some(*view_id),
+            _ => None,
+        }).unwrap_or_else(|| panic!("{id} omitted its Sprite viewport"));
+        let expected_view = crate::timeline_2d_panel::thumbnail_id(&self.driver.editor.state, sprite.guid, sprite.slice_id);
+        let point = [(rect.x + rect.width * 0.375).floor() as u32, (rect.y + rect.height * 0.375).floor() as u32];
+        assert!(clip.contains(point[0] as f32 + 0.5, point[1] as f32 + 0.5), "{id} sample is clipped");
+        let rgba = super::observations::pixel(image, point);
+        assert_eq!(Some(view), expected_view, "{id} selected the wrong SpriteKey {sprite:?}");
+        assert_eq!(rgba, expected, "{id} original frame pixel at {point:?}");
+        json!({"id":id, "sprite_guid":sprite.guid.to_string(), "slice_id":sprite.slice_id, "view_id":view,
+            "point":point, "rgba":rgba, "rect":bounds(rect), "clip":bounds(clip)})
     }
 
     pub(super) fn disabled_pointer(&mut self, id: &str, press: bool) {
@@ -171,6 +191,21 @@ impl Replay {
 }
 
 pub(super) fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
+
+fn visible_geometry(tree: &UiTree, id: &str) -> (UiRect, UiRect) {
+    let (rect, clip, button) = geometry(tree, id);
+    assert!(!button && rect.width > 0.0 && rect.height > 0.0 && rect.x >= clip.x - 0.1 && rect.y >= clip.y - 0.1
+        && rect.x + rect.width <= clip.x + clip.width + 0.1 && rect.y + rect.height <= clip.y + clip.height + 0.1, "{id} is clipped: {rect:?} in {clip:?}");
+    (rect, clip)
+}
+
+fn preview_label(tree: &UiTree, prefix: &str, expected: &str) -> Value {
+    let id = tree.iter().find_map(|(_, node)| (node.name.starts_with(prefix)
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text == expected)).then_some(node.name.as_str()))
+        .unwrap_or_else(|| panic!("{prefix} omitted {expected:?}"));
+    let (rect, clip) = visible_geometry(tree, id);
+    json!({"id":id, "text":expected, "rect":bounds(rect), "clip":bounds(clip)})
+}
 
 fn midpoint(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
