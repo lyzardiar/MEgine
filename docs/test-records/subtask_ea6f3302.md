@@ -16,7 +16,9 @@
 | `git ls-remote origin refs/heads/agentcrew/task_1e59dd02` 和 `git diff a83ce37 HEAD -- docs/designs/tilemap-rule-tile-variant-ue.md` | 通过，退出码 0，当前规格与远端 `a83ce377891ed1ab68c85f2bb9ab7f62cd924e41` 一致 |
 | `python -` 静态核对 `rule_tile_variant/{input,ui}.rs`、`context_menus.rs`、`controls.rs` | 通过，退出码 0。核对 200 px 预算、24 px 动作、独立控件 ID、启用焦点顺序和预览状态分支 |
 | 首次 `cargo check -p me-editor --message-format=short -q` | 退出码 1。修正提示控件参数与 Sprite 查询返回类型，刷新本工作树的资产和渲染依赖时间戳以便共享缓存复检 |
-| `cargo check -p me-editor --tests --message-format=short -q` | 候选提交时仍在共享队列中 |
+| `cargo check -p me-editor --tests --message-format=short -q` | 退出码 1。依赖 `me-scene` 读取的共享缓存元数据缺少本分支已有的 `TileAssetIndex::iter_rule_tile_variants`、`ResolvedTileAsset::Variant` 和 `RuleTileGroups::from_index` |
+| `cargo check -p me-editor --tests --message-format=short -q --config 'profile.dev.package.me-asset.debug=1' --config 'profile.dev.package.me-render.debug=1'` | 通过，退出码 0。复用共享 target，单独更新两个直接依赖的元数据指纹。只有现有 `polygon_vertices.rs:61` 未读字段警告 |
+| 提交门禁 `check-arch` 和 `check:asset-meta` | 通过。25 个 crate，30 条软限警告。59 件资产，缺失与错误均为 0 |
 
 ## 探针入口
 
