@@ -77,10 +77,15 @@ impl SceneRenderer {
 
     /// Present an immutable main-screen plan after any auxiliary targets have been published.
     pub fn render_camera_stack_2d(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
-        self.render_camera_stack_2d_inner(input, target, None)
+        self.render_camera_stack_2d_inner(input, target, None, None)
     }
 
-    pub(crate) fn render_camera_stack_2d_inner(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, mut debug: Option<&mut dyn FrameDebug3d>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
+    /// Single-camera Game presentation can use the plan prepared with that camera.
+    pub fn render_camera_stack_2d_with_lod_plan(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, lod: &crate::LodViewPlan) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
+        self.render_camera_stack_2d_inner(input, target, None, Some(lod))
+    }
+
+    pub(crate) fn render_camera_stack_2d_inner(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, mut debug: Option<&mut dyn FrameDebug3d>, lod: Option<&crate::LodViewPlan>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
         let CameraStackDrawInput2D { plan, scene, entity_layers, canvas } = input;
         if plan.target().size != target.size || plan.target().has_depth != target.depth.is_some() { return Err(CameraStackRenderError2D::TargetChanged); }
         input.validate_canvas()?;
@@ -99,7 +104,7 @@ impl SceneRenderer {
                 if member.identity.is_some() {
                     set_scope(&mut debug, CameraStackDebugScope2D::member(0, member).phase(CameraStackDebugPhase2D::Single), member.camera.proj);
                 }
-                let world = self.render_composed_frame_with_debug(scene, target, canvas, debug);
+                let world = self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug, None, lod);
                 return Ok(CameraStackFrameStats2D { members: vec![CameraStackMemberStats2D { world, ..Default::default() }], ..Default::default() });
             }
             CameraStackMode2D::Stacked => {}
@@ -135,7 +140,7 @@ impl SceneRenderer {
             let scope = CameraStackDebugScope2D::member(index, member);
             set_scope(&mut debug, scope, member.camera.proj);
             let world = self.render_composed_frame_with_world(&filtered, FrameTarget { ..accumulation }, CanvasPaint::Ordered(CanvasDraw::default()), &particles,
-                Lighting2DPreview::Enabled, None, debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d), Some(color_load));
+                Lighting2DPreview::Enabled, None, debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d), Some(color_load), None);
             let draws = canvas.members.get(index).copied().unwrap_or_default();
             let world_canvas = self.stack_canvas(&accumulation, CanvasDraw { primitives: draws.world, glyph_atlas: canvas.glyph_atlas }, scope.phase(CameraStackDebugPhase2D::WorldCanvas), &mut debug);
             let camera_canvas = self.stack_canvas(&accumulation, CanvasDraw { primitives: draws.camera, glyph_atlas: canvas.glyph_atlas }, scope.phase(CameraStackDebugPhase2D::CameraCanvas), &mut debug);

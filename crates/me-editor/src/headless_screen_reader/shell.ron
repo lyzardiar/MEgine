@@ -1,0 +1,8 @@
+EditorReplay(frames: [
+    (input: "[A11y(Queue(1, Label(\"开始\"), Click))]"),
+    (host: [CtrlPanel(1), SceneClick((0.67, 0.5))], input: "[A11y(Queue(2, Id(2), Focus))]"),
+    (host: [CtrlPanel(2), Capture(true)], input: "[A11y(Dispatch)]"),
+    (input: "[A11y(Queue(3, Label(\"开始\"), Click))]"),
+    (host: [CtrlPanel(1)], input: "[A11y(Dispatch)]"),
+    (host: [Stop, CtrlPanel(1), SceneClick((0.67, 0.5)), AppendSceneName(" SR-06"), CtrlSave]),
+])

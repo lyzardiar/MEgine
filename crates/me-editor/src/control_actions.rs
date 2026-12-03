@@ -97,8 +97,9 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
     crate::inspector_panel::tile_inspector_actions::inspect(state, &path);
-    state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
+    state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path) || crate::rule_tile_variant::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
+    crate::rule_tile_variant::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
@@ -410,6 +411,11 @@ pub fn handle_unity_command(
 
         // Component menu & Add Component
         "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
+        crate::inspector_lod_group::HEADER => {
+            let fold = crate::inspector_lod_group::HEADER;
+            if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+        }
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),

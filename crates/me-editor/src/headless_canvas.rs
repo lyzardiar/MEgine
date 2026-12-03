@@ -30,6 +30,7 @@ mod content_fit;
 mod image_fill;
 mod inline_sprite_game;
 mod inline_sprite_authoring;
+mod text_overflow_authoring;
 mod scrollbar_authoring;
 pub(crate) use scrollbar_authoring::verify as verify_scrollbar_authoring;
 #[path = "headless_canvas_controls.rs"]
@@ -43,6 +44,7 @@ mod modes;
 mod physics;
 mod physics_joints;
 mod rule_tile;
+mod rule_tile_variant;
 mod tilemap;
 mod tilemap_verification;
 
@@ -77,6 +79,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
+    if let Some(index) = args.iter().position(|arg| arg == text_overflow_authoring::FLAG) { return text_overflow_authoring::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-game") { return inline_sprite_game::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-aspect-ratio-fitter-authoring") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-aspect-ratio-fitter-authoring requires --nographics");

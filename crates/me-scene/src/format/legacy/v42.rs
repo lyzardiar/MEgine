@@ -1,10 +1,10 @@
-//! Exact MSCENE42 archive layout written before composite collider authoring.
+//! Exact MSCENE42 writer layout from dd20b9f.
 
 use super::super::*;
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(serde::Deserialize, rkyv::Serialize))]
+#[cfg_attr(test, derive(Default, serde::Deserialize, rkyv::Serialize))]
 struct EntityV42 {
     stable_id: u64,
     name: String,
@@ -87,6 +87,65 @@ struct SceneV42 {
     entities: Vec<EntityV42>,
 }
 
+pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let old = rkyv::from_bytes::<SceneV42, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if old.schema_version != 42 { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: old.schema_version,
+        name: old.name,
+        physics_2d: old.physics_2d,
+        physics_3d: old.physics_3d,
+        entities: old.entities.into_iter().map(|row| EntityRecord {
+                stable_id: row.stable_id, name: row.name, tag: row.tag,
+                active: row.active, layer: row.layer, is_static: row.is_static,
+                parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
+                rotation: row.rotation, scale: row.scale, mesh: row.mesh,
+                camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
+                sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
+                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image, ui_text: row.ui_text,
+                ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
+                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
+                animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
+                grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
+                ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
+                scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
+                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
+                ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
+                ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
+                hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d,
+                camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
+                fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source,
+                audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link,
+                ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links,
+                camera_stack_2d: row.camera_stack_2d,
+                ui_scrollbar: row.ui_scrollbar,
+                aspect_ratio_fitter: row.aspect_ratio_fitter,
+                lod_group: row.lod_group, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
+        }).collect(),
+    })
+}
+
+#[test]
+fn text_overflow_mscene42_preserves_lod_and_authored_text() {
+    let lod = SerializedLodGroup {
+        local_center: [2.0, 3.0, 4.0], local_diameter: 6.0,
+        levels: vec![SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(30)] }],
+    };
+    let text = UiText { text: "<link=reward>Original</link>".into(), rich_text: true, ..Default::default() };
+    let label = EntityV42 { stable_id: 10, ui_text: Some(text.clone()), lod_group: Some(lod.clone()), ..Default::default() };
+    let member = EntityV42 { stable_id: 20, parent_id: Some(10), ..Default::default() };
+    let scene = SceneV42 { schema_version: 42, name: "LOD archive with Canvas text".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![label, member] };
+    let mut bytes = b"MSCENE42".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
+    let loaded = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(loaded.entities[0].lod_group, Some(lod));
+    assert_eq!(loaded.entities[0].ui_text, Some(text));
+    assert!(loaded.entities.iter().all(|record| record.ui_text_overflow.is_none()));
+    assert_eq!(decode_scene_bin(&encode_scene_bin(&loaded).unwrap()).unwrap(), loaded);
+}
+
 #[cfg(test)]
 #[test]
 fn composite_archive_reads_the_frozen_v42_writer_with_lod_and_independent_collider() {
@@ -105,41 +164,4 @@ fn composite_archive_reads_the_frozen_v42_writer_with_lod_and_independent_collid
     let mut bytes = b"MSCENE42".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&frozen).unwrap());
     assert_eq!(decode_scene_bin(&bytes).unwrap(), expected);
-}
-
-pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let old = rkyv::from_bytes::<SceneV42, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if old.schema_version != 42 { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
-    Ok(SceneAsset {
-        schema_version: old.schema_version,
-        name: old.name,
-        physics_2d: old.physics_2d,
-        physics_3d: old.physics_3d,
-        entities: old.entities.into_iter().map(|row| EntityRecord {
-            stable_id: row.stable_id, name: row.name, tag: row.tag,
-            active: row.active, layer: row.layer, is_static: row.is_static,
-            parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
-            rotation: row.rotation, scale: row.scale, mesh: row.mesh,
-            camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
-            sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
-            canvas_scaler: row.canvas_scaler, ui_image: row.ui_image, ui_text: row.ui_text,
-            ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
-            rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
-            animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
-            grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
-            ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar, ui_input_field: row.ui_input_field,
-            ui_navigation: row.ui_navigation, scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id,
-            light_2d: row.light_2d, shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d,
-            content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle,
-            ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group,
-            fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d, camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d,
-            collider_3d: row.collider_3d, fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source, audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
-            prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d,
-            ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d, aspect_ratio_fitter: row.aspect_ratio_fitter,
-            lod_group: row.lod_group,
-            composite_collider_2d: None, composite_member_2d: None,
-        }).collect(),
-    })
 }

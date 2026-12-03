@@ -7,6 +7,10 @@ use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsEventKind, Physic
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod variants;
+
+const RULE_TILE_PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 66, 255, 1, 15, 249, 3, 253, 133, 17, 153, 118, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
 struct Project(PathBuf);
 
 impl Project {
@@ -488,7 +492,7 @@ fn rule_tile_collision_tracks_cross_chunk_neighbors_and_damaged_output() {
     app.world.entity_mut(layer).insert(TrackSolidCellOutlines2D);
     let sprite_path = "assets/ground.png";
     let source = project.0.join(sprite_path);
-    fs::write(&source, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 66, 255, 1, 15, 249, 3, 253, 133, 17, 153, 118, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).unwrap();
+    fs::write(&source, RULE_TILE_PNG).unwrap();
     let mut sprite = AssetMeta::for_path(sprite_path, ImporterKind::Sprite);
     sprite.sprite.mode = SpriteMode::Multiple;
     let empty = sprite.sprite.add_slice("Empty".into(), [0, 0, 1, 1]).unwrap();
