@@ -8,7 +8,8 @@
 | 命令或操作 | 实际结果 |
 | --- | --- |
 | Inspector 源码契约核对 | 通过，退出码 0。核对 10 个探针 ID、Remove LOD → Add LOD → Reference Sphere → Scene Preview 的源码顺序、24 px 行高和 8 px 内边距。 |
-| `cargo check -p me-editor --message-format=short` | 已进入共享构建队列，退出码待补。Scene 宿主来源为 `299b6b7`。 |
+| `cargo check -p me-editor --message-format=short` | 首轮退出码 101，共享缓存复用了缺少新事务接口的 `me-scene` 元数据。本工作树已刷新该包的输入时间戳并重新入队。Scene 宿主来源为 `299b6b7`。 |
+| 同批探针的定向 Editor 编译回执 | 首轮退出码 101，`SetLodGroup` 的事务封套尝试 Serde 编码运行时组件。本单已用 `#[serde(skip)]` 修正，作者数据继续走稳定 ID 场景归档。 |
 | `git diff --cached --check` | 通过，退出码 0。 |
 | `git diff --cached --name-status -- docs` | 退出码 0，仅新增本任务记录。 |
 

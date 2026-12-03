@@ -249,6 +249,7 @@ pub enum SceneOp {
     RemoveCamera3D { entity_bits: u64 },
     #[serde(skip)]
     SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
+    #[serde(skip)]
     SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
