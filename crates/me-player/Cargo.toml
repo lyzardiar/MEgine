@@ -8,6 +8,7 @@ description = "MEngine v2 Layer-5 Windows desktop player (windowed DX12 + headle
 
 [dependencies]
 accesskit = { workspace = true, features = ["serde"] }
+blake3.workspace = true
 me-project.workspace = true
 me-base.workspace = true
 me-ecs.workspace = true

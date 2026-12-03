@@ -20,7 +20,20 @@ impl RasterCache {
         Self { swash: SwashCache::new(), glyphs: HashMap::new(), atlas_stamp: None }
     }
 
-    pub fn fetch_or_upload(&mut self, font_system: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey) -> Option<CachedGlyph> {
+    pub fn fetch_for_paint(&mut self, fonts: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey, x: f32, scale: f32) -> Option<(CachedGlyph, f32, f32)> {
+        let size = f32::from_bits(key.font_size_bits) * scale;
+        if scale > 1.0 && size <= atlas.texture.width().min(atlas.texture.height()) as f32 {
+            // Keep the shaped glyph identity and re-bin its horizontal position in raster pixels.
+            let position = (x + key.x_bin.as_float()) * scale;
+            let (scaled, raster_x, _) = CacheKey::new(key.font_id, key.glyph_id, size, (position, 0.0), key.font_weight, key.flags);
+            if let Some(glyph) = self.fetch_or_upload(fonts, gpu, atlas, scaled) {
+                return Some((glyph, raster_x as f32 / scale, scale.recip()));
+            }
+        }
+        self.fetch_or_upload(fonts, gpu, atlas, key).map(|glyph| (glyph, x, 1.0))
+    }
+
+    fn fetch_or_upload(&mut self, font_system: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey) -> Option<CachedGlyph> {
         let stamp = atlas.cache_stamp();
         if self.atlas_stamp != Some(stamp) {
             self.glyphs.clear();

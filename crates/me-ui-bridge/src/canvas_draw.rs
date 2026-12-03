@@ -363,7 +363,8 @@ impl CanvasFrame {
             };
             let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
             if let Some(visible) = &rich.layout.visible {
-                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, emit_item, color);
+                let raster_scale = geometry.map_or(1.0, CanvasTextGeometry::glyph_raster_scale);
+                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, raster_scale, emit_item, color);
             } else {
                 engine.emit_shaped_canvas_rich_items(gpu, atlas, &rich.layout.parsed, run, style, &rich.layout.shaped, emit_item, color);
             }
@@ -384,7 +385,8 @@ impl CanvasFrame {
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive {
             let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
             if let Some(visible) = &rich.layout.visible {
-                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible,
+                let raster_scale = geometry.map_or(1.0, CanvasTextGeometry::glyph_raster_scale);
+                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, raster_scale,
                     |item| { if let CanvasRichTextItem::Glyph(glyph) = item { glyphs.push(glyph); } }, color);
             } else {
                 engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, color);

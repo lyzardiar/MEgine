@@ -43,6 +43,24 @@ pub struct PhysicsStepSample2D {
     pub events: PhysicsEvents2D,
 }
 
+impl PhysicsWorld2D {
+    /// Drive the velocity or sleep boundary of a live dynamic body in a physics probe.
+    /// Pose changes still go through the normal fixed-step transform or queued reset entry.
+    #[doc(hidden)]
+    pub fn set_probe_body_motion(&mut self, entity: Entity, linear: Vec2, angular: f32, sleep: bool) -> bool {
+        let Some(handle) = self.body_handle(entity) else { return false; };
+        let body = &mut self.rigid_body_set[handle];
+        if !body.is_dynamic() || !linear.is_finite() || !angular.is_finite() { return false; }
+        if sleep { body.sleep(); }
+        else {
+            body.set_linvel(linear, true);
+            body.set_angvel(angular, true);
+            body.wake_up(true);
+        }
+        true
+    }
+}
+
 /// Read F0 after `sync_bodies_and_colliders_2d`, then sample after each `App::tick_fixed_once`.
 /// Probes retain input order. Events use the host's frame buffer, so use one fixed step per frame for step-level event reports.
 pub fn sample_physics_2d(

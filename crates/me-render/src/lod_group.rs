@@ -6,6 +6,7 @@ use crate::{FrameCamera, SkinnedMesh3D};
 use glam::DVec3;
 use me_base::Mat4;
 use me_ecs::bevy_ecs::system::SystemParam;
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::{Component, Entity, ParentEntity, Query, SceneHierarchy, SceneRecordId, WorldTransform};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -244,7 +245,7 @@ pub(crate) struct LodQueries<'w, 's> {
 }
 
 impl LodQueries<'_, '_> {
-    pub(crate) fn extract(&self, hierarchy: &SceneHierarchy<'_, '_>) -> ExtractedLodGroups {
+    pub(crate) fn extract(&self, hierarchy: &SceneHierarchy<'_, '_>, display: Option<&RuntimeDisplayTransforms>) -> ExtractedLodGroups {
         let mut out = ExtractedLodGroups::default();
         for (entity, group, transform, record_id) in &self.groups {
             let levels = group.levels.iter().map(|level| LevelCandidate {
@@ -257,7 +258,7 @@ impl LodQueries<'_, '_> {
             out.groups.push(GroupCandidate {
                 entity,
                 stable_id: record_id.map(|id| id.0),
-                sphere: transform.and_then(|transform| world_sphere(group, transform.to_mat4())),
+                sphere: transform.and_then(|transform| world_sphere(group, crate::display_transform(display, entity, transform).to_mat4())),
                 levels,
             });
         }
@@ -449,7 +450,7 @@ mod tests {
 
     fn transform(matrix: Mat4) -> WorldTransform { WorldTransform { matrix: matrix.to_cols_array() } }
 
-    fn extract(queries: LodQueries, hierarchy: SceneHierarchy) -> ExtractedLodGroups { queries.extract(&hierarchy) }
+    fn extract(queries: LodQueries, hierarchy: SceneHierarchy) -> ExtractedLodGroups { queries.extract(&hierarchy, None) }
 
     fn camera(projection: CameraProjection, half_height: f32) -> ExtractedCamera {
         let proj = match projection {

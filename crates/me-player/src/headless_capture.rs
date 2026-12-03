@@ -1,6 +1,7 @@
 //! Native headless capture and fixed-step replay.
 
 mod text_overflow;
+mod static_mesh_lod;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
@@ -15,7 +16,20 @@ use me_scene::particle_subemitter_evidence;
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
 use std::{path::Path, sync::Arc};
 
+pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>) -> Result<(PlayerCanvas, Presentation), String> {
+    let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+    begin_player_session(app, project, script_entry)?;
+    if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
+        me_scene::particle_collision_evidence::enable(&mut app.world);
+    }
+    let presentation = Presentation::new(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy)?;
+    me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+    begin_play_camera_follow_2d(&mut app.world);
+    Ok((canvas, presentation))
+}
+
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
     let subemitter_path = options.particle_2d_subemitters_report.as_deref().map(|path| particle_subemitter_evidence::prepare_output(path, "json")).transpose()?;
     let benchmark_scene = scene.is_some_and(|path| path.ends_with(platformer_capture::BENCHMARK_SCENE));
     if options.benchmark.is_some() && !benchmark_scene {
@@ -41,14 +55,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
-        let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-        begin_player_session(app, project, script_entry)?;
-        if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
-            me_scene::particle_collision_evidence::enable(&mut app.world);
-        }
-        let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
-        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
-        begin_play_camera_follow_2d(&mut app.world);
+        let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
         if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
