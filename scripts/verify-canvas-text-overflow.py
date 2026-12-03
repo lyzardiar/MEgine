@@ -334,7 +334,11 @@ def check_to02(frames, scale, report, row, check, probes):
                 actual = list(rgba.getpixel(tuple(pixel)))
                 delta = max(abs(a - b) for a, b in zip(actual, expected, strict=True))
                 measured.append(dict(frame=frame["id"], id=key, pixel=pixel, rgba=actual, expected=expected, delta_lsb=delta))
-                check(sample["pixel"] == pixel and sample["rgba"] == actual and sample["link_hit"] is None and delta <= 1, f'{frame["id"]}/{key} {pixel}: {actual}, Δ {delta} LSB')
+                label = f'{frame["id"]}/{key} {pixel}'
+                check(sample["pixel"] == pixel, f'{label}: 原生读点为 {sample["pixel"]}')
+                check(sample["rgba"] == actual, f'{label}: 原生 RGBA {sample["rgba"]} 与抓帧 {actual} 不一致')
+                check(sample["link_hit"] is None, f'{label}: 出现链接命中 {sample["link_hit"]}')
+                check(delta <= 1, f"{label}: 抓帧 {actual} 与预期 {expected} 相差 {delta} LSB")
             if frame is restore:
                 pixel = [int(74 * scale), int(49 * scale)]
                 actual = list(rgba.getpixel(tuple(pixel)))
