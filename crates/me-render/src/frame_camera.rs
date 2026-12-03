@@ -52,7 +52,7 @@ impl ExtractedScene {
     /// Describe the camera using the same device limits, target and extraction as rendering.
     /// Returns `None` for an empty target or an invalid view/projection.
     pub fn frame_camera(&self, target: [u32; 2], max_texture_side: u32) -> Option<FrameCamera> {
-        FrameCamera::from_extracted(self.camera, self.active_camera, target, max_texture_side, !self.draws.is_empty())
+        FrameCamera::from_extracted(self.camera, self.active_camera, target, max_texture_side, self.has_3d_draws())
     }
 
     pub(crate) fn frame_projection(&self, target: [u32; 2], pixel_layout: Option<PixelPerfectLayout>) -> FrameProjection {

@@ -62,7 +62,7 @@ impl ExtractedScene {
     /// The authored camera remains unchanged. The selected active camera is tested against the current frame and device.
     pub fn pixel_perfect_layout(&self, output: [u32; 2], max_texture_side: u32) -> Result<Option<PixelPerfectLayout>, &'static str> {
         if output.contains(&0) || self.active_camera.is_none() { return Ok(None); }
-        self.camera.pixel_perfect_layout_for_target(output, max_texture_side, !self.draws.is_empty())
+        self.camera.pixel_perfect_layout_for_target(output, max_texture_side, self.has_3d_draws())
     }
 
     /// The unscaled picture bounds used by the Scene camera guide.
