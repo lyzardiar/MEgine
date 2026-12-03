@@ -26,7 +26,10 @@ impl Replay {
         self.click("Menu_CreateTilemap_Rect");
     }
 
-    pub(super) fn create_layer_from_palette(&mut self) { self.click("TilePaletteCreate"); }
+    pub(super) fn create_layer_from_palette(&mut self) {
+        self.click("TilePaletteCreate");
+        self.click("Menu_CreateTilemap_Rect");
+    }
 
     pub(super) fn open_asset(&mut self, relative: &str) {
         self.click("Menu_Window");
@@ -214,11 +217,12 @@ impl Replay {
 
     pub(super) fn palette_bounds(&mut self) -> UiRect { self.rect("TilePalette") }
 
-    pub(super) fn scroll_palette_to_top(&mut self) {
+    pub(super) fn scroll_palette(&mut self, lines: f32) {
         let point = center(self.palette_bounds());
         self.move_to(point);
         let tree = self.ui.tree();
-        self.ui.controls.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, 100.0), Some(&tree), &mut self.ui.state, &mut self.ui.app);
+        writeln!(self.trace, "palette-wheel\t{lines}").unwrap();
+        self.ui.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut self.ui.state, &mut self.ui.app);
     }
 
     pub(super) fn assert_palette_controls(&mut self, pane: UiRect) {

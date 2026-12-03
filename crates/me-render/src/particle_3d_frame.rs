@@ -37,6 +37,19 @@ impl ParticleDrawFrame3D {
     pub fn prepare(
         simulation: &ParticleSimulation3D, renderer: &mut SceneRenderer, assets: &mut SpriteAssets, policy: ParticleSpritePolicy,
     ) -> Result<Self, String> {
+        Self::prepare_resolving(simulation, policy, |reference| assets.resolve(renderer, reference).map(|sprite| sprite.texture))
+    }
+
+    /// Preserve the Editor white-texture fallback when the project Sprite index cannot open.
+    pub fn prepare_editor(simulation: &ParticleSimulation3D, renderer: &mut SceneRenderer, assets: &mut Result<SpriteAssets, String>) -> Self {
+        Self::prepare_resolving(simulation, ParticleSpritePolicy::Editor, |reference| {
+            assets.as_mut().map_err(|error| error.clone())?.resolve(renderer, reference).map(|sprite| sprite.texture)
+        }).expect("Editor particles use the missing Sprite fallback")
+    }
+
+    fn prepare_resolving(
+        simulation: &ParticleSimulation3D, policy: ParticleSpritePolicy, mut resolve: impl FnMut(&SpriteReference) -> Result<SpriteTexture, String>,
+    ) -> Result<Self, String> {
         let mut quads = Vec::new();
         let mut warnings = Vec::new();
         for emitter in simulation.emitters() {
@@ -45,8 +58,8 @@ impl ParticleDrawFrame3D {
             let sprite = if reference.is_empty() {
                 SpriteTexture::default()
             } else {
-                match assets.resolve(renderer, &reference) {
-                    Ok(sprite) => sprite.texture,
+                match resolve(&reference) {
+                    Ok(texture) => texture,
                     Err(reason) => {
                         let error = format!("ParticleSystem3D emitter {:?} Sprite {:?}, path {:?}, slice {}: {reason}",
                             Entity::try_from_bits(emitter.key), reference.guid, reference.path, reference.slice_id);

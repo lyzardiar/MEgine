@@ -139,6 +139,7 @@ pub fn handle_unity_command(
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
+    if crate::inspector_particle_3d::handle(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)

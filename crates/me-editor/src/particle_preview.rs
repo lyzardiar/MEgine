@@ -3,7 +3,7 @@
 use me_base::Mat4;
 use me_ecs::Entity;
 use me_physics::ParticleQuerySnapshot2D;
-use me_vfx::{ParticleQuad2D, ParticleSeed, ParticleSimulation2D, ParticleStats2D, ParticleSystem2D};
+use me_vfx::{ParticleQuad2D, ParticleSeed, ParticleSimulation2D, ParticleSimulation3D, ParticleStats2D, ParticleStats3D, ParticleSystem2D, ParticleSystem3D};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod input;
 #[path = "particle_preview_scene.rs"]
 mod scene;
+#[path = "particle_preview_3d.rs"]
+mod three_d;
 #[path = "particle_preview_collision_overlay.rs"]
 pub(crate) mod collision_overlay;
 #[path = "particle_preview_ui.rs"]
@@ -21,7 +23,8 @@ pub(crate) mod ui;
 #[path = "particle_preview_tests.rs"]
 mod tests;
 
-pub(crate) use scene::{scene_batches, scene_quads, sync};
+pub(crate) use scene::{scene_batches, scene_quads, scene_simulation_3d, select_kind, selected_kind, sync};
+pub(crate) use three_d::{reveal_inspector, texture_reference};
 pub(crate) const MAX_FRAME: u32 = 18_000;
 const MIN_EXTENSION: u32 = 60;
 const REPLAY_STEPS_PER_UPDATE: u32 = 192;
@@ -38,10 +41,29 @@ pub(crate) enum Playback {
     Suspended,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PreviewKind { TwoD, ThreeD }
+
+#[derive(PartialEq)]
+enum Config {
+    TwoD(ParticleSystem2D),
+    ThreeD(ParticleSystem3D),
+}
+
+impl Config {
+    fn two_d(&self) -> Option<&ParticleSystem2D> {
+        match self { Self::TwoD(config) => Some(config), _ => None }
+    }
+
+    fn three_d(&self) -> Option<&ParticleSystem3D> {
+        match self { Self::ThreeD(config) => Some(config), _ => None }
+    }
+}
+
 struct Target {
     entity: Entity,
     name: String,
-    config: ParticleSystem2D,
+    config: Config,
     pose: Mat4,
     has_pose: bool,
     dt: f64,
@@ -53,17 +75,22 @@ struct Target {
 }
 
 impl Target {
-    fn same_inputs(&self, entity: Entity, config: &ParticleSystem2D, pose: Mat4, has_pose: bool, active: bool, dt: f64) -> bool {
-        self.entity == entity && &self.config == config && self.active == active && self.has_pose == has_pose && self.dt.to_bits() == dt.to_bits()
+    fn same_context(&self, entity: Entity, pose: Mat4, has_pose: bool, active: bool, dt: f64) -> bool {
+        self.entity == entity && self.active == active && self.has_pose == has_pose && self.dt.to_bits() == dt.to_bits()
             && self.pose.to_cols_array().map(f32::to_bits) == pose.to_cols_array().map(f32::to_bits)
     }
 
+    fn kind(&self) -> PreviewKind {
+        if self.config.three_d().is_some() { PreviewKind::ThreeD } else { PreviewKind::TwoD }
+    }
+
     fn initial_end(&self) -> u32 {
-        let ticks = (self.config.duration / self.dt).round().max(1.0);
-        let tail = if self.config.looping { 0.0 } else {
+        let Some(config) = self.config.two_d() else { return MAX_FRAME };
+        let ticks = (config.duration / self.dt).round().max(1.0);
+        let tail = if config.looping { 0.0 } else {
             let child_tail = self.references.iter().filter_map(|reference| reference.awake_config(self.entity))
                 .map(|config| (config.lifetime[1] / self.dt).round().max(1.0)).fold(0.0, f64::max);
-            (self.config.lifetime[1] / self.dt).round().max(1.0) + child_tail
+            (config.lifetime[1] / self.dt).round().max(1.0) + child_tail
         };
         ((ticks + tail) as u32).clamp(1, MAX_FRAME)
     }
@@ -75,15 +102,44 @@ struct SessionSeeds {
     children: [u32; 2],
 }
 
+enum Simulation {
+    TwoD(ParticleSimulation2D),
+    ThreeD(ParticleSimulation3D),
+}
+
+impl Simulation {
+    fn new(target: &Target, seeds: SessionSeeds) -> Self {
+        match &target.config {
+            Config::TwoD(config) => Self::TwoD(scene::simulation(target, config, seeds)),
+            Config::ThreeD(config) => Self::ThreeD(three_d::simulation(target, config)),
+        }
+    }
+
+    fn two_d(&self) -> Option<&ParticleSimulation2D> {
+        match self { Self::TwoD(sim) => Some(sim), _ => None }
+    }
+
+    fn three_d(&self) -> Option<&ParticleSimulation3D> {
+        match self { Self::ThreeD(sim) => Some(sim), _ => None }
+    }
+
+    fn step(&mut self, collision: Option<&ParticleQuerySnapshot2D>) {
+        match self {
+            Self::TwoD(sim) => scene::step(sim, collision),
+            Self::ThreeD(sim) => sim.step(),
+        }
+    }
+}
+
 struct CompletedFrame {
-    simulation: ParticleSimulation2D,
+    simulation: Simulation,
     frame: u64,
     seeds: SessionSeeds,
     quads: [OnceCell<Vec<ParticleQuad2D>>; 3],
 }
 
 impl CompletedFrame {
-    fn new(simulation: ParticleSimulation2D, frame: u64, seeds: SessionSeeds) -> Rc<Self> {
+    fn new(simulation: Simulation, frame: u64, seeds: SessionSeeds) -> Rc<Self> {
         Rc::new(Self { simulation, frame, seeds, quads: Default::default() })
     }
 }
@@ -98,7 +154,7 @@ struct Replay {
     id: RequestId,
     target: u32,
     simulated: u32,
-    simulation: ParticleSimulation2D,
+    simulation: Simulation,
     seeds: SessionSeeds,
 }
 
@@ -119,7 +175,10 @@ pub(crate) struct ParticlePreview {
     replay: Option<Replay>,
     feedback: Option<&'static str>,
     invalid_settings: HashMap<Entity, String>,
+    kinds: HashMap<Entity, PreviewKind>,
     input: input::State,
+    pub(crate) sprite_warning: bool,
+    inspector_reveal: three_d::InspectorReveal,
 }
 
 impl ParticlePreview {
@@ -127,31 +186,49 @@ impl ParticlePreview {
         *self = Self { generation: self.generation.wrapping_add(1), ..Self::default() };
     }
 
+    pub(crate) fn reset_session(&mut self) {
+        let kinds = std::mem::take(&mut self.kinds);
+        self.reset();
+        self.kinds = kinds;
+    }
+
+    pub(crate) fn reset_3d_context(&mut self, app: &me_app::App, entity: Option<Entity>) {
+        if self.is_3d() || entity.is_some_and(|entity| app.world.get::<ParticleSystem3D>(entity).is_some()) {
+            self.reset_session();
+        }
+    }
+
+    pub(crate) fn is_3d(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| target.kind() == PreviewKind::ThreeD)
+    }
+
     fn replace_target(&mut self, target: Option<Target>) {
         if self.target.is_none() && target.is_none() { return; }
         let flipbook_edit = self.target.as_ref().zip(target.as_ref()).is_some_and(|(old, next)| {
-            if old.config.flipbook == next.config.flipbook || next.error.is_some() { return false; }
-            let config = ParticleSystem2D { flipbook: next.config.flipbook.clone(), ..old.config.clone() };
+            let (Some(old_config), Some(next_config)) = (old.config.two_d(), next.config.two_d()) else { return false };
+            if old_config.flipbook == next_config.flipbook || next.error.is_some() { return false; }
+            let config = ParticleSystem2D { flipbook: next_config.flipbook.clone(), ..old_config.clone() };
             next.references == old.references && (next.references.is_empty() || next.order == old.order)
-                && next.same_inputs(old.entity, &config, old.pose, old.has_pose, old.active, old.dt)
+                && next_config == &config && next.same_context(old.entity, old.pose, old.has_pose, old.active, old.dt)
         });
         let resume = self.completed.as_ref().filter(|_| flipbook_edit).map(|frame| (self.axis_frame(), frame.seeds));
         let contacts = self.input.contacts;
         let details_open = flipbook_edit && self.input.details_open;
         let invalid_settings = std::mem::take(&mut self.invalid_settings);
-        self.reset();
+        self.reset_session();
         self.invalid_settings = invalid_settings;
         self.axis_end = target.as_ref().filter(|target| target.error.is_none()).map_or(1, Target::initial_end);
         self.target = target;
         self.input.details_open = details_open;
         self.input.contacts = contacts;
         if let Some((frame, seeds)) = resume {
-            self.completed = Some(CompletedFrame::new(scene::simulation(self.target.as_ref().unwrap(), seeds), 0, seeds));
+            self.completed = Some(CompletedFrame::new(Simulation::new(self.target.as_ref().unwrap(), seeds), 0, seeds));
             self.seek_completed(frame);
         }
     }
 
     pub(crate) fn suspend(&mut self) {
+        if self.is_3d() { self.stop(); }
         self.suspended = true;
         self.cancel_pending();
         self.input.hide();
@@ -159,16 +236,17 @@ impl ParticlePreview {
     }
 
     pub(crate) fn restore(&mut self, ids: &HashMap<u64, Entity>) {
+        self.kinds = self.kinds.drain().filter_map(|(entity, kind)| ids.get(&entity.to_bits()).map(|&mapped| (mapped, kind))).collect();
         if let Some(target) = &mut self.target {
-            let Some(&entity) = ids.get(&target.entity.to_bits()) else { self.reset(); return };
+            let Some(&entity) = ids.get(&target.entity.to_bits()) else { self.reset_session(); return };
             target.entity = entity;
             for reference in &mut target.references {
                 if let Some(mapped) = reference.entity.and_then(|old| ids.get(&old.to_bits())) { reference.entity = Some(*mapped); }
             }
         }
         self.invalid_settings = self.invalid_settings.drain().filter_map(|(entity, reason)| ids.get(&entity.to_bits()).map(|&mapped| (mapped, reason))).collect();
-        if let Some(frame) = self.completed.as_mut().and_then(Rc::get_mut) {
-            frame.simulation.remap_collision_entities(|entity| ids.get(&entity.to_bits()).copied().unwrap_or(entity));
+        if let Some(frame) = self.completed.as_mut().and_then(Rc::get_mut) && let Simulation::TwoD(sim) = &mut frame.simulation {
+            sim.remap_collision_entities(|entity| ids.get(&entity.to_bits()).copied().unwrap_or(entity));
         }
         self.suspended = false;
         self.refresh_after_stop = true;
@@ -196,13 +274,16 @@ impl ParticlePreview {
 
     fn start(&mut self, mut random_seed: impl FnMut() -> u32) -> bool {
         let Some(target) = self.playable_target() else { return false };
-        let parent = match target.config.seed { ParticleSeed::Fixed(seed) => seed, ParticleSeed::RandomOnPlay => random_seed() };
+        let parent = match &target.config {
+            Config::TwoD(config) => match config.seed { ParticleSeed::Fixed(seed) => seed, ParticleSeed::RandomOnPlay => random_seed() },
+            Config::ThreeD(config) => config.seed,
+        };
         let mut seeds = SessionSeeds { parent, children: [0; 2] };
         let random_children = target.references.iter().filter_map(|reference| reference.awake_config(target.entity)).filter(|config| config.seed == ParticleSeed::RandomOnPlay);
         for (slot, _) in seeds.children.iter_mut().zip(random_children) {
             *slot = random_seed();
         }
-        self.completed = Some(CompletedFrame::new(scene::simulation(target, seeds), 0, seeds));
+        self.completed = Some(CompletedFrame::new(Simulation::new(target, seeds), 0, seeds));
         true
     }
 
@@ -229,11 +310,15 @@ impl ParticlePreview {
     fn fixed_step(&mut self) {
         // Dragging pauses playback, leaving its retained snapshot immutable.
         let completed = Rc::get_mut(self.completed.as_mut().unwrap()).expect("exclusive live preview");
-        scene::step(&mut completed.simulation, self.collision_query.as_ref());
+        completed.simulation.step(self.collision_query.as_ref());
         completed.quads = Default::default();
         completed.frame += 1;
         let frame = completed.frame;
-        if !completed.simulation.is_playing(scene::EMITTER) && completed.simulation.sub_emitter_step().alive == 0 { self.mode = Playback::Finished; }
+        let finished = match &completed.simulation {
+            Simulation::TwoD(sim) => !sim.is_playing(scene::EMITTER) && sim.sub_emitter_step().alive == 0,
+            Simulation::ThreeD(sim) => self.mode == Playback::Playing && three_d::finished(sim),
+        };
+        if finished { self.mode = Playback::Finished; }
         self.extend_axis(frame);
     }
 
@@ -243,8 +328,16 @@ impl ParticlePreview {
         self.feedback = None;
         self.stop_clock();
         let seeds = self.completed.as_ref().unwrap().seeds;
-        self.completed = Some(CompletedFrame::new(scene::simulation(self.target.as_ref().unwrap(), seeds), 0, seeds));
-        self.mode = Playback::Paused;
+        self.completed = Some(CompletedFrame::new(Simulation::new(self.target.as_ref().unwrap(), seeds), 0, seeds));
+        if !self.is_3d() || self.mode != Playback::Playing { self.mode = Playback::Paused; }
+    }
+
+    fn stop(&mut self) {
+        self.cancel_pending();
+        self.completed = None;
+        self.mode = Playback::Ready;
+        self.feedback = None;
+        self.stop_clock();
     }
 
     pub(crate) fn reset_clock(&mut self) { self.stop_clock(); }
@@ -256,7 +349,7 @@ impl ParticlePreview {
     }
 
     pub(crate) fn collision_budget(&self) -> Option<(me_vfx::ParticleCollisionStats2D, u32, u32)> {
-        let sim = &self.completed.as_ref()?.simulation;
+        let sim = self.completed.as_ref()?.simulation.two_d()?;
         Some((sim.stats(scene::EMITTER)?.collision, sim.step_collision_queries_used(), sim.max_collision_queries_per_step()))
     }
 
@@ -296,7 +389,7 @@ impl ParticlePreview {
         let seeds = self.completed.as_ref().unwrap().seeds;
         self.replay = Some(Replay {
             id: RequestId { generation: self.generation, sequence: self.sequence },
-            target: frame, simulated: 0, simulation: scene::simulation(self.target.as_ref().unwrap(), seeds), seeds,
+            target: frame, simulated: 0, simulation: Simulation::new(self.target.as_ref().unwrap(), seeds), seeds,
         });
     }
 
@@ -305,7 +398,7 @@ impl ParticlePreview {
         let deadline = Instant::now() + REPLAY_TIME_PER_UPDATE;
         for _ in 0..max_steps {
             if replay.simulated == replay.target { break; }
-            scene::step(&mut replay.simulation, self.collision_query.as_ref());
+            replay.simulation.step(self.collision_query.as_ref());
             replay.simulated += 1;
             if Instant::now() >= deadline { break; }
         }
@@ -323,6 +416,7 @@ impl ParticlePreview {
 
     fn update(&mut self, now: Instant, visible: bool, max_steps: u32) {
         if !visible || self.suspended {
+            if self.visible && self.is_3d() { self.cancel_pending(); }
             if self.visible { self.input.hide(); }
             self.visible = false;
             self.stop_clock();
@@ -350,20 +444,25 @@ impl ParticlePreview {
         let target = self.target.as_ref()?;
         let key = if target.entity == entity { scene::EMITTER }
             else { target.references.iter().position(|reference| reference.entity == Some(entity))? as u64 + 1 };
-        Some((&self.completed.as_ref()?.simulation, key))
+        Some((self.completed.as_ref()?.simulation.two_d()?, key))
     }
 
     pub(crate) fn motion_samples(&self) -> Vec<me_vfx::ParticleMotionSample2D> {
-        self.completed.as_ref().map_or_else(Vec::new, |frame| frame.simulation.motion_samples(scene::EMITTER))
+        self.completed.as_ref().and_then(|frame| frame.simulation.two_d()).map_or_else(Vec::new, |sim| sim.motion_samples(scene::EMITTER))
     }
 
     pub(crate) fn stats(&self) -> ParticleStats2D {
-        self.completed.as_ref().map_or_else(ParticleStats2D::default, |frame| frame.simulation.stats(scene::EMITTER).unwrap_or_default())
+        self.completed.as_ref().and_then(|frame| frame.simulation.two_d()).and_then(|sim| sim.stats(scene::EMITTER)).unwrap_or_default()
+    }
+
+    pub(crate) fn stats_3d(&self) -> ParticleStats3D {
+        self.completed.as_ref().and_then(|frame| frame.simulation.three_d()).and_then(|sim| sim.emitter(scene::EMITTER)).map_or_else(ParticleStats3D::default, |emitter| emitter.stats)
     }
 
     fn frame_readout(&self, state: &crate::state::EditorState) -> Option<(String, bool)> {
-        let target = self.target.as_ref().filter(|target| self.input.details_open && target.config.flipbook.is_active())?;
-        let order = match target.config.sort_mode {
+        let target = self.target.as_ref().filter(|_| self.input.details_open)?;
+        let config = target.config.two_d().filter(|config| config.flipbook.is_active())?;
+        let order = match config.sort_mode {
             me_vfx::ParticleSortMode::OldestFirst => "Oldest→Youngest",
             me_vfx::ParticleSortMode::YoungestFirst => "Youngest→Oldest",
         };
@@ -371,7 +470,7 @@ impl ParticlePreview {
         let mut missing = false;
         let mut values = quads.iter().take(16).filter_map(|quad| {
             let k = quad.frame_index?;
-            let frame = target.config.flipbook.frames.get(k as usize)?;
+            let frame = config.flipbook.frames.get(k as usize)?;
             Some(if frame.is_empty() { format!("{k}(S)") }
                 else if crate::inspector_particle_2d::flipbook_actions::missing(state, frame).is_some() { missing = true; format!("!{k}") }
                 else { k.to_string() })
@@ -385,6 +484,6 @@ impl ParticlePreview {
     }
 
     fn emitter_quads(&self, key: u64) -> &[ParticleQuad2D] {
-        self.completed.as_ref().map_or(&[], |frame| frame.quads[key as usize].get_or_init(|| frame.simulation.quads(key)))
+        self.completed.as_ref().and_then(|frame| frame.simulation.two_d().map(|sim| frame.quads[key as usize].get_or_init(|| sim.quads(key)).as_slice())).unwrap_or_default()
     }
 }

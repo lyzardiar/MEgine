@@ -3,7 +3,7 @@
 #[path = "inspector_particle_2d_collision.rs"]
 pub(crate) mod collision;
 #[path = "inspector_particle_2d_curve.rs"]
-mod curve;
+pub(crate) mod curve;
 #[path = "inspector_particle_2d_fields.rs"]
 pub(crate) mod fields;
 #[path = "inspector_particle_2d_flipbook.rs"] mod flipbook;
@@ -11,7 +11,7 @@ pub(crate) mod fields;
 #[path = "inspector_particle_2d_sub_emitters.rs"]
 mod sub_emitters;
 #[path = "inspector_particle_2d_ui.rs"]
-mod ui;
+pub(crate) mod ui;
 #[cfg(test)]
 #[path = "inspector_particle_2d_tests.rs"]
 mod tests;
@@ -79,14 +79,14 @@ impl Inspector {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Issue {
-    field: String,
-    reason: String,
+pub(crate) struct Issue {
+    pub(crate) field: String,
+    pub(crate) reason: String,
 }
 
 impl Issue {
-    fn new(field: impl Into<String>, reason: impl Into<String>) -> Self { Self { field: field.into(), reason: reason.into() } }
-    fn description(&self) -> String { format!("{} · {}", self.field, self.reason) }
+    pub(crate) fn new(field: impl Into<String>, reason: impl Into<String>) -> Self { Self { field: field.into(), reason: reason.into() } }
+    pub(crate) fn description(&self) -> String { format!("{} · {}", self.field, self.reason) }
     fn curve(&self) -> bool { self.field.starts_with("key.") || self.field.starts_with("size_curve") || self.field.starts_with("color_gradient") }
 }
 

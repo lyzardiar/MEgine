@@ -8,6 +8,7 @@ use me_app::App;
 use me_base::Vec2;
 use me_ecs::bevy_ecs;
 use me_render::{CameraStackTarget2D, ExtractedScene, PixelPerfectLayout};
+use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_platform::{GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_scene::{CanvasScaleMode, CanvasScaler, UiCanvas};
 use me_ui::pointer::PointerAction;
@@ -40,6 +41,10 @@ pub(crate) struct GameWheelTrace(pub Vec<serde_json::Value>);
 
 #[derive(me_ecs::Resource, Default)]
 pub(crate) struct GameScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
+
+/// The last prepared Play frame also informs Game Canvas input between viewport renders.
+#[derive(me_ecs::Resource)]
+pub(crate) struct GameParticleDrawFrame3D(pub ParticleDrawFrame3D);
 
 pub(crate) fn layout_game_canvas(world: &mut me_ecs::World, runtime: &mut CanvasRuntime, view: CanvasView) {
     if let Some(screen) = world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.as_ref()) {
@@ -77,7 +82,7 @@ pub(crate) fn physical_game_slot(slot: UiRect) -> Option<UiRect> {
     })
 }
 
-pub(crate) fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -> GamePixelStatus {
+fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -> GamePixelStatus {
     if scene.active_camera.is_none() { return GamePixelStatus::NoCamera; }
     if scene.camera.pixel_perfect_2d.is_none() { return GamePixelStatus::Disabled; }
     let Some(slot) = physical_game_slot(slot) else { return GamePixelStatus::Paused; };
@@ -89,6 +94,15 @@ pub(crate) fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_li
         Ok(Some(layout)) => GamePixelStatus::Active(layout),
         Err(reason) => GamePixelStatus::Unavailable(reason),
     }
+}
+
+pub(crate) fn game_pixel_status_for_slot(world: &me_ecs::World, slot: UiRect) -> GamePixelStatus {
+    let scene = world.resource::<ExtractedScene>();
+    let limit = game_viewport_metrics(world).texture_limit;
+    if scene.camera.pixel_perfect_2d.is_some() && let Some(frame) = world.get_resource::<GameParticleDrawFrame3D>() {
+        return game_pixel_status(&ExtractedScene { particle_draws_3d: frame.0.clone(), ..scene.clone() }, slot, limit);
+    }
+    game_pixel_status(scene, slot, limit)
 }
 
 pub(crate) type GameSlot = ([f32; 2], [u32; 2], f32);
@@ -436,9 +450,7 @@ pub(crate) fn physical_size(size: [f32; 2]) -> [u32; 2] {
 
 fn game_slot_viewport(world: &me_ecs::World, slot: UiRect) -> Option<CanvasViewport> {
     let physical = physical_game_slot(slot)?;
-    let metrics = game_viewport_metrics(world);
-    let scene = world.resource::<ExtractedScene>();
-    let viewport = viewport_for_game_slot(world, physical, game_pixel_status(scene, physical, metrics.texture_limit));
+    let viewport = viewport_for_game_slot(world, physical, game_pixel_status_for_slot(world, physical));
     valid_game_slot(viewport).map(|_| viewport)
 }
 
@@ -452,7 +464,7 @@ fn viewport_for_game_slot(world: &me_ecs::World, physical: UiRect, pixel: GamePi
 
 pub(crate) fn live_game_pixel_status(world: &me_ecs::World) -> GamePixelStatus {
     let slot = world.get_resource::<GameContentSlot>().and_then(|slot| slot.0).unwrap_or_default();
-    game_pixel_status(world.resource::<ExtractedScene>(), slot, game_viewport_metrics(world).texture_limit)
+    game_pixel_status_for_slot(world, slot)
 }
 
 pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 2], scene: &ExtractedScene) -> CanvasView {
@@ -479,6 +491,9 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     app.world.resource_mut::<ExtractedScene>().aspect = aspect;
     app.tick_edit_only();
     let mut scene = crate::build_viewport_scene(app, state, false, aspect);
+    if state.is_playing && scene.active_camera.is_some() && let Some(frame) = app.world.get_resource::<GameParticleDrawFrame3D>() {
+        scene.particle_draws_3d = frame.0.clone();
+    }
     let pixel = game_pixel_status(&scene, physical, metrics.texture_limit);
     let mut viewport = viewport_for_game_slot(&app.world, physical, pixel);
     // An oversized physical slot can still have a smaller fallback target. Do not re-enable pixel rendering on it.
@@ -487,6 +502,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
     }
     let target = |size| CameraStackTarget2D { size, max_texture_side: metrics.texture_limit, has_depth: true };
     let mut plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+    if !scene.particle_draws_3d.is_empty() && plan.as_ref().is_some_and(|screen| screen.plan.members().first().and_then(|member| member.entity()).is_none()) {
+        scene.particle_draws_3d = ParticleDrawFrame3D::default();
+        plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+    }
     if let Some(screen) = &plan {
         if let Some(member) = screen.plan.members().first() {
             scene.active_camera = member.entity();

@@ -18,6 +18,8 @@ use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 mod frame_debugger_view;
 #[path = "frame_debugger_capture.rs"]
 mod frame_debugger_capture;
+#[cfg(test)]
+mod particles_3d_tests;
 use frame_debugger_view::{DebugBlit, DebugBlitters, viewport_overlay};
 
 pub struct ViewportRenderTarget {
@@ -35,6 +37,12 @@ pub type ViewportOverlayConfig = OverlayDrawDesc;
 /// Submission counts from the last rendered Game viewport. Other viewports do not contribute.
 #[derive(me_ecs::Resource, Default)]
 pub(crate) struct GameFrameStats(pub(crate) Option<Frame2dStats>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GameParticleCameraStats3D {
+    pub(crate) entity: me_ecs::Entity,
+    pub(crate) submitted_quads: usize,
+}
 
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
@@ -144,11 +152,8 @@ impl EditorCompositor {
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
-        let (mut scene, mesh, mut game) = crate::collect_active_views(presented, state, paint);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        self.canvas.prepare(presented, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks);
-        crate::lighting_2d_geometry::sync_textures(state, &mut presented.world, &self.canvas);
-        (scene, mesh, game)
+        Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks)
     }
 
     pub(crate) fn resolved_sprite(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<me_render::sprite_assets::LoadedSprite> {
@@ -159,13 +164,25 @@ impl EditorCompositor {
         self.canvas.sprite_atlas_binding(reference)
     }
 
-    pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+    pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         state.sync_lod_scene_preview(app);
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        self.canvas.prepare(app, state, paint, [Some(scene), Some(game)], resources, masks);
-        crate::lighting_2d_geometry::sync_textures(state, &mut app.world, &self.canvas);
+        Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks)
+    }
+
+    fn prepare_viewports_inner(canvas: &mut CanvasPreview, resources: CanvasResources<'_>, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput,
+        masks: Vec<me_render::sprite_assets::SpriteReference>) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot)
+    {
+        let particles = canvas.prepare_game_particles_3d(app, state, resources.renderer, paint);
+        if !particles.is_empty() {
+            app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(particles.clone()));
+        } else { app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>(); }
+        let (mut scene, mesh, mut game) = crate::collect_active_views(app, state, paint);
+        canvas.prepare(app, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks, particles);
+        crate::lighting_2d_geometry::sync_textures(state, &mut app.world, canvas);
+        (scene, mesh, game)
     }
 
     pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
@@ -178,6 +195,23 @@ impl EditorCompositor {
         let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
         let image = self.capture_prepared_game(&scene, w, h)?;
         Ok((image, scene.particle_draws_2d.stats().to_vec()))
+    }
+
+    /// Capture the production Game packet and report submissions using the same planned cameras.
+    #[allow(dead_code)] // Used by the Editor 3D particle verification entry point.
+    pub(crate) fn capture_game_with_particles_3d(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
+        -> Result<(image::RgbaImage, Vec<GameParticleCameraStats3D>), Box<dyn std::error::Error>>
+    {
+        let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let row = |entity, frame: Option<me_render::FrameCamera>| GameParticleCameraStats3D {
+            entity, submitted_quads: frame.map_or(0, |camera| scene.particle_draws_3d.submitted_quads_for_frame(&camera)),
+        };
+        let cameras = if let Some(screen) = &self.canvas.game_screen {
+            screen.plan.members().iter().filter_map(|member| Some(row(member.entity()?, member.frame))).collect()
+        } else {
+            scene.active_camera.into_iter().map(|entity| row(entity, self.scene_renderer.frame_camera(&scene, [w, h]))).collect()
+        };
+        Ok((self.capture_prepared_game(&scene, w, h)?, cameras))
     }
 
     pub(crate) fn capture_prepared_game(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
