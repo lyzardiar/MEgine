@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mengine.eglprobe">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <application android:label="EGL first-frame probe" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name=".EglProbeActivity" android:exported="true" />
+    </application>
+</manifest>
