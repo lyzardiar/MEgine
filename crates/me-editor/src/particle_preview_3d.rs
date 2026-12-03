@@ -99,7 +99,12 @@ pub(super) fn locate(state: &mut EditorState, app: &mut App) {
         state.open_dock_panel("inspector", "Inspector", &[]);
     }
     state.focus_panel = FocusPanel::Inspector;
-    if action == Control::LocateTexture && crate::control_actions::handle_unity_command("Particle3DRevealTexture", state, app, None) { return; }
+    let reveal = match action {
+        Control::LocateBudget => Some("Particle3DRevealMaxAlive"),
+        Control::LocateTexture => Some("Particle3DRevealTexture"),
+        _ => None,
+    };
+    if let Some(command) = reveal && crate::control_actions::handle_unity_command(command, state, app, None) { return; }
     state.particle_preview.inspector_reveal.field.replace(Some(InspectorField { name: field, group }));
 }
 
