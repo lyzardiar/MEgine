@@ -56,6 +56,7 @@ mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
 mod headless_particles_2d_flipbook;
+mod headless_particles_3d;
 mod particle_prefab;
 mod headless_platformer_sample;
 mod headless_audio_ue;
@@ -720,6 +721,13 @@ fn main() {
     if let Some(result) = headless_particles_2d::run_if_requested(&args).or_else(|| headless_particles_2d_flipbook::run_if_requested(&args)) {
         if let Err(error) = result {
             eprintln!("2D particle verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_particles_3d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("3D particle verification failed: {error}");
             std::process::exit(1);
         }
         return;
