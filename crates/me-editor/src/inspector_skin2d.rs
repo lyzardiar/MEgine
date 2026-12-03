@@ -2,6 +2,7 @@
 mod actions;
 #[path = "inspector_skin2d/swap.rs"]
 pub(crate) mod swap;
+pub(crate) mod brush;
 pub(crate) use actions::{bind_source, command, commit_field, drop_rig, inspect, picker_entries, selected, shortcut, tab};
 
 use crate::{inspector_anim2d::{button, field, short}, kit, state::EditorState, theme_ext::pk, timeline_2d_actions::History};
@@ -18,9 +19,18 @@ type BindingStamp = (Entity, bool, Option<AssetGuid>, String, bool, bool);
 type DiskStamp = (std::path::PathBuf, Option<std::time::SystemTime>, Option<std::time::SystemTime>);
 type TextureCache = (u64, HashMap<me_render::sprite_assets::SpriteReference, Option<me_render::SpriteTexture>>);
 
+fn same_rig(left: &SpriteRig2DAsset, right: &SpriteRig2DAsset) -> bool {
+    if left == right { return true; }
+    // A draft may contain NaN until repaired. Compare two such drafts by their persisted values.
+    if left.eq(left) || right.eq(right) { return false; }
+    matches!((ron::to_string(left), ron::to_string(right)), (Ok(left), Ok(right)) if left == right)
+}
+
 struct Draft {
     history: History<SpriteRig2DAsset>,
     saved: SpriteRig2DAsset,
+    disk: String,
+    validation: std::cell::OnceCell<Result<(), SpriteRigError>>,
     result: Option<Result<String, SpriteRigError>>,
     folds: [bool; 3],
     page: usize,
@@ -29,15 +39,19 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(value: SpriteRig2DAsset) -> Self {
-        Self { history: History::new(value.clone(), String::new()), saved: value, result: None, folds: [true; 3], page: 0, invalid_only: false, cells: [2, 1] }
+    fn read(path: &Path) -> Result<Self, SpriteRigError> {
+        let (value, disk) = SpriteRig2DAsset::read_draft_snapshot(path)?;
+        Ok(Self { history: History::new(value.clone(), String::new()), saved: value, disk, validation: Default::default(), result: None, folds: [true; 3], page: 0, invalid_only: false, cells: [2, 1] })
     }
 
     fn try_edit(&mut self, edit: impl FnOnce(&mut SpriteRig2DAsset) -> Result<(), SpriteRigError>) {
         let before = self.history.value.clone();
         match edit(&mut self.history.value) {
             Ok(()) => {
-                if before != self.history.value { self.history.checkpoint(before); }
+                if !same_rig(&before, &self.history.value) {
+                    self.history.checkpoint(before);
+                    self.validation.take();
+                }
                 self.result = None;
             }
             Err(error) => {
@@ -50,6 +64,12 @@ impl Draft {
 
     fn edit(&mut self, edit: impl FnOnce(&mut SpriteRig2DAsset)) {
         self.try_edit(|asset| { edit(asset); Ok(()) });
+    }
+
+    fn dirty(&self) -> bool { !same_rig(&self.saved, &self.history.value) }
+
+    fn validate(&self) -> Result<(), &SpriteRigError> {
+        self.validation.get_or_init(|| self.history.value.validate()).as_ref().copied()
     }
 
     fn reveal_error(&mut self) {
@@ -74,6 +94,7 @@ impl Draft {
 pub(crate) struct State {
     swap: swap::Swap,
     drafts: HashMap<AssetGuid, Result<Draft, SpriteRigError>>,
+    pub brush: brush::Brush,
     pub inspect_asset: bool,
     pub show_bones: bool,
     pub show_wire: bool,
@@ -92,7 +113,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { swap: Default::default(), drafts: HashMap::new(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
+        Self { swap: Default::default(), drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
             textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), reveal: None,
             rig_stamp: None, disk_stamp: Vec::new(), checked: None, faults: HashSet::new(), revision: 0 }
     }
@@ -100,6 +121,11 @@ impl Default for State {
 
 impl State {
     pub fn invalidate(&mut self) { self.rig_stamp = None; }
+
+    pub fn select_bone(&mut self, bone: Option<(Entity, u32)>) {
+        if self.bone != bone { self.brush.cancel(); }
+        self.bone = bone;
+    }
 }
 
 pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
@@ -148,7 +174,7 @@ pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
     let mut fields = state.skin2d.tab_fields.borrow_mut();
     fields.clear();
     state.skin2d.tab_body.set(find_rect(tree, "InspectorBody"));
-    fields.extend(tree.iter().filter(|(_, n)| !n.name.contains("::") && ["Input_Rig", "Input_Vtx", "Input_Tl2dBone"].iter().any(|p| n.name.starts_with(p)))
+    fields.extend(tree.iter().filter(|(_, n)| brush::tab_stop(&n.name, &n.kind) || (!n.name.contains("::") && ["Input_Rig", "Input_Vtx", "Input_Tl2dBone"].iter().any(|p| n.name.starts_with(p))))
         .map(|(_, n)| (n.name.clone(), n.computed_rect)));
     fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
 }
@@ -236,8 +262,7 @@ pub(crate) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         Ok(doc) => doc,
         Err(error) => { wrapped(tree, panel, "AssetInsp_SpriteRig2D::error", &error.to_string(), pk::ERR, width); return root; }
     };
-    let rig = &doc.history.value;
-    label(tree, panel, "AssetInsp_SpriteRig2D::title", &format!("{} · {title}", if doc.saved != *rig { "Rig *" } else { "Rig" }), pk::HI, width);
+    label(tree, panel, "AssetInsp_SpriteRig2D::title", &format!("{} · {title}", if doc.dirty() { "Rig *" } else { "Rig" }), pk::HI, width);
     let toolbar = row(tree, panel, "RigAssetToolbar", width);
     let tiny = w < 240.0;
     for (id, caption, compact, span) in [
@@ -414,4 +439,5 @@ fn independent(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeI
         wrapped(tree, frame, "Skin2d::missingRenderer", "⚠ SpriteRenderer required for skinning source & sorting", pk::WARN, width);
         if !state.is_playing { action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width); }
     }
+    brush::component(tree, app, state, frame, entity, width, tiny);
 }

@@ -14,7 +14,7 @@
 
 集成快检发现换装 Inspector 的祖先查询引用了旧模块路径。`b3a8a7f6d909a29d2f5e7ade8141d6c99273eadf` 将 `crates/me-editor/src/inspector_skin2d/{swap,swap_view}.rs` 的三处调用接到 `inspector_2d` 下的现有祖先迭代器并移除未使用导入。
 
-`2907ea9bdc05fa002b9bd82a87615f3d6cdfee65` 合入主线 `176ad4d`，解决场景归档版本和 Inspector 焦点接线冲突。正式 `MSCENE50` 冻结为主线区域定向力格式，当前写出 `MSCENE51`，保留 `MSCENE49` 和历史 RON。`crates/me-scene/src/format/legacy/v50.rs` 读取主线 `MSCENE50` 的区域力及独立蒙皮绑定。早期换装候选的同号二进制由 RON 或项目源码重新 Cook，正式 QA 使用 `MSCENE51` 候选。
+`2907ea9bdc05fa002b9bd82a87615f3d6cdfee65` 合入主线 `176ad4d`，解决场景归档版本和 Inspector 焦点接线冲突。`122c79629c25f9bf5115c06f1d013b8992218681` 再合入主线 `a0bd5b8`，兼容等距网格和区域定向力 Inspector 菜单接线。`crates/me-scene/src/format/legacy/{v50,v51}.rs` 保留正式区域定向力 `MSCENE50` 和等距网格 `MSCENE51` 的冻结布局。当前写出 `MSCENE52`，保留 `MSCENE49` 和更早历史 RON／二进制。早期换装候选的同号二进制由 RON 或项目源码重新 Cook，正式 QA 使用 `MSCENE52` 候选。
 
 ## 集成定向检查
 
@@ -47,6 +47,25 @@ Cargo 使用受管队列与主工作区共享 `target/`，运行使用 `--nograp
 | `cargo test -q -p me-cli shared_sprite_parts_cook_rejects_unused_bad_parts_and_stages_valid_backup --message-format=short` | 退出 0，1 通过、0 失败。覆盖无效依赖阻断、未激活备选部件入包及移动后重打包。 |
 | `cargo test -q -p me-scene --lib area_force_archive_tests --message-format=short` | 退出 0，3 通过、0 失败。覆盖 `MSCENE49` 区域力缺省、`MSCENE50` 区域力与独立 Rig 同读、`MSCENE51` 往返及区域力事务。 |
 | `cargo check -q -p me-editor --message-format=short`（主线同步后） | 退出 0，原有两处未读字段／未用函数提示。 |
+
+## 等距网格同步快检
+
+| 实际命令或操作 | 实际结果 |
+| --- | --- |
+| 以 `git show` 和 Python 逐字段核对主线 `176ad4d` 和 `a0bd5b8` 归档 | 退出 0，`MSCENE50` 和 `MSCENE51` 分别与主线 73 项实体字段对应。`MSCENE50` 使用冻结矩形网格类型，`MSCENE51` 保留等距网格。 |
+| `python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only` | 退出 0，7 对资产、3 组网格、6 帧探针，夹具指纹同上。 |
+| `git diff --check a0bd5b8...HEAD`；`git merge-tree --write-tree --name-only a0bd5b8 HEAD` | 退出 0，差异检查通过，主线合入预检无冲突。 |
+| `git merge-tree --write-tree --name-only 56ac36a 122c796` | 退出 0，对随后更新的主线合入预检无冲突。 |
+| `git commit` 门禁（`122c796`） | 退出 0，架构 25 包、38 条文件行数软限制提示，资产配对 79 项、0 错误。 |
+| `rustfmt --edition 2024 --emit stdout --config skip_children=true` 解析 v49～v51、区域力归档测试和 Editor 控件 | 退出 0。 |
+| `cargo test -q -p me-scene --lib --message-format=short -- sprite_skin_2d area_force_archive_tests isometric_schema sprite_parts_2d::tests`（首轮） | 退出 101。共享依赖编译阶段，`me-jobs` 报缺少 `bevy_tasks`（E0463），`wgpu-hal` 报 `naga_types` 依赖的 `hashbrown` 版本不一致（E0460）。未进入测试。 |
+| 同一命令复跑 | 退出 0，19 通过、0 失败。覆盖现行归档、历史蒙皮与网格、区域力以及共享换装固定步。日志 `tmp/docs-artifacts/task_62a650eb/final-scene-retry.log`，SHA-256 `fe6553476e7bb75eb0577771b96db2bec4e4a19128cdfa1a02d34ba3e22b132c`。 |
+
+## 权重笔刷同步快检
+
+合入主线 `cd2b297`（含权重笔刷 `b0d93dd`）。`crates/me-editor/src/headless_skinning_2d.rs` 保留三种无头命令，`crates/me-editor/src/inspector_skin2d.rs` 和 `inspector_skin2d/actions.rs` 保留换装与笔刷各自的入口、菜单和草稿处理。独立 Rig 保留权重笔刷，切换绑定时取消当前笔刷笔划。`crates/me-render/src/sprite_skin.rs` 复用笔刷与渲染通用的绑定坐标转换，共享部件仍使用自己的纹理尺寸和绑定原点。
+
+四个冲突文件经 `rustfmt --edition 2024 --emit stdout --config skip_children=true` 解析，退出 0。`python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only` 退出 0，7 对资产、3 组网格、6 帧探针，夹具指纹同上。
 
 ## 冻结候选交接
 
