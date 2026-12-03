@@ -4,7 +4,7 @@ use std::path::Path;
 
 pub(super) fn run_if_requested(args: &[String]) -> bool {
     let Some((index, flag)) = args.iter().enumerate().find(|(_, arg)| matches!(arg.as_str(),
-        "--verify-tilemap-editor" | "--verify-rule-tile" | super::rule_tile_variant::FLAG | "--verify-animated-tiles")) else { return false };
+        "--verify-tilemap-editor" | "--verify-tilemap-topologies" | "--verify-rule-tile" | super::rule_tile_variant::FLAG | "--verify-animated-tiles")) else { return false };
     assert!(args.iter().any(|arg| arg == "--nographics"), "{flag} requires --nographics");
     let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).unwrap_or_else(|| panic!("{flag} requires an output directory"));
     std::thread::scope(|scope| {
@@ -13,6 +13,7 @@ pub(super) fn run_if_requested(args: &[String]) -> bool {
             let output = Path::new(output);
             match flag.as_str() {
                 "--verify-tilemap-editor" => super::tilemap::verify(output),
+                "--verify-tilemap-topologies" => super::tilemap::topologies::verify(output, args),
                 "--verify-rule-tile" => super::rule_tile::verify(output, args),
                 super::rule_tile_variant::FLAG => super::rule_tile_variant::verify(output, args),
                 "--verify-animated-tiles" => super::animated_tiles::verify(output, args),
