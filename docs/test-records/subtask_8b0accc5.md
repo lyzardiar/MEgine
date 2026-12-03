@@ -10,6 +10,7 @@
 | Inspector 源码契约核对 | 通过，退出码 0。核对 10 个探针 ID、Remove LOD → Add LOD → Reference Sphere → Scene Preview 的源码顺序、24 px 行高和 8 px 内边距。 |
 | `cargo check -p me-editor --message-format=short` | 首轮退出码 101，共享缓存复用了缺少新事务接口的 `me-scene` 元数据。本工作树已刷新该包的输入时间戳并重新入队。Scene 宿主来源为 `299b6b7`。 |
 | 同批探针的定向 Editor 编译回执 | 首轮退出码 101，`SetLodGroup` 的事务封套尝试 Serde 编码运行时组件。本单已用 `#[serde(skip)]` 修正，作者数据继续走稳定 ID 场景归档。 |
+| 同批 LD-07 离屏探针，基线 `efd4d45` | 退出码 1，4 组通过。关闭成员选择菜单后，同帧 Tab 仍使用菜单展开时的布局。已按当前菜单状态过滤临时焦点项，待对组合候选复跑。报告 SHA-256 为 `A8849387540168B2D8495D182EB4EFB643F60E2B9468071966273721405A5FAF`。 |
 | `git diff --cached --check` | 通过，退出码 0。 |
 | `git diff --cached --name-status -- docs` | 退出码 0，仅新增本任务记录。 |
 

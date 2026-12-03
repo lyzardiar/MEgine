@@ -161,6 +161,13 @@ fn pair(id: &str, prefix: &str) -> Option<(usize, u64)> {
     Some((level.parse().ok()?, tail.parse().ok()?))
 }
 
+fn choice_is_open(id: &str, chooser: Option<Chooser>) -> bool {
+    if id == "LodGroup_CancelChoice" { return matches!(chooser, Some(Chooser::Member(_))); }
+    if let Some((level, _)) = pair(id, "LodGroup_ChooseMember_") { return chooser == Some(Chooser::Member(level)); }
+    if id.starts_with("LodGroup_Preview") && id != PREVIEW { return chooser == Some(Chooser::Preview); }
+    true
+}
+
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
     if button != MouseButton::Left || event != ElementState::Pressed { return false; }
     let id = hover_name(tree, point[0], point[1]);
@@ -194,7 +201,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     let was_focused = state.lod_inspector.focus.is_some() && state.lod_inspector.owner == Some(owner);
     if !was_focused && code != Some(KeyCode::Tab) { return false; }
     select_owner(state, owner);
-    let order = state.lod_inspector.order.borrow().clone();
+    let chooser = state.lod_inspector.chooser;
+    let order: Vec<_> = state.lod_inspector.order.borrow().iter().filter(|id| choice_is_open(id, chooser)).cloned().collect();
     if order.is_empty() { return false; }
     let active = state.lod_inspector.focus.as_ref().and_then(|id| order.iter().position(|candidate| candidate == id));
     match code {
