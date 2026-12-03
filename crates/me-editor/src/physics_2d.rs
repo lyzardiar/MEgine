@@ -5,6 +5,7 @@ mod composite_form;
 pub(crate) mod composite_picker;
 mod focus;
 mod form;
+pub(crate) mod interpolation;
 mod joints;
 pub(crate) use joints::refresh_auto_anchors;
 mod joints_form;
@@ -59,6 +60,7 @@ pub(crate) struct PhysicsUi {
     pub(crate) keyboard_target: Option<String>,
     keyboard_order: RefCell<focus::TabOrder>,
     popup: Option<popup::LayerPopup>,
+    interpolation_owner: Option<Entity>,
     connected_popup: Option<joints_picker::ConnectedBodyPopup>,
     composite_picker: Option<composite_picker::Picker>,
     composite_error: Option<(Entity, String)>,
@@ -73,7 +75,7 @@ impl PhysicsUi {
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
     if state.open_menu != OpenMenu::Composite2DPicker { state.physics_ui.keyboard_target = None; }
-    if composite::is_control(name) {
+    if composite::is_control(name) || name == interpolation::PICK {
         state.focus_panel = FocusPanel::Inspector;
         state.physics_ui.keyboard_target = Some(name.into());
     }
@@ -458,6 +460,7 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
+    if interpolation::press(name, state, app) { return true; }
     if composite::command(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
     if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
