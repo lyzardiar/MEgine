@@ -191,6 +191,7 @@ pub(crate) struct WorldStream<'a> {
     pub(crate) textures: &'a BindlessTextureTable,
     pub(crate) layers: &'a ExtractedTilemaps,
     pub(crate) sprites: &'a [ExtractedSprite],
+    pub(crate) sorting_groups: &'a crate::SortingGroups2D,
     pub(crate) sprite_textures: &'a HashMap<(AssetGuid, u32), SpriteTexture>,
     pub(crate) sprite_normals: &'a HashMap<(AssetGuid, u32), SpriteTexture>,
     pub(crate) projection: &'a FrameProjection,
@@ -294,12 +295,12 @@ impl TilemapCache {
         let mut sprites = stream.sprites;
         let view_proj = stream.projection.view_proj();
         let instance = stream.layers.scene_instance();
-        let layers = stream.layers.layers.iter().filter(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty());
+        let layers = stream.layers.layers.iter().filter(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty() && stream.sorting_groups.includes(layer.entity));
         let mut items: Vec<_> = layers.map(|layer| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), WorldItem::Tilemap(layer)))
-            .chain(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty()).map(|(index, draw)| (draw.order, WorldItem::External(index)))).collect();
-        if !stream.external.is_empty() { items.sort_by_key(|(order, _)| *order); }
+            .chain(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, WorldItem::External(index)))).collect();
+        if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _), (b, _)| stream.sorting_groups.compare(*a, *b)); }
         for (order, item) in items {
-            let split = sprites.partition_point(|sprite| sprite_order(sprite) < order);
+            let split = sprites.partition_point(|sprite| stream.sorting_groups.compare(sprite_order(sprite), order).is_lt());
             self.append_sprites(&stream, quads, &sprites[..split], lighting.as_deref_mut());
             sprites = &sprites[split..];
             let layer = match item {
@@ -317,7 +318,7 @@ impl TilemapCache {
                         let start = quads.len();
                         quads.extend_from_slice(source);
                         let range = start..quads.len();
-                        ranges.push(LitQuadRange { rank: order.key.0, quads: range.clone() });
+                        ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: range.clone() });
                         self.batches.push(WorldBatch::Stream(range, blend, None));
                     } else { self.batches.push(WorldBatch::External(index)); }
                     continue;
@@ -357,7 +358,7 @@ impl TilemapCache {
                         if layer.light_mode.is_lit() && layer.color[3] > 0.0 && let Some(ranges) = lighting.as_deref_mut() {
                             for (i, (_, sample)) in cells.iter().enumerate() {
                                 if sample.sample.is_some() {
-                                    ranges.push(LitQuadRange { rank: layer.sort_key.0, quads: start + i..start + i + 1 });
+                                    ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: start + i..start + i + 1 });
                                 }
                             }
                         }
@@ -397,7 +398,7 @@ impl TilemapCache {
                 stats.quads += buffer.len();
                 stats.batches += buffer.batches();
                 stats.sampling.add(block.sampling);
-                let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && block.sampling.missing < buffer.len()).then_some(layer.sort_key.0);
+                let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && block.sampling.missing < buffer.len()).then(|| stream.sorting_groups.root_layer_rank(order));
                 if let Some(rank) = rank && block.has_normal && self.lit_normal_layers & rank_bit(rank) == 0
                     && block.source.cells.iter().zip(&block.samples).any(|((index, _), cell)| {
                         let Some(sample) = cell.sample.as_deref().filter(|sample| sample.normal.is_some()) else { return false; };
@@ -426,7 +427,7 @@ impl TilemapCache {
                 let start = self.primitives.len();
                 skin.append_primitives(sprite, stream.projection.view_proj(), stream.capture_sources, &mut self.primitives);
                 if self.primitives.len() > start {
-                    let rank = (lighting.is_some() && sprite.light_mode.is_lit() && sprite.color[3] > 0.0).then_some(sprite.sort_key.0);
+                    let rank = (lighting.is_some() && sprite.light_mode.is_lit() && sprite.color[3] > 0.0).then(|| stream.sorting_groups.root_layer_rank(sprite_order(sprite)));
                     self.batches.push(WorldBatch::Triangles(start..self.primitives.len(), rank, mask));
                 }
             } else {
@@ -442,7 +443,7 @@ impl TilemapCache {
     ) {
         let start = quads.len();
         append_extracted_sprites(sprites, stream.sprite_textures, quads, stream.projection.grid, stream.capture_sources,
-            lighting.map(|ranges| SpriteQuadLighting { view_proj: stream.projection.view_proj(), ranges, normals: stream.sprite_normals }));
+            lighting.map(|ranges| SpriteQuadLighting { view_proj: stream.projection.view_proj(), ranges, normals: stream.sprite_normals, sorting_groups: Some(stream.sorting_groups) }));
         if quads.len() > start { self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha, mask)); }
     }
 

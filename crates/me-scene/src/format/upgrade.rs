@@ -16,6 +16,10 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
     let Ok(existing) = std::fs::read_to_string(path) else { return false };
     if existing == canonical { return true; }
     let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
+    if header.schema_version == 48 {
+        let Ok(scene) = super::decode_scene_ron(&existing) else { return false; };
+        return ron::ser::to_string_pretty(&scene, ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical);
+    }
     if !(2..TEXT_LINKS_SCHEMA_VERSION).contains(&header.schema_version) { return false; }
     let Ok(scene) = super::decode_scene_ron(&existing) else { return false };
     // Earlier versions still get their usual save-time migration unless they contain literal markup.

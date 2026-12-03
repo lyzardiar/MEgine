@@ -86,6 +86,11 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, tange
     out.normal_uv_clamp = quad.normal_uv_clamp;
     out.normal_params = quad.normal_params;
     out.tangent_basis = tangent_basis;
+    if (out.kind == 6u) {
+        // Trail material uses the flat color slots for linear endpoints and corner.x for interpolation.
+        out.color = quad.color;
+        out.normal_uv_clamp = quad.normal_uv_rect;
+    }
     return out;
 }
 
@@ -272,6 +277,8 @@ fn quad_color(in: VsOut) -> vec4<f32> {
         color.a *= textureSampleLevel(canvas_coverage, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
     } else if (in.kind == 5u) {
         color.a *= textureSampleLevel(canvas_outline, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
+    } else if (in.kind == 6u) {
+        color = mix(in.color, in.normal_uv_clamp, in.corner.x);
     } else if (in.rect_size_radius.z > 0.0) {
         let half_size = in.rect_size_radius.xy * 0.5;
         let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));

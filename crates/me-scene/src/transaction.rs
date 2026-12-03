@@ -430,6 +430,7 @@ impl TransactionLog {
                     // Atomic rollback of partially applied ops
                     let remapped = reverse_ops(world, inverse_ops, None);
                     effects.rollback(world, &remapped);
+                    crate::hierarchy::refresh_group_order(world);
                     self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
                     return Err(err);
                 }
@@ -462,6 +463,7 @@ impl TransactionLog {
             prefab_source_edit: None,
         });
         effects.publish(world);
+        crate::hierarchy::refresh_group_order(world);
         Ok((id, spawned_entities))
     }
 
@@ -499,6 +501,7 @@ impl TransactionLog {
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, false)?;
+            crate::hierarchy::refresh_group_order(world);
             let label = tx.label.clone();
             self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
             return Ok((label, Vec::new()));
@@ -517,6 +520,7 @@ impl TransactionLog {
         tx.rebind(&remapped, &stable_ids);
         self.redo_stack.push(tx);
         effects.publish(world);
+        crate::hierarchy::refresh_group_order(world);
         let mut restored: Vec<_> = remapped.into_iter().collect();
         restored.sort_unstable_by_key(|(old, _)| *old);
         Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
@@ -527,6 +531,7 @@ impl TransactionLog {
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, true)?;
+            crate::hierarchy::refresh_group_order(world);
             let label = tx.label.clone();
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
             return Ok(label);
@@ -550,6 +555,7 @@ impl TransactionLog {
                     self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
                     let remapped = reverse_ops(world, inverse_ops, None);
                     effects.rollback(world, &remapped);
+                    crate::hierarchy::refresh_group_order(world);
                     self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
                     return Err(err);
                 }
@@ -582,6 +588,7 @@ impl TransactionLog {
             prefab_source_edit: None,
         });
         effects.publish(world);
+        crate::hierarchy::refresh_group_order(world);
         Ok(label)
     }
 }

@@ -5,7 +5,7 @@ use crate::inspector_image_fill_actions as actions;
 use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, inspector_available_width, picker_field};
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
-use crate::{canvas_binding_ui, canvas_preview, kit};
+use crate::{canvas_binding_ui, kit};
 use me_base::SpriteDrawMode;
 use me_scene::{UiImage, prefab_image_fill::{PrefabImageFillField as Field, prefab_image_fill_overrides}};
 use me_ui::icons::lucide as ic;
@@ -14,6 +14,7 @@ use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 pub(crate) mod alpha;
 pub(crate) mod checks;
 pub(crate) mod guide;
+mod source;
 #[cfg(test)]
 mod tests;
 
@@ -24,7 +25,7 @@ const ASPECT: &str = "UiImgPreserveAspectToggle";
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
-    let mut source = source(state, image);
+    let mut source = source::resolve(state, image);
     if mask_enabled && image.sprite_guid.is_none() && image.sprite_path.is_empty() {
         source.label = "None (Unassigned — Mask Fail-Closed)".into();
     }
@@ -160,26 +161,4 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amou
         tree.add_child(slot, part);
     }
     tree.add_child(parent, control);
-}
-
-struct Source { label: String, size: Option<[u32; 2]>, missing: bool }
-
-fn source(state: &EditorState, image: &UiImage) -> Source {
-    let (guid, hint, slice) = (image.sprite_guid, image.sprite_path.as_str(), image.sprite_slice_id);
-    if guid.is_none() && hint.is_empty() && slice == 0 { return Source { label: "None (Solid Quad)".into(), size: None, missing: false }; }
-    let path = canvas_preview::resolve_sprite_source(state, guid, hint);
-    let reference = canvas_preview::sprite_reference_label(guid, hint);
-    let filename = path.as_deref().unwrap_or_else(|| std::path::Path::new(&reference)).file_name().and_then(|name| name.to_str()).unwrap_or("Sprite");
-    let missing = || Source { label: format!("Missing ({filename})"), size: None, missing: true };
-    let Some((dimensions, meta)) = path.as_deref().and_then(|path| {
-        let (w, h) = image::ImageReader::open(path).ok()?.into_dimensions().ok()?;
-        Some(([w, h], canvas_preview::asset_meta(path)?))
-    }) else { return missing(); };
-    let Ok(region) = meta.sprite.region(dimensions, slice) else {
-        return if slice == 0 { missing() } else { Source { label: format!("Missing Slice #{slice} ({filename})"), size: None, missing: true } };
-    };
-    if state.missing_sprite_references.contains(&(guid, hint.to_owned(), slice)) { return missing(); }
-    let label = meta.sprite.slices.iter().find(|part| slice != 0 && part.id == slice)
-        .map_or_else(|| filename.to_owned(), |part| format!("{filename} / {} #{slice}", part.name));
-    Source { label, size: Some([region.rect_px[2], region.rect_px[3]]), missing: false }
 }

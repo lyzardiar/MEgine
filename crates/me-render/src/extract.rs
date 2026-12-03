@@ -377,6 +377,8 @@ pub struct ExtractedScene {
     pub sprites: Vec<ExtractedSprite>,
     pub sprite_masks: Vec<crate::ExtractedSpriteMask2D>,
     pub sprite_mask_receivers: std::collections::HashMap<Entity, crate::SpriteMaskInteraction>,
+    pub trails_2d: Vec<crate::trail_2d::ExtractedTrail2D>,
+    pub sorting_groups_2d: crate::SortingGroups2D,
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
@@ -390,6 +392,7 @@ impl Default for ExtractedScene {
             camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
             dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
+            trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
         }
@@ -486,6 +489,7 @@ impl ExtractedScene {
             sprites: Vec::new(),
             sprite_masks: Vec::new(),
             sprite_mask_receivers: Default::default(),
+            trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
@@ -549,6 +553,9 @@ pub fn display_transform<'a>(display: Option<&'a RuntimeDisplayTransforms>, enti
 #[doc(hidden)]
 pub struct SceneQueries<'w, 's> {
     hierarchy: SceneHierarchy<'w, 's>,
+    trails: crate::trail_2d::TrailQuery<'w, 's>,
+    trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
+    sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
     cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>)>,
     dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
     point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
@@ -586,7 +593,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, .. } = queries;
+    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, trails, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
@@ -666,6 +673,15 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
     }
     extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs);
     crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
+    crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);
+    sorting_groups.extract(&mut out.sorting_groups_2d, hierarchy);
+    let groups = &out.sorting_groups_2d;
+    if !groups.is_empty() {
+        use crate::{World2dDrawKind, World2dOrder};
+        out.sprites.retain(|sprite| groups.includes(sprite.entity));
+        let order = |sprite: &crate::ExtractedSprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite);
+        out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
+    }
     out.particle_draws_2d = Default::default();
     lighting.extract(&mut out.lighting_2d, hierarchy, display);
 }

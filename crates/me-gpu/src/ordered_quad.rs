@@ -68,6 +68,7 @@ pub(super) struct QuadMaterial {
 }
 
 impl QuadMaterial {
+    pub(super) const WORLD_TRAIL: u32 = 6;
     const SPRITE: u32 = 1;
     const GLYPH: u32 = 2;
     const MISSING_SPRITE: u32 = 3;
@@ -108,12 +109,20 @@ impl QuadMaterial {
             Self::SPRITE => OrderedQuadKind::Sprite,
             Self::GLYPH => OrderedQuadKind::Glyph,
             Self::MISSING_SPRITE => OrderedQuadKind::Missing,
+            Self::WORLD_TRAIL => OrderedQuadKind::Trail,
             _ => OrderedQuadKind::Solid,
         }
     }
 }
 
 impl OrderedQuad {
+    pub(crate) fn world_trail_material(start: [f32; 4], end: [f32; 4]) -> Self {
+        let mut quad = Self::solid([0.0; 4], start, 0.0, None);
+        quad.instance.material.kind_texture_filter[0] = QuadMaterial::WORLD_TRAIL;
+        quad.instance.material.normal_uv_rect = end;
+        quad
+    }
+
     /// Paint-space bounds of a Canvas source, including its own clip.
     pub fn canvas_coverage_bounds(&self) -> Option<[f32; 4]> {
         let q = self.instance;
