@@ -1,6 +1,48 @@
 # task_01d80a6e 静态网格 LODGroup 冻结 Editor 离屏走查
 
-## 判定
+## 返工复审
+
+修复后的 **Debug 离屏走查通过，Windows x64 Release 复验未执行**。本工作树含 `d924e221e6da1c5a388b91d1df7e7bc0e4521b4e`，参考球、同帧 HUD 和 Inspector 首帧摘要修复均已合入。LOD 专项 QA 清单 `ac50294`、`c9ed044` 均早于修复。复审时共享候选目录中含修复的 `16b8845` 只有构建日志，未生成冻结清单与双端产物。请 `task_23766bd4`／`task_2fbc22e6` 交接包含上述合入提交的 Windows x64 Release `ld-candidate`，附源码提交、实际构建退出码、冻结二进制和 SHA-256、夹具指纹。交接后直接执行下方离屏复跑。
+
+| 范围 | 修复后 Debug 复审结果 |
+| --- | --- |
+| LD-01 同帧双视口 | 正序和逆序分别共享同一仿真帧与合成图。Scene `12.50%`、LOD2，Forward／CSM 各 `12`。Game `33.33%`、LOD1，各 `48`。 |
+| LD-04 等阈值、Resize 与视锥 | `25% = LOD1 threshold` 可在合成 HUD 对账。窄目标标为 `Outside frustum`，恢复宽目标首帧回到 `In frustum`。实际 Forward `48 → 0 → 48 → 0`、CSM `48 → 48 → 48 → 0`，末项是零面积暂停。 |
+| LD-05 缺失、恢复、自动剔除 | 合成 HUD 表明 LOD1 资源缺失、粗／细级回退、全不可用与阈值剔除。普通和冻结实际索引对账，Forward／CSM 各 `48 → 12 → 120 → 0 → 48 → 0`，恢复首帧有效 LOD1，末帧 `Culled by threshold`。 |
+| LD-07 同帧画面 | 抽检 `ld-ue-01-03-forced-missing.png` 和 `ld-ue-01-04-preview-cull.png` 原图。两帧的蓝色描边参考球与中心十字在 Scene 底色上可辨，强制 LOD0 回退 LOD1 及 Missing ID 11 可读，Cull 帧可读且无生效级。帧 `6/9/12/16` 的 Inspector 与 Scene HUD 同步，Scene Forward／CSM 各 `12/48/0/12`，Game 四帧各 `48`。边缘裁剪界外 `0` 像素，HUD 与十字处四个滚轮样本均命中 Scene。 |
+| LD-07 200 px 实际输入 | `880×640` 工作区，正文剪裁 `[680,69,200,547]`。阈值、成员选择、中心 XYZ、直径、重算和预览的 8 个实际命中区均为 `184×24 px`。阈值条宽 `184 px`，首级确认从 50% 改为 60% 后第一边界从距左 `92 px` 移至 `74 px`，其余两界保持 `138/173 px`。原生作者探针 5 组通过。 |
+
+Debug 原件在主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-summary-rework/`。来源修复 `05c3804cc5c073b2c1c073d5dbc47c0889d66c37`，原生回放退出 `0`，Editor SHA-256 `75a5617687c8f5fb28c6cd4ee6fc32874ac2eac67867703f995d72cebe690712`。本次从任务工作树复跑该任务的 `reconcile.py`、`summary-rework.py`，以及本任务 `rework/audit-presentation.py` 的 Draw、RGBA 和命中检查，三项退出均为 `0`。14 个合成样本、13 对普通／冻结目标图逐像素一致。`editor-frames.json` SHA-256 `71c59d0441743635d80cc686e82b6d3cb814a6687f05c04443c3d76a16176c57`，`ld-07-editor-report.json` SHA-256 `baea5db0b0c61ce2dce95516619a53f199c812a9fa23d5427b9d97b06389b33a`，`preview-summary-receipt.json` SHA-256 `fcc50ba0d686dc11950b7dcf8a1fb97aff7d8701cd974a956a706f66e4e04ee3`。
+
+### Release 复跑
+
+以下命令在本任务工作树执行。`$candidatePath` 取共享验证单实际交接的 `ld-candidate` 清单，示例使用 LD 专项 QA 清单结构。计划 SHA-256 为 `a7c1648e0c60bd4d861f7f573bd6f409e9ca5fe807ebec5da6a49d684cb037d8`，夹具 `assets/static-mesh-lod-group/camera-script.json` SHA-256 为 `59def619474fa17526ecc19cd77b68fa6aaf6196a20b5e767cdf0590821f75a4`。
+
+```powershell
+$proof = 'G:/work/github/MEgine/tmp/docs-artifacts/static-mesh-lod/task_b5ce1109'
+$candidatePath = '<ld-candidate 清单路径>'
+$candidate = Get-Content $candidatePath -Raw | ConvertFrom-Json
+$plan = "$proof/plan.json"
+$out = 'tmp/docs-artifacts/static-mesh-lod/task_01d80a6e/release-presentation'
+git merge-base --is-ancestor d924e221e6da1c5a388b91d1df7e7bc0e4521b4e $candidate.source.commit
+if ($LASTEXITCODE -ne 0 -or $candidate.configuration.profile -ne 'release' -or $candidate.configuration.target -ne 'x86_64-pc-windows-msvc' -or $candidate.build_exit -ne 0) { throw '候选来源或构建配置不符' }
+foreach ($role in 'me-editor','me-player') {
+    $entry = $candidate.artifacts.$role
+    if ((Get-FileHash -LiteralPath $entry.path).Hash -ne $entry.sha256) { throw "候选指纹不符 $role" }
+}
+Get-FileHash -LiteralPath $candidatePath,$plan,'assets/static-mesh-lod-group/camera-script.json'
+New-Item -ItemType Directory -Force -Path $out | Out-Null
+$editor = $candidate.artifacts.'me-editor'.path
+$run = Start-Process -FilePath $editor -ArgumentList '--nographics','--verify-static-mesh-lod',$out,'--static-mesh-lod-plan',$plan,'--no-gpu-timestamps' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$out/editor.log" -RedirectStandardError "$out/editor-error.log"
+$run.ExitCode
+if ($run.ExitCode -ne 0) { throw "Editor 回放退出 $($run.ExitCode)" }
+python -X utf8 -B "$proof/reconcile.py" $out
+if ($LASTEXITCODE -ne 0) { throw "画面、参考球或 Draw 对账失败 $LASTEXITCODE" }
+python -X utf8 -B "$proof/editor-summary-rework/summary-rework.py" $out
+if ($LASTEXITCODE -ne 0) { throw "首帧摘要对账失败 $LASTEXITCODE" }
+```
+
+## 首轮判定（修复前）
 
 200 px 作者操作、同帧双视图反馈、强制缺失级回退与手动 Cull 通过。参考球及中心十字已绘制，识别度需整改。LD-04 与 LD-05 的 Draw 数值由取证补单的 Debug 原件复核通过。两项的 Release 合成 HUD 和实际 Draw 同帧证据缺失，整体 Release 视觉门禁未通过。
 
