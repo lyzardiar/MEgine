@@ -1,0 +1,23 @@
+//! Validate the project's mixer once and stage the same text in the package root.
+
+use crate::web_build::WebBuildError;
+use me_project::audio_mixer::{PROJECT_AUDIO_MIXER_REL_PATH, read_mixer_ron};
+use std::{fs, io, path::Path};
+
+pub(crate) struct AudioMixerPack(Option<String>);
+
+impl AudioMixerPack {
+    pub(crate) fn preflight(project: &Path) -> Result<Self, WebBuildError> {
+        read_mixer_ron(project).map(Self).map_err(|error| WebBuildError::new(
+            3, "AudioMixerPreflightFailed", format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"),
+            "Check the project mixer RON, routing graph and schema version.",
+        ))
+    }
+
+    pub(crate) fn stage(&self, root: &Path) -> io::Result<()> {
+        let Some(text) = &self.0 else { return Ok(()); };
+        let path = root.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        fs::create_dir_all(path.parent().expect("mixer package path has a parent"))?;
+        fs::write(path, text)
+    }
+}
