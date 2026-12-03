@@ -206,6 +206,8 @@ impl Probe {
         self.tree();
         self.key(KeyCode::Tab, false, None);
         let camera_focus = focused(&self.tree(), "CameraStack2D_")?;
+        let tree = self.scroll_to("Particle2DFoldAppearance", 32.0)?;
+        self.click(&tree, "Particle2DFoldAppearance")?;
         let tree = self.scroll_to(OPEN, 32.0)?;
         self.click(&tree, OPEN)?;
         let tree = self.tree();
@@ -216,7 +218,7 @@ impl Probe {
         for _ in 0..24 {
             self.key(KeyCode::Tab, false, None);
             let tree = self.tree();
-            let target = focused(&tree, "Particle2D")?;
+            let target = focused_in(&tree, "Particle2D", Some(POPUP))?;
             visible(&tree, node(&tree, &target)?, popup)?;
             hit(&tree, &target)?;
             if target == ALPHA { self.shot(&tree, "curve-key-focus")?; }
@@ -228,7 +230,7 @@ impl Probe {
         for target in forward.iter().rev().skip(1) {
             self.key(KeyCode::Tab, true, None);
             let tree = self.tree();
-            require(focused(&tree, "Particle2D")? == *target, format!("curve Shift+Tab missed {target}"))?;
+            require(focused_in(&tree, "Particle2D", Some(POPUP))? == *target, format!("curve Shift+Tab missed {target}"))?;
             hit(&tree, target)?;
         }
         let history = self.editor.history();
@@ -236,6 +238,7 @@ impl Probe {
         require(rect(&self.tree(), POPUP).is_err() && self.editor.history() == history, "keyboard Apply did not close the unchanged curve")?;
         let tree = self.scroll_to(OPEN, 32.0)?;
         self.click(&tree, OPEN)?;
+        self.tree();
         self.key(KeyCode::Enter, false, None);
         require(rect(&self.tree(), POPUP).is_err() && self.editor.history() == history, "keyboard Cancel did not close the curve")?;
         Ok(json!({ "popup": bounds(popup), "tab": forward, "shift_tab": forward.iter().rev().skip(1).collect::<Vec<_>>(),
@@ -255,8 +258,20 @@ fn hit(tree: &UiTree, name: &str) -> Result<[f32; 2]> {
 }
 
 fn focused(tree: &UiTree, prefix: &str) -> Result<String> {
-    let matches: Vec<_> = tree.iter().filter(|(_, n)| n.name.starts_with(prefix) && !n.name.contains("::")
-        && n.style.border_width >= 1.0 && n.style.border_color == pk::PINK).map(|(_, n)| n.name.clone()).collect();
+    focused_in(tree, prefix, None)
+}
+
+fn focused_in(tree: &UiTree, prefix: &str, scope: Option<&str>) -> Result<String> {
+    let matches: Vec<_> = tree.iter().filter(|(_, n)| n.name.starts_with(prefix)
+        && !n.name.contains("::") && n.style.border_width >= 1.0 && n.style.border_color == pk::PINK).filter(|(_, n)| {
+        let Some(scope) = scope else { return true; };
+        let mut parent = n.parent;
+        while let Some(ancestor) = parent.and_then(|id| tree.get(id)) {
+            if ancestor.name == scope { return true; }
+            parent = ancestor.parent;
+        }
+        false
+    }).map(|(_, n)| n.name.clone()).collect();
     require(matches.len() == 1, format!("expected one {prefix} focus outline, found {matches:?}"))?;
     Ok(matches[0].clone())
 }

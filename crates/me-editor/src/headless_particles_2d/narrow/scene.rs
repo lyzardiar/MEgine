@@ -34,31 +34,32 @@ impl Probe {
         self.click(&tree, CONTROLS[6])?;
         let tree = self.tree();
         self.shot(&tree, "t5-warning-f2")?;
+        let stats = budget(&self.editor.state.particle_preview);
+        self.click(&tree, CONTROLS[1])?;
+        let recovered = self.tree();
+        self.shot(&recovered, "t5-recovered-f3")?;
+        let f3_stats = budget(&self.editor.state.particle_preview);
+        let f3_details = text_lines(&recovered, "ParticlePreview::Details", rect(&recovered, PREVIEW)?)?;
+        require(self.editor.state.particle_preview.frame() == 3 && f3_stats == [4, 0, 0, 2, 0]
+            && recovered.iter().all(|(_, n)| !n.name.starts_with(WARNING)) && f3_details.join(" ").contains("Skipped 0/2 · Clamped 0/0"),
+            format!("T5 F3 did not clear warning and preserve cumulative skips: {f3_stats:?}, {f3_details:?}"))?;
         let strip = rect(&tree, PREVIEW)?;
         let scene = rect(&tree, "scene_view")?;
+        let pane = node(&tree, PREVIEW)?.parent.and_then(|id| tree.get(id)).ok_or("Scene preview has no dock parent")?.computed_rect;
         require((scene.width - WIDTH).abs() < EPS && strip.width == scene.width && strip.x == scene.x
             && (strip.y - scene.y - scene.height).abs() < EPS && node(&tree, PREVIEW)?.style.corner_radius == 0.0
             && node(&tree, PREVIEW)?.parent == node(&tree, "scene_view")?.parent, "200 px preview strip is not docked below Scene")?;
-        visible(&tree, node(&tree, PREVIEW)?, self.window())?;
+        visible(&tree, node(&tree, PREVIEW)?, self.window()).map_err(|_| format!("Scene F2 warning strip {strip:?} is clipped within {pane:?}. F3 recovery passed."))?;
         let f2_hits = hotspots(&tree, strip, &CONTROLS)?;
         let warning = text_lines(&tree, WARNING, strip)?;
         require(tree.iter().filter(|(_, n)| n.name.starts_with(WARNING)).all(|(_, n)| n.style.text_color == pk::WARN),
             "budget warning lost its amber text token")?;
         let status = text_lines(&tree, "ParticlePreview::Status", strip)?;
         let details = text_lines(&tree, "ParticlePreview::Details", strip)?;
-        let stats = budget(&self.editor.state.particle_preview);
         require(stats == [4, 2, 2, 2, 0] && warning.len() > 1
             && compact(&warning.join(" ")) == compact(&format!("! {}", me_vfx::ParticleDiagnostic2D::CollisionBudgetExhausted))
             && status.join(" ").contains("Paused · F2") && details.join(" ").contains("Skipped 2/2 · Clamped 0/0"),
             format!("incomplete F2 warning, state or stats: {warning:?}, {status:?}, {details:?}, {stats:?}"))?;
-        self.click(&tree, CONTROLS[1])?;
-        let tree = self.tree();
-        self.shot(&tree, "t5-recovered-f3")?;
-        let f3_stats = budget(&self.editor.state.particle_preview);
-        let f3_details = text_lines(&tree, "ParticlePreview::Details", rect(&tree, PREVIEW)?)?;
-        require(self.editor.state.particle_preview.frame() == 3 && f3_stats == [4, 0, 0, 2, 0]
-            && tree.iter().all(|(_, n)| !n.name.starts_with(WARNING)) && f3_details.join(" ").contains("Skipped 0/2 · Clamped 0/0"),
-            format!("T5 F3 did not clear warning and preserve cumulative skips: {f3_stats:?}, {f3_details:?}"))?;
         Ok(json!({ "scene": bounds(scene), "strip": bounds(strip), "corner_radius": 0, "center_hits": f2_hits,
             "warning_lines": warning, "status": status, "f2_details": details, "f3_details": f3_details,
             "fields": ["step_queries", "step_hits", "step_skips", "total_skips", "step_clamps"], "f2": stats, "f3": f3_stats }))
