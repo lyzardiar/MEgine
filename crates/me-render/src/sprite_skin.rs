@@ -113,7 +113,7 @@ impl SpriteRigAssets2D {
             if !skin.enabled || skin.shared_member.is_some() { continue; }
             let entity_stable_id = self.stable_ids.get(&entity).copied().unwrap_or(entity.to_bits());
             let mut report = |code, joint_id, vertex_index, message| diagnostics.push(SpriteSkinDiagnostic {
-                entity, entity_stable_id, rig_guid: skin.rig_guid, rig_path: skin.rig_path.clone(), shared_member: None, code, joint_id, vertex_index, message,
+                entity, entity_stable_id, rig_guid: skin.rig_guid, rig_path: skin.rig_path.clone(), code, joint_id, vertex_index, message,
             });
             match self.resolve(skin) {
                 Err(error) => report(error.code().into(), error.joint_id(), error.vertex_index(), error.to_string()),
@@ -169,8 +169,6 @@ pub struct SpriteSkinDiagnostic {
     pub entity_stable_id: u64,
     pub rig_guid: Option<AssetGuid>,
     pub rig_path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_member: Option<SpritePartMember2D>,
     pub code: SpriteSkinFaultCode,
     pub joint_id: Option<u32>,
     pub vertex_index: Option<usize>,

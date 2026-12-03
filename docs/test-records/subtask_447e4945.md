@@ -9,13 +9,14 @@
 - `crates/me-editor/src/scene_ops.rs`、`scene_skin2d_overlay.rs`、`timeline_2d_actions*` 接场景同步、播放和时间线预览，诊断无效成员并绘制其作者 Sprite。
 - `crates/me-player/src/main.rs`、`presentation.rs`、`presentation/tests.rs` 接正式场景启动预检与部件源预载。
 
-依据 `docs/designs/sprite-skinning-2d-part-swap.md` §1–2、§4 和 SW-01/02，依赖 schema 提交 `83f72d1`。
+依据 `docs/designs/sprite-skinning-2d-part-swap.md` §1–2、§4 和 SW-01/02，依赖 schema 提交 `7771241`。
 
 ## 本次验证
 
 验证命令使用受管 Cargo 与主工作区共享 `target/`。
 
-- `cargo check -p me-player --tests --message-format=short`，通过，退出码 `0`。含正式启动预检单测的类型检查。
+- 候选 `6cb7eb3` 的 `cargo check -p me-player --tests --message-format=short` 通过，退出码 `0`，覆盖正式启动预检单测的类型检查。随后同步 schema 兼容修正。
+- 提交门禁 `check-arch` 与资产 sidecar 检查通过，分别报告 36 条文件行数软限制提示及 77 项资产零配对错误。
 
 ## 待批次验证
 
