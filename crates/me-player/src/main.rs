@@ -10,6 +10,7 @@ mod canvas;
 mod camera_follow_report;
 mod frame_debug_capture;
 mod headless_capture;
+mod headless_canvas_alpha_hit;
 mod headless_inline_sprites;
 mod headless_screen_reader;
 mod legacy_scene;
@@ -433,6 +434,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));
+    }
     if let Some(result) = script_execution_priority::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ScriptExecutionPriorityVerificationFailed", error));
     }

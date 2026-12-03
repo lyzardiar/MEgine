@@ -104,6 +104,15 @@ pub(crate) struct LodHudContext {
     pub(crate) read_only: bool,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct LodHudPaint {
+    pub(crate) view_id: u32,
+    pub(crate) rect: [f32; 4],
+    pub(crate) reference_center_target: Option<[f32; 2]>,
+    pub(crate) reference_center_workspace: Option<[f32; 2]>,
+    pub(crate) rows: Vec<String>,
+}
+
 pub(crate) fn status_lines(selection: &LodSelection, read_only: bool) -> Vec<String> {
     use LodSelectionStatus::*;
     let coverage = selection.coverage.map_or_else(|| "—".into(), |coverage| {
@@ -181,9 +190,9 @@ fn member_issue(kind: LodMemberIssueKind) -> &'static str {
     }
 }
 
-pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], gpu: &me_gpu::GpuDevice, atlas: &mut me_gpu::GlyphAtlas,
+pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], reference_center: Option<[f32; 2]>, gpu: &me_gpu::GpuDevice, atlas: &mut me_gpu::GlyphAtlas,
     engine: &mut me_ui::TextEngine, rects: &mut Vec<me_gpu::SdfRectInstance>, text: &mut Vec<me_gpu::TextQuadInstance>,
-) {
+) -> Option<([f32; 4], usize)> {
     use crate::theme_ext::pk;
     use me_ui::{FontKind, TextAlign, TextRun, UiRect};
     let margin = 8.0;
@@ -192,17 +201,46 @@ pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], 
     let right = (rect.x + rect.width).min(output[0] as f32) - margin;
     let bottom = (rect.y + rect.height).min(output[1] as f32) - margin;
     let row_height = 16.0;
-    let count = rows.len().min(((bottom - top - margin) / row_height).floor() as usize);
-    let width = (right - left).min(320.0);
-    if count == 0 || width < 24.0 { return; }
-    let height = count as f32 * row_height + margin;
-    let y = bottom - height;
-    let clip = [left, y, width, height];
-    rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, 0.90],
+    let rows_in = |available: f32| ((available - margin) / row_height).floor() as usize;
+    let mut count = rows.len().min(rows_in(bottom - top));
+    let mut width = (right - left).min(320.0);
+    if count == 0 || width < 24.0 { return None; }
+    let mut height = count as f32 * row_height + margin;
+    let center_gap = 9.0;
+    let corners = [[left, bottom - height], [right - width, bottom - height], [left, top], [right - width, top]];
+    let corner = corners.into_iter().find(|&[x, y]| reference_center.is_none_or(|[cx, cy]| {
+        cx <= x - center_gap || cx >= x + width + center_gap || cy <= y - center_gap || cy >= y + height + center_gap
+    }));
+    let [x, y] = if let Some(corner) = corner { corner }
+    else if let Some([cx, cy]) = reference_center {
+        // A tall status block can reach the center from all four corners. Keep
+        // its rows by narrowing first, then fit the leading rows vertically.
+        let left_width = cx - center_gap - left;
+        let right_width = right - cx - center_gap;
+        let side_width = left_width.max(right_width);
+        if side_width >= 120.0 {
+            width = width.min(side_width);
+            [if left_width >= right_width { left } else { right - width }, bottom - height]
+        } else {
+            let above = rows_in(cy - center_gap - top);
+            let below = rows_in(bottom - cy - center_gap);
+            let available = above.max(below);
+            if available == 0 { corners[0] }
+            else {
+                count = count.min(available);
+                height = count as f32 * row_height + margin;
+                [left, if below >= above { bottom - height } else { top }]
+            }
+        }
+    } else { corners[0] };
+    let clip = [x, y, width, height];
+    let alpha = if reference_center.is_some() { 0.86 } else { 0.90 };
+    rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, alpha],
         border_color: pk::FLOAT_BORDER, border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 });
     for (index, row) in rows[..count].iter().enumerate() {
-        let rect = UiRect { x: left + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
+        let rect = UiRect { x: x + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
         engine.emit_text(gpu, atlas, TextRun { text: row, font_size: 11.0, font: FontKind::Sans, color: pk::HI, rect, clip,
             align: TextAlign::Left, ellipsis: true }, text);
     }
+    Some((clip, count))
 }

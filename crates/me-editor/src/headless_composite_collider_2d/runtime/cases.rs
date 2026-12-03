@@ -115,28 +115,36 @@ pub(super) fn co_02(run: &mut Replay<'_>) -> Result {
 }
 
 pub(super) fn co_03(run: &mut Replay<'_>) -> Result {
-    run.fixture("co03-boxes", ZERO, &[
-        group(GROUP, GROUP_LAYER, u32::MAX),
-        rect(A, GROUP, [0.0, 0.0], [4.0, 1.0], ""),
-        rect(B, GROUP, [0.0, 1.0], [1.0, 4.0], ""),
-        rect(C, GROUP, [3.0, 1.0], [4.0, 4.0], ""),
-    ])?;
+    run.open(concave_boxes())?;
     concave(run, false, &[A, B, C])?;
     for reverse in [false, true] {
         for mirror in [false, true] {
-            let mut vertices = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [3.0, 4.0], [3.0, 1.0], [1.0, 1.0], [1.0, 4.0], [0.0, 4.0]];
-            if reverse { vertices.reverse(); }
-            let points = vertices.iter().map(|[x, y]| format!("({x:?},{y:?})")).collect::<Vec<_>>().join(",");
-            let parent = if mirror { "parent_id:Some(300)," } else { "" };
-            let mut rows = vec![group(GROUP, GROUP_LAYER, u32::MAX), member(A, GROUP, ZERO, &format!("Polygon(vertices:[{points}])"), parent)];
-            if mirror { rows.push(entity(300, [10.0, 0.0], [-1.0, 1.0], "")); }
-            let winding = if reverse { "cw" } else { "ccw" };
-            let suffix = if mirror { "-mirror" } else { "" };
-            run.fixture(&format!("co03-polygon-{winding}{suffix}"), ZERO, &rows)?;
+            run.open(concave_polygon(reverse, mirror))?;
             concave(run, mirror, &[A])?;
         }
     }
     Ok(())
+}
+
+pub(crate) fn concave_boxes() -> Fixture {
+    Fixture::new("co03-boxes", vec![
+        group(GROUP, GROUP_LAYER, u32::MAX),
+        rect(A, GROUP, [0.0, 0.0], [4.0, 1.0], ""),
+        rect(B, GROUP, [0.0, 1.0], [1.0, 4.0], ""),
+        rect(C, GROUP, [3.0, 1.0], [4.0, 4.0], ""),
+    ])
+}
+
+pub(crate) fn concave_polygon(reverse: bool, mirror: bool) -> Fixture {
+    let mut vertices = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [3.0, 4.0], [3.0, 1.0], [1.0, 1.0], [1.0, 4.0], [0.0, 4.0]];
+    if reverse { vertices.reverse(); }
+    let points = vertices.iter().map(|[x, y]| format!("({x:?},{y:?})")).collect::<Vec<_>>().join(",");
+    let parent = if mirror { "parent_id:Some(300)," } else { "" };
+    let mut rows = vec![group(GROUP, GROUP_LAYER, u32::MAX), member(A, GROUP, ZERO, &format!("Polygon(vertices:[{points}])"), parent)];
+    if mirror { rows.push(entity(300, [10.0, 0.0], [-1.0, 1.0], "")); }
+    let winding = if reverse { "cw" } else { "ccw" };
+    let suffix = if mirror { "-mirror" } else { "" };
+    Fixture::new(format!("co03-polygon-{winding}{suffix}"), rows)
 }
 
 fn concave(run: &mut Replay<'_>, mirrored: bool, members: &[u64]) -> Result {

@@ -746,6 +746,46 @@ def runtime_parity(editor, player):
     return {"cases": sorted(RUNTIME_CASES), "steps": sum(case["steps"] for case in editor["cases"].values())}
 
 
+SCENE_FRAMES = {
+    "CO-03": {"co03-boxes", *(f"co03-polygon-{winding}{mirror}" for winding in ("ccw", "cw") for mirror in ("", "-mirror"))},
+    "CO-04": {"co04-hole", "co04-hole-zoom-gray"},
+    "CO-05": {"co05-separated", "co05-point-touch", "co05-point-touch-zoom-gray", "co05-curves"},
+    "CO-06.authored": {"co06-before-member-selection", "co06-member-default", "co06-member-authored"},
+    "CO-06.fallback": {"co06-ineligible-bound", "co06-disabled", "co06-reenabled", "co06-build-failed-source", "co06-build-failed-group",
+                       "co06-build-failed-curve", "co06-recovered", "co06-deleted"},
+}
+
+
+def editor_scene(directory, root, artifacts, binary, digest, runtime_cases):
+    data = receipt(directory, "editor-scene-receipt.json", root, artifacts)
+    executable_identity(data, binary, digest, "Editor Scene")
+    need(data["host"] == "editor" and data["capture"] is True and data["setup_error"] is None, "Editor Scene: wrong capture setup")
+    cases = verified_cases(data, SCENE_FRAMES.keys(), "Editor Scene")
+    scene = directory / "scene"
+    runtime_fixtures = {name: sha for case in runtime_cases.values() for name, sha in case["fixtures"].items()}
+    fixtures = data["fixture_sha256"]
+    used = set()
+    for name, case in cases.items():
+        frames = index(case["frames"], lambda frame: frame["id"], name)
+        need(frames.keys() == SCENE_FRAMES[name], f"{name}: Scene frame set differs")
+        narrow = name == "CO-06.fallback"
+        for label, frame in frames.items():
+            used.add(frame["fixture"])
+            path = scene / f"{label}.png"
+            size = [880, 640] if narrow else [1280, 720]
+            need(frame["passed"] is True and frame["frame"].replace("\\", "/") == f"scene/{label}.png" and frame["viewport"] == size
+                 and png_size(path) == size and (not narrow or abs(frame["inspector_rect"][2] - 200) < 0.01)
+                 and frame["grayscale"] is label.endswith("-zoom-gray"), f"{label}: incorrect Scene frame or viewport")
+            same(record_file(path, root, artifacts), frame["frame_sha256"], f"{label}: original PNG SHA-256")
+    need(used == fixtures.keys(), "Editor Scene: unused or missing fixtures")
+    for variant, item in fixtures.items():
+        name = f"{variant}.mscene.ron"
+        need(item["path"].replace("\\", "/") == f"project/assets/{name}", f"{variant}: incorrect Scene fixture path")
+        same(record_file(scene / "project" / "assets" / name, root, artifacts), item["sha256"], f"{variant}: Scene fixture SHA-256")
+        same(item["sha256"], runtime_fixtures[name], f"{variant}: Scene and fixed-step fixture SHA-256")
+    return {"frames": sum(map(len, SCENE_FRAMES.values())), "fixtures": len(fixtures), "receipt": (directory / "editor-scene-receipt.json").relative_to(root).as_posix()}
+
+
 def player_archive(data, directory, author, root, artifacts, fixture_hashes):
     need(data["host"] == "player", "Wrong Player archive host")
     cases = verified_cases(data, ARCHIVE_CASES, "Player archive", counters=False)
@@ -833,6 +873,9 @@ def evaluate(binaries, root, identity, capture, report):
     checks["editor_author"] = author = checked(author_probe)
     editor_runtime = checked(lambda: runtime_report(editor_dir, "editor", root, artifacts, binaries["editor"]))
     checks["editor_runtime"] = {key: value for key, value in editor_runtime.items() if key != "observations"}
+    if capture:
+        checks["editor_scene"] = checked(lambda: editor_scene(editor_dir, root, artifacts, binaries["editor"], identity["binaries"]["editor"],
+                                                               editor_runtime.get("cases", {})))
     if editor_exit != 0 or author["status"] != "passed":
         error = "Editor failed or its saved inputs could not be verified"
         jobs["player"] = {"argv": None, "exit": None, "error": error, "log": None}

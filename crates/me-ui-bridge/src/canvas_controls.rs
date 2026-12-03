@@ -13,6 +13,8 @@ pub enum CanvasControlIssue {
     InvalidScrollViewport(me_scene::CanvasBindingError),
     InvalidScrollContent(me_scene::CanvasBindingError),
     InputTextTargetMissing(me_scene::CanvasBindingError),
+    InvalidImageAlphaThreshold,
+    ImageAlphaUnavailable(crate::CanvasImageAlphaSourceIssue),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

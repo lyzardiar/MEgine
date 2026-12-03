@@ -1,4 +1,4 @@
-//! CPU sampling of the base-level Sprite Alpha used by Canvas image masks.
+//! CPU sampling of the base-level Sprite Alpha used by Canvas image masks and pointer hits.
 
 use crate::UiRect;
 use crate::rect_layout::contain_aspect;
@@ -60,13 +60,24 @@ pub struct MaskAlphaSample {
 }
 
 impl CpuMaskSampler {
-    pub fn observe_quad(&self, [x, y]: [f32; 2], quad: &SpriteQuadRegion) -> Option<MaskAlphaSample> {
+    pub fn observe_quad(&self, point: [f32; 2], quad: &SpriteQuadRegion) -> Option<MaskAlphaSample> {
+        self.observe_region(point, quad, quad.sample)
+    }
+
+    /// Source-Alpha hits in Sliced mode isolate the full nine-slice block on each quad.
+    /// For Tiled tails use `observe_quad`, which keeps the original block instead of the cropped UVs.
+    pub fn observe_sliced_quad(&self, point: [f32; 2], quad: &SpriteQuadRegion) -> Option<MaskAlphaSample> {
+        let [x0, y0, x1, y1] = quad.source;
+        self.observe_region(point, quad, [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+    }
+
+    fn observe_region(&self, [x, y]: [f32; 2], quad: &SpriteQuadRegion, bounds: [f32; 4]) -> Option<MaskAlphaSample> {
         let [left, top, right, bottom] = quad.target;
         if !(x >= left && x < right && y >= top && y < bottom) { return None; }
         let [x0, y0, x1, y1] = quad.source;
         let u = (x - left) / (right - left);
         let v = (y - top) / (bottom - top);
-        self.observe([x0 + (x1 - x0) * u, y0 + (y1 - y0) * v], quad.sample)
+        self.observe([x0 + (x1 - x0) * u, y0 + (y1 - y0) * v], bounds)
     }
 
     pub fn new(alpha: Arc<[u8]>, [width, height]: [u32; 2], rect_px: [u32; 4], filter: QuadFilter) -> Option<Self> {
@@ -77,6 +88,8 @@ impl CpuMaskSampler {
         }
         Some(Self { alpha, stride: width as usize, rect_px, filter })
     }
+
+    pub fn shares_alpha(&self, alpha: &Arc<[u8]>) -> bool { Arc::ptr_eq(&self.alpha, alpha) }
 
     /// Sample the actual draw quads. Shared edges belong to the quad starting at that edge.
     pub fn alpha_at(&self, [x, y]: [f32; 2], quads: &[SpriteQuadRegion]) -> f32 {

@@ -34,7 +34,7 @@ impl CanvasFrame {
 
     /// Whether this node can stop a runtime raycast, before testing a particular pointer location.
     pub fn raycast_eligible(&self, entity: Entity) -> bool {
-        self.node(entity).is_some_and(|node| (node.raycast_target || self.text_raycast_candidate(entity)) && node.effective_group.effective_blocks_raycasts)
+        self.node(entity).is_some_and(|node| node.raycast_candidate() || self.text_raycast_candidate(entity) && node.effective_group.effective_blocks_raycasts)
             && self.clipped_screen_rect(entity).is_some()
     }
 

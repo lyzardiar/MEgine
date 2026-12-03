@@ -312,6 +312,10 @@ impl Editor {
     }
 
     pub(crate) fn capture_tree(&mut self, tree: &UiTree, filename: &str) -> Result {
+        self.capture_tree_with_grayscale(tree, filename, false)
+    }
+
+    pub(crate) fn capture_tree_with_grayscale(&mut self, tree: &UiTree, filename: &str, grayscale: bool) -> Result {
         let Some(Capture { gpu, target, compositor }) = &mut self.capture else { return Ok(()); };
         let paint = compositor.collect_ui_paint(tree);
         let (scene, preview, game) = compositor.prepare_views(&mut self.app, &mut self.state, &paint);
@@ -319,7 +323,15 @@ impl Editor {
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         compositor.render_frame(&views, crate::overlay_cfg(&self.app, &self.state), false, &paint, &target.view, self.size);
         let rgba = target.readback_rgba8(gpu).map_err(|error| error.to_string())?;
-        let image = image::RgbaImage::from_raw(self.size[0], self.size[1], rgba).ok_or("unexpected Editor frame byte count")?;
+        let mut image = image::RgbaImage::from_raw(self.size[0], self.size[1], rgba).ok_or("unexpected Editor frame byte count")?;
+        if grayscale {
+            for pixel in image.pixels_mut() {
+                let [r, g, b, _] = pixel.0;
+                // Rec.709 luma on the rendered sRGB bytes; preserve the alpha channel.
+                let y = ((2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b) + 5000) / 10_000) as u8;
+                pixel.0[..3].fill(y);
+            }
+        }
         image.save(self.output.join(filename)).map_err(|error| error.to_string())
     }
 

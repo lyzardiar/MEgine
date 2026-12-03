@@ -1,11 +1,11 @@
 //! Shared CO runtime replay. Both hosts load the same authored RON and run their normal fixed-step schedule.
 
 #[path = "runtime/cases.rs"]
-mod cases;
+pub(crate) mod cases;
 #[path = "runtime/remaining.rs"]
-mod remaining;
+pub(crate) mod remaining;
 #[path = "runtime/sample.rs"]
-mod sample;
+pub(crate) mod sample;
 
 use me_app::App;
 use me_base::Vec2;
@@ -90,12 +90,16 @@ impl Replay<'_> {
     }
 
     fn fixture(&mut self, name: &str, gravity: [f32; 2], entities: &[String]) -> Result {
-        ensure(!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')), || format!("invalid fixture name {name:?}"))?;
-        let [gx, gy] = gravity;
-        let rows = entities.join(",\n");
-        let text = format!("(schema_version:{SCENE_SCHEMA_VERSION},name:{name:?},physics_2d:(gravity:({gx:?},{gy:?})),entities:[{rows}])");
-        let path = self.root.join("assets").join(format!("{name}.mscene.ron"));
-        fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let path = write_fixture(&self.root, name, gravity, entities)?;
+        self.load_fixture(name, path)
+    }
+
+    fn open(&mut self, fixture: Fixture) -> Result {
+        let path = fixture.write(&self.root)?;
+        self.load_fixture(&fixture.name, path)
+    }
+
+    fn load_fixture(&mut self, name: &str, path: PathBuf) -> Result {
         self.inputs.push(path.clone());
         self.variant = name.into();
         self.ids.clear();
@@ -140,6 +144,24 @@ impl Replay<'_> {
             || format!("{label}: expected F{step} at 1/60, got F{} at {}", sample.fixed_step, sample.fixed_dt))?;
         Ok(sample)
     }
+}
+
+pub(crate) struct Fixture { pub(crate) name: String, rows: Vec<String> }
+
+impl Fixture {
+    fn new(name: impl Into<String>, rows: Vec<String>) -> Self { Self { name: name.into(), rows } }
+
+    pub(crate) fn write(&self, root: &Path) -> Result<PathBuf> { write_fixture(root, &self.name, ZERO, &self.rows) }
+}
+
+fn write_fixture(root: &Path, name: &str, gravity: [f32; 2], entities: &[String]) -> Result<PathBuf> {
+    ensure(!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')), || format!("invalid fixture name {name:?}"))?;
+    let [gx, gy] = gravity;
+    let rows = entities.join(",\n");
+    let text = format!("(schema_version:{SCENE_SCHEMA_VERSION},name:{name:?},physics_2d:(gravity:({gx:?},{gy:?})),entities:[{rows}])");
+    let path = root.join("assets").join(format!("{name}.mscene.ron"));
+    fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(path)
 }
 
 fn message(error: impl std::fmt::Display) -> String { error.to_string() }
