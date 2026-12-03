@@ -23,6 +23,9 @@ impl HostBridge {
                     .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.entity;
                 return raycast_scope.dispatch(&ctx, a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone())), entity);
             }
+            if let Some(op) = op.strip_prefix("audio.") {
+                return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);
+            }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
@@ -34,7 +37,7 @@ impl HostBridge {
             Ok(())
         })?;
         let factory: Function = ctx.eval(include_str!("../host_api.js"))?;
-        let bridge: Object = factory.call((call, check_async))?;
+        let bridge: Object = factory.call((call, check_async, true))?;
         ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
         Ok(Persistent::save(ctx, bridge))
     }
