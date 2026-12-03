@@ -5,7 +5,7 @@ use crate::SceneActive;
 use bevy_ecs::prelude::*;
 use me_base::{Affine3A, Mat4};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex};
-use me_ecs::tilemap::{Grid2D, GridGeometry2D, TileCellEdit, Tilemap, TilemapChanges};
+use me_ecs::tilemap::{Grid2D, GridGeometry2D, GridLayout2D, TileCellEdit, Tilemap, TilemapChanges};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -161,14 +161,14 @@ pub(super) fn validate_spawn(world: &World, grid: Option<Entity>) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn spawn(world: &mut World, grid: Option<Entity>) -> Result<Vec<Entity>, TxError> {
+pub(super) fn spawn(world: &mut World, grid: Option<Entity>, layout: GridLayout2D) -> Result<Vec<Entity>, TxError> {
     validate_spawn(world, grid)?;
     let mut created = Vec::with_capacity(if grid.is_some() { 1 } else { 2 });
     let parent = match grid {
         Some(grid) => grid,
         None => {
             let root = CanvasSpawn { name: "Grid".into(), sibling_index: next_sibling(world, None), ..Default::default() }.spawn(world, &[]);
-            world.entity_mut(root).insert(Grid2D::default());
+            world.entity_mut(root).insert(Grid2D { layout, cell_size: layout.preset_cell_size() });
             created.push(root);
             root
         }

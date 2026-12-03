@@ -325,6 +325,47 @@ fn pick_reads_only_target_and_empty_clears_selection() {
 }
 
 #[test]
+fn isometric_box_fill_and_pick_use_ground_cells() {
+    use me_ecs::tilemap::GridLayout2D;
+    let mut editor = Editor::new();
+    *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D { layout: GridLayout2D::Isometric, cell_size: [1.0, 0.5] };
+    assert!(activate(&mut editor.state, &editor.app, Mode::BoxFill));
+    editor.start(-1, -1);
+    editor.move_to(editor.point(2, 2));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((16, 4)));
+    editor.move_to(editor.point(1, 0));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((6, 4)));
+    assert_eq!(editor.map().occupied_count(), 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.map().occupied_count(), 6);
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Box Fill Tiles"));
+    assert_eq!(editor.map().occupied_count(), 0);
+
+    editor.put(1, 1, Some(tile(1)));
+    editor.put(1, 2, Some(tile(2)));
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    let geometry = editor.state.tile_brush.target_for(&editor.app, &editor.state).unwrap().grid;
+    let rear = CellCoord::new(1, 2);
+    let point = geometry.cell_world_center(rear).unwrap() + Vec3::new(0.1, -0.05, 0.0);
+    let sample = loaded(&tile(1));
+    let TileAssetState::Ready(sample) = sample else { unreachable!() };
+    let quad = me_render::tilemap::tile_visual_corners(geometry, CellCoord::new(1, 1), Some(&sample)).unwrap();
+    assert!(point.x > quad[0].x && point.x < quad[2].x && point.y > quad[0].y && point.y < quad[2].y);
+    editor.move_to(editor.project(point));
+    editor.mouse(MouseButton::Left, true);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(2)));
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Pick));
+    assert_eq!(editor.history(), 0);
+
+    editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap().cell_size[1] = 0.0;
+    assert!(!activate(&mut editor.state, &editor.app, Mode::BoxFill));
+    validate(&mut editor.state, &editor.app);
+    assert!(editor.state.tile_brush.mode().is_none());
+}
+
+#[test]
 fn editor_ray_uses_dpi_transformed_grid_and_half_open_cells() {
     let mut editor = Editor::new();
     for (position, rotation, scale, point, x) in [
