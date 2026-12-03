@@ -31,7 +31,7 @@
 | --- | --- | --- | --- |
 | `enabled` | `bool` | `true` | 为 `false` 时跳过该遮罩，后代继承父级原 `ClipChainId`。 |
 | `padding` | `[f32; 4]` | `[0.0, 0.0, 0.0, 0.0]` | 依次为 **`[left, bottom, right, top]`**（节点未旋转局部 Y-up 单位）。正值向内收缩可见区，负值向外扩展可见区；非有限分量在运行时按 `0.0` 处理并记一次诊断。 |
-| `softness` | `[u32; 2]` | `[0, 0]` | 预留 `[soft_x, soft_y]` 边缘柔化像素（每个分量上限 `1024`）；首版 `[0, 0]` 执行硬边精确裁剪，非零值不影响几何命中矩形。 |
+| `softness` | `[u32; 2]` | `[0, 0]` | `[soft_x, soft_y]` 的运行时单位、边缘柔化及旧档语义见 [RectMask2D Softness](canvas-rect-mask-softness.md)。零值保持硬裁剪，几何命中与软权重独立。 |
 
 ### 2.2 滚动区域（`ScrollRect`）
 
