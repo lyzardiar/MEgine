@@ -7,6 +7,8 @@
 
 ---
 
+图像自身的可选指针采样见 [Canvas Image Alpha 命中](canvas-image-alpha-hit.md)。
+
 ## 1. 范围、模块职责与 `UiMask` 组件契约
 
 本规格在三模式 Canvas 投影（`ScreenSpaceOverlay`、`ScreenSpaceCamera`、`WorldSpace`）与 `RectMask2D` 有向几何裁剪链（`ClipChain`）的共享契约上，定义以同实体 `UiImage` 绑定的 Sprite 原始纹理 Alpha 通道为裁剪形状的 **`UiMask`** 组件，涵盖遮罩图与子树归属、`alpha_cutoff` 阈值、矩形与图像混合嵌套、图集防渗色采样、无效资源 Fail-Closed 回退、射线透明孔穿透、触发区失效捕获取消、旧场景零回归兼容及原创双端验收夹具。半透明灰度模板软羽化、脱离 `UiCanvas` 的世界空间 `SpriteMask` 及跨实体图形引用不在本规格范围。

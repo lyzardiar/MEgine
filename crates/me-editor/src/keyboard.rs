@@ -135,7 +135,7 @@ impl EditorInputController {
             && (code != KeyCode::Space || !shift) && crate::sprite_authoring_ui::key(code, shift, state, app) { return; }
         if crate::sprite_authoring_ui::editing(state) && (alt || self.modifiers.super_key() || ctrl && code != Some(KeyCode::KeyA)) { return; }
         if state.sprite_ui.leave.is_some() { return; }
-        if pressed && ctrl && code == Some(KeyCode::KeyZ) && self.image_fill_drag(state) {
+        if pressed && ctrl && code == Some(KeyCode::KeyZ) && (self.image_fill_drag(state) || self.mask_softness_drag()) {
             self.cancel_canvas_field_drag(state, app);
             self.editor_shortcut_keys.insert(KeyCode::KeyZ);
             return;
@@ -167,6 +167,7 @@ impl EditorInputController {
         if pressed && let Some(code) = code && crate::tile_palette::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::script_input::key(state, app, code, ctrl, shift, alt) { return; }
 
+        if pressed && code == Some(KeyCode::Tab) && self.mask_softness_drag() { self.cancel_canvas_field_drag(state, app); }
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::inspector_particle_2d::collision::popup::key(code, shift, state, app) || crate::inspector_components::physics_3d::navigate(code, shift, state, app) || crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
 
@@ -436,7 +437,8 @@ impl EditorInputController {
             return true;
         }
         if self.cancel_prefab_transform_drag(state, app) || self.cancel_bone_drag(state) { return true; }
-        if crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) { return true; }
+        let softness = crate::inspector_canvas_control_actions::cancel_softness_draft(state);
+        if crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_canvas_field_drag(state, app) || softness { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {
             state.canvas_nav.pick = None;
             return true;
@@ -508,6 +510,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
+    if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }
     if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }

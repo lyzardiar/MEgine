@@ -403,7 +403,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let direct = field == aspect::PICK || text_control || graphic_effect || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
-        if !aspect::cancel_ratio(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
+        if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
         if state.focused_input == FocusedInput::InspectorCanvas { return true; }
     }
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
@@ -422,6 +422,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    use crate::inspector_canvas_control_actions as controls;
     if aspect::finish_ratio(state, app) { return; }
     if crate::inspector_camera_follow_2d::actions::finish_field(state, app).is_some() { return; }
     if fills::finish_draft(state, app, true) { return; }
@@ -430,7 +431,12 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::physics_2d::commit_field(state, app, true) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
-    state.canvas_replace_draft = false;
+    let replace = std::mem::take(&mut state.canvas_replace_draft);
+    if controls::SOFTNESS.contains(&field.as_str()) {
+        state.ime_preedit.clear();
+        if replace && let Some(owner) = state.inspected_entity()
+            && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }
+    }
     if crate::inspector_sprite_mask::commit_field(state, app, &field) { return; }
     if inline_sprites::commit_field(state, app, &field) { return; }
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
@@ -453,7 +459,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     }
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
-    if crate::inspector_canvas_control_actions::edit_field(state, app, entity, &field, &draft) { return; }
+    if controls::edit_field(state, app, entity, &field, &draft) { return; }
     if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {

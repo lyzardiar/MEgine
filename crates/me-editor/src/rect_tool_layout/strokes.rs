@@ -23,6 +23,10 @@ pub(crate) fn stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRe
 }
 
 pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, dashed: bool, name: &str) {
+    patterned_stroke_segment(tree, parent, viewport, [a, b], color, thickness, dashed.then_some([6.0, 6.0]), name);
+}
+
+pub(crate) fn patterned_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, [a, b]: [Vec2; 2], color: [f32; 4], thickness: f32, pattern: Option<[f32; 2]>, name: &str) {
     let delta = b - a;
     let length = delta.length();
     if !length.is_finite() || length <= f32::EPSILON { return; }
@@ -49,9 +53,19 @@ pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport
     let end = exit * length;
     let mut step = enter * length;
     while step < end {
-        let dash = if dashed { (step / 6.0).floor() as u32 } else { 0 };
-        let dash_end = if dashed { end.min((dash + 1) as f32 * 6.0) } else { end };
-        if dash % 2 == 1 { step = dash_end; continue; }
+        let mut dash_end = end;
+        if let Some([dash, gap]) = pattern {
+            let period = dash + gap;
+            let cycle = (step / period).floor() * period;
+            let dash_stop = cycle + dash;
+            if step >= dash_stop {
+                let next = (cycle + period).min(end);
+                if next <= step { break; }
+                step = next;
+                continue;
+            }
+            dash_end = end.min(dash_stop);
+        }
         let next = if axis_aligned { dash_end } else { (step + 1.0 / direction[axis].abs()).min(dash_end) };
         if next <= step { break; }
         let center = a + direction * ((step + next) * 0.5);
@@ -61,7 +75,7 @@ pub(crate) fn named_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewport
         let id = tree.spawn(name, WidgetKind::Panel, UiStyle {
             absolute_pos: Some(pos.to_array()), width: Some(size.x), height: Some(size.y), overlay: true,
             fill_color: color, corner_radius: 0.0, hit_test_transparent: name.starts_with("scene_view::polygon_") || name.starts_with(crate::composite_scene::STROKE_PREFIX)
-                || name == "scene_view::aspect_parent_stroke", ..Default::default()
+                || name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX) || name == "scene_view::aspect_parent_stroke", ..Default::default()
         });
         tree.add_child(parent, id);
         step = next;
@@ -75,7 +89,7 @@ pub(crate) fn finalize_strokes(tree: &mut UiTree) {
     let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
         let polygon = node.name.starts_with("scene_view::polygon_") && node.name != "scene_view::polygon_label";
         if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::cam_follow_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_")
-            && !node.name.starts_with(crate::composite_scene::STROKE_PREFIX) { return None; }
+            && !node.name.starts_with(crate::composite_scene::STROKE_PREFIX) && !node.name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX) { return None; }
         let bounds = tree.get(node.parent?)?.computed_rect;
         let [x, y] = node.style.absolute_pos?;
         Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))

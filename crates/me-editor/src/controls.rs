@@ -193,7 +193,7 @@ impl EditorInputController {
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
-            ActiveDrag::CanvasField(drag) => drag.update(x, self.modifiers.shift_key(), state, app),
+            ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
             ActiveDrag::AudioAsset { path, start, .. } => {
                 if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
@@ -327,6 +327,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.mask_softness_pointer(tree, button, btn_state, state, app) { return; }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::polygon_vertices::pointer_button(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
@@ -854,11 +855,7 @@ impl EditorInputController {
             return;
         }
 
-        if state.numeric_field.as_deref() != Some(&name) && let Some(drag) = crate::inspector_canvas_control_actions::FieldDrag::begin(&name, rect, self.cursor_px[0], state, app) {
-            drag.update(self.cursor_px[0], self.modifiers.shift_key(), state, app);
-            self.active_drag = Some(ActiveDrag::CanvasField(drag));
-            return;
-        }
+        if self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);

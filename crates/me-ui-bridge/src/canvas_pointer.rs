@@ -15,10 +15,10 @@ impl CanvasRuntime {
         if sample.action == PointerAction::Release(Left) && self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.link.capture().is_some())
             && let Some(view) = view { self.relayout(world, view); }
         if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| matches!(pointer.scroll, ScrollGesture::Suppressed)) {
-            if sample.action == PointerAction::Release(Left) || sample.action.cancels_capture() {
+            if matches!(sample.action, PointerAction::Release(Left) | PointerAction::Cancel) {
                 self.pointers.remove(&sample.pointer_id);
             }
-            if !sample.action.cancels_capture() {
+            if sample.action != PointerAction::Cancel {
                 return RoutedPointer::suppressed_event(view_id, sample);
             }
         }
@@ -205,6 +205,7 @@ impl CanvasRuntime {
         pointer.position = sample.position;
         pointer.local = point;
         pointer.time = sample.time;
+        pointer.capture_scope = capture_scope(&self.frame, world, &pointer);
         self.pointers.insert(sample.pointer_id, pointer);
         let ui_left = (press || release) && (hit.is_some() || capture_before.is_some());
         let mut event = CanvasPointerEvent {
@@ -280,7 +281,21 @@ pub(super) fn standard_receiver(frame: &CanvasFrame, world: &World, hit: CanvasH
     None
 }
 
+fn capture_scope(frame: &CanvasFrame, world: &World, pointer: &RoutedPointer) -> Option<PointerCaptureScope> {
+    let receiver = pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver())?;
+    Some(PointerCaptureScope { receiver, visible: frame.effective_group(receiver.entity).effective_alpha > 0.0,
+        modal: crate::canvas_focus::modal_panel(frame, world) })
+}
+
 pub(super) fn validate_pointer(frame: &CanvasFrame, world: &World, pointer: &mut RoutedPointer, view_id: u64, sample: CanvasPointerSample) -> Option<CanvasPointerEvent> {
+    let scope = capture_scope(frame, world, pointer);
+    let scope_loss = pointer.capture_scope.zip(scope).filter(|(before, now)| before.receiver == now.receiver).and_then(|(before, now)| {
+        if now.modal != before.modal && now.modal.is_some_and(|panel| !crate::canvas_focus::within_panel(world, now.receiver.entity, panel)) {
+            Some(CanvasLinkCancelReason::ModalOccluded)
+        // An intentional transparent hot zone may start a fresh pointer gesture.
+        } else if before.visible && !now.visible { Some(CanvasLinkCancelReason::ClippedOrMovedOut) } else { None }
+    });
+    pointer.capture_scope = scope;
     let mut invalid = match &pointer.scroll {
         ScrollGesture::Drag { target, axis } => canvas_scroll::pointer_geometry(frame, world, *target)
             .is_none_or(|geometry| !geometry.can_drag(*axis)).then_some(target.receiver),
@@ -294,7 +309,7 @@ pub(super) fn validate_pointer(frame: &CanvasFrame, world: &World, pointer: &mut
         .or_else(|| pointer.slider.revalidate(frame, world))
         .or_else(|| pointer.scrollbar.invalid_receiver(frame, world));
     let child = pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver());
-    if pointer.press_hit.is_some_and(|entity| !frame.group_accepts_pointer(entity)
+    if scope_loss.is_some() || pointer.press_hit.is_some_and(|entity| !frame.group_accepts_pointer(entity)
         || frame.node(entity).is_some_and(|node| node.hit_mask.is_some() && frame.clipped_screen_rect(entity).is_none()))
     { invalid = invalid.or(child); }
     if let ScrollGesture::Pending { targets, .. } = &mut pointer.scroll {
@@ -307,7 +322,8 @@ pub(super) fn validate_pointer(frame: &CanvasFrame, world: &World, pointer: &mut
         }
     }
     let receiver = invalid?;
-    let event = pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver));
+    let mut event = pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver));
+    event.link_cancel = scope_loss.and_then(|reason| pointer.link.cancel(reason));
     if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
     Some(event)
 }
