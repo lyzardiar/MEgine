@@ -223,10 +223,11 @@ impl ParticleSimulation2D {
     pub fn sub_emitter_step(&self) -> ParticleSubEmitterStep2D { self.sub_emitters.stats }
     pub fn sub_emitter_requests(&self) -> &[ParticleSubEmitterRequest2D] { &self.sub_emitters.requests }
     pub fn sub_emitter_births(&self) -> &[ParticleSubEmitterBirth2D] { &self.sub_emitters.births }
+    pub fn sub_emitter_warnings(&self) -> &[crate::ParticleSubEmitterWarning2D] { &self.sub_emitters.warnings }
 
     pub fn capture_sub_emitter_trace(&mut self, capture: bool) {
         self.sub_emitters.capture = capture;
-        if !capture { self.sub_emitters.requests.clear(); self.sub_emitters.births.clear(); }
+        if !capture { self.sub_emitters.requests.clear(); self.sub_emitters.births.clear(); self.sub_emitters.warnings.clear(); }
     }
 
     fn reset_sub_emitter_reports(&mut self) {
