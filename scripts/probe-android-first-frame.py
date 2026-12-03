@@ -1,4 +1,4 @@
-"""Replay AND-02/04 on the frozen animation-event APK in a headless AVD."""
+"""Replay Android Player first-frame and recovery checks in a headless AVD."""
 
 import argparse
 import hashlib
@@ -85,12 +85,14 @@ def probe(args, mode, port, production):
         frame = Image.open(io.BytesIO(result.stdout)).convert("RGB")
         w, h = frame.size
         gray = frame.crop((w // 10, h // 10, w - w // 10, h - h // 10)).convert("L")
+        bright_pixels = sum(gray.histogram()[16:])
         (out / f"{name}.png").write_bytes(result.stdout)
         matches = [line.strip() for line in focus.splitlines() if "mCurrentFocus" in line]
         row["frames"][name] = {"size": [w, h], "rgb_extrema": frame.getextrema(), "center_rgb": frame.getpixel((w // 2, h // 2)),
                                "mean_luma": round(ImageStat.Stat(frame.convert("L")).mean[0], 3),
+                               "center_bright_fraction": round(bright_pixels / (gray.width * gray.height), 6),
                                "center_luma": round(ImageStat.Stat(gray).mean[0], 3), "sha256": digest(result.stdout), "focus": matches,
-                               "app_focused": any(focused_package in line for line in matches)}
+                               "app_focused": any(f" {focused_package}/" in line for line in matches)}
         return row["frames"][name]
 
     emu = None
@@ -107,30 +109,44 @@ def probe(args, mode, port, production):
             time.sleep(2)
         for prop in ("ro.build.fingerprint", "ro.build.version.sdk", "ro.product.cpu.abi", "ro.hardware.vulkan", "ro.hardware.egl"):
             row[prop] = device(prop, "shell", "getprop", prop).strip()
+        if args.gles_layer:
+            if device("debuggable", "shell", "getprop", "ro.debuggable").strip() != "1":
+                raise RuntimeError("GLES layer needs a dedicated debuggable AVD")
+            device("root", "root")
+            device("wait-root", "wait-for-device", timeout=60)
+            device("layer-permissive", "shell", "setenforce", "0")
+            device("layer-mkdir", "shell", "mkdir", "-p", "/data/local/debug/gles")
+            device("layer-push", "push", args.gles_layer.resolve(), f"/data/local/debug/gles/{args.gles_layer.name}")
+            device("layer-enable", "shell", "settings", "put", "global", "enable_gpu_debug_layers", "1")
+            device("layer-app", "shell", "settings", "put", "global", "gpu_debug_app", package)
+            device("layer-name", "shell", "settings", "put", "global", "gpu_debug_layers_gles", args.gles_layer.name)
         device("unlocked", "shell", "wm", "dismiss-keyguard", required=False)
-        device("size", "shell", "wm", "size", "720x1280")
-        device("rotation", "shell", "wm", "user-rotation", "lock", "1")
+        device("size", "shell", "wm", "size", args.display_size)
+        if args.rotation is not None:
+            device("fixed-rotation", "shell", "wm", "fixed-to-user-rotation", "enabled")
+        device("rotation", "shell", "wm", "user-rotation", "lock", args.rotation if args.rotation is not None else 1)
         device("install", "install", "-r", "-t", apk, timeout=120)
         device("force-stop", "shell", "am", "force-stop", package)
         device("clear-log", "logcat", "-c")
         started = time.monotonic()
         launch = device("launch", "shell", "am", "start", "-W", "-n", component, required=False)
         terminal = []
+        startup = ""
         # Keep sampling slow backends after the five-second gate for diagnosis.
         while not terminal and time.monotonic() - started < 12:
-            log = device(None, "logcat", "-d", "-s", "MEnginePlayer:V")
-            terminal = [report for report in records(log, "MENGINE_LAUNCH_REPORT") if report["status"] != "Booting"]
+            startup = device(None, "logcat", "-d", "-s", "MEnginePlayer:V", "MEngineGlesProbe:V")
+            terminal = [report for report in records(startup, "MENGINE_LAUNCH_REPORT") if report["status"] != "Booting"]
             if not terminal:
                 time.sleep(0.15)
         row["terminal_observed_seconds"] = round(time.monotonic() - started, 3) if terminal else None
         row["ready_observed_within_5s"] = bool(terminal and terminal[-1]["status"] == "Ready" and row["terminal_observed_seconds"] <= 5)
         time.sleep(0.15)
         first = capture("initial")
-        device("layers", "shell", "dumpsys", "SurfaceFlinger")
         pid = device("pid-initial", "shell", "pidof", "-s", package, required=False).strip()
-        log = device("cold", "logcat", "-b", "all", "-d")
-        row["stages"] = re.findall(r'Android startup progress stage="([^"]+)"', log)
-        row["launch_reports"] = records(log, "MENGINE_LAUNCH_REPORT")
+        cold = "\n".join(dict.fromkeys((*startup.splitlines(), *device("cold", "logcat", "-b", "all", "-d").splitlines())))
+        device("layers", "shell", "dumpsys", "SurfaceFlinger")
+        row["stages"] = re.findall(r'Android startup progress stage="([^"]+)"', cold)
+        row["launch_reports"] = records(cold, "MENGINE_LAUNCH_REPORT")
         ready = [report for report in row["launch_reports"] if report["status"] == "Ready"]
         if not ready and pid:
             device("native-threads", "shell", "debuggerd", "-b", pid, timeout=12, required=False)
@@ -146,22 +162,35 @@ def probe(args, mode, port, production):
             time.sleep(1)
             restored = capture("restored")
             pid_after = device("pid-restored", "shell", "pidof", "-s", package, required=False).strip()
-        log = device("resumed", "logcat", "-b", "all", "-d")
+        resumed = device("resumed", "logcat", "-b", "all", "-d")
+        log = "\n".join(dict.fromkeys((*cold.splitlines(), *resumed.splitlines())))
         row["pids"] = [pid, pid_home, pid_after]
         row["lifecycle"] = records(log, "MENGINE_LIFECYCLE")
+        if args.gles_layer:
+            row["gles_layer_sha256"] = digest(args.gles_layer.read_bytes())
+            row["gles_samples"] = [line.split("MEngineGlesProbe:", 1)[1].strip()
+                                   for line in log.splitlines() if "MEngineGlesProbe:" in line]
         row["startup_events"] = [[int(step), callback] for step, callback in re.findall(r'AnimEvent2D .*?\bstep=([01]) .*?\bfn="([^"]+)"', log)]
         row["same_pid_restore"] = bool(pid and pid == pid_home == pid_after
             and any(item["pid"] == int(pid) and item["event"] == "Suspended" and item.get("surface_dropped") for item in row["lifecycle"])
             and any(item["pid"] == int(pid) and item["event"] == "Resumed" and item.get("frame_restored") for item in row["lifecycle"]))
+        def visible(frame):
+            if args.ordinary_scene:
+                return frame["center_bright_fraction"] >= 0.001
+            return 15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4
+
         row["visible"] = restored is not None and not home["app_focused"] and all(
-            frame["app_focused"] and 15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4 for frame in (first, restored))
+            frame["app_focused"] and visible(frame) for frame in (first, restored))
+        expected_events = [] if args.ordinary_scene else [[0, "onClipStart"], [1, "onComboWindow"]]
         row["passed"] = bool("Status: ok" in launch and row["ready_observed_within_5s"] and len(ready) == 1 and pid
             and ready[0]["build_id"] == build_id and ready[0]["package_id"] == package and ready[0]["pid"] == int(pid)
             and ready[0]["graphics_backend"] == ("Vulkan" if "vulkan" in mode else "Gl") and ready[0]["rendered_frames"] >= 1
             and ready[0]["platform"] == "android" and ready[0]["error_code"] is None
-            and row["visible"] and row["same_pid_restore"] and row["startup_events"] == [[0, "onClipStart"], [1, "onComboWindow"]])
+            and row["visible"] and row["same_pid_restore"] and row["startup_events"] == expected_events
+            and (not args.gles_layer or any("stage=egl_window " in sample for sample in row["gles_samples"])))
         if args.egl_control:
             egl_package = "com.mengine.eglprobe"
+            device("egl-stop-player", "shell", "am", "force-stop", package)
             device("egl-install", "install", "-r", args.egl_control.resolve(), timeout=120)
             row["egl_control_sha256"] = digest(args.egl_control.read_bytes())
             for egl_mode, rgb565 in (("direct", True), ("blit", True), ("flipped", True), ("flipped", False)):
@@ -206,6 +235,10 @@ def main():
     parser.add_argument("--port", type=int, default=5580, help="First even emulator port")
     parser.add_argument("--out", type=Path, default=Path("tmp/docs-artifacts/android-first-frame"))
     parser.add_argument("--egl-control", type=Path, help="Optional standalone EGL probe APK built from scripts/android-first-frame")
+    parser.add_argument("--gles-layer", type=Path, help="Sample GLES framebuffers on a dedicated read-only userdebug AVD")
+    parser.add_argument("--ordinary-scene", action="store_true", help="Expect a fixture without animation callbacks")
+    parser.add_argument("--display-size", default="720x1280", help="Physical display override in WIDTHxHEIGHT")
+    parser.add_argument("--rotation", type=int, choices=range(4), help="Force the display to this rotation")
     parser.add_argument("--mode", choices=MODES, action="append", required=True)
     args = parser.parse_args()
     if args.port < 5554 or args.port % 2 or args.port + 2 * (len(args.mode) - 1) > 5682:
