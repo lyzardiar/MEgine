@@ -22,6 +22,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod inspector_capture;
 mod lighting_matrix;
 mod noise;
+mod narrow;
 #[path = "headless_particles_2d_collision.rs"]
 mod collision;
 mod subemitters;
@@ -88,7 +89,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-particles-2d-subemitters") {
         return Some(subemitters::run_requested(args, index));
     }
-    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise"))?;
+    let index = args.iter().position(|arg| matches!(arg.as_str(), "--verify-particles-2d" | "--verify-particle-lighting-2d" | "--verify-particles-2d-collision" | "--verify-particles-2d-noise" | "--verify-particles-2d-narrow"))?;
     let flag = &args[index];
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{flag} requires --nographics"))?;
@@ -97,6 +98,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
             "--verify-particle-lighting-2d" => lighting_matrix::run,
             "--verify-particles-2d-collision" => collision::run,
             "--verify-particles-2d-noise" => noise::run,
+            "--verify-particles-2d-narrow" => narrow::run,
             _ => verify,
         };
         std::thread::Builder::new().name("particles-2d-verification".into()).stack_size(8 * 1024 * 1024)
@@ -108,7 +110,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
 
 fn require(condition: bool, message: impl Into<String>) -> Result { if condition { Ok(()) } else { Err(message.into().into()) } }
 
-fn verify(output: &Path) -> Result {
+fn evidence_dir(output: &Path) -> Result<PathBuf> {
     let root = std::env::current_dir()?;
     let evidence = root.join(EVIDENCE);
     let output = std::path::absolute(output)?;
@@ -118,6 +120,12 @@ fn verify(output: &Path) -> Result {
     let output = output.canonicalize()?;
     let evidence = evidence.canonicalize()?;
     require(output.starts_with(&evidence) && output != evidence, format!("output resolves outside {EVIDENCE}"))?;
+    Ok(output)
+}
+
+fn verify(output: &Path) -> Result {
+    let root = std::env::current_dir()?;
+    let output = evidence_dir(output)?;
     let project = output.join("project");
     fs::create_dir(&project)?;
     crate::headless_canvas::copy_fixture(&root.join(PACK).join("scenes"), &project.join(PACK).join("scenes"))?;

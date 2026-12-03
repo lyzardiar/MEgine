@@ -315,6 +315,28 @@ impl Editor {
         self.capture_tree_with_grayscale(tree, filename, false)
     }
 
+    /// Read back three passes of one prepared Scene, masking only named collider stroke nodes.
+    pub(crate) fn capture_scene_strokes(&mut self, mut tree: UiTree, expected_stroke: &str) -> Result<(me_render::ExtractedCamera, [image::RgbaImage; 3])> {
+        let Capture { gpu, target, compositor } = self.capture.as_mut().ok_or("Scene capture unavailable")?;
+        let paint = compositor.collect_ui_paint(&tree);
+        let (scene, _, _) = compositor.prepare_views(&mut self.app, &mut self.state, &paint);
+        let (scene, w, h) = scene.ok_or("Scene viewport unavailable")?;
+        let overlay = crate::overlay_cfg(&self.app, &self.state);
+        let ids: Vec<_> = tree.iter().filter(|(_, node)| node.name == expected_stroke).map(|(id, _)| id).collect();
+        for id in ids { tree.get_mut(id).unwrap().style.fill_color = [0.0; 4]; }
+        let without_expected = compositor.collect_ui_paint(&tree);
+        let ids: Vec<_> = tree.iter().filter(|(_, node)| node.name == "scene_view::physics_outline"
+            || node.name.strip_prefix(crate::composite_scene::STROKE_PREFIX).is_some_and(|kind| kind != "legend")).map(|(id, _)| id).collect();
+        for id in ids { tree.get_mut(id).unwrap().style.fill_color = [0.0; 4]; }
+        let without_strokes = compositor.collect_ui_paint(&tree);
+        let mut render = |paint: &_| {
+            compositor.render_frame(&[(0, &scene, w, h)], overlay.clone(), false, paint, &target.view, self.size);
+            let rgba = target.readback_rgba8(gpu).map_err(|error| error.to_string())?;
+            image::RgbaImage::from_raw(self.size[0], self.size[1], rgba).ok_or_else(|| "unexpected Scene frame byte count".to_owned())
+        };
+        Ok((scene.camera.clone(), [render(&paint)?, render(&without_expected)?, render(&without_strokes)?]))
+    }
+
     pub(crate) fn capture_tree_with_grayscale(&mut self, tree: &UiTree, filename: &str, grayscale: bool) -> Result {
         let Some(Capture { gpu, target, compositor }) = &mut self.capture else { return Ok(()); };
         let paint = compositor.collect_ui_paint(tree);

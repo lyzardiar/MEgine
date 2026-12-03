@@ -132,6 +132,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         let frames = physics.synchronize(world, &mut events, false);
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
+            physics.apply_area_forces(world, dt);
             physics.run_simulation(world, dt, &mut events);
             physics.writeback(world);
             physics.fixed_steps += 1;
