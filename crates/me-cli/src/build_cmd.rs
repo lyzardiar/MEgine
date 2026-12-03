@@ -1,6 +1,6 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
-use crate::{audio_assets, cook::{CookSummary, RuleTileVariantDependency}};
+use crate::{audio_assets, audio_mixer_pack::AudioMixerPack, cook::{CookSummary, RuleTileVariantDependency}};
 use crate::sprite_normals::SpritePayload;
 use crate::package_scenes::{PackageScenes, is_scene};
 use crate::font_pack::{FontPack, is_loose_font};
@@ -9,6 +9,7 @@ use me_app::App;
 use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAtlasCatalog, is_script_asset};
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
+use me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_scene::{SceneName, capture_scene_snapshot};
 use me_script::generate_sdk_dts;
@@ -37,6 +38,8 @@ struct BuildManifest<'a> {
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
     font_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_mixer_hash: Option<String>,
 }
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
@@ -133,16 +136,16 @@ impl From<BuildError> for String {
 }
 
 /// Cook a project and assemble a standalone runnable Player directory.
-pub fn build_project(project_dir: &Path, out_dir: &Path) -> Result<(CookSummary, PathBuf), BuildError> {
+pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
-    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes))?)
+    Ok(stage_package(out_dir, |stage| publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer))?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -183,6 +186,9 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
     payload.stage(project_dir, out_dir, &summary)?;
     fonts.stage(out_dir)?;
+    mixer.stage(out_dir).map_err(|error| format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"))?;
+    let mixer_path = out_dir.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let audio_mixer_hash = mixer_path.is_file().then(|| hash_payload_file(&mixer_path)).transpose()?;
     let variant_sources: BTreeSet<_> = summary.rule_tile_variant_dependencies.iter().flat_map(|variant| {
         [variant.variant_path.as_str(), variant.base_path.as_str()].into_iter().chain(variant.sprites.iter().map(|dep| dep.sprite_path.as_str()))
     }).collect();
@@ -242,6 +248,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
         font_payload: fonts.payload_hashes(),
+        audio_mixer_hash,
     };
     let manifest_path = out_dir.join("build-manifest.ron");
     let ron_str = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
@@ -316,7 +323,7 @@ mod script_package_tests {
             startup_scene: "{scene}", script_entry: "{entry}",
         )"#)).unwrap();
 
-        build_project(&project, &package).unwrap();
+        build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).unwrap();
         let packaged = me_project::Project::open(&package).unwrap();
         assert_eq!(packaged.manifest.script_entry, entry);
         assert_eq!(std::fs::read(package.join(entry)).unwrap(), std::fs::read(project.join(entry)).unwrap());
