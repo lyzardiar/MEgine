@@ -2260,6 +2260,7 @@ dependencies = [
  "getrandom",
  "libc",
  "me-base",
+ "rkyv",
  "ron",
  "semver",
  "serde",
