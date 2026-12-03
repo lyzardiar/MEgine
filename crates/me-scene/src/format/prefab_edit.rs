@@ -1,6 +1,6 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
-use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, lod_group, snapshot_record, spawn::materialize_mesh};
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, composite_2d, lod_group, snapshot_record, spawn::materialize_mesh};
 use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
@@ -99,6 +99,10 @@ pub(crate) fn apply_record_patch(
     }
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
+    }
+    component!(composite_collider_2d);
+    if before.composite_member_2d != after.composite_member_2d {
+        put(&mut owner, after.composite_member_2d.map(|member| composite_2d::resolve(member, stable, |id| id)));
     }
     if before.lod_group != after.lod_group {
         put(&mut owner, after.lod_group.as_ref().map(|group| lod_group::resolve(group, stable, |id| id)));

@@ -195,7 +195,7 @@ fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
         let mut outside = None;
         map_references(record, |reference, id, missing| {
             let selected = reference == key.as_str() || key.is_variant_presence() && reference.strip_prefix(key.as_str()).is_some_and(|suffix| suffix.starts_with('.'));
-            let allowed = if missing { reference == crate::format::lod_group::LEVELS } else { ids.contains(&id) };
+            let allowed = if missing { matches!(reference, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) } else { ids.contains(&id) };
             if selected && !allowed { outside = Some(id); }
             Some((id, missing))
         });
@@ -228,6 +228,9 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         key if crate::particle_references::is_slot(key) => value.decode::<Option<me_vfx::ParticleSubEmitterSlot2D>>()?.map(|slot| {
             (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))
         }),
+        crate::format::composite_2d::GROUP_FIELD => match value.decode()? {
+            me_physics::SerializedBodyBinding::Entity(id) => Some((id, false)), _ => None,
+        },
         crate::format::lod_group::LEVELS => {
             let levels: Vec<crate::SerializedLodLevel> = value.decode()?;
             levels.into_iter().flat_map(|level| level.members).find_map(|member| match member {

@@ -64,7 +64,7 @@ pub use format::{
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
+    SerializedCompositeMember2D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
     SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,

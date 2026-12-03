@@ -116,7 +116,7 @@ pub(in crate::format) fn decode_bin_v41(payload: &[u8]) -> Result<SceneAsset, Sc
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
-                lod_group: None,
+                lod_group: None, composite_collider_2d: None, composite_member_2d: None,
         }).collect(),
     })
 }
