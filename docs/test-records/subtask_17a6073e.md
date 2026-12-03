@@ -40,5 +40,6 @@ crew-build -- python scripts/verify-canvas-rect-mask-softness.py --editor <Edito
 
 - `rustfmt --edition 2024 --config skip_children=true --emit stdout --quiet <变更的 Rust 文件>` 与 `python scripts/check-arch.py` 退出 0。
 - 包级快检为 `cargo check --locked --offline -p me-player --message-format=short` 与 `cargo check --locked --offline -p me-editor --message-format=short`。离屏烟测复用同一共享 target，以 `cargo run --locked --offline -q -p <me-player 或 me-editor> --bin <宿主> --message-format=short -- <上述宿主参数>` 启动。
+- Player 首次快检退出 1，`observe.rs` 的投影坐标闭包错误为 E0282。已补充 `[f32; 2]` 参数类型并排队复查。
 - MS-06 Inspector 作者事务复用 [task_b65fc31b 记录](task_b65fc31b.md) 的 61 条作者观测和报告指纹。候选需补齐完整作者像素回放与双端 Release 矩阵。
 - 本地快速取证目录为 `tmp/docs-artifacts/canvas-rect-mask-softness/subtask_17a6073e/`。

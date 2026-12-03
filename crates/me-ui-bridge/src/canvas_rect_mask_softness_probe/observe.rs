@@ -86,7 +86,7 @@ impl Replay {
             CanvasRenderMode::WorldSpace => "world",
         };
         let origin = root.projection.unproject(Vec2::ZERO).ok_or("cannot unproject target origin")?.0;
-        let canonical = |[x, y]| if perspective { [x, y] } else { [x - origin.x, origin.y - y] };
+        let canonical = |[x, y]: [f32; 2]| if perspective { [x, y] } else { [x - origin.x, origin.y - y] };
         let masks = mask_chain(world, frame, node)?;
         let clip_rect = |rect: CanvasRect| {
             let a = canonical(rect.min);
