@@ -184,6 +184,7 @@ impl CanvasPreview {
             state.tile_brush.cancel("Scene view closed");
             state.tile_brush.pointer_left();
         }
+        tile_brush::sync_scene_cell(state, app, &self.tiles);
         if !scenes.iter().flatten().any(|scene| scene.is_some()) {
             self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
             return;

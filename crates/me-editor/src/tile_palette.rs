@@ -137,7 +137,7 @@ pub(crate) fn reset_scene(state: &mut EditorState) {
 
 pub(crate) fn rule_play_brush(state: &EditorState) -> Option<(Entity, TileRef, TileTool)> {
     let reference = state.tile_palette.chosen.as_ref()?;
-    if !crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path)) { return None; }
+    if !assets::variant_path(&reference.tile_path) && !crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path)) { return None; }
     Some((state.tile_palette.target.get()?, reference.clone(), state.tile_palette.active_tool()?))
 }
 
@@ -158,8 +158,8 @@ pub(crate) use assets::{cancel_create_for_play, ping as ping_path, reveal as rev
 
 pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
     let from_scene = state.focus_panel == FocusPanel::Scene;
-    state.tile_brush.set_tile(reference.clone());
-    state.tile_palette.chosen = reference;
+    let reference = reference.map(|reference| assets::published_reference(state, &reference));
+    set_selected(state, reference);
     if diagnose(state) && from_scene {
         open(state);
         state.focus_panel = FocusPanel::Scene;
@@ -171,8 +171,15 @@ pub(crate) fn refresh_selected(state: &mut EditorState) {
     let mut catalog = state.tile_palette.catalog.borrow_mut();
     catalog.update(state);
     state.tile_palette.reported_errors.retain(|_, (reference, _)| catalog.details(reference).error.is_some());
+    let reference = state.tile_palette.chosen.as_ref().map(|reference| catalog.reference(reference));
     drop(catalog);
+    if state.tile_palette.chosen != reference { set_selected(state, reference); }
     diagnose(state);
+}
+
+fn set_selected(state: &mut EditorState, reference: Option<TileRef>) {
+    state.tile_brush.set_tile(reference.clone());
+    state.tile_palette.chosen = reference;
 }
 
 pub(crate) fn escape(state: &mut EditorState) -> bool {
@@ -204,10 +211,12 @@ fn diagnose(state: &mut EditorState) -> bool {
     };
     let Some(error) = error else { state.tile_palette.reported_errors.remove(&reference.tile_guid); return false; };
     if state.tile_palette.reported_errors.get(&reference.tile_guid).is_none_or(|(_, previous)| *previous != error) {
+        let variant = assets::variant_path(&reference.tile_path);
         let rule = crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
-        let message = format!("{} {} · {} · {error}", if rule { "RuleTile" } else { "Tile" }, reference.tile_guid, reference.tile_path);
+        let kind = if variant { "RuleTileVariant" } else if rule { "RuleTile" } else { "Tile" };
+        let message = format!("{kind} {} · {} · {error}", reference.tile_guid, reference.tile_path);
         state.tile_palette.reported_errors.insert(reference.tile_guid, (reference, error));
-        if rule { state.status_message = message; } else { state.log("WARN", message); }
+        if rule || variant { state.status_message = message; } else { state.log("WARN", message); }
     }
     true
 }
@@ -421,7 +430,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.focus_panel = FocusPanel::Project;
         }
         "TileOpenAtlasBtn" if state.focus_panel != FocusPanel::TilePalette => return false,
-        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "TileOpenAtlasBtn" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" | "TilePaletteEditTileBtn" => {
+        "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "TileOpenAtlasBtn" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" | "TilePaletteEditTileBtn" | "TilePaletteInspectVariantBtn" => {
             let Some(reference) = &state.tile_palette.chosen else { return true };
             let path = {
                 let mut catalog = state.tile_palette.catalog.borrow_mut();
@@ -431,7 +440,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             };
             if let Some(path) = path {
                 if name == "TilePaletteEditRulesBtn" { crate::rule_tile_actions::edit_rules(state, path); return true; }
-                if name == "TilePaletteEditTileBtn" { assets::edit_tile(state, path); return true; }
+                if matches!(name, "TilePaletteEditTileBtn" | "TilePaletteInspectVariantBtn") { assets::edit_tile(state, path); return true; }
                 assets::ping(state, path);
                 if name == "TilePaletteReimport" && !state.is_playing {
                     state.reimport_selected_asset();
