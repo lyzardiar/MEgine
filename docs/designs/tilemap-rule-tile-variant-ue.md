@@ -47,6 +47,6 @@
 
 ### RV-UE-02 真实删除与恢复补验
 
-Windows x64 Release `fff4dcb` 上，真实删除基础文件及其 sidecar 后，Inspector 仍显示原路径和完整 GUID，显示文件或 sidecar 缺失的原因，`Change Base…` 可用，`Locate Base` 灰显。写回原文件和原 sidecar 后，错误消失，`Locate Base` 恢复可用，默认槽重新显示白色基础切片和紫色覆盖。两张 Inspector 原帧分别从冻结 Editor 离屏启动后获取。
+使用 `task_8ed23bd5` 交接的冻结 Windows x64 Release Editor，真实删除及恢复两态的同会话视觉复审通过。两张 `880×640` 原帧中 V 保持选中，`200 px` Inspector 可读到原路径及完整 GUID。删除后显示文件或 sidecar 缺失的原因，`Change Base…` 可用，`Locate Base` 灰显。恢复原文件及原 sidecar 后，Inspector 错误消失，定位重新可用，默认槽重新显示白色基础切片和紫色覆盖。
 
-同一 RV-05 回放会话中，删除与恢复分别为发布代次 3／固定步 2 和代次 4／固定步 3。Game 的 `(160,96)` 从洋红占位恢复到规则 10 的橙色覆盖，两个 MergedRects 碰撞块由移除恢复为已发布，恢复 Game 与合法初态逐像素一致。冻结版 RV-05 的两个检查点均未输出 Inspector，故 RV-UE-02 的双态同代际视觉验收未通过。补验任务为 `task_07bf0626`，原帧与复现参数见主工作区 `tmp/docs-artifacts/tilemap-rule-tile-variant/task_07bf0626/run-01/audit.json`。
+同一 RV-05 回放会话中，Inspector 与 Game 分别配对在删除代次 3／固定步 2 和恢复代次 4／固定步 3，整窗抓帧未推进固定步。Game 的 `(160,96)` 从洋红占位恢复到规则 10 的橙色覆盖，两块 MergedRects 碰撞从移除恢复为已发布。两态 Game 分别与 `fff4dcb` 对应检查点逐像素一致。原帧、对账及复现参数见主工作区 `tmp/docs-artifacts/tilemap-rule-tile-variant/task_07bf0626/run-02/visual-audit.json`；`run-01/audit.json` 保留旧候选的独立 Inspector 对照与同会话 Game／碰撞回执。
