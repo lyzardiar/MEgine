@@ -19,7 +19,8 @@
 | `cargo check -q -p me-scene --message-format=short` | 第二次检查发现 `GridV9` 在 v31 的导入误限于测试，历史迁移也需要常规构建的序列化实现，报 `E0425`、`E0277`。两处已修复并重新排队 | 101 |
 | `cargo check -q -p me-scene --message-format=short` | 归档适配修复后的单包快检已进入受管构建队列 | 待返回 |
 | `cargo test -q -p me-ecs --lib isometric --message-format=short` | 2 通过，0 失败。覆盖 A1 正负格、斜边、共顶点、非单位 TRS、镜像及块包络 | 0 |
-| `cargo test -q -p me-scene --lib isometric --message-format=short` | v49/v50、旧 RON 缺省值、跨块坡面、碰撞模式和矩形／等距各 511 种轮廓占用组合 | 待返回 |
+| `cargo test -q -p me-scene --lib isometric --message-format=short` | 测试编译发现 v42 历史 RON 夹具要求 `GridV9` 实现 `serde::Deserialize`，报 `E0277`。已补齐夹具反序列化及矩形缺省值 | 101 |
+| `cargo test -q -p me-scene --lib isometric --message-format=short` | 修复后已重新排队。覆盖 v49/v50、旧 RON 缺省值、跨块坡面、碰撞模式和矩形／等距各 511 种轮廓占用组合 | 待返回 |
 | `cargo test -q -p me-render --lib isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move --message-format=short` | 无头渲染顺序、Draw 数、高立面裁剪、相机移动缓存和非法尺寸恢复 | 待返回 |
 
 ## 待批次验证
