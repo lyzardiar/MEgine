@@ -1,6 +1,6 @@
 //! Scene-only particle preview strip in the existing editor palette.
 
-use super::{MAX_FRAME, ParticlePreview, Playback, input::{Control, ROOT, TITLE}, scene};
+use super::{MAX_FRAME, ParticlePreview, Playback, input::{Control, ROOT, TITLE}};
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -8,100 +8,13 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 #[path = "particle_preview_ui/wrap.rs"]
 mod wrap;
 use wrap::wrap;
+#[path = "particle_preview_ui/layout.rs"]
+mod layout;
+use layout::{Density, Layout, Spacing};
 
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 23.0;
 const LINE: f32 = 17.0;
-
-#[derive(Clone, Copy)]
-struct Spacing { pad_y: f32, gap: f32, line: f32 }
-
-impl Spacing {
-    const STANDARD: Self = Self { pad_y: MARGIN, gap: 3.0, line: LINE };
-    const COMPACT: Self = Self { pad_y: 4.0, gap: 0.0, line: 15.0 };
-
-    fn height(self, lines: usize) -> f32 {
-        2.0 * self.pad_y + 3.0 * ROW + lines as f32 * self.line + (2 + lines) as f32 * self.gap
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Density { Wide, Icons, Docked }
-
-impl Density {
-    fn at(width: f32) -> Self {
-        if width >= 300.0 { Self::Wide } else if width >= 260.0 { Self::Icons } else { Self::Docked }
-    }
-}
-
-struct Layout {
-    density: Density,
-    width: f32,
-    height: f32,
-    docked: bool,
-    spacing: Spacing,
-    status: Vec<String>,
-    diagnostics: Vec<String>,
-    counts: Vec<String>,
-    details: Vec<String>,
-    frames: Vec<String>,
-    frame_color: [f32; 4],
-}
-
-impl Layout {
-    fn new(state: &EditorState, scene_width: f32, available_height: f32) -> Option<Self> {
-        let preview = &state.particle_preview;
-        let target = preview.target.as_ref()?;
-        let density = Density::at(scene_width);
-        let width = match density {
-            Density::Wide => (scene_width - 2.0 * MARGIN).min(378.0),
-            Density::Icons => scene_width - 2.0 * MARGIN,
-            Density::Docked => scene_width,
-        };
-        let inner = (width - 2.0 * MARGIN).max(1.0);
-        let frame = preview.frame();
-        let playback = match preview.playback() {
-            Playback::Ready if target.error.is_some() => format!("Unavailable · F{frame}"),
-            Playback::Ready => format!("Ready · F{frame}"),
-            Playback::Playing => format!("Playing · F{frame}"),
-            Playback::Paused => format!("Paused · F{frame}"),
-            Playback::Finished => format!("Finished · F{frame}"),
-            Playback::Seeking(target) => format!("F{frame} · Seeking F{target}"),
-            Playback::Suspended => "Scene Preview suspended · Use main toolbar".into(),
-        };
-        let ms = frame as f64 * target.dt * 1000.0;
-        let status = wrap(&format!("{playback} · {ms:.1} ms"), inner);
-        let issue = target.error.as_deref().map(str::to_owned).or_else(|| preview.feedback.map(str::to_owned))
-            .or_else(|| preview.completed.as_ref().and_then(|completed| scene::diagnostic(&completed.simulation)).map(ToString::to_string));
-        let diagnostics = issue.as_ref().map_or_else(Vec::new, |issue| wrap(&format!("!  {issue}"), inner));
-        let stats = preview.stats();
-        let seed = preview.seed().map_or("—".into(), |seed| seed.to_string());
-        let counts = if density != Density::Docked || preview.input.details_open {
-            wrap(&format!("Seed {seed} · Alive {}/{} · Dropped {}", stats.alive, target.config.max_particles, stats.dropped_capacity), inner)
-        } else { Vec::new() };
-        let mut details = if preview.input.details_open {
-            wrap(&format!("Requested {} · Spawned {} · Expired {}", stats.requested, stats.spawned, stats.expired), inner)
-        } else { Vec::new() };
-        if target.config.collision.enabled && (density != Density::Docked || preview.input.details_open) {
-            let c = stats.collision;
-            details.extend(wrap(&format!("Queries {}/{} · Hits {}/{} · Killed {}/{} · Skipped {}/{} · Clamped {}/{}",
-                c.step_queries_used, target.config.collision.max_queries_per_step, c.step_collided_hits, c.collided_hits,
-                c.step_killed_collision, c.killed_collision, c.step_budget_skipped_particles, c.budget_skipped_particles,
-                c.step_budget_clamped_substeps, c.budget_clamped_substeps), inner));
-            if preview.input.details_open && let Some(hit) = c.last_hit {
-                details.extend(wrap(&format!("Last Hit #{} · ({:.4}, {:.4})", hit.particle_ordinal, hit.hit_point[0], hit.hit_point[1]), inner));
-            }
-        }
-        let (frames, missing) = preview.frame_readout(state).map_or_else(|| (Vec::new(), false), |(text, missing)| (wrap(&text, inner), missing));
-        let frame_color = if missing { pk::ERR } else { pk::TEXT };
-        let lines = status.len() + diagnostics.len() + counts.len() + details.len() + frames.len();
-        let standard_height = Spacing::STANDARD.height(lines);
-        let docked = density == Density::Docked || standard_height + 2.0 * MARGIN + 64.0 > available_height;
-        // The Scene keeps at least one pixel of canvas above its docked preview.
-        let spacing = if docked && standard_height + 1.0 > available_height { Spacing::COMPACT } else { Spacing::STANDARD };
-        Some(Self { density, width, height: spacing.height(lines), docked, spacing, status, diagnostics, counts, details, frames, frame_color })
-    }
-}
 
 /// Reserve the strip as a sibling of the viewport when it cannot safely float over the Scene.
 pub(crate) fn reserved_height(state: &EditorState, width: f32, available_height: f32) -> f32 {
@@ -119,28 +32,51 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
         width: Some(layout.width), height: Some(layout.height), direction: FlexDir::Column, flex_shrink: 0.0,
         pad: Some([MARGIN, pad_y, MARGIN, pad_y]), gap, fill_color: pk::FLOAT_BG, border_color: pk::FLOAT_BORDER, border_width: 1.0,
         corner_radius: if floating { 5.0 } else { 0.0 }, overlay: floating,
+        clip_children: layout.content_height > layout.height,
         absolute_pos: floating.then_some([width - layout.width - MARGIN, (viewport_height - layout.height - MARGIN).max(0.0)]),
         ..Default::default()
     });
     tree.add_child(if floating { viewport } else { pane }, root);
-    let name = &preview.target.as_ref().unwrap().name;
+    if preview.is_3d() && preview.suspended { lines(tree, root, "Status", &layout.status, pk::HI, line); return; }
+    let root = if layout.content_height > layout.height {
+        let offset = layout.scroll_offset(preview);
+        let content = tree.spawn("ParticlePreview::Content", WidgetKind::Panel, UiStyle {
+            width: Some(layout.width), height: Some(layout.content_height), direction: FlexDir::Column,
+            absolute_pos: Some([0.0, -offset]), pad: Some([MARGIN, pad_y, MARGIN, pad_y]), gap, ..Default::default()
+        });
+        tree.add_child(root, content);
+        content
+    } else { root };
+    let target = preview.target.as_ref().unwrap();
+    let name = &target.name;
+    let three_d = preview.is_3d();
     let header = row(tree, root, "Title");
-    let title = kit::text_grow(tree, TITLE, &format!("Particle Preview · {name}"), 11.0, pk::HI, FontKind::SansSemibold);
+    let heading = if three_d && layout.density == Density::Docked { "Particle Preview".into() }
+        else { format!("Particle Preview · {name} · {}", if three_d { "3D" } else { "2D" }) };
+    let title = kit::text_grow(tree, TITLE, &heading, 11.0, pk::HI, FontKind::SansSemibold);
     tree.add_child(header, title);
     let details = button(tree, state, Control::Details, Some(if preview.input.details_open { ic::CHEVRON_UP } else { ic::CHEVRON_DOWN }));
     tree.add_child(header, details);
 
+    if three_d && layout.density == Density::Docked {
+        let label = kit::text_grow(tree, "ParticlePreview::Emitter", &format!("{name} · 3D"), 11.0, pk::TEXT, FontKind::Sans);
+        tree.set_style(label, UiStyle { height: Some(line), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(label).unwrap().style });
+        tree.add_child(root, label);
+    }
     lines(tree, root, "Status", &layout.status, pk::HI, line);
 
     let controls = row(tree, root, "Controls");
     let icons = layout.density == Density::Icons;
     let play_icon = if preview.mode == Playback::Playing { ic::PAUSE } else { ic::PLAY };
-    for (control, glyph) in [(Control::Play, play_icon), (Control::Step, ic::ARROW_RIGHT), (Control::Restart, ic::ROTATE_CCW)] {
+    let actions = [(Control::Play, play_icon), (Control::Step, ic::ARROW_RIGHT), (Control::Restart, ic::ROTATE_CCW), (Control::Stop, ic::SQUARE)];
+    let mut controls = controls;
+    for (index, (control, glyph)) in actions.into_iter().take(if three_d { 4 } else { 3 }).enumerate() {
+        if three_d && layout.density == Density::Docked && index == 2 { controls = row(tree, root, "ControlsSecond"); }
         let id = button(tree, state, control, icons.then_some(glyph));
         tree.add_child(controls, id);
     }
 
-    if preview.target.as_ref().is_some_and(|target| target.config.collision.enabled) {
+    if target.config.two_d().is_some_and(|config| config.collision.enabled) {
         let contacts = button(tree, state, Control::Contacts, (layout.density != Density::Wide).then_some(ic::CROSSHAIR));
         if preview.input.contacts {
             let style = tree.get(contacts).unwrap().style;
@@ -156,9 +92,10 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     let end = kit::text(tree, "ParticlePreview::End", &format!("F{}", preview.axis_end), 11.0, pk::TEXT, FontKind::Sans, None);
     tree.add_child(slider_row, end);
 
-    if layout.density == Density::Wide {
+    let frame_row = if three_d { row(tree, root, "GoTo") } else { slider_row };
+    if three_d || layout.density == Density::Wide {
         let label = kit::text(tree, "ParticlePreview::GoToLabel", "Go to Step", 11.0, pk::TEXT, FontKind::Sans, None);
-        tree.add_child(slider_row, label);
+        tree.add_child(frame_row, label);
     }
     let frame_focused = preview.input.focus == Some(Control::Frame);
     let value = if frame_focused { preview.input.draft.clone() } else { format!("F{}", preview.frame().min(u64::from(MAX_FRAME))) };
@@ -171,16 +108,21 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     style.text_color = if Control::Frame.enabled(preview) { pk::HI } else { pk::MUTED };
     if frame_focused && preview.feedback.is_some() { style.border_color = pk::WARN; }
     tree.set_style(frame, style);
-    tree.add_child(slider_row, frame);
+    tree.add_child(frame_row, frame);
 
     lines(tree, root, "Counts", &layout.counts, pk::TEXT, line);
     lines(tree, root, "Details", &layout.details, pk::TEXT, line);
     lines(tree, root, "Frames", &layout.frames, layout.frame_color, line);
     lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN, line);
+    for &locator in &layout.locators {
+        let row = row(tree, root, locator.id());
+        let button = button(tree, state, locator, None);
+        tree.add_child(row, button);
+    }
 
     let hint = if state.hovered == TITLE { Some(name.as_str()) } else {
-        Control::ALL.into_iter().find(|control| state.hovered == control.id())
-            .or(preview.input.focus.filter(|control| matches!(control, Control::Frame | Control::Details) || icons && matches!(control, Control::Play | Control::Step | Control::Restart)))
+        Control::order(preview).iter().copied().find(|control| state.hovered == control.id())
+            .or(preview.input.focus.filter(|control| matches!(control, Control::Frame | Control::Details) || icons && matches!(control, Control::Play | Control::Step | Control::Restart | Control::Stop)))
             .filter(|control| icons || matches!(control, Control::Frame | Control::Details))
             .map(|control| control.label(preview))
     };
