@@ -73,8 +73,12 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str, rv05_only: bool) 
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let run_dir = output.join(format!("editor-authoring-{}-{nonce}", std::process::id()));
     fs::create_dir(&run_dir)?;
-    let inputs: Vec<_> = ["meproject.ron", "truth.json", "inputs.json", MAIN, SEAM, BASE, VARIANT, V2, ALTERNATE, SHEET].into_iter()
-        .map(|relative| input_fingerprint(&fixture, relative)).collect::<Result<_, _>>()?;
+    let inputs: Vec<_> = ["meproject.ron", "truth.json", "inputs.json", MAIN, SEAM, BASE, VARIANT, V2, ALTERNATE, SHEET].iter()
+        .map(|relative| {
+            let source = fixture.join(relative);
+            let meta = me_asset::AssetMeta::sidecar_path(&source);
+            input_fingerprint(relative, &source, &meta)
+        }).collect::<Result<_, Box<dyn std::error::Error>>>()?;
     let binary_hash = blake3::Hasher::new().update_reader(fs::File::open(exe)?)?.finalize().to_hex().to_string();
     let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
     let adapter = crate::gpu_label(&gpu);
@@ -113,15 +117,13 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str, rv05_only: bool) 
     Ok(())
 }
 
-fn input_fingerprint(root: &Path, relative: &str) -> Result<Value, Box<dyn std::error::Error>> {
-    let path = root.join(relative);
-    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+fn input_fingerprint(relative: &str, path: &Path, sidecar: &Path) -> Result<Value, Box<dyn std::error::Error>> {
     let read = |path: &Path| match fs::read(path) {
         Ok(bytes) => Ok(Some(blake3::hash(&bytes).to_hex().to_string())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("fingerprint {}: {error}", path.display())),
     };
-    let (asset, meta) = (read(&path)?, read(&sidecar)?);
+    let (asset, meta) = (read(path)?, read(sidecar)?);
     Ok(json!({"path":relative, "present":asset.is_some(), "blake3":asset, "sidecar_present":meta.is_some(), "sidecar_blake3":meta}))
 }
 

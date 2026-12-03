@@ -68,7 +68,8 @@ impl Replay {
     }
 
     fn rv05_stage(&mut self, name: &str, expected: &[Expect]) -> Result<Value, Box<dyn std::error::Error>> {
-        let base_input = input_fingerprint(self.driver.root(), BASE)?;
+        let base_path = self.driver.root().join(BASE);
+        let base_input = input_fingerprint(BASE, &base_path, &AssetMeta::sidecar_path(&base_path))?;
         self.steps.push(json!({"input_state":name, "base_input":base_input}));
         let image = self.frame(name, expected, false)?;
         let step = self.steps.last_mut().expect("Game checkpoint evidence");
