@@ -6,6 +6,7 @@
 - `crates/me-audio/src/` 实现 Kira 层级轨、逐样本快照增益与静音、源路由交叉淡化、孤儿回退和无设备推进。`crates/me-scene/src/audio.rs` 与 `crates/me-scene/src/format/` 持久化稳定路由与场景初始快照，读取 MSCENE51 和更早二进制归档。
 - `crates/me-script/src/host_api/audio_mixer.rs`、`host_api.js`、`sdk_behavior.d.ts` 与 `crates/me-scene/src/script_host.rs` 接入 QuickJS 音频事务。`crates/me-player/src/audio_capture.rs`、`audio_session.rs`、`args.rs`、`main.rs` 接入无窗口主总线 WAV 输出，使用 60 Hz 固定步。
 - 合流修复 `818ebde` 补齐共享运行时的快照名称／ID 查找与场景脚本接线，恢复早期归档生产读回校验的序列化能力，并在 `crates/me-editor/src/editor_audio_host.rs` 编辑既有音源时保留当前输出组。
+- `a5ebfb5` 补齐 v42 RON 测试夹具使用的旧音源反序列化派生。
 
 ## 验证记录
 
@@ -17,7 +18,9 @@
 | 重试 `cargo check -q -p me-editor --locked --message-format=short` | 通过，1 条未使用字段警告 | 0 |
 | 首次 `cargo test --locked -q -p me-scene --lib audio_scene_ -- --test-threads=1` | v42 RON 测试夹具缺少旧音源的 Serde 反序列化派生，已补测试专用派生 | 1 |
 | 第一次重试场景用例 | 编译链接到缺少 `ScriptAudioCommand` 与新宿主接口的 `me-script` 依赖元数据，当前源码已导出对应接口。再次触发当前工作树的脚本依赖编译 | 1 |
+| 第二次重试场景用例 | 3 通过、0 失败、321 过滤。覆盖音源作者事务、MSCENE51 与旧 RON 迁移、真实宿主对脚本音频操作的提交与回滚 | 0 |
 | 首次 `cargo test --locked -q -p me-player --bin me-player cooked_startup_captures_twelve_production_steps -- --test-threads=1` | 共享缓存输出目录和元数据缺失，`futures-core`、`cc`、`glam` 编译未完成，用例未运行 | 1 |
+| 重试 Player 采样用例 | 1 通过、0 失败、51 过滤。WAV 为 48 kHz 双声道 Float32，12 步 9,600 帧、76,844 字节。默认快照首帧为 `0.25 / 0.32`，切场景后覆盖快照首帧为 `0.50 / 0.10`，容差 `1e-5`。脚本回调和旧语音退役断言通过 | 0 |
 | `python scripts/check-arch.py` | 检查 25 个 crate，通过，38 条文件长度软限提示 | 0 |
 | `git diff --check origin/rewrite/v2...HEAD` | 合流差异检查通过 | 0 |
 | `git diff --cached --check` | 接线修复暂存差异检查通过 | 0 |
