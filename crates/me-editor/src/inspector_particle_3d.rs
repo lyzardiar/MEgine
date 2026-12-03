@@ -292,7 +292,7 @@ pub(crate) fn reveal_texture(state: &mut EditorState) {
 pub(crate) use fields::{finish, keep_text_focus};
 pub(crate) use ui::{attach, build, register_focus, reveal, scroll};
 
-pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
+pub(crate) fn captured_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
     if event == ElementState::Released && button == MouseButton::Left && fields::release(state, app) { return true; }
     if state.particle_3d_inspector.curve.is_some() {
         if event == ElementState::Released && button == MouseButton::Left {
@@ -313,6 +313,10 @@ pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &Ui
         }
         return true;
     }
+    false
+}
+
+pub(crate) fn pointer_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
     if event == ElementState::Pressed && button == MouseButton::Left && state.open_menu == OpenMenu::None {
         let hit = crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]);
         if ["EntityRow_", "HierRow_", "ProjItem_", "ProjDir_", "AssetRow_"].iter().any(|prefix| hit.starts_with(prefix))

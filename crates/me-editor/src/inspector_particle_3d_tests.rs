@@ -210,6 +210,22 @@ fn particle_3d_inspector_drag_rejection_cancel_and_dual_selector() {
     assert_eq!(editor.value().rate_per_second, 10.0);
     editor.key(KeyCode::KeyY);
     assert_eq!(editor.value().rate_per_second, 10.2);
+
+    editor.input.modifiers = winit::keyboard::ModifiersState::empty();
+    crate::particle_preview::sync(&mut editor.state, &mut editor.app, std::time::Instant::now());
+    let overlay = crate::particle_preview::input::ROOT;
+    let (tree, start) = editor.center("Particle3DField_rate_per_second");
+    let rect = find_rect(&tree, overlay).unwrap();
+    let end = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert!(crate::controls_ctx::region_at(&tree, end[0], end[1], &[overlay]).is_some());
+    let expected = 10.2 + ((end[0] - start[0]) as f64 / 3.0).round() * 0.01;
+    let before_release = editor.history();
+    editor.mouse(&tree, start, ElementState::Pressed);
+    editor.mouse(&tree, end, ElementState::Released);
+    assert!((f64::from(editor.value().rate_per_second) - expected).abs() < 0.0001);
+    assert_eq!(editor.history().0, before_release.0 + 1);
+    assert_eq!(editor.state.selected, Some(entity));
+    assert_eq!(editor.state.particle_preview.playback(), crate::particle_preview::Playback::Ready);
 }
 
 #[test]

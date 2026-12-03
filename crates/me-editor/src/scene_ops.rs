@@ -138,6 +138,7 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
+        self.particle_preview.reset_3d_context(app, self.selected);
         self.particle_preview.suspend();
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
@@ -367,6 +368,7 @@ impl EditorState {
         };
         if let Some(ref label) = res {
             self.scene_dirty = true;
+            self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
                 self.select_entity(Some(e), app);
@@ -393,6 +395,7 @@ impl EditorState {
         let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {
             self.scene_dirty = true;
+            self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard(self);

@@ -27,6 +27,8 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            self.particle_preview.reset_3d_context(app, self.selected);
+            self.particle_preview.reset_3d_context(app, entity);
             self.skin2d.brush.cancel();
             self.clear_lod_scene_preview();
             self.composite_scene.clear_authored_source();

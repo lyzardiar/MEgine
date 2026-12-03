@@ -126,6 +126,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }

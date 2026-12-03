@@ -14,6 +14,13 @@
 - `cargo check -p me-scene --message-format=short` 在事务模块拆分后执行，退出码 0。
 - `git diff --cached --check` 退出码 0，文档暂存区仅含本任务验证记录。
 
+## 父分支合并复验
+
+- 合入 `agentcrew/task_d1d442a6` 的 `0f1fd837255e4a151bc18286e0b96820a95fa418`。在 `crates/me-editor/src/controls.rs` 和 `controls/particle_input.rs` 协调 Inspector 指针捕获、Scene 时间轴和相机导航。`inspector_particle_3d.rs` 分开处理已捕获事件和普通字段点击。
+- `inspector_particle_3d_tests.rs` 覆盖从 Inspector 拖动数值到 Scene 播控区并松手。断言只新增一条作者历史，选中实体保持不变，Scene 预览保持 Ready。
+- `cargo test -q -p me-editor -- particle_3d_inspector p3d_preview --test-threads=1` 退出码 0，8 通过、0 失败、328 筛除。复用共享 `target/`，测试时临时注册 `inspector_particle_3d` 模块，正式注册由验收子单接入。
+- `python scripts/check-arch.py` 和 `git diff --cached --check` 均退出码 0。`controls.rs` 共 996 行。
+
 ## 批次待测
 
 - 集成 Scene 预览接口与验收子单的 `main.rs` 模块注册后，运行 `me-editor --nographics --verify-particles-3d <out>`。核对 P3D-04 的 Cook 和 Play／Stop 往返、Scene 与 Game 池隔离及 Scene 播控联动。原始输出存放在 `tmp/docs-artifacts/`。

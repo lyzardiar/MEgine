@@ -9,7 +9,7 @@ use me_vfx::ParticleCollisionTraceKind2D as Kind;
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, [width, height]: [f32; 2]) {
     let preview = &state.particle_preview;
     if !state.scene_is_2d || state.is_playing || !preview.input.contacts || state.tools.frame_dbg.frozen(0) { return; }
-    let Some(target) = preview.playable_target().filter(|target| target.config.collision.enabled
+    let Some(target) = preview.playable_target().filter(|target| target.config.two_d().is_some_and(|config| config.collision.enabled)
         && Some(target.entity) == state.selected && !state.hidden_entities.contains(&target.entity.to_bits())) else { return; };
     let Some(frame) = &preview.completed else { return; };
     let viewport = UiRect { x: 0.0, y: 0.0, width, height };
@@ -24,7 +24,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, [wi
     let mut line = |a, b, color, thickness| stroke_segment(tree, parent, viewport, [a, b], color, thickness, false);
     let mut cyan = pk::IC_CANVAS;
     cyan[3] = 0.55;
-    for particle in frame.simulation.motion_samples(scene::EMITTER) {
+    let Some(simulation) = frame.simulation.two_d() else { return };
+    for particle in simulation.motion_samples(scene::EMITTER) {
         if particle.radius <= 1e-5 { continue; }
         let point = |i| {
             let theta = i as f32 * std::f32::consts::TAU / 16.0;
@@ -36,7 +37,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, [wi
     }
     let z = target.pose.w_axis.z;
     let point = |position| project(position, z);
-    for trace in frame.simulation.collision_trace(scene::EMITTER) {
+    for trace in simulation.collision_trace(scene::EMITTER) {
         let Some(center) = point(trace.center) else { continue; };
         match trace.kind {
             Kind::BudgetSkipped => {
