@@ -7,6 +7,17 @@ WORKSPACE = Path(__file__).resolve().parents[3]
 EVIDENCE = WORKSPACE / 'tmp' / 'docs-artifacts' / 'tilemap-rule-tile-variant'
 CASES = ('legal', 'missing-orange', 'missing-base', 'wrong-base-guid', 'missing-blue', 'dormant-invalid', 'atlas-repage', 'atlas-missing-page')
 
+def io_path(path):
+    """Keep long cooked generation paths usable on Windows."""
+    if sys.platform != 'win32':
+        return path
+    name = str(path.absolute())
+    if name.startswith('\\\\?\\'):
+        return Path(name)
+    if name.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + name[2:])
+    return Path('\\\\?\\' + name)
+
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 def replace_one(path, old, new):
     data = path.read_text(encoding='utf-8-sig')
@@ -39,10 +50,13 @@ def main():
     if 'atlas-missing-page' in args.case and not args.page_relative: raise ValueError('--page-relative required for atlas-missing-page')
     out.mkdir(parents=True); results=[]
     for name in dict.fromkeys(args.case):
-        project=out/name/'project'; shutil.copytree(source,project)
+        display_project = out/name/'project'
+        project = io_path(display_project)
+        shutil.copytree(io_path(source), project)
         baseline=WORKSPACE/'assets/tilemap-rule-tile'
         if not baseline.is_dir(): raise FileNotFoundError(f'original RuleTile fixture missing: {baseline}')
         shutil.copytree(baseline,project/'assets/tilemap-rule-tile',dirs_exist_ok=True)
+        removed_page = None
         if name=='missing-orange': remove_slice(project,5)
         elif name=='missing-blue': remove_slice(project,2)
         elif name=='missing-base':
@@ -68,12 +82,18 @@ def main():
             Path(str(extra)+'.meta').write_text('(schema_version: 2, guid: ((122, 60, 250, 95, 134, 91, 91, 20, 177, 58, 75, 62, 216, 55, 205, 62)), importer: SpriteAtlas)\n',encoding='utf-8',newline='\n')
         elif name=='atlas-missing-page':
             rel=Path(args.page_relative)
-            if rel.is_absolute() or '..' in rel.parts: raise ValueError('page path must be project relative')
+            if not rel.is_relative_to(Path('Library/Cache/sprite-atlas')) or '..' in rel.parts or not re.fullmatch(r'page-.*\.mcook', rel.name):
+                raise ValueError('page path must be a project-relative cooked atlas page')
             page=(project/rel).resolve()
-            if not page.is_relative_to(project.resolve()) or not page.is_file(): raise ValueError('published page not found inside isolated project')
+            catalog=project/'Library/Cache/sprite-atlas/catalog.ron'
+            if not page.is_relative_to(project.resolve()) or not page.is_file() or not catalog.is_file():
+                raise ValueError('published atlas catalog and page required inside isolated project')
+            removed_page = {'path': rel.as_posix(), 'sha256': digest(page)}
             page.unlink()
         files={str(p.relative_to(project)).replace('\\','/'):digest(p) for p in sorted(project.rglob('*')) if p.is_file()}
-        results.append({'case':name,'project':str(project),'files_sha256':files})
+        row = {'case':name,'project':str(display_project),'files_sha256':files}
+        if removed_page is not None: row['removed_page'] = removed_page
+        results.append(row)
     (out/'cases.json').write_text(json.dumps(results,indent=2)+'\n',encoding='utf-8'); print('isolated cases',len(results)); return 0
 if __name__=='__main__':
     try: sys.exit(main())

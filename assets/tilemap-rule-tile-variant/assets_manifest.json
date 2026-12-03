@@ -96,9 +96,7 @@
       "sidecar": "assets/Tiles/V2.ruletilevariant.ron.meta",
       "asset_sha256": "91c08d7036be8ef08f4803d5cc7dc962ba3a32a2c5c449a6880eaf9cd7e2766a",
       "sidecar_sha256": "cd5ed24b42f1a923a312388f4f1e770a1e17f071a0cf6acb80abfca8adb0e269"
-    }
-  ],
-  "external_required": [
+    },
     {
       "asset": "assets/Textures/VariantSwatches.png",
       "sidecar": "assets/Textures/VariantSwatches.png.meta",
@@ -112,12 +110,16 @@
         6,
         7,
         8
-      ]
+      ],
+      "asset_sha256": "bca96a99bda550d0244279f4c3088eed42ed1cc2954952119f2155d8a36c9b4f",
+      "sidecar_sha256": "cc389b218f1a032f5afc87179effbf37e13b78467e5045d778f5e5a6824cefd1"
     },
     {
       "asset": "assets/Atlases/VariantSwatches.spriteatlas.ron",
       "sidecar": "assets/Atlases/VariantSwatches.spriteatlas.ron.meta",
-      "guid": "supplied by atlas task"
+      "guid": "5343f1b2-6734-5845-9b49-f4048d454321",
+      "asset_sha256": "2bf1917de611c5bce53b65a9409816af6fb7dff27260c5259df0e46b0671ba64",
+      "sidecar_sha256": "fb95b97cafda509db6e1730d863d0594f691521de22d0744795fd5b27f3c508a"
     }
   ],
   "negative_cases": {
