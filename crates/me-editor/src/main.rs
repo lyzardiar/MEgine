@@ -109,6 +109,7 @@ mod mesh_inspector;
 mod modal_windows;
 mod panels;
 mod physics_2d;
+mod composite_scene;
 mod polygon_vertices;
 mod profiler_panel;
 mod project_panel;

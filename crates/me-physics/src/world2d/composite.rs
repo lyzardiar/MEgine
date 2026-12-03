@@ -62,6 +62,7 @@ pub(super) struct CompositeState {
     groups: HashMap<Entity, GroupEntry>,
     members: HashMap<Entity, CompositeMemberStatus2D>,
     next_generation: u64,
+    publication: u64,
     // Their query ownership is already gone. Settle overlaps after narrow phase,
     // when a replacement in the same logical entity pair can also be observed.
     pub retired: HashSet<ColliderHandle>,
@@ -72,12 +73,19 @@ impl CompositeState {
 }
 
 impl PhysicsWorld2D {
+    /// Sequence shared by the published rings, member states and group issues of this physics world.
+    pub fn composite_publication(&self) -> u64 { self.composites.publication }
+
     pub fn composite_snapshot(&self, group: Entity) -> Option<&CompositeSnapshot2D> {
         self.composites.groups.get(&group)?.snapshot.as_ref()
     }
 
     pub fn composite_member_status(&self, member: Entity) -> Option<CompositeMemberStatus2D> {
         self.composites.members.get(&member).copied()
+    }
+
+    pub fn composite_members(&self) -> impl Iterator<Item = (Entity, CompositeMemberStatus2D)> + '_ {
+        self.composites.members.iter().map(|(&entity, &status)| (entity, status))
     }
 
     pub fn composite_group_issue(&self, group: Entity) -> Option<CompositeIssue2D> {
@@ -91,7 +99,20 @@ impl PhysicsWorld2D {
             .collect()
     }
 
-    pub(super) fn sync_composites(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, events: &mut PhysicsEvents2D) {
+    /// Geometry and world pose of the actually registered standalone Collider2D slot.
+    pub fn independent_collider_2d(&self, entity: Entity) -> Option<EffectiveCollider2D> {
+        use crate::colliders2d::Geometry;
+        let binding = self.entity_to_colliders.get(&entity)?.get(&ColliderSlot::Single)?;
+        let pose = self.collider_set.get(binding.handle)?.position();
+        let shape = match &binding.spec.geometry {
+            Geometry::Single(shape) => shape.clone(),
+            Geometry::Polygon(polygon) => ColliderShape2D::Polygon { vertices: polygon.outline_vertices().collect() },
+            Geometry::Chunk { .. } => return None,
+        };
+        Some(EffectiveCollider2D { shape, center: pose.translation, angle: pose.rotation.angle() })
+    }
+
+    pub(super) fn sync_composites(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, events: &mut PhysicsEvents2D, repair_bindings: bool) {
         let mut group_query = world.query::<(Entity, &CompositeCollider2D)>();
         let mut groups: Vec<_> = group_query.iter(world).map(|(entity, config)| (entity, *config, group_issue(world, hierarchy, entity, *config))).collect();
         groups.sort_by_key(|(entity, _, _)| record_order(world, *entity));
@@ -112,7 +133,7 @@ impl PhysicsWorld2D {
                 }
                 RuntimeBodyBinding::Entity { entity, stable_id } => {
                     if world.get::<CompositeCollider2D>(entity).is_none() || world.get::<SceneRecordId>(entity).is_some_and(|id| id.0 != stable_id) {
-                        world.get_mut::<CompositeMember2D>(member).unwrap().group = RuntimeBodyBinding::Missing(stable_id);
+                        if repair_bindings { world.get_mut::<CompositeMember2D>(member).unwrap().group = RuntimeBodyBinding::Missing(stable_id); }
                         statuses.insert(member, fallback(None, CompositeIssue2D::MissingGroup(stable_id)));
                         continue;
                     }
@@ -158,6 +179,7 @@ impl PhysicsWorld2D {
             }
         }
         self.composites.members = statuses;
+        self.composites.publication += 1;
     }
 
     fn composite_source(&mut self, world: &World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, member: Entity) -> Result<EffectiveCollider2D, CompositeIssue2D> {

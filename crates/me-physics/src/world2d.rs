@@ -424,8 +424,8 @@ impl PhysicsWorld2D {
         Some((Arc::clone(self.polygon_cache.get(&entity)?.result.as_ref().ok()?), mapping?.scaled_offset()))
     }
 
-    fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D) -> Vec<(Entity, TransformFrame)> {
-        self.apply_settings(*world.resource::<PhysicsSettings2D>());
+    fn synchronize(&mut self, world: &mut World, events: &mut PhysicsEvents2D, preview: bool) -> Vec<(Entity, TransformFrame)> {
+        self.apply_settings(world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default());
         let mut hierarchy = HashMap::new();
         let mut frames = Vec::new();
         let mut active = HashSet::new();
@@ -462,8 +462,8 @@ impl PhysicsWorld2D {
                 self.sync_polygon(entity, node.matrix, collider, true);
             }
         }
-        let pending_joints = self.prepare_joints(world, &mut hierarchy);
-        self.sync_composites(world, &mut hierarchy, events);
+        let pending_joints = (!preview).then(|| self.prepare_joints(world, &mut hierarchy));
+        self.sync_composites(world, &mut hierarchy, events, !preview);
         self.cleanup(world, &active, events);
         for &(entity, frame) in &frames {
             let handle = self.sync_body(world, entity, world.get::<RigidBody2D>(entity).copied(), frame, events);
@@ -483,7 +483,7 @@ impl PhysicsWorld2D {
             if !retain { self.overlaps.remove_collider(replacement.handle, world, &self.orders, events); }
             retain
         });
-        self.sync_joints(pending_joints, events);
+        if let Some(pending_joints) = pending_joints { self.sync_joints(pending_joints, events); }
         frames
     }
 
