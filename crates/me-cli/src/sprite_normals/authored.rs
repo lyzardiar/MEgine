@@ -56,6 +56,11 @@ impl AuthoredSprites {
                     drivers.push(player.driver.clone());
                 }
                 authored.collect_particle(project, sprites, path, record)?;
+                if let Some(particle) = &record.particle_system_3d {
+                    particle.validate().map_err(|error| context("ParticleSystem3D", error.to_string()))?;
+                    authored.collect_reference(sprites, particle.sprite_guid, &particle.sprite_path, particle.sprite_slice_id, true)
+                        .map_err(|error| context("ParticleSystem3D", error))?;
+                }
                 if let Some(dropdown) = &record.ui_dropdown {
                     for (index, option) in dropdown.options.iter().enumerate() {
                         authored.collect_reference(sprites, option.sprite_guid, &option.sprite_path, option.sprite_slice_id, false)
