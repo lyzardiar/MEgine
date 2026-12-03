@@ -150,14 +150,24 @@ pub(crate) fn is_field(id: &str) -> bool {
     standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit") || id.starts_with("Input_InputEvent")
 }
 fn number(text: &str) -> Option<f32> { text.trim().parse::<f32>().ok().filter(|n| n.is_finite()) }
+fn softness_number(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if digits.is_empty() { return None; }
+    let value = digits.bytes().try_fold(0_u32, |value, digit| {
+        digit.is_ascii_digit().then(|| (value * 10 + u32::from(digit - b'0')).min(1024))
+    })?;
+    Some(if text.starts_with('-') { 0 } else { value })
+}
+
 pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
     if standard::is_field(id) { return standard::valid_draft(id, text); }
+    if SOFTNESS.contains(&id) { return softness_number(text).is_some(); }
     !is_field(id) || id == "Input_FieldInitialText" || id.starts_with("Input_InputEvent")
-        || if unsigned(id) { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
+        || if id == "Input_FieldCharLimit" { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
 }
-fn unsigned(id: &str) -> bool { SOFTNESS.contains(&id) || id == "Input_FieldCharLimit" }
 pub(crate) fn step(id: &str) -> Option<f32> {
-    if PADDING.contains(&id) || unsigned(id) || id == "Input_ScrollSensitivity" { Some(1.0) }
+    if PADDING.contains(&id) || SOFTNESS.contains(&id) || matches!(id, "Input_FieldCharLimit" | "Input_ScrollSensitivity") { Some(1.0) }
     else if id == "Input_ScrollDragThreshold" { Some(0.5) } else if NORM.contains(&id) { Some(0.01) } else { None }
 }
 pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
@@ -189,8 +199,9 @@ fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i Inpu
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
     if standard::edit_field(state, app, e, id, text) { return true; }
     if !is_field(id) { return false; }
+    if SOFTNESS.contains(&id) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
-        state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now()));
+        if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
         return true;
     }
     if let Some((label, edit, movement)) = field_change(&app.world, e, id, text) { apply(state, app, e, label, edit, movement); }
@@ -198,12 +209,18 @@ pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: 
 }
 
 fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'static str, Edit, Option<bool>)> {
+    if let Some(i) = SOFTNESS.iter().position(|&key| key == id) {
+        let mut mask = *world.get::<RectMask2D>(e)?;
+        let value = softness_number(text)?;
+        if mask.softness[i] == value { return None; }
+        mask.softness[i] = value;
+        return Some(("Edit Rect Mask 2D", Edit::RectMask2D(Some(mask)), None));
+    }
     let float = || number(text).unwrap_or_default();
     let int = |max| text.trim().parse::<i64>().unwrap_or_default().clamp(0, max) as u32;
     if let Some(mut mask) = world.get::<RectMask2D>(e).copied() {
         let old = mask;
         if let Some(i) = PADDING.iter().position(|&key| key == id) { mask.padding[i] = (float().clamp(-10000.0, 10000.0) * 10.0).round() / 10.0; }
-        if let Some(i) = SOFTNESS.iter().position(|&key| key == id) { mask.softness[i] = int(1024); }
         if old != mask { return Some(("Edit Rect Mask 2D", Edit::RectMask2D(Some(mask)), None)); }
     }
     if let Some(mut scroll) = world.get::<ScrollRect>(e).copied() {
@@ -343,17 +360,35 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 mod command;
 mod drag;
 pub(crate) use command::{first_content, handle, inspector_key};
-pub(crate) use drag::{FieldDrag, cancel_range_previews};
+pub(crate) use drag::{FieldDrag, ScalarDrag, cancel_range_previews, cancel_softness_preview};
 
 pub(crate) fn issue(error: CanvasBindingError) -> String {
     match error { CanvasBindingError::Missing(id) => format!("! Missing (Entity #{id})"), CanvasBindingError::Unassigned => "Unassigned".into(), _ => "Invalid binding".into() }
 }
 
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
+    if SOFTNESS.contains(&id) {
+        return !state.is_playing && state.inspected_entity() == Some(e)
+            && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();
+    }
     NORM.iter().position(|&field| field == id).is_none_or(|i| {
         state.canvas_controls.frame.borrow().as_ref().and_then(|frame| Geometry::measure(frame, world, e))
             .is_some_and(|g| g.math([true; 2], ScrollMovementType::Clamped).overflow()[i] > 0.0)
     })
+}
+
+pub(crate) fn softness_draft(state: &EditorState) -> Option<&str> {
+    state.numeric_field.as_deref().filter(|id| state.focused_input == FocusedInput::InspectorCanvas && SOFTNESS.contains(id))
+}
+
+pub(crate) fn cancel_softness_draft(state: &mut EditorState) -> bool {
+    if softness_draft(state).is_none() { return false; }
+    state.focused_input = FocusedInput::None;
+    state.numeric_field = None;
+    state.numeric_draft.clear();
+    state.canvas_replace_draft = false;
+    state.ime_preedit.clear();
+    true
 }
 
 pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &str) {

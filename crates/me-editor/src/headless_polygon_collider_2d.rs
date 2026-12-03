@@ -1,6 +1,6 @@
 //! Windowless replay of the production Scene editor and polygon runtime.
 
-mod replay;
+pub(crate) mod replay;
 mod runtime;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, write_json};

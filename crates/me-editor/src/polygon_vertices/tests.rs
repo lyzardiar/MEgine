@@ -31,7 +31,7 @@ impl Editor {
             width: Some(VIEW.width), height: Some(VIEW.height), clip_children: true, ..Default::default()
         });
         tree.set_root(root);
-        draw(&mut tree, root, &self.app, &self.state, [VIEW.width, VIEW.height]);
+        draw(&mut tree, root, &self.app, &self.state, [VIEW.width, VIEW.height], false);
         tree.compute_layout(VIEW.width, VIEW.height);
         crate::rect_tool_layout::finalize_strokes(&mut tree);
         tree

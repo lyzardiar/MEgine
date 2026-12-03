@@ -361,6 +361,96 @@ fn role_mismatch_does_not_publish_and_recovery_reports_are_serializable() {
     f.assert_before(&f.target(&a));
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires ME_HUB_PUBLICATION_PACKAGE and ME_HUB_ROLE_MISMATCH_PACKAGE from the frozen Windows fixtures"]
+fn windows_role_rollback_and_publication_with_short_sharing_locks() {
+    use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    fn release_soon(handle: File) -> thread::JoinHandle<()> {
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(90));
+            drop(handle);
+        })
+    }
+
+    struct MismatchWithLock(OpenPackage);
+    impl Package for MismatchWithLock {
+        fn preview(&self) -> &PackagePreview { self.0.preview() }
+        fn extract(&mut self, root: &Path, cancel: &AtomicBool, progress: impl FnMut(u64, u64)) -> Result<String> { self.0.extract(root, cancel, progress) }
+        fn verify_roles(&self, root: &Path, cancel: &AtomicBool) -> Result<()> {
+            let error = self.0.verify_roles(root, cancel).unwrap_err();
+            assert_eq!(error.code, "EngineIdentityMismatch", "{error}");
+            let file = error.path.as_ref().unwrap();
+            let handle = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(file).unwrap();
+            let blocked = fs::remove_file(file).unwrap_err();
+            assert_eq!(blocked.raw_os_error(), Some(32));
+            println!("blocked DeleteFileW {file:?}: {blocked}");
+            release_soon(handle);
+            Err(error)
+        }
+    }
+
+    let fixture_path = |name| PathBuf::from(std::env::var_os(name).unwrap());
+    let valid = fixture_path("ME_HUB_PUBLICATION_PACKAGE");
+    let mismatch = fixture_path("ME_HUB_ROLE_MISMATCH_PACKAGE");
+    let f = Fixture::new();
+    let witness = f.root.path().join("outside-witness");
+    fs::write(&witness, b"keep outside the managed root").unwrap();
+    let cancel = AtomicBool::new(false);
+    let target = f.target(&valid);
+    let outcome = run_import(&f.store, &mismatch, &cancel, |_| {}, || Ok(MismatchWithLock(OpenPackage::open(&mismatch)?)));
+    println!("role mismatch exit {}\n{}", outcome.exit_code(), ron::to_string(&outcome).unwrap());
+    assert_eq!((outcome.exit_code(), outcome.error.unwrap().code.as_str()), (4, "EngineIdentityMismatch"));
+    assert_eq!(outcome.recovery[0].status, RecoveryStatus::RemovedStaging);
+    f.assert_before(&target);
+    let layout = Layout::open(&f.store, false).unwrap().unwrap();
+    assert!(layout.attempts().unwrap().is_empty());
+    assert_eq!(fs::read(&witness).unwrap(), b"keep outside the managed root");
+
+    let cancelled = import(&f.store, &valid, &cancel, |event| {
+        if event.checkpoint == Some(Checkpoint::Verified) {
+            assert!(event.cancellable);
+            cancel.store(true, Ordering::Release);
+        }
+    });
+    println!("cancel before publishing exit {}\n{}", cancelled.exit_code(), ron::to_string(&cancelled).unwrap());
+    assert_eq!((cancelled.exit_code(), cancelled.status), (6, Status::Cancelled));
+    f.assert_before(&target);
+    assert!(layout.attempts().unwrap().is_empty());
+    cancel.store(false, Ordering::Release);
+
+    let mut stage_id = None;
+    let mut release = None;
+    let outcome = import(&f.store, &valid, &cancel, |event| {
+        if event.phase == Phase::Publishing && event.checkpoint.is_none() {
+            let stage = layout.stage(&layout.attempts().unwrap()[0]);
+            stage_id = Some(directory_file_id(&stage).unwrap());
+            let handle = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(stage.join(ENGINE_FILE)).unwrap();
+            let blocked = me_project::rename_exclusive(&stage, &target).unwrap_err();
+            assert_eq!(blocked.raw_os_error(), Some(5));
+            println!("blocked MoveFileExW {stage:?} -> {target:?}: {blocked}");
+            release = Some(release_soon(handle));
+            assert!(!event.cancellable);
+            cancel.store(true, Ordering::Release);
+        }
+    });
+    release.unwrap().join().unwrap();
+    println!("install exit {}\n{}", outcome.exit_code(), ron::to_string(&outcome).unwrap());
+    assert_eq!((outcome.exit_code(), outcome.status), (0, Status::Installed));
+    assert_eq!(Some(directory_file_id(&target).unwrap()), stage_id);
+    let committed = fs::read(f.store.path()).unwrap();
+    let repeated = import(&f.store, &valid, &AtomicBool::new(false), |_| {});
+    println!("repeat exit {}\n{}", repeated.exit_code(), ron::to_string(&repeated).unwrap());
+    assert_eq!((repeated.exit_code(), repeated.status), (0, Status::AlreadyInstalled));
+    assert_eq!(f.store.load().unwrap().engines.iter().filter(|root| same_absolute_path(root, &target)).count(), 1);
+    assert_eq!(fs::read(f.store.path()).unwrap(), committed);
+    assert_eq!(fs::read(witness).unwrap(), b"keep outside the managed root");
+    assert!(layout.attempts().unwrap().is_empty());
+    f.assert_old();
+}
+
 #[test]
 fn real_import_rejects_equal_length_payload_corruption_and_never_registers_an_invalid_executable() {
     let f = Fixture::new();

@@ -72,7 +72,7 @@ impl AnimatedCell {
 impl TilemapCache {
     pub(crate) fn set_animation(&mut self, (guid, path): &TileAssetRef, animation: Option<Arc<ReadyTileAnimation>>) {
         if set_asset(&mut self.samples.animations, *guid, path, animation) {
-            self.sample_revision = self.sample_revision.wrapping_add(1);
+            self.invalidate_samples(*guid, false);
             self.animation_issues.prune(&self.samples.animations);
         }
     }
@@ -88,7 +88,6 @@ impl TilemapCache {
 pub(super) struct ChunkSamples<'a> {
     pub(super) assets: &'a TileSamples,
     pub(super) clock: Option<TileAnimationClock>,
-    pub(super) revision: u64,
     pub(super) rules: &'a mut RuleIssues,
     pub(super) animations: &'a mut AnimationIssues,
     pub(super) stats: &'a mut TilemapChunkStats,
@@ -109,15 +108,21 @@ impl ChunkSamples<'_> {
 
 impl CachedBlock {
     pub(super) fn refresh_samples(&mut self, key: ChunkKey, layer: &ExtractedTilemap, input: &mut ChunkSamples<'_>) {
-        let rebuild_samples = self.sample_revision != input.revision || self.samples.is_empty();
+        let rebuild_samples = self.samples_dirty;
         let mode_changed = self.clock.is_some() != input.clock.is_some();
         let geometry_changed = if rebuild_samples {
             self.animated.clear();
+            self.own_assets.clear();
+            self.neighbor_assets.clear();
             self.has_multi_frame = false;
             let mut current = Vec::with_capacity(self.source.cells.len());
             for (offset, (index, tile)) in self.source.cells.iter().enumerate() {
                 let mut sample = input.assets.resolve(layer, key.coord, *index, tile, Some(input.rules));
                 let coord = CellCoord::from_chunk_index(key.coord, *index).expect("validated Tilemap coordinate");
+                self.own_assets.insert(tile.tile_guid);
+                if input.assets.rules.contains_key(&tile.tile_guid) {
+                    self.neighbor_assets.extend(rule_neighbors_with(coord, |neighbor| layer.tile_at(neighbor).map(|tile| tile.tile_guid)).into_iter().flatten());
+                }
                 if let Some(animated) = AnimatedCell::new(input.assets, tile, &sample, offset, coord) {
                     sample.sample = Some(animated.sample(input.clock, input.animations, input.stats));
                     self.has_multi_frame |= animated.animation.frames.len() > 1;
@@ -142,7 +147,7 @@ impl CachedBlock {
             return;
         };
         self.clock = input.clock;
-        self.sample_revision = input.revision;
+        self.samples_dirty = false;
         self.sampling = TileSamplingStats::default();
         self.has_normal = false;
         for cell in &self.samples {

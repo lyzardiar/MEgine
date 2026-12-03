@@ -11,12 +11,14 @@ const HOVER: f32 = 12.0;
 const SELECTED: f32 = 14.0;
 const CROSS_RADIUS: f32 = 6.0;
 
-pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, [width, height]: [f32; 2]) {
+pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, [width, height]: [f32; 2], replace_outline: bool) {
     let viewport = UiRect { x: 0.0, y: 0.0, width, height };
     let Some(model) = snapshot(state, app, viewport) else { return; };
     let mut paint = Overlay { tree, parent, viewport, tags: Vec::new() };
     let saved_invalid = model.error.is_some() && !model.dragging;
-    let crossing = paint.outline(&model.vertices, &model.screen_vertices, model.error, saved_invalid || model.mapping_degenerate, false);
+    let crossing = if !replace_outline || model.dragging || state.polygon_vertices.source.is_some() && (saved_invalid || model.mapping_degenerate) {
+        paint.outline(&model.vertices, &model.screen_vertices, model.error, saved_invalid || model.mapping_degenerate, false)
+    } else { None };
     let rejected_crossing = model.rejected.as_ref().and_then(|rejected| {
         let collider = app.world.get::<Collider2D>(model.entity).expect("snapshot requires collider");
         let (matrix, _) = live_physics_transform_2d(&app.world, model.entity);

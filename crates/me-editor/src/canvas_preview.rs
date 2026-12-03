@@ -184,6 +184,7 @@ impl CanvasPreview {
             state.tile_brush.cancel("Scene view closed");
             state.tile_brush.pointer_left();
         }
+        tile_brush::sync_scene_cell(state, app, &self.tiles);
         if !scenes.iter().flatten().any(|scene| scene.is_some()) {
             self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
             return;
@@ -294,6 +295,7 @@ impl CanvasPreview {
                     resolve(frame.guid, &frame.path, frame.slice_id)
                 };
                 tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, brush_texture, primitives);
+                crate::canvas_clip_gizmos::append_bands(self.scene_runtime.frame(), &app.world, state, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
                 self.game_screen = app.world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.clone());

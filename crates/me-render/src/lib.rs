@@ -10,6 +10,7 @@ mod lighting_frame_debug;
 mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
+pub mod lod_group;
 pub mod frame_debugger;
 mod frame_debug_preview;
 pub mod gizmo;
@@ -47,6 +48,7 @@ pub use extract::{
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
 pub use frame_camera::FrameCamera;
+pub use lod_group::{LodDrawSource, LodGroup, LodLevel, LodLevelAvailability, LodMemberIssue, LodMemberIssueKind, LodMemberRef, LodMeshIdentity, LodScenePreviewOverride, LodSelection, LodSelectionIssue, LodSelectionStatus, LodViewDiagnostics, LodViewPlan, LodWorldSphere};
 pub use extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D, TilemapShadowOutlines2D};
 pub use lighting_frame_2d::{Lighting2DPreview, Lighting2DStats};
 pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};
@@ -55,7 +57,7 @@ pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
 };
-pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
+pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{

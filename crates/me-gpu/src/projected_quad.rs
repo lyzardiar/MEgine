@@ -4,8 +4,29 @@ use crate::ordered_quad::{OrderedQuad, QuadMaterial};
 use crate::OrderedQuadSource;
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec2, Vec3, Vec4};
+use std::sync::Arc;
 
 const FULL_UNIT_CORNERS: [Vec2; 4] = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+
+/// One inward feather in common Canvas logical pixels, after hard-clip intersection.
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasSoftClip {
+    rows: [[f32; 4]; 2],
+}
+
+impl CanvasSoftClip {
+    /// Return the effective fade for a non-empty rectangle with nonzero softness.
+    pub fn new(min: [f32; 2], max: [f32; 2], authored: [u32; 2]) -> Option<Self> {
+        let edges = [min[0], min[1], max[0], max[1]];
+        if authored == [0, 0] || !valid_edges(edges) { return None; }
+        let softness = |axis: usize| (authored[axis].min(1024) as f32).min((max[axis] - min[axis]) * 0.5);
+        let [x, y] = [softness(0), softness(1)];
+        (x > 0.0 || y > 0.0).then_some(Self { rows: [edges, [x, y, 0.0, 0.0]] })
+    }
+
+    /// Shader rows are `[min_x, min_y, max_x, max_y]` and `[s_x, s_y, 0, 0]`.
+    pub fn shader_rows(&self) -> [[f32; 4]; 2] { self.rows }
+}
 
 /// A local XY rectangle `[x, y, width, height]` and the transform from the common plane into it.
 /// Pass every inherited rectangle in the chain. An empty rectangle suppresses the whole primitive.
@@ -26,6 +47,8 @@ pub struct ProjectedQuad {
     pub(super) material: QuadMaterial,
     polygon: Vec<ProjectedCorner>,
     pub(super) source: Option<OrderedQuadSource>,
+    canvas_plane: [[f32; 2]; 3],
+    canvas_soft_clips: Option<Arc<[CanvasSoftClip]>>,
 }
 
 impl ProjectedQuad {
@@ -38,6 +61,19 @@ impl ProjectedQuad {
             [min.min(point), max.max(point)]
         })
     }
+
+    /// Attach inherited soft clips without altering the hard-clipped polygon or its material.
+    pub fn with_canvas_soft_clips(mut self, clips: Arc<[CanvasSoftClip]>) -> Self {
+        self.canvas_soft_clips = (!clips.is_empty()).then_some(clips);
+        self
+    }
+
+    /// Canvas XY origin, X axis, and Y axis of the original unit quad, followed by the clip chain.
+    /// Reconstruct positions after perspective-correct interpolation of the original unit corners.
+    pub(crate) fn canvas_soft_clip_parameters(&self) -> Option<([[f32; 2]; 3], &[CanvasSoftClip])> {
+        Some((self.canvas_plane, self.canvas_soft_clips.as_deref()?))
+    }
+
     pub(super) fn with_effect_atlas(mut self, edges: [u32; 4], size: [u32; 2], outline: bool) -> Self {
         self.material.use_effect_atlas(edges, size, outline);
         self
@@ -93,7 +129,9 @@ impl ProjectedQuad {
         if polygon.iter().any(|p| p.position[3] <= 0.0 || !Vec4::from_array(p.position).is_finite()) { return None; }
         let anchor = polygon[0].ndc_xy();
         if !polygon[1..].windows(2).any(|edge| (edge[0].ndc_xy() - anchor).perp_dot(edge[1].ndc_xy() - anchor) != 0.0) { return None; }
-        Some(Self { material, polygon, source: quad.source })
+        let canvas_plane = [corner_to_plane.w_axis, corner_to_plane.x_axis, corner_to_plane.y_axis]
+            .map(|column| column.truncate().truncate().to_array());
+        Some(Self { material, polygon, source: quad.source, canvas_plane, canvas_soft_clips: None })
     }
 
     pub(super) fn triangles(&self) -> impl Iterator<Item = ProjectedTriangleInstance> + '_ {
@@ -198,6 +236,9 @@ fn transform_corner(transform: Mat4, p: Vec2) -> Vec4 {
 fn valid_edges([left, top, right, bottom]: [f32; 4]) -> bool {
     [left, top, right, bottom].into_iter().all(f32::is_finite) && left < right && top < bottom
 }
+
+#[cfg(test)]
+mod canvas_soft_clip_tests;
 
 #[cfg(test)]
 mod tests {

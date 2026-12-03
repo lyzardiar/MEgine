@@ -42,7 +42,7 @@ pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 
-pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
@@ -64,7 +64,7 @@ pub use format::{
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedFixedJoint3D, SerializedHingeJoint3D,
+    SerializedCompositeMember2D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
     SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
@@ -73,6 +73,7 @@ pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key}
 pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::Joint3DEdit;
+pub use transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
     CommittedTransaction, DryRunReport, Physics3DPreset, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, reciprocate_collision_mask_3d, is_camera_follow_target_allowed, camera_stack_overlay_binding,

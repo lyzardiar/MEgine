@@ -2,10 +2,10 @@
 
 use super::{OrderedQuad, QuadFilter, QuadMaterial};
 use crate::lightmap_2d::MAX_DIRECTIONAL_SLICES;
-use crate::quad_batch::quad_uniform;
 use crate::{BindlessTextureTable, GpuDevice, LightMap2D};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec3};
+use wgpu::util::DeviceExt;
 
 const ENABLED: u32 = 1 << 8;
 const FLIP_X: u32 = 1 << 9;
@@ -83,9 +83,16 @@ struct OrderedUniform {
     slice_global: [[f32; 4]; MAX_DIRECTIONAL_SLICES],
 }
 
-pub(super) fn ordered_uniform(gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, view_proj: Mat4, lightmap: &LightMap2D) -> wgpu::BindGroup {
+pub(super) fn ordered_uniform(gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, view_proj: Mat4, lightmap: &LightMap2D) -> (wgpu::Buffer, wgpu::BindGroup) {
     let uniform = OrderedUniform { view_proj: view_proj.to_cols_array_2d(), light_stride: [lightmap.layer_stride(), 0, 0, 0], slice_global: lightmap.globals() };
-    quad_uniform(gpu, layout, &uniform)
+    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("me-gpu-quad-uniform"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("me-gpu-quad-bg"), layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+    });
+    (buffer, group)
 }
 
 #[derive(Clone, Copy)]

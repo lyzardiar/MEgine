@@ -18,7 +18,7 @@ use me_ui_bridge::{CanvasFrame, CanvasLayoutAxisSource, CanvasNode, LayoutGroupI
 mod content_fit;
 pub(crate) mod aspect;
 mod strokes;
-pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, segment, stroke_quad, stroke_segment};
+pub(crate) use strokes::{finalize_strokes, named_stroke_segment, outline, patterned_stroke_segment, segment, stroke_quad, stroke_segment};
 
 #[derive(Clone, Copy)]
 pub(crate) struct GuideProjection<'a> {
@@ -80,13 +80,17 @@ impl GuideProjection<'_> {
         }
     }
 
-    pub fn draw_clips(self, tree: &mut UiTree, parent: UiNodeId, world: &World) {
+    pub fn draw_clips(self, tree: &mut UiTree, parent: UiNodeId, world: &World, state: &EditorState) {
+        let mask_clips: Vec<_> = crate::canvas_clip_gizmos::selected_masks(self.frame, world, state)
+            .filter(|(_, mask)| mask.enabled).filter_map(|(node, _)| self.frame.own_rect_clip(node.entity)).collect();
+        let has_mask_guide = |clip: &_| mask_clips.iter().any(|&mask| std::ptr::eq(mask, clip));
         for clip in self.frame.clips().chain(self.node.clip_chain) {
+            if has_mask_guide(clip) { continue; }
             let Some(to_plane) = clip.plane_to_local.and_then(|matrix| matrix.try_inverse()) else { continue };
             let quad = corners(clip.rect).map(|p| plane_point(self.frame, self.node.canvas, to_plane.transform_point2(p.into()).to_array(), self.camera_plane));
             outline(tree, parent, self.viewport, quad, pk::IC_CANVAS, true);
         }
-        if world.get::<UiImage>(self.node.entity).is_some_and(|image| image.clip_children) {
+        if world.get::<UiImage>(self.node.entity).is_some_and(|image| image.clip_children) && !self.frame.own_rect_clip(self.node.entity).is_some_and(has_mask_guide) {
             outline(tree, parent, self.viewport, self.quad(self.node.local_rect), pk::IC_CANVAS, true);
         }
     }

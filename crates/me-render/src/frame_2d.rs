@@ -176,7 +176,14 @@ impl SceneRenderer {
 
     /// Override lighting for this viewport render only. Game and Player use the default entry.
     pub fn render_frame_with_draws_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, preview: Lighting2DPreview, observer: Option<&mut dyn LightMap2DObserver>) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, observer, None, None)
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, observer, None, None, None)
+    }
+
+    /// Compose a viewport using the same prepared 3D plan as its overlay and frame capture.
+    pub fn render_frame_with_draws_lod_plan(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>,
+        preview: Lighting2DPreview, plan: &crate::LodViewPlan,
+    ) -> Frame2dStats {
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, None, None, None, Some(plan))
     }
 
     /// Merge additional groups into the world stream before pixel-camera and Canvas composition.
@@ -188,7 +195,7 @@ impl SceneRenderer {
     }
 
     pub fn render_frame_with_world_draws_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, draws: &[World2dDraw<'_>], preview: Lighting2DPreview) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), draws, preview, None, None, None)
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), draws, preview, None, None, None, None)
     }
 
     pub(crate) fn render_composed_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>) -> Frame2dStats {
@@ -196,17 +203,17 @@ impl SceneRenderer {
     }
 
     pub(crate) fn render_composed_frame_with_debug(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>, debug: Option<&mut dyn FrameDebug3d>) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug, None)
+        self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug, None, None)
     }
 
     pub(crate) fn render_composed_frame_with_debug_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>, preview: Lighting2DPreview, debug: &mut dyn FrameDebug3d) -> Frame2dStats {
-        self.render_composed_frame_with_world(scene, target, canvas, &[], preview, None, Some(debug), None)
+        self.render_composed_frame_with_world(scene, target, canvas, &[], preview, None, Some(debug), None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_composed_frame_with_world(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>,
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
-        stack_load: Option<wgpu::LoadOp<wgpu::Color>>,
+        stack_load: Option<wgpu::LoadOp<wgpu::Color>>, lod_plan: Option<&crate::LodViewPlan>,
     ) -> Frame2dStats {
         if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
         self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
@@ -240,8 +247,12 @@ impl SceneRenderer {
         let world_color = mask_target.as_ref().filter(|_| pixel_layout.is_none() && stack_load.is_none()).unwrap_or(world_color);
         let pure_ortho = stack_load.is_some() || bypasses_3d_graph(scene);
         if !pure_ortho {
-            if let Some(debug) = debug.as_deref_mut() {
-                self.render_urp_with_debug(scene, FrameTarget { color: world_color, format: world_format, ..target }, Some(debug));
+            let target = FrameTarget { color: world_color, format: world_format, ..target };
+            let frozen = debug.as_ref().and_then(|trace| trace.frozen_lod_plan());
+            if let Some(plan) = lod_plan.or(frozen.as_deref()) {
+                if !self.render_urp_with_lod_plan(scene, target, plan, debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d)) { return stats; }
+            } else if let Some(debug) = debug.as_deref_mut() {
+                self.render_urp_with_debug(scene, target, Some(debug));
             } else {
                 self.render_urp(scene, world_color, target.depth, target.size[0], target.size[1], world_format);
             }

@@ -477,7 +477,7 @@ fn within(key: &str, prefix: &str) -> bool {
 fn remap_selected_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>, field: &str) -> Result<(), PrefabApplyError> {
     let mut unmapped = None;
     map_references(record, |key, id, missing| {
-        if !within(key, field) { return Some((id, missing)); }
+        if !within(key, field) || missing && matches!(key, crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) { return Some((id, missing)); }
         if let Some(&source) = ids.get(&id) && (!missing || crate::particle_references::is_slot(key)) { return Some((source, missing)); }
         unmapped = Some(format!("{key}: scene entity {id} has no source member mapping"));
         Some((id, missing))

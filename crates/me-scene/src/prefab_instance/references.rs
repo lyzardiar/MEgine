@@ -85,6 +85,9 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(group) = &mut record.lod_group {
+        group.map_members(&mut map);
+    }
     if let Some(animation) = &mut record.animation_player_2d {
         animation.bindings.retain_mut(|binding| {
             let (id, missing) = match binding.target {
@@ -112,6 +115,15 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         }
     }
     if let Some(particle) = &mut record.particle_system_2d { crate::particle_references::map_slots(particle, &mut map); }
+    if let Some(member) = &mut record.composite_member_2d {
+        if let SerializedBodyBinding::Entity(id) | SerializedBodyBinding::Missing(id) = member.group {
+            member.group = match map(crate::format::composite_2d::GROUP_FIELD, id, matches!(member.group, SerializedBodyBinding::Missing(_))) {
+                Some((id, false)) => SerializedBodyBinding::Entity(id),
+                Some((id, true)) => SerializedBodyBinding::Missing(id),
+                None => SerializedBodyBinding::Missing(id),
+            };
+        }
+    }
     let mut body = |key, binding: &mut SerializedBodyBinding| {
         let (id, missing) = match *binding {
             SerializedBodyBinding::Entity(id) => (id, false),

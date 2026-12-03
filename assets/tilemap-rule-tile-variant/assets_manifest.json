@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "asset_pairs": [
+    {
+      "asset": "assets/scenes/BaseOnly.mscene.ron",
+      "sidecar": "assets/scenes/BaseOnly.mscene.ron.meta",
+      "asset_sha256": "d9103022f442aceee80a877c20e3bfdc2a243a9005d1e40a52f434affe98a715",
+      "sidecar_sha256": "ef3b598c3eae92fa5cc4e053122db291fa070f192bcc0f7f25a0588b9f37e359"
+    },
+    {
+      "asset": "assets/scenes/Main.mscene.ron",
+      "sidecar": "assets/scenes/Main.mscene.ron.meta",
+      "asset_sha256": "d71201c54b1f091abda7d0053dbdc67b7c705ebba76c75e4106d378cc146637b",
+      "sidecar_sha256": "3356318d5dec44efcea9a4767674a8effe0bd4c2b8885406702b43e881e82ded"
+    },
+    {
+      "asset": "assets/scenes/Predicates.mscene.ron",
+      "sidecar": "assets/scenes/Predicates.mscene.ron.meta",
+      "asset_sha256": "177edc869956652986e1f1ad3c55fe52a627e00dbb18f9909ffa633fbdcc3aea",
+      "sidecar_sha256": "c9cb831b6c5888a6e9e53524e739b01e3d67fa94e9012debf9a6c1107048efd2"
+    },
+    {
+      "asset": "assets/scenes/Seam.mscene.ron",
+      "sidecar": "assets/scenes/Seam.mscene.ron.meta",
+      "asset_sha256": "51da1198b75c6b0d169eaecf1f7d5d4b29864de6a02e161b63df39ba4fe9de4e",
+      "sidecar_sha256": "3412b24a3b831b51db0854a06d9d0c3e6c44dbe0ef8d1cfb6a08ec4be872c35e"
+    },
+    {
+      "asset": "assets/Tiles/A.ruletile.ron",
+      "sidecar": "assets/Tiles/A.ruletile.ron.meta",
+      "asset_sha256": "d56d8e42a6a503c5c4179d6d6e876a159ebc36e49ca05ff8f1acc2a5540f8d07",
+      "sidecar_sha256": "75ca5221ea344521c7b56668d7c2e079bbf06450476b08da119cedce1b898327"
+    },
+    {
+      "asset": "assets/Tiles/OtherGroup.ruletile.ron",
+      "sidecar": "assets/Tiles/OtherGroup.ruletile.ron.meta",
+      "asset_sha256": "d56d8e42a6a503c5c4179d6d6e876a159ebc36e49ca05ff8f1acc2a5540f8d07",
+      "sidecar_sha256": "b12cd3e3d95f41a9a3c81c046a11b75d1acbca70196d8b3d4ddfa2d667d0e2bc"
+    },
+    {
+      "asset": "assets/Tiles/PredicateAnyNonEmpty.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateAnyNonEmpty.ruletile.ron.meta",
+      "asset_sha256": "dcf30003c1b0422fdbd6bf46b396ed5c63aca4252d8b3c204e8f5f8390af16a1",
+      "sidecar_sha256": "525030cb4e45788658e9b0a417744a768d927afbb584c5c0fb09c01adeff25e1"
+    },
+    {
+      "asset": "assets/Tiles/PredicateDontCare.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateDontCare.ruletile.ron.meta",
+      "asset_sha256": "fd12fc6aa9933ec15839190a0be009e9285291b4ab9beec41bc2904222f658d8",
+      "sidecar_sha256": "52ae6095d5d5bbb859e8b2095cfa43ac1f0b871a04a548d2b2f2f52d8d120c3f"
+    },
+    {
+      "asset": "assets/Tiles/PredicateEmpty.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateEmpty.ruletile.ron.meta",
+      "asset_sha256": "cf80ea4b513cbdcbd568b7ccc6c0f8dfa7bca73dd521cd2c27cabad379c16f08",
+      "sidecar_sha256": "d55e49158f08a312ee27d5b8787ee647532789cfbe47956ac6e686c5ff542236"
+    },
+    {
+      "asset": "assets/Tiles/PredicateMatchGroup.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateMatchGroup.ruletile.ron.meta",
+      "asset_sha256": "c213104494afec3b04b6be718f02588c763265482d2967b988729f2c24cd8599",
+      "sidecar_sha256": "81521c0d76082d88e832640ae38908bcb65460b7011388b92d9fdf2c84762250"
+    },
+    {
+      "asset": "assets/Tiles/PredicateNotThis.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateNotThis.ruletile.ron.meta",
+      "asset_sha256": "ef729d7d5512f2ee01e846afb6e00cf51df75269939c85234b5f886eff4df109",
+      "sidecar_sha256": "a0db0ef01084646cfdc675008ad5040d9355b75a90055a37e65cb06074c7a184"
+    },
+    {
+      "asset": "assets/Tiles/PredicateSpecificV.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateSpecificV.ruletile.ron.meta",
+      "asset_sha256": "894c464dce0159bc5f6e1536d594c408d025d49ffbe26c98b41260c40e8a29c2",
+      "sidecar_sha256": "43b3e787fc07f6581c17e2bdc093bba32eb5831ff7debc58a6818ee05996796b"
+    },
+    {
+      "asset": "assets/Tiles/PredicateThis.ruletile.ron",
+      "sidecar": "assets/Tiles/PredicateThis.ruletile.ron.meta",
+      "asset_sha256": "234d387e7874322aed7462d88813692c4efcfc17dadc0ae20fd263c0071ce7e8",
+      "sidecar_sha256": "ab2746788f809133b03178978295010d8c5c23486737b93f449dff2dd997f9fb"
+    },
+    {
+      "asset": "assets/Tiles/StaticOther.tile.ron",
+      "sidecar": "assets/Tiles/StaticOther.tile.ron.meta",
+      "asset_sha256": "a2800703f7b93b86ec79760d4451193fc666f6342269fcb203160350f315b709",
+      "sidecar_sha256": "0469dbe2520b9ab78e199111961d8d2ab035a338c918093707ab635a8b638c13"
+    },
+    {
+      "asset": "assets/Tiles/V.ruletilevariant.ron",
+      "sidecar": "assets/Tiles/V.ruletilevariant.ron.meta",
+      "asset_sha256": "6a6074b4e4defd1a0c74b834fa620988f17be897ce632ba8b000844bd9d53d92",
+      "sidecar_sha256": "92818d78dc613d0c1dcff9f2b5790f2f9b5d6dd7b1f4bb7c20cc18a1d70723b3"
+    },
+    {
+      "asset": "assets/Tiles/V2.ruletilevariant.ron",
+      "sidecar": "assets/Tiles/V2.ruletilevariant.ron.meta",
+      "asset_sha256": "91c08d7036be8ef08f4803d5cc7dc962ba3a32a2c5c449a6880eaf9cd7e2766a",
+      "sidecar_sha256": "cd5ed24b42f1a923a312388f4f1e770a1e17f071a0cf6acb80abfca8adb0e269"
+    },
+    {
+      "asset": "assets/Textures/VariantSwatches.png",
+      "sidecar": "assets/Textures/VariantSwatches.png.meta",
+      "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+      "slices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "asset_sha256": "bca96a99bda550d0244279f4c3088eed42ed1cc2954952119f2155d8a36c9b4f",
+      "sidecar_sha256": "cc389b218f1a032f5afc87179effbf37e13b78467e5045d778f5e5a6824cefd1"
+    },
+    {
+      "asset": "assets/Atlases/VariantSwatches.spriteatlas.ron",
+      "sidecar": "assets/Atlases/VariantSwatches.spriteatlas.ron.meta",
+      "guid": "5343f1b2-6734-5845-9b49-f4048d454321",
+      "asset_sha256": "2bf1917de611c5bce53b65a9409816af6fb7dff27260c5259df0e46b0671ba64",
+      "sidecar_sha256": "fb95b97cafda509db6e1730d863d0594f691521de22d0744795fd5b27f3c508a"
+    }
+  ],
+  "negative_cases": {
+    "missing-orange": {
+      "removed_slice": 5,
+      "remove_atlas_entry": 5,
+      "expect": "Editor base blue; Player/Cook nonzero"
+    },
+    "missing-blue": {
+      "removed_slice": 2,
+      "remove_atlas_entry": 2,
+      "expect": "magenta and no collision; Player/Cook nonzero"
+    },
+    "missing-base": {
+      "removed_asset_and_sidecar": "assets/Tiles/A.ruletile.ron",
+      "expect": "magenta and no collision"
+    },
+    "wrong-base-guid": {
+      "same_path_new_guid": true,
+      "expect": "no mistaken binding"
+    },
+    "dormant-invalid": {
+      "rule_id": 999,
+      "slice_id": 999,
+      "expect": "no active dependency; Cook succeeds"
+    },
+    "atlas-repage": {
+      "action": "move slice 5 to separate atlas with unique sidecar; publish before sampling",
+      "expect": "Cook/repack then pixel and collision equality"
+    },
+    "atlas-missing-page": {
+      "requires": "--page-relative pointing to previously published page",
+      "expect": "source fallback exit 0"
+    }
+  },
+  "baseline": "assets/tilemap-rule-tile is copied into every isolated project for original \u00a74 comparison"
+}

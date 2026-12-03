@@ -1,5 +1,7 @@
 //! Native headless capture and fixed-step replay.
 
+mod text_overflow;
+
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::args::Options;
@@ -10,6 +12,7 @@ use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_scene::particle_subemitter_evidence;
+use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
 use std::{path::Path, sync::Arc};
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
@@ -32,6 +35,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let aspect_probe = frames.first().is_some_and(|frame| frame.aspect.is_some());
     if aspect_probe && options.canvas_aspect_report.is_none() { return Err("AspectRatioProbe requires --canvas-aspect-report".into()); }
     if !aspect_probe && options.canvas_aspect_report.is_some() { return Err("--canvas-aspect-report requires an AspectRatioProbe script".into()); }
+    let overflow_probe = frames.first().is_some_and(|frame| frame.text_overflow.is_some());
+    if overflow_probe && options.capture.is_none() { return Err("CanvasTextOverflowReplay requires --headless-capture".into()); }
+    if !overflow_probe && options.canvas_text_overflow_report.is_some() { return Err("--canvas-text-overflow-report requires a CanvasTextOverflowReplay script".into()); }
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
@@ -47,6 +53,12 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if overflow_probe {
+        let default_report = Path::new(TEXT_OVERFLOW_OUTPUT).join(format!("player-{}x{}/frames.json", options.width, options.height));
+        let output = options.canvas_text_overflow_report.as_deref().unwrap_or(&default_report);
+        let final_png = options.capture.as_deref().ok_or("Canvas text overflow requires --headless-capture")?;
+        return text_overflow::replay(app, &mut canvas, &mut presentation, &gpu, frames, output, final_png);
+    }
     if let Some(replay) = &options.screen_reader_replay {
         return crate::headless_screen_reader::run(app, canvas, presentation, gpu, project, script_entry, options.frames, replay);
     }

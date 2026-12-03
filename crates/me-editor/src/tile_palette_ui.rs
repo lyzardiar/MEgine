@@ -276,10 +276,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
             && let Some((_, path)) = flow.layout.paths.iter_mut().find(|(id, _)| id == &item.id) {
             *path = format!("{} · {slice} · #{}", reference.tile_path, key.slice_id);
         }
-        let rule = crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
+        let variant = assets::variant_path(&reference.tile_path);
+        let rule = variant || crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
         let node = button(flow.tree, state, &item.id, "", None, [x, item.y, tile_w, item.height], focused, details.error.is_some() && !rule, selected, false);
         flow.tree.add_child(body, node);
-        let badge = tile_badge(&details, rule);
+        let badge = tile_badge(&details, rule, variant);
         let thumb_y = if wide { 5.0 } else { 3.0 };
         let thumb_x = if wide { (tile_w - 16.0) * 0.5 } else { 4.0 };
         if item.y + thumb_y >= scroll && item.y + thumb_y + 16.0 <= scroll + h {
@@ -293,7 +294,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
             };
             if let Some(thumb) = thumb { flow.tree.add_child(node, thumb); }
             if let Some((key, _, color)) = &badge {
-                let kind = if *key == "rule_badge" { WidgetKind::Label { text: "R".into(), font_size: 6.0 } } else { WidgetKind::Panel };
+                let kind = if *key == "rule_badge" { WidgetKind::Label { text: if variant { "V" } else { "R" }.into(), font_size: 6.0 } } else { WidgetKind::Panel };
                 let indicator = flow.tree.spawn(format!("{}::{key}", item.id), kind, UiStyle {
                     absolute_pos: Some([thumb_x + 9.0, thumb_y + 9.0]), width: Some(7.0), height: Some(7.0), fill_color: *color,
                     text_color: pk::INPUT, text_align: TextAlign::Center, corner_radius: 0.0, ..Default::default()
@@ -318,8 +319,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     root
 }
 
-fn tile_badge(details: &assets::TileDetails, rule: bool) -> Option<(&'static str, String, [f32; 4])> {
-    if rule { return Some(("rule_badge", "Rule".into(), pk::IC_CANVAS)); }
+fn tile_badge(details: &assets::TileDetails, rule: bool, variant: bool) -> Option<(&'static str, String, [f32; 4])> {
+    if rule { return Some(("rule_badge", if variant { "Variant" } else { "Rule" }.into(), pk::IC_CANVAS)); }
     if details.error.is_some() { return Some(("anim_badge", "Broken".into(), pk::ERR)); }
     let animation = details.animation.as_ref()?;
     let (label, color) = if animation.missing_frame.is_some() { ("Anim ⚠".into(), pk::WARN) }
@@ -330,10 +331,12 @@ fn tile_badge(details: &assets::TileDetails, rule: bool) -> Option<(&'static str
 
 fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &TileRef, details: &assets::TileDetails, hidden: bool) {
     let selected_name = tile_name(&reference.tile_path);
-    let rule = crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
+    let variant = assets::variant_path(&reference.tile_path);
+    let rule = variant || crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
+    let kind = if variant { "Rule Tile Variant" } else { "Rule Tile" };
     let title = details.rule.as_ref().map_or_else(|| selected_name.to_owned(), |(active, total, group)| {
         let suffix = if group.is_empty() { String::new() } else { format!(" · Group: {group}") };
-        format!("{selected_name} (Rule Tile · {active}/{total} rules){suffix}")
+        format!("{selected_name} ({kind} · {active}/{total} rules){suffix}")
     });
     let title = if let Some(animation) = &details.animation {
         if animation.enabled {
@@ -348,7 +351,7 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
     }
     if let Some(error) = &details.source_error { flow.message("source_error", error, pk::WARN); }
     if let Some(error) = &details.error {
-        flow.message("error", &format!("{} {} · {} · {error}", if rule { "RuleTile" } else { "Tile" }, reference.tile_guid, reference.tile_path), pk::ERR);
+        flow.message("error", &format!("{} {} · {} · {error}", if rule { kind } else { "Tile" }, reference.tile_guid, reference.tile_path), pk::ERR);
     }
     if let Some((key, path, name)) = &details.source {
         flow.message("source", &format!("{path} / {name} · #{}", key.slice_id), pk::MUTED);
@@ -359,7 +362,8 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
     }
     if catalog.ping_path(flow.state, reference).is_some() {
         flow.action("TilePalettePing", "Ping", false);
-        if details.rule.is_some() { flow.action("TilePaletteEditRulesBtn", "Edit Rules", false); }
+        if variant { flow.action("TilePaletteInspectVariantBtn", "Inspect Variant", false); }
+        else if details.rule.is_some() { flow.action("TilePaletteEditRulesBtn", "Edit Rules", false); }
         if !rule { flow.action("TilePaletteEditTileBtn", "Edit Tile", false); }
         flow.layout.paths.push(("TilePalettePing".into(), reference.tile_path.clone()));
         if details.error.is_some() { flow.action("TilePaletteReimport", "Reimport", flow.state.is_playing); }

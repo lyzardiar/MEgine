@@ -50,6 +50,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             action(tree, state, body, "TilemapResetLocalTransform", "Reset Local Transform");
         }
         if disabled { summary(tree, body, "TilemapReadOnly", tile_palette::EDIT_ONLY, width, pk::MUTED); }
+        if state.tile_brush.target() == Some(entity) && let Some(cell) = state.tile_brush.scene_cell(app, state) {
+            crate::tile_brush_rule_preview::build_scene_cell(tree, state, body, cell, width);
+        }
     }
 }
 
