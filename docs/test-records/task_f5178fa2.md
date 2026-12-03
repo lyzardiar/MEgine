@@ -71,3 +71,72 @@ python -B "$proof/compare-frames.py" $proof
 ## 签收前复核
 
 首轮无头回放、Cook 与既有原生回归无失败。独立 QA 复核和定向 Rust 跨包测试待回执。复核沿用冻结候选和单次 Cook 工件。风险集中在旧档的完整字段保持和每项规格与取证断言的对应关系。
+
+## 返工复验 · Windows x64 Release 7c1ab50
+
+规格 §4–5。执行宿主恢复后，比对 `git ls-remote origin refs/heads/rewrite/v2`、本地主干与集成分支。构建时远端主干刚由 `4bb9aa8f19f8f8664614f77855d14965efb85cf4` 更新至 `fff4dcbf4d6e621c54eaeca7e8b457111eb9f5b0`，二者均为候选祖先。集成提交 `7c1ab50aa7845833edd78a054cb095927a82b131`、源码 tree `6844ada77f3638fec37f828c9d6c42d46cbd311e`。任务分支相对该主干仅增加 QA 分片。旧共享候选 `8da7653`、`abeccee` 与当前候选的源码不同，未复用旧二进制作本轮判定。使用主工作区共享 `target/`，执行一次受管 Release 构建，未改业务源码和夹具。
+
+~~~powershell
+cargo build --release --locked --offline --message-format=json-render-diagnostics -p me-editor -p me-player -p me-cli --bins
+~~~
+
+构建和双端 `--engine-info` 退出均为 `0`。配置为 Windows MSVC x86_64、Release、thin LTO、16 codegen units，清单含实际 Rust/Cargo、环境、构建日志与冻结路径。以下路径以主工作区 `G:/work/github/MEgine/` 为根。P 为 `tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `Cargo.lock` | `f1fb6359d1d5cb4cdab41ee90ee44503d601c63fbef9291640d0a1a03de49801` |
+| `tmp/shared-release-candidates/7c1ab50/candidate.json` | `178d29d5e6d023e2590f2ff6ef3213ff233bf3c7f8fbf856cab91e6716cb24c9` |
+| 同目录 `me-editor.exe` | `228de1d3e1010b094cf61cd50d2a956046d357957075521ccd958f1151012a7a` |
+| 同目录 `me-player.exe` | `f7ef896df0f05b163a3ade42a8f1e3b966653dd708f43423b6842acf9ce507ec` |
+| 同目录 `me-cli.exe` | `cda9a75328e37b08dc510a98de994bc223d87612abac1c79cc8518548184822f` |
+| P `source/assets/scenes/Main.mscene.ron` | `5618ef594cd941792a372eee21807608308b1e39e86308b97c7a50f0d28d4c2f` |
+| P `fixture.json` | `00d8e718ed385e2fb94e187c3decbd0cbba9d622b9028dd407e98745bc4478c8` |
+| P `cooked/assets/scenes/Main.mscene.bin` | `268a72598b6319c1beda29e81a4a9ccfd216f4455a193581a38ad8e5fa71074c` |
+| P `cooked/assets/scenes/RI08.mscene.bin` | `ca51df6384064d09f11128b2cc9eebe7846a06bf05f9c79784f18df733c1dcb7` |
+| P `editor/trace.json` | `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4` |
+| P `player/trace.json` | `6595cc014be62686d7b96298e4926cb6a7c49779aa78af2c44ae8ae6b40d5135` |
+| P `camera-regression/summary.json` | `3ec49a91f9a6da1e51f24bfee0eebd4f603e039fef28c54193043b003b0df4bf` |
+
+从 `assets/rigidbody-2d-interpolation/` 隔离复制夹具，由 Editor 生成 RI-08 保存件，再同时 Cook 两场景。Cook 退出 `0`，两场景实际归档头为 `MSCENE47`。清单 8 个输入和 13 个输出的 SHA-256 全部复核相符，含 Editor 导入生成的一个输入缓存。Cook 包内 Player 与冻结 Player 的 SHA-256 一致。双端原生探针、轨迹比较和 Game 像素对账均退出 `0`。
+
+| 用例 | 7c1ab50 结果 |
+| --- | --- |
+| RI-01 | 通过。32／64／128 Hz、两模式、零步和精确半圈 `−90°`。128 Hz 的 1.5H 显示坐标 `(1,0.5)`，Rapier `(2,1)`。 |
+| RI-02 | 通过。2.5H 抖动补两步、α 为 0.5。10.5H 截为八步、α 清零。 |
+| RI-03 | 通过。双端 26 组、124 帧，逐步对齐 98 个固定步、68 条事件。两模式及帧率对比含射线 `toi=1.75`、显示列未命中、实体接触和触发顺序及同帧缓冲。 |
+| RI-04 | 通过。瞬移 S3 显示和权威均为 `(40,20,90°)`，目的地射线 `toi=1.75`，旧位未命中。普通运动学目标与显式重置均通过。 |
+| RI-05 | 通过。睡眠／唤醒、位姿、射线和事件通过。 |
+| RI-06 | 层级、镜像仿射、独立刚体及相机数值通过。1.5H 相机显示 `(4,-1.5)`，权威 `(5,-1)`；2.5H 阻尼显示 `(4.75,-1.125)`，权威 `(5.5,-0.75)`。两模式各一对 320×180 Game 同帧图，双端差异均为 0 像素。Scene 同帧碰撞线框图为签收缺口。 |
+| RI-07 | 通过。Editor Pause／Step／Resume／Stop、再 Play、停启刚体和父链断点，Player 两模式重载通过。 |
+| RI-08 | Editor 10 个检查点通过。抽检 `ri-08-02-keyboard-popup.png` 可见 None 选中勾、Interpolate 键盘高亮及焦点边框。Player 加载 Cook 保存件抓帧退出 `0`，日志 `draws=0`，此帧仅用于加载取证。归档字段和旧档轨迹见本节补充对账。 |
+| 既有 2D 物理 | Editor 验证及 Player 的第 0／36／90 帧抓取均退出 `0`。 |
+| 既有跟随相机 | 驱动退出 `0`，35 条检查、0 失败，58 次原生命令全部退出 `0`。 |
+
+复现命令在 `7c1ab50` 的任务工作树根目录执行。以下为本轮使用的目录，重新生成时为 P 选用新的输出目录。命令、工作目录、日志与退出码见 P 下 `ri-commands.json`、`physics-commands.json`、`physics-player-retry.json`、`ri-08-player-archive-retry.json`、`camera-commands.json`。首轮给四条 Player 抓帧命令加了额外的 `--nographics`，触发 `--nographics requires --out DIR`，各退出 1。以独立的 `--headless-capture` 入口重跑四条命令，均退出 0。复跑复用同一 Cook 夹具。未重复运行双端探针或重新 Cook。
+
+~~~powershell
+$P = 'G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50'
+$B = 'G:/work/github/MEgine/tmp/shared-release-candidates/7c1ab50'
+& "$B/me-editor.exe" --nographics --project "$P/source" --verify-rigidbody-2d-interpolation "$P/editor"
+crew-build -- "$B/me-cli.exe" build "$P/source" --target windows --out "$P/cooked"
+& "$B/me-player.exe" --nographics --project "$P/cooked" --rigidbody-2d-interpolation-report "$P/player"
+& "$B/me-player.exe" --project "$P/cooked" --scene assets/scenes/RI08.mscene.bin --frames 0 --width 640 --height 360 --headless-capture "$P/player/ri-08-authored-archive-f0.png"
+& "$B/me-editor.exe" --nographics --verify-physics-2d "$P/physics-editor"
+foreach ($frame in 0,36,90) {
+    & "$B/me-player.exe" --project "$P/physics-editor/project" --scene assets/physics-2d-mvp/scenes/Main.mscene.ron --width 1280 --height 720 --frames "$frame" --headless-capture "$P/physics-player-$frame.png"
+}
+python -B scripts/verify-camera-follow-2d.py --candidate . --editor "$B/me-editor.exe" --player "$B/me-player.exe" --run-id task_f5178fa2-7c1ab50
+python -B "$P/compare-traces.py" $P
+python -B "$P/compare-frames.py" $P
+python -B "$P/check-receipts.py" $P
+~~~
+
+RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图。重跑上述 Editor 探针后在输出目录执行 `Get-ChildItem "$P/editor" -Filter "*.png" -Name` 可复现缺口。待程序补同一场景、同一帧的 Scene 碰撞线框与 Game 成对抓帧，并提供 F0、2.5H 和瞬移关键帧证据。当前技术签收保留此项。
+
+### 旧档、Cook 全字段与 Scene 线框输入补验
+
+使用同一 Release 构建日志中记录的 `me-app`、`me-base`、`me-ecs`、`me-physics`、`me-render`、`me-scene` 库，通过 `& "$P/run-archive.ps1" $P` 编译并运行独立 QA 探针。命令、编译和运行退出码见 `archive-probe-commands.json`，SHA-256 `5361a140b7bcd0d9652da578b8d9810ce1e6b18bcd9e83409e95d640805cb518`。最终编译和运行均退出 `0`，`archive-probe.log` SHA-256 `52b0a09fce4635bf7ac7348560f48eaf4343a9966a9db323cce43bb6e03759c9`。探针首轮依赖检索退出 1，第二轮用默认链接配置退出 1，恢复与候选一致的缓存依赖路径和 thin LTO 后通过。两次试运行日志位于 P 下。
+
+- RI-08 通过。冻结 `MSCENE44` 与缺字段 RON 解码结果相等，动态体均默认为 None，独立 Collider 仍无刚体。旧档按 32／64／128 Hz 分别对齐 3／5／7 帧，显示位姿每帧等于权威位姿。初始夹具与 Editor 保存件的完整解码对象仅目标枚举不同。Main 的 9 个实体、RI08 的 2 个实体及两场景的全部场景字段在 Cook 前后相等。
+- RI-06 线框输入数值通过。复用 Scene 线框用的 `effective_collider_2d`，在 1.5H 检查半径 `0.25` 的碰撞圆心为权威 `(2,1)`，Game 显示为 `(1,0.5)`。本项是几何输入验证，仍须补 Scene 实际离屏图才能签收完整视觉项。
+- 本次分片结论为交付实测，整批签收保留 RI-06 同帧 Scene 视觉缺口。业务源码和正式夹具未改动，原始报告及快照保存在 P。
