@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((253, 74, 182, 167, 179, 238, 73, 13, 153, 6, 176, 7, 56, 201, 220, 12)),
+    importer: Audio,
+    audio: (load_type: Streaming, force_to_mono: false, preload_audio_data: true),
+)

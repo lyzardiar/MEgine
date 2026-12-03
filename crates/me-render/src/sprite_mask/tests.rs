@@ -227,7 +227,7 @@ fn sprite_mask_keeps_lightmap_tile_particle_and_canvas_streams_separate() {
         mips: vec![MipSlice { width: 1, height: 1, offset: 0, byte_len: 4 }], data: vec![0, 0, 255, 255] }).unwrap();
     let sprite = SpriteKey { guid: tile.tile_guid, slice_id: 0 };
     renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path.clone()), Some(Arc::new(ReadyTile {
-        tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "blue.png".into() },
+        source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sampling: SpriteSampling::Source { path: "blue.png".into() },
         texture: SpriteTexture { texture: page.texture, ..Default::default() }, sprite, tint: [1.0; 4], normal: None,
         gpu: TileGpuBinding { slot: page.texture, binding_page: renderer.frame_2d.textures.as_ref().unwrap().binding_page(page.texture), generation: 1 },
     })));

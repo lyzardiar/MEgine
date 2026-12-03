@@ -1,5 +1,6 @@
 //! Keyboard traversal of the Physics Inspector and scene gravity form.
 
+use super::area_force as area;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory};
 use crate::theme_ext::pk;
 use crate::workspace::find_rect;
@@ -14,9 +15,10 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
     order.1.clear();
     let settings = settings_focus(state);
     if !settings && (state.active_modal != ActiveModal::None
-        || !state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e))) { return; }
+        || !state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state))) { return; }
     let Some(bounds) = find_rect(tree, if settings { "SettingsPane" } else { "InspectorBody" }) else { return };
     order.0 = bounds;
+    let area_entry = !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some()));
     let mut highlight = None;
     for (id, node) in tree.iter() {
         let name = node.name.as_str();
@@ -27,22 +29,51 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             let button = matches!(node.kind, me_ui::WidgetKind::Button { .. });
             if node.style.hit_test_transparent { continue; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
-            name == "InspLayerPick" || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
+            name == "InspLayerPick" || area::is_control(name) || name == area::ADD_COMPONENT && area_entry
+                || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
         if !eligible { continue; }
         order.1.push((node.name.clone(), node.computed_rect));
-        if state.physics_ui.keyboard_target.as_deref() == Some(name) {
+        if state.physics_ui.keyboard_target.as_deref() == Some(name) && !name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)) {
             highlight = Some((id, node.style));
         }
     }
     order.1.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    if let Some(menu) = order.1.iter().position(|(name, _)| name == area::MENU)
+        && let Some(end) = order.1.iter().rposition(|(name, _)| name == area::MASK || name == area::ENABLE) {
+        let item = order.1.remove(menu);
+        order.1.insert(if menu < end { end } else { end + 1 }, item);
+    }
     crate::inspector_standard_control_actions::order_scrollbar_header(&mut order.1, |(id, _)| id);
     if let Some((id, style)) = highlight {
         tree.set_style(id, UiStyle { border_color: pk::PINK, border_width: 1.0, ..style });
     }
+}
+
+pub(crate) fn area_focus_active(state: &EditorState) -> bool {
+    state.focus_panel == FocusPanel::Inspector
+        && state.physics_ui.keyboard_target.as_deref().is_some_and(|id| area::is_control(id) || id == area::ADD_COMPONENT)
+}
+
+pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
+    let Some(target) = state.physics_ui.reveal.take() else { return false; };
+    let Some((bounds, rect)) = find_rect(tree, "InspectorBody").zip(find_rect(tree, &target)) else { return false; };
+    let delta = scroll_delta(bounds, rect);
+    if delta == 0.0 { return false; }
+    let Some((content, node)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
+    let style = node.style;
+    let scroll = (-style.absolute_pos.unwrap_or_default()[1] + delta).max(0.0);
+    state.prefab_ui.reveal_scroll.set(None);
+    state.script_ui.reveal_scroll.set(Some(scroll));
+    tree.set_style(content, UiStyle { absolute_pos: Some([0.0, -scroll]), ..style });
+    true
+}
+
+fn scroll_delta(bounds: UiRect, next: UiRect) -> f32 {
+    if next.y < bounds.y { next.y - bounds.y } else { (next.y + next.height - bounds.y - bounds.height).max(0.0) }
 }
 
 fn settings_focus(state: &EditorState) -> bool {
@@ -69,17 +100,24 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
                 None => 0,
             };
             let (name, next) = &fields[index];
-            let offset = if next.y < bounds.y { next.y - bounds.y } else { (next.y + next.height - bounds.y - bounds.height).max(0.0) };
+            let offset = scroll_delta(*bounds, *next);
             (name.clone(), offset)
         };
         if state.focused_input == FocusedInput::InspectorCanvas && !super::same_draft_group(state, &name) {
-            if !crate::canvas_layout_actions::aspect::cancel_ratio(state) && !crate::inspector_canvas_control_actions::cancel_softness_draft(state) {
+            if super::area_draft_active(state) {
+                super::commit_field(state, app, false);
+            } else if !crate::canvas_layout_actions::aspect::cancel_ratio(state) && !crate::inspector_canvas_control_actions::cancel_softness_draft(state) {
                 crate::inspector_2d_actions::commit_field(state, app);
             }
             if state.focused_input == FocusedInput::InspectorCanvas { return true; }
         }
-        let scroll = if settings_focus(state) { &mut state.physics_ui.settings_scroll } else { &mut state.insp_scroll };
-        *scroll = (*scroll + offset).max(0.0);
+        if settings_focus(state) {
+            state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0);
+        } else if area_focus_active(state) || area::is_control(&name) {
+            *state.physics_ui.reveal.get_mut() = Some(name.clone());
+        } else {
+            state.insp_scroll = (state.insp_scroll + offset).max(0.0);
+        }
         state.canvas_controls.focus = (is_check(&name) || name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_standard_control_actions::is_scrollbar_control(&name)).then_some(name.clone());
         state.physics_ui.keyboard_target = Some(name.clone());
         if !super::begin_field(&name, state, app) && (name.starts_with("CanvasEdit_") || crate::inspector_canvas_control_actions::is_field(&name)) {
@@ -88,9 +126,18 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         return true;
     }
     if state.focused_input == FocusedInput::None && let Some(name) = state.physics_ui.keyboard_target.clone()
-        && (matches!(key, KeyCode::Enter | KeyCode::Space) || key == KeyCode::NumpadEnter && name == super::interpolation::PICK) {
+        && (matches!(key, KeyCode::Enter | KeyCode::Space) || key == KeyCode::NumpadEnter && (name == super::interpolation::PICK || area_focus_active(state))) {
         let target_exists = state.physics_ui.keyboard_order.borrow().1.iter().any(|(target, _)| *target == name);
-        if target_exists { return super::popup_press(&name, state, app) || super::handle_command(&name, state, app); }
+        if target_exists {
+            if name == area::ADD_COMPONENT && !state.is_playing {
+                crate::inspector_panel::trail::reset_search(state);
+                state.submenu_id = None;
+                state.nested_submenu_id = None;
+                state.open_menu = OpenMenu::AddComponent;
+                return true;
+            }
+            return super::popup_press(&name, state, app) || super::handle_command(&name, state, app);
+        }
     }
     false
 }

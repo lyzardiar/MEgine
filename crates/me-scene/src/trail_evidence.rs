@@ -35,7 +35,13 @@ struct Drive {
     trail: Entity,
     target: Entity,
     positions: VecDeque<[f32; 2]>,
-    steps: Vec<TrailStep>,
+    steps: Vec<ObservedStep>,
+}
+
+struct ObservedStep {
+    trail: TrailStep,
+    child_local_xy: [f32; 2],
+    render_frame_id: u64,
 }
 
 fn drive_position(mut drive: ResMut<Drive>, mut transforms: Query<&mut LocalTransform>) {
@@ -46,9 +52,11 @@ fn drive_position(mut drive: ResMut<Drive>, mut transforms: Query<&mut LocalTran
     }
 }
 
-fn observe_step(runtime: Res<TrailRuntime2D>, mut drive: ResMut<Drive>, trails: Query<&me_render::TrailRenderer2D>) {
-    if let Some(step) = runtime.last_step(drive.trail, trails.get(drive.trail).expect("fixture trail")) {
-        drive.steps.push(step);
+fn observe_step(runtime: Res<TrailRuntime2D>, time: Res<Time>, mut drive: ResMut<Drive>, trails: Query<(&me_render::TrailRenderer2D, &LocalTransform)>) {
+    let (config, transform) = trails.get(drive.trail).expect("fixture trail");
+    if let Some(trail) = runtime.last_step(drive.trail, config) {
+        let [x, y, _] = transform.translation;
+        drive.steps.push(ObservedStep { trail, child_local_xy: [x, y], render_frame_id: time.frame_count });
     }
 }
 
@@ -223,14 +231,23 @@ pub fn run(host: &mut impl TrailEvidenceHost, out: &Path) -> Result<BTreeMap<Str
             completed += substeps as usize;
             let rgba = host.capture()?;
             if completed == 3 && case.name.starts_with("TR-02") {
-                let geometry = check_corner(host.app(), ids[&TRAIL], case.name);
+                let geometry = observe_corner(host.app(), ids[&TRAIL], case.name, &mut result);
                 record_check(&mut result, "corner_geometry", geometry);
             }
             let frozen = host.freeze()?;
             let state = format!("s{}", completed - 1);
             result.frames.insert(state.clone(), write_frame(out, &format!("{}-{state}", case.name), &rgba, frozen.report(), frozen.last_step(), &ids)?);
         }
-        result.steps = std::mem::take(&mut host.app().world.resource_mut::<Drive>().steps);
+        let observed = std::mem::take(&mut host.app().world.resource_mut::<Drive>().steps);
+        if case.parent {
+            let child_local_xy = observed.iter().map(|step| step.child_local_xy).collect::<Vec<_>>();
+            result.checks.insert("child_local_xy".into(), serde_json::json!(child_local_xy));
+        }
+        if case.batched {
+            let render_frame_ids = observed.iter().map(|step| step.render_frame_id).collect::<Vec<_>>();
+            result.checks.insert("render_frame_ids".into(), serde_json::json!(render_frame_ids));
+        }
+        result.steps = observed.into_iter().map(|step| step.trail).collect();
         if result.steps.len() != case.xy.len() || result.steps.iter().zip(&case.xy).any(|(step, xy)| step.observed_xy != *xy) {
             return Err(format!("{}: fixed trace diverged from observations", case.name));
         }
@@ -257,16 +274,28 @@ pub fn run(host: &mut impl TrailEvidenceHost, out: &Path) -> Result<BTreeMap<Str
     Ok(results)
 }
 
-fn check_corner(app: &App, entity: Entity, case: &str) -> Result {
+fn observe_corner(app: &App, entity: Entity, case: &str, result: &mut EvidenceCase) -> Result {
     use me_base::Vec2;
     let scene = app.world.resource::<me_render::ExtractedScene>();
     let trail = scene.trails_2d.iter().find(|trail| trail.entity() == entity).ok_or("TR-02: missing extracted geometry")?;
     let triangles: Vec<_> = trail.world_triangles().collect();
-    if triangles.len() != 4 || triangles.iter().flatten().any(|p| !p.is_finite()) {
+    // The fixture has two edges, each emitted as a two-triangle quad.
+    const EDGE_TRIANGLES: usize = 4;
+    let sections = match triangles.as_slice() {
+        [first, second, third, ..] => Some(([first[2], second[1]], [third[0], third[1]])),
+        _ => None,
+    };
+    let raw = triangles.iter().map(|triangle| triangle.map(|point| point.to_array())).collect::<Vec<_>>();
+    result.checks.insert("join".into(), serde_json::json!({
+        "incoming": sections.map(|(incoming, _)| incoming.map(|point| point.to_array())),
+        "outgoing": sections.map(|(_, outgoing)| outgoing.map(|point| point.to_array())),
+        "triangles": raw,
+        "connector_triangles": triangles.len().saturating_sub(EDGE_TRIANGLES),
+    }));
+    if triangles.len() != EDGE_TRIANGLES || triangles.iter().flatten().any(|p| !p.is_finite()) {
         return Err(format!("{case}: expected two finite triangles per edge"));
     }
-    let incoming = [triangles[0][2], triangles[1][1]];
-    let outgoing = [triangles[2][0], triangles[2][1]];
+    let (incoming, outgoing) = sections.expect("two edge quads");
     let center = Vec2::new(4.0, 0.0);
     let valid = match case {
         "TR-02" => incoming[0].abs_diff_eq(Vec2::new(2.0, 2.0), 1e-6)

@@ -1,9 +1,13 @@
 //! Persistent chunk geometry and per-camera world-stream selection.
 
 mod animation;
+#[path = "bands.rs"]
+mod bands;
+mod rectangular;
+mod surfaces;
 pub use animation::TilemapChunkStats;
 use animation::{AnimatedCell, AnimationIssues, ChunkSamples};
-use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, TileAnimationClock, TileAssetRef, TilemapSceneInstance};
+use super::{ExtractedChunk, ExtractedTilemap, ExtractedTilemaps, InvalidGridCellSize, TileAnimationClock, TileAssetRef, TilemapSceneInstance};
 use crate::sprite_pass::{ExtractedSprite, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder, append_extracted_sprites};
 use crate::frame_2d::{World2dDraw, sprite_normals};
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
@@ -13,10 +17,9 @@ use crate::tile_assets::{ReadyTile, ReadyTileAnimation, RuleTileGroups, RuleTile
 use me_asset::QuadTransform2D;
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
-use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef, rule_neighbors_with};
+use me_ecs::tilemap::{CellCoord, GridGeometry2D, GridLayout2D, TileRef, rule_neighbors_with};
 use me_gpu::{BindlessTextureTable, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
-use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
-use std::hash::{Hash, Hasher};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -109,7 +112,7 @@ struct CellSample {
 impl CellSample {
     fn same_geometry(&self, other: &Self) -> bool {
         self.transform == other.transform && match (&self.sample, &other.sample) {
-            (Some(a), Some(b)) => a.sprite == b.sprite && a.tint == b.tint && a.texture == b.texture && a.normal == b.normal && a.gpu == b.gpu,
+            (Some(a), Some(b)) => a.sprite == b.sprite && a.tint == b.tint && a.texture == b.texture && a.source_size_px == b.source_size_px && a.normal == b.normal && a.gpu == b.gpu,
             (None, None) => true,
             _ => false,
         }
@@ -148,6 +151,7 @@ pub(crate) struct TilemapCache {
     rule_issues: RuleIssues,
     animation_issues: AnimationIssues,
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
+    invalid_sizes: HashSet<InvalidGridCellSize>,
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
     primitives: Vec<OrderedPrimitive>,
@@ -172,6 +176,18 @@ struct CachedBlock {
     lit_buffer: Option<(u8, OrderedQuadBuffer)>,
     sampling: TileSamplingStats,
     has_normal: bool,
+    bands: Option<bands::Bands>,
+}
+
+impl CachedBlock {
+    fn new(chunk: &Arc<ExtractedChunk>, grid: GridGeometry2D, layer: &ExtractedTilemap) -> Self {
+        Self {
+            source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
+            animated: Vec::new(), has_multi_frame: false, clock: None,
+            own_assets: HashSet::new(), neighbor_assets: HashSet::new(), samples_dirty: true,
+            buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false, bands: None,
+        }
+    }
 }
 
 enum WorldItem<'a> {
@@ -249,9 +265,10 @@ impl TilemapCache {
             self.scene = Some(instance);
             self.blocks.clear();
             self.issues.clear();
+            self.invalid_sizes.clear();
             self.new_issues.clear();
         }
-        if scene.layers.is_empty() && self.blocks.is_empty() && self.issues.is_empty() { return; }
+        if scene.layers.is_empty() && self.blocks.is_empty() && self.issues.is_empty() && self.invalid_sizes.is_empty() { return; }
         let layers: HashMap<_, _> = scene.layers.iter().map(|layer| (layer.entity, layer)).collect();
         self.blocks.retain(|key, block| {
             let [x, y] = key.coord;
@@ -259,11 +276,19 @@ impl TilemapCache {
                 .is_some_and(|live| key.revision == live.revision && Arc::ptr_eq(live, &block.source))
         });
         self.issues.retain(|(entity, coord, issue)| layers.get(entity).is_some_and(|layer| match coord {
-            None => layer.issue.as_ref() == Some(issue),
+            None => layer.invalid_size.is_none() && layer.issue.as_ref() == Some(issue),
             Some([x, y]) => layer.chunks.contains_key(&(*y, *x)),
         }));
+        let active_invalid: HashSet<_> = scene.layers.iter().filter_map(|layer| layer.invalid_size).collect();
+        self.invalid_sizes.retain(|issue| active_invalid.contains(issue));
         for layer in &scene.layers {
-            if let Some(issue) = &layer.issue { self.report(layer.entity, None, issue); }
+            if let Some(issue) = layer.invalid_size {
+                if self.invalid_sizes.insert(issue) {
+                    let message = issue.message();
+                    tracing::warn!("{message}");
+                    self.new_issues.push(message);
+                }
+            } else if let Some(issue) = &layer.issue { self.report(layer.entity, None, issue); }
         }
     }
 
@@ -293,7 +318,6 @@ impl TilemapCache {
         quads.clear();
         let mut stats = TilemapStats::default();
         let mut sprites = stream.sprites;
-        let view_proj = stream.projection.view_proj();
         let instance = stream.layers.scene_instance();
         let layers = stream.layers.layers.iter().filter(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty() && stream.sorting_groups.includes(layer.entity));
         let mut items: Vec<_> = layers.map(|layer| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), WorldItem::Tilemap(layer)))
@@ -326,91 +350,9 @@ impl TilemapCache {
             };
             let grid = layer.grid.expect("world item has valid Grid geometry");
             let instance = instance.expect("extracted Tilemap scene instance");
-            for (&(y, x), chunk) in layer.chunks.iter() {
-                let key = ChunkKey { scene: instance, layer: layer.entity, coord: [x, y], revision: chunk.revision };
-                let stats_index = self.chunk_stats.len();
-                self.chunk_stats.push(TilemapChunkStats::inactive(layer.entity, key.coord));
-                let [min, max] = chunk.bounds;
-                let Some(bounds) = grid.world_rect_corners(min, max) else {
-                    self.report(layer.entity, Some([x, y]), "bounds collapsed at draw precision");
-                    continue;
-                };
-                if !intersects_clip(view_proj, bounds) {
-                    stats.culled_chunks += 1;
-                    continue;
-                }
-                let chunk_stats = &mut self.chunk_stats[stats_index];
-                chunk_stats.visible = true;
-                let mut samples = ChunkSamples { assets: &self.samples, clock: stream.layers.animation_clock,
-                    rules: &mut self.rule_issues, animations: &mut self.animation_issues, stats: chunk_stats };
-                if let Some((entity, mask)) = &stream.layers.preview_mask
-                    && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
-                {
-                    let cells: Vec<_> = chunk.cells.iter().filter(|(index, _)| !hidden.contains(index))
-                        .map(|(index, tile)| (*index, samples.visible_cell(layer, key, *index, tile))).collect();
-                    if !cells.is_empty() { chunk_stats.geometry_builds += 1; }
-                    if let Some((geometry, sampling)) = cell_quads(key.coord, cells.iter().map(|(index, sample)| (*index, sample)), grid, layer.color) && !geometry.is_empty() {
-                        let start = quads.len();
-                        stats.visible_chunks += 1;
-                        stats.quads += geometry.len();
-                        stats.sampling.add(sampling);
-                        quads.extend(geometry);
-                        if layer.light_mode.is_lit() && layer.color[3] > 0.0 && let Some(ranges) = lighting.as_deref_mut() {
-                            for (i, (_, sample)) in cells.iter().enumerate() {
-                                if sample.sample.is_some() {
-                                    ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: start + i..start + i + 1 });
-                                }
-                            }
-                        }
-                        self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha, None));
-                    }
-                    continue;
-                }
-                let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
-                    source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
-                    animated: Vec::new(), has_multi_frame: false, clock: None,
-                    own_assets: HashSet::new(), neighbor_assets: HashSet::new(), samples_dirty: true,
-                    buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false,
-                });
-                block.refresh_samples(key, layer, &mut samples);
-                let rebuilt = block.buffer.as_ref().is_none_or(|buffer| !buffer.is_compatible(stream.textures))
-                    || block.grid != grid || block.grid_entity != layer.grid_entity || block.color != layer.color;
-                if rebuilt {
-                    block.grid = grid;
-                    block.grid_entity = layer.grid_entity;
-                    block.color = layer.color;
-                    let (mut geometry, sampling) = chunk_quads([x, y], chunk, grid, layer.color, &block.samples).unwrap_or_default();
-                    tag_cell_quads(&mut geometry, &block.samples, layer.entity, None);
-                    block.lit_buffer = None;
-                    // An empty compatible buffer remembers a failed build.
-                    block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
-                    block.sampling = sampling;
-                    chunk_stats.geometry_builds += 1;
-                    stats.uploaded_chunks += usize::from(chunk_stats.uploaded(geometry.len()));
-                }
-                let buffer = block.buffer.as_ref().expect("cached Tilemap buffer initialized");
-                if buffer.is_empty() {
-                    self.report(layer.entity, Some([x, y]), "cell collapsed at draw precision");
-                    continue;
-                }
-                self.issues.retain(|(entity, coord, _)| (*entity, *coord) != (layer.entity, Some([x, y])));
-                stats.visible_chunks += 1;
-                stats.quads += buffer.len();
-                stats.batches += buffer.batches();
-                stats.sampling.add(block.sampling);
-                let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0 && block.sampling.missing < buffer.len()).then(|| stream.sorting_groups.root_layer_rank(order));
-                if let Some(rank) = rank && block.has_normal && self.lit_normal_layers & rank_bit(rank) == 0
-                    && block.source.cells.iter().zip(&block.samples).any(|((index, _), cell)| {
-                        let Some(sample) = cell.sample.as_deref().filter(|sample| sample.normal.is_some()) else { return false; };
-                        let coord = CellCoord::from_chunk_index(key.coord, *index).expect("validated Tilemap coordinate");
-                        tile_quad(grid, coord, layer.color, Some(sample), cell.transform)
-                            .map(|quad| apply_cell_normal(quad, Some(sample)))
-                            .is_some_and(|quad| sprite_normals::visible(&quad, stream.textures, view_proj))
-                    })
-                {
-                    self.lit_normal_layers |= rank_bit(rank);
-                }
-                self.batches.push(WorldBatch::TileBlock(key, rank, stats_index));
+            match grid.layout() {
+                GridLayout2D::Rectangular => self.prepare_rect_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
+                GridLayout2D::Isometric => self.prepare_iso_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
             }
         }
         self.append_sprites(&stream, quads, sprites, lighting);
@@ -492,26 +434,7 @@ impl TilemapCache {
         self.batches.iter().map(|batch| match batch { WorldBatch::Stream(_, _, mask) | WorldBatch::Triangles(_, _, mask) => *mask, _ => None })
     }
 
-    pub(crate) fn visit_surfaces(&self, tilemaps: &ExtractedTilemaps, mut visit: impl FnMut(TileSurface<'_>)) {
-        let Some(scene) = tilemaps.scene_instance() else { return };
-        for layer in tilemaps.layers.iter().filter(|layer| layer.visible) {
-            let Some(grid) = layer.grid else { continue };
-            let order = World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap);
-            for (&(y, x), chunk) in layer.chunks.iter() {
-                for (index, tile) in &chunk.cells {
-                    let Some(cell) = CellCoord::from_chunk_index([x, y], *index) else { continue };
-                    let Some(world_quad) = grid.cell_world_corners(cell) else { continue };
-                    let (sample, transform) = self.samples.select(layer, cell, tile, None);
-                    let sample = sample.map(Arc::as_ref);
-                    let color = sample.map_or([1.0, 0.0, 1.0, 1.0], |sample| std::array::from_fn(|channel| layer.color[channel] * sample.tint[channel]));
-                    let mut surface = TileSurface { scene, entity: layer.entity, cell, chunk: [x, y], index: *index, world_quad, order, tile,
-                        sample, transform, color, revision: TileSurfaceRevision { chunk: chunk.revision, signature: 0 } };
-                    surface.revision.signature = surface_signature(&surface, layer.grid_entity);
-                    visit(surface);
-                }
-            }
-        }
-    }
+
 }
 
 fn sprite_order(sprite: &ExtractedSprite) -> World2dOrder {
@@ -561,7 +484,23 @@ impl TileSamples {
 
 /// Build a world quad from the same normalized corners and sampling rules used by cached chunks.
 pub fn tile_quad(grid: GridGeometry2D, cell: CellCoord, color: [f32; 4], sample: Option<&ReadyTile>, transform: QuadTransform2D) -> Option<OrderedQuad> {
-    tile_quad_from_corners(grid.cell_world_corners(cell)?, color, sample, transform, 1.0)
+    tile_quad_from_corners(tile_visual_corners(grid, cell, sample)?, color, sample, transform, 1.0)
+}
+
+/// Visual quad corners in bottom-left order, including an isometric sprite's overhang.
+pub fn tile_visual_corners(grid: GridGeometry2D, cell: CellCoord, sample: Option<&ReadyTile>) -> Option<[Vec3; 4]> {
+    match grid.layout() {
+        GridLayout2D::Rectangular => grid.cell_world_corners(cell),
+        GridLayout2D::Isometric => grid.world_local_aabb_corners(tile_visual_bounds(grid, cell, sample)?),
+    }
+}
+
+fn tile_visual_bounds(grid: GridGeometry2D, cell: CellCoord, sample: Option<&ReadyTile>) -> Option<[[f64; 2]; 2]> {
+    let height = sample.map(|sample| {
+        let [width, height] = sample.source_size_px.map(|size| f64::from(size.max(1)));
+        f64::from(grid.cell_size()[0]) * height / width
+    });
+    grid.cell_visual_local_bounds(cell, height)
 }
 
 /// Same sampled Quad in caller-provided coordinates, including projected brush corners.
@@ -612,25 +551,6 @@ fn apply_cell_normal(quad: OrderedQuad, sample: Option<&ReadyTile>) -> OrderedQu
     sprite_normals::apply(quad, texture, scale, [false; 2], region, region)
 }
 
-fn surface_signature(surface: &TileSurface<'_>, grid: Option<Entity>) -> u64 {
-    let mut hash = DefaultHasher::new();
-    grid.hash(&mut hash);
-    surface.order.hash(&mut hash);
-    surface.tile.tile_guid.hash(&mut hash);
-    surface.tile.tile_path.hash(&mut hash);
-    surface.world_quad.map(|point| point.to_array().map(f32::to_bits)).hash(&mut hash);
-    surface.color.map(f32::to_bits).hash(&mut hash);
-    surface.transform.quad_corner_indices().hash(&mut hash);
-    if let Some(sample) = surface.sample {
-        sample.sprite.hash(&mut hash);
-        sample.sampling.hash(&mut hash);
-        sample.texture.rect_px.hash(&mut hash);
-        sample.texture.texture_size.hash(&mut hash);
-        (sample.texture.filter as u32).hash(&mut hash);
-        sample.gpu.hash(&mut hash);
-    }
-    hash.finish()
-}
 
 #[cfg(test)]
 mod tests;

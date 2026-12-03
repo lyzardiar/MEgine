@@ -41,7 +41,7 @@ pub(crate) fn slot_for(state: &EditorState, world: &World, target_entity: Entity
 }
 
 pub(crate) fn select_joint(state: &mut EditorState, world: &World, entity: Entity, id: u32) {
-    state.skin2d.bone = Some((entity, id));
+    state.skin2d.select_bone(Some((entity, id)));
     state.anim2d.selection = slot_for(state, world, entity, id).and_then(|slot| track(state, slot, id)).map(|track| KeySelection { track, tick: None });
     if state.anim2d.selection.is_none() && slot_for(state, world, entity, id).is_some() {
         state.log("INFO", format!("Joint #{id} selected · K adds a Bone Pose 2D key"));
@@ -115,7 +115,7 @@ pub(crate) fn rebind_menu(state: &EditorState, app: &App, anchor: &str) -> Optio
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &App) -> bool {
     let world = &app.world;
     if let Some([slot, id]) = pair(name, "Tl2dTrack_Bone_") {
-        if let Some(entity) = target(state, world, slot) { state.skin2d.bone = Some((entity, id)); }
+        if let Some(entity) = target(state, world, slot) { state.skin2d.select_bone(Some((entity, id))); }
         state.anim2d.selection = track(state, slot, id).map(|track| KeySelection { track, tick: None });
     } else if let Some([slot, id]) = pair(name, "Btn_Tl2dBoneExpand_") {
         if let Some(guid) = state.anim2d.active.as_ref().map(|r| r.guid) {
@@ -144,7 +144,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &App) -> bool {
                 if let TrackKind2D::BonePose2D { joint_id, .. } = &mut clip.tracks[index].kind { *joint_id = new; }
             });
             state.anim2d.selection = Some(KeySelection { track: index, tick: None });
-            state.skin2d.bone = target(state, world, slot).map(|entity| (entity, new));
+            let bone = target(state, world, slot).map(|entity| (entity, new));
+            state.skin2d.select_bone(bone);
         }
     } else if let Some([slot, id]) = pair(name, "Btn_Tl2dRemoveBone_") {
         if let Some(index) = track(state, slot, id) {

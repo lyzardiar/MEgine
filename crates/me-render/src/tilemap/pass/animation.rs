@@ -157,6 +157,7 @@ impl CachedBlock {
         if geometry_changed {
             self.buffer = None;
             self.lit_buffer = None;
+            self.bands = None;
         }
     }
 }
