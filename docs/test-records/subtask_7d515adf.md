@@ -35,7 +35,10 @@ cargo run -q -p me-player -- --project assets/particles-3d --scene assets/scenes
 | 命令 | 实际结果 |
 | --- | --- |
 | `cargo check -q -p me-player --tests --message-format=short --manifest-path tmp/docs-artifacts/subtask_7d515adf/render-contract/Cargo.toml` | 退出 0，Player 与新增测试源码通过类型检查。日志 `check.log` SHA-256 为 `aa1180a724bf6aa10eef89c8ac64b4c755118e4b2e9015184493f1dd12c859db`。 |
+| `cargo test -q -p me-player --manifest-path tmp/docs-artifacts/subtask_7d515adf/render-contract/Cargo.toml --bin me-player --test particles_3d_report -- particles_3d_report --nocapture` | 退出 0，CLI 单测与离屏集成测试各通过 1 项，共 2 通过、0 失败。日志 `test.log` SHA-256 为 `0670e5bc687318e82e087a0021cbbead8fb89c1dfac9c95b2c98892ce6d392ce`。 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>` | 六个改动的 Rust 文件均解析成功，退出 0，文件未被重排。 |
 | `git diff --cached --check` | 退出 0。 |
 
-离屏 F0／F4／F7 和 CLI 定向用例已排入受管队列，使用 `test.log` 补记退出状态。共享 Release 冻结与原生 Editor／Player 对账由 `task_7f6f6a1a` 执行。
+离屏实测适配器为 AMD Radeon RX 6800 XT，后端 Vulkan，驱动 AMD proprietary driver 26.11.2（AMD proprietary shader compiler），目标格式 `Rgba8UnormSrgb`。F0 空池，F0–F7 计数及裁切符合断言，零 Alpha／边长粒子保留在存活池且提交数为 0。F4 开关报告的 PNG 字节一致。夹具 BLAKE3 为 `2e15eacb6cf15ea92e7890910eaed42eb10c6b375e78a0bd0dba108400e0c553`，对比 PNG 的 BLAKE3 为 `8be0c8381fdee7e28a33c34724776fe9dac26c26d9036d5052b6d417149319da`。
+
+待批次验证包括共享 Release 冻结、整合分支夹具复验与原生 Editor／Player 对账，由 `task_7f6f6a1a` 执行。此次定向测试使用同批渲染源码快照，结果对应上述源码清单和适配器。
