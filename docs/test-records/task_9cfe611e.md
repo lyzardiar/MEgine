@@ -1,5 +1,11 @@
 # task_9cfe611e · Android Player SwiftShader Vulkan 首次取帧
 
+## 返工 · 可见呈现
+
+- `task_b32b04ef` 冻结候选 `0374bb737008915a4abb04d789c5fd7e63bcf8e5` 的生产双 ABI APK SHA-256 为 `ec9c339187838e24a767fcd5fb78532b7f35e1b06b83b95f5072a650c5c0e56f`。SwiftShader 已越过首次取帧，F0／F1 各一次且有序。应用焦点下首帧和恢复帧均为全黑，补采恢复线程栈停在 `gfxstream_vk_CreateFramebuffer`。另有同适配器独立 Vulkan 探针通过二值同步和 UNORM 交换链传输操作呈现可见纯色，应用焦点下平均亮度为 111.000。
+- `crates/me-android-player/src/surface.rs` 对 Vulkan / gfxstream / SwiftShader 且支持对应 UNORM 格式与 `COPY_DST` 的表面，改为用同尺寸的 sRGB 离屏纹理渲染，再逐字节复制到 UNORM 交换链图像。冷启动和窗口重建复用此路径。继续使用 FIFO 交换链与既有 Vulkan fence pool。
+- 快速审查确认 wgpu 30.0.2 按去除 sRGB 后缀后的格式判断纹理复制兼容性，且复制完整表面尺寸。实际包体和设备结果待登记。
+
 ## 定位与变更
 
 - 沿用 `task_05ec0ba6` 的同包失败回执。生产双 ABI 基线 `1f0ac644e33b661a53faf5de3fcc9ed78d625ac9`，APK SHA-256 `c20b9a7bc61a9e73b6caf64bed008401c9d8bc75724827806957f1ea46629fec`，原失败回执 SHA-256 `eb84c10b6d61c621e5ff4fdf3faa6739e0c27f25a8a89b0b3cbaffc130ffb1dd`。
