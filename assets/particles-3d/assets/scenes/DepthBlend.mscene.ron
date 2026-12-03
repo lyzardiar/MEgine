@@ -1,0 +1,236 @@
+(
+    schema_version: 52, name: "DepthBlend",
+    entities: [
+        (
+            stable_id: 4000, name: "GameCamera", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 8.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.0, fov_y_degrees: 53.130102354, near: 0.1, far: 32.0,
+                clear_flags: Skybox, clear_color: (0.0, 0.0, 0.125, 0.25), active: true)),
+        ),
+        (
+            stable_id: 4010, name: "FullOccluder", tag: "", parent_id: None, sibling_index: 1,
+            translation: (-4.5, 2.5, 0.875), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.25, 2.25, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.5, 1.0), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: false)),
+        ),
+        (
+            stable_id: 4011, name: "AlphaBehind", tag: "", parent_id: None, sibling_index: 2,
+            translation: (-4.5, 2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4020, name: "FrontControlLeft", tag: "", parent_id: None, sibling_index: 3,
+            translation: (-2.0, 2.5, 0.875), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.25, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.5, 1.0), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: false)),
+        ),
+        (
+            stable_id: 4021, name: "EqualOpaqueDepthRight", tag: "", parent_id: None, sibling_index: 4,
+            translation: (-1.0, 2.5, 1.875), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.25, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.5, 1.0), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: false)),
+        ),
+        (
+            stable_id: 4022, name: "AlphaInFrontOrEqual", tag: "", parent_id: None, sibling_index: 5,
+            translation: (-1.5, 2.5, 2.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4030, name: "HalfAlphaOccluder", tag: "", parent_id: None, sibling_index: 6,
+            translation: (1.0, 2.5, 0.875), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.25, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.5, 1.0), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: false)),
+        ),
+        (
+            stable_id: 4031, name: "AlphaHalfHidden", tag: "", parent_id: None, sibling_index: 7,
+            translation: (1.5, 2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4040, name: "HalfAddOccluder", tag: "", parent_id: None, sibling_index: 8,
+            translation: (4.0, 2.5, 0.875), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.25, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.5, 1.0), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: false)),
+        ),
+        (
+            stable_id: 4041, name: "AddHalfHidden", tag: "", parent_id: None, sibling_index: 9,
+            translation: (4.5, 2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Additive,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4050, name: "RedFarAlpha", tag: "", parent_id: None, sibling_index: 10,
+            translation: (-4.5, 0.0, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4051, name: "GreenNearAlpha", tag: "", parent_id: None, sibling_index: 11,
+            translation: (-4.5, 0.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4060, name: "RedNearAlpha", tag: "", parent_id: None, sibling_index: 12,
+            translation: (-1.5, 0.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4061, name: "GreenFarAlpha", tag: "", parent_id: None, sibling_index: 13,
+            translation: (-1.5, 0.0, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4071, name: "EqualDepthRedFirst", tag: "", parent_id: None, sibling_index: 14,
+            translation: (1.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4070, name: "EqualDepthGreenSecond", tag: "", parent_id: None, sibling_index: 15,
+            translation: (1.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4080, name: "RedFarAdd", tag: "", parent_id: None, sibling_index: 16,
+            translation: (4.5, 0.0, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Additive,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4081, name: "GreenNearOverAdd", tag: "", parent_id: None, sibling_index: 17,
+            translation: (4.5, 0.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4090, name: "RedNearAdd", tag: "", parent_id: None, sibling_index: 18,
+            translation: (-4.5, -2.5, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Additive,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4091, name: "GreenFarUnderAdd", tag: "", parent_id: None, sibling_index: 19,
+            translation: (-4.5, -2.5, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4100, name: "RedAddBeforeGreen", tag: "", parent_id: None, sibling_index: 20,
+            translation: (-1.5, -2.5, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Additive,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.25)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.25))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4101, name: "GreenAlphaBetweenReds", tag: "", parent_id: None, sibling_index: 21,
+            translation: (-1.5, -2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214))), sprite_path: "assets/textures/Green.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4102, name: "RedAddAfterGreen", tag: "", parent_id: None, sibling_index: 22,
+            translation: (-1.5, -2.5, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (2.0, 2.0), blend_mode: Additive,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.25)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.25))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4110, name: "NearTransparentMesh", tag: "", parent_id: None, sibling_index: 23,
+            translation: (1.5, -2.5, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (3.0, 1.75, 0.25),
+            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.75, 0.5), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+                shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: true)),
+        ),
+        (
+            stable_id: 4111, name: "RedBehindTransparentMesh", tag: "", parent_id: None, sibling_index: 24,
+            translation: (1.125, -2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (1.0, 1.0), start_size: (1.25, 1.25), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (1.0, 1.0, 1.0, 0.5)), (t: 1.0, value: (1.0, 1.0, 1.0, 0.5))],
+                sprite_guid: Some(((151, 128, 125, 98, 236, 249, 84, 240, 138, 23, 222, 253, 21, 225, 102, 237))), sprite_path: "assets/textures/Red.png", sprite_slice_id: 1,
+            )),
+        ),
+        (
+            stable_id: 4120, name: "SameEmitterBirthOrder", tag: "", parent_id: None, sibling_index: 25,
+            translation: (4.5, -2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 1.0, rate_per_second: 0.0, bursts: [(time_seconds: 0.0, count: 1), (time_seconds: 0.016666666666666666, count: 1)],
+                start_speed: (0.0, 0.0), lifetime: (0.03333333333333333, 0.03333333333333333), start_size: (2.0, 2.0), blend_mode: Alpha,
+                color_gradient: [(t: 0.0, value: (0.0, 1.0, 0.0, 0.5)), (t: 0.5, value: (1.0, 0.0, 0.0, 0.5)), (t: 1.0, value: (1.0, 0.0, 0.0, 0.5))],
+            )),
+        ),
+    ],
+)

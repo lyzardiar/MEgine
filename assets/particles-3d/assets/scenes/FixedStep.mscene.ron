@@ -1,0 +1,27 @@
+(
+    schema_version: 52, name: "FixedStep",
+    entities: [
+        (
+            stable_id: 1000, name: "GameCamera", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 8.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.0, fov_y_degrees: 53.130102354, near: 0.1, far: 32.0,
+                clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.125, 1.0), active: true)),
+        ),
+        (
+            stable_id: 1010, name: "MainCount", tag: "", parent_id: None, sibling_index: 1,
+            translation: (-2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: false, duration: 0.06666666666666667, rate_per_second: 30.0, max_particles: 2,
+                bursts: [(time_seconds: 0.0, count: 2), (time_seconds: 0.03333333333333333, count: 1)], lifetime: (0.05, 0.05), start_speed: (0.0, 0.0),
+            )),
+        ),
+        (
+            stable_id: 1020, name: "LoopRemainder", tag: "", parent_id: None, sibling_index: 2,
+            translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((
+                seed: 7, looping: true, duration: 0.016666666666666666, rate_per_second: 15.0, max_particles: 2,
+                lifetime: (0.05, 0.05), start_speed: (0.0, 0.0),
+            )),
+        ),
+    ],
+)
