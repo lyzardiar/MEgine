@@ -434,7 +434,7 @@ pub(crate) fn finish(drag: RectDrag, state: &mut EditorState, app: &mut App, vie
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2]) {
     let [w, h] = size;
     let viewport = UiRect { x: 0.0, y: 0.0, width: w, height: h };
-    if state.scene_is_2d && state.show_grid {
+    if state.scene_is_2d && state.show_grid && !crate::controls::tile_brush::overlay::uses_isometric_grid(app, state) {
         let center = screen_at(state, Vec3::ZERO, viewport);
         let step = h / ortho_height(state);
         let spacing = step * 10.0_f32.powf((30.0 / step.max(0.001)).log10().ceil());

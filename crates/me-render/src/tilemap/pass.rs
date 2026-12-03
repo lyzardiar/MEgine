@@ -3,6 +3,7 @@
 mod animation;
 #[path = "bands.rs"]
 mod bands;
+pub(super) use bands::isometric_order;
 mod rectangular;
 mod surfaces;
 pub use animation::TilemapChunkStats;
@@ -308,7 +309,7 @@ impl TilemapCache {
     }
 
     pub(crate) fn has_visible_layers(scene: &ExtractedTilemaps) -> bool {
-        scene.layers.iter().any(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty())
+        scene.layers.iter().any(|layer| scene.is_drawable(layer))
     }
 
     pub(crate) fn prepare(&mut self, stream: WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>) -> TilemapStats {
@@ -319,7 +320,7 @@ impl TilemapCache {
         let mut stats = TilemapStats::default();
         let mut sprites = stream.sprites;
         let instance = stream.layers.scene_instance();
-        let layers = stream.layers.layers.iter().filter(|layer| layer.visible && layer.grid.is_some() && !layer.chunks.is_empty() && stream.sorting_groups.includes(layer.entity));
+        let layers = stream.layers.layers.iter().filter(|layer| stream.layers.is_drawable(layer) && stream.sorting_groups.includes(layer.entity));
         let mut items: Vec<_> = layers.map(|layer| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), WorldItem::Tilemap(layer)))
             .chain(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, WorldItem::External(index)))).collect();
         if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _), (b, _)| stream.sorting_groups.compare(*a, *b)); }

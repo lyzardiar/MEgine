@@ -224,7 +224,14 @@ fn spawn_menu_card<'a>(
                     None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),
                 };
                 tree.add_child(r, icn);
-                let t = text_grow(tree, format!("{card_id}_{i}::lbl"), label, 12.0, fg, FontKind::Sans);
+                let mut title = label.as_str();
+                if id.starts_with("TilePaletteLayer_") && let Some((tag, path)) = label.split_once(' ')
+                    && let Some(color) = crate::tile_palette::topology_badge(tag) {
+                    let badge = text(tree, format!("{card_id}_{i}::badge"), tag, 12.0, if *enabled { color } else { pk::DIM }, FontKind::Sans, None);
+                    tree.add_child(r, badge);
+                    title = path;
+                }
+                let t = text_grow(tree, format!("{card_id}_{i}::lbl"), title, 12.0, fg, FontKind::Sans);
                 tree.add_child(r, t);
                 if !shortcut.is_empty() {
                     let k = text(
@@ -232,7 +239,7 @@ fn spawn_menu_card<'a>(
                         format!("{card_id}_{i}::key"),
                         shortcut,
                         11.0,
-                        if hov { pk::WHITE } else { pk::MUTED },
+                        if shortcut == crate::tile_palette::INVALID_SIZE { pk::WARN } else if hov { pk::WHITE } else { pk::MUTED },
                         FontKind::Sans,
                         None,
                     );
