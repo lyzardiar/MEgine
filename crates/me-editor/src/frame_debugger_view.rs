@@ -1,10 +1,11 @@
 use super::{EditorCompositor, ViewportOverlayConfig};
+use crate::lod_viewport::{self, LodHudContext, LodViewportPlans};
 use crate::state::EditorState;
 use crate::tool_state::frame_debugger_actions::{Attachment, Channel, PREVIEW_VIEW_ID, Status, Target};
 use me_base::Mat4;
 use me_gpu::{BlitParams, GpuDevice, ViewportBlitRenderer, viewport_blit::BlitPreviewOptions, wgpu};
-use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode};
-use me_render::frame_debugger::{FrameCaptureInput, FrameDebugOverlay, FrameDebugTarget};
+use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode, LodReferenceOverlay, LodViewPlan};
+use me_render::frame_debugger::{FrameCaptureInput, FrameDebugCaptureInput, FrameDebugOverlay, FrameDebugTarget};
 use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
 
 pub(super) struct DebugBlit<'a> {
@@ -14,6 +15,8 @@ pub(super) struct DebugBlit<'a> {
     native_pixels: bool,
     pan: [f32; 2],
     checker: Option<bool>,
+    pub(super) lod_plan: Option<&'a LodViewPlan>,
+    pub(super) lod_hud: Option<LodHudContext>,
 }
 
 pub(super) struct DebugBlitters {
@@ -56,12 +59,17 @@ fn image_rect(rect: UiRect, [w, h]: [u32; 2], native: bool, pan: [f32; 2]) -> [f
 }
 
 pub(super) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
-    mut overlay: ViewportOverlayConfig, game_gizmos: bool) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
-    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || !overlay.physics_outlines.is_empty()) || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
+    mut overlay: ViewportOverlayConfig, game_gizmos: bool, lod: Option<&LodViewPlan>, hud: Option<LodHudContext>) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
+    if id == 0 && let Some(plan) = lod && let Some(camera) = plan.frame_camera() {
+        overlay.lod_reference = hud.and_then(|hud| plan.selection(hud.group)?.world_sphere).map(|sphere| LodReferenceOverlay { sphere, camera });
+    }
+    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || !overlay.physics_outlines.is_empty() || overlay.lod_reference.is_some())
+        || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
         return None;
     }
     overlay.camera_pos = scene.camera.position;
     if id == 2 {
+        overlay.lod_reference = None;
         overlay.physics_outlines = Default::default();
         overlay.show_grid = false;
         overlay.show_gizmos = true;
@@ -72,61 +80,81 @@ pub(super) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
             return Some((overlay, projection, false));
         }
     }
-    Some((overlay, scene.camera.proj * scene.camera.view, true))
+    let projection = lod.and_then(LodViewPlan::frame_camera).map_or_else(|| scene.camera.proj * scene.camera.view, |camera| {
+        overlay.clip_pixels = Some(camera.visible_rect);
+        camera.target_view_proj()
+    });
+    Some((overlay, projection, true))
 }
 
 impl EditorCompositor {
     pub(crate) fn render_frame_with_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2]) -> Option<Frame2dStats> {
+        let lod = self.plan_lod_views(scenes, state);
+        self.render_frame_with_view_plans(scenes, overlay, state, paint, swapchain_view, swapchain_size, &lod)
+    }
+
+    pub(crate) fn render_frame_with_view_plans(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], mut overlay: ViewportOverlayConfig,
+        state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2], lod: &LodViewportPlans) -> Option<Frame2dStats> {
         let game_gizmos = state.game_show_gizmos;
-        self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size);
+        let hud = state.selected.map(|group| LodHudContext { group, read_only: state.is_playing || state.is_paused });
+        overlay.show_gizmos &= !self.canvas.tile_brush_active;
+        self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
+        state.publish_lod_views(lod);
         let fd = &state.tools.frame_dbg;
+        let session = fd.session.as_ref();
         let debug = fd.preview.as_ref().map(|view| DebugBlit {
             target: fd.target.id(), view, size: fd.attachment(fd.options.attachment).map_or_else(
                 || [view.texture().width(), view.texture().height()], |a| a.size),
             native_pixels: fd.zoom_pixel, pan: fd.pan,
             checker: (fd.options.attachment == Attachment::Color && fd.options.channel == Channel::Rgba).then_some(fd.options.checker),
+            lod_plan: session.and_then(|session| session.lod_plan()),
+            lod_hud: session.and_then(|session| session.lod_hud()),
         });
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
-        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug);
+        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud);
         state.lighting_stats = self.lighting_stats;
         std::mem::swap(&mut state.skin_ui.telemetry, &mut self.skin_telemetry);
         stats
     }
 
     fn update_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
-        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2]) {
+        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2], lod: &LodViewportPlans, hud: Option<LodHudContext>) {
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let game_gizmos = state.game_show_gizmos;
         let visible = |id: u32| {
             if output_size.contains(&0) || !paint.viewports.iter().any(|slot| slot.view_id == id && scissor(slot.rect, output_size).is_some()) { return None; }
             let &(_, scene, w, h) = scenes.iter().find(|(view, _, w, h)| *view == id && *w > 0 && *h > 0)?;
-            let pixel = id == 2 && scene.pixel_perfect_layout([w, h], texture_limit).ok().flatten().is_some();
-            Some((scene, if pixel { [w, h] } else { [w.max(64), h.max(64)] }))
+            Some((scene, self.viewport_target_size(id, scene, [w, h])))
         };
         let game = visible(2);
         let scene = visible(0);
-        if state.tools.frame_dbg.session.as_ref().is_some_and(|session| !session.resources_valid(&self.scene_renderer)) {
-            state.close_frame_debugger(Some("Render resources changed"));
-        }
         let fd = &mut state.tools.frame_dbg;
         fd.target_size = [game.map_or([0; 2], |(_, size)| size), scene.map_or([0; 2], |(_, size)| size)];
         if fd.status == Status::Armed {
             let target = fd.target;
             let active = if target == Target::Game { game } else { scene };
             let Some((scene, size)) = active else { state.frame_debug_missed(); return };
-            let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos)
+            let plan = lod_viewport::view_index(target.id()).and_then(|index| lod[index].as_ref());
+            let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos, plan, hud)
                 .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
-            let captured = if target == Target::Game && let Some(result) = self.freeze_game_stack(scene) {
-                result.map(|session| super::frame_debugger_capture::from_session(session, &self.scene_renderer))
+            let captured = if target == Target::Game && let Some(result) = self.freeze_game_stack(scene, plan) {
+                result.map(|session| super::frame_debugger_capture::from_view_session(session, &self.scene_renderer, hud))
             } else {
                 let primitives = self.canvas.primitives(target.id());
-                (self.frame_debug_capture)(FrameCaptureInput {
-                    gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer),
-                    target: if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView },
-                    size, format: self.output_format, scene, overlay, canvas: CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) },
-                })
+                let canvas = CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
+                let target = if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView };
+                if let Some(plan) = plan {
+                    let preview = if target == FrameDebugTarget::SceneView { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
+                    let renderer = overlay.as_ref().map(|_| &self.overlay_renderer);
+                    self.scene_renderer.capture_frame_debug_with_lod_plan(FrameDebugCaptureInput { target, size, format: self.output_format, scene, canvas, overlay },
+                        renderer, preview, plan.clone()).map_err(|error| error.to_string())
+                        .map(|session| super::frame_debugger_capture::from_view_session(session, &self.scene_renderer, hud))
+                } else {
+                    (self.frame_debug_capture)(FrameCaptureInput { gpu: &self.gpu, renderer: &mut self.scene_renderer,
+                        overlay_renderer: overlay.as_ref().map(|_| &mut self.overlay_renderer), target, size, format: self.output_format, scene, overlay, canvas })
+                }
             };
             match captured.and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
@@ -141,10 +169,10 @@ impl EditorCompositor {
         }
     }
 
-    fn freeze_game_stack(&mut self, scene: &ExtractedScene) -> Option<Result<me_render::frame_debugger::FrozenFrameSession, String>> {
+    fn freeze_game_stack(&mut self, scene: &ExtractedScene, plan: Option<&LodViewPlan>) -> Option<Result<me_render::frame_debugger::FrozenFrameSession, String>> {
         let screen = self.canvas.game_screen.as_ref()?;
         Some(screen.with_draws(scene, self.canvas.primitives(2), &self.canvas.game_spans, Some(&self.canvas_atlas), |input| {
-            self.scene_renderer.capture_camera_stack_2d(input, self.output_format).map_err(|error| error.to_string())
+            self.scene_renderer.capture_camera_stack_2d_with_lod_plan(input, self.output_format, plan.cloned()).map_err(|error| error.to_string())
         }))
     }
 
@@ -153,7 +181,14 @@ impl EditorCompositor {
     {
         use me_render::frame_debugger::FrozenFrameSession;
         let (scene, width, height) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
-        if let Some(result) = self.freeze_game_stack(&scene) { return result; }
+        let [_, plan] = self.plan_lod_views(&[(2, &scene, width, height)], state);
+        if let Some(result) = self.freeze_game_stack(&scene, plan.as_ref()) { return result; }
+        if let Some(plan) = plan {
+            return self.scene_renderer.capture_frame_debug_with_lod_plan(FrameDebugCaptureInput {
+                target: FrameDebugTarget::GameView, size: plan.target_size(), format: self.output_format, scene: &scene, overlay: None,
+                canvas: CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) },
+            }, None, me_render::Lighting2DPreview::Enabled, plan).map_err(|error| error.to_string());
+        }
         FrozenFrameSession::capture(FrameCaptureInput {
             gpu: &self.gpu, renderer: &mut self.scene_renderer, overlay_renderer: None, overlay: None, target: FrameDebugTarget::GameView,
             size: [width, height], format: self.output_format, scene: &scene,
@@ -177,7 +212,7 @@ mod tests {
             }]),
             ..Default::default()
         };
-        let viewport = |id| viewport_overlay(id, &scene, [64, 64], 4096, desc.clone(), true);
+        let viewport = |id| viewport_overlay(id, &scene, [64, 64], 4096, desc.clone(), true, None, None);
         assert_eq!(viewport(0).unwrap().0.physics_outlines.len(), 1);
         assert!(viewport(2).unwrap().0.physics_outlines.is_empty());
         assert!(viewport(1).is_none());
@@ -244,7 +279,7 @@ mod tests {
         });
         let view = src.create_view(&Default::default());
         let rect = UiRect { x: 0.0, y: 0.0, width: 160.0, height: 120.0 };
-        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true) };
+        let debug = DebugBlit { target: 2, view: &view, size: [128, 64], native_pixels: false, pan: [0.0; 2], checker: Some(true), lod_plan: None, lod_hud: None };
         let blitters = DebugBlitters::new(&gpu, output.format);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let clear = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, color: wgpu::Color| {
