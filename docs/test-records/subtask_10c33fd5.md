@@ -5,6 +5,7 @@
 - `crates/me-editor/src/canvas_preview.rs` 在 Edit Scene 读取 `particle_preview::scene_simulation_3d` 的最近完成快照。全局 Play 从 `ParticleRuntime3D` 准备一份共享绘制帧。Sprite 使用现有资源缓存，引用失效时回退白纹理并保留诊断。
 - `crates/me-editor/src/compositor.rs`、`game_input.rs`、`viewport_tabs.rs` 在 Game 相机及 Pixel Perfect 规划前挂载本帧数据。含 3D 粒子的相机栈沿用共享单相机回退。实时、离屏和 Frame Debugger 共用此规划以及 `ExtractedScene::particle_draws_3d`，进入共享 HDR 深度通道。`scene_ops.rs` 在 Stop 清除 Game 绘制帧资源，沿用正式作者快照恢复。
 - `crates/me-editor/src/headless.rs`、`headless_frame_debugger.rs`、`lighting_2d_tests.rs` 复用视口准备入口。`crates/me-editor/src/compositor/particles_3d_tests.rs` 覆盖 Game F0／F1／Stop 的离屏图像、3D 提交数和 Frame Debugger 粒子事件。
+- `crates/me-render/src/particle_3d_frame.rs` 复用 Sprite 解析策略并保留 Editor 白纹理回退。`crates/me-render/src/pbr_pipeline/capture.rs` 给相机栈离屏深度声明采样用途，供 3D HDR 回退时的 SSAO 使用。
 
 ## 验收入口
 
@@ -17,3 +18,4 @@
 - 在纳入 Scene 播控接口的组合源码上运行 `cargo check -p me-editor --message-format=short`，退出码 `0`。诊断为 `polygon_vertices.rs` 既有未读字段告警。
 - `git diff --cached --check` 退出码 `0`。暂存的 `docs/` 路径仅包含本任务记录。
 - 定向离屏用例命令为 `cargo test -q -p me-editor --bin me-editor compositor::particles_3d_tests::game_particle_3d_capture_and_debugger_share_the_play_frame -- --exact --nocapture`。首次执行退出码 `101`，`nu-ansi-term` 写入共享缓存中的 `.d` 文件时遇到 Windows 路径不存在错误（os error 3），用例未执行。
+- 用 `subtask_b9e3b7a8` 的 `dfe35cc` 重试，越过依赖编译并运行 1 个用例，结果 0 通过、1 失败，退出码 `101`。Game 相机栈进入 3D HDR 回退时，`me-render-ssao-bg` 拒绝绑定缺少 `TEXTURE_BINDING` 用途的离屏深度。已补齐纹理用途并启动同一命令复测。

@@ -77,7 +77,8 @@ impl SceneRenderer {
         let depth = plan_target.has_depth.then(|| self.gpu.device.create_texture(&me_gpu::wgpu::TextureDescriptor {
             label: Some("camera stack capture depth"), size: me_gpu::wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: me_gpu::wgpu::TextureDimension::D2,
-            format: me_gpu::wgpu::TextureFormat::Depth32Float, usage: me_gpu::wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+            format: me_gpu::wgpu::TextureFormat::Depth32Float,
+            usage: me_gpu::wgpu::TextureUsages::RENDER_ATTACHMENT | me_gpu::wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default()));
         let stats = self.render_camera_stack_2d(input, FrameTarget { color: &target.view, depth: depth.as_ref(), size: plan_target.size, format: target.format })
             .map_err(|error| error.to_string())?;
