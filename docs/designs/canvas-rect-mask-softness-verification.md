@@ -1,10 +1,12 @@
 # RectMask2D Softness 双端验收证据契约
 
-使用 `crew-build -- python scripts/verify-canvas-rect-mask-softness.py --editor <Editor.exe> --player <Player.exe> --output tmp/docs-artifacts/canvas-rect-mask-softness`。默认读取输出目录的 `softness-fixtures/manifest.json` 和 `softness-baseline/baseline.json`。`--manifest`、`--baseline` 可指定已有产物，`--candidate` 默认取当前 HEAD。需要 Python 3.11+ 与 Pillow。每次运行在 `softness-hosts/run-*/` 保留命令、日志、PNG 和 `report.json`。
+使用 `crew-build -- python scripts/verify-canvas-rect-mask-softness.py --editor <Editor.exe> --player <Player.exe> --output tmp/docs-artifacts/canvas-rect-mask-softness`。默认读取仓库的 `assets/canvas-rect-mask-softness/manifest.json` 和输出目录的 `softness-baseline/baseline.json`。`--manifest`、`--baseline` 可指定已有产物，`--candidate` 默认取当前 HEAD。需要 Python 3.11+ 与 Pillow。每次运行在 `softness-hosts/run-*/` 保留命令、日志、PNG 和 `report.json`。
 
 ## 夹具与宿主
 
-夹具 JSON 使用 `schema_version: 1` 和 `frames` 数组。驱动的 `matrix()` 定义 36 个必需帧 ID 和独立真值。每帧包含以下字段。
+共用夹具使用 `schema_version: 1` 和 `cases`。每例指定场景、目标尺寸、输入回放、裁剪链、投影和逐帧真值。两个宿主共用这份夹具与输入，分别输出 `frames.json`。驱动按 `case_id` 与 `frame` 对账，从 F0 开始核对每帧 PNG、裁剪、投影、实际点击、取消、滚轮和模板二值区域。按住手势的中间帧用 `softness_edit` 记录变更，其他步骤走标准 Canvas 输入。每帧历史基准键为 `<case_id>/F<frame>`。
+
+定向夹具也可使用 `schema_version: 1` 和 `frames` 数组。该格式由驱动的 `matrix()` 规定 36 个帧 ID 和独立真值。每帧包含以下字段。
 
 - `id`、`case`（MS-01～06）、`size`、manifest 相对 `project`、项目相对 `scene`、manifest 相对 `replay` 和 `inputs`。用 `inputs` 列出其他依赖，包括项目配置、材质和素材，路径相对于 manifest。
 - `samples` 中每条包含唯一整数坐标 `xy`、`rgba` 和矩形链 `coverage`。模板点另外提供 `template`，包含 `alpha`、`cutoff`、`stencil_pass`、`cpu_hit`。模板夹具的 `(44,64)` 为后序白色兄弟探针，覆盖率为 1。
@@ -20,7 +22,7 @@ Editor 命令 `--nographics --verify-canvas-rect-mask-softness <manifest> <edito
 
 ## 历史基准
 
-`baseline.json` 包含 `schema_version: 1`、`commit`（实现前 Git 完整提交）、`hosts.editor` 和 `hosts.player`。历史提交须同时位于开发前分支点 `37385ac6bb6122096835b169f949cb6ac3a4d18c` 和候选的祖先路径。每个宿主包含 `binary_sha256` 和 `frames` 对象，以夹具的 `baseline` 为键。每条记录保存相对 baseline.json 的 `png`、`sha256`、非空 `command` 参数数组、`exit_code: 0`、`inputs_sha256`（键为 manifest 相对路径）。复跑或归档原始捕获时保留这些来源字段。历史端使用同角色的实现前宿主和相同输入。PNG 编码允许不同，解码后的全图 RGBA 最大通道差必须为 0。
+`baseline.json` 包含 `schema_version: 1`、`commit`（实现前 Git 完整提交）、`hosts.editor` 和 `hosts.player`。历史提交须同时位于夹具声明的启用前提交和候选的祖先路径。`frames` 格式使用 `37385ac6bb6122096835b169f949cb6ac3a4d18c` 作为启用前分支点。每个宿主包含 `binary_sha256` 和 `frames` 对象。每条记录保存相对 baseline.json 的 `png`、`sha256`、非空 `command` 参数数组、`exit_code: 0`、`inputs_sha256`（键为 manifest 相对路径）。历史端使用同角色的实现前宿主和相同输入。PNG 编码允许不同，解码后的全图 RGBA 最大通道差必须为 0。共用夹具缺少基准时，驱动仍采证并返回非零。
 
 ## MS-06 作者回执
 

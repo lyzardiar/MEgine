@@ -118,7 +118,7 @@ class VerificationTest(unittest.TestCase):
             return real_run(argv, **kwargs)
 
         argv = [str(DRIVER), "--editor", str(self.out / "editor.exe"), "--player", str(self.out / "player.exe"),
-                "--output", str(self.out)]
+                "--output", str(self.out), "--manifest", str(self.fixture / "manifest.json")]
         with patch.object(sys, "argv", argv), patch.object(subprocess, "run", run):
             with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
                 code = VERIFY["main"]()
@@ -140,6 +140,24 @@ class VerificationTest(unittest.TestCase):
         for host in report["hosts"].values():
             self.assertEqual(set(self.frames), set(host["frames"]))
             self.assertEqual(0, host["frames"]["zero"]["historical"]["max_channel_delta"])
+
+    def test_native_held_replay_gates_events_and_cancellation(self):
+        fixture = VERIFY["read_json"](VERIFY["FIXTURE_MANIFEST"])
+        case = next(case for case in fixture["cases"] if case["id"] == "held-softness")
+        steps = [
+            {"kind": "press", "xy": [44.5, 56.5], "target": "child"},
+            {"kind": "edit", "xy": [44.5, 56.5], "target": "mask", "previous_softness": [0, 0], "softness": [9, 0]},
+            {"kind": "release", "xy": [44.5, 56.5], "target": "child"},
+        ]
+        events, counts = [], dict(VERIFY["COUNTERS"])
+        for index, step in enumerate(case["frames"]):
+            clicks = ["Child"] if index == 3 else []
+            row = dict(events=steps[:index], click_targets=clicks, counts=dict(VERIFY["COUNTERS"], child_clicks=len(clicks)))
+            VERIFY["native_input"](row, step, events, counts, [0, 0], f"held F{index}")
+        row["counts"]["cancels"] = 1
+        with self.assertRaisesRegex(ValueError, "cancels"):
+            VERIFY["native_input"](row, {"click_targets": ["Child"]}, events,
+                                   dict(VERIFY["COUNTERS"]), None, "held Cancel")
             self.assertEqual(0, host["template_max_channel_delta"])
 
     def test_missing_receipt(self):

@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = Path("tmp/docs-artifacts/canvas-rect-mask-softness")
+FIXTURE_MANIFEST = ROOT / "assets/canvas-rect-mask-softness/manifest.json"
 HOSTS = ("editor", "player")
 TIMEOUT_SECONDS = 120
 AUTHORING = {
@@ -355,13 +357,13 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True, stderr=subprocess.STDOUT).strip()
 
 
-def baseline_receipt(path, candidate):
+def baseline_receipt(path, candidate, pre_feature=PRE_FEATURE):
     baseline = read_json(path)
     compare(baseline["schema_version"], 1, "baseline.schema_version")
     commit = baseline["commit"]
     require(type(commit) is str and COMMIT.fullmatch(commit) and commit != candidate, "invalid historical commit")
     # A receipt recorded after the feature landed cannot establish the old path.
-    require(git("merge-base", commit, PRE_FEATURE) == commit, "baseline commit is outside pre-feature history")
+    require(git("merge-base", commit, pre_feature) == commit, "baseline commit is outside pre-feature history")
     require(git("merge-base", commit, candidate) == commit, "baseline is not in candidate history")
     require(set(baseline["hosts"]) == set(HOSTS), "baseline must cover both hosts")
     return baseline
@@ -458,6 +460,195 @@ def verify_host(host, binary, out, manifest, frames, baseline_path, baseline, re
             failure(report, f"{host}/template-hard,template-soft", f"stencil/CPU region changed with softness (delta {delta})")
 
 
+def native_frames(path, host):
+    data = read_json(path)
+    compare(data["schema_version"], 1, f"{host}.schema_version")
+    compare(data["host"], host, f"{host}.host")
+    return indexed(data["frames"], lambda row: (row["case_id"], row["frame"]), f"{host}.frames")
+
+
+def native_geometry(row, case, clips, points, label):
+    size = case["viewport"]
+    projection = case.get("projection", {})
+    mode = {"ScreenSpaceOverlay": "overlay", "ScreenSpaceCamera": "camera", "WorldSpace": "world"}[projection.get("mode", "ScreenSpaceOverlay")]
+    if projection.get("camera") == "Perspective":
+        mode = "world-perspective"
+        plane_points = [projected_point(xy, size, mode) for xy in points]
+    else:
+        scale = projection.get("target_px_per_logical_px", 1)
+        plane_points = [[(x + .5) / scale, (y + .5) / scale] for x, y in points]
+        compare(row["target_clips"], [[float(coord * scale) for coord in clip["rect"]] for clip in clips],
+                f"{label}.target_clips", tolerance=5e-4)
+    compare(row["projection"]["mode"], mode, f"{label}.projection.mode")
+    compare(row["projection"]["canvas_points"], plane_points, f"{label}.projection.canvas_points", tolerance=5e-4)
+    numeric_vector(row["plane_to_clip"], 16, f"{label}.plane_to_clip")
+    expected = [{"rect": [float(coord) for coord in clip["rect"]], "softness": clip["effective_softness"]} for clip in clips]
+    compare(row["clips"], [{"rect": clip["rect"], "softness": list(map(float, clip["softness"]))} for clip in expected],
+            f"{label}.clips", tolerance=5e-4)
+
+
+def native_input(row, step, events, counts, previous_softness, label):
+    compare(row["click_targets"], step["click_targets"], f"{label}.click_targets")
+    counts["child_clicks"] += step["click_targets"].count("Child")
+    counts["under_clicks"] += step["click_targets"].count("Underlay")
+    delta = []
+    if "wheel_lines" in step:
+        counts["wheels"] += 1
+        delta.append(dict(kind="wheel", xy=step["pointer"], target="scroll" if step["wheel_consumed"] else None, delta=step["wheel_lines"]))
+    elif "softness_edit" in step:
+        delta.append(dict(kind="edit", xy=events[-1]["xy"], target="mask", previous_softness=previous_softness, softness=step["softness_edit"][1]))
+    elif "pointer" in step:
+        targets = step["click_targets"]
+        target = {"Child": "child", "Underlay": "under"}.get(targets[0] if targets else None)
+        actions = step.get("pointer_actions", ["press", "release"])
+        delta.extend(dict(kind=kind, xy=step["pointer"], target="child" if actions == ["press"] else target) for kind in actions)
+    events.extend(delta)
+    compare_measurements(row["events"], events, f"{label}.events")
+    compare(row["counts"], counts, f"{label}.counts")
+    if "scroll" in step:
+        scroll = step["scroll"]
+        compare_measurements(row["scroll"], dict(offset_y=-scroll["content_offset_top_left"][1], normalized_y=scroll["normalized"][1],
+                                                viewport=scroll["viewport_rect"]), f"{label}.scroll")
+
+
+def native_pixels(row, source, case, step, label):
+    size = case["viewport"]
+    image_path = inside(source, row["png"])
+    image = rgba_frame(image_path, size)
+    expected = indexed(case["pixel_sets"][step["pixel_set"]], lambda sample: coordinate(sample["xy"]), f"{label}.truth")
+    samples = indexed(row["samples"], lambda sample: coordinate(sample["xy"]), f"{label}.samples")
+    compare(list(map(list, samples)), list(map(list, expected)), f"{label}.sample coordinates")
+    for xy, truth in expected.items():
+        actual = samples[xy]
+        pixel = list(image.getpixel(xy))
+        compare(actual["rgba"], pixel, f"{label}/{xy}.decoded RGBA")
+        limit = truth["max_channel_delta"]
+        require(limit in (0, 1) and all(abs(a - b) <= limit for a, b in zip(pixel[:3], truth["rgba"][:3])) and pixel[3] == truth["rgba"][3],
+                f"{label}/{xy}: RGBA {pixel}, expected {truth['rgba']}, RGB tolerance {limit}")
+        compare_measurements(actual.get("effective_coverage", actual["coverage"]), truth["coverage"], f"{label}/{xy}.coverage")
+        if "template" in truth:
+            template = truth["template"]
+            compare(actual["template_texel"], dict(xy=template["texel"], alpha_u8=template["alpha_u8"]), f"{label}/{xy}.template texel")
+            compare_measurements(actual["template"], dict(alpha=template["alpha_u8"] / 255, cutoff=case["template_comparison"]["alpha_cutoff"],
+                                      stencil_pass=template["stencil_pass"], cpu_hit=template["cpu_hit"]), f"{label}/{xy}.template")
+    planes = None
+    if "template_comparison" in case:
+        plane_paths = {name: inside(source, row["template_planes"][name]) for name in ("stencil", "cpu")}
+        require(plane_paths["stencil"] != plane_paths["cpu"], f"{label}: aliased stencil and CPU evidence")
+        stencil, cpu = (rgba_frame(path, size) for path in plane_paths.values())
+        colors = stencil.getcolors(2)
+        require(colors is not None and all(value in ((0, 0, 0, 255), (255, 255, 255, 255)) for _, value in colors), f"{label}: stencil is not binary")
+        require(max_channel_delta(stencil, cpu) == 0, f"{label}: stencil and CPU coverage differ")
+        planes = (stencil, {kind: digest(path) for kind, path in plane_paths.items()})
+    return image, image_path, list(expected), planes
+
+
+def verify_native_cases(args, out, report, manifest, candidate):
+    source = args.manifest.parent
+    require(args.manifest.name == "manifest.json", "native Player fixture manifest must be named manifest.json")
+    cases = indexed(manifest["cases"], lambda row: row["id"], "manifest.cases")
+    reference = read_json(FIXTURE_MANIFEST)
+    compare(sorted(cases), sorted(case["id"] for case in reference["cases"]), "fixture case IDs")
+    pre_feature, = {case["same_host_baseline"]["commit"] for case in cases.values() if "same_host_baseline" in case}
+    baseline = None
+    try:
+        baseline = baseline_receipt(args.baseline, candidate, pre_feature)
+        report["baseline"].update(commit=baseline["commit"], sha256=digest(args.baseline))
+    except EVIDENCE_ERRORS as error:
+        failure(report, "baseline", error)
+
+    fixture = report["fixture"]
+    for id_, case in cases.items():
+        paths = [manifest["project"], case["scene"], case["replay"]]
+        if "template_comparison" in case:
+            paths.append(case["template_comparison"]["sprite"])
+        sidecars = [name + ".meta" for name in paths if inside(source, name + ".meta").is_file()]
+        fixture["inputs"][id_] = {name: digest(inside(source, name)) for name in paths + sidecars}
+    root = out / "project"
+    root.mkdir()
+    staged_manifest = root / args.manifest.name
+    shutil.copy2(args.manifest, staged_manifest)
+    staged_inputs = {name: sha for paths in fixture["inputs"].values() for name, sha in paths.items()}
+    for name in staged_inputs:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(inside(source, name), target)
+
+    for host in HOSTS:
+        folder = out / host
+        folder.mkdir()
+        binary = getattr(args, host)
+        planes = {}
+        if host == "editor":
+            command = run_host([binary, "--nographics", "--verify-canvas-rect-mask-softness", folder, "--manifest", staged_manifest], folder, report, host)
+            if command["exit_code"] != 0:
+                continue
+            rows = native_frames(folder / "frames.json", host)
+            compare(set(rows), {(id_, step["frame"]) for id_, case in cases.items() for step in case["frames"]}, "Editor case/frame keys")
+        for id_, case in cases.items():
+            try:
+                if host == "player":
+                    capture = folder / id_
+                    capture.mkdir()
+                    width, height = case["viewport"]
+                    command = run_host([binary, "--project", root, "--scene", case["scene"], "--width", width, "--height", height, "--frames", "0",
+                                        "--canvas-event-script", inside(root, case["replay"]), "--headless-capture", capture / "frame.png",
+                                        "--canvas-rect-mask-softness-report", capture / "frame.json"], capture, report, f"{host}/{id_}")
+                    if command["exit_code"] != 0:
+                        continue
+                    rows = native_frames(capture / "frames.json", host)
+                    compare(set(rows), {(id_, step["frame"]) for step in case["frames"]}, f"{host}/{id_} case/frame keys")
+                else:
+                    capture = folder
+                counts, events = dict(COUNTERS), []
+                clips = [dict(clip) for clip in case["clips"]]
+                for step in case["frames"]:
+                    number = step["frame"]
+                    row = rows[(id_, number)]
+                    label = f"{host}/{id_}/F{number}"
+                    try:
+                        compare(row["size"], case["viewport"], f"{label}.size")
+                        compare_measurements(row["viewport"]["dpi_scale"], manifest["defaults"]["dpi"], f"{label}.dpi")
+                        previous = None
+                        if "softness_edit" in step:
+                            name, new = step["softness_edit"]
+                            clip, = (clip for clip in clips if clip["entity"] == name)
+                            previous, clip["effective_softness"] = clip["effective_softness"], new
+                        native_input(row, step, events, counts, previous, label)
+                        image, png, points, template = native_pixels(row, capture, case, step, label)
+                        native_geometry(row, case, clips, points, label)
+                        if "archive" in case or "legacy_ron" in case:
+                            compare(row["archive"], dict(format="binary" if "archive" in case else "ron",
+                                                         authored_softness=clips[0]["authored_softness"]), f"{label}.archive")
+                        record = dict(png=str(png), png_sha256=digest(png), samples=row["samples"], clips=row["clips"], projection=row["projection"],
+                                      click_targets=row["click_targets"], counts=row["counts"], events=row["events"])
+                        for key in ("scroll", "archive"):
+                            if key in row:
+                                record[key] = row[key]
+                        if template is not None:
+                            stencil, record["template_planes"] = template
+                            planes[(id_, number)] = stencil
+                            other = case["template_comparison"]["same_binary_coverage_as"]
+                            if other is not None:
+                                require(max_channel_delta(stencil, planes[(other, number)]) == 0, f"{label}: stencil changed with softness")
+                        report["hosts"][host]["frames"][f"{id_}/F{number}"] = record
+                        if baseline is not None and "same_host_baseline" in case:
+                            frame = dict(id=label, baseline=f"{id_}/F{number}", size=case["viewport"])
+                            record["historical"] = historical_delta(baseline, args.baseline, host, frame, fixture["inputs"][id_], image,
+                                                                    report["hosts"][host]["binary_sha256"])
+                            compare(record["historical"]["max_channel_delta"], 0, f"{label}.historical maximum channel difference")
+                    except EVIDENCE_ERRORS as error:
+                        failure(report, label, error, command)
+            except EVIDENCE_ERRORS as error:
+                failure(report, f"{host}/{id_}", error, command)
+        compare(digest(binary), report["hosts"][host]["binary_sha256"], f"{host}: binary changed during capture")
+    if baseline is not None:
+        compare(digest(args.baseline), report["baseline"]["sha256"], "baseline receipt changed during capture")
+    compare(digest(staged_manifest), fixture["manifest_sha256"], "staged manifest changed during capture")
+    for name, sha in staged_inputs.items():
+        compare(digest(inside(root, name)), sha, f"{name}: staged fixture changed during capture")
+
+
 def verify(args, out, report):
     candidate = git("rev-parse", "--verify", f"{args.candidate}^{{commit}}")
     report["candidate_commit"] = candidate
@@ -468,6 +659,12 @@ def verify(args, out, report):
     compare(manifest["schema_version"], 1, "manifest.schema_version")
     fixture = report["fixture"]
     fixture["manifest_sha256"] = digest(args.manifest)
+    if "cases" in manifest:
+        verify_native_cases(args, out, report, manifest, candidate)
+        compare(digest(args.manifest), fixture["manifest_sha256"], "manifest changed during capture")
+        for relative, sha in {key: sha for inputs in fixture["inputs"].values() for key, sha in inputs.items()}.items():
+            compare(digest(inside(args.manifest.parent, relative)), sha, f"{relative}: input changed during capture")
+        return
     frames = indexed(manifest["frames"], lambda row: row["id"], "manifest.frames")
     truth = matrix()
     require(frames.keys() == truth.keys(),
@@ -501,7 +698,7 @@ def main():
     parser.add_argument("--candidate", default="HEAD")
     args = parser.parse_args()
     args.output = args.output.resolve()
-    args.manifest = (args.manifest or args.output / "softness-fixtures/manifest.json").resolve()
+    args.manifest = (args.manifest or FIXTURE_MANIFEST).resolve()
     args.baseline = (args.baseline or args.output / "softness-baseline/baseline.json").resolve()
     args.editor = args.editor.resolve()
     args.player = args.player.resolve()

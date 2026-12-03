@@ -32,7 +32,7 @@
       "viewport": [320, 180],
       "replay": "replays/edge.ron",
       "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
-      "same_host_baseline": {"commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "max_channel_delta": 0},
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
       "pixel_sets": {
         "settled": [
           {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
@@ -55,7 +55,7 @@
       "viewport": [320, 180],
       "replay": "replays/edge.ron",
       "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
-      "same_host_baseline": {"commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "max_channel_delta": 0},
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
       "archive": {"magic": "MSCENE44", "generated_from_commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "source_ron": "assets/scenes/zero.mscene.ron", "source_ron_sha256": "d48abb394e080843ce0105ef25d5370a25de5ae3f64413f39128858571f52466", "sha256": "090546f72e13257157d998a1b1ad08d253a327611b34a4ae03b4c665773fd5e0"},
       "pixel_sets": {
         "settled": [
@@ -585,7 +585,7 @@
       "viewport": [320, 180],
       "replay": "replays/rotated.ron",
       "clips": [{"entity": "Outer", "rect": [56, 32, 120, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}, {"entity": "Rotated", "rect": [61, 46, 83, 66], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
-      "same_host_baseline": {"commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "max_channel_delta": 0},
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
       "pixel_sets": {
         "settled": [
           {"xy": [61, 56], "center": [61.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
@@ -606,7 +606,7 @@
       "viewport": [320, 180],
       "replay": "replays/scroll.ron",
       "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": null, "effective_softness": [0, 0]}, {"entity": "Viewport", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": null, "effective_softness": [0, 0]}],
-      "same_host_baseline": {"commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "max_channel_delta": 0},
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
       "pixel_sets": {
         "settled": [
           {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
@@ -637,7 +637,7 @@
       "viewport": [320, 180],
       "replay": "replays/template.ron",
       "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
-      "same_host_baseline": {"commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "max_channel_delta": 0},
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
       "template_comparison": {"entity": "Template", "alpha_cutoff": 0.5, "sprite": "assets/Textures/Mask.png", "target_rect": [40, 32, 104, 80], "hole_texel_rect": [3, 26, 6, 33], "same_binary_coverage_as": null},
       "pixel_sets": {
         "settled": [
@@ -787,6 +787,28 @@
         {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [167.5, 89.5], "click_targets": ["Child"]},
         {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [159.5, 89.5], "click_targets": []},
         {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [179.5, 89.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "held-softness",
+      "covers": ["MS-06"],
+      "scene": "assets/scenes/held-softness.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/held-softness.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1}
+        ],
+        "initial": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "initial"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "initial", "pointer": [44.5, 56.5], "pointer_actions": ["press"], "click_targets": []},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "softness_edit": ["RectMask", [9, 0]], "click_targets": []},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [44.5, 56.5], "pointer_actions": ["release"], "click_targets": ["Child"]}
       ]
     }
   ]

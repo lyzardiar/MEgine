@@ -31,6 +31,7 @@ struct FixtureFrame {
     replay_index: Option<usize>,
     pixel_set: String,
     scroll: Option<EntityRef>,
+    softness_edit: Option<(String, [u32; 2])>,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +85,7 @@ impl FixtureCase {
             let pixels = self.pixel_sets.get(&frame.pixel_set).ok_or_else(|| format!("missing pixel set {:?} in fixture {}", frame.pixel_set, self.id))?;
             let id = if index + 1 == self.frames.len() { self.id.clone() } else { format!("{}-f{index:02}", self.id) };
             frames.push(Step {
-                id, input: String::new(), softness: None, initial: index == 0, replay: if index == 0 { Vec::new() } else {
+                id, input: String::new(), softness: frame.softness_edit.clone(), initial: index == 0, replay: if index == 0 { Vec::new() } else {
                     groups.next().ok_or("missing Canvas replay frame")?
                 },
                 samples: pixels.iter().map(|pixel| pixel.xy).collect(),

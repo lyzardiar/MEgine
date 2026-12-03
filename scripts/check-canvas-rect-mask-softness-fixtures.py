@@ -17,6 +17,7 @@ PACK = ROOT / "assets/canvas-rect-mask-softness"
 SCENES = "assets/scenes"
 TEXTURE = "assets/Textures/Mask.png"
 BASELINE = "de07f23d197372e7f6da6fe08161781a3109eff2"
+RENDER_BASELINE = "4e0b94ba5498ae9989ae8f7fb844c3d146deb871"
 ARCHIVE_HASHES = {
     "zero": "090546f72e13257157d998a1b1ad08d253a327611b34a4ae03b4c665773fd5e0",
     "x": "162943db71373bd754492db8a8f9d16946e72aa7d9c77649fe0dc893aebea3c4",
@@ -220,14 +221,14 @@ class Fixtures:
         if previous_pixels is not None:
             pixel_sets["initial"] = previous_pixels
         initial = dict(frame=0, replay_index=None, click_targets=[], pixel_set="initial" if previous_pixels is not None else "settled")
-        frames = [initial, *(dict(frame=i + 1, replay_index=i, pixel_set="settled", **truth) for i, (_, truth) in enumerate(inputs))]
+        frames = [initial, *(dict(frame=i + 1, replay_index=i, pixel_set="settled") | truth for i, (_, truth) in enumerate(inputs))]
         if scroll is not None:
             for frame, truth in zip(frames, scroll, strict=True):
                 frame["scroll"] = truth
         case = dict(id=case_id, covers=covers.split(), scene=scene_path, viewport=viewport, replay=replay_path,
                     clips=clips, pixel_sets=pixel_sets, frames=frames)
         if baseline:
-            case["same_host_baseline"] = {"commit": BASELINE, "max_channel_delta": 0}
+            case["same_host_baseline"] = {"commit": RENDER_BASELINE, "max_channel_delta": 0}
         if template is not None:
             case["template_comparison"] = template
         if projection is not None:
@@ -324,6 +325,13 @@ def fixture_pack():
            [clip("RectMask", (0, -12, 40, 12), (8, 0), (8, 0), space="canvas_plane_uv_y_up")],
            projection=dict(mode="WorldSpace", camera="Perspective", pxx=1, pyy=16 / 9,
                            camera_from_plane_origin=(0, 0, -80), camera_from_plane_u=(1, 0, -0.5), camera_from_plane_v=(0, 1, 0)))
+
+    f.case("held-softness", "MS-06", axis_scene("ScreenSpaceOverlay", (0, 0)), "held-softness",
+           [("Press(44.5, 56.5)", dict(pointer=(44.5, 56.5), pointer_actions=["press"], click_targets=[], pixel_set="initial")),
+            ("", dict(softness_edit=("RectMask", (9, 0)), click_targets=[])),
+            ("Release(44.5, 56.5)", dict(pointer=(44.5, 56.5), pointer_actions=["release"], click_targets=["Child"]))],
+           [pixel(44, 56, 0.5)], [clip("RectMask", BOX, (0, 0), (0, 0))],
+           previous_pixels=[pixel(44, 56, 1)])
 
     header = dict(schema_version=1, spec="docs/designs/canvas-rect-mask-softness.md#4-共用双端真值",
                   project="meproject.ron", coordinates="top-left target pixels unless explicitly marked Canvas plane",
