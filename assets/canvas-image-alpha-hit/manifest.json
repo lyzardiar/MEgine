@@ -1,0 +1,1121 @@
+{
+  "schema_version": 1,
+  "project": ".",
+  "alpha_tolerance": 1e-06,
+  "atlases": {
+    "Point": {
+      "path": "assets/atlases/Point.spriteatlas.ron",
+      "source": "assets/textures/PackedPoint.png",
+      "neighbor": "assets/textures/PointNeighbor.png",
+      "slice_id": 1,
+      "padding_px": 0,
+      "neighbor_location": "same_page_immediately_right"
+    },
+    "Bilinear": {
+      "path": "assets/atlases/Bilinear.spriteatlas.ron",
+      "source": "assets/textures/PackedBilinear.png",
+      "neighbor": "assets/textures/BilinearNeighbor.png",
+      "slice_id": 1,
+      "padding_px": 0,
+      "neighbor_location": "same_page_immediately_right"
+    }
+  },
+  "archive": {
+    "bin": {
+      "path": "crates/me-scene/src/format/fixtures/image_alpha_hit_v44.bin",
+      "commit": "de8b4530cf4cec1f358026fee6923e2bf3e959f8",
+      "sha256": "78a2819b360e7615af419744ab5d7c99ec389ddbee62f622701dda60fd8338fd"
+    },
+    "ron": {
+      "path": "crates/me-scene/src/format/fixtures/image_alpha_hit_v44.ron",
+      "commit": "de8b4530cf4cec1f358026fee6923e2bf3e959f8",
+      "sha256": "89b481f76d75a08e2025b8913575ce46918b1baa78b9bb2106c06986d0bc875b"
+    }
+  },
+  "cases": [
+    {
+      "id": "AH-01",
+      "events": "replays/AH-01.events.json",
+      "truth": "replays/AH-01.truth.json",
+      "scenarios": [
+        {
+          "id": "Equal",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "Above",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 5,
+            "Top": 6
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "Zero",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 7,
+            "Top": 8
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "One",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 9,
+            "Top": 10
+          },
+          "projection": "overlay",
+          "box": [
+            388,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "MissingFieldRon",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 11,
+            "Top": 12
+          },
+          "projection": "overlay",
+          "box": [
+            508,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "ExplicitNoneRon",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 13,
+            "Top": 14
+          },
+          "projection": "overlay",
+          "box": [
+            628,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "DisabledRaycast",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 15,
+            "Top": 16
+          },
+          "projection": "overlay",
+          "box": [
+            748,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "FrozenV44_bin",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 17,
+            "Top": 18
+          },
+          "projection": "overlay",
+          "box": [
+            868,
+            32,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "load_archive_image",
+              "witness": "bin",
+              "stable_id": 20,
+              "bind": {
+                "source": "assets/textures/LoosePoint.png",
+                "slice_id": 1
+              }
+            }
+          ],
+          "source_filter": "Point"
+        },
+        {
+          "id": "FrozenV44_ron",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 19,
+            "Top": 20
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            137,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "load_archive_image",
+              "witness": "ron",
+              "stable_id": 20,
+              "bind": {
+                "source": "assets/textures/LoosePoint.png",
+                "slice_id": 1
+              }
+            }
+          ],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-02",
+      "events": "replays/AH-02.events.json",
+      "truth": "replays/AH-02.truth.json",
+      "scenarios": [
+        {
+          "id": "LoosePointControl",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 21,
+            "Top": 22
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "CookedPoint",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 23,
+            "Top": 24
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "MissingPointPage",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 25,
+            "Top": 26
+          },
+          "projection": "overlay",
+          "box": [
+            388,
+            137,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "hide_atlas_page",
+              "atlas": "Point"
+            }
+          ],
+          "source_filter": "Point"
+        },
+        {
+          "id": "ReversePointDrawingFilter",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 27,
+            "Top": 28
+          },
+          "projection": "overlay",
+          "box": [
+            508,
+            137,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "set_atlas_draw_filter",
+              "atlas": "Point",
+              "value": "Bilinear"
+            }
+          ],
+          "source_filter": "Point"
+        },
+        {
+          "id": "LooseBilinear",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 29,
+            "Top": 30
+          },
+          "projection": "overlay",
+          "box": [
+            628,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Bilinear"
+        },
+        {
+          "id": "CookedBilinear",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 31,
+            "Top": 32
+          },
+          "projection": "overlay",
+          "box": [
+            748,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Bilinear"
+        },
+        {
+          "id": "MissingBilinearPage",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 33,
+            "Top": 34
+          },
+          "projection": "overlay",
+          "box": [
+            868,
+            137,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "hide_atlas_page",
+              "atlas": "Bilinear"
+            }
+          ],
+          "source_filter": "Bilinear"
+        },
+        {
+          "id": "ReverseBilinearDrawingFilter",
+          "scene": "assets/scenes/Overlay.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 35,
+            "Top": 36
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            242,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "set_atlas_draw_filter",
+              "atlas": "Bilinear",
+              "value": "Point"
+            }
+          ],
+          "source_filter": "Bilinear"
+        },
+        {
+          "id": "EmptyBinding",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "BadSlice",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 5,
+            "Top": 6
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "NoPageOrSource",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 7,
+            "Top": 8
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            32,
+            50,
+            50
+          ],
+          "setup": [
+            {
+              "op": "hide_atlas_page",
+              "atlas": "Point"
+            },
+            {
+              "op": "hide_source",
+              "path": "assets/textures/PackedPoint.png"
+            }
+          ],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-03",
+      "events": "replays/AH-03.events.json",
+      "truth": "replays/AH-03.truth.json",
+      "scenarios": [
+        {
+          "id": "Aspect",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 9,
+            "Top": 10
+          },
+          "projection": "overlay",
+          "box": [
+            388,
+            32,
+            50,
+            70
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "Sliced",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 11,
+            "Top": 12
+          },
+          "projection": "overlay",
+          "box": [
+            508,
+            32,
+            11,
+            5
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "SlicedCollapsed",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 13,
+            "Top": 14
+          },
+          "projection": "overlay",
+          "box": [
+            628,
+            32,
+            1.5,
+            5
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-04",
+      "events": "replays/AH-04.events.json",
+      "truth": "replays/AH-04.truth.json",
+      "scenarios": [
+        {
+          "id": "TiledPoint",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 15,
+            "Top": 16
+          },
+          "projection": "overlay",
+          "box": [
+            748,
+            32,
+            9.5,
+            5
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "TiledBilinear",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 17,
+            "Top": 18
+          },
+          "projection": "overlay",
+          "box": [
+            868,
+            32,
+            9.5,
+            5
+          ],
+          "setup": [],
+          "source_filter": "Bilinear"
+        },
+        {
+          "id": "TiledOverflow",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 19,
+            "Top": 20
+          },
+          "projection": "overlay",
+          "box": [
+            704,
+            504,
+            200,
+            200
+          ],
+          "setup": [],
+          "source_filter": "Point",
+          "geometry": {
+            "requested_quads": 4624,
+            "effective_draw_mode": "Sliced"
+          }
+        }
+      ]
+    },
+    {
+      "id": "AH-05",
+      "events": "replays/AH-05.events.json",
+      "truth": "replays/AH-05.truth.json",
+      "scenarios": [
+        {
+          "id": "ReferenceOverlay",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 21,
+            "Top": 22
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "RelativeOverlay",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            768,
+            576
+          ],
+          "entities": {
+            "Under": 21,
+            "Top": 22
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "AncestorRect",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 23,
+            "Mask": 24,
+            "Top": 25
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "AncestorTemplate",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 26,
+            "Mask": 27,
+            "Top": 28
+          },
+          "projection": "overlay",
+          "box": [
+            388,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "ChildContribution",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 29,
+            "Top": 30,
+            "Child": 31
+          },
+          "projection": "overlay",
+          "box": [
+            508,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "SameEntity_Input",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 32,
+            "Top": 33,
+            "Input": 33
+          },
+          "projection": "overlay",
+          "box": [
+            628,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "SameEntity_Link",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 35,
+            "Top": 36,
+            "Link": 36
+          },
+          "projection": "overlay",
+          "box": [
+            748,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "HostTemplate",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 37,
+            "Top": 38,
+            "Child": 39
+          },
+          "projection": "overlay",
+          "box": [
+            868,
+            137,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "ZeroTint",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 40,
+            "Top": 41
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            242,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "BlockRaycastGroup",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 42,
+            "Top": 43
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            242,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "FilledRoundTrip",
+          "scene": "assets/scenes/Geometry.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 44,
+            "Top": 45
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            242,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "camera",
+          "scene": "assets/scenes/ScreenSpaceCamera.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "camera",
+          "box": [
+            40,
+            40,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "world-yaw-30",
+          "scene": "assets/scenes/WorldSpace.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "world-yaw-30",
+          "box": [
+            25,
+            25,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-06",
+      "events": "replays/AH-06.events.json",
+      "truth": "replays/AH-06.truth.json",
+      "scenarios": [
+        {
+          "id": "ThresholdDuringPress",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "overlay",
+          "box": [
+            28,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "TransparentDuringPress",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 5,
+            "Top": 6
+          },
+          "projection": "overlay",
+          "box": [
+            148,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "InvalidDuringPress",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 7,
+            "Top": 8
+          },
+          "projection": "overlay",
+          "box": [
+            268,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "RestoreBeforeRelease",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 9,
+            "Top": 10
+          },
+          "projection": "overlay",
+          "box": [
+            388,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "ScrollTakeover",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 11,
+            "Scroll": 12,
+            "Top": 15
+          },
+          "projection": "overlay",
+          "box": [
+            508,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        },
+        {
+          "id": "InvalidAncestor",
+          "scene": "assets/scenes/Capture.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 16,
+            "Mask": 17,
+            "Top": 18
+          },
+          "projection": "overlay",
+          "box": [
+            628,
+            32,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point"
+        }
+      ]
+    },
+    {
+      "id": "AH-07",
+      "events": "replays/AH-07.events.json",
+      "truth": "replays/AH-07.truth.json",
+      "scenarios": [
+        {
+          "id": "InspectorAndArchives",
+          "scene": "assets/scenes/Authoring.mscene.ron",
+          "target_size": [
+            1024,
+            768
+          ],
+          "entities": {
+            "Under": 3,
+            "Top": 4
+          },
+          "projection": "overlay",
+          "box": [
+            40,
+            40,
+            50,
+            50
+          ],
+          "setup": [],
+          "source_filter": "Point",
+          "hosts": [
+            "editor",
+            "player"
+          ],
+          "player_start_after": "cook_reopened_scene",
+          "prefab": "assets/prefabs/AlphaBase.prefab.ron"
+        }
+      ]
+    }
+  ]
+}
