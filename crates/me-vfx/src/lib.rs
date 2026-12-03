@@ -6,11 +6,13 @@ pub mod config;
 pub use collision::{DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D, ParticleCollision2D, ParticleCollisionHit2D, ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleCollisionTraceKind2D, ParticleMotionSample2D};
 pub mod flipbook;
 mod sampling;
+mod noise;
 mod simulation;
 mod runtime;
 mod sub_emitters;
 
 pub use simulation::*;
+pub use noise::ParticleNoise2D;
 pub use sub_emitters::*;
 pub use runtime::{ParticlePlugin2D, ParticleRuntime2D, initialize_particle_simulation_2d, particle_fixed_update_2d, reset_particle_simulation_2d};
 
