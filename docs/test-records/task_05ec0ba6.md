@@ -2,6 +2,7 @@
 
 ## 修复范围
 
+- 代码候选 `1f0ac644e33b661a53faf5de3fcc9ed78d625ac9`，分支 `agentcrew/task_05ec0ba6`。
 - `Cargo.toml`、`Cargo.lock`、`third_party/wgpu-hal/` 将锁定的 wgpu-hal 30.0.2 接入本地 Cargo 补丁。回移上游 `f718d4420925da62945c7fdd16459fc0db87e490` 的 `semaphore_list.rs` 变更。当等待或信号列表含有时间线信号量时，为两个列表中的每个二值信号量补齐 Vulkan 忽略的占位值。纯二值提交仍省略 `VkTimelineSemaphoreSubmitInfo`。[wgpu#10677](https://github.com/gfx-rs/wgpu/pull/10677)
 - 修复位于 `vkQueueSubmit` 参数构造处，覆盖首帧、后续帧与 Surface 重建后的提交。继续使用规格 §2.1–2.4 的 Vulkan 优先握手、现有生命周期和日志协议。补丁也进入其他平台的 Vulkan HAL，更新 wgpu 时按 `third_party/wgpu-hal/README-MENGINE.md` 移除回移。
 - SwiftShader Vulkan 的观测停点早于提交。该问题和宿主 GLES 首轮焦点 ANR 保留为独立待测项。
@@ -37,6 +38,7 @@ SwANGLE 和 GLES 对照将 `--mode` 分别设为 `swangle`、`host-gles`，并�
 
 - `cargo tree --locked --offline -p me-android-player --target x86_64-linux-android -i wgpu-hal --depth 2` 退出 0，Android 依赖图实际解析到仓库内的 30.0.2。校对发布归档 SHA-256 后逐文件比较，82 个归档文件一致，1 个 Rust 文件仅加入上游 15 行。归档的独立锁文件和未规范化清单由工作区及发布清单取代。
 - `cargo check --locked --offline -p me-android-player --target x86_64-linux-android --message-format=short` 首次退出 101。`rquickjs-sys` 的 bindgen 需要 `LIBCLANG_PATH`，当前默认 shell 未配置。原始输出为 `tmp/docs-artifacts/task_05ec0ba6/me-android-player-x86_64-check.log`。
+- 沿用基线生产回执中的 NDK r27c、`LIBCLANG_PATH` 和 `BINDGEN_EXTRA_CLANG_ARGS`，将目标 C/C++ 编译器设为 NDK `clang`／`clang++`、归档器设为 `llvm-ar`、C/C++ 目标参数设为 `--target=x86_64-linux-android26` 后复跑同一命令，退出 0。日志确认编译使用本地 `third_party/wgpu-hal`。原始输出为 `tmp/docs-artifacts/task_05ec0ba6/me-android-player-x86_64-ndk-check.log`，SHA-256 `213f6cbc165c16d9ec2ce084a3efb62041318977116aad3cb8214a14207c25fb`。
 - `Get-FileHash -Algorithm SHA256` 复核证据索引中的 12 个文件，全部匹配，包括基线 APK、生产回执和五组设备回执及关键日志。另核对 17 张原始抓帧，SHA-256 均与各自回执匹配。基线双 ABI ELF 指纹与页对齐也已核实。`apksigner verify --verbose --min-sdk-version 23 <原 APK>` 退出 0，V1、V2 均为 `true`，原始输出 `tmp/docs-artifacts/task_05ec0ba6/baseline-apksigner-v1-v2.log`。
 
 ## 待生产批次验证
