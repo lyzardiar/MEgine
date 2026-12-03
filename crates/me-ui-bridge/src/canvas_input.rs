@@ -162,7 +162,7 @@ pub struct CanvasRuntime {
     previous_diagnostics: Vec<CanvasDiagnostic>,
     previous_layout_diagnostics: HashSet<LayoutDiagnostic>,
     new_control_diagnostics: Vec<CanvasControlDiagnostic>,
-    previous_control_diagnostics: Vec<CanvasControlDiagnostic>,
+    previous_control_diagnostics: HashMap<u64, Vec<CanvasControlDiagnostic>>,
     pub(crate) inputs: CanvasInputFields,
     initialize_scrolls: bool,
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
@@ -335,7 +335,8 @@ impl CanvasRuntime {
             let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
             let over_link = hit.is_some_and(|hit| frame.raycast_text_link(hit.entity, hit.point).is_some());
             let over_bar = pointer.position.zip(hit).is_some_and(|(position, hit)| canvas_scrollbar_input::hit_owner(frame, world, hit.entity, position).is_some());
-            pointer.button.update((!over_link && !over_bar && pointer.scrollbar.pressed_receiver().is_none()
+            let over_standard = self.standard.playing && hit.is_some_and(|hit| standard_receiver(frame, world, hit).is_some());
+            pointer.button.update((!over_link && !over_bar && !over_standard && pointer.scrollbar.pressed_receiver().is_none()
                 && pointer.link.capture().is_none() && !pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
         }
     }
@@ -400,12 +401,13 @@ impl CanvasRuntime {
             }
         }
         self.previous_layout_diagnostics = current;
+        let previous = self.previous_control_diagnostics.entry(view_id).or_default();
         for now in &self.frame.control_diagnostics {
-            if self.previous_control_diagnostics.contains(now) { continue; }
+            if previous.contains(now) { continue; }
             tracing::warn!(view_id = now.view_id, canvas_id = now.canvas.to_bits(), node_id = now.entity.to_bits(), issue = ?now.issue, "Canvas control diagnostic");
             self.new_control_diagnostics.push(*now);
         }
-        self.previous_control_diagnostics.clone_from(&self.frame.control_diagnostics);
+        previous.clone_from(&self.frame.control_diagnostics);
     }
 
     fn record_aspect_fit_diagnostics(&mut self, world: &World, view_id: u64) {
@@ -674,9 +676,10 @@ impl CanvasRuntime {
         }
         if let Some(enabled) = canvas_standard_controls::interactable(world, entity) {
             let (pressed, hovered) = self.pointers.get(&MOUSE_POINTER_ID).map_or((false, false), |pointer| {
-                let pressed = pointer.slider.pressed_receiver().or_else(|| pointer.standard_press.map(|press| press.0)).is_some_and(|receiver| receiver.entity == entity);
                 let hovered = !pointer.scroll.consumes_pointer() && pointer.position.and_then(|position| self.frame.hit_test_detail(position))
                     .filter(|hit| hit.interactable).and_then(|hit| standard_receiver(&self.frame, world, hit)).is_some_and(|receiver| receiver.entity == entity);
+                let pressed = pointer.slider.pressed_receiver().is_some_and(|receiver| receiver.entity == entity)
+                    || hovered && pointer.standard_press.is_some_and(|(receiver, _)| receiver.entity == entity);
                 (pressed, hovered)
             });
             return SelectableVisualState::resolve(enabled, pressed, focused, hovered);

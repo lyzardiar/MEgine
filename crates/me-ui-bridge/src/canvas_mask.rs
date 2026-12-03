@@ -37,6 +37,12 @@ pub enum CanvasImageAlphaUnavailable {
 }
 
 impl CanvasImageAlphaSnapshot {
+    #[cfg(test)]
+    pub(crate) fn probe(source: me_asset::SpriteRegion, backing: CanvasSprite, sampling: SpriteSampling, version: u64, alpha: Arc<[u8]>) -> Self {
+        let sampler = CpuMaskSampler::new(alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode)).unwrap();
+        Self { source, backing, sampling, version, sampler }
+    }
+
     fn new(loaded: LoadedSpriteSourceAlpha) -> Result<Self, CanvasImageAlphaUnavailable> {
         // A layout can retain its sample across removal and recreation of the resource.
         static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
@@ -87,6 +93,11 @@ impl CanvasMaskAssets {
     #[cfg(test)]
     pub(crate) fn insert_probe(&mut self, path: &str, sprite: CanvasSprite, alpha: &[u8]) {
         self.sprites.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, MaskSprite::new(sprite, Arc::from(alpha)));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_image_alpha_probe(&mut self, path: &str, source: Result<CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable>) {
+        self.image_alpha.insert(SpriteReference { guid: None, path: path.into(), slice_id: 0 }, source);
     }
 
     /// Publish the same binding and resident Alpha atomically before rebuilding Canvas layout.
@@ -180,6 +191,7 @@ pub(crate) struct MaskShape {
     pub entity: Entity,
     pub sprite: CanvasSprite,
     pub regions: Vec<SpriteQuadRegion>,
+    pub tile_limit: bool,
     pub cutoff: f32,
     pub show_graphic: bool,
     source_fallback: bool,
@@ -217,12 +229,15 @@ impl CanvasMasks {
 impl MaskShape {
     fn observe(&self, plane: Vec2, target: Vec2) -> Option<MaskAlphaSample> {
         let sample = self.plane_to_local.map_or(target, |inv| inv.transform_point2(plane) * Vec2::new(1.0, -1.0));
-        // SpriteGeometry emits rows in Y order and each row in X order.
-        let row = &self.regions[self.regions.partition_point(|quad| quad.target[3] <= sample.y)..];
-        let row = &row[..row.partition_point(|quad| quad.target[1] <= sample.y)];
-        let col = row.partition_point(|quad| quad.target[2] <= sample.x);
-        self.sampler.observe_quad(sample.to_array(), row.get(col)?)
+        self.sampler.observe_quad(sample.to_array(), image_quad_at(&self.regions, sample.to_array())?)
     }
+}
+
+pub(crate) fn image_quad_at(regions: &[SpriteQuadRegion], [x, y]: [f32; 2]) -> Option<&SpriteQuadRegion> {
+    // SpriteGeometry emits rows in Y order and each row in X order.
+    let row = &regions[regions.partition_point(|quad| quad.target[3] <= y)..];
+    let row = &row[..row.partition_point(|quad| quad.target[1] <= y)];
+    row.get(row.partition_point(|quad| quad.target[2] <= x))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -303,7 +318,7 @@ impl CanvasFrame {
         let index = self.masks.shapes.len();
         let cutoff = effective_alpha_cutoff(mask.alpha_cutoff);
         self.masks.shapes.push(MaskShape {
-            entity: node.entity, sprite, regions: geometry.quads, cutoff,
+            entity: node.entity, sprite, regions: geometry.quads, tile_limit: geometry.tile_limit, cutoff,
             show_graphic: mask.show_mask_graphic, source_fallback: data.source_fallback, parent: node.hit_mask, plane_to_local: (!node.legacy).then_some(inverse),
             sampler, has_alpha: mask_alpha_passes(data.max_alpha, cutoff), window_bounds,
         });

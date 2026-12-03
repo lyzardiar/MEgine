@@ -7,7 +7,7 @@ use crate::canvas_image_fill::filled_image;
 use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, UnitPolygonList};
-use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
+use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, SpriteQuadRegion, warn_sprite_geometry};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, TextQuadInstance};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
@@ -80,6 +80,30 @@ fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
     color
 }
 
+impl CanvasFrame {
+    pub(crate) fn sliced_or_tiled_image_geometry(&self, node: &CanvasNode, image: &UiImage, sprite: CanvasSprite) -> SpriteGeometry {
+        let layout = self.roots[node.root_index].layout;
+        let (outer, units) = if node.legacy { (layout.to_target(node.logical_rect, false), layout.target_scale()) } else { (node.local_rect.top_down(), [1.0; 2]) };
+        let scale = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
+        me_ui::image_mask::canvas_mask_geometry(outer, image.draw_mode, sprite.size(), sprite.border, scale, false, node.pixel_perfect)
+    }
+}
+
+pub(crate) fn simple_image_quad(node: &CanvasNode, image: &UiImage, sprite: CanvasSprite) -> SpriteQuadRegion {
+    let mut rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
+    if image.preserve_aspect {
+        rect = contain_aspect(rect, sprite.size());
+        if node.pixel_perfect { rect = snap_rect(rect); }
+    }
+    let source = sprite.source_rect();
+    SpriteQuadRegion { target: [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height], source, sample: source }
+}
+
+fn region_rect(region: &SpriteQuadRegion) -> UiRect {
+    let [x, y, right, bottom] = region.target;
+    UiRect { x, y, width: right - x, height: bottom - y }
+}
+
 impl CanvasRuntime {
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
@@ -150,8 +174,7 @@ impl CanvasRuntime {
                 let color = with_alpha(std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]), alpha);
                 if let Some(mask) = mask {
                     for region in &mask.regions {
-                        let [x, y, right, bottom] = region.target;
-                        let rect = UiRect { x, y, width: right - x, height: bottom - y };
+                        let rect = region_rect(region);
                         let primitive = CanvasPrimitive::SpriteTile { sprite: mask.sprite, source: region.source, sample: region.sample };
                         commands.push(CanvasDrawCommand { image_source: true, entity: node.entity, rect, clip, color, primitive, projected, sectors: None, mask_source: true,
                             text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
@@ -169,20 +192,12 @@ impl CanvasRuntime {
                             sectors: fill.sectors, text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                     }
                 } else if let Some(sprite) = sprite && image.draw_mode != SpriteDrawMode::Simple {
-                    let layout = self.frame().roots[node.root_index].layout;
-                    let (outer, units) = if projected { (rect, [1.0; 2]) } else { (layout.to_target(node.logical_rect, false), layout.target_scale()) };
-                    let units_per_pixel = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
-                    let geometry = SpriteGeometry::build(image.draw_mode, [outer.width, outer.height], sprite.size(), sprite.border, units_per_pixel, [false; 2]);
+                    let geometry = self.frame().sliced_or_tiled_image_geometry(node, image, sprite);
                     let warn = |issue| warn_sprite_geometry(image.sprite_guid, &image.sprite_path, image.sprite_slice_id, issue);
                     if geometry.invalid_border { warn(SpriteGeometryIssue::InvalidBorder); }
                     if geometry.tile_limit { warn(SpriteGeometryIssue::TileLimit); }
                     for region in geometry.quads {
-                        let [x0, y0, x1, y1] = region.target;
-                        let x = outer.x + x0;
-                        let y = outer.y + y0;
-                        let rect = if node.pixel_perfect {
-                            UiRect { x: x.round(), y: y.round(), width: (outer.x + x1).round() - x.round(), height: (outer.y + y1).round() - y.round() }
-                        } else { UiRect { x, y, width: x1 - x0, height: y1 - y0 } };
+                        let rect = region_rect(&region);
                         if intersect_rect(rect, clip).is_some() {
                             let primitive = CanvasPrimitive::SpriteTile { sprite, source: region.source, sample: region.sample };
                             commands.push(CanvasDrawCommand { image_source: true, mask_source: false, entity: node.entity, rect, clip, color, primitive, projected, sectors: None,
@@ -192,10 +207,7 @@ impl CanvasRuntime {
                 } else {
                     let mut rect = rect;
                     let primitive = if let Some(sprite) = sprite {
-                        if image.preserve_aspect {
-                            rect = contain_aspect(rect, sprite.size());
-                            if node.pixel_perfect { rect = snap_rect(rect); }
-                        }
+                        rect = region_rect(&simple_image_quad(node, image, sprite));
                         CanvasPrimitive::Sprite(sprite)
                     } else if has_reference || missing {
                         CanvasPrimitive::MissingSprite
