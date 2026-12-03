@@ -10,7 +10,7 @@ pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name
 mod ui;
 #[path = "tile_palette_topology.rs"]
 mod topology;
-use topology::{CREATE, ISO, RECT, create_layer, invalid_grid_parent, parent_grid, selected_grid};
+use topology::{CREATE, ISO, RECT, create_layer, invalid_grid_parent, parent_grid};
 pub(crate) use topology::{INVALID_SIZE, choose_creation_in_palette, creation_entries, picker_entries, target_caption, topology_badge};
 #[cfg(test)]
 #[path = "tile_palette_tests.rs"]
@@ -272,10 +272,6 @@ pub(crate) fn unit_trs(local: &LocalTransform) -> bool {
     local.translation == [0.0; 3] && local.scale == [1.0; 3] && (local.rotation == [0.0, 0.0, 0.0, 1.0] || local.rotation == [0.0, 0.0, 0.0, -1.0])
 }
 
-fn usable_grid(world: &World, entity: Entity) -> bool {
-    world.get::<Grid2D>(entity).is_some() && ancestors_active(world, entity) && grid_problem(world, entity).is_none()
-}
-
 pub(crate) fn grid_problem(world: &World, entity: Entity) -> Option<LayerProblem> {
     let grid = world.get::<Grid2D>(entity)?;
     let matrix = world.get::<WorldTransform>(entity).map(WorldTransform::to_mat4)
@@ -371,14 +367,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     match name {
         "Win_TilePalette" => open(state),
         "CreateTilemapBtn" | RECT | ISO => {
-            let grid = if state.canvas_picker.as_deref() == Some(CREATE) { state.tile_palette.group.get() } else { selected_grid(state, &app.world) };
+            let grid = if state.canvas_picker.as_deref() == Some(CREATE) { state.tile_palette.group.get() } else { state.selected };
             state.close_menus();
             let layout = if name == ISO { GridLayout2D::Isometric } else { GridLayout2D::Rectangular };
             create_layer(state, app, grid, layout);
         }
         CREATE => {
             if state.is_playing { return true; }
-            if let Some(grid) = state.tile_palette.group.get().filter(|&grid| usable_grid(&app.world, grid)) {
+            if let Some(grid) = state.tile_palette.group.get().filter(|&grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok()) {
                 create_layer(state, app, Some(grid), GridLayout2D::Rectangular);
             } else {
                 state.tile_palette.picker_focus = None;

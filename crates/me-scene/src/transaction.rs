@@ -65,7 +65,7 @@ pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
-pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
+pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry, validate_tilemap_grid};
 use camera_follow_transaction::CameraFollowBefore;
 use crate::format::camera_follow;
 use crate::format::camera_stack;
@@ -298,6 +298,7 @@ pub enum SceneOp {
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
     SpawnTilemap { grid: Option<Entity>, layout: GridLayout2D },
+    SetGridLayout { entity_bits: u64, layout: GridLayout2D },
     #[serde(skip)]
     SetGridCellSize { entity_bits: u64, cell_size: [f32; 2] },
     #[serde(skip)]
@@ -638,10 +639,10 @@ fn apply_single_op(
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+        SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } => {
             let entity = entity_from_bits(*entity_bits)?;
             let previous = get_grid(world, entity)?;
-            let next = tilemap_transaction::grid_cell_size(previous, entity, *cell_size)?;
+            let next = tilemap_transaction::edit_grid(previous, entity, op)?;
             if next == previous { return Ok(InverseOp::Noop); }
             *world.get_mut::<Grid2D>(entity).expect("validated Grid2D") = next;
             Ok(InverseOp::RestoreGrid2D(entity, previous))

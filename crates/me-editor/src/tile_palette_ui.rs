@@ -3,7 +3,7 @@
 use super::{*, assets::tile_name};
 use crate::{kit, theme_ext::pk};
 use me_asset::{TileAnimationLoopMode, TilePhaseMode};
-use me_ui::{Align, FlexDir, FontKind, TextAlign, UiStyle, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiStyle, WidgetKind, icons::lucide as ic};
 
 const ROW: f32 = 22.0;
 const PAD: f32 = 6.0;
@@ -129,7 +129,7 @@ fn wrapped(text: &str, capacity: usize) -> Vec<String> {
 }
 
 fn compact_path(path: &str, width: f32) -> String {
-    let fits = |text| kit::measure(text, 11.0, FontKind::Sans) <= width;
+    let fits = |text: &str| kit::measure(text, 11.0, FontKind::Sans) <= width;
     if fits(path) { return path.to_owned(); }
     let (prefix, leaf) = path.rsplit_once(" / ").map_or(("…", path), |(_, leaf)| ("…/", leaf));
     let mut end = leaf.len();
@@ -186,7 +186,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let w = (w - 2.0 * PAD).max(1.0);
     let mut flow = Flow { tree, state, body, width: w, y: PAD, layout: FocusLayout { height: h, columns: if w + 2.0 * PAD >= 420.0 { ((w + GAP) / 100.0).floor() as usize } else { 1 }, ..Default::default() } };
     let wide = w + 2.0 * PAD >= 420.0;
-    let add_layer = palette.group.get().is_some_and(|grid| usable_grid(&app.world, grid));
+    let add_layer = palette.group.get().is_some_and(|grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok());
     let compact = w + 2.0 * PAD < 260.0;
     let new_layer_label = if add_layer { "+ Layer" } else { "Create Tilemap" };
     let new_layer_w = if compact { w } else if add_layer { 58.0 } else { 112.0 };

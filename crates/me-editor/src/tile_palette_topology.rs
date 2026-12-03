@@ -18,11 +18,6 @@ pub(crate) fn choose_creation_in_palette(name: &str, state: &mut EditorState, ap
         && matches!(name, RECT | ISO) && command(name, state, app)
 }
 
-pub(super) fn selected_grid(state: &EditorState, world: &World) -> Option<Entity> {
-    let selected = state.selected?;
-    if world.get::<Tilemap>(selected).is_some() { parent_grid(world, selected) } else { Some(selected) }
-}
-
 pub(super) fn parent_grid(world: &World, layer: Entity) -> Option<Entity> {
     let grid = world.get::<ParentEntity>(layer)?.0;
     world.get::<Grid2D>(grid).map(|_| grid)
@@ -51,8 +46,6 @@ pub(crate) fn target_caption(world: &World, entity: Entity, is_layer: bool) -> (
 }
 
 pub(super) fn create_layer(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) {
-    if state.is_playing { return; }
-    let grid = grid.filter(|&entity| usable_grid(&app.world, entity));
     let Some(layer) = crate::inspector_tilemap::spawn_with_layout(state, app, grid, layout) else { return };
     deactivate_tool(state, "Target layer changed");
     select_layer(state, app, layer);

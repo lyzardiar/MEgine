@@ -12,7 +12,7 @@ fn fixture() -> (World, TransactionLog, Entity, Entity) {
     world.init_resource::<Changes>();
     world.add_observer(|event: On<TileCellsChanged>, mut changes: ResMut<Changes>| changes.0.push(event.event().clone()));
     let mut log = TransactionLog::default();
-    let (_, created) = log.apply(&mut world, batch("Create Tilemap", vec![SceneOp::SpawnTilemap { grid: None, layout: Default::default() }])).unwrap();
+    let (_, created) = log.apply(&mut world, batch("Create Tilemap", vec![SceneOp::SpawnTilemap { grid: None, layout: GridLayout2D::Rectangular }])).unwrap();
     (world, log, created[0], created[1])
 }
 
@@ -158,7 +158,7 @@ fn tilemap_grid_layer_creation_edit_clear_delete_copy_and_play_restore() {
     log.redo(&mut world).unwrap();
     assert_eq!(TilemapStyle::from(layer(&world, target)), style);
     assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size, [2.0, 3.0]);
-    let (_, extra) = log.apply(&mut world, batch("Add Layer", vec![SceneOp::SpawnTilemap { grid: Some(grid), layout: Default::default() }])).unwrap();
+    let (_, extra) = log.apply(&mut world, batch("Add Layer", vec![SceneOp::SpawnTilemap { grid: Some(grid), layout: GridLayout2D::Rectangular }])).unwrap();
     assert_eq!(extra.len(), 1);
     assert_eq!(world.get::<ParentEntity>(extra[0]), Some(&ParentEntity(grid)));
     log.undo(&mut world).unwrap();

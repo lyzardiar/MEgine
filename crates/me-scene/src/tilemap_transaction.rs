@@ -143,8 +143,12 @@ fn replay_edits<'a>(map: &Tilemap, edits: &'a [TileCellEdit]) -> Cow<'a, [TileCe
     resolved
 }
 
-pub(super) fn grid_cell_size(grid: Grid2D, entity: Entity, cell_size: [f32; 2]) -> Result<Grid2D, TxError> {
-    let next = Grid2D { cell_size, ..grid };
+pub(super) fn edit_grid(grid: Grid2D, entity: Entity, op: &SceneOp) -> Result<Grid2D, TxError> {
+    let next = match op {
+        SceneOp::SetGridCellSize { cell_size, .. } => Grid2D { cell_size: *cell_size, ..grid },
+        SceneOp::SetGridLayout { layout, .. } => Grid2D { layout: *layout, ..grid },
+        _ => unreachable!("Grid edit operation"),
+    };
     next.validate().map_err(|err| invalid(entity, err))?;
     Ok(next)
 }
@@ -156,13 +160,13 @@ pub(super) fn validate_style(entity: Entity, style: &TilemapStyle) -> Result<(),
     Ok(())
 }
 
-pub(super) fn validate_spawn(world: &World, grid: Option<Entity>) -> Result<(), TxError> {
-    if let Some(grid) = grid { validate_grid(grid, true, |id| TileNode::get(world, id))?; }
-    Ok(())
+/// Validate a Grid as the parent of a newly authored Tilemap layer.
+pub fn validate_tilemap_grid(world: &World, grid: Entity) -> Result<(), TxError> {
+    validate_grid(grid, true, |id| TileNode::get(world, id)).map(|_| ())
 }
 
 pub(super) fn spawn(world: &mut World, grid: Option<Entity>, layout: GridLayout2D) -> Result<Vec<Entity>, TxError> {
-    validate_spawn(world, grid)?;
+    if let Some(grid) = grid { validate_tilemap_grid(world, grid)?; }
     let mut created = Vec::with_capacity(if grid.is_some() { 1 } else { 2 });
     let parent = match grid {
         Some(grid) => grid,
@@ -258,6 +262,7 @@ impl<'a> PatchPreview<'a> {
     pub(super) fn step(&mut self, op: &SceneOp) -> Result<bool, TxError> {
         match op {
             SceneOp::PatchTileCells { entity_bits, edits } => return self.check(entity_from_bits(*entity_bits)?, edits),
+            SceneOp::SpawnTilemap { grid: Some(grid), .. } => { validate_grid(*grid, true, |id| self.node(id))?; }
             SceneOp::SetTransform { entity_bits, translation, rotation, scale } => {
                 let local = LocalTransform { translation: *translation, rotation: *rotation, scale: *scale, ..LocalTransform::IDENTITY };
                 self.edit_node(entity_from_bits(*entity_bits)?, |node| node.local = Some(local));
@@ -265,9 +270,13 @@ impl<'a> PatchPreview<'a> {
             SceneOp::SetParent { entity_bits, parent_bits } => {
                 self.edit_node(entity_from_bits(*entity_bits)?, |node| node.parent = parent_bits.and_then(Entity::try_from_bits));
             }
-            SceneOp::SetGridCellSize { entity_bits, cell_size } => self.edit_node(entity_from_bits(*entity_bits)?, |node| {
-                if let Some(grid) = &mut node.grid { grid.cell_size = *cell_size; }
-            }),
+            SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } => {
+                let entity = entity_from_bits(*entity_bits)?;
+                let grid = self.node(entity).and_then(|node| node.grid).ok_or_else(|| invalid(entity, "missing Grid2D"))?;
+                let next = edit_grid(grid, entity, op)?;
+                self.edit_node(entity, |node| node.grid = Some(next));
+                return Ok(next != grid);
+            }
             SceneOp::SetTilemapStyle { entity_bits, style } => self.edit_node(entity_from_bits(*entity_bits)?, |node| {
                 if node.enabled.is_some() { node.enabled = Some(style.enabled); }
             }),

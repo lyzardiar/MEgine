@@ -104,7 +104,7 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
-        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::inspector_2d::text_overflow::key(code, shift, state, app) {
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
             self.editor_shortcut_keys.insert(code);
             return;
         }
@@ -228,7 +228,7 @@ impl EditorInputController {
                     }
                     return;
                 }
-                Some(KeyCode::Enter) => {
+                Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => {
                             let prompt = std::mem::take(&mut state.agent_draft);
