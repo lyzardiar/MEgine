@@ -169,6 +169,12 @@ impl CanvasPreview {
             let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
             Some((reference, issue))
         });
+        let inspected = crate::inspector_particle_3d::inspected_sprite(state, app);
+        state.particle_3d_inspector.texture_diagnostic = inspected.map(|reference| {
+            self.sync_sprite(state, resources.renderer, reference.clone(), false);
+            let issue = self.textures.get(&(reference.guid, reference.slice_id)).and_then(|entries| entries.get(&reference.path)).and_then(|entry| entry.diagnostic.clone());
+            (reference, issue)
+        });
         sync_frame_assets(state, app, resources.renderer, &mut self.assets);
         let mut references = Vec::new();
         for scene in scenes.iter().flatten().filter_map(|s| s.as_ref()) {

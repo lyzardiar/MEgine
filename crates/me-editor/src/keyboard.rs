@@ -135,6 +135,7 @@ impl EditorInputController {
                 if !clean.is_empty() && trail::insert_keyboard_text(state, app, &clean) { return; }
             }
         }
+        if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
@@ -573,6 +574,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     crate::state::audio::input::finish_number(state, app, false);
     if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
+    if crate::inspector_particle_3d::finish(state, app, false) { return; }
     if crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {

@@ -113,6 +113,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::tile_palette::attach_create_dialog(&mut tree, root, state, width, height);
     crate::rule_tile_ui::attach_create(&mut tree, root, state, width, height);
     crate::inspector_particle_2d::attach(&mut tree, root, state, [width, height]);
+    crate::inspector_particle_3d::attach(&mut tree, root, state, [width, height]);
     tree.set_root(root);
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -127,6 +128,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::inspector_components::physics_3d::register_focus(&mut tree, state);
@@ -199,6 +201,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);
+    crate::inspector_particle_3d::register_focus(&mut tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree

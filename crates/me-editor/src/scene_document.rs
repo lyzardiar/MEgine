@@ -35,6 +35,7 @@ impl EditorState {
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
+            crate::inspector_particle_3d::discard(self);
             self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }
@@ -190,6 +191,7 @@ impl EditorState {
         self.close_menus();
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);
+        crate::inspector_particle_3d::discard(self);
         self.particle_inspector = Default::default();
         self.particle_preview.reset();
         me_vfx::reset_particle_simulation_2d(&mut app.world);
