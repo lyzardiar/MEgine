@@ -1,5 +1,6 @@
-//! Exact MSCENE46 writer layout with script execution priorities, before Image Alpha.
+//! MSCENE46/47 layouts with script execution priorities, before particle noise.
 
+use super::particle_v44::ParticleV44;
 use super::v22::ImageV22;
 use super::super::*;
 use rkyv::{Archive, Deserialize, rancor::Error};
@@ -29,7 +30,7 @@ impl From<PrefabLinkV46> for crate::SerializedPrefabLink {
 
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(Default, rkyv::Serialize))]
-struct EntityV46 {
+struct EntityV46<Image> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -49,7 +50,7 @@ struct EntityV46 {
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<ImageV22>,
+    ui_image: Image,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -71,7 +72,7 @@ struct EntityV46 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV44>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -105,17 +106,26 @@ struct EntityV46 {
 
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(rkyv::Serialize))]
-struct SceneV46 {
+struct SceneV46<Image> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV46>,
+    entities: Vec<EntityV46<Image>>,
 }
 
 pub(in crate::format) fn decode_bin_v46(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let old = rkyv::from_bytes::<SceneV46, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if old.schema_version != 46 { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
+    let old = rkyv::from_bytes::<SceneV46<Option<ImageV22>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    into_current(old, 46)
+}
+
+pub(in crate::format) fn decode_bin_v47(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let old = rkyv::from_bytes::<SceneV46<Option<SerializedUiImage>>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    into_current(old, 47)
+}
+
+fn into_current(old: SceneV46<Option<impl Into<SerializedUiImage>>>, version: u32) -> Result<SceneAsset, SceneFormatError> {
+    if old.schema_version != version { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
     Ok(SceneAsset {
         schema_version: old.schema_version,
         name: old.name,
@@ -135,7 +145,7 @@ pub(in crate::format) fn decode_bin_v46(payload: &[u8]) -> Result<SceneAsset, Sc
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
                 scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
-                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
+                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
                 hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d,
@@ -161,7 +171,7 @@ fn image_alpha_migrates_v46_linked_image_without_losing_priority_interpolation_o
     let source = PrefabSourceV46 { guid: Some(me_base::AssetGuid([31; 16])), path: "assets/Legacy.prefab.ron".into() };
     let row = EntityV46 { stable_id: 501, name: "Linked image".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
         rigid_body_2d: Some(body), ui_rect_mask_2d: Some(mask), ui_image: Some(super::v22::alpha_fixture_image()),
-        scripts: scripts.to_vec(), scripts_next_slot_id: Some(51), prefab_link: Some(PrefabLinkV46 { source,
+        scripts: scripts.to_vec(), scripts_next_slot_id: Some(51), particle_system_2d: Some(ParticleV44::default()), prefab_link: Some(PrefabLinkV46 { source,
             instance_root_id: 501, source_entity_id: 33, overridden_fields: ["ui_image.color".into()].into() }), ..Default::default() };
     let scene = SceneV46 { schema_version: 46, name: "Before Alpha".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: vec![row] };
     let mut bytes = b"MSCENE46".to_vec();
@@ -174,12 +184,37 @@ fn image_alpha_migrates_v46_linked_image_without_losing_priority_interpolation_o
     assert_eq!(row.rigid_body_2d, Some(body));
     assert_eq!(row.ui_rect_mask_2d, Some(mask));
     assert_eq!(row.ui_image, Some(super::v22::alpha_fixture_image().into()));
+    assert_eq!(row.particle_system_2d, Some(ParticleV44::default().into()));
     let link = row.prefab_link.as_ref().unwrap();
     assert_eq!(link.source.guid, Some(me_base::AssetGuid([31; 16])));
     assert_eq!(link.source.path, "assets/Legacy.prefab.ron");
     assert_eq!((link.instance_root_id, link.source_entity_id), (501, 33));
     assert_eq!(link.overridden_fields, std::collections::BTreeSet::from(["ui_image.color".into()]));
     let written = encode_scene_bin(&loaded).unwrap();
-    assert!(written.starts_with(b"MSCENE47"));
+    assert!(written.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&written).unwrap(), loaded);
+}
+
+#[test]
+fn particle_noise_migrates_v47_without_losing_image_alpha() {
+    use me_vfx::ParticleNoise2D;
+
+    let image = SerializedUiImage { alpha_hit_threshold: Some(0.5), ..Default::default() };
+    let particle = ParticleV44 { start_speed: [2.0, 3.0], ..Default::default() };
+    let row = EntityV46 { stable_id: 1, name: "Alpha and particles".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
+        ui_image: Some(image.clone()), particle_system_2d: Some(particle.clone()), ..Default::default() };
+    let scene = SceneV46 { schema_version: 47, name: "Before Noise".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: vec![row] };
+    let mut bytes = b"MSCENE47".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
+
+    let mut current = decode_scene_bin(&bytes).unwrap();
+    let row = &mut current.entities[0];
+    assert_eq!(row.ui_image, Some(image));
+    assert_eq!(row.particle_system_2d, Some(particle.into()));
+    let noise = &mut row.particle_system_2d.as_mut().unwrap().noise;
+    assert_eq!(*noise, ParticleNoise2D::default());
+    *noise = ParticleNoise2D { enabled: true, strength: 16.0, frequency: 2.0, seed: u32::MAX };
+    let written = encode_scene_bin(&current).unwrap();
+    assert!(written.starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&written).unwrap(), current);
 }

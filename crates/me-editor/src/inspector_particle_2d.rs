@@ -40,7 +40,7 @@ const COLOR: &str = "Particle2DStartColor";
 const GRADIENT: &str = "Particle2DGradientColor";
 const LIGHT_MODE_LIT: &str = "Particle2DLightMode_Lit";
 const LIGHT_MODE_UNLIT: &str = "Particle2DLightMode_Unlit";
-const FOLDS: [&str; 9] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering", "SubEmitters"];
+const FOLDS: [&str; 10] = ["Component", "Main", "Emission", "Shape", "Appearance", "Flipbook", "Collision", "Rendering", "SubEmitters", "Noise"];
 
 pub(crate) use ui::build;
 
@@ -67,7 +67,7 @@ pub(crate) struct Inspector {
 impl Default for Inspector {
     fn default() -> Self {
         Self {
-            folds: [true, true, true, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
+            folds: [true, true, true, false, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
             issue: None, focus: None, order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
             scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
         }
@@ -314,6 +314,7 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
     } else {
         match command {
             "Enabled" => change(state, app, "Toggle Particle System 2D", |value| value.enabled ^= true),
+            "NoiseEnabled" => change(state, app, "Toggle Particle Noise", |value| value.noise.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
             "Loop" => change(state, app, "Toggle Loop", |value| value.looping ^= true),
             "AddBurst" => change(state, app, "Add Particle Burst", |value| { if value.bursts.len() < 64 { value.bursts.push(ParticleBurst::default()); } }),

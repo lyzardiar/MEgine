@@ -16,7 +16,7 @@ use rkyv::{Archive, Deserialize};
 
 // The slot layout remained identical through MSCENE45 on rewrite/v2.
 #[derive(Archive, Deserialize, rkyv::Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Default, serde::Deserialize))]
 pub(super) struct SlotV11 {
     slot_id: u32,
     #[cfg_attr(test, serde(default = "super::super::default_true"))]
