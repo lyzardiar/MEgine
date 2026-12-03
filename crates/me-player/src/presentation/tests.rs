@@ -317,8 +317,8 @@ fn shared_sprite_player_startup_rejects_missing_root_before_presentation() {
     source.world.spawn((me_ecs::SceneRecordId(12), SpriteRenderer::default(), SpriteSkin2D {
         shared_member: Some(SpritePartMember2D { group_root_id: 7, category_id: 20, part_id: 201 }), ..Default::default()
     }));
-    let snapshot = me_scene::capture_scene_snapshot(&mut source.world, "Missing root");
-    me_scene::format::save_scene_ron(&staging.path().join(scene), &snapshot).unwrap();
+    let document = me_scene::capture_scene_document(&mut source.world, "Missing root");
+    me_scene::format::save_scene_ron(&staging.path().join(scene), &document).unwrap();
     let err = crate::load_app(staging.path(), Some(scene), true).err().expect("invalid member must fail scene startup");
     let json: serde_json::Value = serde_json::from_str(err.strip_prefix("shared Sprite preflight failed: ").unwrap()).unwrap();
     assert_eq!(json["code"], "SpritePartPreflightFailed");
