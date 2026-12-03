@@ -1,6 +1,37 @@
 # task_550ddb1f · RectMask2D Softness 冻结 Editor 离屏视觉走查
 
-**200 px Inspector、MS-02～06 的 Game 画面与输入、正交 Scene 图例通过。MS-04 透视 Scene 图例未通过，交程序修复与补帧。** 依据 [上游 §3～5](../designs/canvas-rect-mask-softness.md)、[UE §1～3](../designs/canvas-rect-mask-softness-ue.md) 和 [QA 冻结回执](task_65ec9988.md)。
+**修复版冻结 Debug Editor 的 MS-04 透视 Scene 定向复验通过。200 px Inspector 的 `1024` 补帧在原 Release 与修复 Debug 均通过。** 原 Release `73058df` 的 MS-02～06 Game 画面与输入、正交 Scene 图例及 MS-06 作者事务保持原判定。含修复的正式 Release Editor 待 QA 候选批次复跑 MS-04。依据 [上游 §3～5](../designs/canvas-rect-mask-softness.md)、[UE §1～3](../designs/canvas-rect-mask-softness-ue.md)、[QA 冻结回执](task_65ec9988.md) 和 [程序修复回执](task_31864d3a.md)。
+
+## 修复后复验
+
+修复提交 `bdc481d24b8c4460185ef7344def4c637b15d430`。复用主工作区 `tmp/shared-debug-candidates/task_31864d3a/me-editor.exe`，配置 Windows x64 Debug，SHA-256 `2b4114bae6774570c5e2749f969649006ec3e0c57aea766a5c7ecdffa050324e`，候选源码树 `a2a6662ba66111b7ea2b05a4ec5c99ba8b42a2dc`。核对修复交接的 13 项指纹。已检查共享 Release 候选清单及提交祖先，正式 Release 的修复复验需要包含该修复的冻结候选。
+
+以主工作区 `tmp/docs-artifacts/canvas-rect-mask-softness/` 为 `$root`，`$old = "$root/ui-walkthrough/task_550ddb1f"`，`$recheck = "$old/task_31864d3a-recheck"`。原失败夹具 `$old/perspective-selection.mscene.ron` 的 SHA-256 为 `d3c1fd6c23afa7601ef6bdf021a3cef027a0d715186a107d478809c987896ee2`。
+
+| 复验 | 判定与证据 |
+| --- | --- |
+| MS-04 Scene | 透视与正交抓帧各退出 0。透视下左右长虚线位于 x=270／511，间距 15 px，内偏点线位于 x=337／477，点距 4 px、跨度 152／120 px。两侧渐变带随投影收敛，带内色差向内递减，标注为 X 两侧各 8.0 逻辑像素。图例抽样区域的指定浅绿像素从 0 增至 33。正交对照逐像素一致。透视修正原帧 `$recheck/perspective-PerspectiveSelection.png` SHA-256 `b549b57587548d2e1718e98534e905b3074eef8d1b437e8c8c0e87fa50494b5c`。像素对账 `scene-audit.json` SHA-256 `09446d3ff74355c33eb5d803d4621b41e9ea956b1a4e87c111b5e7f613ba136d`。 |
+| MS-04 Game | 回放与像素、输入对账均退出 0。23 例、116 帧和 324 个取样通过，对比原 Release 的最大 RGBA 通道差为 0。透视采样为 184／0／255，子按钮点击增量 1／0／1。原帧与命中见 `$recheck/ms04-game/`，本轮 `game-audit.json` SHA-256 `cf17a8e428b845ef878ffbd24994c47895c2531feb4d48a619354107be9d7bc9`。 |
+| MS-06 作者事务 | 退出 0，86 条观测、25 张 Editor／Game 原帧。报告与 QA 字节一致，25 帧逐像素一致，覆盖窄栏命中、撤销／重做、Play／Stop 和保存重开。见 `$recheck/authoring/`，报告 SHA-256 `19d85278556a154ced26eaf9ddadc9985389455e34292cb56580066082670254`。 |
+| 200 px Inspector 字形补帧 | 原 Release 和修复 Debug 各退出 0，X 的 `1024`、Y 的 `0` 和折行提示 `0–1024` 均完整可读。补抓使用 873×960、DPI 1 的默认停靠布局，扣除 4 px 分隔条后右栏宽 `869 − floor(869 × .77) = 200`。两张 `$recheck/inspector-1024-{release,debug}.png` 字节一致，SHA-256 `277857567ca0e93446ffd6ab768fd26100fd690cbfe041430b031f048ce0e50a`。操作区尺寸与命中仍由 880×640 的作者回放验证。 |
+
+复跑从任务工作树执行，`$debug` 与 `$release` 取本记录中的两个候选。Game 清单由上游 `$root/ui-walkthrough/task_31864d3a/stage-ms04.py` 从 QA 矩阵提取，使用 `$recheck/ms04-project/manifest.json`。
+
+```powershell
+foreach ($name in @('PerspectiveSelection', 'RectMask')) {
+    & $debug --nographics --capture-editor "$recheck/perspective-$name.png" --width 880 --height 640 --dpi-scale 1 --mscene "$old/perspective-selection.mscene.ron" --select $name --cam-pos '20,0,-42' --cam-target '20,0,-90'
+}
+& $debug --nographics --verify-canvas-rect-mask-softness "$recheck/ms04-game" --manifest "$recheck/ms04-project/manifest.json"
+& $debug --nographics --verify-canvas-rect-mask-softness-authoring "$recheck/authoring"
+foreach ($profile in @('release', 'debug')) {
+    $candidate = Get-Variable -Name $profile -ValueOnly
+    & $candidate --nographics --capture-editor "$recheck/inspector-1024-$profile.png" --width 873 --height 960 --dpi-scale 1 --mscene 'assets/canvas-rect-mask-softness/assets/scenes/half-width.mscene.ron' --select RectMask
+}
+python -B "$recheck/scene-audit.py" $root
+python -B "$recheck/game-audit.py" $root
+```
+
+回放退出码见 `$recheck/exits.json`，字形补帧退出码与夹具指纹见 `$recheck/inspector-1024-exits.json`。本轮抽检 `visual-perspective.jpg` 与 `visual-1024.jpg`，像素与输入结论来自原始 PNG 和回放。MS-02、MS-03、MS-05 沿用下方原 Release 证据。本轮未触发构建，包含修复的 Release Editor 复跑沿用上述透视／正交抓帧与 MS-04 Game 命令。
 
 ## 候选与原帧
 
@@ -19,7 +50,7 @@
 | MS-06 窄栏与事务 | Inspector 裁剪 `[680,69,200,547]`，X／Y 分别是 `[688,141,184,24]` 与 `[688,169,184,24]`，净间距 `4`。两个中心和轴标都命中所属字段，行间、框外 1 px、滚动裁剪的中心均零 Softness 命中。Tab／Shift+Tab 实测 X→Y→X，反向时 X 滚回完整可视区。原帧确认轴标、折行单位提示及独立焦点描边。X、Y 确认及一次连续拖动各 `+1` Undo，拖动中零笔且画面即时更新。Esc、失焦、非法、同值均零笔。Play 值 `[3,4]`、点击不开始编辑、Tab 跳过，Stop 恢复 `[9,9]`、历史与画面。见 `$qa/ms06-authoring/ms-06-*-editor.png` 与作者回执。 |
 | MS-06 恢复与几何输入 | Undo／Redo 的完整 Game 像素与对应已提交帧一致；RON 与当前 `MSCENE48` 重开恢复 `[15,9]` 并与 Redo drag 逐像素一致。矩阵的真实 `MSCENE44` 零值与非零夹具另有硬边及 X 渐变证据。`(40,56)` 和 `(40.25,56)` 各成功子点击一次。带内按下后仅改 `[0,0]→[9,0]`，释放一次点击、零 Cancel。见 `x/F1、F4`、`held-softness/F1～F3` 与 `$qa/ms06-authoring/ms-06-*-game.png`。 |
 
-## MS-04 透视 Scene 缺图例复现
+## 原 Release 的 MS-04 透视 Scene 缺图例复现
 
 采用矩阵 `assets/canvas-rect-mask-softness/assets/scenes/world-perspective.mscene.ron`，复制到 `$out/perspective-selection.mscene.ron`，在实体数组末尾添加下列无 RectTransform 的遮罩后代，保持摄影机与渲染几何原样。选中此后代可保持 Scene 在透视模式。选中 `RectMask` 启用 2D，提供同一夹具的正交对照。
 
@@ -33,7 +64,7 @@ foreach ($name in @('PerspectiveSelection', 'RectMask')) {
 }
 ```
 
-两条命令均退出 0。`perspective-PerspectiveSelection.png` 无硬边、点线、渐变带及图例；`perspective-RectMask.png` 能看到正交图例，同一图例区域 `(185,398)–(485,417)` 的指定浅绿像素分别为 `0` 与 `33`。冻结源码 `crates/me-editor/src/canvas_clip_gizmos.rs` 的 `draw` 和 `selected_masks` 均以 `scene_is_2d` 为条件，`crates/me-editor/src/scene_camera.rs` 在 2D 使用正交相机。请程序在透视取景下接通选中遮罩与后代的同投影图例，并复跑上述离屏命令检查硬边、内偏线和带随投影收敛。
+两条命令均退出 0。`perspective-PerspectiveSelection.png` 无硬边、点线、渐变带及图例；`perspective-RectMask.png` 能看到正交图例，同一图例区域 `(185,398)–(485,417)` 的指定浅绿像素分别为 `0` 与 `33`。冻结源码 `crates/me-editor/src/canvas_clip_gizmos.rs` 的 `draw` 和 `selected_masks` 均以 `scene_is_2d` 为条件，`crates/me-editor/src/scene_camera.rs` 在 2D 使用正交相机。修复后的同夹具复跑见本文「修复后复验」。
 
 ## 本次命令与证据
 
@@ -47,4 +78,4 @@ foreach ($name in @('PerspectiveSelection', 'RectMask')) {
 | `python -B "$out/scene-audit.py"` | 0。扫描 17 处点线与原帧对照，`scene-audit.json` SHA-256 `3d7fe8bbf81ed48ec94bee4d451594b8d9cfa84edb5d5772048be36fc3805843`。 |
 | `git diff --cached --check` | 0。暂存文档仅本任务记录。 |
 
-视觉抽检使用 `$out/inspector.jpg` 与 `$out/scene.jpg` 两张降采样对照图，像素结论来自原帧。`1024` 的作者钳制值与半宽 Scene 帧已验证，作者探针在写入 `1024` 后没有抓取 200 px Inspector 的数值帧，该状态的字形可读性未单独签收。本次以冻结 Editor 做定向复核，Player、全量构建与 Canvas 回归沿用 QA 批次。仅提交本走查记录，原始证据保存在上述临时目录。
+视觉抽检使用 `$out/inspector.jpg` 与 `$out/scene.jpg` 两张降采样对照图，像素结论来自原帧。`1024` 的作者钳制值与半宽 Scene 帧已验证，作者探针在写入 `1024` 后没有抓取 200 px Inspector 的数值帧，该状态的字形已经在本轮 873×960 的窄栏补帧单独签收。本次以冻结 Editor 做定向复核，Player、全量构建与 Canvas 回归沿用 QA 批次。仅提交本走查记录，原始证据保存在上述临时目录。
