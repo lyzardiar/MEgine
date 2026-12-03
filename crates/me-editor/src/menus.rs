@@ -487,6 +487,9 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
             "Rendering",
             vec![
                 item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
+                item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
+                    !state.is_playing && !state.is_paused && target.is_some_and(|entity| !state.locked_entities.contains(&entity.to_bits())
+                        && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
                 item("AddComp_DirLight", Some(ic::SUN), "Directional Light", ""),
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),

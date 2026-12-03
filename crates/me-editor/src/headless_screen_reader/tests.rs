@@ -34,6 +34,56 @@ fn node<'a>(tree: &'a TreeUpdate, label: &str) -> (NodeId, &'a Node) {
 }
 
 #[test]
+fn sr06_scene_selection_and_ctrl_save() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo.join("tmp/docs-artifacts/testing-batches/canvas-screen-reader/task_65def7de").join(me_project::unique_id().unwrap());
+    let folder = root.join(FIXTURE).join("scenes");
+    fs::create_dir_all(&folder).unwrap();
+    let source = fs::read_to_string(repo.join(FIXTURE).join("scenes/Main.mscene.ron")).unwrap();
+    // Opening a perspective scene leaves selection empty. Place the camera mesh to the right of the Canvas controls.
+    let fixture = source.replacen("translation: (0.0, 0.0, 10.0)", "translation: (1.86, 0.7, -0.67)", 1)
+        .replacen("projection: Orthographic", "projection: Perspective", 1)
+        .replacen("camera: Some(", "mesh: Some((mesh_id: 0, base_color: (1.0, 1.0, 1.0, 1.0), metallic: 0.0, roughness: 0.6, emissive: (0.0, 0.0, 0.0), shading_model: 0, cast_shadows: 0)),\n            camera: Some(", 1);
+    let meta = fs::read(repo.join(FIXTURE).join("scenes/Main.mscene.ron.meta")).unwrap();
+    let sidecar = folder.join("Shell.mscene.ron.meta");
+    fs::write(&sidecar, &meta).unwrap();
+    let report = replay(&root, "Shell", &fixture, include_str!("shell.ron"));
+    let frames = report["frames"].as_array().unwrap();
+    assert_eq!(frames[0]["editor"]["game_focus"], true);
+    assert_eq!(frames[1]["receipts"][0]["outcome"]["kind"], "queued");
+    let scene = &frames[2];
+    assert_eq!(scene["editor"]["panel"], "Scene");
+    assert_eq!(scene["editor"]["game_captured"], false);
+    assert_eq!(scene["editor"]["game_focus"], false);
+    assert_eq!(scene["editor"]["game_attached"], false);
+    assert_eq!(scene["editor"]["shell_actions"][0]["selection_before"], Value::Null);
+    assert_eq!(scene["editor"]["shell_actions"][0]["selection_after"], 1);
+    assert_eq!(scene["receipts"][0]["outcome"]["kind"], "unknown_target");
+    assert_eq!(frames[3]["editor"]["game_captured"], true);
+    assert_eq!(frames[3]["receipts"][0]["outcome"]["status"], "stale");
+    assert_eq!(frames[4]["receipts"][0]["outcome"]["kind"], "queued");
+    assert_eq!(frames[5]["editor"]["game_focus"], false);
+    assert_eq!(frames[5]["receipts"][0]["outcome"]["status"], "blocked");
+    for frame in frames {
+        assert_eq!(frame["evidence"]["callbacks"], json!([]));
+        assert_eq!(frame["events"]["clicks"], 0);
+    }
+    let save = &frames[6]["editor"]["shell_actions"][1];
+    assert_eq!(save["kind"], "ctrl_save");
+    assert_eq!(save["selection_after"], 1);
+    assert_eq!(save["dirty_before"], true);
+    assert_eq!(save["dirty_after"], false);
+    assert_eq!(save["hash_before"], blake3::hash(fixture.as_bytes()).to_hex().as_str());
+    let path = folder.join("Shell.mscene.ron");
+    assert_eq!(save["hash_after"], blake3::hash(&fs::read(&path).unwrap()).to_hex().as_str());
+    assert_ne!(save["hash_before"], save["hash_after"]);
+    assert_eq!(fs::read(sidecar).unwrap(), meta);
+    let document = me_scene::load_scene_ron(&path).unwrap();
+    assert!(document.entities.iter().any(|entity| entity.stable_id == 1 && entity.name == "Main Camera SR-06" && entity.mesh.is_some()));
+    println!("SR-06 evidence {}", root.join("Shell.json").display());
+}
+
+#[test]
 fn sr_editor_physical_semantics_and_private_evidence() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

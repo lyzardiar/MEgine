@@ -88,6 +88,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
         crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
@@ -156,6 +157,7 @@ impl EditorState {
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
+        self.lod_views = Default::default();
         self.is_playing = true;
         self.is_paused = false;
         self.script_debug.play_changed(true);
@@ -276,6 +278,7 @@ impl EditorState {
             .take()
             .and_then(|b| b.restore(app, &id_map));
         self.sync_skinning_3d(app, None);
+        self.lod_views = Default::default();
         self.is_playing = false;
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);

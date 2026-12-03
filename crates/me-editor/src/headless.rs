@@ -370,14 +370,19 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;
     let (tree, paint, view_count, game_stats) = loop {
-        let (tree, paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
-        compositor.prepare_font_specimen(&mut editor_state, &tree);
+        let (mut tree, mut paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
         let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
         compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
         let ov = overlay_cfg(&app, &editor_state);
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
-        let stats = compositor.render_frame(&render_views, ov, editor_state.game_show_gizmos, &paint, &target.view, [width, height]);
+        let lod = compositor.plan_lod_views(&render_views, &mut editor_state);
+        if editor_state.publish_lod_views(&lod) {
+            tree = crate::workspace::build_live_editor_ui_tree(&mut app, &editor_state, width as f32, height as f32);
+            paint = compositor.collect_ui_paint(&tree);
+        }
+        compositor.prepare_font_specimen(&mut editor_state, &tree);
+        let stats = compositor.render_frame_with_view_plans(&render_views, ov, &mut editor_state, &paint, &target.view, [width, height], &lod);
         editor_state.lighting_stats = compositor.lighting_stats;
         if needs_stats && stats.is_some() {
             app.world.insert_resource(crate::compositor::GameFrameStats(stats));
