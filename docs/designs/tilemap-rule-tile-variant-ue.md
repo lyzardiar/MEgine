@@ -44,3 +44,9 @@
 | RV-UE-03 · RV-06 | 记录实际裁剪区，滚动后点基础选择、默认槽和 ID 10 的选择／定位／清除、Apply／Revert 的中心及边外点。ID 10 改青并 Apply 后取 `(160,96)` 青帧，Undo 橙、Redo 青。记录换基础确认、清除、Esc、同值及保存重开；对账草稿与发布代际、sidecar GUID 和格身份。补一帧 Play／Pause 禁用命中证明。 |
 
 `task_dc95af7e` 使用 `task_00181310` 的冻结 Release Editor、共用夹具和回执完成视觉走查。原始帧与命中证据进入 `tmp/docs-artifacts/tilemap-rule-tile-variant/`，附逐项判定与失败复跑入口。
+
+### RV-UE-02 真实删除与恢复补验
+
+Windows x64 Release `fff4dcb` 上，真实删除基础文件及其 sidecar 后，Inspector 仍显示原路径和完整 GUID，显示文件或 sidecar 缺失的原因，`Change Base…` 可用，`Locate Base` 灰显。写回原文件和原 sidecar 后，错误消失，`Locate Base` 恢复可用，默认槽重新显示白色基础切片和紫色覆盖。两张 Inspector 原帧分别从冻结 Editor 离屏启动后获取。
+
+同一 RV-05 回放会话中，删除与恢复分别为发布代次 3／固定步 2 和代次 4／固定步 3。Game 的 `(160,96)` 从洋红占位恢复到规则 10 的橙色覆盖，两个 MergedRects 碰撞块由移除恢复为已发布，恢复 Game 与合法初态逐像素一致。冻结版 RV-05 的两个检查点均未输出 Inspector，故 RV-UE-02 的双态同代际视觉验收未通过。补验任务为 `task_07bf0626`，原帧与复现参数见主工作区 `tmp/docs-artifacts/tilemap-rule-tile-variant/task_07bf0626/run-01/audit.json`。
