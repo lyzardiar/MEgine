@@ -45,6 +45,23 @@ python -B "$out/audit-legacy.py" "$out/legacy-baseline.json" "$out/legacy-candid
 
 两端 `trace.json` SHA-256 均为 `34f972141feba7d07494b6d7ad33ed591bfc0c5a12198de4adc113b91991fa7a`。独立对账 `audit-area-force.json` 为 `66bb72657d30448aedcd699e30a51650e1afd36b2ab625f56cea7508370035d3`，旧归档对账 `audit-legacy.json` 为 `2d08ba1f3a413c0d017d09b292186d4d3be72196a9f0b0a4d3f1c7614cea213a`。
 
-## 待补证据
+## AF-04 子单复核与冻结画面
 
-AF-04 继续补齐旧 RON 对应的固定步姿态、速度和 Trigger 证据，以及当前冻结候选的 Inspector 和 Scene 离屏画面。前序无窗口 UI 树记录见 `task_3cf99103.md`。原始走查文件留在主工作区 `tmp/docs-artifacts/`。
+复核远端主线已前进到 `db308b1800f9db75e022586c533b562dfaa7e9f9`。依照同一集成候选验收范围继续使用 `a0bd5b8`。锁文件、区域力物理与探针、相关 Inspector/Scene 路径和两套夹具在上述两次提交间无变更。重新核验冻结清单和二进制 SHA-256 一致，本轮无重复 Release 构建。
+
+- 旧 RON 桥接通过。子单 `subtask_f495f9da` 执行 `cargo test -q -p me-scene area_force_v49_and_legacy_ron_decode_without_component -- --nocapture`，退出 0，目标测试 1 通过、0 失败。旧 RON 与由其编码的 v49 各跑 60 步，稳定 ID 4 的位置、角度、线速度和逐步 Trigger 相等且 Trigger 非空。输入及历史 Cook 指纹均与本单对账一致。跨版本 360 步比较使用历史 Cook 包。60 步桥接覆盖单一刚体，使用当前 `me-scene`，生成的归档未验证与历史 Cook 输出字节相同。详见 `tmp/docs-artifacts/subtask_f495f9da/report.md`。
+- 子单 `subtask_f17693e3` 用冻结 Editor 抓取 Scene Ready 和停靠 Game，均为 1600×900、DPI 1、退出 0。Scene 显示青色实线箭头与 Sensor 轮廓，Game 渲染场景内容且隐藏箭头与轮廓。原图、命令和日志见 `subtask_f17693e3.md` 及 `tmp/docs-artifacts/subtask_f17693e3/`。
+- 本轮增加零力和缺少 Collider 两份临时场景，原始夹具保持原哈希。冻结 Editor 两次抓帧退出 0。零力保留 Sensor 轮廓，方向预览切换为灰色虚线；缺少 Collider 显示警告且隐藏箭头。三态抽检图 `scene-review.jpg` 的 SHA-256 为 `c411450df47a201cff876bcfb20bab41c7b14c1e194bf9161d41f8f4e922c353`。
+- 冻结 Player 在 Box 和 Concave 上各离屏抓 F1，退出均为 0。像素审计退出 0，图像分别包含 6,006 和 6,084 个橙色目标像素，其余全部为背景，无箭头或线框像素。这复核了子单日志中的 `draws=0`，该统计值对应的抓帧仍有可见 2D 内容。详见 `audit-player-visual.json`，SHA-256 为 `297231121da42360a63f6b45f1eee9feaf51beF19fa639c9cc64c1b60570e934`。
+- 300/280/200 逻辑 px 布局、正逆 Tab、Layer 31、取消回焦、单事务和九态优先级沿用 `subtask_5ce8ba39.md` 的 3 项无窗口 UI 树测试。两锚点、两档相机、36 逻辑 px 箭杆、撤销重做、取消选择、Gizmos、Scene 3D 和最大化 Game 沿用 `subtask_05b30800.md` 的 5 项树断言。冻结件本轮画面覆盖上述三态与停靠 Game，不包含窄栏键盘回放、两锚点像素矩阵及其余状态逐帧截图。子单 Editor 定向单测在受管队列等待后中止，未产出新通过记录。没有观察到业务失败。
+
+补充抓帧命令使用主工作区 `$out` 中保留的场景和脚本，所有原始证据位于 `tmp/docs-artifacts/`。
+
+```powershell
+foreach ($state in 'zero', 'no-sensor') {
+    & "$release/me-editor.exe" --capture-editor "$out/scene-$state.png" --mscene "$out/scene-$state.mscene.ron" --select 'Directional Sensor' --width 1600 --height 900 --dpi-scale 1
+}
+& "$release/me-player.exe" --project $fixture --scene assets/scenes/Main.mscene.ron --width 960 --height 540 --frames 1 --headless-capture "$out/player-box-1.png"
+& "$release/me-player.exe" --project $fixture --scene assets/scenes/Concave.mscene.ron --width 960 --height 540 --frames 1 --headless-capture "$out/player-concave-1.png"
+python -B "$out/audit-player-visual.py" $out
+```
