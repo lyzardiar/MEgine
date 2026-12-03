@@ -12,6 +12,7 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
+        let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
@@ -116,6 +117,18 @@ impl TransactionLog {
                             .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))
                     });
                     if let Err(error) = validation { errors.push(error.to_string()); }
+                }
+                SceneOp::EditTrail2D { entity_bits, edit } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let authored = trail_2d_transaction::current(world, entity)?;
+                        let previous = staged_trails.get(&entity).map_or(authored, Option::as_ref);
+                        let next = edit.next(entity, previous.is_some())?;
+                        mutations += usize::from(previous != next.as_ref());
+                        staged_trails.insert(entity, next);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;
