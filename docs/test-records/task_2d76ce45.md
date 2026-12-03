@@ -16,3 +16,11 @@
 
 P2D-10 Default／2 by 3 三窗口截图、错误折行、Scene 播控对 Scene 拖拽／Game／Inspector 输入隔离，以及 P2DC-10 的三窗口 LayerPopup、T5 告警与 Tab／Shift+Tab 全路径尚无本次实测证据。现有 `crates/me-editor/src/headless_particles_2d/inspector_capture.rs:11` 固定 880×640、200 px；`headless_particles_2d_collision.rs:73` 只抓 Radius Scale，不能据此声称完整矩阵通过。需补无头探针并复验；独立 Player 历史帧亦需补证。业务源码未修改。
 
+
+## 2026-12-03 前置探针合入后复验尝试
+
+- 当前工作树提交 `066794dd93c6ac4589c4e3011f037bb337f7bac7`；核对主干 `176ad4db490ea55ff99e375e976b28148a38b8a2`，`git diff --quiet HEAD 176ad4db -- . ':!docs'` 退出 0。前置探针 `f43d5f07efb598011f90a9a1aa37890265b1c5f1` 为当前提交祖先。
+- 扫描 `G:/work/github/MEgine/tmp/shared-release-candidates/*/candidate.json` 所列可识别源码提交，逐一执行 `git diff --quiet <commit> HEAD -- . ':!docs'`，无匹配候选。旧候选 `7fa61fc` 的 Cargo.lock、探针入口和矩阵源码均不同。当前 Cargo.lock SHA-256 `34de31af7b926dd102274163795a568b1c149a336f2e14c3c63cdfe7a51e5a88`；`crates/me-editor/src/headless_particles_2d/narrow.rs` SHA-256 `c716520e44adc7876688f0f80b73bf89dc2fe6378ebce956ac787771d72ede8f`。
+- 执行 `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player`，受管队列提示等待前置编译释放锁；等待超过 6 分钟后人工中断，退出 1，未启动编译，未产生当前候选。两项单测、当前 Release 双端对照和当前矩阵因此均未复跑，不能将上述旧候选结果作为新候选通过。
+- 前置任务在提交 `769e1ba` 的离屏矩阵实际 26/27 组通过、退出 1：880×640、200 px Scene 停靠区 T5 F2 告警下沿裁切 34 px，F3 恢复断言通过。原报告 `G:/work/github/MEgine/tmp/docs-artifacts/task_c503a459/matrix-debug-r3/summary.json`，SHA-256 `5ac2f053af064c8e758206adf1d31cd89512b5c67c5e6833f9031419f607f76c`；复现 `me-editor.exe --nographics --verify-particles-2d-narrow tmp/docs-artifacts/task_2d76ce45/matrix`（需先构建当前 Release）。该结果属于前置任务实测，非本次新复验。
+- 原 Radius Scale 原帧、宽度、光标裁剪、Enter／Esc 回执及两项基线失败见上节，供 task_3be73512 读取；本次确认原帧、光标日志和基线日志仍存在。仍需在同源冻结候选上补跑两项单测、完整矩阵及双端对照，并定位修复 T5 裁切。
