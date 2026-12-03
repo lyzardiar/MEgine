@@ -18,6 +18,58 @@ fn point() -> ParticleSystem2D {
 
 fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1e-4, "{a} != {b}"); }
 
+#[test]
+fn noise_fixed_steps_preserve_legacy_and_reflect_the_perturbed_velocity() {
+    use crate::{ParticleCollision2D, ParticleNoise2D};
+    use me_app::{App, CorePlugin};
+    use me_ecs::{LocalTransform, WorldTransform};
+    use me_physics::{Collider2D, ColliderShape2D, PhysicsPlugin, PhysicsWorld2D, sync_bodies_and_colliders_2d};
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(PhysicsPlugin);
+    let wall = app.world.spawn((LocalTransform::from_translation(Vec3::new(0.25, 0.0, 0.0)), WorldTransform::IDENTITY,
+        Collider2D { shape:ColliderShape2D::Cuboid { half_extents:[0.125,2.0] }, ..Default::default() })).id();
+    app.tick_edit_only();
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let legacy = ParticleSystem2D { duration:1.0, looping:false, acceleration:[0.0,-8.0], direction_degrees:[0.0;2],
+        start_speed:[1.0;2], seed:ParticleSeed::Fixed(1), ..point() };
+    let disabled = ParticleSystem2D { noise:ParticleNoise2D { strength:16.0, seed:3, ..Default::default() }, ..legacy.clone() };
+    let zero = ParticleSystem2D { noise:ParticleNoise2D { enabled:true, strength:0.0, seed:3, ..Default::default() }, ..legacy.clone() };
+    let noise = ParticleNoise2D { enabled:true, strength:16.0, seed:3, ..Default::default() };
+    let bounce = ParticleSystem2D { noise, seed:ParticleSeed::Fixed(1), simulation_space:ParticleSimulationSpace::World,
+        collision:ParticleCollision2D { enabled:true, radius_scale:0.0, restitution:1.0, ..Default::default() }, ..point() };
+    let mut sim = ParticleSimulation2D::new(0.125).unwrap();
+    sim.capture_collision_trace(true);
+    sim.sync_inputs([input(1,0,&legacy),input(2,1,&disabled),input(3,2,&zero),input(4,3,&bounce)]);
+    for step in 1..=9 {
+        sim.step_with_collision(app.world.resource::<PhysicsWorld2D>());
+        assert_eq!(sim.motion_samples(1), sim.motion_samples(2));
+        assert_eq!(sim.motion_samples(1), sim.motion_samples(3));
+        assert_eq!(sim.quads(1), sim.quads(2));
+        assert_eq!(sim.quads(1), sim.quads(3));
+        let stats = sim.stats(4).unwrap().collision;
+        if step == 2 {
+            let hit = stats.last_hit.unwrap();
+            assert_eq!((stats.step_queries_used, stats.step_collided_hits, hit.hit_entity), (2, 1, wall));
+            assert_eq!(hit.hit_normal, [-1.0, 0.0]);
+            near(hit.hit_point[0], 0.125);
+            near(hit.hit_point[1], 0.099557);
+            let p = sim.motion_samples(4)[0];
+            near(p.center.x, 0.020305);
+            near(p.center.y, 0.182862);
+            near(p.velocity.x, -1.836763);
+            near(p.velocity.y, 1.462894);
+        }
+        if step == 3 {
+            assert_eq!((stats.step_queries_used, stats.step_collided_hits), (1, 0));
+            let p = sim.motion_samples(4)[0];
+            near(p.center.x, 0.008073);
+            near(p.center.y, 0.546777);
+        }
+    }
+    assert!(sim.motion_samples(4).is_empty());
+    assert_eq!(sim.actual_seed(4), Some(1));
+}
+
 fn flipbook(mode: ParticleFlipbookMode2D) -> ParticleFlipbook2D {
     let frames = (1..=4).map(|sprite_slice_id| ParticleFlipbookFrame2D {
         sprite_path: "assets/FlipbookStrip.png".into(), sprite_slice_id, ..Default::default()
