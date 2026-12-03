@@ -29,7 +29,9 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
                         gpu = Some(Arc::clone(&device));
                         device
                     }};
-                    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+                    // Input-only replays never render, so pending uploads retain the previous renderer's buffers.
+                    let submission = gpu.queue.submit([]);
+                    gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None })?;
                     PlayerGame::open(root, scenario, gpu)
                 })
             }).map_err(|error| error.to_string())

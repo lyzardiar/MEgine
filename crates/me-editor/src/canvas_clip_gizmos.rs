@@ -1,4 +1,4 @@
-//! Scene 2D Canvas clip guides and independently undoable padding handles.
+//! Scene Canvas clip guides and independently undoable 2D padding handles.
 
 mod softness;
 pub(crate) use softness::{STROKE_PREFIX, append_bands};
@@ -103,15 +103,15 @@ pub(crate) fn finish(drag: MaskDrag, state: &mut EditorState, app: &mut App, com
 }
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, world: &World, state: &EditorState, viewport: UiRect) {
-    if !state.scene_is_2d { return; }
     let Some(selected) = state.selected.filter(|e| !state.hidden_entities.contains(&e.to_bits())) else { return; };
     let green = rgba(0x3FB950FF);
     let quad = |e, rect| corners(rect).map(|p| node_point(frame, e, p, None));
     let mut legend_y = viewport.height - 6.0;
     for (node, mask) in selected_masks(frame, world, state) {
         let e = node.entity;
-        softness::draw_guides(tree, parent, viewport, frame, node, mask, world, &mut legend_y);
-        if e == selected && state.rect_tool && !state.is_playing && !state.locked_entities.contains(&e.to_bits()) {
+        let camera_plane = crate::rect_tool_projection::scene_camera_plane(world, frame, node.canvas, state.scene_is_2d);
+        softness::draw_guides(tree, parent, viewport, frame, node, mask, world, camera_plane, &mut legend_y);
+        if state.scene_is_2d && e == selected && state.rect_tool && !state.is_playing && !state.locked_entities.contains(&e.to_bits()) {
             let padded = raw_padding(node.local_rect, mask.padding);
             for (i, point) in side_points(frame, e, padded).into_iter().enumerate() {
                 let Some(p) = point else { continue; };
@@ -127,6 +127,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
             }
         }
     }
+    if !state.scene_is_2d { return; }
     for node in &frame.nodes {
         let e = node.entity;
         if world.get::<ScrollRect>(e).is_some() && let Some(g) = Geometry::measure(frame, world, e)
@@ -157,7 +158,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, frame: &CanvasFrame, wor
 }
 
 pub(crate) fn selected_masks<'a>(frame: &'a CanvasFrame, world: &'a World, state: &'a EditorState) -> impl Iterator<Item = (&'a CanvasNode, &'a RectMask2D)> {
-    let selected = state.selected.filter(|e| state.scene_is_2d && state.show_gizmos && !state.hidden_entities.contains(&e.to_bits()) && !state.locked_entities.contains(&e.to_bits()));
+    let selected = state.selected.filter(|e| state.show_gizmos && !state.hidden_entities.contains(&e.to_bits()) && !state.locked_entities.contains(&e.to_bits()));
     let canvas = selected.and_then(|entity| canvas_ancestor(world, entity));
     std::iter::successors(selected, move |entity| {
         if Some(*entity) == canvas { return None; }

@@ -1,7 +1,7 @@
 use super::{Emitter, Particle, Plane2D};
 use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleSimulationSpace, ParticleSubEmitterBirth2D, ParticleSubEmitterDrop2D as Drop,
     ParticleSubEmitterRejection2D as Rejection, ParticleSubEmitterRequest2D, ParticleSubEmitterSlot2D, ParticleSubEmitterStep2D,
-    ParticleSubEmitterTrigger2D as Trigger, ParticleSubEmitters2D};
+    ParticleSubEmitterTrigger2D as Trigger, ParticleSubEmitterWarning2D, ParticleSubEmitters2D};
 use me_base::Vec3;
 use std::collections::HashMap;
 
@@ -14,12 +14,13 @@ pub(super) struct SubEmitterRuntime {
     pub(super) capture: bool,
     pub(super) requests: Vec<ParticleSubEmitterRequest2D>,
     pub(super) births: Vec<ParticleSubEmitterBirth2D>,
+    pub(super) warnings: Vec<ParticleSubEmitterWarning2D>,
 }
 
 impl Default for SubEmitterRuntime {
     fn default() -> Self {
         Self { records: HashMap::new(), parent_ids: HashMap::new(), pending: Vec::new(), stats: Default::default(),
-            max_births: MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, capture: false, requests: Vec::new(), births: Vec::new() }
+            max_births: MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, capture: false, requests: Vec::new(), births: Vec::new(), warnings: Vec::new() }
     }
 }
 
@@ -29,6 +30,7 @@ impl SubEmitterRuntime {
         self.pending.clear();
         self.requests.clear();
         self.births.clear();
+        self.warnings.clear();
     }
 
     pub(super) fn sync_records(&mut self, has_sources: bool, records: impl IntoIterator<Item = (u64, u64)>) {
@@ -73,6 +75,9 @@ impl SubEmitterRuntime {
                     if *flags & flag == 0 {
                         tracing::warn!(parent = event.parent_key, target_id = report.target_id, trigger = ?event.trigger, ?reason, "ParticleSystem2D sub emitter rejected");
                         *flags |= flag;
+                        if self.capture {
+                            self.warnings.push(ParticleSubEmitterWarning2D { parent_id: report.parent_id, slot: event.trigger, target_id: report.target_id, reason });
+                        }
                     }
                 }
             }
@@ -134,7 +139,9 @@ impl SubEmitterRuntime {
         if self.capture {
             self.births.extend(session.particles[before..].iter().map(|particle| ParticleSubEmitterBirth2D {
                 step: report.step, parent_id: report.parent_id, parent_ordinal: report.parent_ordinal, trigger: report.trigger,
-                target_id: report.target_id, target_ordinal: particle.ordinal, world_xyz: particle.center(plane), actual_seed: session.seed, age_ticks: particle.age,
+                target_id: report.target_id, target_ordinal: particle.ordinal, world_xyz: particle.center(plane),
+                local_xyz: (config.simulation_space == ParticleSimulationSpace::Local).then_some(particle.position),
+                actual_seed: session.seed, age_ticks: particle.age,
             }));
         }
         Ok(accepted)

@@ -1,8 +1,11 @@
-use super::{Expected, GROUP, Point, Ray, Result, SceneProbe, Vec2, require};
+use super::{Expected, GROUP, Point, Ray, Result, SceneProbe, SourceInspector, Vec2, require};
+use super::super::input::node_rect;
 use crate::headless_composite_collider_2d::runtime::{cases as runtime, remaining as fixtures};
-use crate::physics_2d::composite::{AUTHOR_OUTLINE, ENABLED, GROUP_REASON, SOURCE_REASON};
+use crate::physics_2d::composite::{AUTHOR_OUTLINE, ENABLED, GROUP_REASON, SOURCE_REASON, SOURCE_STATUS};
 use me_ecs::LocalTransform;
 use me_physics::Collider2D;
+use serde_json::json;
+use winit::event::MouseScrollDelta;
 
 type Case = (&'static str, fn(&mut SceneProbe<'_>) -> Result);
 pub(super) const MAIN_CASES: &[Case] = &[("CO-03", concave), ("CO-04", hole), ("CO-05", islands_and_curves), ("CO-06.authored", authored)];
@@ -95,7 +98,7 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
     scene.probe.text_contains(SOURCE_REASON, "Collider 2D disabled")?;
     let points: [Point<'_>; 2] = [(LOCAL, &[GROUP]), (DISTANT, &[])];
     let active_rays = fallback_rays(GROUP, false);
-    let active = Expected { rings: [1, 0], strokes: OUTER, labels: &["Outer boundary"], points: &points, rays: &active_rays, ..Default::default() };
+    let mut active = Expected { rings: [1, 0], strokes: OUTER, labels: &["Outer boundary"], points: &points, rays: &active_rays, ..Default::default() };
     scene.frame("co06-ineligible-bound", &active)?;
     expect_member(scene, CURVE, "DisabledCollider", false)?;
 
@@ -104,13 +107,16 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
     let fallback_points: [Point<'_>; 2] = [(LOCAL, &[SOURCE]), (DISTANT, &[])];
     let fallback_rays_no_curve = fallback_rays(SOURCE, false);
     let mut independent = Expected { strokes: FALLBACK, labels: &["Independent fallback", "Probe 102 · Independent fallback", "Group disabled"],
-        points: &fallback_points, rays: &fallback_rays_no_curve, ..Default::default() };
+        points: &fallback_points, rays: &fallback_rays_no_curve,
+        source: Some(SourceInspector { id: SOURCE, status: "Independent fallback", reason: Some(("Group disabled", "DisabledGroup")) }), ..Default::default() };
     scene.frame("co06-disabled", &independent)?;
-    expect_member(scene, SOURCE, "DisabledGroup", true)?;
 
     scene.retire(SOURCE)?;
-    toggle_group_from_source(scene)?;
+    let unscrolled = toggle_group_from_source(scene)?;
+    active.source = Some(SourceInspector { id: SOURCE, status: "Consumed by group", reason: None });
     scene.frame("co06-reenabled", &active)?;
+    // Return to the original view before the build-failure replay performs its own reason reveal.
+    scene.probe.editor.state.insp_scroll = unscrolled;
     let before_failure = scene.frames.last().unwrap()["generation"].as_u64().ok_or("missing generation before build failure")?;
     scene.retire(GROUP)?;
     let curve = scene.probe.entity(CURVE)?;
@@ -120,6 +126,7 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
     independent.points = &failed_points;
     independent.rays = &failed_rays;
     independent.labels = &["Independent fallback", "Probe 102 · Independent fallback", "Build failed · curve limit"];
+    independent.source = None;
     scene.probe.reveal(&format!("{SOURCE_REASON}::display"))?;
     independent.reason = Some(SOURCE_REASON);
     scene.frame("co06-build-failed-source", &independent)?;
@@ -136,16 +143,18 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
 
     scene.probe.select(SOURCE)?;
     scene.camera(LOCAL, DISTANCE);
+    reveal_source(scene)?;
     scene.retire(SOURCE)?;
     scene.retire(CURVE)?;
     require(scene.probe.editor.app.world.despawn(curve), || "could not remove oversized curve".into())?;
     scene.frame("co06-recovered", &active)?;
     let recovered = scene.frames.last().unwrap();
     let publication = recovered["publication"].as_u64().unwrap();
-    let first = recovered["retired_handles"].as_array().unwrap().iter()
-        .all(|row| row["previous_publication"].as_u64() == publication.checked_sub(1));
-    require(first && recovered["generation"].as_u64().is_some_and(|current| current > before_failure),
-        || "recovery did not restore the group in the next publication with a new generation".into())?;
+    let retired = recovered["retired_handles"].as_array().unwrap();
+    let first = retired.iter().map(|row| row["owner_stable_id"].as_u64()).eq([Some(SOURCE), Some(CURVE)])
+        && retired.iter().all(|row| row["previous_publication"].as_u64() == publication.checked_sub(1));
+    require(first && publication == 67 && before_failure == 2 && recovered["generation"] == 3,
+        || format!("expected recovery from publication 66 to 67 and generation 2 to 3, got publication {publication} and generation {}", recovered["generation"]))?;
 
     scene.retire(GROUP)?;
     let group = scene.probe.entity(GROUP)?;
@@ -154,14 +163,39 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
     independent.points = &fallback_points;
     independent.rays = &fallback_rays_no_curve;
     independent.reason = None;
-    scene.frame("co06-deleted", &independent)?;
-    expect_member(scene, SOURCE, "MissingGroup", true)
+    independent.source = Some(SourceInspector { id: SOURCE, status: "Independent fallback", reason: Some(("Group missing", "MissingGroup")) });
+    scene.frame("co06-deleted", &independent)
 }
 
-fn toggle_group_from_source(scene: &mut SceneProbe<'_>) -> Result {
+fn toggle_group_from_source(scene: &mut SceneProbe<'_>) -> Result<f32> {
+    if scene.probe.selected() != Some(SOURCE) {
+        let source = scene.probe.entity(SOURCE)?;
+        let editor = &mut scene.probe.editor;
+        crate::canvas_binding_ui::select_in_hierarchy(&mut editor.state, &mut editor.app, source);
+    }
+    reveal_source(scene)?;
+    let scroll = scene.probe.editor.state.insp_scroll;
     scene.probe.select(GROUP)?;
     scene.probe.click(ENABLED)?;
-    scene.probe.select(SOURCE)
+    scene.probe.select(SOURCE)?;
+    // Selecting the group resets Inspector scroll, so restore the source's view for capture.
+    let unscrolled = scene.probe.editor.state.insp_scroll;
+    scene.probe.editor.state.insp_scroll = scroll;
+    Ok(unscrolled)
+}
+
+fn reveal_source(scene: &mut SceneProbe<'_>) -> Result {
+    let editor = &mut scene.probe.editor;
+    let tree = crate::workspace::layout_published_workspace(&mut editor.app, &editor.state, scene.size[0] as f32, scene.size[1] as f32);
+    let status = node_rect(&tree, &format!("{SOURCE_STATUS}::display"))?;
+    let body = node_rect(&tree, "InspectorBody")?;
+    let point = [body.x + body.width * 0.5, body.y + body.height * 0.5];
+    let lines = (point[1] - status.y - status.height * 0.5) / 66.0;
+    let before = editor.state.insp_scroll;
+    crate::controls_ctx::route_wheel_scroll(point, MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut editor.state, &mut editor.app);
+    scene.probe.steps.push(json!({"input": "wheel", "target": SOURCE_STATUS, "point": point, "lines": lines,
+        "offset_before": before, "offset_after": editor.state.insp_scroll}));
+    Ok(())
 }
 
 fn fallback_rays(owner: u64, curve_enabled: bool) -> [Ray; 2] {
