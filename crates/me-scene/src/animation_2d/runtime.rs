@@ -1,6 +1,6 @@
 //! Editor and Player share one fixed-step playback session.
 
-use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
+use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventDelivery2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
     events::{self, EventTrace, PendingAnimationEvents2D}, pose::ancestry, valid_speed};
 use crate::EntityRecord;
 use bevy_ecs::prelude::*;
@@ -11,7 +11,9 @@ use me_render::QuadVisualOverrides2D;
 use std::collections::HashMap;
 
 mod player;
+mod readout;
 use player::{Playback, PlayerState};
+pub use readout::*;
 
 pub struct AnimationPlugin2D;
 
@@ -38,6 +40,7 @@ pub struct AnimationRuntime2D {
     players: HashMap<Entity, PlayerState>,
     baselines: HashMap<AnimationChannel2D, AnimationValue2D>,
     diagnostics: Vec<AnimationDiagnostic2D>,
+    tree_diagnostics: Vec<BlendTreeDiagnostic2D>,
     pose: AnimationPose2D,
     pub(super) events: EventTrace,
     has_event_clips: bool,
@@ -52,7 +55,7 @@ impl AnimationRuntime2D {
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
-            pose: AnimationPose2D::default(), events: EventTrace::default(), has_event_clips, initial_events_dispatched: false });
+            pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, initial_events_dispatched: false });
         Self::refresh(world);
     }
 
@@ -151,6 +154,19 @@ impl AnimationRuntime2D {
 
     pub fn frame(&self, entity: Entity) -> Option<&AnimationFrame2D> { self.players.get(&entity)?.frame.as_ref() }
 
+    /// The last fixed-step animator readout, retained across rendering and Pause.
+    pub fn animator_fixed_frame(&self, entity: Entity) -> Option<&AnimatorFixedFrame2D> {
+        let player = self.players.get(&entity)?;
+        player.frame.as_ref()?;
+        player.fixed_frame()
+    }
+
+    /// Successful script deliveries for the current fixed step, in dispatch order across players.
+    pub fn delivered_events(&self) -> &[AnimationEventDelivery2D] { &self.events.delivered }
+
+    /// Session diagnostics deduplicated by player, controller, state and fault kind.
+    pub fn blend_tree_diagnostics(&self) -> &[BlendTreeDiagnostic2D] { &self.tree_diagnostics }
+
     pub fn pose(&self) -> &AnimationPose2D { &self.pose }
 
     pub fn assets(&self) -> &AnimationAssets2D { &self.assets }
@@ -185,12 +201,24 @@ impl AnimationRuntime2D {
                     state.frame = None;
                     continue;
                 }
+                if state.holds_pose() && state.frame.is_some() {
+                    if advance { state.clear_transition_boundaries(); }
+                    state.publish_frozen(&mut pose, world);
+                    continue;
+                }
                 let sweep = pending.as_deref_mut().map(|pending| pending.player(owner, world));
-                match state.sample(&self.assets, valid_speed(player.speed), advance && !fresh, sweep) {
+                match state.sample(&self.assets, owner, valid_speed(player.speed), advance && !fresh, sweep) {
                     Ok(sample) => state.publish_pose(&mut pose, world, owner, player, sample, &self.assets, &self.baselines),
                     Err((guid, detail)) => {
                         state.frame = None;
                         pose.motion_missing(owner, guid, detail);
+                    }
+                }
+                for fault in state.take_tree_faults() {
+                    if !self.tree_diagnostics.iter().any(|prior| prior.player == fault.player && prior.controller == fault.controller
+                        && prior.state == fault.state && prior.kind == fault.kind) {
+                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator blend tree fallback");
+                        self.tree_diagnostics.push(fault);
                     }
                 }
             }
@@ -225,6 +253,7 @@ fn fixed_step(world: &mut World) {
     if world.contains_resource::<AnimationRuntime2D>() {
         let (step, pending) = world.resource_scope(|world, mut runtime: Mut<AnimationRuntime2D>| {
             runtime.steps += 1;
+            runtime.events.delivered.clear();
             let mut pending = PendingAnimationEvents2D::default();
             let dispatch = runtime.initial_events_dispatched;
             runtime.publish(world, true, dispatch.then_some(&mut pending));

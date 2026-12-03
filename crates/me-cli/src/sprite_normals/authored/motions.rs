@@ -31,6 +31,7 @@ impl AuthoredSprites {
                     let controller = assets.controller(reference).map_err(|error| format!("2D animation controller {} ({}): {error}", reference.guid, reference.path))?;
                     if !controllers.insert(relative(reference.guid, &reference.path, ImporterKind::AnimatorController)?) { continue; }
 
+                    assets.validate_controller_blend_trees(reference.guid, controller)?;
                     for clip in reachable_clips(controller) { include_clip(&clip)?; }
                 }
             }

@@ -95,8 +95,22 @@ struct FaultKey {
 #[derive(Default)]
 pub(super) struct EventTrace {
     pub summary: AnimationEventSummary2D,
+    pub delivered: Vec<AnimationEventDelivery2D>,
     faults: HashSet<FaultKey>,
     capped: HashSet<(Entity, AssetGuid)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationEventDelivery2D {
+    pub sequence: u64,
+    pub step: u64,
+    pub player: Entity,
+    pub player_id: u64,
+    pub target_id: u64,
+    pub state: Option<String>,
+    pub clip: AssetGuid,
+    pub marker_index: usize,
+    pub marker: AnimationEventMarker2D,
 }
 
 pub(super) fn dispatch(world: &mut World, step: u64, queue: PendingAnimationEvents2D) {
@@ -163,6 +177,8 @@ fn dispatch_event(world: &mut World, step: u64, event: PendingEvent) {
     let trace = &mut runtime.events;
     trace.summary.dispatched += 1;
     let seq = trace.summary.dispatched;
+    trace.delivered.push(AnimationEventDelivery2D { sequence: seq, step, player: event.player, player_id, target_id,
+        state: event.state.clone(), clip: event.clip, marker_index: event.idx, marker: marker.clone() });
     let mut commits = 0;
     let mut rollbacks = 0;
     for slot in receipt.slots {
