@@ -38,6 +38,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -184,6 +185,7 @@ impl EditorState {
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_panel::prefab::apply::reset_scene(self);
+        crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);

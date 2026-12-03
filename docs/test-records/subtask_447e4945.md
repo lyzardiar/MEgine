@@ -28,3 +28,9 @@
 - SW-01/02 正式候选的 Editor Game 和 Player 双端固定步重放、像素对照及非法场景进程退出码与抓帧产物检查，由验收驱动执行。
 - 需要核对真实部件资产和源切片的加载与 GPU 预载覆盖，以及 Tint、Flip、排序在双端的组合表现。
 - 本单快速检查未生成截图或构建导出包。批次原始回执使用 `tmp/docs-artifacts/` 下的独立目录。
+
+## 父分支冲突复验
+
+- 合并父分支 `agentcrew/task_62a650eb` 的 `220c615`。唯一冲突位于 `crates/me-scene/src/format/legacy.rs`，保留父分支对 `SpriteSkinV49` 的测试构建 `serde(default)` 和 `Default` 实现。归档字段布局保持原样，处理后的文件与父分支 Git blob `8a26b5d` 一致。
+- `git diff --cached --check` 通过，`git ls-files -u` 无输出。父分支引入的配对资产经 `npm run check:asset-meta` 检查，79 项资产、0 错误，退出码 `0`。
+- 在当前合并工作树执行 `cargo test -q -p me-scene --lib sprite_skin_2d --message-format=short`，9 通过、0 失败、309 筛除，退出码 `0`。覆盖旧 RON、冻结 `MSCENE49` 以及新格式往返。
