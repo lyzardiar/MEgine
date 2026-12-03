@@ -2,7 +2,7 @@
 
 use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
-use crate::{AnimationTarget2D, RectTransform, UiImage};
+use crate::{AnimationTarget2D, RectTransform, UiImage, UiTextOverflow};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -83,6 +83,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             record.ui_text_links = None;
         }
         record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
+        record.ui_text_overflow = UiTextOverflow::canonical(record.ui_text_overflow);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
     }
@@ -101,6 +102,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
+        || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()

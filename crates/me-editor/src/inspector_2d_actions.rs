@@ -4,7 +4,7 @@ use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
-use crate::inspector_2d::inline_sprites;
+use crate::inspector_2d::{inline_sprites, text_overflow};
 use crate::inspector_image_fill_actions as fills;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
@@ -42,6 +42,7 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
+    if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
     if let Some(entries) = crate::inspector_sprite_mask::picker_entries(state, picker) { return entries; }
     if let Some(entries) = inline_sprites::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
@@ -124,6 +125,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
     if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
@@ -245,9 +247,9 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
             }
             Edit::Image(Some(v))
         }
-        "UiTextWrapToggle" | "UiTextRaycastToggle" => {
+        text_overflow::WRAP | text_overflow::RAYCAST => {
             let mut v = world.get::<UiText>(entity)?.clone();
-            if name == "UiTextWrapToggle" { v.wrap = !v.wrap; } else { v.raycast_target = !v.raycast_target; }
+            if name == text_overflow::WRAP { v.wrap = !v.wrap; } else { v.raycast_target = !v.raycast_target; }
             Edit::Text(Some(v))
         }
         "UiBtnInteractableToggle" => {
@@ -397,7 +399,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let graphic_effect = crate::inspector_graphic_effects::tab_control(state, &field);
     let scrollbar_control = crate::inspector_standard_control_actions::is_scrollbar_control(&field);
     if graphic_effect { crate::keyboard::finish_text_focus(state, app); }
-    let direct = field == aspect::PICK || graphic_effect || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let text_control = text_overflow::tab_control(&field);
+    let direct = field == aspect::PICK || text_control || graphic_effect || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         if !aspect::cancel_ratio(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -406,7 +409,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (command == aspect::PICK || graphic_effect || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (command == aspect::PICK || text_control || graphic_effect || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }

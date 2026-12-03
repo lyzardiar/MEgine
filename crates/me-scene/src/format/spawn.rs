@@ -2,7 +2,7 @@
 
 use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, font, joints_3d, lod_group, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
-use crate::{RuntimeAnimationTarget2D, UiButton};
+use crate::{RuntimeAnimationTarget2D, UiButton, UiTextOverflow};
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -174,6 +174,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
+    if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
     if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
     if let Some(shadow) = rec.ui_shadow { cmd.insert(shadow.normalized()); }
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }

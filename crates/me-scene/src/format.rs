@@ -5,7 +5,7 @@ use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
 #[cfg(test)]
 use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
-use crate::{UiMask, UiOutline, UiShadow, UiTextLinks};
+use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
@@ -147,7 +147,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 42;
+pub const SCENE_SCHEMA_VERSION: u32 = 43;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -396,6 +396,8 @@ pub struct EntityRecord {
     pub aspect_ratio_fitter: Option<AspectRatioFitter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lod_group: Option<SerializedLodGroup>,
+    #[serde(default, skip_serializing_if = "UiTextOverflow::omit", deserialize_with = "UiTextOverflow::deserialize_optional")]
+    pub ui_text_overflow: Option<UiTextOverflow>,
 }
 
 #[derive(
@@ -560,6 +562,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
+        ui_text_overflow: UiTextOverflow::canonical(world.get::<UiTextOverflow>(e).copied()),
         ui_shadow: world.get::<UiShadow>(e).copied(),
         ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
