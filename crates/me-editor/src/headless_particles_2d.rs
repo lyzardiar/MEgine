@@ -19,6 +19,7 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+mod inspector_capture;
 mod lighting_matrix;
 mod noise;
 #[path = "headless_particles_2d_collision.rs"]
