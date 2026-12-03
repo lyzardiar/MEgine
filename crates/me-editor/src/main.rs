@@ -59,6 +59,7 @@ mod headless_platformer_sample;
 mod headless_audio_ue;
 mod headless_script_ui;
 mod headless_script_debugger;
+mod headless_script_execution_priority;
 mod headless_skinning_3d;
 mod headless_urp;
 mod project_startup;
@@ -640,6 +641,7 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_script_execution_priority::run_if_requested(&args) { return; }
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }

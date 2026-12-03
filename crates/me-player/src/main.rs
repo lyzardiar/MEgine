@@ -27,6 +27,7 @@ mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
+mod script_execution_priority;
 mod tilemap_capture;
 
 use args::{Options, USAGE};
@@ -428,6 +429,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = script_execution_priority::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ScriptExecutionPriorityVerificationFailed", error));
+    }
     if let Some(result) = headless_inline_sprites::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasInlineSpriteVerificationFailed", error));
     }

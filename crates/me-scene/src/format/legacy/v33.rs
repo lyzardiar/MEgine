@@ -1,5 +1,6 @@
 //! Frozen text through MSCENE33 and branch-specific layouts through MSCENE36.
 
+use super::v11::SlotV11;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v25::SpriteV25;
 use super::v6::ColliderV6;
@@ -181,7 +182,7 @@ struct EntityV34<T, P, L, C, S, M> {
     ui_scroll_rect: Option<SerializedScrollRect>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
-    scripts: Vec<ScriptSlot>,
+    scripts: Vec<SlotV11>,
     /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
@@ -338,7 +339,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
-            scripts: row.scripts,
+            scripts: row.scripts.into_iter().map(Into::into).collect(),
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
