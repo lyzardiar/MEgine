@@ -35,7 +35,7 @@
   ],
   "InvalidAncestor": [
     {"step": 1, "hit": "Top", "capture": "Top", "pressed": true, "alpha": 0.5019607843137255, "threshold": 0.5019607843137255, "source_route": "loose_source", "source_filter": "Point", "window_xy": [653.0, 57.0], "local_xy": [25, 25], "signals": [{"kind": "press", "receiver": "Top"}], "clicks": {"Under": 0, "Top": 0}, "cancels": 0},
-    {"step": 2, "hit": "Under", "capture": null, "pressed": false, "alpha": null, "threshold": null, "source_route": "mask_clipped", "window_xy": [653.0, 57.0], "local_xy": [25, 25], "signals": [{"kind": "cancel", "receiver": "Top", "reason": "ReceiverInvalid"}], "clicks": {"Under": 0, "Top": 0}, "cancels": 1},
-    {"step": 3, "hit": "Under", "capture": null, "pressed": false, "alpha": null, "threshold": null, "source_route": "mask_clipped", "window_xy": [653.0, 57.0], "local_xy": [25, 25], "signals": [], "clicks": {"Under": 0, "Top": 0}, "cancels": 1}
+    {"step": 2, "hit": "Under", "capture": null, "pressed": false, "alpha": null, "threshold": 0.5019607843137255, "source_route": "mask_clipped", "window_xy": [653.0, 57.0], "local_xy": [25, 25], "signals": [{"kind": "cancel", "receiver": "Top", "reason": "ReceiverInvalid"}], "clicks": {"Under": 0, "Top": 0}, "cancels": 1},
+    {"step": 3, "hit": "Under", "capture": null, "pressed": false, "alpha": null, "threshold": 0.5019607843137255, "source_route": "mask_clipped", "window_xy": [653.0, 57.0], "local_xy": [25, 25], "signals": [], "clicks": {"Under": 0, "Top": 0}, "cancels": 1}
   ]
 }

@@ -12,7 +12,7 @@ use crate::workspace::find_rect;
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity, World};
-use me_scene::{CanvasScaleMode, PrefabAsset, PrefabInstanceNode, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, capture_scene_snapshot, instantiate_linked_prefab};
+use me_scene::{CanvasScaleMode, PrefabAsset, PrefabInstanceNode, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, capture_scene_document, instantiate_linked_prefab};
 use me_ui::{UiRect, WidgetKind};
 use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime};
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ fn fixture(project: &Path) -> Result<Verification, Box<dyn std::error::Error>> {
     let mut source = World::new();
     source.spawn((SceneName(IMAGE.into()), LocalTransform::IDENTITY, RectTransform { size_delta: [80.0, 80.0], ..Default::default() },
         UiImage { sprite_path: SPRITE.into(), ..Default::default() }));
-    let scene = capture_scene_snapshot(&mut source, IMAGE);
+    let scene = capture_scene_document(&mut source, IMAGE);
     let prefab = PrefabAsset { schema_version: scene.schema_version, name: scene.name, entities: scene.entities };
     let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab);
     fs::write(project.join(PREFAB), ron::ser::to_string(&prefab)?)?;
@@ -71,7 +71,7 @@ fn fixture(project: &Path) -> Result<Verification, Box<dyn std::error::Error>> {
     let owner = instantiate_linked_prefab(world, &prefab, PrefabSourceRef { guid: Some(meta.guid), path: PREFAB.into() }, Vec3::ZERO)?[0];
     world.entity_mut(owner).insert(ParentEntity(canvas));
     let path = project.join(SCENE);
-    crate::scene_document::save_scene_document(&path, SCENE, &capture_scene_snapshot(world, "Image Alpha authoring"))?;
+    crate::scene_document::save_scene_document(&path, SCENE, &capture_scene_document(world, "Image Alpha authoring"))?;
     editor.state.open_scene_document(&path, &mut editor.app)?;
     Ok(editor)
 }
@@ -80,6 +80,9 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     let project = output.join(format!("project-{}", std::process::id()));
     let mut editor = fixture(&project)?;
     let owner = select(&mut editor, IMAGE);
+    let link = editor.app.world.get::<PrefabInstanceNode>(owner).unwrap();
+    assert_eq!(link.instance_root, owner, "fixture Prefab root must resolve after reopening");
+    assert_eq!(Some(link.instance_root_id), me_scene::scene_record_id(&editor.app.world, owner));
     set_narrow_inspector(&mut editor);
     let base = history(&editor).undo_len();
     expect(&editor, owner, None, base);
@@ -113,6 +116,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     tap(&mut editor, KeyCode::Enter);
     assert_eq!(editor.state.focused_input, FocusedInput::InspectorCanvas);
     assert_eq!(node(&editor.tree(), NUMBER).style.border_color, crate::theme_ext::pk::PINK);
+    checks.push(json!({ "step": "prefab_keyboard_focus", "tab": NUMBER, "shift_tab": PICK, "enter_focus": "InspectorCanvas", "visible": true }));
     editor.controls.handle_ime_commit("0.625", &mut editor.state);
     tap(&mut editor, KeyCode::Enter);
     expect(&editor, owner, Some(0.625), base + 2);
@@ -172,6 +176,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert_eq!(editor.app.world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields.iter().map(String::as_str).collect::<Vec<_>>(), [OVERRIDE]);
     reveal(&mut editor, REVERT);
     click(&mut editor, REVERT);
+    assert!(threshold(&editor, owner).is_none(), "Prefab Alpha revert failed: {}", editor.state.status_message);
     expect(&editor, owner, None, base + 8);
     assert!(editor.app.world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields.is_empty());
     undo(&mut editor);
@@ -221,6 +226,7 @@ fn option(id: &str, index: usize) -> String { format!("CanvasPick_{id}_{index}")
 fn image(editor: &Verification, owner: Entity) -> &UiImage { editor.app.world.get::<UiImage>(owner).unwrap() }
 fn threshold(editor: &Verification, owner: Entity) -> Option<f32> { image(editor, owner).alpha_hit_threshold }
 
+#[track_caller]
 fn expect(editor: &Verification, owner: Entity, value: Option<f32>, depth: usize) {
     assert_eq!(threshold(editor, owner), value, "authored threshold");
     assert_eq!(history(editor).undo_len(), depth, "undo depth for threshold {value:?}");

@@ -289,7 +289,7 @@ def build_matrix(cases):
     index = 0
     for name, source, slice_id, setup, cause in (
         ("EmptyBinding", None, 1, [], "empty_binding"),
-        ("BadSlice", "LoosePoint", 999, [], "invalid_slice"),
+        ("BadSlice", "LoosePoint", 1, [dict(op="set_binding", entity="Top", source=texture("LoosePoint"), slice_id=999)], "invalid_slice"),
         ("NoPageOrSource", "PackedPoint", 1, [dict(op="hide_atlas_page", atlas="Point"),
                                              dict(op="hide_source", path=texture("PackedPoint"))], "source_unavailable"),
     ):
@@ -403,8 +403,8 @@ def capture_cases(cases):
     item = Scenario("AH-06", "InvalidAncestor", scene, ids, box)
     item.step("press", local=point, hit="Top", capture="Top", pressed=True, alpha=T, threshold=T, route="loose_source")
     item.step("set_binding", local=point, entity="Mask", source=None, slice_id=0, hit="Under",
-              cancel="ReceiverInvalid", route="mask_clipped")
-    item.step("release", local=point, hit="Under", route="mask_clipped")
+              cancel="ReceiverInvalid", route="mask_clipped", threshold=T)
+    item.step("release", local=point, hit="Under", route="mask_clipped", threshold=T)
     item.save_into(cases)
     scene.save()
 
@@ -440,7 +440,7 @@ def authoring_cases(cases):
     author("prefab_restore_override", {"threshold": None, "override": False, "undo_delta": 1})
     author("keyboard_commit_threshold", {"threshold": T, "override": True, "undo_delta": 1}, text="0.5019608")
     author("save_reopen_scene", {"threshold": T, "format": "ron"})
-    author("cook_reopened_scene", {"threshold": T, "format": "MSCENE45"}, start_player=True)
+    author("cook_reopened_scene", {"threshold": T, "format": "MSCENE47"}, start_player=True)
     plain(item)
     item.save_into(cases)
     scene.save()

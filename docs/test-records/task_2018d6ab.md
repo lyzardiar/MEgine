@@ -11,7 +11,7 @@
 | `crates/me-ui-bridge/src/canvas_image_alpha_hit.rs`、`crates/me-ui-bridge/src/canvas_input.rs`、`crates/me-ui-bridge/src/canvas_nodes.rs` | 复用绘制分区，在裁剪链通过后单独过滤图像贡献。Alpha 等于阈值时命中，纯透明穿透。采样变化刷新按压外观并保留捕获，失靶松手零点击。 |
 | `crates/me-editor/src/inspector_image_fill/`、`crates/me-editor/src/inspector_image_fill_actions/`、`crates/me-editor/src/inspector_prefab.rs` | 200 px Hit Shape 和 Alpha Threshold、缺图提示、锁定与编辑事务。 |
 | `crates/me-editor/src/headless_canvas_alpha_hit.rs`、`crates/me-player/src/headless_canvas_alpha_hit.rs`、`crates/me-ui-bridge/src/canvas_alpha_hit_replay.rs` | 以同一夹具走 Editor Game 和 Player 生产输入，记录采样、接收者、捕获、Cancel 和点击。 |
-| `assets/canvas-image-alpha-hit/`、`scripts/generate-canvas-image-alpha-hit-fixture.py` | 两份图集页上限改为生产支持的 2048 px，保留零 padding 与右邻图。7 个用例、46 个变体、559 步、31 对资产和 sidecar。清单 SHA-256 `be4b49c9e23da88fe5cce8f6dfa91feebd8b2fdd66f4dcedcb1aae82d3187fd6`。 |
+| `assets/canvas-image-alpha-hit/`、`scripts/generate-canvas-image-alpha-hit-fixture.py` | 两份图集页上限改为生产支持的 2048 px，保留零 padding 与右邻图。7 个用例、46 个变体、559 步、31 对资产和 sidecar。清单 SHA-256 `59c4686edf61e2d67dca8300a0f57c8acb460f33a90d00f430bb09fa29a55401`。 |
 
 ## 快检与复用证据
 
@@ -49,6 +49,11 @@ me-player --nographics --project $cook --canvas-image-alpha-hit-report "$evidenc
 
 `git merge -X ignore-cr-at-eol rewrite/v2` 合入 QuickJS 执行优先级后出现 17 处冲突。保留主干旧槽及刚体版本转换、RectMask 作者入口、文本溢出与输入跟踪，再接入 Alpha 生产入口。QuickJS 的旧 RON 用例固定使用未写入优先级的 45 版。`MSCENE46` 的 70 个实体字段、5 个场景字段、4 个 Prefab 链接字段、2 个 Prefab 来源字段和跳过归档属性已逐项对照主线 `15ed2ed`，新写入使用 `MSCENE47`。
 
-- `crates/me-scene/src/format/fixtures/image_alpha_hit_v44.{bin,ron}` 是原始 44 版写入产物。`image_alpha_hit_v45.{bin,ron}` 来自旧 Debug Editor 的 `--nographics --verify-canvas-rect-mask-softness-authoring <目录> --authoring-only`。旧程序在保存后因仍断言基准归档头退出 1。保存产物头确认为 `MSCENE45`，BIN SHA-256 为 `e6261e151d71dabbc6e28958850835038424025ad2291211f2d4d6b5719cfdf1`，原始输出位于 `rework-old-writer-v45/`，退出码和 stderr 位于相邻文件。新版读取测试核对 RON／BIN、图像矩形默认及软边值。
+- `crates/me-scene/src/format/fixtures/image_alpha_hit_v44.{bin,ron}` 是原始 44 版写入产物。45 版使用旧 Debug Editor 的 `--nographics --verify-canvas-rect-mask-softness-authoring <目录> --authoring-only` 生成。旧程序保存后因仍断言基准归档头退出 1，BIN SHA-256 为 `e6261e151d71dabbc6e28958850835038424025ad2291211f2d4d6b5719cfdf1`。未改动的原始证据在 `rework-old-writer-v45/`，RON 测试副本仅将换行统一为 LF。
+- 共享 Debug Editor 的 46 版产物来自并行的粒子验证构建，使用该文件的首轮归档测试退出 101，207 通过、1 失败，读取器报告非法 bool。原样保留 `scene-format-first-failed.log` 及 `rework-old-writer-v46/`，采用 `rewrite/v2` 的写入器重取 46 版见证。首轮 Editor AH-02 在编译时命中无 `execution_priority` 的旧 `me-script` 元数据，退出 101，日志为 `editor-ah02-cache-failure.log`。受管重跑刷新了相关依赖入口文件的时间戳。
 - `crates/me-scene/src/format/legacy/v45.rs` 的冻布局写入测试覆盖旧槽优先级归零、插值、软边和图像。`v46.rs` 的冻布局写入测试覆盖非零正负脚本优先级、插值、软边、带覆盖键的 Prefab 链接和缺字段图像。新 RON、BIN、Prefab 和 Cook 物化测试继续覆盖 `None` 与具体阈值。
 - 两端可附 `--canvas-image-alpha-hit-case AH-02` 单独生成该用例报告，也可替换为 `AH-04`、`AH-06` 或 `AH-07`。完整矩阵使用上节原命令。历史 OOM 报告 SHA-256 `66bb55fd2f43b94b7af440a92bf2b012675b49c278d6ca626cfc2c812c651c15`，旧焦点失败报告 BLAKE3 `1b52e93a2b87385bde42307b5ed577aa2cd89b1ea1e38108d08731c46faa4cd2`，原回执路径保持在对应子单记录。返工证据统一存放于 `tmp/docs-artifacts/canvas-image-alpha-hit/task_2018d6ab/`。
+
+返工首轮 Editor Game 已覆盖 AH-02、AH-04、AH-07，分别退出 0。AH-06 初跑退出 1，`InvalidAncestor` 两步的共享真值缺少诊断保留的阈值。补齐真值后使用同一 Debug 二进制重跑，6 个变体、27 步退出 0，报告为 `rework-editor-ah06-fixed/editor-alpha-hit.json`。原始失败报告保留于 `rework-editor-ah06/editor-alpha-hit.json`。Cook 首轮拒绝夹具场景的无效切片 `999`，退出 1，见 `rework-cook-v46.log`。坏切片现在由 AH-02 的回放 setup 注入，Editor 复跑 11 个变体、305 步退出 0，报告为 `rework-editor-ah02-cookable/editor-alpha-hit.json`。
+
+`--verify-canvas-image-alpha-hit-authoring` 首轮通过开启、Tab／Shift+Tab、阈值提交、锁定和恢复源图，随后在 Prefab 恢复步骤退出 1。原报告为 `rework-authoring/editor-authoring-report.json`，SHA-256 为 `11a48c88b4bbec935f47ae66bbde60079c64a78f80c22984fdb14837e8ffd4f5`。保存的夹具混用了 ECS ID 和文档 ID。`crates/me-editor/src/headless_canvas/image_alpha_hit_authoring.rs` 改用正式文档捕获，并断言重开后的 Prefab 根和记录 ID 一致。

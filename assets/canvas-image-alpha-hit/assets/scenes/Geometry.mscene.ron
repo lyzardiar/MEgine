@@ -18,7 +18,7 @@
         ui_button: Some((interactable: true))),
     (stable_id: 6, name: "Top_BadSlice", tag: "", parent_id: Some(2), sibling_index: 6, translation: (0,0,0), rotation: (0,0,0,1), scale: (1,1,1),
         rect_transform: Some((anchor_min: (0.0,1.0), anchor_max: (0.0,1.0), pivot: (0.0,1.0), anchored_position: (148,-32), size_delta: (50,50))),
-        ui_image: Some((draw_mode: Simple, raycast_target: true, preserve_aspect: false, color: (1.0,1.0,1.0,1), alpha_hit_threshold: Some(0.5019607843137255), sprite_guid: Some(((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 5))), sprite_path: "assets/textures/LoosePoint.png", sprite_slice_id: 999)),
+        ui_image: Some((draw_mode: Simple, raycast_target: true, preserve_aspect: false, color: (1.0,1.0,1.0,1), alpha_hit_threshold: Some(0.5019607843137255), sprite_guid: Some(((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 5))), sprite_path: "assets/textures/LoosePoint.png", sprite_slice_id: 1)),
         ui_button: Some((interactable: true))),
     (stable_id: 7, name: "Under_NoPageOrSource", tag: "", parent_id: Some(2), sibling_index: 7, translation: (0,0,0), rotation: (0,0,0,1), scale: (1,1,1),
         rect_transform: Some((anchor_min: (0.0,1.0), anchor_max: (0.0,1.0), pivot: (0.0,1.0), anchored_position: (268,-32), size_delta: (50,50))),
