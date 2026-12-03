@@ -164,6 +164,12 @@ pub struct ProjectedTriangle {
 }
 
 impl ProjectedTriangle {
+    /// A straight-alpha linear-color triangle. The first UV coordinate selects the endpoint tint.
+    pub fn world_trail(clip: [Vec4; 3], [start, end]: [[f32; 4]; 2], u: [f32; 3], source: OrderedQuadSource) -> Option<Self> {
+        let quad = OrderedQuad::world_trail_material(start, end).with_debug_source(source);
+        Self::new(quad, clip, u.map(|u| [u, 0.0]))
+    }
+
     /// Use a quad's sampling and tint. The UV corners interpolate within its sampling rectangle.
     pub fn new(quad: OrderedQuad, [a, b, c]: [Vec4; 3], [uv_a, uv_b, uv_c]: [[f32; 2]; 3]) -> Option<Self> {
         let positions = [a, b, c];

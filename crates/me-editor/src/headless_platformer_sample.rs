@@ -30,10 +30,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let i = args.iter().position(|arg| arg == flag)?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "platformer verification requires --nographics")?;
-        let output = args.get(i + 1).filter(|arg| !arg.starts_with("--")).ok_or("usage: me-editor --nographics --verify-platformer-sample <out> [--bench-1440p] [--force-warp]")?;
+        let output = args.get(i + 1).filter(|arg| !arg.starts_with("--")).ok_or("usage: me-editor --nographics --verify-platformer-sample <out> [--bench-1440p] [--force-warp]")?.clone();
         let bench = args.iter().any(|arg| arg == "--bench-1440p");
         let software = args.iter().any(|arg| arg == "--force-warp");
-        verify(Path::new(output), bench, software)
+        std::thread::Builder::new().name("platformer-verification".into()).stack_size(8 * 1024 * 1024)
+            .spawn(move || verify(Path::new(&output), bench, software).map_err(|error| error.to_string()))?
+            .join().map_err(|_| "Platformer verification thread panicked")??;
+        Ok(())
     })())
 }
 
@@ -189,15 +192,24 @@ impl Editor {
         let path = self.state.project_root.join(scene);
         let sidecar = AssetMeta::sidecar_path(&path);
         let meta = fs::read(&sidecar)?;
+        let title = load_scene_ron(&path)?.name;
+        // Start with the production save format so the edit comparison isolates the transform.
+        self.command("SaveSceneBtn")?;
+        let mut expected_file = load_scene_ron(&path)?;
+        require(expected_file.name == title, "Save changed the authored scene title")?;
+        self.open(scene)?;
         let authored = self.snapshot();
         let hero = self.entity("Hero")?;
         self.state.select_entity(Some(hero), &self.app);
         let x = self.component::<LocalTransform>(hero)?.translation[0];
+        let record = expected_file.entities.iter().position(|record| record.name == "Hero").ok_or("missing Hero in the saved scene")?;
+        require(expected_file.entities[record].translation[0] == x, "Hero transform differs between the saved scene and Edit")?;
         self.state.edit_selected_transform(&mut self.app, |tr| tr.translation[0] = x + 1.0, "Verify scene save");
         require(self.state.scene_dirty, "Edit transform did not mark the scene dirty")?;
-        self.command("SaveSceneBtn")?;
         let modified = self.snapshot();
-        require(!self.state.scene_dirty && modified != authored && load_scene_ron(&path)? == modified, "Save did not persist the changed edit transform")?;
+        self.command("SaveSceneBtn")?;
+        expected_file.entities[record].translation[0] = x + 1.0;
+        require(!self.state.scene_dirty && modified != authored && load_scene_ron(&path)? == expected_file, "Save did not persist exactly the changed edit transform")?;
         self.open(scene)?;
         require(self.snapshot() == modified, "Scene reopen lost the saved transform")?;
         let hero = self.entity("Hero")?;
@@ -208,7 +220,8 @@ impl Editor {
             require(self.state.undo(&mut self.app).is_some() && self.history() == [1, 1], "Undo/Redo setup failed")?;
         }
         self.command("SaveSceneBtn")?;
-        require(!self.state.scene_dirty && self.snapshot() == authored && load_scene_ron(&path)? == authored && fs::read(sidecar)? == meta,
+        expected_file.entities[record].translation[0] = x;
+        require(!self.state.scene_dirty && self.snapshot() == authored && load_scene_ron(&path)? == expected_file && fs::read(sidecar)? == meta,
             "restored Save changed the authored scene or sidecar")?;
         Ok(authored)
     }
@@ -307,7 +320,7 @@ impl Editor {
         let [width, height] = self.size;
         let depth = self.compositor.ensure_viewport(2, width, height).depth_view.clone();
         let target = FrameTarget { color: &self.target.view, depth: Some(&depth), size: self.size, format: self.target.format };
-        let canvas = CanvasDraw { primitives: self.compositor.canvas.primitives(2), glyph_atlas: Some(&self.compositor.glyph_atlas) };
+        let canvas = CanvasDraw { primitives: self.compositor.canvas.primitives(2), glyph_atlas: Some(&self.compositor.canvas_atlas) };
         Ok(self.compositor.scene_renderer.render_frame_with_draws(&scene, target, canvas))
     }
 

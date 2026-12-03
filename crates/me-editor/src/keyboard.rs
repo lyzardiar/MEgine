@@ -90,6 +90,8 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
+            && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::inspector_2d::text_overflow::key(code, shift, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -108,6 +110,9 @@ impl EditorInputController {
             return;
         }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
+        // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
+        let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
+        if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
@@ -129,7 +134,8 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
-        if pressed && let Some(code) = code && (crate::physics_2d::connected_search_key(code, shift, ctrl, state, app) || crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app)) { return; }
+        if pressed && let Some(code) = code && (crate::physics_2d::connected_search_key(code, shift, ctrl, state, app)
+            || particle_focus_key.is_none() && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app)) { return; }
         if crate::particle_preview::input::key(state, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
             && (code != KeyCode::Space || !shift) && crate::sprite_authoring_ui::key(code, shift, state, app) { return; }
