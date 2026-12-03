@@ -15,6 +15,7 @@ me-app.workspace = true
 me-anim.workspace = true
 me-asset.workspace = true
 me-audio.workspace = true
+me-project.workspace = true
 me-physics.workspace = true
 me-render.workspace = true
 me-script.workspace = true

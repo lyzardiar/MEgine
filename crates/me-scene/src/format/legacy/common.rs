@@ -1,5 +1,6 @@
 //! Shared payload layouts in the frozen v2, v3 and v4 archives.
 
+use me_audio::{AudioBus, AudioClipRef};
 use super::super::{SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
 use crate::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, UiButton, UiText, UiTextAlignH, UiTextAlignV};
 use me_base::SpriteDrawMode;
@@ -244,6 +245,46 @@ impl From<DrawModeV4> for SpriteDrawMode {
             DrawModeV4::Simple => Self::Simple,
             DrawModeV4::Sliced => Self::Sliced,
             DrawModeV4::Tiled => Self::Tiled,
+        }
+    }
+}
+
+/// Audio source layout shared by historical archives through MSCENE51.
+#[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(Serialize))]
+pub(super) struct AudioSourceV51 {
+    pub(super) clip: AudioClipRef,
+    pub(super) bus: AudioBus,
+    pub(super) volume: f32,
+    pub(super) pitch: f32,
+    pub(super) looping: bool,
+    pub(super) loop_region: Option<[u64; 2]>,
+    pub(super) priority: u8,
+    pub(super) play_on_awake: bool,
+    pub(super) spatial: bool,
+    pub(super) min_distance: f32,
+    pub(super) max_distance: f32,
+}
+
+impl From<AudioSourceV51> for crate::SerializedAudioSource {
+    fn from(source: AudioSourceV51) -> Self {
+        Self {
+            clip: source.clip, bus: source.bus, volume: source.volume, pitch: source.pitch,
+            looping: source.looping, loop_region: source.loop_region, priority: source.priority,
+            play_on_awake: source.play_on_awake, spatial: source.spatial,
+            min_distance: source.min_distance, max_distance: source.max_distance, output_group: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<crate::SerializedAudioSource> for AudioSourceV51 {
+    fn from(source: crate::SerializedAudioSource) -> Self {
+        Self {
+            clip: source.clip, bus: source.bus, volume: source.volume, pitch: source.pitch,
+            looping: source.looping, loop_region: source.loop_region, priority: source.priority,
+            play_on_awake: source.play_on_awake, spatial: source.spatial,
+            min_distance: source.min_distance, max_distance: source.max_distance,
         }
     }
 }

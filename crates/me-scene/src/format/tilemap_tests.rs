@@ -177,7 +177,7 @@ fn isometric_schema_round_trips_and_preserves_rectangular_ron_defaults() {
     let grid_id = grid.stable_id;
     grid.grid_2d = Some(SerializedGrid2D { layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0] });
     let bin = encode_scene_bin(&scene).unwrap();
-    assert!(bin.starts_with(b"MSCENE51"));
+    assert!(bin.starts_with(b"MSCENE52"));
     let reopened = binary::decode_scene_bin(&bin).unwrap();
     assert_eq!(scene, reopened);
     let reopened_ron: SceneAsset = ron::from_str(&ron::to_string(&scene).unwrap()).unwrap();
