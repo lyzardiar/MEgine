@@ -1,0 +1,7 @@
+[
+    Frame([Press(40.0, 56.0), Release(40.0, 56.0)]),
+    Frame([Press(39.99, 56.0), Release(39.99, 56.0)]),
+    Frame([Press(104.5, 56.0), Release(104.5, 56.0)]),
+    Frame([Press(40.25, 56.0), Release(40.25, 56.0)]),
+    Frame([Press(44.5, 36.5), Release(44.5, 36.5)]),
+]
