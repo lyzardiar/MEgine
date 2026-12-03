@@ -169,7 +169,7 @@ fn sub_emitter_inspector_200_px_hit_targets_and_play_lock() {
     source_config.sub_emitters.on_collision = Some(Binding::new(Target::Entity(70)));
     source_config.sub_emitters.on_lifetime_end = Some(Binding { target: Target::Entity(70), count: 4 });
     let source = editor.attach_fixture(source_config.clone());
-    editor.state.particle_inspector.folds = [true, false, false, false, false, false, false, false, true];
+    editor.state.particle_inspector.folds = FOLDS.map(|group| matches!(group, "Component" | "SubEmitters"));
     let count = |field| format!("{}{field}", fields::PREFIX);
     let controls = [COLLISION, &count(COLLISION_COUNT), "Particle2DSubCollisionLocate", "Particle2DSubCollisionClear",
         LIFETIME, &count(LIFETIME_COUNT), "Particle2DSubLifetimeLocate", "Particle2DSubLifetimeClear", TRIGGER_ONLY];

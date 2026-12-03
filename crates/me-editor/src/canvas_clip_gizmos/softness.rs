@@ -1,8 +1,9 @@
 //! Scene RectMask2D geometry and paint from each mask's own production clip.
 
 use super::{rgba, selected_masks};
+use crate::canvas_scene_camera::CameraCanvasPlane;
 use crate::rect_tool_layout::patterned_stroke_segment;
-use crate::rect_tool_projection::{corners, node_point, plane_point};
+use crate::rect_tool_projection::{corners, node_point, plane_point, scene_camera_plane};
 use crate::state::EditorState;
 use me_base::{Mat4, Vec2};
 use me_ecs::World;
@@ -41,17 +42,20 @@ pub(crate) fn append_bands(frame: &CanvasFrame, world: &World, state: &EditorSta
     if state.tools.frame_dbg.frozen(0) { return; }
     for (node, mask) in selected_masks(frame, world, state) {
         let Some(rect) = own_rect(frame, node, mask) else { continue; };
-        let Some(projection) = frame.plane_to_clip(node.canvas) else { continue; };
+        let camera_plane = scene_camera_plane(world, frame, node.canvas, state.scene_is_2d);
+        let projection = camera_plane.map(|plane| { let (matrix, clip) = plane.render_projection(); (matrix, Some(clip)) })
+            .or_else(|| frame.plane_to_clip(node.canvas).map(|matrix| (matrix, None)));
+        let Some((projection, clip)) = projection else { continue; };
         for (axis, value) in mask.softness.into_iter().enumerate() {
             let Some(soft) = soft_axis(rect, axis, value) else { continue; };
             for (edge, end) in [rect.min[axis], rect.max[axis]].into_iter().zip(soft.ends) {
-                append_band(out, rect, axis, edge, end, projection);
+                append_band(out, rect, axis, edge, end, projection, clip);
             }
         }
     }
 }
 
-fn append_band(out: &mut Vec<OrderedPrimitive>, rect: CanvasRect, axis: usize, edge: f32, end: f32, projection: Mat4) {
+fn append_band(out: &mut Vec<OrderedPrimitive>, rect: CanvasRect, axis: usize, edge: f32, end: f32, projection: Mat4, clip: Option<[f32; 4]>) {
     // Project the strips through the same homogeneous transform as Canvas paint. Each strip
     // is bounded by the projected edges, including when the two sides converge in perspective.
     let step = |index| edge + (end - edge) * (index as f32 / BAND_STEPS as f32);
@@ -64,13 +68,13 @@ fn append_band(out: &mut Vec<OrderedPrimitive>, rect: CanvasRect, axis: usize, e
         color[3] = 0.23 * (1.0 - (i as f32 + 0.5) / BAND_STEPS as f32);
         let size = strip.size();
         let quad = OrderedQuad::solid([strip.min[0], strip.min[1], size.x, size.y], color, 0.0, None);
-        if let Some(quad) = ProjectedQuad::new(quad, Mat4::IDENTITY, projection, &[], None) { out.push(OrderedPrimitive::Projected(quad)); }
+        if let Some(quad) = ProjectedQuad::new(quad, Mat4::IDENTITY, projection, &[], clip) { out.push(OrderedPrimitive::Projected(quad)); }
     }
 }
 
-pub(super) fn draw_guides(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, frame: &CanvasFrame, node: &CanvasNode, mask: &RectMask2D, world: &World, legend_y: &mut f32) {
-    let project = |p| plane_point(frame, node.canvas, p, None);
-    let host = corners(node.local_rect).map(|p| node_point(frame, node.entity, p, None));
+pub(super) fn draw_guides(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, frame: &CanvasFrame, node: &CanvasNode, mask: &RectMask2D, world: &World, camera_plane: Option<CameraCanvasPlane>, legend_y: &mut f32) {
+    let project = |p| plane_point(frame, node.canvas, p, camera_plane);
+    let host = corners(node.local_rect).map(|p| node_point(frame, node.entity, p, camera_plane));
     let rect = own_rect(frame, node, mask);
     let hard = rect.map_or([None; 4], |rect| corners(rect).map(project));
     let hard_edges = edges(hard);
