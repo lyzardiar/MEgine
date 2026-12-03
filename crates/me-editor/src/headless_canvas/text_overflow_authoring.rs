@@ -6,9 +6,10 @@ use super::content_fit::set_narrow_inspector;
 use super::{Verification, VerifyResult, copy_fixture};
 use crate::controls_ctx::hover_name;
 use crate::game_input::GameViewportMetrics;
-use crate::inspector_2d::text_overflow::{PICK, RAYCAST, READ_ONLY, ROW, WRAP, option, picked};
+use crate::inspector_2d::text_overflow::{PICK, RAYCAST, READ_ONLY, READ_ONLY_MESSAGE, ROW, WRAP, option, picked};
 use crate::scene_document::save_scene_document;
-use crate::state::GameAspect;
+use crate::state::{FocusPanel, GameAspect, OpenMenu};
+use crate::theme_ext::pk;
 use me_base::FontAssetRef;
 use me_render::RenderPipelineAsset;
 use me_scene::{InlineSpriteBinding, RectTransform, TextLinkClickBinding, UiText, UiTextLinks, UiTextOverflow as Mode, load_scene_ron};
@@ -159,6 +160,11 @@ fn replay(output: &Path, fixture: &Path, checks: &mut Vec<Value>) -> VerifyResul
     reveal(&mut editor);
     assert!(editor.tree().iter().any(|(_, n)| n.name == format!("{PICK}::chev")));
     editor.capture(&output.join("to-08-stop.png"))?;
+    click(&mut editor, PICK);
+    assert!(picked(&editor.state), "Stop restores pointer editing");
+    tap(&mut editor, KeyCode::Escape);
+    assert_eq!(history(&editor).undo_len(), 1);
+    checks.push(json!({ "step": "Stop picker reopened by pointer", "undo_depth": 1 }));
     Ok(())
 }
 
@@ -308,7 +314,6 @@ fn check_author(editor: &mut Verification, author: &UiText, links: &UiTextLinks,
 fn read_only(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, step: &str, depth: usize) -> VerifyResult {
     reveal(editor);
     let tree = editor.tree();
-    assert_eq!(label(&tree, READ_ONLY), "Read-only while playing");
     assert!(matches!(node(&tree, PICK).kind, WidgetKind::Panel));
     assert!(!tree.iter().any(|(_, n)| n.name == format!("{PICK}::chev")));
     let order = editor.state.canvas_tab_order.borrow();
@@ -316,7 +321,7 @@ fn read_only(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, 
     assert!(order.1.windows(2).any(|ids| ids[0].0 == WRAP && ids[1].0 == RAYCAST));
     drop(order);
     point(editor, checks, step, center(rect(&tree, PICK)), None);
-    assert!(!picked(&editor.state));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
     assert_mode(editor, checks, step, Mode::Ellipsis, "Ellipsis", depth);
     let target = editor.entity(TARGET);
     let runtime = editor.app.world.get::<UiText>(target).unwrap();
@@ -325,7 +330,54 @@ fn read_only(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, 
     assert_eq!(editor.app.world.get::<UiTextLinks>(target).unwrap().on_link_click, TextLinkClickBinding::None);
     assert_eq!(editor.app.world.get::<RectTransform>(target).unwrap().size_delta[0], 18.0);
     let capture = format!("to-08-{step}.png");
-    checks.push(json!({ "step": step, "playing": editor.state.is_playing, "paused": editor.state.is_paused, "tab_target": false, "capture": capture }));
-    editor.capture(&output.join(capture))?;
+    let tree = editor.tree();
+    let image = editor.capture_tree(&tree, None, &output.join(&capture))?;
+    assert_eq!(image.dimensions(), (WINDOW[0], WINDOW[1]));
+    assert_eq!(rect(&tree, "InspectorBody").width, 200.0);
+    checks.push(json!({ "step": step, "playing": editor.state.is_playing, "paused": editor.state.is_paused, "capture": capture, "scroll": editor.state.insp_scroll }));
+    check_read_only_visibility(&tree, checks, step)?;
+
+    let scroll = editor.state.insp_scroll;
+    let (focus_panel, focus) = (editor.state.focus_panel, editor.state.canvas_controls.focus.clone());
+    if editor.state.is_paused {
+        position_field(editor, PICK, 1.0);
+        let clipped = editor.tree();
+        assert!(visible(&clipped), "negative control keeps the value visible");
+        let error = check_read_only_visibility(&clipped, checks, "clipped notice negative control").expect_err("the gate must reject a clipped notice");
+        assert!(error.to_string().contains(READ_ONLY));
+    }
+    editor.state.focus_panel = FocusPanel::Inspector;
+    editor.state.canvas_controls.focus = Some(WRAP.into());
+    tap(editor, KeyCode::Tab);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(RAYCAST));
+    key(editor, KeyCode::Tab, ModifiersState::SHIFT);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(WRAP));
+    checks.push(json!({ "step": step, "tab_order": [WRAP, RAYCAST], "shift_tab": WRAP, "clicked_menu": false }));
+    editor.state.insp_scroll = scroll;
+    editor.state.focus_panel = focus_panel;
+    editor.state.canvas_controls.focus = focus;
+    Ok(())
+}
+
+fn check_read_only_visibility(tree: &UiTree, checks: &mut Vec<Value>, step: &str) -> VerifyResult {
+    let continuation = format!("{READ_ONLY}::line_");
+    let mut lines: Vec<_> = tree.iter().map(|(_, node)| node).filter(|node| node.name == READ_ONLY || node.name.starts_with(&continuation)).collect();
+    lines.sort_by(|a, b| a.computed_rect.y.total_cmp(&b.computed_rect.y));
+    let text = lines.iter().map(|n| label(tree, &n.name)).collect::<Vec<_>>().join(" ");
+    assert_eq!(text, READ_ONLY_MESSAGE);
+
+    let value_label = format!("{PICK}::lbl");
+    for name in std::iter::once(PICK).chain(std::iter::once(value_label.as_str())).chain(lines.iter().map(|n| n.name.as_str())) {
+        let node = node(tree, name);
+        let value = node.computed_rect;
+        let clip = inspector_clip(tree, name);
+        let visible = fully_visible(tree, name);
+        checks.push(json!({ "step": step, "node": name, "rect": bounds(value), "clip": clip.map(bounds), "visible": visible }));
+        if !visible { return Err(format!("{step}: {name} is clipped in the Inspector").into()); }
+        if let WidgetKind::Label { text, font_size } = &node.kind {
+            assert_eq!(node.style.text_color, pk::MUTED, "{step}: {name}");
+            assert!(crate::kit::measure(text, *font_size, node.style.font) <= value.width, "{step}: {name} text fits without ellipsis");
+        }
+    }
     Ok(())
 }

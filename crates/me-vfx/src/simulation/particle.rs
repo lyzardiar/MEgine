@@ -47,6 +47,12 @@ pub(super) struct Particle {
 }
 
 impl Particle {
+    pub(super) fn perturb(&mut self, noise: crate::ParticleNoise2D, dt: f32) {
+        let delta = noise.acceleration(self.position.truncate()) * dt;
+        self.velocity.x += delta.x;
+        self.velocity.y += delta.y;
+    }
+
     pub(super) fn new(config: &ParticleSystem2D, plane: Plane2D, seed: u32, ordinal: u64, fixed_dt: f64) -> Self {
         Self::at_birth(config, plane, seed, ordinal, fixed_dt, None)
     }
