@@ -15,7 +15,7 @@
 
 | 命令 | 范围 | 实际结果 |
 | --- | --- | --- |
-| `cargo check -p me-render --message-format=short` | 首轮类型检查 | 退出码 1。修正预览场景字段初始化及 wgpu 顶点布局类型后定向测试编译通过 |
+| `cargo check -q -p me-render --message-format=short` | `me-render` 单包类型检查 | 退出码 0 |
 | `cargo test -q -p me-render --lib particle_3d -- --nocapture` | 相机轴、裁切、排序、Sprite、HDR、深度和 Frame Debugger 事件 | 退出码 0。5 通过、0 失败、0 忽略，82 项按过滤条件未执行 |
 | `git diff --cached --check` | 暂存补丁空白检查 | 退出码 0 |
 
