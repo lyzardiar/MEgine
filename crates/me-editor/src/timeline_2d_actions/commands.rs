@@ -59,6 +59,7 @@ pub(super) fn slots(state: &EditorState, world: &World) -> std::collections::BTr
 }
 
 pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<MenuEntry>> {
+    if let Some(entries) = crate::inspector_anim2d::blend::picker(state, app, anchor) { return Some(entries); }
     if let Some(entries) = bones::rebind_menu(state, app, anchor) { return Some(entries); }
     let entries_for = |slot| {
         let mut entries: Vec<_> = PROPERTIES.iter().enumerate().map(|(kind, property)| {
@@ -102,10 +103,12 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
     Some(paginate(state, entries))
 }
 
-pub(super) fn paginate(state: &EditorState, mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    let page = state.canvas_picker_page.min(entries.len().saturating_sub(1) / 13);
-    let next = entries.len() > (page + 1) * 13;
-    entries = entries.into_iter().skip(page * 13).take(13).collect();
+pub(super) fn paginate(state: &EditorState, entries: Vec<MenuEntry>) -> Vec<MenuEntry> { paginate_by(state, entries, 13) }
+
+pub(crate) fn paginate_by(state: &EditorState, entries: Vec<MenuEntry>, count: usize) -> Vec<MenuEntry> {
+    let page = state.canvas_picker_page.min(entries.len().saturating_sub(1) / count);
+    let next = entries.len() > (page + 1) * count;
+    let mut entries: Vec<_> = entries.into_iter().skip(page * count).take(count).collect();
     if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
     if next { entries.push(item("CanvasPickerNext", None, "Next", "")); }
     entries
@@ -301,7 +304,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
-pub(super) fn focus_field(state: &mut EditorState, name: &str, value: String) {
+pub(crate) fn focus_field(state: &mut EditorState, name: &str, value: String) {
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(name.into());
     state.numeric_draft = value;

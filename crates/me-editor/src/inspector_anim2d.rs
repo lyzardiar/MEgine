@@ -11,6 +11,8 @@ use std::{collections::HashMap, path::Path};
 
 #[path = "inspector_anim2d_events.rs"]
 pub(crate) mod events;
+#[path = "inspector_anim2d_blend.rs"]
+pub(crate) mod blend;
 
 pub(crate) const CYAN: [f32; 4] = hex(0x5CE1E6);
 pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
@@ -18,6 +20,7 @@ pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
 #[derive(Default)]
 pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
+    pub blend: blend::Sidebar,
     docs: HashMap<AssetGuid, tl::History<AnimatorController>>,
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
@@ -38,6 +41,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
     state.animator2d.asset_revision = Some(state.asset_index_revision);
     state.animator2d.missing = false;
     if switched {
+        blend::reset(state);
         state.tools.anim_selected = AnimatorSelection::None;
         state.tools.anim_pending_src = None;
     }
@@ -54,6 +58,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
             if state.animator2d.docs.get(&reference.guid).is_none_or(|prior| prior.saved != doc.saved
                 && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
             {
+                if state.animator2d.docs.contains_key(&reference.guid) { blend::reset(state); }
                 state.animator2d.docs.insert(reference.guid, doc);
             }
         }
@@ -75,7 +80,10 @@ pub(crate) fn live_controller(state: &EditorState, app: &App, authored: &Animato
     live.active_transition = None;
     live.state_time = 0.0;
     live.normalized_time = 0.0;
-    if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
+    if let Some(fixed) = runtime.animator_fixed_frame(state.inspected_entity()?) {
+        live.state_time = fixed.state_time as f32;
+        live.normalized_time = fixed.normalized_time;
+    } else if let Some((tick, clip)) = frame.tick.zip(live.states.iter().find(|node| node.name == live.current_state)
         .and_then(|node| node.motion_2d.as_ref()).and_then(|reference| runtime.assets().clip(reference).ok()))
     {
         live.state_time = (tick / f64::from(clip.ticks_per_second)) as f32;
@@ -91,12 +99,19 @@ pub(crate) fn controller_mut(state: &mut EditorState) -> Option<&mut AnimatorCon
 
 pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: impl FnOnce(&mut EditorState, &mut AnimatorController) -> R) -> Option<R> {
     if let Some(reference) = &state.animator2d.active {
-        if state.is_playing { return None; }
+        if state.is_playing || state.animator2d.missing { return None; }
         let guid = reference.guid;
         let mut doc = state.animator2d.docs.remove(&guid)?;
         let before = doc.value.clone();
         let out = edit(state, &mut doc.value);
-        if state.animator2d.drag_before.is_none() && serialize(&before).ok() != serialize(&doc.value).ok() { doc.checkpoint(before); }
+        if before.parameters != doc.value.parameters
+            && let Some(node) = before.states.iter().find(|node| node.blend_tree_1d.as_ref().is_some_and(|tree| {
+                blend::valid_float(&before.parameters, &tree.parameter) && !blend::valid_float(&doc.value.parameters, &tree.parameter)
+            }))
+        {
+            blend::parameter_error(state, &node.name);
+            doc.value = before;
+        } else if state.animator2d.drag_before.is_none() && serialize(&before).ok() != serialize(&doc.value).ok() { doc.checkpoint(before); }
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
@@ -119,7 +134,7 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
     let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
     let before = doc.value.clone();
-    if let Some(node) = doc.value.states.get_mut(index) && node.motion_2d != value {
+    if let Some(node) = doc.value.states.get_mut(index) && node.blend_tree_1d.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
     }
@@ -139,6 +154,7 @@ pub(crate) fn save_controller(state: &mut EditorState) -> bool {
         let disk: AnimatorController = ron::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         if serialize(&disk)? != doc.saved { return Err("Animator Controller changed on disk while open".into()); }
         let text = serialize(&doc.value)?;
+        if text == doc.saved { return Ok(()); }
         crate::scene_document::atomic_write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         doc.saved = text;
         Ok(())
@@ -151,11 +167,18 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
     use winit::keyboard::KeyCode::*;
     if state.focus_panel != FocusPanel::Animator || state.animator2d.active.is_none() { return false; }
     match (code, ctrl) {
-        (KeyZ | KeyY, true) => if !state.is_playing
-            && let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) {
+        (KeyZ | KeyY, true) => if !state.is_playing {
+            blend::reset(state);
+            if let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) {
+                let selected = match state.tools.anim_selected {
+                    AnimatorSelection::State(index) => doc.value.states.get(index).map(|node| node.name.clone()),
+                    _ => None,
+                };
                 doc.step(code == KeyY);
-                state.tools.anim_selected = AnimatorSelection::None;
-            },
+                state.tools.anim_selected = selected.as_ref().and_then(|name| doc.value.states.iter().position(|node| &node.name == name))
+                    .map_or(AnimatorSelection::None, AnimatorSelection::State);
+            }
+        },
         (KeyS, true) => { save_controller(state); }
         (Delete | Backspace, _) => { crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
         _ => return false,

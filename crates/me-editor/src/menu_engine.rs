@@ -100,7 +100,7 @@ pub fn menu_popover(
     entries: &[MenuEntry],
 ) {
     let (w, h) = measure_menu_box(entries);
-    let w = if crate::rule_tile_variant::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
+    let w = if crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
     let x = anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0);
     let below = anchor[1] + anchor[3] + 2.0;
     let y = if below + h <= win[1] - 6.0 {
@@ -190,7 +190,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && crate::tile_palette::picker_focused(state, id);
+                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
