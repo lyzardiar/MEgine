@@ -15,6 +15,9 @@ const CYAN: [u8; 4] = [0, 224, 255, 255];
 const SPRITE: &str = "assets/Sprites/Geometry.png";
 static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
 
+#[path = "overflow_tests.rs"]
+mod overflow;
+
 struct Project(PathBuf);
 
 impl Project {

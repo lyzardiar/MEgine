@@ -328,14 +328,14 @@ impl CanvasFrame {
         let clip = Some(xywh(command.clip));
         let source = command.debug_source();
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
-            && !rich.layout.inline_boxes.is_empty()
+            && (rich.layout.visible.is_some() || !rich.layout.inline_boxes.is_empty())
             && let Some((run, layout, _, geometry)) = self.command_text_run(command)
         {
             let mut shaping_layout = layout;
             if geometry.is_some_and(|geometry| geometry.logical) { shaping_layout.pixel_perfect = false; }
             let style = CanvasTextStyle { layout: shaping_layout, fonts: self.font_query(command.font_entity()) };
             let assets = world.get_resource::<CanvasInlineSpriteAssets>();
-            engine.emit_shaped_canvas_rich_items(gpu, atlas, &rich.layout.parsed, run, style, &rich.layout.shaped, |item| {
+            let emit_item = |item| {
                 match item {
                     CanvasRichTextItem::Glyph(mut glyph) => {
                         map_glyph_to_paint(&mut glyph, layout, geometry);
@@ -360,7 +360,13 @@ impl CanvasFrame {
                         }
                     }
                 }
-            }, |glyph, color| rich.glyph_color(glyph, color, run.color[3]));
+            };
+            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
+            if let Some(visible) = &rich.layout.visible {
+                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, emit_item, color);
+            } else {
+                engine.emit_shaped_canvas_rich_items(gpu, atlas, &rich.layout.parsed, run, style, &rich.layout.shaped, emit_item, color);
+            }
         } else {
             self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs);
             for glyph in glyphs.drain(..) {
@@ -376,7 +382,13 @@ impl CanvasFrame {
         if geometry.is_some_and(|geometry| geometry.logical) { shaping_layout.pixel_perfect = false; }
         let style = CanvasTextStyle { layout: shaping_layout, fonts: self.font_query(command.font_entity()) };
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive {
-            engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, |glyph, color| rich.glyph_color(glyph, color, run.color[3]));
+            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
+            if let Some(visible) = &rich.layout.visible {
+                engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible,
+                    |item| { if let CanvasRichTextItem::Glyph(glyph) = item { glyphs.push(glyph); } }, color);
+            } else {
+                engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, color);
+            }
         } else { engine.emit_canvas_text_with_fonts(gpu, atlas, run, style, edit, glyphs); }
         for glyph in &mut glyphs[start..] { map_glyph_to_paint(glyph, layout, geometry); }
     }

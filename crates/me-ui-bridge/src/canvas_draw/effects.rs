@@ -16,6 +16,7 @@ pub(super) struct EffectHost {
     shadow: Option<UiShadow>,
     outline: Option<UiOutline>,
     source: Vec<CanvasEffectSource>,
+    clip_to_text: bool,
 }
 
 impl EffectHost {
@@ -33,10 +34,10 @@ impl EffectHost {
             // A mask orders its two graphic channels at distinct depths.
             if mask.is_none() && image == text { continue; }
             if image && mask.is_none_or(|shape| shape.show_graphic) && !super::scrollbar::replaces_image(frame, node.entity) {
-                hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new() });
+                hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new(), clip_to_text: false });
             }
             if text {
-                hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new() });
+                hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new(), clip_to_text: frame.text_overflow(node.entity).is_some() });
             }
         }
         hosts
@@ -87,8 +88,14 @@ impl EffectHost {
         let dimensions = end - origin;
         let layer = |shift: Vec2, fringe: f32, color| {
             let xy = origin + shift;
-            let lo = (min + shift - Vec2::splat(fringe)).max(xy);
-            let hi = (max + shift + Vec2::splat(fringe)).min(end + shift);
+            let mut lo = (min + shift - Vec2::splat(fringe)).max(xy);
+            let mut hi = (max + shift + Vec2::splat(fringe)).min(end + shift);
+            if self.clip_to_text {
+                let text = node.local_rect.top_down();
+                lo = lo.max(Vec2::new(text.x, text.y));
+                hi = hi.min(Vec2::new(text.x + text.width, text.y + text.height));
+                if !hi.cmpgt(lo).all() { return None; }
+            }
             let rect = [xy.x, xy.y, dimensions.x, dimensions.y];
             let clip = [lo.x, lo.y, hi.x - lo.x, hi.y - lo.y];
             let quad = OrderedQuad::solid(rect, with_alpha(color, node.effective_group.effective_alpha), 0.0, Some(clip));

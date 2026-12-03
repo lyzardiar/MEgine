@@ -93,7 +93,8 @@ pub struct ParsedRichText {
 }
 
 impl ParsedRichText {
-    pub(crate) fn plain_for_layout(text: String) -> Self {
+    /// Construct a layout source that preserves the complete literal text.
+    pub fn plain_for_layout(text: String) -> Self {
         let scalar_bytes = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).collect();
         Self { text, styles: Vec::new(), link_colors: Vec::new(), links: Vec::new(), diagnostics: Vec::new(), scalar_bytes, sprites: Vec::new(), semantic_text: None }
     }
