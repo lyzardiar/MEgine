@@ -8,7 +8,7 @@ use me_base::Mat4;
 use me_ecs::tilemap::{CellCoord, GridGeometry2D, GridLayout2D, TileCellEdit, TileRef, Tilemap, layer_grid_geometry};
 use me_ecs::{Entity, ParentEntity, WorldTransform};
 use me_render::tile_assets::{ReadyTile, TileAssetState, TileAssets};
-use me_scene::{SceneName, SceneOp, TransactionBatch};
+use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -25,7 +25,7 @@ pub(crate) enum Mode { Paint, Erase, Pick, BoxFill }
 impl Mode {
     pub(crate) const ALL: [Self; 4] = [Self::Paint, Self::Erase, Self::Pick, Self::BoxFill];
 
-    pub(super) fn places_tiles(self) -> bool { matches!(self, Self::Paint | Self::BoxFill) }
+    pub(crate) fn paints(self) -> bool { matches!(self, Self::Paint | Self::BoxFill) }
 
     pub(crate) fn label(self) -> &'static str {
         match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill" }
@@ -52,7 +52,7 @@ struct StrokeLock {
 }
 
 // Keep live box previews and the resulting transaction bounded at extreme zoom levels.
-const MAX_BOX_CELLS: i64 = 65_536;
+const MAX_BOX_CELLS: i64 = 16_384;
 
 struct Stroke {
     lock: StrokeLock,
@@ -99,7 +99,7 @@ impl Stroke {
     }
 
     fn edit(&self, coord: CellCoord, tilemap: &Tilemap) -> TileCellEdit {
-        let after = if self.lock.mode.places_tiles() { self.lock.tile.clone() } else { None };
+        let after = if self.lock.mode.paints() { self.lock.tile.clone() } else { None };
         TileCellEdit { coord, before: tilemap.tile_at(coord).cloned(), after }
     }
 
@@ -202,7 +202,7 @@ impl TileBrush {
     pub(crate) fn set_asset_state(&mut self, asset: Option<&TileAssetState>) {
         let ready = match asset { Some(TileAssetState::Ready(tile)) => Some(tile), _ => None };
         if self.sample.as_ref() == ready { return; }
-        if self.stroke.as_ref().is_some_and(|stroke| stroke.lock.mode.places_tiles()) {
+        if self.stroke.as_ref().is_some_and(|stroke| stroke.lock.mode.paints()) {
             self.cancel("Tile reference changed");
         }
         self.sample = ready.cloned();
@@ -255,41 +255,20 @@ impl TileBrush {
         Ok(Target { layer, grid, grid_entity, matrix, color: tilemap.color })
     }
 
-    pub(super) fn layer_name(&self, app: &App, annotate_grid: bool) -> Option<String> {
-        let layer = self.target?;
-        app.world.get::<Tilemap>(layer)?;
-        let grid_parent = app.world.get::<ParentEntity>(layer).map(|parent| parent.0);
-        let mut names = Vec::new();
-        let mut current = Some(layer);
-        for _ in 0..app.world.entities().len() {
-            let Some(entity) = current else { break; };
-            let mut name = app.world.get::<SceneName>(entity).map_or_else(|| format!("Entity#{}", entity.index()), |name| name.0.clone());
-            if annotate_grid && Some(entity) == grid_parent
-                && app.world.get::<me_ecs::tilemap::Grid2D>(entity).is_some_and(|grid| grid.layout == GridLayout2D::Isometric)
-            {
-                name.push_str(" [Iso]");
-            }
-            names.push(name);
-            current = app.world.get::<ParentEntity>(entity).map(|parent| parent.0);
-        }
-        names.reverse();
-        Some(names.join(" / "))
-    }
-
     pub(crate) fn status(&self, app: &App, state: &EditorState) -> Option<String> {
         let inspecting = state.is_playing && state.scene_is_2d && self.target.is_some();
         if !inspecting && let Some(message) = &self.feedback { return Some(message.clone()); }
         let mode = if inspecting { Mode::Pick } else { self.mode? };
         if inspecting && self.hover.is_none() { return Some("Tile editing is available in Edit Mode".into()); }
         let target = match self.target_for(app, state) { Ok(target) => target, Err(reason) => return Some(reason) };
-        let mut text = format!("{} · {}", self.layer_name(app, false).unwrap_or_default(), if inspecting { "Inspect" } else { mode.label() });
+        let mut text = format!("{} · {}", crate::tile_palette::hierarchy_path(&app.world, target.layer), if inspecting { "Inspect" } else { mode.label() });
         if target.grid.layout() == GridLayout2D::Isometric { text.push_str(" · Iso"); }
         if let Some(cell) = self.hover {
             let ([x, y], _) = cell.split()?;
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
             let map = self.target.and_then(|layer| app.world.get::<Tilemap>(layer));
             let placed = map.and_then(|layer| layer.tile_at(cell));
-            let reference = if mode.places_tiles() { self.tile() } else { placed };
+            let reference = if mode.paints() { self.tile() } else { placed };
             if let Some(tile) = reference && let Some(readout) = crate::tile_anim_scene_preview::brush_readout(state, tile, cell, crate::tile_anim_scene_preview::view_clock(state, app, crate::state::ViewportTab::Scene)) {
                 text.push_str(&format!(" · {readout}"));
             }
@@ -308,7 +287,7 @@ impl TileBrush {
     }
 
     fn lock(&self, target: Target, mode: Mode) -> StrokeLock {
-        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: mode.places_tiles().then(|| self.sample.clone()).flatten(), rule_revision: mode.places_tiles().then_some(self.rule_revision).flatten() }
+        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: mode.paints().then(|| self.sample.clone()).flatten(), rule_revision: mode.paints().then_some(self.rule_revision).flatten() }
     }
 }
 
@@ -408,7 +387,10 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
         Mode::Pick => {
             let tile = tilemap.tile_at(cell).cloned();
             brush.pinned_cell = tile.as_ref().map(|_| cell);
-            crate::tile_palette::pick_tile(state, tile);
+            let invalid = crate::tile_palette::pick_tile(state, tile);
+            if invalid && target.grid.layout() == me_ecs::tilemap::GridLayout2D::Isometric {
+                crate::tile_palette::focus_diagnostic(state);
+            }
             state.tile_brush.hover = Some(cell);
         }
         Mode::Paint | Mode::BoxFill if !brush.can_paint() => {}
@@ -442,9 +424,9 @@ pub(crate) fn release(state: &mut EditorState, app: &mut App) {
         return;
     }
     let (label, action) = match stroke.lock.mode {
-        Mode::Paint => ("Paint Tiles", "Painted"),
         Mode::BoxFill => ("Box Fill Tiles", "Filled"),
-        _ => ("Erase Tiles", "Erased"),
+        Mode::Erase => ("Erase Tiles", "Erased"),
+        _ => ("Paint Tiles", "Painted"),
     };
     let summary = format!("{action} {} cells · {} chunks", edits.len(), stroke.chunks.len());
     let batch = TransactionBatch { label: label.into(), ops: vec![SceneOp::PatchTileCells { entity_bits: entity.to_bits(), edits }] };

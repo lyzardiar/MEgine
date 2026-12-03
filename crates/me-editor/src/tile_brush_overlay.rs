@@ -93,7 +93,7 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     scene.tilemaps.mask_preview_cells(target.layer, preview.iter().filter(|entry| entry.mask).map(|entry| entry.cell));
     let mut ghosts = Vec::new();
     for entry in &preview {
-        let texture = (entry.direct && mode.places_tiles()).then(|| brush_texture(entry.cell)).flatten();
+        let texture = (entry.direct && mode.paints()).then(|| brush_texture(entry.cell)).flatten();
         let alpha = if entry.direct { PREVIEW_ALPHA } else { 1.0 };
         if isometric {
             if let Paint::Cell { sample, .. } = entry.paint

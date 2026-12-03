@@ -36,9 +36,17 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
     } else {
         for mode in Mode::ALL { add_mode(tree, row, state, mode, enabled, None); }
     }
-    let layer = if state.is_playing && !narrow { Some("Tile editing is available in Edit Mode".into()) } else { state.tile_brush.layer_name(app, true) };
-    if let Some(layer) = layer {
-        let name = kit::text_grow(tree, "SceneTileBrushRow::target", &layer, 12.0, pk::MUTED, FontKind::Sans);
+    if state.is_playing && !narrow {
+        let status = kit::text_grow(tree, "SceneTileBrushRow::status", crate::tile_palette::EDIT_ONLY, 12.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(row, status);
+    } else if let Some(layer) = state.tile_brush.target() {
+        let (tag, path) = crate::tile_palette::target_caption(&app.world, layer, true);
+        if let Some(color) = crate::tile_palette::topology_badge(tag) {
+            let badge = kit::text(tree, "SceneTileBrushRow::badge", tag, 12.0, color, FontKind::Sans, None);
+            tree.add_child(row, badge);
+        }
+        let label = if narrow { path.rsplit_once(" / ").map_or(path.as_str(), |(_, leaf)| leaf) } else { &path };
+        let name = kit::text_grow(tree, "SceneTileBrushRow::target", label, 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(row, name);
     }
     row

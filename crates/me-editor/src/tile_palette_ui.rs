@@ -3,14 +3,13 @@
 use super::{*, assets::tile_name};
 use crate::{kit, theme_ext::pk};
 use me_asset::{TileAnimationLoopMode, TilePhaseMode};
-use me_ui::{Align, FlexDir, FontKind, TextAlign, UiStyle, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiStyle, WidgetKind, icons::lucide as ic};
 
 const ROW: f32 = 22.0;
 const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
 const GRID_ROW: f32 = 50.0;
 const STATUS_W: f32 = 72.0;
-const TOOL_IDS: [&str; 3] = ["TilePalettePaint", "TilePaletteErase", "TilePalettePick"];
 
 struct FocusItem { id: String, y: f32, height: f32 }
 
@@ -35,7 +34,7 @@ impl FocusLayout {
         if let Some(tile) = self.tiles.get(self.tile_tab) { ring.push(&tile.id); }
         ring.extend(self.actions.iter().map(|item| item.id.as_str()));
         if ring.is_empty() { return None; }
-        let group_id = if TOOL_IDS.contains(&id) { self.tools.get(self.tool_tab).map_or(id, |tool| &tool.id) }
+        let group_id = if TileTool::ALL.iter().any(|tool| tool.button() == id) { self.tools.get(self.tool_tab).map_or(id, |tool| &tool.id) }
             else if id.starts_with("TilePaletteTile_") { self.tiles.get(self.tile_tab).map_or(id, |tile| &tile.id) } else { id };
         let pos = ring.iter().position(|&item| item == group_id);
         let step = if reverse { ring.len() - 1 } else { 1 };
@@ -129,6 +128,19 @@ fn wrapped(text: &str, capacity: usize) -> Vec<String> {
     result
 }
 
+fn compact_path(path: &str, width: f32) -> String {
+    let fits = |text: &str| kit::measure(text, 11.0, FontKind::Sans) <= width;
+    if fits(path) { return path.to_owned(); }
+    let (prefix, leaf) = path.rsplit_once(" / ").map_or(("…", path), |(_, leaf)| ("…/", leaf));
+    let mut end = leaf.len();
+    loop {
+        let label = format!("{prefix}{}{}", &leaf[..end], if end < leaf.len() { "…" } else { "" });
+        if fits(&label) { return label; }
+        let Some((index, _)) = leaf[..end].char_indices().next_back() else { return String::new(); };
+        end = index;
+    }
+}
+
 fn button(tree: &mut UiTree, state: &EditorState, id: &str, label: &str, icon: Option<char>, [x, y, w, h]: [f32; 4], focus: bool, disabled: bool, selected: bool, popup: bool) -> UiNodeId {
     let fill = if selected { pk::SEL } else if state.hovered == id && !disabled { pk::HOVER } else { pk::INPUT };
     let node = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
@@ -175,34 +187,53 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let mut flow = Flow { tree, state, body, width: w, y: PAD, layout: FocusLayout { height: h, columns: if w + 2.0 * PAD >= 420.0 { ((w + GAP) / 100.0).floor() as usize } else { 1 }, ..Default::default() } };
     let wide = w + 2.0 * PAD >= 420.0;
     let add_layer = palette.group.get().is_some_and(|grid| usable_grid(&app.world, grid));
+    let compact = w + 2.0 * PAD < 260.0;
     let new_layer_label = if add_layer { "+ Layer" } else { "Create Tilemap" };
-    let new_layer_w = if add_layer { 58.0 } else { 92.0 };
-    let tool_w = [55.0, 56.0, 51.0];
-    let tool_band = tool_w.iter().sum::<f32>() + GAP * 3.0;
-    let caption = if let Some(entity) = target { hierarchy_path(&app.world, entity) } else if let Some(group) = palette.group.get() { hierarchy_path(&app.world, group) } else { "Select Layer".into() };
-    let target_w = (w - new_layer_w - GAP - if wide { tool_band } else { 0.0 }).max(1.0);
-    let target_text = if target_w >= 142.0 { format!("Target Layer · {caption}") } else if target.is_some() || palette.group.get().is_some() { caption.clone() } else { "Target Layer".into() };
+    let new_layer_w = if compact { w } else if add_layer { 58.0 } else { 112.0 };
+    let tools_width = if compact { [42.0, 44.0, 37.0, 53.0] } else { [55.0, 56.0, 51.0, 57.0] };
+    let tool_band = tools_width.iter().sum::<f32>() + GAP * 4.0;
+    let shown_layer = target.or(palette.inactive_target.get());
+    let (tag, caption) = shown_layer.map(|entity| target_caption(&app.world, entity, true))
+        .or_else(|| palette.group.get().map(|grid| target_caption(&app.world, grid, false)))
+        .unwrap_or_else(|| ("", "Select Layer".into()));
+    let target_w = if compact { w } else { w - new_layer_w - GAP - if wide { tool_band } else { 0.0 } };
+    let grid = target.and_then(|layer| parent_grid(&app.world, layer)).and_then(|grid| app.world.get::<Grid2D>(grid));
+    let details_grid = grid.filter(|grid| grid.layout == GridLayout2D::Isometric);
     let disabled = state.is_playing;
     let asset = palette.chosen.as_ref().map(|reference| catalog.reference(reference));
     let details = asset.as_ref().map(|reference| catalog.details(reference));
     let paint_valid = details.as_ref().is_none_or(|details| details.error.is_none());
     if !disabled {
         flow.layout.controls.push(flow.item("TilePaletteTarget"));
-        flow.layout.controls.push(flow.item("TilePaletteCreate"));
     }
-    flow.layout.paths.push(("TilePaletteTarget".into(), format!("Target Layer · {caption}")));
-    flow.button("TilePaletteTarget", &target_text, Some(ic::CHEVRON_DOWN), PAD, target_w, disabled, false);
-    flow.button("TilePaletteCreate", new_layer_label, None, PAD + target_w + GAP, new_layer_w, disabled, false);
+    flow.layout.paths.push(("TilePaletteTarget".into(), format!("Target Layer · {tag} {caption}")));
+    let id = "TilePaletteTarget";
+    let focus = state.focus_panel == FocusPanel::TilePalette && palette.focus.as_deref() == Some(id);
+    let capsule = button(flow.tree, state, id, "", Some(ic::CHEVRON_DOWN), [PAD, flow.y, target_w, ROW], focus, disabled, false, false);
+    let mut label_width = target_w - 28.0;
+    if let Some(color) = topology_badge(tag) {
+        let badge = kit::text(flow.tree, format!("{id}::badge"), tag, 11.0, if disabled { pk::DIM } else { color }, FontKind::Sans, None);
+        flow.tree.add_child(capsule, badge);
+        label_width -= kit::measure(tag, 11.0, FontKind::Sans) + 3.0;
+    }
+    let title = format!("Target Layer · {caption}");
+    let text = if kit::measure(&title, 11.0, FontKind::Sans) <= label_width { title } else { compact_path(&caption, label_width) };
+    let label = kit::text_grow(flow.tree, format!("{id}::label"), &text, 11.0, if disabled { pk::DIM } else { pk::HI }, FontKind::Sans);
+    flow.tree.add_child(capsule, label);
+    flow.tree.add_child(body, capsule);
+    if compact { flow.line(); }
+    if !disabled { flow.layout.controls.push(flow.item(CREATE)); }
+    flow.button(CREATE, new_layer_label, (!add_layer).then_some(ic::CHEVRON_DOWN), if compact { PAD } else { PAD + target_w + GAP }, new_layer_w, disabled, false);
 
     if !wide { flow.line(); }
     let mut x = if wide { PAD + target_w + new_layer_w + 2.0 * GAP } else { PAD };
-    for ((tool, icon), width) in TileTool::ALL.into_iter().zip([ic::PENCIL, ic::TRASH_2, ic::CROSSHAIR]).zip(tool_w) {
-        let blocked = disabled || target.is_none() || tool == TileTool::Paint && !paint_valid;
+    for ((tool, icon), width) in TileTool::ALL.into_iter().zip([Some(ic::PENCIL), Some(ic::TRASH_2), Some(ic::CROSSHAIR), None]).zip(tools_width) {
+        let blocked = disabled || target.is_none() || tool.paints() && !paint_valid;
         if !blocked {
             if tool == palette.tool || palette.focus.as_deref() == Some(tool.button()) { flow.layout.tool_tab = flow.layout.tools.len(); }
             flow.layout.tools.push(flow.item(tool.button()));
         }
-        flow.button(tool.button(), tool.name(), Some(icon), x, width, blocked, palette.active_tool() == Some(tool));
+        flow.button(tool.button(), tool.name(), if compact { None } else { icon }, x, width, blocked, palette.active_tool() == Some(tool));
         x += width + GAP;
     }
     flow.line();
@@ -223,13 +254,18 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     if let Some(layer) = target.and_then(|entity| app.world.get::<Tilemap>(entity)) {
         flow.message("cellCount", &format!("{} cells", layer.occupied_count()), pk::MUTED);
     } else if let Some(entity) = palette.inactive_target.get() {
-        if let Some(problem) = layer_problem(&app.world, entity) { flow.message("badLayer", problem.message(), pk::WARN); }
-        if !disabled { flow.action("TilePaletteSelectLayer", "Select Layer", false); }
+        if invalid_grid_parent(&app.world, entity).is_some() {
+            flow.message("badLayer", "Invalid Grid Cell Size · Use finite, positive dimensions", pk::WARN);
+            if !disabled { flow.action("TilePaletteSelectGrid", "Select Grid", false); }
+        } else {
+            if let Some(problem) = layer_problem(&app.world, entity) { flow.message("badLayer", problem.message(), pk::WARN); }
+            if !disabled { flow.action("TilePaletteSelectLayer", "Select Layer", false); }
+        }
     }
 
     let hidden = asset.as_ref().is_some_and(|selected| !entries.iter().any(|reference| reference.tile_guid == selected.tile_guid));
     let pinned = details.as_ref().is_some_and(|details| details.error.is_some());
-    if pinned { selected_details(&mut flow, &catalog, asset.as_ref().unwrap(), details.as_ref().unwrap(), hidden); }
+    if pinned { selected_details(&mut flow, &catalog, asset.as_ref().unwrap(), details.as_ref().unwrap(), hidden, details_grid); }
     if entries.is_empty() {
         if catalog.empty() {
             flow.message("noTiles", "No Tiles yet · Create a Tile from a Sprite", pk::MUTED);
@@ -258,7 +294,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         flow.separator();
     }
     if !pinned && let (Some(asset), Some(details)) = (&asset, &details) {
-        selected_details(&mut flow, &catalog, asset, details, hidden);
+        selected_details(&mut flow, &catalog, asset, details, hidden, details_grid);
     }
 
     flow.layout.max_scroll = (flow.y + PAD - h).max(0.0);
@@ -272,9 +308,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let focused = state.focus_panel == FocusPanel::TilePalette && palette.focus.as_deref() == Some(&item.id);
         let selected = asset.as_ref().is_some_and(|selected| selected.tile_guid == reference.tile_guid);
         let details = catalog.details(reference);
-        if let Some((key, _, slice)) = &details.source
+        if let Some(source) = &details.source
             && let Some((_, path)) = flow.layout.paths.iter_mut().find(|(id, _)| id == &item.id) {
-            *path = format!("{} · {slice} · #{}", reference.tile_path, key.slice_id);
+            *path = format!("{} · {} · #{}", reference.tile_path, source.name, source.key.slice_id);
         }
         let variant = assets::variant_path(&reference.tile_path);
         let rule = variant || crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
@@ -285,8 +321,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let thumb_x = if wide { (tile_w - 16.0) * 0.5 } else { 4.0 };
         if item.y + thumb_y >= scroll && item.y + thumb_y + 16.0 <= scroll + h {
             let thumb_style = UiStyle { absolute_pos: Some([thumb_x, thumb_y]), width: Some(16.0), height: Some(16.0), fill_color: pk::INPUT, ..Default::default() };
-            let thumb = if let Some((key, _, _)) = &details.source {
-                if let Some(view_id) = crate::timeline_2d_panel::thumbnail_id(state, key.guid, key.slice_id) {
+            let thumb = if let Some(source) = &details.source {
+                if let Some(view_id) = crate::timeline_2d_panel::thumbnail_id(state, source.key.guid, source.key.slice_id) {
                     Some(flow.tree.spawn(format!("{}::thumbnail", item.id), WidgetKind::ViewportSlot { view_id, title: tile_name(&reference.tile_path).into() }, thumb_style))
                 } else { None }
             } else {
@@ -329,7 +365,7 @@ fn tile_badge(details: &assets::TileDetails, rule: bool, variant: bool) -> Optio
     Some(("anim_badge", label, color))
 }
 
-fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &TileRef, details: &assets::TileDetails, hidden: bool) {
+fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &TileRef, details: &assets::TileDetails, hidden: bool, grid: Option<&Grid2D>) {
     let selected_name = tile_name(&reference.tile_path);
     let variant = assets::variant_path(&reference.tile_path);
     let rule = variant || crate::rule_tile_actions::is_asset(std::path::Path::new(&reference.tile_path));
@@ -353,8 +389,16 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
     if let Some(error) = &details.error {
         flow.message("error", &format!("{} {} · {} · {error}", if rule { kind } else { "Tile" }, reference.tile_guid, reference.tile_path), pk::ERR);
     }
-    if let Some((key, path, name)) = &details.source {
-        flow.message("source", &format!("{path} / {name} · #{}", key.slice_id), pk::MUTED);
+    if let Some(source) = &details.source {
+        flow.message("source", &format!("{} / {} · #{}", source.path, source.name, source.key.slice_id), pk::MUTED);
+        if let Some(grid) = grid {
+            let [sw, sh] = source.size;
+            let [w, h] = grid.cell_size.map(f64::from);
+            let ratio = w * f64::from(sh) / (f64::from(sw) * h);
+            let mut slice = format!("Slice {sw}×{sh} px");
+            if ratio > 1.0 { slice.push_str(&format!(" · Tall Quad ({ratio:.2}× cell H, bottom-aligned)")); }
+            flow.message("slice", &slice, pk::MUTED);
+        }
     }
     if hidden && !flow.state.tile_palette.search.is_empty() {
         flow.message("filtered", "Selected tile is filtered out", pk::MUTED);

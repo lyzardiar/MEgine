@@ -1,7 +1,7 @@
 //! Offscreen controls and authoring checks. These tests only compute layout and route input.
 
 use super::*;
-use crate::{controls::EditorInputController, keyboard::EditorKeyInput, theme_ext::pk};
+use crate::{controls::EditorInputController, keyboard::EditorKeyInput, state::ViewportTab, theme_ext::pk};
 use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice, TileAsset};
 use me_scene::TransactionLog;
 use me_ui::{UiRect, WidgetKind};
@@ -63,6 +63,8 @@ fn source(state: &mut EditorState) -> (PathBuf, me_base::AssetGuid) {
 
 #[path = "tile_palette_tests/variants.rs"]
 mod variants;
+#[path = "tile_palette_tests/isometric.rs"]
+mod isometric;
 
 #[test]
 fn tile_palette_creation_and_repair_use_one_transaction_each() {
@@ -220,9 +222,11 @@ fn tile_palette_geometry_focus_and_hit_routing() {
         let search = rect(&tree, "TilePaletteSearch");
         let list = rect(&tree, &tile);
         assert_eq!(paint.y == target.y, width >= 420.0);
-        assert!(search.y > paint.y && target.x + target.width <= add.x);
+        assert!(search.y > paint.y);
+        if width < 260.0 { assert!(target.y + target.height <= add.y && add.y + add.height <= paint.y); }
+        else { assert!(target.x + target.width <= add.x); }
         assert_eq!(list.height, if width >= 420.0 { 50.0 } else { 22.0 });
-        for bounds in [target, add, paint, search, list] { assert!(bounds.x >= 0.0 && bounds.x + bounds.width <= width); }
+        for bounds in [target, add, paint, search, list] { assert!(bounds.width >= 20.0 && bounds.x >= 0.0 && bounds.x + bounds.width <= width); }
         click(&mut input, &tree, "TilePaletteTarget::icon", &mut state, &mut app);
         assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
         state.close_menus();
