@@ -341,6 +341,7 @@ struct RayTracingDeviceExtensionFunctions {
 struct PrivateCapabilities {
     image_view_usage: bool,
     timeline_semaphores: bool,
+    dedicated_image_allocations: bool,
     texture_d24: bool,
     texture_d24_s8: bool,
     texture_s8: bool,

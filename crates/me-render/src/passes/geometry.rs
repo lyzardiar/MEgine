@@ -163,6 +163,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
+    pub(crate) particles: Option<crate::particle_3d_frame::ParticleSubmission3D>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) hdr_id: GraphResourceId,
@@ -275,7 +276,13 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 }
             }
 
+            if let Some(particles) = &self.particles {
+                drew = true;
+                if particles.draw(&mut pass, ctx.data) { break 'geometry; }
+            }
+
             if self.debug_mode == 4 || self.debug_mode == 6 {
+                if self.particles.is_some() { pass.set_bind_group(0, &bg, &[]); }
                 let mut current = None;
                 for pkt in self.draws.iter() {
                     if !pkt.color_visible || pkt.cast_shadows == 3 || pkt.wire.index_count == 0 {

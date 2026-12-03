@@ -1,0 +1,4 @@
+(schema_version: 2, guid: ((139, 84, 145, 99, 218, 89, 83, 204, 174, 77, 47, 100, 62, 115, 74, 214)), importer: Sprite,
+    sprite: (pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 2,
+        slices: [(id: 1, name: "Green", rect_px: (0, 0, 8, 8), pivot: None, border: None)]),
+)

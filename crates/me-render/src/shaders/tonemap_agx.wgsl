@@ -13,7 +13,7 @@ struct FrameGlobals {
     amb_ibl: vec4<f32>,    // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
     params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
+    urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<mat4x4<f32>, 8>,
     local_shadow_indices: array<vec4<i32>, 2>,
     clear_srgb: vec4<f32>,
@@ -99,12 +99,28 @@ fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(u, v);
 }
 
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(c / 12.92, pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c > vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    return select(c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
+}
+
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
     let ssao_s = textureSample(ssao_tex, hdr_sampler, in.uv);
     var col = hdr.rgb;
     var coverage = 1.0;
+    let solid = globals.urp_extra.z > 0.5;
+    var additive = vec3<f32>(0.0);
+    if globals.urp_extra.w > 0.5 && hdr.a <= 0.0 {
+        // Additive radiance leaves the untouched background's coverage at zero.
+        let hdr_clear = select(quantizeToF16(globals.clear_srgb.rgb), vec3<f32>(0.0), solid);
+        additive = max(hdr.rgb - hdr_clear, vec3<f32>(0.0));
+    }
+    let additive_only = any(additive > vec3<f32>(1e-6));
 
     // Unity URP SSAO: occlude Indirect/IBL diffuse cleanly; protect direct sunlight & specular!
     if (hdr.a >= 0.995 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
@@ -118,9 +134,9 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let fog_d = globals.fog_color.w;
-    if (hdr.a < 0.995 && globals.urp_extra.z > 0.5) {
+    if (hdr.a < 0.995 && solid) {
         coverage = clamp(hdr.a, 0.0, 1.0);
-        col /= max(coverage, 1e-5);
+        col = select(col / max(coverage, 1e-5), additive, additive_only);
     } else if (hdr.a < 0.995) {
         let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
@@ -132,7 +148,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
             let sky_fog = clamp(fog_d * 14.0, 0.0, 0.95) * (0.55 + 0.45 * hz_band);
             sky = mix(sky, globals.fog_color.rgb, sky_fog);
         }
-        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0));
+        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0)) + additive;
     } else if (ssao_s.a < 0.15 && fog_d > 0.0001) {
         let sky_fog = clamp(fog_d * 8.0, 0.0, 0.92);
         col = mix(col, globals.fog_color.rgb, sky_fog);
@@ -154,7 +170,11 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     } else {
         out_srgb = tonemap_agx_punchy(col);
     }
-    if (globals.urp_extra.z > 0.5) {
+    if solid {
+        if additive_only {
+            let display = linear_to_srgb(min(srgb_to_linear(globals.clear_srgb.rgb) + srgb_to_linear(out_srgb), vec3<f32>(1.0)));
+            return vec4<f32>(display, globals.clear_srgb.a);
+        }
         let background = globals.clear_srgb.a * (1.0 - coverage);
         let alpha = coverage + background;
         let rgb = select(globals.clear_srgb.rgb, (out_srgb * coverage + globals.clear_srgb.rgb * background) / max(alpha, 1e-5), alpha > 0.0);
