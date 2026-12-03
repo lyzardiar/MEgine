@@ -8,9 +8,10 @@
 
 ## 单包验证
 
-- `cargo test -q -p me-ui-bridge --lib canvas_image_alpha_hit`，受管 Cargo 使用主工作区共享 `target/`。范围包括 AH-01 阈值真值、AH-04 尾片与降级、AH-05 独立按钮／输入框／链接和裁剪、AH-06 采样变化与捕获。原始回执路径 `tmp/docs-artifacts/subtask_ccbdb658/cargo-test.log`。
-- 首轮编译退出码 `1`。`CanvasMaskAssets::sync` 的同一匹配分支混用 `&String` 和 `&mut String`，触发 `E0308`。本任务拆分了两个错误分支，已提交修复后的同命令重测。首轮日志 `tmp/docs-artifacts/subtask_ccbdb658/first-build.log`。
-- `git diff --cached --check` 通过，退出码 `0`。暂存区 `docs/` 仅包含本任务记录。
+- `cargo test -q -p me-ui-bridge --lib canvas_image_alpha_hit` 使用主工作区共享 `target/`。实现提交 `972963b` 的修复后重测通过，退出码 `0`，12 通过、0 失败、128 筛除。覆盖 AH-01 阈值真值、AH-04 尾片与降级、AH-05 独立按钮／输入框／链接和裁剪、AH-06 采样变化与捕获。
+- AH-06 在相同窗口坐标重建后即时退出按压外观并保留捕获。失靶释放上下层均为零次点击，命中恢复后原接收者点击一次。滚动接管后拖动连续，祖先 `UiMask` 失效时只产生一次 `ReceiverInvalid`。
+- 首轮编译退出码 `1`。`CanvasMaskAssets::sync` 的同一匹配分支混用 `&String` 和 `&mut String`，触发 `E0308`。拆分两个错误分支后同命令重测通过。首轮日志 `tmp/docs-artifacts/subtask_ccbdb658/first-build.log`，通过回执 `tmp/docs-artifacts/subtask_ccbdb658/cargo-test.log`，SHA-256 `9dfff366671c1ff2b20093b32ac092893f3c6663b61837b4f6b753938fe9c7b5`。
+- `git diff --cached --check` 通过，退出码 `0`。暂存区 `docs/` 仅包含本任务记录。提交钩子的架构与资产 sidecar 检查通过。
 
 ## 待批次验证
 
