@@ -11,3 +11,7 @@
 静态检查 `scripts/verify-polygon-collider-2d.py`：`evaluate` 顺序为两档 Editor 后检查主档 PC-07 保存成功，Player 使用 `--polygon-collider-scene` 显式加载该保存件；旧物理与关节回归包含于驱动。仅为源码核对，非运行验收。
 
 原 `fd2f1e9` 失败回执保留在 `G:/work/github/MEgine/tmp/docs-artifacts/polygon-collider-2d/task_5c14ac13/fd2f1e9/evidence/final-qa.json`，SHA-256 `7ce531e0d3ca9fd73ba8abdc2d117f36f3b5aff7b56dbee46dce78ce71210ccc`。后续应先增量构建并冻结同提交 Release 双端及 candidate.json，再用正式驱动运行 PC-01～08、两档 PC-03 与 JU-12，执行两条 Prefab 回归，记录命令、退出码、文件指纹；全部通过后将同一 Editor、两档原帧和作者事件交 task_a2d4f0f3。未执行全库测试。
+
+## 返工重试（2026-12-03）
+
+再次 `git fetch origin --prune` 退出 0，主干仍为 `b8a0652e998aeb39877d32a28d1cf93efc9db900`，共享候选目录仍无该版本。本工作树 `f505e5d` 相比主干只增加本测试记录。按上节原命令重新提交双端 Release 构建和 Prefab 回归，日志分别为 `G:/work/github/MEgine/tmp/polygon-b8a0652-build-retry.log`、`G:/work/github/MEgine/tmp/polygon-b8a0652-prefab-retry.log`。等待超过 20 分钟，两份日志为空，受管 cargo 进程仍存活，其他队列编译在运行；本次未中断，尚无退出码或验收结果。不得将队列存活视为构建通过。后续完成后仍须核对产物对应源码并冻结清单，再执行上述所有回放与回归。
