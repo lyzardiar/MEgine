@@ -239,7 +239,7 @@ impl<'a> Labels<'a> {
             if node.canvas != target.receiver.canvas || text.color[3] <= 0.0 || !text.color[3].is_finite()
                 || self.dynamic_entities.contains(&entity) || !visible(frame, world, node)
                 || world.get::<SceneName>(entity).is_some_and(|name| self.dynamic_names.contains(name.0.as_str()))
-                || frame.clipped_screen_rect(entity).is_none()
+                || !frame.text_label_visible(entity)
             { return None; }
             let label = frame.text_semantics(entity).unwrap_or_else(|| text.text.trim());
             (!label.trim().is_empty()).then_some(label)
