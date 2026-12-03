@@ -29,6 +29,8 @@ pub(crate) use aspect_ratio_fitter_authoring::verify as verify_aspect_ratio_fitt
 mod canvas_group;
 mod content_fit;
 mod image_fill;
+mod image_alpha_hit_authoring;
+pub(crate) use image_alpha_hit_authoring::verify as verify_canvas_image_alpha_hit_authoring;
 mod inline_sprite_game;
 mod inline_sprite_authoring;
 mod text_overflow_authoring;
@@ -81,6 +83,15 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if skinning_2d::run_if_requested(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
+    if let Some(index) = args.iter().position(|arg| arg == image_alpha_hit_authoring::FLAG) {
+        let result = (|| -> VerifyResult {
+            if !args.iter().any(|arg| arg == "--nographics") { return Err("Image Alpha authoring requires --nographics".into()); }
+            let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("Image Alpha authoring requires an output directory")?;
+            verify_canvas_image_alpha_hit_authoring(Path::new(output))
+        })();
+        if let Err(error) = result { eprintln!("Canvas Image Alpha authoring: {error}"); std::process::exit(1); }
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == text_overflow_authoring::FLAG) { return text_overflow_authoring::run(args, index); }
     if let Some(index) = args.iter().position(|arg| arg == rect_mask_softness_authoring::FLAG) {

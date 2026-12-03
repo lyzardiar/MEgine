@@ -11,6 +11,7 @@ use me_scene::{UiImage, prefab_image_fill::{PrefabImageFillField as Field, prefa
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+pub(crate) mod alpha;
 pub(crate) mod checks;
 pub(crate) mod guide;
 #[cfg(test)]
@@ -20,7 +21,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let mut source = source(state, image);
@@ -57,13 +58,14 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
     if image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
     if source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
     check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
+    alpha::build(tree, state, body, image, width, alpha_unavailable);
     check(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
     if filled && image.clip_children {
         let inner = inner_width(tree, body, width);
         canvas_binding_ui::wrapped_label(tree, body, "UiImgFilledClipHint", "Clips descendants to full RectTransform bounds (independent of Fill Amount)", pk::MUTED, inner);
     }
     let focused = state.canvas_controls.focus.as_deref().filter(|&id| actions::is_control(id) && id != actions::SLIDER);
-    let control = tree.iter().find_map(|(id, node)| (Some(node.name.as_str()) == focused).then_some(id));
+    let control = tree.iter().find_map(|(id, node)| (Some(node.name.as_str()) == focused && matches!(node.kind, WidgetKind::Button { .. })).then_some(id));
     if let Some(id) = control {
         let style = tree.get(id).unwrap().style;
         tree.set_style(id, UiStyle { border_color: if source.missing && tree.get(id).unwrap().name == SPRITE { pk::ERR } else { pk::PINK }, border_width: 1.0, ..style });
@@ -114,6 +116,15 @@ fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32
     let style = tree.get(input).unwrap().style;
     let border_color = if invalid { pk::ERR } else if active || state.canvas_controls.focus.as_deref() == Some(actions::AMOUNT) { pk::PINK } else { style.border_color };
     tree.set_style(input, UiStyle { width: Some(number_width), flex_grow: 0.0, flex_shrink: 0.0, clip_children: true, border_color, ..style });
+    number_content(tree, state, input, id, &format!("{amount:.2}"), active, number_width);
+    tree.add_child(row, input);
+    if narrow { slider(tree, body, state, inner, amount); }
+    if invalid && state.canvas_controls.image_fill.show_error {
+        canvas_binding_ui::wrapped_label(tree, body, "UiImgFillAmountError", "Enter a finite number between 0 and 1", pk::ERR, inner);
+    }
+}
+
+fn number_content(tree: &mut UiTree, state: &EditorState, input: UiNodeId, id: &str, value: &str, active: bool, number_width: f32) {
     let text = if active {
         let (prefix, suffix) = state.numeric_draft.split_at(actions::draft_cursor(state));
         let value = format!("{prefix}{}{suffix}", state.ime_preedit);
@@ -123,13 +134,8 @@ fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32
         tree.add_child(input, caret);
         tree.spawn(format!("{id}::Draft"), WidgetKind::TextInput { value, placeholder: String::new(), focused: true, ime_preedit: String::new() },
             UiStyle { width: Some(0.0), flex_grow: 1.0, height: Some(16.0), font: FontKind::Mono, font_size: 12.0, text_color: pk::HI, ..Default::default() })
-    } else { kit::text_grow(tree, format!("{id}::Value"), &format!("{amount:.2}"), 12.0, pk::HI, FontKind::Mono) };
+    } else { kit::text_grow(tree, format!("{id}::Value"), value, 12.0, pk::HI, FontKind::Mono) };
     tree.add_child(input, text);
-    tree.add_child(row, input);
-    if narrow { slider(tree, body, state, inner, amount); }
-    if invalid && state.canvas_controls.image_fill.show_error {
-        canvas_binding_ui::wrapped_label(tree, body, "UiImgFillAmountError", "Enter a finite number between 0 and 1", pk::ERR, inner);
-    }
 }
 
 fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amount: f32) {
