@@ -37,14 +37,18 @@ impl Probe<'_> {
     pub(super) fn author_fields(&mut self) -> Result {
         self.editor.frame()?;
         let entry = self.record("author-entry")?;
+        self.reveal(BAR)?;
         self.bar("original-threshold-bar", &entry.thresholds()?)?;
+        self.capture("ld-ue-01-00-threshold-bar.png")?;
         self.passive_click(BAR, "display")?;
         for id in [THRESHOLD, PICK, "LodGroup_Center_0", DIAMETER, BOUNDS, PREVIEW] { self.passive_click(id, "outside")?; }
         self.edit(THRESHOLD, "60", KeyCode::Enter)?;
         let edited = self.record("threshold-confirmed")?;
         one_edit(&entry, &edited, "threshold confirm")?;
         require(edited.thresholds()? == [0.6, 0.25, 0.0625], "threshold percent did not store the intended ratio")?;
+        self.reveal(BAR)?;
         self.bar("threshold-bar-after-input", &edited.thresholds()?)?;
+        self.capture("ld-ue-01-00-threshold-bar-edited.png")?;
         for (text, key, label) in [("75", KeyCode::Escape, "threshold-cancel"), ("60", KeyCode::Enter, "threshold-same"), ("20", KeyCode::Enter, "threshold-invalid-order")] {
             self.edit(THRESHOLD, text, key)?;
             require(self.record(label)? == edited, format!("{label} changed author state or Undo"))?;

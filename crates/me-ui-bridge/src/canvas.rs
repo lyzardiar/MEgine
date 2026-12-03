@@ -146,7 +146,8 @@ pub struct CanvasNode {
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
     authored_preferred: [f32; 2],
-    pub(crate) raycast_target: bool,
+    pub(crate) independent_raycast_target: bool,
+    pub(crate) image_raycast_target: bool,
     scrollbar_ancestor: Option<Entity>,
     pub effective_group: me_ui::EffectiveCanvasGroup,
     button: Option<Entity>,
@@ -159,7 +160,7 @@ impl CanvasNode {
     /// Image-mask depth for this node's color and hit geometry.
     pub fn stencil_depth(&self) -> u8 { self.stencil_depth }
 
-    pub fn raycast_candidate(&self) -> bool { self.raycast_target && self.effective_group.effective_blocks_raycasts }
+    pub fn raycast_candidate(&self) -> bool { (self.independent_raycast_target || self.image_raycast_target) && self.effective_group.effective_blocks_raycasts }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +201,7 @@ pub struct CanvasFrame {
     pub(crate) screen: Option<std::sync::Arc<crate::canvas_screen::CanvasScreenPlan>>,
     pub(crate) clips: CanvasClip,
     pub(crate) masks: crate::canvas_mask::CanvasMasks,
+    pub(crate) image_alpha_hits: HashMap<Entity, crate::canvas_image_alpha_hit::ImageAlphaHit>,
     pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
@@ -329,8 +331,7 @@ impl CanvasFrame {
         let mut sample = None;
         self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
             && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
-            if let Some(status) = node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
-                && self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)) { return None; }
+            if self.scrollbar_ancestor_covers(node, window) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -344,14 +345,24 @@ impl CanvasFrame {
                 }
                 self.local_at(node, target, old_target, sample?)?
             };
-            if let Some(status) = self.scrollbar_status(node.entity).filter(|status| status.adjustable) && !self.scrollbar_contains(status, point) { return None; }
+            if self.outside_scrollbar_hit(node, point) { return None; }
             if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
             let text_shields = self.text_blocks_control_fallback(node.entity, point);
-            (text_shields || node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
+            (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
+                || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
                 interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
         })
+    }
+
+    pub(crate) fn scrollbar_ancestor_covers(&self, node: &CanvasNode, window: [f32; 2]) -> bool {
+        node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
+            .is_some_and(|status| self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)))
+    }
+
+    pub(crate) fn outside_scrollbar_hit(&self, node: &CanvasNode, point: CanvasLocalPoint) -> bool {
+        self.scrollbar_status(node.entity).is_some_and(|status| status.adjustable && !self.scrollbar_contains(status, point))
     }
 
     pub(crate) fn hit_shields(&self, entity: Entity) -> bool {
@@ -388,7 +399,7 @@ impl CanvasFrame {
         self.rebuild_scrollbars(world, bindings);
         for status in self.scrollbars.values().filter(|status| status.adjustable) {
             let node = &mut self.nodes[self.node_indices[&status.receiver.entity]];
-            node.raycast_target = true;
+            node.independent_raycast_target = true;
             node.receiver_interactable = Some(true);
             node.receiver_accepts_pointer = node.effective_group.effective_blocks_raycasts;
             node.button = None;
@@ -403,6 +414,7 @@ impl CanvasFrame {
         self.group_states.clear();
         self.clips.clear();
         self.masks.clear();
+        self.image_alpha_hits.clear();
         self.node_indices.clear();
         self.diagnostics.clear();
         self.auto_layout.clear();

@@ -43,6 +43,7 @@ mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
 mod headless_canvas_graphic_effects;
+mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -59,6 +60,7 @@ mod headless_platformer_sample;
 mod headless_audio_ue;
 mod headless_script_ui;
 mod headless_script_debugger;
+mod headless_script_execution_priority;
 mod headless_skinning_3d;
 mod headless_urp;
 mod project_startup;
@@ -576,9 +578,9 @@ impl NativeEditorRunner {
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
                     let lod = comp.plan_lod_views(&views, &mut self.editor_state);
-                    if self.editor_state.publish_lod_views(&lod) {
-                        tree = workspace::build_live_editor_ui_tree(&mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
-                        paint = comp.collect_ui_paint(&tree);
+                    if let Some(updated) = comp.refresh_lod_inspector(&mut self.editor_state, &lod,
+                        |state| workspace::build_live_editor_ui_tree(&mut self.app, state, cfg.width as f32, cfg.height as f32)) {
+                        (tree, paint) = updated;
                     }
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     #[cfg(windows)]
@@ -642,6 +644,11 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if headless_script_execution_priority::run_if_requested(&args) { return; }
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }

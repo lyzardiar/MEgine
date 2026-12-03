@@ -14,22 +14,30 @@ use me_physics::PhysicsSettings2D;
 use me_script::model::{ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
+// The slot layout remained identical through MSCENE45 on rewrite/v2.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(Default, serde::Deserialize))]
 pub(super) struct SlotV11 {
     slot_id: u32,
+    #[cfg_attr(test, serde(default = "super::super::default_true"))]
     enabled: bool,
+    #[cfg_attr(test, serde(default))]
     script_guid: Option<AssetGuid>,
+    #[cfg_attr(test, serde(default))]
     script_path: String,
+    #[cfg_attr(test, serde(default))]
     fields: Vec<FieldV11>,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 struct FieldV11 {
     name: String,
     value: ValueV11,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum ValueV11 {
     Bool(bool),
     I32(i32),
@@ -42,7 +50,8 @@ enum ValueV11 {
     AssetRef { guid: Option<AssetGuid>, path: String },
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum ReferenceV11 {
     Unassigned,
     Entity(u64),
@@ -53,10 +62,20 @@ enum ReferenceV11 {
 impl From<SlotV11> for ScriptSlot {
     fn from(slot: SlotV11) -> Self {
         Self {
-            slot_id: slot.slot_id, enabled: slot.enabled, script_guid: slot.script_guid, script_path: slot.script_path,
+            slot_id: slot.slot_id, enabled: slot.enabled, execution_priority: 0, script_guid: slot.script_guid, script_path: slot.script_path,
             fields: slot.fields.into_iter().map(|field| ScriptFieldEntry { name: field.name, value: field.value.into() }).collect(),
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn priority_fixture_slots() -> Vec<SlotV11> {
+    vec![
+        SlotV11 { slot_id: 41, enabled: true, script_guid: Some(AssetGuid::from_hash(b"priority legacy")), script_path: "assets/Shared.js".into(),
+            fields: vec![FieldV11 { name: "signed".into(), value: ValueV11::I32(i32::MIN) }] },
+        SlotV11 { slot_id: 7, enabled: false, script_guid: None, script_path: "assets/Other.js".into(),
+            fields: vec![FieldV11 { name: "text".into(), value: ValueV11::Str("保留".into()) }] },
+    ]
 }
 
 impl From<ValueV11> for ScriptFieldValue {

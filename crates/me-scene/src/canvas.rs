@@ -170,11 +170,13 @@ pub struct UiImage {
     pub raycast_target: bool,
     #[serde(default, skip_serializing_if = "me_base::ImageFillConfig::is_default")]
     pub fill: me_base::ImageFillConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_hit_threshold: Option<f32>,
 }
 
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT }
+        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None }
     }
 }
 

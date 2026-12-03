@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Deserialize)]
 pub(super) struct Plan {
     schema_version: u32,
+    #[serde(default)]
+    pub presentation: bool,
     #[serde(alias = "frames")]
     pub samples: Vec<Sample>,
 }

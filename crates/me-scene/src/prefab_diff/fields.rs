@@ -128,7 +128,8 @@ const CORE: &[Component] = &[
         order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
         field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),
         field!(particle_system_2d, crate::particle_references::LIFETIME => sub_emitters.on_lifetime_end),
-        field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook)),
+        field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook),
+        field!(particle_system_2d, PrefabParticleField::Noise.key() => noise)),
     component!(grid_2d: layout, cell_size;),
     component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),
@@ -140,10 +141,10 @@ const CANVAS: &[Component] = &[
     component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
         camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
     component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
-    component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
-        sprite!(ui_image),
+    Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target;
+        sprite!(ui_image), super::image_alpha::THRESHOLD,
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
-        field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)),
+        field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)) },
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings;),
     component!(ui_text_links: interactable, underline, underline_thickness, normal_color, hovered_color, pressed_color, disabled_color, on_link_click;),
     super::graphic_effects::SHADOW,

@@ -12,7 +12,7 @@ use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, FrameDebugT
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
-use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodViewportPlans};
+use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodHudPaint, LodViewportPlans};
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
@@ -48,6 +48,7 @@ pub struct EditorCompositor {
     pub overlay_text_renderer: UiTextRenderer,
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
+    repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
     pixel_game_blitter: Option<ViewportBlitRenderer>,
     pub glyph_atlas: GlyphAtlas,
     pub(crate) canvas_atlas: GlyphAtlas,
@@ -55,6 +56,7 @@ pub struct EditorCompositor {
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
     pub(crate) lod_draws: Option<Vec<LodFrameDrawEvidence>>,
+    pub(crate) lod_hud_paint: Option<Vec<LodHudPaint>>,
     pub(crate) canvas: CanvasPreview,
     scene_lighting_preview: me_render::Lighting2DPreview,
     pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
@@ -94,11 +96,13 @@ impl EditorCompositor {
             overlay_text_renderer,
             popup_text_renderer,
             blitters,
+            repeated_thumbnail_blitters: Vec::new(),
             pixel_game_blitter: None,
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
             viewports: Vec::new(),
             lod_draws: None,
+            lod_hud_paint: None,
             canvas: CanvasPreview::default(),
             scene_lighting_preview: Default::default(),
             lighting_stats: None,
@@ -238,6 +242,14 @@ impl EditorCompositor {
             }
             Some(self.scene_renderer.build_lod_view_plan(scene, size, preview))
         })
+    }
+
+    pub(crate) fn refresh_lod_inspector(&mut self, state: &mut crate::state::EditorState, plans: &LodViewportPlans,
+        rebuild: impl FnOnce(&crate::state::EditorState) -> UiTree) -> Option<(UiTree, PaintOutput)> {
+        if !state.publish_lod_views(plans) { return None; }
+        let tree = rebuild(state);
+        let paint = self.collect_ui_paint(&tree);
+        Some((tree, paint))
     }
 
     fn create_target(&self, view_id: u32, width: u32, height: u32) -> ViewportRenderTarget {
@@ -391,6 +403,8 @@ impl EditorCompositor {
             &self.glyph_atlas,
             &paint.text_quads,
         );
+        let mut drawn_thumbnails = std::collections::HashSet::new();
+        let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
             if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
                 && let Some(blitters) = &self.frame_debug_blitters {
@@ -411,6 +425,14 @@ impl EditorCompositor {
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
                 && let Some(blitter) = blitter
             {
+                // A shared thumbnail texture can be drawn in several locations before the queue is submitted.
+                let blitter = if slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL && !drawn_thumbnails.insert(slot.view_id) {
+                    let pool = &mut self.repeated_thumbnail_blitters;
+                    let index = repeats;
+                    repeats += 1;
+                    if index == pool.len() { pool.push(blitter.with_separate_uniform(&self.gpu)); }
+                    &pool[index]
+                } else { blitter };
                 let params = BlitParams {
                     dst_size: swapchain_size,
                     rect_px: [
@@ -434,13 +456,26 @@ impl EditorCompositor {
         let mut lod_paint = None;
         for slot in &paint.viewports {
             let Some(index) = lod_viewport::view_index(slot.view_id) else { continue; };
-            let (plan, hud) = if let Some(debug) = debug.as_ref().filter(|debug| debug.target == slot.view_id) { (debug.lod_plan, debug.lod_hud) }
+            let debug = debug.as_ref().filter(|debug| debug.target == slot.view_id);
+            let (plan, hud) = if let Some(debug) = debug { (debug.lod_plan, debug.lod_hud) }
                 else { (lod_plans[index].as_ref(), lod_hud) };
             let (Some(plan), Some(hud)) = (plan, hud) else { continue; };
             let Some(selection) = plan.selection(hud.group) else { continue; };
             let (rects, text) = lod_paint.get_or_insert_with(|| (paint.overlay_sdf_rects.clone(), paint.overlay_text_quads.clone()));
             let rows = lod_viewport::status_lines(selection, hud.read_only);
-            lod_viewport::paint_hud(slot.rect, swapchain_size, &rows, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, rects, text);
+            let center = if slot.view_id == 0 { selection.world_sphere.zip(plan.frame_camera()).and_then(|(sphere, camera)|
+                me_render::LodReferenceOverlay { sphere, camera }.center_target_px()) } else { None };
+            let center_workspace = center.map(|[x, y]| {
+                let rect = slot.rect;
+                let [left, top, w, h] = debug.map_or([rect.x.round(), rect.y.round(), rect.width.round().max(2.0), rect.height.round().max(2.0)], |debug| debug.target_rect(rect));
+                let [tw, th] = plan.target_size();
+                [left + x * w / tw.max(1) as f32, top + y * h / th.max(1) as f32]
+            });
+            let painted = lod_viewport::paint_hud(slot.rect, swapchain_size, &rows, center_workspace, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, rects, text);
+            if let (Some(records), Some((rect, count))) = (&mut self.lod_hud_paint, painted) {
+                records.push(LodHudPaint { view_id: slot.view_id, rect, reference_center_target: center, reference_center_workspace: center_workspace,
+                    rows: rows.into_iter().take(count).collect() });
+            }
         }
         if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
             for slot in paint.viewports.iter().filter(|slot| slot.view_id == debug.target && debug.lod_hud.is_some() && paint.floating_viewports.contains(&slot.view_id)) {

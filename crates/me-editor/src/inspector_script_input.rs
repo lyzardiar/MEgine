@@ -257,6 +257,7 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
                 return;
             }
             "ScriptAssetPick" | "ScriptRebind" => { if !state.is_playing { actions::open_picker(state, Picker::Script, id, entity, slot, None); } return; }
+            "ScriptExecutionPriority" => { actions::begin_execution_priority(state, app, entity, slot); return; }
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }

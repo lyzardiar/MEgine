@@ -1,4 +1,4 @@
-use super::super::{Result, fixture, plan::{Archive, Plan, Sample, View}, require};
+use super::super::{Editor, Result, fixture, plan::{Archive, Plan, Sample, View}, require};
 use me_render::lod_draw_evidence::{GeometryDrawEvidence, GeometryPassKind, LodFrameDrawEvidence};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ pub(super) struct SampleEvidence {
     pub ordinary: Option<LodFrameDrawEvidence>,
     pub ordinary_frame: Option<ImageEvidence>,
     pub ordinary_counts: Vec<PassCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceView>,
     pub debug: Option<LodFrameDrawEvidence>,
     pub debug_counts: Vec<PassCounts>,
     pub debug_report: Option<String>,
@@ -26,30 +28,44 @@ pub(super) struct SampleEvidence {
 impl SampleEvidence {
     pub fn new(sample: &Sample, simulation_frame: u64, viewport_order: usize) -> Self {
         Self { sample: sample.clone(), expected: sample.expected(), simulation_frame, viewport_order, ordinary: None, ordinary_frame: None,
-            ordinary_counts: Vec::new(), debug: None, debug_counts: Vec::new(), debug_report: None, replay: None, replay_other_view: None,
+            ordinary_counts: Vec::new(), workspace: None, debug: None, debug_counts: Vec::new(), debug_report: None, replay: None, replay_other_view: None,
             retained_forward_indices: None, suspended: false }
     }
 }
 
+#[derive(Clone, Serialize)]
+pub(in super::super) struct ImageEvidence { path: String, size: [u32; 2], rgba_blake3: String, png_blake3: String }
+
 #[derive(Serialize)]
-pub(super) struct ImageEvidence { path: String, size: [u32; 2], rgba_blake3: String, png_blake3: String }
+pub(super) struct WorkspaceView {
+    pub image: ImageEvidence,
+    pub view_id: u32,
+    pub viewport_rect: [f32; 4],
+    pub hud: Option<crate::lod_viewport::LodHudPaint>,
+}
 
 #[derive(Serialize)]
 pub(super) struct ReplayEvidence { last_step: usize, image: ImageEvidence, changed_pixels: usize, max_channel_difference: u8 }
 
 #[derive(Serialize)]
-pub(super) struct PassCounts { pass: String, draw_count: usize, triangles: u64, lod_triangles: u64 }
+pub(in super::super) struct PassCounts { pass: String, draw_count: usize, triangles: u64, lod_triangles: u64 }
 
-pub(super) fn count(frame: &LodFrameDrawEvidence) -> Vec<PassCounts> {
+pub(in super::super) fn count(frame: &LodFrameDrawEvidence) -> Vec<PassCounts> {
     frame.passes.iter().map(|pass| PassCounts { pass: pass.label.clone(), draw_count: pass.draws.len(),
         triangles: pass.draws.iter().map(GeometryDrawEvidence::triangles).sum(), lod_triangles: pass.lod_triangles_for(fixture::GROUP) }).collect()
 }
 
-pub(super) fn save_image(captures: &Path, file: &str, image: &image::RgbaImage) -> Result<ImageEvidence> {
+pub(in super::super) fn save_image(captures: &Path, file: &str, image: &image::RgbaImage) -> Result<ImageEvidence> {
     let path = captures.join(file);
     image.save(&path)?;
     Ok(ImageEvidence { path: format!("editor-captures/{file}"), size: [image.width(), image.height()],
         rgba_blake3: blake3::hash(image.as_raw()).to_hex().to_string(), png_blake3: fixture::fingerprint(&path)? })
+}
+
+pub(in super::super) fn save_workspace(editor: &Editor, captures: &Path, file: &str) -> Result<ImageEvidence> {
+    let pixels = editor.target.readback_rgba8(&editor.gpu)?;
+    let image = super::super::super::rgba([editor.target.width, editor.target.height], pixels)?;
+    save_image(captures, file, &image)
 }
 
 pub(super) fn replay(captures: &Path, prefix: &str, last_step: usize, ordinary: &image::RgbaImage, replay: &image::RgbaImage) -> Result<ReplayEvidence> {
@@ -170,6 +186,10 @@ pub(super) fn check_sequences(plan: &Plan, samples: &[SampleEvidence], reopens: 
     require(samples.iter().any(|row| row.sample.case == "LD-04" && row.sample.viewport == [400, 400] && row.sample.expected().forward_triangles == Some(0)
         && row.sample.expected().main_shadow_triangles == Some(48)), "missing LD-04 narrow Forward 0 / CSM 48 witness")?;
     require(samples.iter().any(|row| row.sample.case == "LD-04" && row.suspended), "missing LD-04 zero-area witness")?;
+    if plan.presentation {
+        require(samples.iter().filter(|row| row.sample.case == "LD-05").count() == 6, "presentation plan requires the six LD-05 transitions")?;
+        return Ok(());
+    }
     require(samples.iter().any(|row| row.retained_forward_indices == Some(144) && row.replay_other_view.is_some()), "missing LD-06 held-session replay witness")?;
 
     for archive in [Archive::ReopenedRon, Archive::ReopenedBin, Archive::LegacyBin] {

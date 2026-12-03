@@ -35,6 +35,7 @@ pub struct ScriptSlotStatus {
 struct TrackedSlot {
     assignment: (Option<AssetGuid>, String),
     enabled: bool,
+    execution_priority: i32,
     origin: ScriptLogOrigin,
     status: ScriptSlotStatus,
     instance: Option<(Behavior, Instance)>,
@@ -127,6 +128,7 @@ impl PlaySession {
             self.order.push(key);
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
+            running.execution_priority = slot.execution_priority;
             if running.status.fault.is_some() { continue; }
             let Some((behavior, instance)) = &running.instance else { continue; };
             let (fields, warnings) = behavior.schema.merged(&slot.fields);
@@ -181,6 +183,7 @@ impl PlaySession {
         let (loader, mapper, generation) = (self.loader.as_ref(), None, 0);
         let mut running = TrackedSlot {
             assignment: (slot.script_guid, slot.script_path.clone()), enabled: slot.enabled,
+            execution_priority: slot.execution_priority,
             origin: slot_origin(world, self.adapter.as_ref(), key, &slot.script_path), status: ScriptSlotStatus { generation, ..Default::default() },
             instance: None, fields: Vec::new(), warnings: Vec::new(),
         };
@@ -265,8 +268,10 @@ impl PlaySession {
     fn run_phase(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, hook: Hook) {
         self.synchronize(world, vm, diagnostics);
         let deferred = matches!(hook, Hook::Update);
-        let order = self.order.clone();
-        let mut active = active_slots(world, &order);
+        let mut order = self.order.clone();
+        // Stable ties retain hierarchy, runtime entity key and original vector position.
+        order.sort_by_key(|key| self.slots[key].execution_priority);
+        let mut active = active_slots(world, &self.order);
         for &key in &order {
             if self.debugger_stopped(vm) { return; }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
@@ -276,11 +281,11 @@ impl PlaySession {
             };
             if changed_start {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
-                active = active_slots(world, &order);
+                active = active_slots(world, &self.order);
             }
             if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(hook)) {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
-                active = active_slots(world, &order);
+                active = active_slots(world, &self.order);
             }
         }
     }
@@ -429,7 +434,12 @@ impl PlaySession {
         let ops = invocation.operation_count();
         // All domains publish ordinary callbacks through the session's Canvas queue.
         match diagnostics.with_mapper(mapper, |diagnostics| finish_callback(world, vm, diagnostics, adapter, origin.clone(), invocation, result.map(|_| ()), true)) {
-            Ok(active_changed) => SlotCall::Committed { ops, active_changed },
+            Ok(active_changed) => {
+                if matches!(args, SlotArgs::Lifecycle(Hook::Disable | Hook::Destroy)) {
+                    trace_teardown(world, diagnostics, origin, slot.status.generation, false);
+                }
+                SlotCall::Committed { ops, active_changed }
+            }
             Err(fault) => {
                 slot.mark_fault(origin, fault.clone());
                 SlotCall::RolledBack { ops, fault }
@@ -456,6 +466,13 @@ impl PlaySession {
         for key in std::mem::take(&mut self.order).into_iter().rev().filter(|key| !present.contains(key)).chain(current.into_iter().rev()) {
             self.destroy(world, vm, diagnostics, key);
         }
+    }
+}
+
+fn trace_teardown(world: &World, diagnostics: &mut ScriptDiagnostics, origin: ScriptLogOrigin, generation: u64, retired: bool) {
+    if world.contains_resource::<crate::ScriptTeardownTrace>() {
+        let kind = if retired { "retired" } else { "live" };
+        diagnostics.diagnostic(origin, ScriptLogLevel::Info, format!("ScriptTeardown {kind} {generation}"));
     }
 }
 
