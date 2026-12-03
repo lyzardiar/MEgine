@@ -77,6 +77,9 @@ mod v41;
 pub(super) use v41::decode_bin_v41;
 mod v42;
 pub(super) use v42::decode_bin_v42;
+mod particle_v44;
+mod v44;
+pub(super) use v44::decode_bin_v44;
 mod v43;
 pub(super) use v43::decode_bin_v43;
 

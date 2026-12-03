@@ -1,6 +1,6 @@
 //! Exact MSCENE43 writer layout with Canvas text overflow.
 
-use super::super::*;
+use super::{super::*, particle_v44::ParticleV44};
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
@@ -47,7 +47,7 @@ struct EntityV43 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV44>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -109,7 +109,7 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
                 scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
-                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
+                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
                 hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d,
@@ -126,7 +126,7 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 #[test]
-fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_v44() {
+fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_current() {
     let record = EntityV43 { stable_id: 1, name: "Canvas label".into(), active: true, scale: [1.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0], ui_text: Some(UiText { text: "Original".into(), ..Default::default() }),
         ui_text_overflow: Some(UiTextOverflow::Ellipsis), ..Default::default() };
@@ -136,12 +136,12 @@ fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_v44() {
     bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
 
     let loaded = decode_scene_bin(&bytes).unwrap();
-    assert_eq!(loaded.schema_version, 44);
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
     let record = &loaded.entities[0];
     assert_eq!(record.ui_text.as_ref().unwrap().text, "Original");
     assert_eq!(record.ui_text_overflow, Some(UiTextOverflow::Ellipsis));
     assert!(record.composite_collider_2d.is_none() && record.composite_member_2d.is_none());
     let encoded = encode_scene_bin(&loaded).unwrap();
-    assert!(encoded.starts_with(b"MSCENE44"));
+    assert!(encoded.starts_with(super::super::binary::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&encoded).unwrap(), loaded);
 }
