@@ -17,6 +17,13 @@ type BindingStamp = (Entity, bool, Option<AssetGuid>, String, bool, bool);
 type DiskStamp = (std::path::PathBuf, Option<std::time::SystemTime>, Option<std::time::SystemTime>);
 type TextureCache = (u64, HashMap<me_render::sprite_assets::SpriteReference, Option<me_render::SpriteTexture>>);
 
+fn same_rig(left: &SpriteRig2DAsset, right: &SpriteRig2DAsset) -> bool {
+    if left == right { return true; }
+    // A draft may contain NaN until repaired. Compare two such drafts by their persisted values.
+    if left.eq(left) || right.eq(right) { return false; }
+    matches!((ron::to_string(left), ron::to_string(right)), (Ok(left), Ok(right)) if left == right)
+}
+
 struct Draft {
     history: History<SpriteRig2DAsset>,
     saved: SpriteRig2DAsset,
@@ -39,7 +46,7 @@ impl Draft {
         let before = self.history.value.clone();
         match edit(&mut self.history.value) {
             Ok(()) => {
-                if before != self.history.value {
+                if !same_rig(&before, &self.history.value) {
                     self.history.checkpoint(before);
                     self.validation.take();
                 }
@@ -56,6 +63,8 @@ impl Draft {
     fn edit(&mut self, edit: impl FnOnce(&mut SpriteRig2DAsset)) {
         self.try_edit(|asset| { edit(asset); Ok(()) });
     }
+
+    fn dirty(&self) -> bool { !same_rig(&self.saved, &self.history.value) }
 
     fn validate(&self) -> Result<(), &SpriteRigError> {
         self.validation.get_or_init(|| self.history.value.validate()).as_ref().copied()
@@ -246,8 +255,7 @@ pub(crate) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         Ok(doc) => doc,
         Err(error) => { wrapped(tree, panel, "AssetInsp_SpriteRig2D::error", &error.to_string(), pk::ERR, width); return root; }
     };
-    let rig = &doc.history.value;
-    label(tree, panel, "AssetInsp_SpriteRig2D::title", &format!("{} · {title}", if doc.saved != *rig { "Rig *" } else { "Rig" }), pk::HI, width);
+    label(tree, panel, "AssetInsp_SpriteRig2D::title", &format!("{} · {title}", if doc.dirty() { "Rig *" } else { "Rig" }), pk::HI, width);
     let toolbar = row(tree, panel, "RigAssetToolbar", width);
     let tiny = w < 240.0;
     for (id, caption, compact, span) in [

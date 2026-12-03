@@ -65,7 +65,7 @@ pub(crate) fn weight_brush_probe(state: &EditorState, app: &App, view: UiRect) -
     json!({
         "status": preview.status, "rig_guid": guid.map(|guid| guid.to_string()),
         "joint_id": brush.active().then_some(brush.joint),
-        "dirty": doc.is_some_and(|doc| doc.history.value != doc.saved),
+        "dirty": doc.is_some_and(Draft::dirty),
         "undo_len": undo_len, "redo_len": redo_len, "captured": preview.status == "drag",
         "radius_px": preview.radius, "vertices": &*preview.vertices,
         "source_to_device": preview.target.map(|target| json!({

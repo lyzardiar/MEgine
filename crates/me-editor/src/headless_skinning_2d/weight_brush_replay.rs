@@ -8,6 +8,7 @@ use me_ui::WidgetKind;
 const START: [f32; 2] = [0., 0.];
 const END: [f32; 2] = [8., 0.];
 const NO_HIT: [f32; 2] = [32., 32.];
+const BRUSH_FIELDS: [(&str, &str, &str); 2] = [("Input_Skin2dBrushRadius", "12", "8"), ("Input_Skin2dBrushStrength", "35", "50")];
 
 fn editor(project: &Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>) -> Result<Verification, Box<dyn std::error::Error>> {
     let mut editor = Verification::with_gpu(project, DEVICE, gpu.clone());
@@ -25,6 +26,10 @@ fn control(editor: &mut Verification, id: &str) {
 
 fn activate(editor: &mut Verification, joint: u32) {
     control(editor, "Btn_Skin2dPaintWeights");
+    choose_joint(editor, joint);
+}
+
+fn choose_joint(editor: &mut Verification, joint: u32) {
     control(editor, "Pick_Skin2dBrushJoint");
     click(editor, &format!("Skin2dBrushJoint_{joint}"));
     assert!(label(editor, "Pick_Skin2dBrushJoint").contains(&format!("#{joint}")));
@@ -114,10 +119,32 @@ pub(super) fn math(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::Gp
     let project = project_copy(source, &output.join("input"))?;
     let path = project.join(PACK).join(RIG);
     let mut edit = editor(&project, gpu)?;
+    layout(&mut edit, 220., false, "timeline");
     let clean_game = game(&mut edit, SIZE)?;
-    activate(&mut edit, 2);
-    assert!(label(&mut edit, "Pick_Skin2dBrushJoint").contains("Forearm"));
     let view = setup_projection(&mut edit, 2.5);
+    control(&mut edit, "Btn_Skin2dPaintWeights");
+    let ready = observe(&mut edit);
+    capture(&mut edit, output, report, "enter", &ready)?;
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["captured"], false);
+    near(float(&report["scene"]["enter"]["inspector_width"]), 220.);
+    choose_joint(&mut edit, 2);
+    assert!(label(&mut edit, "Pick_Skin2dBrushJoint").contains("Forearm"));
+    control(&mut edit, "Btn_Skin2dBrushSubtract");
+    assert!(label(&mut edit, "Btn_Skin2dBrushSubtract").contains("✓ Subtract"));
+    for (id, changed, _) in BRUSH_FIELDS {
+        reveal(&mut edit, id);
+        field(&mut edit, id, changed);
+        assert_eq!(label(&mut edit, &format!("{id}::value")), changed);
+    }
+    let narrow = observe(&mut edit);
+    capture(&mut edit, output, report, "narrow", &narrow)?;
+    control(&mut edit, "Btn_Skin2dBrushAdd");
+    for (id, _, original) in BRUSH_FIELDS {
+        reveal(&mut edit, id);
+        field(&mut edit, id, original);
+        assert_eq!(label(&mut edit, &format!("{id}::value")), original);
+    }
     let start = screen(view, START, 2.5, false);
     let end = screen(view, END, 2.5, false);
     edit.move_cursor(start);
@@ -366,7 +393,8 @@ pub(super) fn faults(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::
             assert_eq!(scene_save["status"], "disabled");
             assert_eq!(scene_save["undo_len"], 0);
             assert_eq!(scene_save["redo_len"], 0);
-            assert_eq!(scene_save["dirty"], invalid_state["dirty"]);
+            assert_eq!(invalid_state["dirty"], false);
+            assert_eq!(scene_save["dirty"], false);
             for message in [invalid_state["diagnostic"].as_str().unwrap_or_default(), &inspector_result] {
                 assert!(message.contains("InvalidWeights") && message.contains("vertex 0"), "{case} diagnostic: {message}");
                 let joint = joint.map_or_else(|| "joint None".into(), |joint| format!("joint Some({joint})"));

@@ -31,7 +31,7 @@ pub(super) fn load_draft(state: &mut EditorState, guid: AssetGuid, path: &Path) 
     match state.skin2d.drafts.entry(guid) {
         Entry::Vacant(entry) => { entry.insert(Draft::read(path)); }
         Entry::Occupied(mut entry) => {
-            if entry.get().as_ref().is_ok_and(|doc| doc.saved != doc.history.value) { return; }
+            if entry.get().as_ref().is_ok_and(Draft::dirty) { return; }
             let disk = Draft::read(path);
             if entry.get().as_ref().map(|doc| &doc.disk) != disk.as_ref().map(|doc| &doc.disk) { let _ = entry.insert(disk); }
         }
