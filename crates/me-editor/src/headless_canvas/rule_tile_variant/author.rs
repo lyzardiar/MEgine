@@ -82,31 +82,37 @@ impl Replay {
         self.frame("created31", &CREATED, true)?;
 
         self.inspect_asset(BASE);
+        self.control_key(KeyCode::Digit3);
         // The base editor records the four configuration changes and the insertion separately.
         for remaining in (3..=6).rev() {
-            self.control_key(KeyCode::KeyZ);
-            self.attest_base(&[20, 31], [remaining, 7-remaining])?;
+            self.undo_base(&[20, 31], [remaining, 7-remaining])?;
         }
-        self.control_key(KeyCode::KeyZ);
-        self.attest_base(&[20], [2, 5])?;
+        self.undo_base(&[20], [2, 5])?;
         self.frame("undo-create31", &DELETED, false)?;
-        self.control_key(KeyCode::KeyZ);
-        self.attest_base(&[20, 10], [1, 6])?;
+        self.undo_base(&[20, 10], [1, 6])?;
         self.inspect_asset(VARIANT);
         self.reveal("RuleTileVariant::slot_10::title");
         self.frame("restored10", &REORDERED, true)?;
 
         self.inspect_asset(BASE);
-        self.control_key(KeyCode::KeyZ);
-        self.attest_base(&[10, 20], [0, 7])?;
+        self.control_key(KeyCode::Digit3);
+        self.undo_base(&[10, 20], [0, 7])?;
         assert_eq!(RuleTileAsset::load(&base_path)?.rules, initial_rules.rules);
         assert_eq!(RuleTileAsset::load(&base_path)?.next_rule_id, 32, "Undo must reserve allocated ID 31");
         assert_eq!(fs::read(AssetMeta::sidecar_path(&base_path))?, base_meta);
         assert_eq!(fs::read(self.driver.root().join(VARIANT))?, variant_bytes, "base edits rewrote variant");
         assert_eq!(self.driver.history(), history, "asset Undo used Scene history");
-        assert_eq!(self.frame("undo-reorder", &INITIAL, false)?, initial);
+        assert!(self.frame("undo-reorder", &INITIAL, false)? == initial, "Undo reorder changed the baseline frame");
         self.exhausted_asset_history(KeyCode::KeyZ);
         Ok(())
+    }
+
+    fn undo_base(&mut self, ids: &[u32], depth: [usize; 2]) -> VerifyResult {
+        assert_eq!(self.driver.editor.state.focus_panel, crate::state::FocusPanel::Inspector, "base asset Undo must start in Inspector");
+        let published = self.asset_revision();
+        self.control_key(KeyCode::KeyZ);
+        assert!(self.asset_revision() > published, "base asset Undo did not publish");
+        self.attest_base(ids, depth)
     }
 
     pub(super) fn palette_seam(&mut self) -> VerifyResult {
@@ -148,7 +154,7 @@ impl Replay {
         assert_eq!(self.driver.history(), (history.0, 1), "one brush Undo");
         let restored = self.chunks();
         check_seam(erased, restored);
-        assert_eq!(self.frame("undo-erase", &INITIAL, false)?, before_img);
+        assert!(self.frame("undo-erase", &INITIAL, false)? == before_img, "Undo erase changed the baseline frame");
 
         self.inspect_asset(BASE);
         self.inspector_click("RuleApplySymmetryToggle_0");
@@ -173,7 +179,7 @@ impl Replay {
         assert!(!self.driver.root().join(BASE).exists());
         assert_eq!(self.guid(MOVED_BASE, ImporterKind::RuleTile)?, base);
         assert_eq!(fs::read(self.driver.root().join(VARIANT))?, variant_bytes);
-        assert_eq!(self.frame("moved-base", &INITIAL, false)?, pose);
+        assert!(self.frame("moved-base", &INITIAL, false)? == pose, "moving the base changed the frame");
         assert_eq!(self.cell([0, 0])["base_guid"], base.to_string());
         assert_eq!(self.driver.history(), (history.0, 1));
         Ok(())
@@ -243,7 +249,7 @@ impl Replay {
         self.exhausted_asset_history(KeyCode::KeyZ);
         self.control_key(KeyCode::KeyY);
         self.attest_variant(&cyan, &meta, [1, 0])?;
-        assert_eq!(self.frame("redo-cyan", &cyan_sample, true)?, cyan_frame);
+        assert!(self.frame("redo-cyan", &cyan_sample, true)? == cyan_frame, "Redo did not restore the cyan frame");
         self.exhausted_asset_history(KeyCode::KeyY);
 
         let published = fs::read(&path)?;
@@ -289,15 +295,30 @@ impl Replay {
         assert!(layer.tiles.iter().any(|tile| tile.tile_guid == stable && tile.tile_path == VARIANT));
         self.steps.push(json!({"checkpoint":"scene-saved", "scene":MAIN, "logical_guid":stable.to_string(), "logical_path":VARIANT,
             "scene_meta_blake3":blake3::hash(&scene_meta).to_hex().to_string()}));
-        let reopened = Driver::with_gpu(self.driver.root(), &self.driver.output, WINDOW, Arc::clone(&self.driver.editor.gpu));
-        self.driver = reopened;
+        self.reopen_variant()?;
+        self.attest_variant(&cyan, &meta, [0, 0])?;
+        assert_eq!(self.guid(VARIANT, ImporterKind::RuleTileVariant)?, stable);
+        assert!(self.frame("reopened", &cyan_sample, true)? == cyan_frame, "reopening changed the cyan frame");
+        assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
+
+        self.inspect_asset(BASE);
+        self.inspector_click("RuleDel_0");
+        self.publish("RuleTileApplyBtn");
+        self.attest_base(&[20], [1, 0])?;
+        self.reopen_variant()?;
+        self.dormant_10();
+        self.attest_variant(&cyan, &meta, [0, 0])?;
+        self.reveal("RuleTileVariant::slot_10::title");
+        self.frame("reopened-dormant", &[DELETED[1], DELETED[3]], true)?;
+        assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
+        Ok(())
+    }
+
+    fn reopen_variant(&mut self) -> VerifyResult {
+        self.driver = Driver::with_gpu(self.driver.root(), &self.driver.output, WINDOW, Arc::clone(&self.driver.editor.gpu));
         self.driver.open_at(MAIN)?;
         self.inspect_asset(VARIANT);
         self.narrow()?;
-        self.attest_variant(&cyan, &meta, [0, 0])?;
-        assert_eq!(self.guid(VARIANT, ImporterKind::RuleTileVariant)?, stable);
-        assert_eq!(self.frame("reopened", &cyan_sample, true)?, cyan_frame);
-        assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
         Ok(())
     }
 

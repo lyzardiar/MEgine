@@ -6,7 +6,7 @@ mod observations;
 
 use super::{VerifyResult, copy_fixture, rule_tile::Replay as Driver};
 use serde_json::{Value, json};
-use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::{Path, PathBuf}, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) const FLAG: &str = "--verify-rule-tile-variant";
@@ -115,4 +115,14 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str) -> VerifyResult {
 
 fn hash(path: &Path) -> Result<String, std::io::Error> {
     Ok(blake3::hash(&fs::read(path)?).to_hex().to_string())
+}
+
+#[test]
+#[ignore = "requires an offscreen GPU adapter for the RuleTile authoring replay"]
+fn author_input_replays() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::env::var_os("ME_RULE_TILE_VARIANT_TEST_OUTPUT").map_or_else(|| root.join("tmp/docs-artifacts/tilemap-rule-tile-variant"), std::path::PathBuf::from);
+    let exe = std::env::current_exe().unwrap();
+    let rerun = "cargo test --locked --offline -q -p me-editor --config 'profile.dev.package.me-asset.debug=1' --config 'profile.dev.package.me-render.debug=1' -- headless_canvas::rule_tile_variant::author_input_replays --exact --ignored --nocapture";
+    run(&output, &root.join(PACK), &exe, rerun).unwrap();
 }
