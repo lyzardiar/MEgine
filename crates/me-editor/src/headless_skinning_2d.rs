@@ -11,6 +11,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 #[path = "headless_skinning_2d/authoring.rs"]
 mod authoring;
+#[path = "headless_skinning_2d/part_swap.rs"]
+mod part_swap;
 
 const PACK: &str = "assets/sprite-skinning-2d";
 const RIG: &str = "Rigs/TwoJointArm.spriterig.ron";
@@ -20,12 +22,17 @@ const OWNER: &str = "Animation";
 const SIZE: [u32; 2] = [320, 180];
 
 pub(super) fn run_if_requested(args: &[String]) -> bool {
-    let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-skinning-2d") else { return false };
+    let Some(index) = args.iter().position(|arg| matches!(arg.as_str(), "--verify-sprite-skinning-2d" | "--verify-sprite-part-swap-inspector")) else { return false };
+    let swap = args[index] == "--verify-sprite-part-swap-inspector";
+    let capture = args.iter().any(|arg| arg == "--capture-inspector");
     let run = || -> VerifyResult {
-        if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-sprite-skinning-2d requires --nographics".into()); }
+        if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{} requires --nographics", args[index]).into()); }
         let out = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("missing Sprite Skin 2D verification output directory")?.clone();
         std::thread::Builder::new().name("verify-sprite-skinning-2d".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&out)).map_err(|error| error.to_string()))?.join().map_err(|_| "Sprite Skin 2D verification panicked")??;
+            .spawn(move || {
+                let out = Path::new(&out);
+                if swap { part_swap::verify(out, capture) } else { verify(out) }.map_err(|error| error.to_string())
+            })?.join().map_err(|_| "Sprite Skin 2D verification panicked")??;
         Ok(())
     };
     if let Err(error) = run() {

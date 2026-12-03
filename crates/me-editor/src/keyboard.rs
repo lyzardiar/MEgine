@@ -109,6 +109,8 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(code);
             return;
         }
+        if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
+            && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
