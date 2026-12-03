@@ -1,11 +1,14 @@
 //! Virtual Tilemap queries for Scene brush previews and the Pick readout.
 
 use crate::state::EditorState;
-use me_asset::{QuadTransform2D, ResolvedTileAsset, RuleTileMatch};
+use me_asset::{QuadTransform2D, RuleTileMatch};
 use me_base::AssetGuid;
 use me_ecs::{World, tilemap::{CellCoord, TileRef, Tilemap, TilemapChanges}};
-use me_render::tile_assets::{ReadyTile, ResolvedTileCell, RuleTileGroups, TileAssets, match_rule_tile};
+use me_render::tile_assets::{ReadyTile, ResolvedTileCell, TileAssets};
 use std::collections::HashMap;
+
+mod scene_cell;
+pub(crate) use scene_cell::{SceneCellDiagnostic, build_scene_cell, scene_cell};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Paint<'a> {
@@ -49,22 +52,13 @@ fn query_preview<'a, 'tile>(map: &'tile Tilemap, edits: &HashMap<CellCoord, Opti
     }).collect()
 }
 
-pub(crate) fn pick(state: &EditorState, map: &Tilemap, cell: CellCoord) -> Option<RuleTileMatch> {
-    let tile = map.tile_at(cell)?;
-    crate::tile_palette::with_tile_assets(state, |assets| {
-        let asset = match assets.resolve_tile(tile.tile_guid, &tile.tile_path).ok()? {
-            ResolvedTileAsset::Rule(rule) => &rule.source.asset,
-            ResolvedTileAsset::Variant(variant) => &variant.base.source.asset,
-            ResolvedTileAsset::Static(_) => return None,
-        };
-        let groups = RuleTileGroups::from_index(assets);
-        Some(match_rule_tile(asset, tile.tile_guid, cell, |neighbor| map.tile_at(neighbor).map(|tile| tile.tile_guid), &groups))
-    }).flatten()
-}
-
 pub(crate) fn summary(result: RuleTileMatch) -> String {
     let Some((index, id)) = result.rule_index.zip(result.rule_id) else { return "Default".into() };
-    let pose = match result.transform {
+    format!("Rule #{index} (ID:{id}, {})", pose(result.transform))
+}
+
+fn pose(transform: QuadTransform2D) -> &'static str {
+    match transform {
         QuadTransform2D::Identity => "0°",
         QuadTransform2D::Rotate90CW => "90°",
         QuadTransform2D::Rotate180 => "180°",
@@ -72,8 +66,7 @@ pub(crate) fn summary(result: RuleTileMatch) -> String {
         QuadTransform2D::FlipX => "Mirror X",
         QuadTransform2D::FlipY => "Mirror Y",
         QuadTransform2D::FlipXY => "Mirror XY",
-    };
-    format!("Rule #{index} (ID:{id}, {pose})")
+    }
 }
 
 pub(crate) fn invalidate(state: &EditorState, world: &mut World, guid: AssetGuid, before: &str, after: &str) {
@@ -90,7 +83,7 @@ pub(crate) fn invalidate(state: &EditorState, world: &mut World, guid: AssetGuid
 mod tests {
     use super::*;
     use me_asset::{NeighborCondition, RuleSymmetry, RuleTileAsset, SpriteKey, TilingRule};
-    use me_render::{SpriteTexture, sprite_assets::SpriteSampling, tile_assets::{TileAssetState, TileCellStatus, TileGpuBinding}};
+    use me_render::{SpriteTexture, sprite_assets::SpriteSampling, tile_assets::{RuleTileGroups, TileAssetState, TileCellStatus, TileGpuBinding, match_rule_tile}};
     use std::sync::Arc;
 
     #[test]

@@ -166,6 +166,71 @@ fn paint_release_undo_redo_is_one_operation_across_four_chunks() {
 }
 
 #[test]
+fn rule_tile_variant_brush_erases_and_restores_negative_seam_in_one_undo() {
+    use me_asset::{AssetMeta, ImporterKind, NeighborCondition, RuleTileAsset, RuleTileBaseRef, RuleTileVariantAsset, TileCollision, TilingRule};
+    use me_physics::{ComputedTileColliderChunks2D, TilemapCollider2D};
+    use me_scene::tilemap_physics::{set_tilemap_physics_project, sync_edit_tilemap_physics};
+    use std::{fs, path::PathBuf};
+    struct Project(PathBuf);
+    impl Drop for Project { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let project = Project(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/tile-brush-tests/{}-{nonce}", std::process::id())));
+    fs::create_dir_all(project.0.join("assets")).unwrap();
+    let sprite = "assets/Source.png";
+    let meta = AssetMeta::for_path(sprite, ImporterKind::Sprite);
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([255; 4])).save(project.0.join(sprite)).unwrap();
+    meta.write(&project.0.join(sprite)).unwrap();
+    let mut base = RuleTileAsset::new(SpriteKey { guid: meta.guid, slice_id: 0 }, sprite);
+    let mut rule = TilingRule { id: 10, collision_override: Some(TileCollision::SolidCell), ..TilingRule::new(10) };
+    rule.neighbors[4] = NeighborCondition::This;
+    base.rules.push(rule);
+    base.next_rule_id = 11;
+    let base = base.create(&project.0, "assets/Base.ruletile.ron").unwrap();
+    let variant = RuleTileVariantAsset::new(RuleTileBaseRef { guid: base.meta.guid, path: base.relative.clone() })
+        .create(&project.0, "assets/Purple.ruletilevariant.ron").unwrap();
+    let variant = TileRef { tile_guid: variant.meta.guid, tile_path: variant.relative };
+    let base_tile = TileRef { tile_guid: base.meta.guid, tile_path: base.relative };
+    let mut editor = Editor::new();
+    editor.app.world.entity_mut(editor.layer).insert(TilemapCollider2D::default());
+    set_tilemap_physics_project(&mut editor.app.world, &project.0, 0);
+    let seam = CellCoord::new(-1, -1);
+    let east = CellCoord::new(0, -1);
+    let far = CellCoord::new(32, 0);
+    let placed = |app: &App, layer| app.world.get::<ComputedTileColliderChunks2D>(layer).is_some_and(|colliders| colliders.chunks.contains_key(&[-1, -1]));
+    editor.put(seam.x, seam.y, Some(base_tile.clone()));
+    editor.put(far.x + 1, far.y, Some(base_tile.clone()));
+    editor.put(far.x, far.y, Some(base_tile));
+    let far_chunk = far.split().unwrap().0;
+    let far_revision = editor.map().chunk(far_chunk).unwrap().revision();
+    let far_collision_revision = |app: &App, layer| app.world.get::<ComputedTileColliderChunks2D>(layer).unwrap().chunks[&far_chunk].revision;
+    sync_edit_tilemap_physics(&mut editor.app.world);
+    let far_collision = far_collision_revision(&editor.app, editor.layer);
+    editor.state.tile_brush.set_tile(Some(variant.clone()));
+    editor.state.tile_brush.set_rule_state(Some(0));
+    editor.start(east.x, east.y);
+    editor.mouse(MouseButton::Left, false);
+    sync_edit_tilemap_physics(&mut editor.app.world);
+    assert_eq!(editor.map().tile_at(east), Some(&variant));
+    assert!(placed(&editor.app, editor.layer));
+    assert_eq!(editor.history(), 1);
+
+    assert!(activate(&mut editor.state, &editor.app, Mode::Erase));
+    editor.start(east.x, east.y);
+    editor.mouse(MouseButton::Left, false);
+    sync_edit_tilemap_physics(&mut editor.app.world);
+    assert!(editor.map().tile_at(east).is_none());
+    assert!(!placed(&editor.app, editor.layer));
+    assert_eq!(editor.history(), 2);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Erase Tiles"));
+    sync_edit_tilemap_physics(&mut editor.app.world);
+    assert_eq!(editor.map().tile_at(east), Some(&variant));
+    assert!(placed(&editor.app, editor.layer));
+    assert_eq!(editor.map().chunk(far_chunk).unwrap().revision(), far_revision);
+    assert_eq!(far_collision_revision(&editor.app, editor.layer), far_collision);
+    assert_eq!(editor.history(), 1);
+}
+
+#[test]
 fn leaving_breaks_interpolation_and_release_outside_keeps_capture() {
     let mut editor = Editor::new();
     editor.start(-3, 2);
