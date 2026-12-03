@@ -1,0 +1,219 @@
+//! Fixed-step BT1-06 replay plans and runtime evidence shared by Editor Game and native Player.
+
+use super::{AnimationChannel2D, AnimationDriver2D, AnimationPlayer2D, AnimationRuntime2D, AnimationValue2D, BlendTreeRole2D};
+use bevy_ecs::prelude::*;
+use me_anim::{anim2d::{AnimatorBlendFrame2D, TrackProperty2D}, controller::AnimatorParamValue};
+use me_app::App;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub const SCENES: &[&str] = &[
+    "assets/animator-blend-tree-1d/scenes/BlendTree.mscene.ron",
+    "assets/animator-blend-tree-1d/scenes/MissingTracks.mscene.ron",
+    "assets/animator-blend-tree-1d/scenes/Interrupt.mscene.ron",
+    "assets/animator-blend-tree-1d/scenes/InvalidTree.mscene.ron",
+    "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
+];
+
+#[derive(Clone, Copy)]
+pub enum Replay { Weights, Fractional, Exit, MissingTracks, Interrupt, InvalidTree, Legacy }
+
+pub struct InitialFrame {
+    owner: Entity,
+    parameter_input: Value,
+}
+
+impl Replay {
+    pub fn for_scene(scene: &Path) -> Result<&'static [Self], String> {
+        match SCENES.iter().position(|path| scene.ends_with(Path::new(path))) {
+            Some(0) => Ok(&[Self::Weights, Self::Fractional, Self::Exit]),
+            Some(1) => Ok(&[Self::MissingTracks]),
+            Some(2) => Ok(&[Self::Interrupt]),
+            Some(3) => Ok(&[Self::InvalidTree]),
+            Some(4) => Ok(&[Self::Legacy]),
+            _ => Err(format!("unsupported Animator blend tree fixture: {}", scene.display())),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Weights => "weights",
+            Self::Fractional => "fractional",
+            Self::Exit => "exit",
+            Self::MissingTracks => "missing-tracks",
+            Self::Interrupt => "interrupt",
+            Self::InvalidTree => "invalid-tree",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    fn last_step(self) -> u64 {
+        match self {
+            Self::Weights => 9,
+            Self::Fractional => 0,
+            Self::Exit => 12,
+            Self::MissingTracks => 4,
+            Self::Interrupt => 10,
+            Self::InvalidTree => 2,
+            Self::Legacy => 30,
+        }
+    }
+
+    fn move_x(self, step: u64) -> Option<f32> {
+        match self {
+            Self::Weights | Self::MissingTracks => [-4.0, -2.0, -1.0, 0.0, 3.0, 6.0, 9.0, 0.0, 0.0, f32::NAN].get(step as usize).copied(),
+            Self::Fractional => Some(1.0),
+            Self::Exit | Self::Interrupt => match step {
+                0 => Some(0.0),
+                9 => Some(3.0),
+                10 => Some(-2.0),
+                _ => None,
+            },
+            Self::InvalidTree | Self::Legacy => None,
+        }
+    }
+
+    /// Called after the runtime and script session exist, before the host dispatches F0.
+    pub fn initialize(self, app: &mut App) -> Result<InitialFrame, String> {
+        let mut players = app.world.query::<(Entity, &AnimationPlayer2D)>();
+        let mut owners = players.iter(&app.world).filter_map(|(entity, player)| {
+            matches!(player.driver, AnimationDriver2D::Animator(_)).then_some(entity)
+        });
+        let owner = owners.next().filter(|_| owners.next().is_none()).ok_or("expected exactly one Animator player in the fixture")?;
+        let parameter_input = self.apply_input(app, owner, 0)?;
+        AnimationRuntime2D::refresh(&mut app.world);
+        Ok(InitialFrame { owner, parameter_input })
+    }
+
+    fn apply_input(self, app: &mut App, owner: Entity, step: u64) -> Result<Value, String> {
+        let mut runtime = app.world.get_resource_mut::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
+        let controller = runtime.animator_mut(owner).ok_or("Animator controller is unavailable")?;
+        if let Some(value) = self.move_x(step) {
+            if !controller.parameters.iter().any(|param| param.name == "MoveX" && matches!(param.value, AnimatorParamValue::Float(_))) {
+                return Err("fixture is missing Float MoveX".into());
+            }
+            controller.set_float("MoveX", value);
+        }
+        if matches!(self, Self::Exit | Self::Interrupt) && step == 1 {
+            if !controller.parameters.iter().any(|param| param.name == "Go" && matches!(param.value, AnimatorParamValue::Bool(_))) {
+                return Err("fixture is missing Bool Go".into());
+            }
+            controller.set_bool("Go", true);
+        }
+        if matches!((self, step), (Self::Exit, 12) | (Self::Interrupt, 9)) {
+            if !controller.parameters.iter().any(|param| param.name == "Return" && matches!(param.value, AnimatorParamValue::Trigger(_))) {
+                return Err("fixture is missing Trigger Return".into());
+            }
+            controller.fire_trigger("Return");
+        }
+        Ok(parameter(controller.parameters.iter().find(|param| param.name == "MoveX").map(|param| &param.value)))
+    }
+
+    pub fn record(self, app: &mut App, initial: InitialFrame, output: &Path, mut tick: impl FnMut(&mut App) -> Result<(), String>) -> Result<(), String> {
+        if app.world.get_non_send::<me_script::ScriptHost>().is_none_or(|host| !host.enabled) {
+            return Err("Play did not start the script session".into());
+        }
+        let mut steps = Vec::new();
+        let InitialFrame { owner, parameter_input } = initial;
+        steps.push(read_step(&app.world, owner, 0, parameter_input).map_err(|error| format!("{} F0: {error}", self.name()))?);
+        for step in 1..=self.last_step() {
+            let input = self.apply_input(app, owner, step)?;
+            tick(app)?;
+            steps.push(read_step(&app.world, owner, step, input).map_err(|error| format!("{} F{step}: {error}", self.name()))?);
+        }
+        let summary = app.world.resource::<AnimationRuntime2D>().event_summary();
+        let report = json!({
+            "schema_version": 1, "case": self.name(), "steps": steps,
+            "event_summary": {"dispatched": summary.dispatched, "slot_commits": summary.slot_commits,
+                "slot_rollbacks": summary.slot_rollbacks, "skipped": summary.skipped, "warnings": summary.warnings},
+        });
+        let path = output.join(format!("{}.json", self.name()));
+        std::fs::create_dir_all(output).map_err(|error| format!("create {}: {error}", output.display()))?;
+        let bytes = serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?;
+        std::fs::write(&path, bytes).map_err(|error| format!("write {}: {error}", path.display()))?;
+        println!("Animator 1D {} F0–F{}: {}", self.name(), self.last_step(), path.display());
+        if summary.slot_rollbacks != 0 { return Err(format!("{} had {} script slot rollbacks", self.name(), summary.slot_rollbacks)); }
+        Ok(())
+    }
+}
+
+fn parameter(input: Option<&AnimatorParamValue>) -> Value {
+    match input {
+        Some(AnimatorParamValue::Float(value)) if value.is_nan() => json!("NaN"),
+        Some(AnimatorParamValue::Float(value)) if *value == f32::INFINITY => json!("Infinity"),
+        Some(AnimatorParamValue::Float(value)) if *value == f32::NEG_INFINITY => json!("-Infinity"),
+        Some(AnimatorParamValue::Float(value)) => json!(value),
+        Some(AnimatorParamValue::Bool(value)) => json!({"bool": value}),
+        Some(AnimatorParamValue::Trigger(value)) => json!({"trigger": value}),
+        Some(other) => json!(other),
+        None => Value::Null,
+    }
+}
+
+fn blend(frame: AnimatorBlendFrame2D) -> Value {
+    json!({"edge": frame.transition_index, "steps": frame.steps, "progress": frame.progress, "weight": frame.weight,
+        "source_state_index": frame.source_state_index, "source_tick": frame.source_tick, "target_tick": frame.target_tick,
+        "source_is_frozen": frame.source_is_frozen})
+}
+
+fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Value, String> {
+    let runtime = world.get_resource::<AnimationRuntime2D>().ok_or("Animator runtime did not start")?;
+    if runtime.steps() != step { return Err(format!("expected fixed step {step}, got {}", runtime.steps())); }
+    let frame = runtime.animator_fixed_frame(owner).ok_or("missing fixed-step Animator readout")?;
+    let motion = runtime.frame(owner).ok_or("missing Animator motion readout")?;
+    let primary = frame.trees.iter().find(|tree| tree.role == BlendTreeRole2D::Target).or_else(|| frame.trees.first());
+    let mut children = Vec::new();
+    let mut trees = Vec::new();
+    for tree in &frame.trees {
+        let role = match tree.role { BlendTreeRole2D::Source => "source", BlendTreeRole2D::Target => "target" };
+        trees.push(json!({"role": role, "state": tree.state, "state_time": tree.state_time, "parameter": tree.parameter,
+            "parameter_input": parameter(tree.parameter_input.as_ref()), "parameter_effective": tree.parameter_effective}));
+        children.extend(tree.children.iter().map(|child| json!({
+            "role": role, "state": tree.state, "threshold_index": child.index, "threshold": child.threshold,
+            "clip_guid": child.clip.to_string(), "raw_tick": child.raw_tick, "local_tick": child.local_tick,
+            "weight": child.weight, "dominant": child.dominant,
+        })));
+    }
+    let transition = &frame.transition;
+    let events = runtime.delivered_events();
+    if events.iter().any(|event| event.step != step || event.player != owner) { return Err("unexpected fixed-step event delivery".into()); }
+    let events = events.iter().map(|event| json!({
+        "sequence": event.sequence, "state": event.state, "clip_guid": event.clip.to_string(), "tick": event.marker.tick,
+        "marker_index": event.marker_index, "function": event.marker.function, "slot": event.marker.slot, "parameter": event.marker.param,
+    })).collect::<Vec<_>>();
+    let diagnostics = runtime.blend_tree_diagnostics().iter().filter(|entry| entry.player == owner).map(|entry| json!({
+        "controller_guid": entry.controller.to_string(), "state": entry.state, "kind": format!("{:?}", entry.kind), "detail": entry.detail,
+    })).collect::<Vec<_>>();
+    Ok(json!({
+        "step": step, "state": frame.state, "state_time": frame.state_time, "normalized_time": frame.normalized_time,
+        "clip_guid": motion.clip.map(|clip| clip.to_string()), "local_tick": motion.tick,
+        "parameter_input": primary.map_or(input, |tree| parameter(tree.parameter_input.as_ref())),
+        "parameter_effective": primary.map(|tree| tree.parameter_effective), "trees": trees, "children": children,
+        "transition": {"started": transition.started, "completed": transition.completed, "weight": transition.weight(),
+            "active": transition.active.map(blend), "interrupted": transition.interrupted.map(blend)},
+        "channels": channels(world, owner)?, "events": events, "diagnostics": diagnostics,
+    }))
+}
+
+fn channels(world: &World, owner: Entity) -> Result<Vec<Value>, String> {
+    let player = world.get::<AnimationPlayer2D>(owner).ok_or("Animator player was removed")?;
+    let bindings = player.bindings().iter().map(|(&slot, binding)| {
+        binding.target(world).map(|target| (slot, target)).ok_or_else(|| format!("unresolved animation binding {slot}"))
+    });
+    let mut channels = Vec::new();
+    for binding in std::iter::once(Ok((0, owner))).chain(bindings) {
+        let (slot, target) = binding?;
+        for property in TrackProperty2D::ALL {
+            let Some(value) = (AnimationChannel2D { target, property }).read(world) else { continue };
+            let sample = match value {
+                AnimationValue2D::Sprite(frame) => json!({"guid": frame.guid.map(|guid| guid.to_string()), "slice": frame.slice_id}),
+                AnimationValue2D::Rgb(value) => json!(value),
+                AnimationValue2D::Position(value) => json!(value),
+                AnimationValue2D::Opacity(value) | AnimationValue2D::FillAmount(value) => json!(value),
+                AnimationValue2D::BonePose2D(value) => json!(value),
+            };
+            channels.push(json!({"slot": slot, "property": format!("{property:?}"), "value": sample}));
+        }
+    }
+    Ok(channels)
+}

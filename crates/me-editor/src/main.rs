@@ -42,6 +42,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
+mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
@@ -740,6 +741,13 @@ fn main() {
     if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Animation Event Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_animator_blend_tree_1d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Animator 1D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;
