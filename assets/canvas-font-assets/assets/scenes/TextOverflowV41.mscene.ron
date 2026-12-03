@@ -1,0 +1,48 @@
+(
+    schema_version: 41,
+    name: "Canvas text overflow history",
+    entities: [
+        (
+            stable_id: 1, name: "Main Camera", tag: "",
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.0784313725490196, 0.09411764705882353, 0.12549019607843137, 1.0), active: true)),
+        ),
+        (
+            stable_id: 10, name: "Canvas", tag: "",
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 0.0), anchor_max: (1.0, 1.0), pivot: (0.0, 1.0), size_delta: (0.0, 0.0))),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: true, scale_mode: ScaleWithScreenSize, reference_resolution: (320.0, 180.0))),
+        ),
+        (
+            stable_id: 20, name: "LinkButton", tag: "", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -40.0), size_delta: (100.0, 24.0))),
+            ui_button: Some((on_click: SetText(target_name: "EventEcho", template: "button"))),
+        ),
+        (
+            stable_id: 21, name: "Label", tag: "", parent_id: Some(20), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), size_delta: (100.0, 24.0))),
+            ui_text: Some((text: "A<link=claim>中B</link>", font_size: 20.0, line_height_scale: 1.2, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, raycast_target: true, rich_text: true)),
+            ui_text_links: Some((on_link_click: SetText(target_name: "EventEcho", template: "{linkId}"))),
+        ),
+        (
+            stable_id: 30, name: "LiteralButton", tag: "", parent_id: Some(10), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -76.0), size_delta: (270.0, 24.0))),
+            ui_button: Some((on_click: SetText(target_name: "EventEcho", template: "literal-button"))),
+        ),
+        (
+            stable_id: 31, name: "Literal", tag: "", parent_id: Some(30), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), size_delta: (270.0, 24.0))),
+            ui_text: Some((text: "<link=literal>中文字</link>", font_size: 20.0, line_height_scale: 1.2, color: (1.0, 1.0, 1.0, 1.0), h_align: Left, v_align: Top, wrap: false, rich_text: false)),
+        ),
+        (
+            stable_id: 40, name: "EventEcho", tag: "", parent_id: Some(10), sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -110.0), size_delta: (120.0, 24.0))),
+            ui_text: Some((text: "", font_size: 20.0, h_align: Left, v_align: Top, wrap: false)),
+        ),
+    ],
+)
