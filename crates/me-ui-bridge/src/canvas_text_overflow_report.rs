@@ -20,6 +20,10 @@ pub const OUTPUT_ROOT: &str = "tmp/docs-artifacts/canvas-text-overflow";
 pub struct TextOverflowEventTrace(Vec<Value>);
 
 impl TextOverflowEventTrace {
+    pub fn take(world: &mut World) -> Vec<Value> {
+        std::mem::take(&mut world.resource_mut::<Self>().0)
+    }
+
     pub fn record(world: &mut World, event: &CanvasPointerEvent, queued: bool) {
         if !world.contains_resource::<Self>() { return; }
         let frame = world.resource::<CanvasRuntime>().frame();
@@ -67,7 +71,7 @@ impl TextOverflowReport {
     }
 
     pub fn sample(&mut self, world: &mut World, step: &ReplayFrame, size: [u32; 2], rgba: &[u8], png: Option<&Path>) -> Result<(), String> {
-        let events = std::mem::take(&mut world.resource_mut::<TextOverflowEventTrace>().0);
+        let events = TextOverflowEventTrace::take(world);
         let runtime = world.resource::<CanvasRuntime>();
         let frame = runtime.frame();
         let viewport = frame.view().ok_or("missing production Canvas frame")?.viewport;

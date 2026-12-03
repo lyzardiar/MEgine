@@ -37,6 +37,8 @@ mod canvas_focus;
 mod canvas_group;
 mod canvas_fit_scroll;
 pub mod canvas_replay;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_alpha_hit_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;

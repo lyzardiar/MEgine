@@ -123,6 +123,16 @@ impl Presentation {
         self.sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path))
     }
 
+    pub(crate) fn set_replay_atlas_draw_filter(&mut self, reference: &SpriteReference, filter: me_asset::SpriteFilterMode) -> Result<me_gpu::QuadFilter, String> {
+        let assets = self.assets.as_mut().ok_or("Player Canvas Sprite assets are unpublished")?.as_mut().map_err(|error| error.clone())?;
+        assets.set_atlas_draw_filter(reference, filter)?;
+        let (sprite, atlas) = assets.resolve_with_binding(&mut self.renderer, reference)?;
+        if atlas.is_none() { return Err("Player Canvas draw binding did not use the atlas".into()); }
+        self.renderer.bind_sprite_asset(sprite);
+        self.sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path.clone(), SpriteSample { sprite, atlas });
+        Ok(sprite.texture.filter)
+    }
+
     fn prepare_canvas(&mut self, app: &App, gpu: &GpuDevice) {
         let canvas = app.world.resource::<CanvasRuntime>();
         let frame = canvas.frame();
