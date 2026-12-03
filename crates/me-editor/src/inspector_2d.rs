@@ -17,6 +17,7 @@ use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod inline_sprites;
+pub(crate) mod text_overflow;
 
 #[path = "inspector_ui_mask.rs"]
 pub(crate) mod inspector_ui_mask;
@@ -138,8 +139,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         swatch(tree, state, body, "OpenColor_UiText", "Color", value.color);
         picker(tree, state, body, "UiAlignHPickBtn", "Horizontal", &format!("{:?}", value.h_align));
         picker(tree, state, body, "UiAlignVPickBtn", "Vertical", &format!("{:?}", value.v_align));
-        checkbox_row(tree, body, "UiTextWrapToggle", "Word Wrap", value.wrap);
-        checkbox_row(tree, body, "UiTextRaycastToggle", "Raycast Target", value.raycast_target);
+        checkbox_row(tree, body, text_overflow::WRAP, "Word Wrap", value.wrap);
+        text_overflow::build(tree, state, world, body, entity);
+        checkbox_row(tree, body, text_overflow::RAYCAST, "Raycast Target", value.raycast_target);
         inline_sprites::build(tree, app, state, body, entity, value);
         crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, body, entity, value);
     }
