@@ -50,9 +50,22 @@ python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 
 ```powershell
 $proof = 'tmp/docs-artifacts/static-mesh-lod/task_b5ce1109'
-cargo build --offline -q -p me-editor --bin me-editor --message-format=short
+cargo build --offline --config 'profile.dev.package.me-script.debug=1' -q -p me-editor --bin me-editor --message-format=short
 $editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
 & $editor --nographics --verify-static-mesh-lod "$proof/editor-summary-rework" --static-mesh-lod-plan "$proof/plan.json" --no-gpu-timestamps
 ```
+
+首轮普通 Debug 构建退出 `101`，共享依赖记录中的 `ScriptSlot` 缺少当前源码已有的 `execution_priority`，导致 `me-scene` 的 `E0560`／`E0609`。受管重试刷新该源码时间戳并使用上述局部 Debug 配置，保留共享 `target/`、依赖版本及源码内容。重试构建、原生离屏回放、原有 14 样本对账和四步首帧独立对账均退出 `0`，5 组作者用例全部通过。
+
+| 切换后首次呈现 | 呈现帧 | Inspector／Scene HUD | Scene Forward／CSM | Game 请求／生效及 Forward／CSM |
+| --- | --- | --- | --- | --- |
+| Auto | `6` | `Requested LOD2`／`Effective LOD2` | `12／12` | `LOD1／LOD1`，`48／48` |
+| 强制缺失 LOD0 | `9` | `Requested LOD0 · Forced`／`Effective LOD1` | `48／48` | `LOD1／LOD1`，`48／48` |
+| Cull | `12` | `Preview: Cull`、`Requested —`／`Effective —` | `0／0` | `LOD1／LOD1`，`48／48` |
+| 回到 Auto | `16` | `Requested LOD2`／`Effective LOD2` | `12／12` | `LOD1／LOD1`，`48／48` |
+
+返工保留原 `editor-final/` 的 Draw、参考球、裁剪、输入透传与阈值条证据。两张原帧的 SHA-256 依次为 `ed2dad10f5a61085a6c8dddedc114d94d786560ddca74bbffc50feb0784cd6cd`、`3b53b52799b03c296e8ba5ed2e41b54cc33e20e8e63c6c1a966aee45d2840388`。本次复跑的目标报告 SHA-256 仍为 `71c59d0441743635d80cc686e82b6d3cb814a6687f05c04443c3d76a16176c57`，原有裁剪界外 `0` 像素、四个滚轮透传和轨道宽 `184 px` 均通过。
+
+`05c3804cc5c073b2c1c073d5dbc47c0889d66c37` 的原帧、提交绘制的 Inspector 行、HUD、原目标纹理和 Draw 均归档到主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-summary-rework/`。四帧索引在 `preview-summary-receipt.json`，SHA-256 为 `fcc50ba0d686dc11950b7dcf8a1fb97aff7d8701cd974a956a706f66e4e04ee3`。同目录的 `editor-summary-rework-native.json` 保存参数、退出码和二进制指纹，`retry-summary.ps1`、`summary-rework.py` 及两次构建日志保留完整复跑入口。
 
 正式 Release 验证由 `task_23766bd4` 与 `task_2fbc22e6` 共用冻结候选。
