@@ -127,7 +127,7 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
     }
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let mut events = PhysicsEvents2D::default();
-        let frames = physics.synchronize(world, &mut events);
+        let frames = physics.synchronize(world, &mut events, false);
         physics.push_transforms(frames, dt);
         if let Some(dt) = dt {
             physics.run_simulation(world, dt, &mut events);
@@ -142,6 +142,15 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
 }
 
 impl PhysicsWorld2D {
+    /// Refresh a separate editor preview world through the normal collider publication path.
+    /// Edit preview uses private event storage and never steps, writes back or repairs author references.
+    pub fn sync_composite_preview_2d(&mut self, world: &mut World) {
+        let frames = self.synchronize(world, &mut PhysicsEvents2D::default(), true);
+        self.push_transforms(frames, None);
+        self.refresh_queries();
+        self.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
+    }
+
     fn run_simulation(&mut self, world: &World, dt: f32, events: &mut PhysicsEvents2D) {
         self.wake_one_way_pairs();
         if !self.rigid_body_set.is_empty() || !self.collider_set.is_empty() {
