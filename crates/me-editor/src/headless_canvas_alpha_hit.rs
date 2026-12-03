@@ -20,7 +20,10 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
         let job_args = args.to_vec();
         std::thread::Builder::new().name("canvas-alpha-editor".into()).stack_size(8 * 1024 * 1024).spawn(move || {
             replay::run_report("editor", &output, &job_args, |output, report| {
-                let (project, case) = replay::parse_args(&job_args, FLAG)?;
+                let capture_flag = "--canvas-image-alpha-hit-capture";
+                let capture = job_args.iter().any(|arg| arg == capture_flag);
+                let replay_args: Vec<_> = job_args.iter().filter(|arg| *arg != capture_flag).cloned().collect();
+                let (project, case) = replay::parse_args(&replay_args, FLAG)?;
                 let source = project.unwrap_or_else(|| PathBuf::from(replay::EDITOR_PROJECT));
                 let source = source.canonicalize().map_err(|error| format!("open Alpha fixture {}: {error}", source.display()))?;
                 if output.starts_with(&source) { return Err("report directory must be outside the fixture project".into()); }
@@ -33,7 +36,7 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
                     }
                     let (gpu, compositor) = device.as_ref().ok_or("Editor compositor was not created")?;
                     gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-                    EditorGame::open(root, scenario, gpu.device.limits().max_texture_dimension_2d, Rc::clone(compositor))
+                    EditorGame::open(root, scenario, gpu.device.limits().max_texture_dimension_2d, Rc::clone(compositor), capture)
                 })
             }).map_err(|error| error.to_string())
         }).map_err(|error| error.to_string())?.join().map_err(|_| "Alpha Editor replay thread panicked".to_owned())?
@@ -47,10 +50,11 @@ struct EditorGame {
     slot: UiRect,
     tree: UiTree,
     scene: Value,
+    capture: bool,
 }
 
 impl EditorGame {
-    fn open(root: &Path, scenario: &Scenario, texture_limit: u32, compositor: Rc<RefCell<EditorCompositor>>) -> ReplayResult<Self> {
+    fn open(root: &Path, scenario: &Scenario, texture_limit: u32, compositor: Rc<RefCell<EditorCompositor>>, capture: bool) -> ReplayResult<Self> {
         me_asset::bake_sprite_atlases(root, false)?;
         let project = Project::open(root)?;
         let path = project.scene(Some(&scenario.scene), me_project::Role::Editor, true)?.absolute;
@@ -68,7 +72,7 @@ impl EditorGame {
         tree.set_root(game);
         tree.compute_layout(width, height);
         let scene = json!({"path": scenario.scene, "format": "RON", "blake3": replay::fingerprint(&path)?});
-        let mut replay = Self { app, state, compositor, slot, tree, scene };
+        let mut replay = Self { app, state, compositor, slot, tree, scene, capture };
         replay::start_trace(&mut replay.app.world);
         crate::font_watcher::frame_start(&mut replay.state, &mut replay.app, &mut replay.compositor.borrow_mut(), Instant::now());
         if scenario.player_start_after.is_none() { replay.play()?; }
@@ -97,6 +101,26 @@ impl Host for EditorGame {
     }
 
     fn scene_evidence(&self) -> &Value { &self.scene }
+
+    fn capture_step(&mut self, scenario: &Scenario, step: usize, output: &Path) -> ReplayResult<Option<Value>> {
+        if !self.capture || !matches!(scenario.id.as_str(), "ReferenceOverlay" | "RelativeOverlay" | "AncestorRect" | "AncestorTemplate") { return Ok(None); }
+        let entity = scenario.entity(&mut self.app.world, "Top")?;
+        let frame = self.app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
+        let rect = frame.node(entity).ok_or("AH-05 crop target unavailable")?.target_rect;
+        let image = self.compositor.borrow_mut().capture_game(&mut self.app, &mut self.state, self.slot)?;
+        let [width, height] = [image.width(), image.height()];
+        if [width, height] != scenario.target_size { return Err("AH-05 readback differs from replay viewport size".into()); }
+        let x = (rect.x.floor() - 6.0).clamp(0.0, width as f32) as u32;
+        let y = (rect.y.floor() - 6.0).clamp(0.0, height as f32) as u32;
+        let right = ((rect.x + rect.width).ceil() + 6.0).clamp(0.0, width as f32) as u32;
+        let bottom = ((rect.y + rect.height).ceil() + 6.0).clamp(0.0, height as f32) as u32;
+        if right <= x || bottom <= y { return Err("AH-05 crop is outside Game viewport".into()); }
+        let crop = [x, y, right - x, bottom - y];
+        let file = format!("AH-05-{}-step-{step:02}.png", scenario.id);
+        let path = output.join(&file);
+        image::imageops::crop_imm(&image, crop[0], crop[1], crop[2], crop[3]).to_image().save(&path)?;
+        Ok(Some(json!({"png": file, "target_size": [width, height], "crop_xywh": crop, "blake3": replay::fingerprint(&path)?})))
+    }
 
     fn refresh(&mut self, files_changed: bool) -> ReplayResult {
         if files_changed { self.state.refresh_assets(); }
