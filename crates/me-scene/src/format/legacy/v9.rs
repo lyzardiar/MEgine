@@ -12,14 +12,23 @@ use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
 enum GridLayoutV9 {
     Rectangular,
 }
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
 pub(super) struct GridV9 {
     layout: GridLayoutV9,
     cell_size: [f32; 2],
+}
+
+#[cfg(test)]
+impl GridV9 {
+    pub(super) fn rectangular(cell_size: [f32; 2]) -> Self {
+        Self { layout: GridLayoutV9::Rectangular, cell_size }
+    }
 }
 
 impl From<GridV9> for SerializedGrid2D {

@@ -102,6 +102,7 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
 
 pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFormatError> {
     if let Some(err) = scene.entities.iter().find_map(particle_record_error) { return Err(err); }
+    tilemap::validate_grid_sizes_for_save(&scene.entities)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())

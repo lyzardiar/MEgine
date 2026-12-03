@@ -40,6 +40,8 @@ pub struct ReadyTile {
     pub tile_path: String,
     pub sprite: SpriteKey,
     pub texture: SpriteTexture,
+    /// Original imported slice size, independent of its current binding.
+    pub source_size_px: [u32; 2],
     pub normal: Option<(SpriteTexture, f32)>,
     pub tint: [f32; 4],
     pub sampling: SpriteSampling,
@@ -335,14 +337,14 @@ fn load_output(project: &Path, renderer: &mut SceneRenderer, sprites: &mut Resul
     let resolved = (|| {
         let sprites = sprites.as_mut().map_err(|error| error.clone())?;
         if let Some(path) = sprites.source_path(&reference) { watched.insert(path.to_owned()); }
-        let (loaded, sampling) = sprites.resolve_with_sampling(renderer, &reference)?;
+        let (loaded, sampling, source_size_px) = sprites.resolve_tile_sample(renderer, &reference)?;
         sprites.take_tile_fallback(&sampling);
         let scale = me_asset::effective_sprite_normal_scale(normal_scale).0;
         let normal = if scale > 0.0 { sprites.resolve_normal(renderer, loaded.key).map(|(sample, _)| (sample, scale)) } else { None };
         let slot = loaded.texture.texture;
         let binding_page = renderer.frame_2d.textures.as_ref().expect("loaded Sprite texture table").binding_page(slot);
         let gpu = TileGpuBinding { slot, binding_page, generation: renderer.frame_2d.sprite_slot_generations[&slot] };
-        Ok(ReadyTile { tile_path: tile_path.to_owned(), sprite: loaded.key, texture: loaded.texture, normal, tint, sampling, gpu })
+        Ok(ReadyTile { tile_path: tile_path.to_owned(), sprite: loaded.key, texture: loaded.texture, source_size_px, normal, tint, sampling, gpu })
     })();
     match resolved {
         Ok(tile) => TileAssetState::Ready(Arc::new(tile)),

@@ -1,11 +1,13 @@
 //! Rectangular tile coordinates, sparse authoring data, and neighbor lookup.
 
 mod grid;
+mod isometric;
 mod storage;
 #[cfg(test)]
 mod tests;
 
-pub use grid::{Grid2D, GridError2D, GridGeometry2D, GridLayout2D, layer_grid_geometry};
+pub use grid::{Grid2D, GridError2D, GridGeometry2D, GridLayout2D, MIN_GRID_CELL_SIZE, layer_grid_geometry};
+pub use isometric::{GRID_BOUNDARY_TIE_EPSILON, iso_lattice_corner_local};
 pub use storage::{TileCellEdit, TileChunk, TileRef, TileVariantInput, Tilemap, TilemapChanges, TilemapError};
 
 pub const CHUNK_SIZE: i32 = 16;
