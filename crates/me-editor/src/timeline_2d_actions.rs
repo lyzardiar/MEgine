@@ -52,6 +52,8 @@ impl<T: Clone> History<T> {
         self.redo.clear();
     }
 
+    pub fn lengths(&self) -> (usize, usize) { (self.undo.len(), self.redo.len()) }
+
     pub fn step(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some(item) = from.pop() { to.push(std::mem::replace(&mut self.value, item)); }
