@@ -17,12 +17,18 @@
 | `rustfmt --edition 2024 --emit stdout crates/me-scene/src/rigidbody_2d_interpolation_probe.rs` | 共享模块与子模块语法解析通过，输出丢弃 | 0 |
 | `python scripts/check-arch.py` | 25 个 crate 通过，33 条文件长度软警告 | 0 |
 | `npm run check:asset-meta` | 71 件受支持资产通过，缺失、未跟踪和错误均为 0 | 0 |
+| `git merge-tree --write-tree 488d444 4aa8f05` | 与核验时的父分支候选无冲突，树 `99737ce33073fc7781fef4067db429a6b897a34f` | 0 |
 | `me-player --project tmp/docs-artifacts/rigidbody-2d-interpolation/fixture-f0-compat --headless-capture tmp/docs-artifacts/rigidbody-2d-interpolation/fixture-f0-compat/f0.png --frames 0 --width 320 --height 180` | 缓存 Debug Player 成功加载与正式夹具字节一致的源场景。零步捕获 320×180，508 个非背景像素 | 0 |
+| `crew-build -- <共享 target/debug/me-cli.exe> cook tmp/docs-artifacts/rigidbody-2d-interpolation/fixture-cook-v24` | 源场景通过 Cook 预检，生成 1 个纹理缓存，实测 146 字节 | 0 |
 
 离屏加载的场景 SHA-256 为 `5618ef594cd941792a372eee21807608308b1e39e86308b97c7a50f0d28d4c2f`，PNG SHA-256 为 `c7c4474c5cfff710832cf20516be6cb6fba06e8478a58ab37815847a8f441384`。缓存工具的源场景加载结果用于夹具预检，插值断言在同提交双端候选运行。
+
+已逐字节比对离屏夹具、Cook 预检夹具与提交目录的五个文件。按工程、场景、场景侧车、方向标记、标记侧车顺序，将各相对路径、零字节和文件 SHA-256 原始摘要拼接后再做 SHA-256，结果为 `9136682c52726cb18d9984e008bc15bf74f15129f15f231705a4de5432d02db3`。
+
+Cook 日志 `tmp/docs-artifacts/rigidbody-2d-interpolation/fixture-cook-v24.log` 的 SHA-256 为 `876ec8fde24e65b1498ca8d2646411d4cddbbc41517a6628840b5cd1a5ba8e46`。
 
 ## 待集成验证
 
 - 当前子单基线缺少 `BodyDisplayPose2D`、`RigidBodyInterpolation2D` 与逐步事件 API。集成归档子单 `subtask_ecf99547`、物理子单 `subtask_0569c18f` 及宿主提取接线后运行 `cargo check -p me-scene --tests --message-format=short` 和 `cargo test -q -p me-scene interpolation_probe_`。
-- 已将正式 v24 夹具的 Cook 预检提交受管队列。正式批次用同一候选 Cook 场景并运行 Editor `--nographics --verify-rigidbody-2d-interpolation`、Player `--nographics --project <Cook 目录> --rigidbody-2d-interpolation-report`。任何断言不符由共享入口返回错误，CLI 记录非零。
+- 正式批次固定同一候选打包场景，并运行 Editor `--nographics --verify-rigidbody-2d-interpolation`、Player `--nographics --project <Cook 目录> --rigidbody-2d-interpolation-report`。任何断言不符由共享入口返回错误，CLI 记录非零。
 - 报告目录 `tmp/docs-artifacts/rigidbody-2d-interpolation/`。给 Editor 和 Player 分配独立子目录，各自写 `trace.json`。报告包含五个夹具文件的 BLAKE3 与共同时间表指纹。QA 回执另记录 Cook 二进制、两端 EXE 与命令退出码。本次尚无双端运行判定。
