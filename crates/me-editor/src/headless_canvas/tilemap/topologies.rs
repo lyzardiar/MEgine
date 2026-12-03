@@ -3,6 +3,7 @@
 mod frames;
 mod slope;
 mod spatial;
+mod tall_brush;
 mod ui;
 
 use super::{Replay, VerifyResult, DIMS, copy_fixture};
@@ -18,11 +19,12 @@ const RED: &str = "assets/tilemap-topologies/Tiles/IsoRed.tile.ron";
 
 pub(in crate::headless_canvas) fn verify(output: &Path, args: &[String]) -> VerifyResult {
     let stages = match args.iter().position(|arg| arg == "--tilemap-topologies-probe") {
-        None => &["A1", "Scene", "UI", "Table B", "Editor Game"][..],
+        None => &["A1", "Scene", "UI", "Tall Brush", "Table B", "Editor Game"][..],
         Some(index) => match args.get(index + 1).map(String::as_str) {
             Some("ui") => &["UI"],
             Some("slope") => &["SlopeBall"],
-            _ => return Err("--tilemap-topologies-probe expects ui or slope".into()),
+            Some("tall-brush") => &["Tall Brush"],
+            _ => return Err("--tilemap-topologies-probe expects ui, slope or tall-brush".into()),
         },
     };
     let fixture = match args.iter().position(|arg| arg == "--tilemap-topologies-fixture") {
@@ -43,6 +45,7 @@ pub(in crate::headless_canvas) fn verify(output: &Path, args: &[String]) -> Veri
         ("A1", spatial::a1 as fn(&mut Replay, &mut Value) -> VerifyResult),
         ("Scene", spatial::scene),
         ("UI", ui::controls),
+        ("Tall Brush", tall_brush::verify),
         ("Table B", table_b),
         ("Editor Game", frames::capture),
         ("SlopeBall", slope::verify),
