@@ -4,14 +4,14 @@ use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, Sibling
 use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
 use me_render::{CameraStack2D, SortingGroup, SpriteMask2D, SpriteRenderer, TrailRenderer2D};
 use me_ecs::tilemap::Tilemap;
-use me_vfx::ParticleSystem2D;
+use me_vfx::{ParticleSystem2D, ParticleSystem3D};
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool));
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>));
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool, bool));
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>, Has<ParticleSystem3D>));
 type HierarchyFilter = Or<(With<LocalTransform>, With<Tilemap>)>;
-type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Added<TrailRenderer2D>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Added<CameraStack2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Added<TrailRenderer2D>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Or<(Added<ParticleSystem2D>, Added<ParticleSystem3D>)>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Added<CameraStack2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
@@ -51,8 +51,8 @@ pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail)): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d)): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
@@ -101,8 +101,8 @@ fn preorder<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>, ordered_only: bo
 mod tests {
     use super::*;
     use me_app::{App, PhysicsFixedUpdate, Stage};
-    use me_ecs::WorldTransform;
-    use me_vfx::{ParticleRuntime2D, initialize_particle_simulation_2d};
+    use me_ecs::{SceneActive, WorldTransform};
+    use me_vfx::{ParticleRuntime2D, ParticleRuntime3D, initialize_particle_simulation_2d, initialize_particle_simulation_3d, reset_particle_simulation_3d};
 
     #[test]
     fn camera_stack_bases_get_scene_preorder_on_add_and_reorder() {
@@ -156,5 +156,44 @@ mod tests {
         app.add_systems(Stage::FixedUpdate, (move |mut siblings: Query<&mut SiblingIndex>| siblings.get_mut(first_created).unwrap().0 = 0).before(PhysicsFixedUpdate));
         app.tick_fixed_once();
         assert_eq!(order(&app), [first_created.to_bits(), last_created.to_bits()]);
+    }
+
+    #[test]
+    fn particle_3d_samples_after_script_physics_and_events() {
+        use me_script::{ScriptFixedUpdate, ScriptPhysicsEvents};
+        let mut app = App::new();
+        app.add_plugin(crate::ScenePlugin).add_plugin(crate::SceneParticlePlugin2D).add_plugin(crate::SceneParticlePlugin3D);
+        let root = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        let config = ParticleSystem3D { rate_per_second: 60.0, ..Default::default() };
+        let mut spawn = |index| app.world.spawn((config.clone(), ParentEntity(root), SiblingIndex(index), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        let first_created = spawn(9);
+        let last_created = spawn(1);
+        app.add_systems(Stage::FixedUpdate, (move |mut transforms: Query<&mut LocalTransform>| {
+            transforms.get_mut(root).unwrap().translation[0] += 1.0;
+        }).in_set(ScriptFixedUpdate).before(PhysicsFixedUpdate));
+        app.add_systems(Stage::FixedUpdate, (move |mut transforms: Query<&mut LocalTransform>| {
+            transforms.get_mut(root).unwrap().translation[0] *= 2.0;
+        }).in_set(PhysicsFixedUpdate));
+        app.add_systems(Stage::FixedUpdate, (move |mut transforms: Query<&mut LocalTransform>, mut siblings: Query<&mut SiblingIndex>| {
+            transforms.get_mut(root).unwrap().translation[0] += 3.0;
+            siblings.get_mut(first_created).unwrap().0 = 0;
+        }).in_set(ScriptPhysicsEvents).after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D));
+        app.tick_edit_only();
+        initialize_particle_simulation_2d(&mut app.world).unwrap();
+        initialize_particle_simulation_3d(&mut app.world).unwrap();
+        let samples = |app: &App| app.world.resource::<ParticleRuntime3D>().simulation().quads()
+            .map(|particle| (particle.emitter_key, particle.ordinal, particle.center.x)).collect::<Vec<_>>();
+        assert!(samples(&app).is_empty());
+        app.tick_fixed_once();
+        assert_eq!(samples(&app), [(first_created.to_bits(), 0, 5.0), (last_created.to_bits(), 0, 5.0)]);
+        app.tick_fixed_once();
+        assert_eq!(samples(&app), [(first_created.to_bits(), 0, 5.0), (first_created.to_bits(), 1, 15.0),
+            (last_created.to_bits(), 0, 5.0), (last_created.to_bits(), 1, 15.0)]);
+        app.world.entity_mut(root).insert(SceneActive(false));
+        app.tick_fixed_once();
+        assert!(samples(&app).is_empty());
+        reset_particle_simulation_3d(&mut app.world);
+        app.tick_fixed_once();
+        assert!(!app.world.contains_resource::<ParticleRuntime3D>());
     }
 }
