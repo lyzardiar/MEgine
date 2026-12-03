@@ -69,6 +69,27 @@ python -B -u scripts/probe-android-first-frame.py $production --avd-home "$share
 $LASTEXITCODE
 ```
 
+### 返工轮新增证据：旧包与修复包背靠背对照
+
+在同一只读无窗口 AVD 上顺序安装两份生产 Release 双 ABI APK。两轮均为 API 36 x86_64、相同系统镜像指纹、1280×720，初始化日志均报告 Vulkan / Goldfish GFXStream (AMD Radeon RX 6800 XT)，来宾 Vulkan 驱动为 `ranchu`。两包内 27 个 `assets/` 文件逐字节相同，含 `ForwardOnce.mscene.bin`，其 SHA-256 为 `5439124110fa0d74c2049cc6358d22572d1cd73122c8fa4a562afad7b3f5a415`。
+
+| 同设备对照 | 探针退出码 | 实测结果 |
+| --- | --- | --- |
+| `c2aff3a` 旧包 | 1 | PID 2424 在首次 `frame_submit` 后 24 毫秒收到 SIGSEGV，栈为 `vulkan.ranchu.so` → `ResourceTracker::on_vkQueueSubmit+4509`，驱动 Build ID `0422ce88257255a4c74341ca8e2bf5f7`。仅 F0，进程退出，无应用首帧或恢复帧。 |
+| `1f0ac64` 修复包 | 0 | 通过 `frame_submit` 与 `frame_present`，2.297 秒观察到 Ready，首帧／恢复帧在应用焦点下平均亮度 21.808／27.232，F0／F1 按序各一次。Home 前、后台和恢复后均为 PID 2343，`surface_dropped`、`audio_paused`、`frame_restored` 均为 true，帧计数 67 → 68。Ready 报告 `AAudio` 和 `Rgba8UnormSrgb`。冷启动及恢复日志未见崩溃或 ANR。 |
+
+新证据根目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_05ec0ba6/host-vulkan-paired-recheck/`。旧包回执 `baseline/host-vulkan/receipt.json` 的 SHA-256 为 `68a7b8b20754fc703418c84faad97eece2e799fa9efc096e483a298cbaac121c`，修复包回执 `fixed/host-vulkan/receipt.json` 为 `ba5f19c75825c3cd459444241b54f3366ee22a309dc7493385caa58704d98147`。对应目录保留日志、焦点与原始帧，抓帧哈希已逐张核对，`baseline/probe.exit` 和 `fixed/probe.exit` 记录实际退出码。修复包重新执行 `apksigner verify --verbose --min-sdk-version 23` 和 `zipalign -c -P 16 -v 4` 均退出 0，详见 `fixed-apksigner.log`、`fixed-zipalign.log`，另核对了两份 ELF 各 4 个 `PT_LOAD` 段的 16 KiB 对齐及指纹。SwiftShader Vulkan、SwANGLE 和宿主 GLES 沿用上表同 SHA-256 的 QA 结果，旧轮原始证据仍保留。
+
+```powershell
+$shared = 'G:/work/github/MEgine'
+$artifacts = "$shared/tmp/docs-artifacts"
+$out = "$artifacts/task_05ec0ba6/host-vulkan-paired-recheck"
+python -B -u scripts/probe-android-first-frame.py "$artifacts/task_51e958a6-c2aff3a/android/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5674 --display-size 1280x720 --rotation 0 --out "$out/baseline" --mode host-vulkan
+$LASTEXITCODE
+python -B -u scripts/probe-android-first-frame.py "$artifacts/task_47bfc1f7/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$out/fixed" --mode host-vulkan
+$LASTEXITCODE
+```
+
 ## 待批次验证
 
 - SwiftShader Vulkan 在修复包上仍失败，复现时使用上述命令与 `--mode swiftshader-vulkan`。失败回执 SHA-256 `eb84c10b6d61c621e5ff4fdf3faa6739e0c27f25a8a89b0b3cbaffc130ffb1dd`，同目录保留 `native-threads.log` 和 `late-log.log`，继续定位首次交换链取帧。历史索引中的 12 份证据已再次核对，保留旧包 ranchu 首次提交崩溃、SwiftShader 停滞和宿主 GLES 首轮 ANR。
