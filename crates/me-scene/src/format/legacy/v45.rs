@@ -1,8 +1,8 @@
-//! Exact MSCENE45 writer layout with 2D rigid body interpolation and the original script slots.
+//! MSCENE45 layout with rigid body interpolation, before script priority and particle noise.
 
 use super::v22::ImageV22;
 use super::v11::SlotV11;
-use super::super::*;
+use super::{super::*, particle_v44::ParticleV44};
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
@@ -49,7 +49,7 @@ struct EntityV45 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleV44>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<SerializedUiToggle>,
@@ -113,7 +113,7 @@ pub(in crate::format) fn decode_bin_v45(payload: &[u8]) -> Result<SceneAsset, Sc
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
                 scripts: row.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
-                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
+                shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
                 hinge_joint_2d: row.hinge_joint_2d, skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d,
@@ -146,4 +146,48 @@ fn script_priority_migrates_v45_slots_and_keeps_interpolation() {
     assert_eq!(loaded.entities[0].rigid_body_2d, Some(body));
     assert_eq!(loaded.entities[0].ui_rect_mask_2d, Some(mask));
     assert_eq!(loaded.entities[0].ui_image, Some(super::v22::alpha_fixture_image().into()));
+}
+
+#[test]
+fn particle_noise_legacy_v44_and_current_roundtrip() {
+    use me_physics::RigidBodyInterpolation2D;
+    use me_vfx::{ParticleBurst, ParticleNoise2D, ParticleSeed, ParticleShape, ParticleSimulationSpace};
+
+    let particle = ParticleV44 {
+        duration: 1.0, looping: false, rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }],
+        shape: ParticleShape::Point, direction_degrees: [0.0; 2], start_speed: [1.0; 2], lifetime: [1.0; 2],
+        acceleration: [0.0, -8.0], seed: ParticleSeed::Fixed(1), simulation_space: ParticleSimulationSpace::World,
+        max_particles: 4, ..Default::default()
+    };
+    let witness44 = super::v44::particle_noise_witness(particle.clone());
+    let body = RigidBody2D { enabled: false, interpolation: RigidBodyInterpolation2D::Interpolate, ..Default::default() };
+    let scene45 = SceneV45 {
+        schema_version: 45, name: "Particle Noise and Interpolation Legacy".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV45 {
+            stable_id: 1, name: "Legacy45".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
+            rigid_body_2d: Some(body), particle_system_2d: Some(particle.clone()), ..Default::default()
+        }],
+    };
+    let mut witness45 = b"MSCENE45".to_vec();
+    witness45.extend_from_slice(&rkyv::to_bytes::<Error>(&scene45).unwrap());
+    let expected = SerializedParticleSystem2D::from(particle);
+    for (witness, expected_body) in [(&witness44, None), (&witness45, Some(body))] {
+        let mut current = decode_scene_bin(witness).unwrap();
+        assert_eq!(current.schema_version, SCENE_SCHEMA_VERSION);
+        let row = &mut current.entities[0];
+        assert_eq!(row.rigid_body_2d, expected_body);
+        let imported = row.particle_system_2d.as_mut().unwrap();
+        assert_eq!(*imported, expected);
+        assert_eq!(imported.noise, ParticleNoise2D::default());
+        imported.noise = ParticleNoise2D { enabled: true, strength: 16.0, frequency: 2.0, seed: u32::MAX };
+        let cooked = encode_scene_bin(&current).unwrap();
+        assert!(cooked.starts_with(super::super::binary::SCENE_BIN_MAGIC));
+        assert_eq!(decode_scene_bin(&cooked).unwrap(), current);
+        assert_eq!(decode_scene_ron(&ron::to_string(&current).unwrap()).unwrap(), current);
+    }
+    let partial: SerializedParticleSystem2D = ron::from_str("(noise:(seed:4294967295))").unwrap();
+    assert_eq!(partial.noise, ParticleNoise2D { seed: u32::MAX, ..Default::default() });
+    for (variable, witness) in [("ME_PARTICLE_NOISE_LEGACY_WITNESS", witness44), ("ME_PARTICLE_NOISE_INTERPOLATION_WITNESS", witness45)] {
+        if let Some(path) = std::env::var_os(variable) { std::fs::write(path, witness).unwrap(); }
+    }
 }
