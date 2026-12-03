@@ -118,8 +118,13 @@ fn tilemap_rejects_invalid_archives_before_writing_or_replacing_scene() {
     let mut invalid = scene;
     invalid.entities.iter_mut().find_map(|record| record.grid_2d.as_mut()).unwrap().cell_size = [0.0, 1.0];
     assert!(save_scene_bin(&path, &invalid).unwrap_err().to_string().contains("finite and positive"));
-    assert!(try_restore_scene_snapshot(&mut world, &invalid).is_err());
-    assert_eq!(world.entities().len(), original_count);
+    fs::write(&path, ron::to_string(&invalid).unwrap()).unwrap();
+    let recovered = load_scene_ron(&path).unwrap();
+    let grid = recovered.entities.iter().find(|record| record.grid_2d.is_some()).unwrap();
+    let layer = recovered.entities.iter().find(|record| record.tilemap.is_some()).unwrap();
+    let ids = try_restore_scene_snapshot(&mut world, &recovered).unwrap();
+    assert_eq!(world.get::<Grid2D>(ids[&grid.stable_id]).unwrap().cell_size, [0.0, 1.0]);
+    assert_eq!(world.get::<Tilemap>(ids[&layer.stable_id]).unwrap().occupied_count(), 3);
     fs::remove_file(path).unwrap();
 }
 
@@ -158,4 +163,27 @@ fn tilemap_frozen_v2_through_v8_migrate_to_missing_components() {
         let scene = load_scene_ron(&fixtures.join(format!("legacy-v{version}.ron"))).unwrap();
         assert!(scene.entities.iter().all(|record| record.tilemap.is_none() && record.grid_2d.is_none()));
     }
+}
+
+#[test]
+fn isometric_schema_round_trips_and_preserves_rectangular_ron_defaults() {
+    let mut scene = example_scene();
+    let legacy: SerializedGrid2D = ron::from_str("()").unwrap();
+    let explicit: SerializedGrid2D = ron::from_str("(layout: Rectangular)").unwrap();
+    assert_eq!(legacy, SerializedGrid2D::default());
+    assert_eq!(explicit, legacy);
+    assert_eq!(legacy.cell_size, [1.0, 1.0]);
+    let grid = scene.entities.iter_mut().find(|row| row.grid_2d.is_some()).unwrap();
+    let grid_id = grid.stable_id;
+    grid.grid_2d = Some(SerializedGrid2D { layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0] });
+    let bin = encode_scene_bin(&scene).unwrap();
+    assert!(bin.starts_with(b"MSCENE51"));
+    let reopened = binary::decode_scene_bin(&bin).unwrap();
+    assert_eq!(scene, reopened);
+    let reopened_ron: SceneAsset = ron::from_str(&ron::to_string(&scene).unwrap()).unwrap();
+    assert_eq!(scene, reopened_ron);
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &reopened).unwrap();
+    assert_eq!(world.get::<Grid2D>(ids[&grid_id]).unwrap().layout, me_ecs::tilemap::GridLayout2D::Isometric);
+    assert_eq!(layer(&mut scene).tilemap.as_ref().unwrap().chunks[0].cells[1].index, 255);
 }

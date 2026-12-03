@@ -9,6 +9,48 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod variants;
 
+#[test]
+fn isometric_cross_chunk_slope_keeps_unique_outline_and_authored_mode() {
+    let project = Project::new();
+    let (mut app, grid, layer, tile) = fixture(&project, TileColliderGeometryMode::MergedRects, (-17..=17).map(|x| [x, 0]));
+    *app.world.get_mut::<Grid2D>(grid).unwrap() = Grid2D { layout: GridLayout2D::Isometric, cell_size: [2.0, 1.0] };
+    app.world.entity_mut(layer).insert(ShadowCaster2D { shape: me_render::ShadowShape2D::TilemapSolidCells, ..Default::default() });
+    sync_bodies_and_colliders_2d(&mut app.world);
+
+    let computed = app.world.get::<ComputedTileColliderChunks2D>(layer).unwrap();
+    let expected = vec![vec![[-17.0, -8.5], [18.0, 9.0], [17.0, 9.5], [-18.0, -8.0]]];
+    assert_eq!(computed.chunks.keys().copied().collect::<Vec<_>>(), [[-2, 0]]);
+    assert_eq!(computed.chunks[&[-2, 0]].shape, TileChunkCollisionShape2D::Polylines(expected.clone()));
+    let revision = computed.chunks[&[-2, 0]].revision;
+    let outlines = solid_cell_outlines(&app.world, layer).unwrap();
+    assert_eq!(outlines.chunks()[&[-2, 0]].rings, expected);
+    assert!(app.world.get::<TilemapShadowOutlines2D>(layer).is_some());
+    assert_eq!(app.world.get::<TilemapCollider2D>(layer).unwrap().geometry_mode, TileColliderGeometryMode::MergedRects);
+    let hit = ray(&app, Vec2::new(0.0, 2.0), -Vec2::Y).unwrap();
+    assert_eq!(hit.0, layer);
+    assert!((hit.1.y - 1.0).abs() < 1.0e-4, "ray encountered an internal edge: {hit:?}");
+
+    // This tile only touches the slope at a shared vertex, across a negative chunk seam.
+    edit(&mut app, layer, [-18, 1], Some(tile));
+    sync_bodies_and_colliders_2d(&mut app.world);
+    let computed = app.world.get::<ComputedTileColliderChunks2D>(layer).unwrap();
+    let TileChunkCollisionShape2D::Polylines(rings) = &computed.chunks[&[-2, 0]].shape else { panic!("expected two rings") };
+    assert_eq!(rings.len(), 2);
+    assert!(rings.iter().all(|ring| ring.len() == 4 && signed_area(ring) > 0.0));
+    assert!(computed.chunks[&[-2, 0]].revision > revision);
+    let revision = computed.chunks[&[-2, 0]].revision;
+    app.world.get_mut::<TilemapCollider2D>(layer).unwrap().geometry_mode = TileColliderGeometryMode::OutlinePolylines;
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert_eq!(app.world.get::<ComputedTileColliderChunks2D>(layer).unwrap().chunks[&[-2, 0]].revision, revision);
+
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size = [0.0, 1.0];
+    sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(app.world.get::<ComputedTileColliderChunks2D>(layer).is_none());
+    assert!(solid_cell_outlines(&app.world, layer).is_none());
+    assert!(app.world.get::<TilemapShadowOutlines2D>(layer).is_none());
+    assert_eq!(app.world.get::<Tilemap>(layer).unwrap().occupied_count(), 36);
+}
+
 const RULE_TILE_PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 66, 255, 1, 15, 249, 3, 253, 133, 17, 153, 118, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
 
 struct Project(PathBuf);
@@ -278,20 +320,25 @@ fn replacing_a_tilemap_rechecks_equal_chunk_revisions() {
 }
 
 #[test]
-fn every_three_by_three_outline_keeps_exactly_the_exposed_edges() {
+fn isometric_and_rectangular_outlines_keep_exactly_the_exposed_edges() {
+    for layout in [GridLayout2D::Rectangular, GridLayout2D::Isometric] { check_three_by_three_outlines(layout); }
+}
+
+fn check_three_by_three_outlines(layout: GridLayout2D) {
     for pattern in 1u16..(1 << 9) {
         let cells: Vec<_> = (0..9).filter(|&index| pattern & (1 << index) != 0)
             .map(|index| CellCoord::new(index % 3, index / 3)).collect();
         let mut outlines = Outlines::default();
-        outlines.update(&cells, |cell| cells.contains(&cell));
-        let Some(rings) = outlines.rings([0, 0], [1.0; 2]) else { panic!("pattern {pattern}") };
+        outlines.update(&cells, layout, |cell| cells.contains(&cell));
+        let Some(rings) = outlines.lattice_rings([0, 0]) else { panic!("pattern {pattern}") };
         type Edge = ([i32; 2], [i32; 2]);
         let mut actual: HashSet<Edge> = HashSet::new();
         for ring in rings {
             assert!(ring.len() >= 4);
+            if layout == GridLayout2D::Isometric { assert_eq!(ring.iter().collect::<HashSet<_>>().len(), ring.len(), "pattern {pattern}"); }
             for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let [mut x, mut y] = a.map(|value| value as i32);
-                let [end_x, end_y] = b.map(|value| value as i32);
+                let [mut x, mut y] = *a;
+                let [end_x, end_y] = *b;
                 let [dx, dy] = [(end_x - x).signum(), (end_y - y).signum()];
                 assert_eq!(dx.abs() + dy.abs(), 1);
                 while [x, y] != [end_x, end_y] {

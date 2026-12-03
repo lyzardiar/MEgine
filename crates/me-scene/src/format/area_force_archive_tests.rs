@@ -39,7 +39,7 @@ fn area_force_v49_and_legacy_ron_decode_without_component() {
 }
 
 #[test]
-fn area_force_transaction_capture_copy_and_v50_roundtrip() {
+fn area_force_transaction_capture_copy_and_binary_roundtrip() {
     let scene = decode_scene_ron(FIXTURE).unwrap();
     let mut world = World::new();
     let ids = try_restore_scene_snapshot(&mut world, &scene).unwrap();
@@ -66,7 +66,7 @@ fn area_force_transaction_capture_copy_and_v50_roundtrip() {
     assert_eq!(play_snapshot.entities.iter().find(|row| row.stable_id == target.to_bits()).unwrap().area_directional_force_2d, Some(normalized));
     let document = capture_scene_document(&mut world, "Area force roundtrip");
     let archive = encode_scene_bin(&document).unwrap();
-    assert_eq!(&archive[..8], b"MSCENE50");
+    assert!(archive.starts_with(SCENE_BIN_MAGIC));
     let text = ron::to_string(&document).unwrap();
     for restored in [decode_scene_bin(&archive).unwrap(), decode_scene_ron(&text).unwrap()] {
         let mut copy = World::new();
