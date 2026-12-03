@@ -2,6 +2,7 @@
 
 mod authoring;
 mod brush;
+pub(super) mod topologies;
 mod widgets;
 
 use super::{Verification, VerifyResult, copy_fixture};

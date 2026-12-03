@@ -36,9 +36,17 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
     } else {
         for mode in Mode::ALL { add_mode(tree, row, state, mode, enabled, None); }
     }
-    let layer = if state.is_playing && !narrow { Some("Tile editing is available in Edit Mode".into()) } else { state.tile_brush.layer_name(app) };
-    if let Some(layer) = layer {
-        let name = kit::text_grow(tree, "SceneTileBrushRow::target", &layer, 12.0, pk::MUTED, FontKind::Sans);
+    if state.is_playing && !narrow {
+        let status = kit::text_grow(tree, "SceneTileBrushRow::status", crate::tile_palette::EDIT_ONLY, 12.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(row, status);
+    } else if let Some(layer) = state.tile_brush.target() {
+        let (tag, path) = crate::tile_palette::target_caption(&app.world, layer, true);
+        if let Some(color) = crate::tile_palette::topology_badge(tag) {
+            let badge = kit::text(tree, "SceneTileBrushRow::badge", tag, 12.0, color, FontKind::Sans, None);
+            tree.add_child(row, badge);
+        }
+        let label = if narrow { path.rsplit_once(" / ").map_or(path.as_str(), |(_, leaf)| leaf) } else { &path };
+        let name = kit::text_grow(tree, "SceneTileBrushRow::target", label, 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(row, name);
     }
     row
@@ -47,7 +55,7 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
 pub(crate) fn popup(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, w: f32, y: f32) {
     if !state.tile_brush.menu_open || !compact(app, w) || state.tile_brush.target_for(app, state).is_err() || state.is_playing { return; }
     let menu = tree.spawn("SceneTileBrushPopup", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(80.0),
+        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(100.0),
         direction: FlexDir::Column, pad: Some([3.0; 4]), gap: 2.0,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 4.0, fill_color: pk::FLOAT_BG, popup: true,
         ..Default::default()
@@ -73,7 +81,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     if let Some(mode) = name.strip_prefix(MODE_PREFIX).and_then(|label| Mode::ALL.into_iter().find(|mode| mode.label() == label)) {
         state.tile_brush.menu_open = false;
         use crate::tile_palette::TileTool;
-        let tool = match mode { Mode::Paint => TileTool::Paint, Mode::Erase => TileTool::Erase, Mode::Pick => TileTool::Pick };
+        let tool = match mode { Mode::Paint => TileTool::Paint, Mode::Erase => TileTool::Erase, Mode::Pick => TileTool::Pick, Mode::BoxFill => TileTool::BoxFill };
         crate::tile_palette::activate_tool(state, app, tool);
         return true;
     }

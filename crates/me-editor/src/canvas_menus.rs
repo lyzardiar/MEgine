@@ -12,10 +12,8 @@ use me_ui::icons::lucide as ic;
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
     let mut entries = vec![item("CreateSpriteBtn", Some(ic::IMAGE), "Sprite", ""),
         item_ex(crate::inspector_sprite_mask::CREATE, Some(crate::inspector_sprite_mask::ICON), "Sprite Mask", "", !playing, false),
-        submenu("go-tilemap", Some(ic::LAYOUT_GRID), "Tilemap", vec![
-            item_ex("Menu_CreateTilemap_Rect", None, "Rectangular", "", !playing, false),
-            item_ex("Menu_CreateTilemap_Iso", None, "Isometric", "", !playing, false),
-        ])];
+        item_ex("CreateTilemapBtn", Some(ic::LAYOUT_GRID), "Create Tilemap", "", !playing, false),
+        submenu("TilemapLayout", Some(ic::LAYOUT_GRID), "Tilemap", if playing { Vec::new() } else { crate::tile_palette::creation_entries(false) })];
     entries.push(crate::particle_2d_ops::creation_entry(playing));
     entries.extend(crate::physics_2d::creation_entries(playing));
     entries.push(item("Create_ShadowCaster2D", Some(ic::SQUARE), "Shadow Caster 2D", ""));

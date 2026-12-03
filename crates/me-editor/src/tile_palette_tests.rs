@@ -1,7 +1,7 @@
 //! Offscreen controls and authoring checks. These tests only compute layout and route input.
 
 use super::*;
-use crate::{controls::EditorInputController, keyboard::EditorKeyInput, theme_ext::pk};
+use crate::{controls::EditorInputController, keyboard::EditorKeyInput, state::ViewportTab, theme_ext::pk};
 use me_asset::{AssetMeta, ImporterKind, SpriteKey, SpriteMode, SpriteSlice, TileAsset};
 use me_scene::TransactionLog;
 use me_ui::{UiRect, WidgetKind};
@@ -63,13 +63,19 @@ fn source(state: &mut EditorState) -> (PathBuf, me_base::AssetGuid) {
 
 #[path = "tile_palette_tests/variants.rs"]
 mod variants;
+#[path = "tile_palette_tests/isometric.rs"]
+mod isometric;
 
 #[test]
 fn tilemap_isometric_creation_and_grid_inspector() {
     use crate::inspector_tilemap as inspector;
     use me_ecs::tilemap::CellCoord;
     let (_project, mut state, mut app) = editor();
-    assert!(command("Menu_CreateTilemap_Iso", &mut state, &mut app));
+    let mut input = EditorInputController::default();
+    for name in ["Menu_GameObject", "MenuSub_go-2d", "MenuNestedSub_TilemapLayout", ISO] {
+        let workspace = crate::workspace::layout_published_workspace(&mut app, &state, 1024.0, 720.0);
+        click(&mut input, &workspace, name, &mut state, &mut app);
+    }
     let layer = state.selected.unwrap();
     let grid = app.world.get::<ParentEntity>(layer).unwrap().0;
     let settings = Grid2D { layout: GridLayout2D::Isometric, cell_size: [1.0, 0.5] };
@@ -100,7 +106,6 @@ fn tilemap_isometric_creation_and_grid_inspector() {
         assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
     }
     assert!(inspector::command("TileGridLayoutPickBtn", &mut state, &mut app));
-    let mut input = EditorInputController::default();
     key(&mut input, KeyCode::ArrowUp, ModifiersState::empty(), &mut state, &mut app);
     key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
     assert_eq!(app.world.get::<Grid2D>(grid), Some(&Grid2D { layout: GridLayout2D::Rectangular, ..settings }));
@@ -296,9 +301,11 @@ fn tile_palette_geometry_focus_and_hit_routing() {
         let search = rect(&tree, "TilePaletteSearch");
         let list = rect(&tree, &tile);
         assert_eq!(paint.y == target.y, width >= 420.0);
-        assert!(search.y > paint.y && target.x + target.width <= add.x);
+        assert!(search.y > paint.y);
+        if width < 260.0 { assert!(target.y + target.height <= add.y && add.y + add.height <= paint.y); }
+        else { assert!(target.x + target.width <= add.x); }
         assert_eq!(list.height, if width >= 420.0 { 50.0 } else { 22.0 });
-        for bounds in [target, add, paint, search, list] { assert!(bounds.x >= 0.0 && bounds.x + bounds.width <= width); }
+        for bounds in [target, add, paint, search, list] { assert!(bounds.width >= 20.0 && bounds.x >= 0.0 && bounds.x + bounds.width <= width); }
         click(&mut input, &tree, "TilePaletteTarget::icon", &mut state, &mut app);
         assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
         state.close_menus();

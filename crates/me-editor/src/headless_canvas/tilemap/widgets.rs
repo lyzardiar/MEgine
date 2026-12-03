@@ -22,7 +22,7 @@ impl Replay {
     pub(super) fn create_layer(&mut self) {
         self.click("Menu_GameObject");
         self.click("MenuSub_go-2d");
-        self.click("MenuNestedSub_go-tilemap");
+        self.click("MenuNestedSub_TilemapLayout");
         self.click("Menu_CreateTilemap_Rect");
     }
 
