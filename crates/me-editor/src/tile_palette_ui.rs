@@ -174,7 +174,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let w = (w - 2.0 * PAD).max(1.0);
     let mut flow = Flow { tree, state, body, width: w, y: PAD, layout: FocusLayout { height: h, columns: if w + 2.0 * PAD >= 420.0 { ((w + GAP) / 100.0).floor() as usize } else { 1 }, ..Default::default() } };
     let wide = w + 2.0 * PAD >= 420.0;
-    let add_layer = palette.group.get().is_some_and(|grid| usable_grid(&app.world, grid));
+    let add_layer = palette.group.get().is_some_and(|grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok());
     let new_layer_label = if add_layer { "+ Layer" } else { "Create Tilemap" };
     let new_layer_w = if add_layer { 58.0 } else { 92.0 };
     let tool_w = [55.0, 56.0, 51.0];

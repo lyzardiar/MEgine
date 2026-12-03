@@ -14,7 +14,7 @@ mod tests;
 
 use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab}};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform, tilemap::{Grid2D, TileRef, Tilemap}};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform, tilemap::{Grid2D, GridLayout2D, TileRef, Tilemap}};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 use std::cell::{Cell, RefCell};
 use winit::keyboard::KeyCode;
@@ -260,10 +260,6 @@ pub(crate) fn unit_trs(local: &LocalTransform) -> bool {
     local.translation == [0.0; 3] && local.scale == [1.0; 3] && (local.rotation == [0.0, 0.0, 0.0, 1.0] || local.rotation == [0.0, 0.0, 0.0, -1.0])
 }
 
-fn usable_grid(world: &World, entity: Entity) -> bool {
-    world.get::<Grid2D>(entity).is_some() && ancestors_active(world, entity) && grid_problem(world, entity).is_none()
-}
-
 pub(crate) fn grid_problem(world: &World, entity: Entity) -> Option<LayerProblem> {
     let grid = world.get::<Grid2D>(entity)?;
     let matrix = world.get::<WorldTransform>(entity).map(WorldTransform::to_mat4)
@@ -321,10 +317,9 @@ fn select_layer(state: &mut EditorState, app: &App, layer: Entity) {
     state.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
 }
 
-fn create_layer(state: &mut EditorState, app: &mut App, grid: Option<Entity>) {
+fn create_layer(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) {
     if state.is_playing { return; }
-    let grid = grid.filter(|&entity| usable_grid(&app.world, entity));
-    let Some(layer) = crate::inspector_tilemap::spawn(state, app, grid) else { return };
+    let Some(layer) = crate::inspector_tilemap::spawn_with_layout(state, app, grid, layout) else { return };
     state.tile_palette.deactivate();
     select_layer(state, app, layer);
     state.scene_is_2d = true;
@@ -394,8 +389,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if assets::folder_command(state, name) { return true; }
     match name {
         "Win_TilePalette" => open(state),
-        "CreateTilemapBtn" => create_layer(state, app, state.selected),
-        "TilePaletteCreate" => create_layer(state, app, state.tile_palette.group.get()),
+        "CreateTilemapBtn" | "Menu_CreateTilemap_Rect" => create_layer(state, app, state.selected, GridLayout2D::Rectangular),
+        "Menu_CreateTilemap_Iso" => create_layer(state, app, state.selected, GridLayout2D::Isometric),
+        "TilePaletteCreate" => create_layer(state, app, state.tile_palette.group.get(), GridLayout2D::Rectangular),
         "TilePaletteTarget" | "TileTargetNext" | "TileTargetPrevious" => {
             if state.is_playing { return true; }
             state.tile_palette.layer_page = match name {

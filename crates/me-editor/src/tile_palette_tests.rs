@@ -65,6 +65,82 @@ fn source(state: &mut EditorState) -> (PathBuf, me_base::AssetGuid) {
 mod variants;
 
 #[test]
+fn tilemap_isometric_creation_and_grid_inspector() {
+    use crate::inspector_tilemap as inspector;
+    use me_ecs::tilemap::CellCoord;
+    let (_project, mut state, mut app) = editor();
+    assert!(command("Menu_CreateTilemap_Iso", &mut state, &mut app));
+    let layer = state.selected.unwrap();
+    let grid = app.world.get::<ParentEntity>(layer).unwrap().0;
+    let settings = Grid2D { layout: GridLayout2D::Isometric, cell_size: [1.0, 0.5] };
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&settings));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert!(state.scene_is_2d && state.dock.is_tab_active(ID) && state.focus_panel == FocusPanel::Scene);
+
+    assert!(command("Menu_CreateTilemap_Rect", &mut state, &mut app));
+    let added = state.selected.unwrap();
+    assert_eq!(app.world.get::<ParentEntity>(added), Some(&ParentEntity(grid)));
+    assert_eq!(app.world.get::<LocalTransform>(added), Some(&LocalTransform::IDENTITY));
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&settings));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Add Tilemap Layer"));
+    assert!(app.world.get_entity(added).is_err());
+
+    let cell = CellCoord::new(-17, 16);
+    let tile = TileRef { tile_guid: me_base::AssetGuid::from_hash(b"grid inspector tile"), tile_path: String::new() };
+    app.world.get_mut::<Tilemap>(layer).unwrap().set_tile(cell, Some(tile.clone())).unwrap();
+    let revision = app.world.get::<Tilemap>(layer).unwrap().chunk([-2, 1]).unwrap().revision();
+    state.select_entity(Some(grid), &app);
+    for draft in ["", "abc", "0.0001", "NaN", "inf", "-2"] {
+        state.scene_dirty = false;
+        assert!(inspector::command("CanvasEdit_TileGridCellX", &mut state, &mut app));
+        state.numeric_draft = draft.into();
+        assert!(inspector::commit_field(&mut state, &mut app));
+        assert_eq!(app.world.get::<Grid2D>(grid), Some(&settings));
+        assert!(!state.scene_dirty);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    }
+    assert!(inspector::command("TileGridLayoutPickBtn", &mut state, &mut app));
+    let mut input = EditorInputController::default();
+    key(&mut input, KeyCode::ArrowUp, ModifiersState::empty(), &mut state, &mut app);
+    key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&Grid2D { layout: GridLayout2D::Rectangular, ..settings }));
+    assert!(inspector::command("TileGridApplyPresetBtn", &mut state, &mut app));
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&Grid2D::default()));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Grid Preset"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Set Grid Layout"));
+
+    app.world.get_mut::<Grid2D>(grid).unwrap().cell_size = [0.0, -1.0];
+    let mut tree = UiTree::new();
+    let root = crate::inspector_panel::build_inspector(&mut tree, &app, &state, 200.0, 720.0);
+    tree.set_root(root);
+    tree.compute_layout(200.0, 720.0);
+    let controls = ["TileGridLayoutPickBtn", "CanvasEdit_TileGridCellX", "CanvasEdit_TileGridCellY", "TileGridApplyPresetBtn", "TileGridRepairPresetBtn"];
+    let boxes = controls.map(|id| rect(&tree, id));
+    for r in boxes {
+        assert!(r.width >= 20.0 && r.x >= 0.0 && r.x + r.width <= 200.1, "{r:?}");
+    }
+    assert!(boxes.windows(2).all(|pair| pair[0].y + pair[0].height <= pair[1].y));
+    assert!(has_text(&tree, "Diag W") && has_text(&tree, "1 occupied cells"));
+    assert!(inspector::command("TileGridRepairPresetBtn", &mut state, &mut app));
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&settings));
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Grid2D>(grid).unwrap().cell_size, [0.0, -1.0]);
+    state.redo(&mut app).unwrap();
+    let workspace = crate::workspace::layout_published_workspace(&mut app, &state, 1024.0, 720.0);
+    {
+        let fields = state.canvas_tab_order.borrow();
+        let ordered: Vec<_> = fields.1.iter().map(|(id, _)| id.as_str()).filter(|id| id.starts_with("TileGrid")).collect();
+        assert_eq!(ordered, ["TileGridLayoutPickBtn", "TileGridCellX", "TileGridCellY"]);
+    }
+    assert!(crate::workspace::find_rect(&workspace, "TileGridRepairPresetBtn").is_none());
+    let map = app.world.get::<Tilemap>(layer).unwrap();
+    assert_eq!((map.tile_at(cell), map.chunk([-2, 1]).unwrap().revision()), (Some(&tile), revision));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Grid Preset"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Create Grid and Tilemap"));
+    assert!(app.world.get_entity(grid).is_err() && app.world.get_entity(layer).is_err());
+}
+
+#[test]
 fn tile_palette_creation_and_repair_use_one_transaction_each() {
     let (_project, mut state, mut app) = editor();
     assert!(command("CreateTilemapBtn", &mut state, &mut app));
