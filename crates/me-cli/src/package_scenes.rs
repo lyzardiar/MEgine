@@ -113,7 +113,8 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
         } else if kind.is_file() && !is_loose_font(&path) && ![".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
-            ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta"]
+            ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
+            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))
         {
             fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;

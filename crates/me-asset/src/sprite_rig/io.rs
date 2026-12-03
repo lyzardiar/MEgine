@@ -73,8 +73,8 @@ impl SpriteRig2DAsset {
     pub fn load(path: &Path) -> Result<Self, SpriteRigError> {
         let mut asset = Self::read_draft(path)?;
         asset.validate_structure()?;
-        let sums = asset.checked_weight_sums(true, true)?;
-        asset.apply_weight_sums(sums);
+        let sums = asset.mesh.checked_weight_sums(&asset.skeleton, true, true)?;
+        asset.mesh.apply_weight_sums(sums);
         Ok(asset)
     }
 

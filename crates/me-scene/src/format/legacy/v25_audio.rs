@@ -61,7 +61,7 @@ struct EntityAudioV25 {
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     audio_source: Option<SerializedAudioSource>,
     audio_listener: Option<SerializedAudioListener>,
@@ -86,7 +86,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 audio layout".into())); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(),
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None, shared_sprite_skeleton_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -142,7 +142,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d,
+            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
             camera_follow_2d: row.camera_follow_2d,
             rigid_body_3d: None,
             collider_3d: None,

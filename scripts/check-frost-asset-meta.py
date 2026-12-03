@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'prefab': 'Prefab', 'font': 'Font'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -29,6 +29,10 @@ def asset_kind(relative):
         name = path.name.lower()
         if name.endswith('.spriterig.ron'):
             return 'sprite-rig'
+        if name.endswith('.spriteskeleton.ron'):
+            return 'sprite-skeleton'
+        if name.endswith('.spriteparts.ron'):
+            return 'sprite-parts'
         if name.endswith('.ruletile.ron'):
             return 'rule-tile'
         if name.endswith('.ruletilevariant.ron'):

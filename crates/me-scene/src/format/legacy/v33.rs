@@ -199,7 +199,7 @@ struct EntityV34<T, P, L, C, S, M> {
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
@@ -303,7 +303,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(|row| {
             let (ui_text_links, sprite_mask_2d, camera_stack_2d) = tail(row.ui_text_links, row.sprite_mask_2d);
-            EntityRecord { trail_renderer_2d: None, sorting_group: None,
+            EntityRecord { trail_renderer_2d: None, sorting_group: None, shared_sprite_skeleton_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,
@@ -355,7 +355,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d,
+            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
             camera_follow_2d: row.camera_follow_2d,
             rigid_body_3d: row.rigid_body_3d,
             collider_3d: row.collider_3d,

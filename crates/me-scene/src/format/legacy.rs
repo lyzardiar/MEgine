@@ -85,6 +85,23 @@ pub(super) use v44::decode_bin_v44;
 mod v45;
 pub(super) use v45::decode_bin_v45;
 mod v46;
+#[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
+struct SpriteSkinV49 {
+    enabled: bool,
+    rig_guid: Option<me_base::AssetGuid>,
+    rig_path: String,
+}
+
+impl From<SpriteSkinV49> for super::SerializedSpriteSkin2D {
+    fn from(skin: SpriteSkinV49) -> Self {
+        Self { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path, shared_member: None }
+    }
+}
+
+mod v49;
+pub(super) use v49::decode_bin_v49;
+
 mod v48;
 pub(super) use v48::decode_bin_v48;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
@@ -145,7 +162,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(),
-        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, sorting_group: None,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, sorting_group: None, shared_sprite_skeleton_2d: None,
             stable_id: entity.stable_id,
             name: entity.name,
             tag: entity.tag,

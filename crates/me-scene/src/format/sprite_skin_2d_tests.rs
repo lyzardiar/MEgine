@@ -11,7 +11,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn skin(value: u8, enabled: bool, path: &str) -> SerializedSpriteSkin2D {
-    SerializedSpriteSkin2D { enabled, rig_guid: Some(AssetGuid([value; 16])), rig_path: path.into() }
+    SerializedSpriteSkin2D { enabled, rig_guid: Some(AssetGuid([value; 16])), rig_path: path.into(), shared_member: None }
 }
 
 fn binding(world: &World, entity: Entity) -> Option<SerializedSpriteSkin2D> {
@@ -238,4 +238,28 @@ fn sprite_skin_2d_renderer_repairs_are_atomic_and_reversible() {
     assert_eq!(binding(&world, entity), Some(authored));
     log.undo(&mut world).unwrap();
     assert_eq!(world.get::<SpriteRenderer>(entity), Some(&tiled));
+}
+
+#[test]
+fn sprite_skin_2d_shared_fields_roundtrip_and_restore_scene_record_ids() {
+    let old = load_scene_ron(&fixture("sprite_skin_v18.ron")).unwrap();
+    assert!(old.entities.iter().all(|row| row.shared_sprite_skeleton_2d.is_none()));
+    let mut world = World::new();
+    let entities = restore_scene_snapshot(&mut world, &old);
+    let root = SharedSpriteSkeleton2D { library_guid: AssetGuid([17; 16]), library_path: "assets/Arm.spriteparts.ron".into() };
+    let member = me_render::SpritePartMember2D { group_root_id: 11, category_id: 20, part_id: 202 };
+    world.entity_mut(entities[&11]).insert(root.clone());
+    world.entity_mut(entities[&33]).insert(SpriteSkin2D { shared_member: Some(member), ..Default::default() });
+    let scene = capture_scene_document(&mut world, "Shared");
+    let ron = ron::to_string(&scene).unwrap();
+    let from_ron = upgrade_scene(ron::from_str(&ron).unwrap()).unwrap();
+    let bin = encode_scene_bin(&from_ron).unwrap();
+    assert!(bin.starts_with(b"MSCENE50"));
+    let from_bin = super::binary::decode_scene_bin(&bin).unwrap();
+    assert_eq!(from_bin, from_ron);
+    let mut reopened = World::new();
+    let ids = restore_scene_snapshot(&mut reopened, &from_bin);
+    assert_eq!(reopened.get::<SharedSpriteSkeleton2D>(ids[&11]), Some(&root));
+    assert_eq!(binding(&reopened, ids[&33]).unwrap().shared_member, Some(member));
+    assert_eq!(scene_record_id(&reopened, ids[&11]), Some(member.group_root_id));
 }

@@ -25,7 +25,7 @@ use rkyv::{Archive, Deserialize};
 pub(super) struct SpriteSkinV21 { enabled: bool, rig_guid: Option<AssetGuid>, rig_path: String }
 
 impl From<SpriteSkinV21> for SerializedSpriteSkin2D {
-    fn from(old: SpriteSkinV21) -> Self { Self { enabled: old.enabled, rig_guid: old.rig_guid, rig_path: old.rig_path } }
+    fn from(old: SpriteSkinV21) -> Self { Self { enabled: old.enabled, rig_guid: old.rig_guid, rig_path: old.rig_path, shared_member: None } }
 }
 
 #[derive(Archive, Deserialize)]
@@ -82,7 +82,7 @@ impl From<EntityV21> for EntityRecord {
     fn from(entity: EntityV21) -> Self {
         Self {
             trail_renderer_2d: None,
-            sorting_group: None,
+            sorting_group: None, shared_sprite_skeleton_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
