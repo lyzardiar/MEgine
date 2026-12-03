@@ -28,23 +28,24 @@ const SPRITE: &str = "assets/canvas-image-fill/textures/quad_gauge.png";
 const SPRITE_META: &str = "assets/canvas-image-fill/textures/quad_gauge.png.meta";
 const RAYCAST: &str = "UiImgRaycastToggle";
 
-pub(crate) fn verify(output: &Path) -> VerifyResult {
+pub(crate) fn verify(output: &Path, capture: bool) -> VerifyResult {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new().name("canvas-image-alpha-hit-authoring".into()).stack_size(8 * 1024 * 1024);
-        let result = worker.spawn_scoped(scope, || verify_replay(output).map_err(|err| err.to_string()))?.join().map_err(|_| "Image Alpha authoring worker panicked")?;
+        let result = worker.spawn_scoped(scope, || verify_replay(output, capture).map_err(|err| err.to_string()))?.join().map_err(|_| "Image Alpha authoring worker panicked")?;
         result.map_err(Into::into)
     })
 }
 
-fn verify_replay(output: &Path) -> VerifyResult {
+fn verify_replay(output: &Path, capture: bool) -> VerifyResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let mut checks = Vec::new();
-    let result = catch_unwind(AssertUnwindSafe(|| replay(&output, &mut checks))).unwrap_or_else(|error| {
+    let mut frames = Vec::new();
+    let result = catch_unwind(AssertUnwindSafe(|| replay(&output, &mut checks, capture.then_some(&mut frames)))).unwrap_or_else(|error| {
         let reason = error.downcast_ref::<String>().map(String::as_str).or_else(|| error.downcast_ref::<&str>().copied()).unwrap_or("authoring assertion failed");
         Err(reason.to_owned().into())
     });
-    let bytes = serde_json::to_vec_pretty(&json!({ "case": "AH-07", "window": WINDOW, "inspector_target_px": 200, "checks": checks,
+    let bytes = serde_json::to_vec_pretty(&json!({ "case": "AH-07", "window": WINDOW, "inspector_target_px": 200, "checks": checks, "frames": frames,
         "exit_code": u8::from(result.is_err()), "error": result.as_ref().err().map(ToString::to_string) }))?;
     let report = output.join("editor-authoring-report.json");
     fs::write(&report, &bytes)?;
@@ -76,9 +77,13 @@ fn fixture(project: &Path) -> Result<Verification, Box<dyn std::error::Error>> {
     Ok(editor)
 }
 
-fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
+fn replay(output: &Path, checks: &mut Vec<Value>, mut frames: Option<&mut Vec<Value>>) -> VerifyResult {
     let project = output.join(format!("project-{}", std::process::id()));
     let mut editor = fixture(&project)?;
+    let mut capture = |editor: &mut Verification, step, control| -> VerifyResult {
+        if let Some(frames) = frames.as_deref_mut() { frames.push(capture_inspector(editor, output, step, control)?); }
+        Ok(())
+    };
     let owner = select(&mut editor, IMAGE);
     let link = editor.app.world.get::<PrefabInstanceNode>(owner).unwrap();
     assert_eq!(link.instance_root, owner, "fixture Prefab root must resolve after reopening");
@@ -92,6 +97,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert!(rect(&tree, RAYCAST).y < rect(&tree, &format!("{PICK}Row::lbl")).y);
     assert!(rect(&tree, &format!("{PICK}Row::lbl")).y < rect(&tree, PICK).y);
     assert_eq!(label(&tree, &format!("{PICK}::lbl")), "Rectangle");
+    capture(&mut editor, "rectangle", PICK)?;
     click(&mut editor, PICK);
     let tree = editor.tree();
     for index in [0, 1] { assert_clickable(&tree, &option(PICK, index)); }
@@ -105,6 +111,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert_eq!(label(&tree, &format!("{PICK}::lbl")), "Sprite Alpha");
     assert!(rect(&tree, "UiImgAlphaThresholdRow::lbl").y < rect(&tree, NUMBER).y);
     checks.push(json!({ "step": "keyboard_enable", "shape": bounds(rect(&tree, PICK)), "threshold": bounds(rect(&tree, NUMBER)), "width": rect(&tree, "InspectorBody").width, "undo_delta": 1 }));
+    capture(&mut editor, "keyboard_enable", NUMBER)?;
     pick(&mut editor, PICK, 1);
     expect(&editor, owner, Some(DEFAULT_THRESHOLD), base + 1);
 
@@ -132,6 +139,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
         expect(&editor, owner, Some(0.625), base + 2);
         assert!(find_rect(&editor.tree(), RANGE_ERROR).is_some(), "invalid draft {invalid}");
         reveal(&mut editor, RANGE_ERROR);
+        if invalid == "NaN" { capture(&mut editor, "invalid_threshold", RANGE_ERROR)?; }
         tap(&mut editor, KeyCode::Escape);
         assert!(find_rect(&editor.tree(), RANGE_ERROR).is_none());
     }
@@ -149,10 +157,12 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     reveal(&mut editor, RAYCAST);
     click(&mut editor, RAYCAST);
     locked(&mut editor, owner, base + 4, "Raycast Target");
+    capture(&mut editor, "raycast_locked", LOCK_REASON)?;
     reveal(&mut editor, RAYCAST);
     click(&mut editor, RAYCAST);
     pick(&mut editor, DRAW_MODE, 3);
     locked(&mut editor, owner, base + 6, "Filled");
+    capture(&mut editor, "filled_locked", LOCK_REASON)?;
     pick(&mut editor, DRAW_MODE, 0);
     expect(&editor, owner, Some(0.0), base + 7);
     checks.push(json!({ "step": "locks", "raycast_off": true, "filled": true, "retained_threshold": 0.0 }));
@@ -161,6 +171,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert!(CanvasMaskAssets::image_alpha(&editor.app.world, image(&editor, owner)).is_err());
     assert!(editor.app.world.resource::<CanvasRuntime>().frame().image_alpha_source(owner).is_some_and(|source| source.is_err()));
     assert!(find_rect(&editor.tree(), SOURCE_WARNING).is_some());
+    capture(&mut editor, "source_missing", SOURCE_WARNING)?;
     fs::create_dir_all(project.join(SPRITE).parent().unwrap())?;
     for path in [SPRITE, SPRITE_META] { fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path), project.join(path))?; }
     sync(&mut editor);
@@ -168,6 +179,7 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert!(find_rect(&editor.tree(), SOURCE_WARNING).is_none());
     expect(&editor, owner, Some(0.0), base + 7);
     checks.push(json!({ "step": "sprite_recovery", "missing_warning": true, "warning_cleared": true, "undo_delta": 0 }));
+    capture(&mut editor, "sprite_recovery", NUMBER)?;
 
     pick(&mut editor, PICK, 0);
     expect(&editor, owner, None, base + 8);
@@ -192,6 +204,20 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     assert!(editor.app.world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields.contains(OVERRIDE));
     checks.push(json!({ "step": "prefab_revert_save_reopen", "field": OVERRIDE, "restored_none": true, "saved_threshold": 0.0 }));
     Ok(())
+}
+
+fn capture_inspector(editor: &mut Verification, output: &Path, step: &str, control: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    reveal(editor, control);
+    let tree = editor.tree();
+    let body = rect(&tree, "InspectorBody");
+    let field = rect(&tree, control);
+    assert!((200.0..=201.0).contains(&body.width), "AH-07 Inspector width {}", body.width);
+    assert!(field.y >= body.y && field.y + field.height <= body.y + body.height, "AH-07 {control} is vertically clipped");
+    let file = format!("AH-07-{step}.png");
+    let path = output.join(&file);
+    let frame = editor.capture_tree(&tree, None, &path)?;
+    Ok(json!({"step": step, "png": file, "size": [frame.width(), frame.height()], "inspector_xywh": bounds(body),
+        "control_xywh": bounds(field), "blake3": me_ui_bridge::canvas_alpha_hit_replay::fingerprint(&path)?}))
 }
 
 fn sync(editor: &mut Verification) {
@@ -253,5 +279,5 @@ fn pick(editor: &mut Verification, id: &str, index: usize) {
 #[ignore = "native Editor replay with a headless GPU"]
 fn actual_input() {
     let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_835bc6c6");
-    verify(&output).unwrap();
+    verify(&output, false).unwrap();
 }
