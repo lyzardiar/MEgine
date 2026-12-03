@@ -3,6 +3,7 @@
 mod archive;
 mod author;
 mod input;
+mod shared;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, sha256, write_json};
 use crate::headless_polygon_collider_2d::replay::Editor;
@@ -41,7 +42,7 @@ fn verify(path: &Path, capture: bool) -> Result {
     fs::write(&fixture, author::fixture()).map_err(message)?;
     fs::copy(&fixture, project.join("assets/author.mscene.ron")).map_err(message)?;
     let mut fixtures = vec![fixture.clone()];
-    fixtures.extend(archive::install(&project)?);
+    fixtures.extend(shared::install(&project)?);
 
     let mut cases = Vec::new();
     let setup = (|| -> Result {
