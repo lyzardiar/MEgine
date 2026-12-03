@@ -8,3 +8,11 @@
 - PN-01～04：两端报告均零错误，固定 10、混合节奏 6、Legacy44 6、Legacy45 6 帧四组逐项完全一致。PN-05：Editor 验证预览、编辑、保存与 Play/Stop 事务退出 0；`editor-final/preview-f3.png` SHA256 `90aaf7d83dd0c3459338e5ee26d09e164c992987a095fd1a011693f676e40520`。报告 Editor SHA256 `f7c0e951b3f4393d240123f3d9f99ed99010ad6a534b848e8bf6e40b12dece71`，Player `215255d2a882bd9f887c74af75e3fc919066a0781e558ad2951b82ff145ec236`。
 - 回归：`cargo test --locked --offline -q -p me-vfx --lib --message-format=short` 退出 0，41 通过；候选 Editor `--nographics --verify-particles-2d <证据>/base` 退出 0，8 通过；`--verify-particles-2d-collision <证据>/collision` 退出 0。`--verify-particles-2d-subemitters <证据>/subemitters.json --project assets/particles-2d-subemitters --scene scenes/SameTick.mscene.ron --frames 5` 退出 0，生成 F0～F5 报告。
 - 未完成：子发射器其余场景及 SameTick 报告独立真值对账未执行，完整跨包回归尚不能签收；task_3291335a 指定候选与本候选的统一交接尚需统筹确认。PN-05 视觉走查由 task_939f11e9 使用同一 Editor 和上述截图继续。
+
+## 子发射器返工补验（固定 5651798）
+
+- `git fetch origin rewrite/v2` 后远端为 `73058dff141181aeb5eb09beace7d312808235fb`；与 5651798 相比有刚体插值相关源码变化，本次维持原粒子验收的同一候选，不能把结果冒充为最新主干构建。复算 Editor、Player 和 Cargo.lock 均与候选清单匹配；未重复构建。
+- `python -B assets/particles-2d-subemitters/fixture.py --check` 与 `--stage tmp/docs-artifacts/particles-2d-noise/task_eeebe6b2/variants` 均退出 0。truth.json SHA256 `8a59c348bbd6df26c50b9383c7d294523661ee571ee735931beebf05c282aab1`。
+- `python -B tmp/docs-artifacts/particles-2d-noise/task_eeebe6b2/run-subemitters.py`：14 个静态用例，每例同一候选 Editor／Player 各两轮，56 次均退出 0；确切命令、退出码、日志及 JSON 在 `subemitter-matrix/runs.json` 及同目录。包括 SE-01/fallback、SE-02/reordered、SE-03 基础与三预算、SE-04 基础/missing/self、SE-05 LocalPose/boundaries/query-zero。
+- `python -B tmp/docs-artifacts/particles-2d-noise/task_eeebe6b2/compare-subemitters.py`：56/56 报告所有真值帧的请求／出生顺序、种子、序号、计数、丢弃／拒绝原因精确一致，世界坐标逐分量误差不超过 1e-4。缺帧、调序、种子篡改和坐标超差四种反例均被检出。`check-subemitter-checkpoints.py` 对 104 个可观测父粒子、碰撞和普通出生检查断言通过。结果分别见 `subemitter-matrix/comparison.json`、`checkpoints.json`。
+- **未实现的验收能力，需程序修复**：Editor 的 `crates/me-editor/src/headless_particles_2d/subemitters.rs:21`、`:66` 仅支持连续推进；Player `crates/me-player/src/args.rs:414` 禁止输入。因此 SE-04 动态删除／恢复、SE-05 中途 Stop／disable 和 SE-06 预览恢复无法按真值执行。`crates/me-scene/src/particle_subemitter_evidence.rs:41` 的现有报告缺少局部粒子位置及按槽去重告警计数；SE-05 局部坐标、SE-04 missing/self 告警计数无法对账。旧版 BIN 的子发射器专项对照未运行。VFX 单测通过不能替代这些双端会话断言。请补齐无头动作入口和报告字段后重跑上述项；本次不签收完整跨包回归。
