@@ -1,46 +1,67 @@
 # task_01d80a6e 静态网格 LODGroup 冻结 Editor 离屏走查
 
-## 返工复审
+## 冻结 Release 视觉签收
 
-修复后的 **Debug 离屏走查通过，Windows x64 Release 复验未执行**。本工作树含 `d924e221e6da1c5a388b91d1df7e7bc0e4521b4e`，参考球、同帧 HUD 和 Inspector 首帧摘要修复均已合入。LOD 专项 QA 清单 `ac50294`、`c9ed044` 均早于修复。复审时共享候选目录中含修复的 `16b8845` 只有构建日志，未生成冻结清单与双端产物。请 `task_23766bd4`／`task_2fbc22e6` 交接包含上述合入提交的 Windows x64 Release `ld-candidate`，附源码提交、实际构建退出码、冻结二进制和 SHA-256、夹具指纹。交接后直接执行下方离屏复跑。
+Windows x64 Release **LD-01、LD-04、LD-05、LD-07 的 Editor 离屏视觉走查通过**。按功能规格 §3～5 和配套 UE 规格，用 QA 交接的同一冻结 Editor、夹具和 14 样本 `presentation` 计划重新抓帧。本次签收限于指定 Release Editor 和下表范围。Player 与双端 Draw 对照复用 `task_2fbc22e6` 已签收的同候选回执。
 
-| 范围 | 修复后 Debug 复审结果 |
+| 范围 | Release 实测结果 |
 | --- | --- |
-| LD-01 同帧双视口 | 正序和逆序分别共享同一仿真帧与合成图。Scene `12.50%`、LOD2，Forward／CSM 各 `12`。Game `33.33%`、LOD1，各 `48`。 |
-| LD-04 等阈值、Resize 与视锥 | `25% = LOD1 threshold` 可在合成 HUD 对账。窄目标标为 `Outside frustum`，恢复宽目标首帧回到 `In frustum`。实际 Forward `48 → 0 → 48 → 0`、CSM `48 → 48 → 48 → 0`，末项是零面积暂停。 |
-| LD-05 缺失、恢复、自动剔除 | 合成 HUD 表明 LOD1 资源缺失、粗／细级回退、全不可用与阈值剔除。普通和冻结实际索引对账，Forward／CSM 各 `48 → 12 → 120 → 0 → 48 → 0`，恢复首帧有效 LOD1，末帧 `Culled by threshold`。 |
-| LD-07 同帧画面 | 抽检 `ld-ue-01-03-forced-missing.png` 和 `ld-ue-01-04-preview-cull.png` 原图。两帧的蓝色描边参考球与中心十字在 Scene 底色上可辨，强制 LOD0 回退 LOD1 及 Missing ID 11 可读，Cull 帧可读且无生效级。帧 `6/9/12/16` 的 Inspector 与 Scene HUD 同步，Scene Forward／CSM 各 `12/48/0/12`，Game 四帧各 `48`。边缘裁剪界外 `0` 像素，HUD 与十字处四个滚轮样本均命中 Scene。 |
-| LD-07 200 px 实际输入 | `880×640` 工作区，正文剪裁 `[680,69,200,547]`。阈值、成员选择、中心 XYZ、直径、重算和预览的 8 个实际命中区均为 `184×24 px`。阈值条宽 `184 px`，首级确认从 50% 改为 60% 后第一边界从距左 `92 px` 移至 `74 px`，其余两界保持 `138/173 px`。原生作者探针 5 组通过。 |
+| LD-01 同帧双视口 | Game → Scene 和 Scene → Game 各自共享仿真帧 1 与一张工作区图。Game 33.33%、请求／生效 LOD1，Forward／CSM 各 48 三角。Scene 12.50%、请求／生效 LOD2，各 12 三角。合成图为 `000-LD-01-0-workspace.png`、`002-LD-01-1-workspace.png`。 |
+| LD-04 等阈值、Resize 与颜色视锥 | `800×400 → 400×400 → 800×400 → 零面积`。前三帧 HUD 显示 `Coverage 25% = LOD1 threshold`，均请求并生效 LOD1。窄帧标明 `Forward: Outside frustum`，恢复宽度首帧标明 `In frustum`。Forward 为 `48 → 0 → 48 → 0`，CSM 为 `48 → 48 → 48 → 0`。零面积暂停且无冻结会话。合成图编号 `004–007`。 |
+| LD-05 回退、恢复与自动剔除 | 请求 LOD1 时，HUD 可区分粗级 LOD2 回退、细级 LOD0 回退、全不可用及恢复首帧。深度 16.01 的合成原图明确显示 `Coverage 6.25% < LOD2 threshold`、`Requested —`、`Effective —` 和 `Culled by threshold`。Forward／CSM 各为 `48 → 12 → 120 → 0 → 48 → 0`。阈值剔除帧仍保留独立网格的 36 个 Forward 索引。合成图编号 `008–013`。 |
+| LD-07 作者预览首帧 | `Auto → 强制缺失 LOD0 → Cull → Auto` 的首次呈现帧 `6/9/12/16`，Inspector 和 Scene HUD 逐行一致，Scene Forward／CSM 各为 `12/48/0/12`，Game 均为请求／生效 LOD1、各 48 三角。四张合成图的 SHA-256 与 QA 交接逐一相同。强制回退原图可直接辨认描边参考球、中心十字、`Fallback` 和缺失 ID 11。强制回退与手动 Cull 样本中，十字两臂各 6 个可辨像素，HUD 叠区各保留 5 个可辨球线像素。边缘样本界外 0 像素，HUD／十字处 4 个滚轮样本均进入 Scene。 |
+| LD-07 200 px 输入与阈值条 | `880×640` 工作区，Inspector 正文裁剪 `[680,69,200,547]`。阈值、选成员、中心 XYZ、直径、重算、预览、新增和移除的中心输入均命中 `184×24 px` 操作区。阈值和新增按钮的边外点落到容器。184 px 阈值条从 `92/138/173 px` 更新为 `74/138/173 px`，对应首级从 50% 提交到 60%。5 组作者操作共 314 步通过，包含滚动、确认与 Undo、稳定缺失／重连、Play／Stop 及 Editor 重开。 |
 
-Debug 原件在主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-summary-rework/`。来源修复 `05c3804cc5c073b2c1c073d5dbc47c0889d66c37`，原生回放退出 `0`，Editor SHA-256 `75a5617687c8f5fb28c6cd4ee6fc32874ac2eac67867703f995d72cebe690712`。本次从任务工作树复跑该任务的 `reconcile.py`、`summary-rework.py`，以及本任务 `rework/audit-presentation.py` 的 Draw、RGBA 和命中检查，三项退出均为 `0`。14 个合成样本、13 对普通／冻结目标图逐像素一致。`editor-frames.json` SHA-256 `71c59d0441743635d80cc686e82b6d3cb814a6687f05c04443c3d76a16176c57`，`ld-07-editor-report.json` SHA-256 `baea5db0b0c61ce2dce95516619a53f199c812a9fa23d5427b9d97b06389b33a`，`preview-summary-receipt.json` SHA-256 `fcc50ba0d686dc11950b7dcf8a1fb97aff7d8701cd974a956a706f66e4e04ee3`。
+### 候选与原件
 
-### Release 复跑
+冻结提交 `fff4dcbf4d6e621c54eaeca7e8b457111eb9f5b0`，树 `2be1793080f05f842a5e998e8917bc8212e48a24`，共享构建退出 `0`。Git 祖先检查确认候选同时包含 LOD 修复合入 `d924e22` 与 `task_99f8ad95` 合入 `4bb9aa8`。清单的构建前后源码一致，三份二进制文件大小及 SHA-256 均符合清单。当前工作树与候选的 LOD 验证驱动、夹具及 Cargo 清单／锁文件无差异。原生工作目录内的 LOD 夹具逐文件与任务工作树核验一致。
 
-以下命令在本任务工作树执行。`$candidatePath` 取共享验证单实际交接的 `ld-candidate` 清单，示例使用 LD 专项 QA 清单结构。计划 SHA-256 为 `a7c1648e0c60bd4d861f7f573bd6f409e9ca5fe807ebec5da6a49d684cb037d8`，夹具 `assets/static-mesh-lod-group/camera-script.json` SHA-256 为 `59def619474fa17526ecc19cd77b68fa6aaf6196a20b5e767cdf0590821f75a4`。
+| 主工作区相对路径或文件 | SHA-256 |
+| --- | --- |
+| `tmp/shared-release-candidates/fff4dcb/candidate.json` | `2d20526a24926c08fe65f5b41f7296ec32fed148f843fbc134de358358e19da2` |
+| `tmp/shared-release-candidates/fff4dcb/me-editor.exe` | `101cf4189a78aac6e0d71e84186276e6dad1ae4974376e38622b4aaa14f12b74` |
+| `tmp/shared-release-candidates/fff4dcb/me-player.exe` | `56a6db26dbaa8a2f5f9dbdac7852f11e3194464a1afb332209a6e044f68fb7dd` |
+| `assets/static-mesh-lod-group/camera-script.json` | `59def619474fa17526ecc19cd77b68fa6aaf6196a20b5e767cdf0590821f75a4` |
+| QA `plan.json` | `12e7e6b8a44a0d55c57c63ae1b9d85af42f70420088d87d242202d2705729f3c` |
+| 本轮 `editor-run.json` | `1ae1cd53c4024c506827230ce33112787f88db24c5ed5f8e0fc1fcbf8421c0a0` |
+| 本轮 `editor-frames.json` | `53115a310d1eaa4f9f432089c8ba902954fdd4144e6bcb0f36f891d6534558b0` |
+| 本轮 `ld-07-editor-report.json` | `f3d6959a38bd0b4b8a34c30a518777950a5bbc85f19d51a6a67fc2f5f5da70ed` |
+| 本轮 `presentation-receipt.json` | `7e9a35a759a4e6e954faead7cd0d257102a3f2baa13381775195701c9433ed78` |
+| 本轮 `preview-summary-receipt.json` | `b9e5ea31bca5d84585d8bd014e69c71d9f3b950f75f4b23347e20ebd14cb83af` |
+| 本轮 `visual-review-audit.json` | `3347999c29ae9531ca712f02424ebe5875417f7dd6d2483d4ea7c585dab2cde4` |
+
+本轮原件在 `tmp/docs-artifacts/static-mesh-lod/task_01d80a6e/release-fff4dcb/`。在 `editor-captures/` 查阅同帧合成 PNG、普通目标图与冻结回放图。人工抽检 `ld-ue-01-forced-missing-workspace.png` 与 `013-LD-05-5-workspace.png`。阈值条编辑前后原帧为目录根下的 `ld-ue-01-00-threshold-bar.png` 和 `ld-ue-01-00-threshold-bar-edited.png`。QA 来源见 `tmp/docs-artifacts/static-mesh-lod/task_01d80a6e/handoff-task_2fbc22e6-fff4dcb.json`。本轮逐帧 Draw 报告与 QA 原报告 SHA-256 一致，13 对普通／冻结目标图的最大通道差均为 0。
+
+### 离屏复跑
+
+命令从任务工作树执行。原生进程的工作目录按 QA 交接指向主工作区，用新输出目录保留已签收原件。冻结 Editor、画面与参考球对账、首帧摘要对账、实际索引与命中区审计分别退出 `0`。
 
 ```powershell
-$proof = 'G:/work/github/MEgine/tmp/docs-artifacts/static-mesh-lod/task_b5ce1109'
-$candidatePath = '<ld-candidate 清单路径>'
-$candidate = Get-Content $candidatePath -Raw | ConvertFrom-Json
-$plan = "$proof/plan.json"
-$out = 'tmp/docs-artifacts/static-mesh-lod/task_01d80a6e/release-presentation'
-git merge-base --is-ancestor d924e221e6da1c5a388b91d1df7e7bc0e4521b4e $candidate.source.commit
-if ($LASTEXITCODE -ne 0 -or $candidate.configuration.profile -ne 'release' -or $candidate.configuration.target -ne 'x86_64-pc-windows-msvc' -or $candidate.build_exit -ne 0) { throw '候选来源或构建配置不符' }
-foreach ($role in 'me-editor','me-player') {
-    $entry = $candidate.artifacts.$role
-    if ((Get-FileHash -LiteralPath $entry.path).Hash -ne $entry.sha256) { throw "候选指纹不符 $role" }
+$root = 'G:/work/github/MEgine'
+$lod = "$root/tmp/docs-artifacts/static-mesh-lod"
+$proof = "$lod/task_b5ce1109"
+$handoff = Get-Content "$lod/task_01d80a6e/handoff-task_2fbc22e6-fff4dcb.json" -Raw | ConvertFrom-Json
+$plan = Join-Path (Split-Path $handoff.report) 'plan.json'
+$out = 'tmp/docs-artifacts/static-mesh-lod/task_01d80a6e/release-fff4dcb-replay'
+if (Test-Path "$root/$out") { throw '请使用新输出目录' }
+foreach ($item in @(@{path=$handoff.candidate; sha256=$handoff.candidate_sha256}, $handoff.editor)) {
+    if ((Get-FileHash -LiteralPath $item.path).Hash -ne $item.sha256) { throw "指纹不符 $($item.path)" }
 }
-Get-FileHash -LiteralPath $candidatePath,$plan,'assets/static-mesh-lod-group/camera-script.json'
-New-Item -ItemType Directory -Force -Path $out | Out-Null
-$editor = $candidate.artifacts.'me-editor'.path
-$run = Start-Process -FilePath $editor -ArgumentList '--nographics','--verify-static-mesh-lod',$out,'--static-mesh-lod-plan',$plan,'--no-gpu-timestamps' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$out/editor.log" -RedirectStandardError "$out/editor-error.log"
-$run.ExitCode
+if ((Get-FileHash -LiteralPath $plan).Hash -ne '12e7e6b8a44a0d55c57c63ae1b9d85af42f70420088d87d242202d2705729f3c') { throw '计划指纹不符' }
+New-Item -ItemType Directory -Path "$root/$out" -Force | Out-Null
+$run = Start-Process -FilePath $handoff.editor.path -WorkingDirectory $root -ArgumentList '--nographics','--verify-static-mesh-lod',$out,'--static-mesh-lod-plan',$plan,'--no-gpu-timestamps' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$root/$out/editor.log" -RedirectStandardError "$root/$out/editor-error.log"
 if ($run.ExitCode -ne 0) { throw "Editor 回放退出 $($run.ExitCode)" }
-python -X utf8 -B "$proof/reconcile.py" $out
-if ($LASTEXITCODE -ne 0) { throw "画面、参考球或 Draw 对账失败 $LASTEXITCODE" }
-python -X utf8 -B "$proof/editor-summary-rework/summary-rework.py" $out
-if ($LASTEXITCODE -ne 0) { throw "首帧摘要对账失败 $LASTEXITCODE" }
+python -X utf8 -B "$proof/reconcile.py" "$root/$out"
+if ($LASTEXITCODE) { throw "画面与 Draw 对账失败 $LASTEXITCODE" }
+python -X utf8 -B "$proof/editor-summary-rework/summary-rework.py" "$root/$out"
+if ($LASTEXITCODE) { throw "首帧摘要对账失败 $LASTEXITCODE" }
+python -X utf8 -B "$lod/task_01d80a6e/audit-presentation.py" "$root/$out" "$root/$out/visual-review-audit.json"
+if ($LASTEXITCODE) { throw "实际索引与命中区审计失败 $LASTEXITCODE" }
 ```
+
+## 修复后的 Debug 复审
+
+Debug 用于定位场景。原件在主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-summary-rework/`，源码 `05c3804cc5c073b2c1c073d5dbc47c0889d66c37`，原生回放和三项对账均退出 `0`。首帧回执 `preview-summary-receipt.json` SHA-256 为 `fcc50ba0d686dc11950b7dcf8a1fb97aff7d8701cd974a956a706f66e4e04ee3`。
 
 ## 首轮判定（修复前）
 
