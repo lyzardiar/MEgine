@@ -9,7 +9,7 @@ use crate::{
 use me_app::App;
 use me_ecs::Entity;
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_vfx::{ParticleBlendMode, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
@@ -349,7 +349,7 @@ pub(super) fn field_group(tree: &mut UiTree, state: &EditorState, parent: UiNode
         let value = fields::display(state, field, value);
         let text = if focused {
             tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: value.into(), placeholder: String::new(), focused: true,
-                ime_preedit: state.ime_preedit.clone() }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+                ime_preedit: state.ime_preedit.clone() }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(24.0), text_color: pk::HI, font_size: 12.0, text_align: TextAlign::Left, ..Default::default() })
         } else { kit::text_grow(tree, format!("{id}::value"), value, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans) };
         tree.add_child(input, text);
         tree.add_child(row, input);
