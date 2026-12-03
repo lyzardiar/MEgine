@@ -64,6 +64,8 @@
 
 派发阶段快照执行 `cargo test --locked --offline -q -p me-script --lib script_priority_changes_from_a_host_write_take_effect_at_the_next_phase -- --nocapture`，退出 0，1 项通过。验证宿主写入后的优先级从下一派发阶段开始生效。原始回执见 `O/script-priority-phase-snapshot.{log,exit}`。
 
+推送后复核远端主干 `60878c0f4a02e7431a7f3f667a2c9b20093a8d20`。`git diff --name-status 7fa61fc 60878c0 -- . ' :(exclude)docs'` 退出 0。列出的四项均为新增的独立验收输入，分别是 `scripts/animator-blend-tree-1d-identities.json`、`scripts/test-verify-animator-blend-tree-1d.py`、`scripts/verify-animator-blend-tree-1d.py` 和 `scripts/verify-sprite-skin-weight-brush.py`。本单编译和回放输入一致，结果仍归属冻结候选 `7fa61fc`。
+
 ## 历史验收回执（64f1cde）
 
 **验收未通过。** 指定 Release 候选的隔离 SP 回放和五个生产 Cook 包通过，含补验的真实 MSCENE45。原夹具触发版本标记断言，Canvas／2D 物理平台示例仍失败。Editor 已直接读开 MSCENE45，逐回调对账使用 Editor 的同场景旧 RON 基线。规格见 `docs/designs/script-slot-execution-priority.md` §4～5。本单只提交此记录。
