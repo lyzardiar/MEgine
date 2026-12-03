@@ -202,6 +202,10 @@ pub(super) fn playback(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
 pub(super) fn scrub(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
     let mut d = Driver::new(editor);
     d.open_main()?;
+    let entity = d.editor.state.selected.ok_or("no Scrub fixture selected")?;
+    // Separate the F2 and F4 pixels while keeping the fixture's fixed-step counts and ordinals.
+    d.editor.app.world.get_mut::<ParticleSystem3D>(entity).ok_or("missing Scrub fixture emitter")?.start_speed = [12.0; 2];
+    d.sync(0);
     d.request(2)?;
     d.sync(0);
     rows.push(d.snapshot(Playback::Paused, 2, (2, 1))?);
@@ -281,6 +285,7 @@ pub(super) fn layout(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
     d.click(STEP)?;
     d.request(18000)?;
     d.sync(0);
+    d.scene_image()?;
     let mut errors = Vec::new();
     for (width, height) in [(300.0, 960.0), (299.0, 960.0), (260.0, 960.0), (259.0, 960.0), (200.0, 960.0), (380.0, 350.0)] {
         for (scene, panel) in [(true, "scene"), (false, "inspector")] {
@@ -369,8 +374,8 @@ pub(super) fn isolation(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
     let history = d.editor.history();
     let check_edit_game = |editor: &mut Editor, action: &str| -> Result {
         require(editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)? == before, format!("Edit Game changed after Scene {action}"))?;
-        require(editor.app.world.resource::<ParticleRuntime3D>().simulation().fixed_step() == 0 && editor.history() == history,
-            format!("Scene {action} changed Game step or author history"))
+        require(!editor.app.world.contains_resource::<ParticleRuntime3D>() && editor.history() == history,
+            format!("Scene {action} created a Game runtime or changed author history"))
     };
     d.click(PLAY)?;
     d.sync(0);
@@ -389,14 +394,16 @@ pub(super) fn isolation(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
     d.check_mode(Playback::Suspended, 0)?;
     require(particle_preview::scene_simulation_3d(&d.editor.state, &d.editor.app, 0).is_none(), "Scene published particles during global Play")?;
     d.click("StepButton")?;
-    let simulation = d.editor.app.world.resource::<ParticleRuntime3D>().simulation();
+    let simulation = d.editor.app.world.get_resource::<ParticleRuntime3D>().ok_or("global Play did not create a 3D particle runtime")?.simulation();
     require(simulation.fixed_step() == 1 && simulation.emitters().map(|row| row.stats.alive).sum::<usize>() == 2, "global Play did not run its own F1 pool")?;
-    d.click("StopButton")?;
+    d.click("PlayButton")?;
+    require(!d.editor.state.is_playing, "global Stop did not end Play")?;
     d.sync(0);
     d.check_mode(Playback::Ready, 0)?;
-    require(d.editor.history() == history, "global Play/Stop changed author history")?;
+    check_edit_game(d.editor, "global Play/Stop")?;
     rows.push(json!({"edit_game_unchanged": true, "global_game_frame": 1, "global_game_alive": 2, "stop_frame": 0}));
-    d.click("OpenAddCompBtn")?;
+    d.dock(680.0, 1050.0, false);
+    d.click_inspector("OpenAddCompBtn")?;
     let tree = d.tree();
     if rect(&tree, "InspAddParticle2D").is_err() { d.click("MenuSub_comp-effects")?; }
     d.click("InspAddParticle2D")?;

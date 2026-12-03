@@ -177,7 +177,7 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     d.redo();
     require(d.config()?.is_none(), "Redo Remove Component did not clear the component")?;
     d.undo();
-    d.click("SaveSceneBtn")?;
+    d.key(KeyCode::KeyS, ModifiersState::CONTROL, None);
     require(!d.editor.state.scene_dirty, "production scene save left the document dirty")?;
     let saved = me_scene::load_scene_ron(&author)?;
     let config = saved.entities.iter().find(|entity| entity.name == ENTITY).and_then(|entity| entity.particle_system_3d.as_ref());
@@ -193,7 +193,8 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     let entity = d.editor.entity(ENTITY)?;
     d.editor.app.world.get_mut::<ParticleSystem3D>(entity).ok_or("Play author settings missing")?.seed = 40;
     d.click("StepButton")?;
-    d.click("StopButton")?;
+    d.click("PlayButton")?;
+    require(!d.editor.state.is_playing, "global Stop did not end Play")?;
     require(d.config()? == Some(expected), "global Stop failed to restore the pre-Play fields and region")?;
     rows.push(json!({"author_roundtrip": "saved RON, binary archive, reopened and restored Play snapshot", "scene": format!("project/assets/scenes/{SCENE}.mscene.ron"), "binary": "EditorAuthoring.mscene.bin", "settings": d.config()?}));
     Ok(())

@@ -54,7 +54,7 @@ fn capture(editor: &mut Editor, name: &str, last: u64, failures: &mut Vec<String
         frames.push(sample);
     }
     let info = editor.gpu.adapter.get_info();
-    let fixed_dt = editor.app.world.resource::<ParticleRuntime3D>().simulation().fixed_dt();
+    let fixed_dt = editor.app.world.get_resource::<ParticleRuntime3D>().ok_or("missing Play 3D particle runtime")?.simulation().fixed_dt();
     let report = json!({
         "schema_version": 1, "host": "editor", "scene": format!("assets/scenes/{name}.mscene.ron"),
         "adapter": info.name, "backend": format!("{:?}", info.backend), "driver": info.driver, "driver_info": info.driver_info,
@@ -81,7 +81,7 @@ fn capture(editor: &mut Editor, name: &str, last: u64, failures: &mut Vec<String
 
 fn sample(editor: &Editor, scene: &ExtractedScene, expected_frame: u64) -> Result<Value> {
     let world = &editor.app.world;
-    let simulation = world.resource::<ParticleRuntime3D>().simulation();
+    let simulation = world.get_resource::<ParticleRuntime3D>().ok_or("missing Play 3D particle runtime")?.simulation();
     let frame = simulation.fixed_step();
     require(frame == expected_frame, format!("expected fixed step F{expected_frame}, got F{frame}"))?;
     let mut emitters = Vec::new();

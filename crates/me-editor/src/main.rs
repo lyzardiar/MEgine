@@ -72,6 +72,7 @@ mod prefab_input;
 mod inspector_2d;
 mod inspector_inline_sprite_assets;
 mod inspector_particle_2d;
+mod inspector_particle_3d;
 mod particle_2d_ops;
 mod particle_preview;
 mod inspector_anim2d;
