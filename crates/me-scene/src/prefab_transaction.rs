@@ -433,7 +433,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
-        | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } => *entity_bits,
+        | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetLodGroup { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }
             if matches!(component.as_ref(), CanvasComponentEdit::LightMode2D(_))
@@ -445,7 +445,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
-    if !matches!(op, SceneOp::SetCameraStack2D { .. }) { assign_document_ids(world); }
+    if !matches!(op, SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     Ok(Some(PrefabEdit { entity, before }))

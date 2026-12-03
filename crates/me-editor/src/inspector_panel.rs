@@ -53,6 +53,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     state.script_ui.focus_order.borrow_mut().clear();
     crate::inspector_camera_follow_2d::clear_layout(state);
     crate::inspector_camera_stack_2d::clear_layout(state);
+    state.lod_inspector.clear_layout();
     state.audio.focus_order.borrow_mut().clear();
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
@@ -306,6 +307,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     crate::inspector_camera_stack_2d::build(tree, app, state, content, e, w);
     crate::inspector_camera_follow_2d::build(tree, app, state, content, e, w);
+    crate::inspector_lod_group::build(tree, app, state, content, e, w);
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);

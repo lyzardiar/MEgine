@@ -4,6 +4,7 @@ mod panel;
 mod popup;
 
 pub(crate) use panel::{build, decorate, reveal};
+pub(crate) use panel::shift_scroll as shift_inspector_scroll;
 pub(crate) use popup::{SEARCH, attach, text, wheel};
 
 use crate::{controls_ctx::hover_name, game_input::GameScreenPlan, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, workspace::find_rect};

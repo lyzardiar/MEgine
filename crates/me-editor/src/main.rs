@@ -98,6 +98,7 @@ mod headless_camera_follow_2d;
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
 mod inspector_camera_stack_2d;
+mod inspector_lod_group;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
 mod lighting_2d_panel;
@@ -151,6 +152,7 @@ mod tool_actions;
 mod tool_state;
 mod urp_settings;
 mod viewport_scene;
+mod lod_viewport;
 mod viewport_tabs;
 mod workspace;
 
@@ -565,8 +567,15 @@ impl NativeEditorRunner {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
-                    comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
+                    let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
+                        .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
+                    let lod = comp.plan_lod_views(&views, &mut self.editor_state);
+                    if self.editor_state.publish_lod_views(&lod) {
+                        tree = workspace::build_live_editor_ui_tree(&mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
+                        paint = comp.collect_ui_paint(&tree);
+                    }
+                    comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     #[cfg(windows)]
                     if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
                         reader.publish(window, &self.editor_state, &self.app, Some(&tree));
@@ -575,17 +584,7 @@ impl NativeEditorRunner {
 
                     if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
                         let view = frame.texture.create_view(&Default::default());
-                        let mut views: Vec<(u32, &ExtractedScene, u32, u32)> = Vec::with_capacity(3);
-                        if let Some((ref sc, w, h)) = s0 {
-                            views.push((0, sc, w, h));
-                        }
-                        if let Some((ref sc, w, h)) = s1 {
-                            views.push((1, sc, w, h));
-                        }
-                        if let Some((ref sc, w, h)) = s2 {
-                            views.push((2, sc, w, h));
-                        }
-                        let stats = comp.render_frame_with_debugger(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height]);
+                        let stats = comp.render_frame_with_view_plans(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
                         let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
                         gpu.queue.present(frame);
