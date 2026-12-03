@@ -19,6 +19,7 @@ use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
+use me_render::ExtractedScene;
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree};
 use std::{fs, path::{Path, PathBuf}, sync::Arc};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
@@ -90,6 +91,7 @@ struct Editor {
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
     target: OffscreenCaptureTarget,
+    presented_frames: u64,
 }
 
 impl Editor {
@@ -102,7 +104,7 @@ impl Editor {
             texture_limit: gpu.device.limits().max_texture_dimension_2d,
             dpi_scale: 1.0,
         });
-        Self { state, app, gpu, target, compositor, controls: EditorInputController::default() }
+        Self { state, app, gpu, target, compositor, controls: EditorInputController::default(), presented_frames: 0 }
     }
 
     fn load(&mut self, scene: &str) -> Result {
@@ -169,20 +171,36 @@ impl Editor {
         self.controls.modifiers = ModifiersState::empty();
     }
 
-    fn frame(&mut self) -> Result {
-        let tree = self.tree();
-        let paint = self.compositor.collect_ui_paint(&tree);
+    fn frame(&mut self) -> Result { self.frame_with_tree().map(|_| ()) }
+
+    fn frame_with_tree(&mut self) -> Result<UiTree> {
+        let mut tree = self.tree();
+        let mut paint = self.compositor.collect_ui_paint(&tree);
         let (mut scene, preview, mut game) = crate::collect_active_views(&mut self.app, &self.state, &paint);
         self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
-        self.draw_frame(&paint, [&scene, &preview, &game])
+        let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
+            .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
+        let lod = self.compositor.plan_lod_views(&views, &mut self.state);
+        let size = [self.target.width, self.target.height];
+        if let Some(updated) = self.compositor.refresh_lod_inspector(&mut self.state, &lod, |state| {
+            crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, state, size[0] as f32, size[1] as f32)
+        }) { (tree, paint) = updated; }
+        self.draw_prepared_frame(&paint, &views, &lod)?;
+        Ok(tree)
     }
 
     fn draw_frame(&mut self, paint: &me_ui::paint::PaintOutput, slots: [&crate::ViewportSceneSlot; 3]) -> Result {
         let views: Vec<_> = slots.into_iter().map(Option::as_ref).enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
+        let lod = self.compositor.plan_lod_views(&views, &mut self.state);
+        self.draw_prepared_frame(paint, &views, &lod)
+    }
+
+    fn draw_prepared_frame(&mut self, paint: &me_ui::paint::PaintOutput, views: &[(u32, &ExtractedScene, u32, u32)], lod: &crate::lod_viewport::LodViewportPlans) -> Result {
         let overlay = crate::overlay_cfg(&self.app, &self.state);
-        let stats = self.compositor.render_frame_with_debugger(&views, overlay, &mut self.state, paint,
-            &self.target.view, [self.target.width, self.target.height]);
+        let stats = self.compositor.render_frame_with_view_plans(views, overlay, &mut self.state, paint,
+            &self.target.view, [self.target.width, self.target.height], lod);
+        self.presented_frames += 1;
         self.app.world.insert_resource(GameFrameStats(stats));
         if let Some(error) = &self.state.tools.frame_dbg.error { return Err(error.clone().into()); }
         Ok(())

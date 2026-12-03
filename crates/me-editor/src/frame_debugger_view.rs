@@ -31,6 +31,8 @@ impl DebugBlitters {
 }
 
 impl DebugBlit<'_> {
+    pub(super) fn target_rect(&self, slot: UiRect) -> [f32; 4] { image_rect(slot, self.size, false, [0.0; 2]) }
+
     pub(super) fn blit(&self, blitters: &DebugBlitters, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, slot: &ViewportSlotRect,
         output: &wgpu::TextureView, output_size: [u32; 2]) {
         let panel = slot.view_id == PREVIEW_VIEW_ID;

@@ -6,6 +6,7 @@ mod frames;
 mod input;
 mod lifecycle;
 mod plan;
+mod presentation;
 
 use super::{Editor, Result, require};
 use me_ecs::{Entity, SceneRecordId};
@@ -179,7 +180,7 @@ impl Probe<'_> {
 
     fn capture(&mut self, file: &str) -> Result {
         self.editor.screenshot(&self.output.join(file))?;
-        self.steps.push(json!({"frame": file}));
+        self.steps.push(json!({"frame": file, "simulation_frame": self.editor.app.world.resource::<me_app::Time>().frame_count}));
         Ok(())
     }
 }

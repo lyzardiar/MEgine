@@ -578,9 +578,9 @@ impl NativeEditorRunner {
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
                     let lod = comp.plan_lod_views(&views, &mut self.editor_state);
-                    if self.editor_state.publish_lod_views(&lod) {
-                        tree = workspace::build_live_editor_ui_tree(&mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
-                        paint = comp.collect_ui_paint(&tree);
+                    if let Some(updated) = comp.refresh_lod_inspector(&mut self.editor_state, &lod,
+                        |state| workspace::build_live_editor_ui_tree(&mut self.app, state, cfg.width as f32, cfg.height as f32)) {
+                        (tree, paint) = updated;
                     }
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     #[cfg(windows)]

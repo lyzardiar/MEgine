@@ -1,4 +1,4 @@
-mod evidence;
+pub(super) mod evidence;
 
 use super::{Editor, Result, fixture, plan::{Archive, Plan, Sample, View}, require, trapped};
 use crate::{lod_viewport::LodViewportPlans, tool_state::frame_debugger_actions::{Attachment, Status}};
@@ -34,10 +34,14 @@ pub(super) fn run(editor: &mut Editor, output: &Path, path: &Path, fixture_info:
                 if archive.legacy() { editor.load(legacy_root.join(archive.path()).to_str().ok_or("non-Unicode legacy path")?)?; }
                 else { editor.load(archive.path())?; }
                 configure(editor, archive);
+                if plan.presentation && !archive.legacy() {
+                    let group = entity(editor, fixture::GROUP)?;
+                    editor.state.select_entity(Some(group), &editor.app);
+                }
             }
             previous = Some(run);
             let first = samples.len();
-            let result = capture_frame(editor, frame, &captures, mesh_ids, index_sha256, &mut samples);
+            let result = capture_frame(editor, frame, &captures, mesh_ids, index_sha256, plan.presentation, &mut samples);
             if let Err(error) = result {
                 return Err(format!("{} frame {} {:?}, samples starting at {first}: {error}", sample.case, sample.frame, sample.archive).into());
             }
@@ -189,21 +193,35 @@ impl Presentation {
     }
 }
 
-fn capture_frame(editor: &mut Editor, frame: &[Sample], captures: &Path, mesh_ids: [u32; 3], index_sha256: [&str; 3], samples: &mut Vec<evidence::SampleEvidence>) -> Result {
+fn capture_frame(editor: &mut Editor, frame: &[Sample], captures: &Path, mesh_ids: [u32; 3], index_sha256: [&str; 3], present: bool, samples: &mut Vec<evidence::SampleEvidence>) -> Result {
     for sample in frame { changes(editor, sample, mesh_ids)?; }
     for sample in frame { camera(editor, sample.archive, sample.target, sample.depth, sample.half_height)?; }
     editor.app.tick(1.0 / 60.0);
     let simulation_frame = editor.app.world.resource::<me_app::Time>().frame_count;
     let presentation = Presentation::prepare(editor, frame.iter().map(|sample| (sample.target, sample.viewport)))?;
+    editor.compositor.lod_hud_paint = present.then(Vec::new);
     let ordinary = presentation.draw(editor, true)?;
+    let mut hud = editor.compositor.lod_hud_paint.take().unwrap_or_default();
     let expected_order: Vec<_> = frame.iter().filter(|sample| !sample.viewport.contains(&0)).map(|sample| sample.target.debug_target()).collect();
     require(ordinary.iter().map(|draw| draw.target).eq(expected_order), "ordinary encoder did not submit the requested viewport order")?;
 
     // Save both live buffers from the same compositor call before arming either debugger target.
     let mut live = Vec::new();
     let first = samples.len();
+    let workspace = if present {
+        Some(evidence::save_workspace(editor, captures, &format!("{first:03}-{}-{}-workspace.png", frame[0].case, frame[0].frame))?)
+    } else { None };
     for (order, sample) in frame.iter().enumerate() {
         let mut row = evidence::SampleEvidence::new(sample, simulation_frame, order);
+        if let Some(workspace) = &workspace {
+            let slot = presentation.paint.viewports[order].rect;
+            let id = sample.target.target().id();
+            let painted = hud.iter().position(|entry| entry.view_id == id).map(|index| hud.remove(index));
+            if !sample.viewport.contains(&0) && !sample.archive.legacy() {
+                require(painted.is_some(), format!("{} did not paint its same-frame LOD HUD", sample.target.name()))?;
+            }
+            row.workspace = Some(evidence::WorkspaceView { image: workspace.clone(), view_id: id, viewport_rect: [slot.x, slot.y, slot.width, slot.height], hud: painted });
+        }
         let prefix = format!("{:03}-{}-{}", first + order, sample.case, sample.target.name());
         let image = if let Some(draw) = ordinary.iter().find(|draw| draw.target == sample.target.debug_target()) {
             let image = super::super::read_preview(&editor.gpu, editor.compositor.viewport_color(sample.target.target().id()).ok_or("missing normal viewport texture")?)?;
