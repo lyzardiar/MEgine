@@ -1,16 +1,20 @@
 //! Shared fixed-step report contract for the Editor and Player sub-emitter probes.
 
+mod actions;
+
+pub use actions::{ActionReceipt, ReplayActions};
 use crate::particle_collision_evidence;
 use me_ecs::World;
 use me_vfx::{MAX_PARTICLES_PER_SESSION_2D, MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleRuntime2D,
     ParticleSubEmitterBirth2D, ParticleSubEmitterDrop2D as DropReason, ParticleSubEmitterRejection2D as Rejection,
-    ParticleSubEmitterRequest2D, ParticleSubEmitterTrigger2D as Trigger};
+    ParticleSubEmitterRequest2D, ParticleSubEmitterTrigger2D as Trigger, ParticleSubEmitterWarning2D};
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, path::{Component, Path, PathBuf}};
 
 pub const STEP_BUDGET: &str = "--particle-2d-subemitter-step-budget";
 pub const SESSION_CAPACITY: &str = "--particle-2d-session-capacity";
 pub const COLLISION_QUERY_BUDGET: &str = "--particle-2d-collision-query-budget";
+pub const ACTIONS: &str = "--particle-2d-subemitter-actions";
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Budgets {
@@ -49,6 +53,8 @@ struct Frame {
     #[serde(flatten)]
     collision: particle_collision_evidence::Frame,
     subemitters: Step,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    actions: Vec<ActionReceipt>,
 }
 
 #[derive(Serialize)]
@@ -62,6 +68,7 @@ struct Step {
     drops: BTreeMap<&'static str, u64>,
     requests: Vec<Request>,
     births: Vec<Birth>,
+    warnings: Vec<Warning>,
 }
 
 #[derive(Serialize)]
@@ -88,7 +95,17 @@ struct Birth {
     target_ordinal: u64,
     actual_seed: u32,
     world_xyz: [f32; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_xyz: Option<[f32; 3]>,
     age_ticks: u64,
+}
+
+#[derive(Serialize)]
+struct Warning {
+    parent_id: u64,
+    slot: &'static str,
+    target_id: u64,
+    reason: &'static str,
 }
 
 const DROPS: [DropReason; 3] = [DropReason::TargetCapacity, DropReason::SessionCapacity, DropReason::StepBudget];
@@ -120,6 +137,7 @@ impl Report {
         let rejected = rejections.values().sum();
         let requests = sim.sub_emitter_requests().iter().copied().map(|row| request(row, frame)).collect::<Result<Vec<_>, _>>()?;
         let births = sim.sub_emitter_births().iter().copied().map(|row| birth(row, frame)).collect::<Result<Vec<_>, _>>()?;
+        let warnings = sim.sub_emitter_warnings().iter().copied().map(|row| warning(row, frame)).collect::<Result<Vec<_>, _>>()?;
         if stats.born as usize != births.len() || stats.requested != u64::from(stats.born) + dropped
             || requests.iter().filter(|row| row.rejected.is_some()).count() as u64 != rejected
             || requests.iter().filter(|row| row.rejected.is_none()).map(|row| u64::from(row.count)).sum::<u64>() != stats.requested
@@ -127,9 +145,18 @@ impl Report {
             return Err(format!("sub-emitter counts and trace disagree at F{frame}"));
         }
         let collision = particle_collision_evidence::sample(world, frame).ok_or("missing ParticleRuntime2D")?;
-        self.frames.push(Frame { collision, subemitters: Step {
-            requested: stats.requested, born: stats.born, dropped, rejected, alive: stats.alive, drops, rejections, requests, births,
+        self.frames.push(Frame { collision, actions: Vec::new(), subemitters: Step {
+            requested: stats.requested, born: stats.born, dropped, rejected, alive: stats.alive, drops, rejections, requests, births, warnings,
         } });
+        Ok(())
+    }
+
+    /// Sample first, then apply and record any actions at this fixed-step boundary.
+    pub fn sample_with_actions(&mut self, world: &mut World, frame: u64, actions: Option<&mut ReplayActions>) -> Result<(), String> {
+        self.sample(world, frame)?;
+        if let Some(actions) = actions {
+            self.frames.last_mut().unwrap().actions = actions.after_sample(world, frame)?;
+        }
         Ok(())
     }
 }
@@ -166,7 +193,13 @@ fn birth(row: ParticleSubEmitterBirth2D, frame: u64) -> Result<Birth, String> {
     if row.step != frame || !row.world_xyz.is_finite() || row.age_ticks != 0 { return Err(format!("invalid sub-emitter birth at F{frame}: {row:?}")); }
     let parent_id = row.parent_id.ok_or_else(|| format!("sub-emitter birth at F{frame} has no parent scene record ID"))?;
     Ok(Birth { step: row.step, parent_id, parent_ordinal: row.parent_ordinal, trigger: trigger_name(row.trigger), target_id: row.target_id,
-        target_ordinal: row.target_ordinal, actual_seed: row.actual_seed, world_xyz: row.world_xyz.to_array(), age_ticks: row.age_ticks })
+        target_ordinal: row.target_ordinal, actual_seed: row.actual_seed, world_xyz: row.world_xyz.to_array(),
+        local_xyz: row.local_xyz.map(|position| position.to_array()), age_ticks: row.age_ticks })
+}
+
+fn warning(row: ParticleSubEmitterWarning2D, frame: u64) -> Result<Warning, String> {
+    let parent_id = row.parent_id.ok_or_else(|| format!("F{frame} warning has no parent scene record ID"))?;
+    Ok(Warning { parent_id, slot: trigger_name(row.slot), target_id: row.target_id, reason: rejection_name(row.reason) })
 }
 
 pub fn prepare_output(path: &Path, extension: &str) -> Result<PathBuf, String> {

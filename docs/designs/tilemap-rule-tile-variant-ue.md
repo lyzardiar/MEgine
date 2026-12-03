@@ -44,3 +44,9 @@
 | RV-UE-03 · RV-06 | 记录实际裁剪区，滚动后点基础选择、默认槽和 ID 10 的选择／定位／清除、Apply／Revert 的中心及边外点。ID 10 改青并 Apply 后取 `(160,96)` 青帧，Undo 橙、Redo 青。记录换基础确认、清除、Esc、同值及保存重开；对账草稿与发布代际、sidecar GUID 和格身份。补一帧 Play／Pause 禁用命中证明。 |
 
 `task_dc95af7e` 使用 `task_00181310` 的冻结 Release Editor、共用夹具和回执完成视觉走查。原始帧与命中证据进入 `tmp/docs-artifacts/tilemap-rule-tile-variant/`，附逐项判定与失败复跑入口。
+
+### RV-UE-02 真实删除与恢复补验
+
+使用 `task_8ed23bd5` 交接的冻结 Windows x64 Release Editor，真实删除及恢复两态的同会话视觉复审通过。两张 `880×640` 原帧中 V 保持选中，`200 px` Inspector 可读到原路径及完整 GUID。删除后显示文件或 sidecar 缺失的原因，`Change Base…` 可用，`Locate Base` 灰显。恢复原文件及原 sidecar 后，Inspector 错误消失，定位重新可用，默认槽重新显示白色基础切片和紫色覆盖。
+
+同一 RV-05 回放会话中，Inspector 与 Game 分别配对在删除代次 3／固定步 2 和恢复代次 4／固定步 3，整窗抓帧未推进固定步。Game 的 `(160,96)` 从洋红占位恢复到规则 10 的橙色覆盖，两块 MergedRects 碰撞从移除恢复为已发布。两态 Game 分别与 `fff4dcb` 对应检查点逐像素一致。原帧、对账及复现参数见主工作区 `tmp/docs-artifacts/tilemap-rule-tile-variant/task_07bf0626/run-02/visual-audit.json`；`run-01/audit.json` 保留旧候选的独立 Inspector 对照与同会话 Game／碰撞回执。
