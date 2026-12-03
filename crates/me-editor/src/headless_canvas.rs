@@ -87,7 +87,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         let result = (|| -> VerifyResult {
             if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-rect-mask-softness-authoring requires --nographics".into()); }
             let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected an authoring output directory")?;
-            verify_rect_mask_softness_authoring(Path::new(output))
+            if args.iter().any(|arg| arg == "--authoring-only") {
+                rect_mask_softness_authoring::verify_authoring_only(Path::new(output))
+            } else {
+                verify_rect_mask_softness_authoring(Path::new(output))
+            }
         })();
         if let Err(error) = result { eprintln!("RectMask2D Softness authoring: {error}"); std::process::exit(1); }
         return true;

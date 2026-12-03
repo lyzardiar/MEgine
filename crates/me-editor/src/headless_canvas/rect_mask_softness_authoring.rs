@@ -28,22 +28,30 @@ const X: &str = SOFTNESS[0];
 const Y: &str = SOFTNESS[1];
 
 pub(crate) fn verify(output: &Path) -> VerifyResult {
+    verify_mode(output, true)
+}
+
+pub(super) fn verify_authoring_only(output: &Path) -> VerifyResult {
+    verify_mode(output, false)
+}
+
+fn verify_mode(output: &Path, include_frames: bool) -> VerifyResult {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new().name("canvas-rect-mask-softness-authoring".into()).stack_size(8 * 1024 * 1024);
-        worker.spawn_scoped(scope, || verify_replay(output).map_err(|err| err.to_string()))?.join().map_err(|_| "RectMask2D authoring worker panicked")??;
+        worker.spawn_scoped(scope, || verify_replay(output, include_frames).map_err(|err| err.to_string()))?.join().map_err(|_| "RectMask2D authoring worker panicked")??;
         Ok(())
     })
 }
 
-fn verify_replay(output: &Path) -> VerifyResult {
+fn verify_replay(output: &Path, include_frames: bool) -> VerifyResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
     let mut checks = Vec::new();
-    let result = catch_unwind(AssertUnwindSafe(|| replay(&output, &mut checks))).unwrap_or_else(|panic| {
+    let result = catch_unwind(AssertUnwindSafe(|| replay(&output, include_frames, &mut checks))).unwrap_or_else(|panic| {
         let reason = panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("authoring assertion failed");
         Err(reason.to_owned().into())
     });
-    let report = json!({ "case": "MS-06", "window": WINDOW, "inspector_target_px": 200, "dpi_scale": DPI, "canvas_mode": "ScreenSpaceOverlay",
+    let report = json!({ "case": "MS-06", "window": WINDOW, "inspector_target_px": 200, "dpi_scale": DPI, "canvas_mode": "ScreenSpaceOverlay", "frame_checks": include_frames,
         "fixture_source": SOURCE, "fixture": format!("authoring-project/{FIXTURE}"), "checks": checks,
         "exit_code": u8::from(result.is_err()), "error": result.as_ref().err().map(ToString::to_string) });
     let bytes = serde_json::to_vec_pretty(&report)?;
@@ -87,8 +95,9 @@ fn fixture() -> Result<SceneAsset, Box<dyn std::error::Error>> {
     Ok(scene)
 }
 
-fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
+fn replay(output: &Path, include_frames: bool, checks: &mut Vec<Value>) -> VerifyResult {
     let project = output.join("authoring-project");
+    let frames = include_frames.then_some(output);
     let path = project.join(SCENE);
     let scene = fixture()?;
     let fixture_path = project.join(FIXTURE);
@@ -111,47 +120,49 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     set_narrow_inspector(&mut editor);
     let base = history(&editor).undo_len();
     check_state(&mut editor, checks, "initial", [0, 0], base, 0);
-    probe_inspector(&mut editor, output, checks)?;
-    let hard = record_game(&mut editor, output, checks, "hard-edge")?;
+    probe_inspector(&mut editor, frames, checks)?;
+    let hard = record_game(&mut editor, frames, checks, "hard-edge")?;
 
     edit(&mut editor, X, "9");
     tap(&mut editor, KeyCode::Enter);
     check_state(&mut editor, checks, "confirm X", [9, 0], base + 1, 1);
-    let x_only = record_game(&mut editor, output, checks, "x-confirmed")?;
+    let x_only = record_game(&mut editor, frames, checks, "x-confirmed")?;
     edit(&mut editor, Y, "9");
     tap(&mut editor, KeyCode::Enter);
     check_state(&mut editor, checks, "confirm Y", [9, 9], base + 2, 1);
-    let both = record_game(&mut editor, output, checks, "y-confirmed")?;
-    assert_ne!(hard, x_only, "X confirmation changes the hard edge");
-    assert_ne!(x_only, both, "Y confirmation adds Y softness");
+    let both = record_game(&mut editor, frames, checks, "y-confirmed")?;
+    if include_frames {
+        assert_ne!(hard, x_only, "X confirmation changes the hard edge");
+        assert_ne!(x_only, both, "Y confirmation adds Y softness");
+    }
 
     let end = drag_preview(&mut editor, checks, base + 2);
-    capture(&mut editor, output, checks, "dragging")?;
-    let preview = record_game(&mut editor, output, checks, "dragging")?;
-    assert_ne!(preview, both, "drag preview changes the Game frame before release");
+    capture(&mut editor, frames, checks, "dragging")?;
+    let preview = record_game(&mut editor, frames, checks, "dragging")?;
+    if include_frames { assert_ne!(preview, both, "drag preview changes the Game frame before release"); }
     editor.pointer(end, ElementState::Released);
     check_state(&mut editor, checks, "drag release", [15, 9], base + 3, 1);
-    assert_eq!(record_game(&mut editor, output, checks, "drag-committed")?, preview);
+    assert_eq!(record_game(&mut editor, frames, checks, "drag-committed")?, preview);
 
     undo(&mut editor);
     check_state(&mut editor, checks, "Undo drag", [9, 9], base + 2, -1);
-    assert_eq!(record_game(&mut editor, output, checks, "undo-drag")?, both);
+    assert_eq!(record_game(&mut editor, frames, checks, "undo-drag")?, both);
     undo(&mut editor);
     check_state(&mut editor, checks, "Undo Y", [9, 0], base + 1, -1);
-    assert_eq!(record_game(&mut editor, output, checks, "undo-y")?, x_only);
+    assert_eq!(record_game(&mut editor, frames, checks, "undo-y")?, x_only);
     redo(&mut editor);
     check_state(&mut editor, checks, "Redo Y", [9, 9], base + 2, 1);
-    assert_eq!(record_game(&mut editor, output, checks, "redo-y")?, both);
+    assert_eq!(record_game(&mut editor, frames, checks, "redo-y")?, both);
 
     let pending = history(&editor).redo_labels();
-    cancel_edits(&mut editor, output, checks, base + 2)?;
-    assert_eq!(record_game(&mut editor, output, checks, "canceled")?, both);
+    cancel_edits(&mut editor, frames, checks, base + 2)?;
+    assert_eq!(record_game(&mut editor, frames, checks, "canceled")?, both);
     assert_eq!(history(&editor).redo_labels(), pending, "zero-Undo paths preserve Redo");
-    play_stop(&mut editor, output, checks, base + 2)?;
-    assert_eq!(record_game(&mut editor, output, checks, "stopped")?, both);
+    play_stop(&mut editor, frames, checks, base + 2)?;
+    assert_eq!(record_game(&mut editor, frames, checks, "stopped")?, both);
     redo(&mut editor);
     check_state(&mut editor, checks, "Redo drag", [15, 9], base + 3, 1);
-    assert_eq!(record_game(&mut editor, output, checks, "redo-drag")?, preview);
+    assert_eq!(record_game(&mut editor, frames, checks, "redo-drag")?, preview);
 
     key(&mut editor, KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(!editor.state.scene_dirty, "Ctrl+S saves the author scene");
@@ -160,14 +171,14 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     save_scene_document(&project.join(bin), bin, &saved)?;
     for (step, archive) in [("reopened-ron", SCENE), ("reopened-binary", bin)] {
         reopen(&mut editor, &project, checks, step, archive, [15, 9])?;
-        assert_eq!(record_game(&mut editor, output, checks, step)?, preview);
+        assert_eq!(record_game(&mut editor, frames, checks, step)?, preview);
     }
     for (step, archive, expected, hash) in [
         ("legacy-ron-default", legacy[0], [0, 0], hard), ("legacy-binary-zero", legacy[1], [0, 0], hard),
         ("legacy-ron-nonzero", legacy[2], [9, 0], x_only), ("legacy-binary-nonzero", legacy[3], [9, 0], x_only),
     ] {
         reopen(&mut editor, &project, checks, step, archive, expected)?;
-        assert_eq!(record_game(&mut editor, output, checks, step)?, hash);
+        assert_eq!(record_game(&mut editor, frames, checks, step)?, hash);
     }
     for (step, text, expected, depth) in [("clamp upper bound", "2048", [1024, 0], 1), ("clamp lower bound", "-1", [0, 0], 2)] {
         edit(&mut editor, X, text);
@@ -217,7 +228,7 @@ fn record_layout(editor: &mut Verification, checks: &mut Vec<Value>, step: &str)
     [x, y]
 }
 
-fn probe_inspector(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
+fn probe_inspector(editor: &mut Verification, output: Option<&Path>, checks: &mut Vec<Value>) -> VerifyResult {
     position_field(editor, X, 72.0);
     let [x, y] = record_layout(editor, checks, "200 px fields");
     let tree = editor.tree();
@@ -248,6 +259,8 @@ fn probe_inspector(editor: &mut Verification, output: &Path, checks: &mut Vec<Va
     let clip = inspector_clip(&tree, X).unwrap();
     assert!(intersect_rect(clipped, clip).is_some() && !contains_pixel(clip, center(clipped)), "wheel partially clips the X field");
     click_point(editor, checks, "scroll-clipped center", center(clipped), None);
+    // The clipped point can land on a neighboring dock tab above the Inspector.
+    key(editor, KeyCode::Digit3, ModifiersState::CONTROL);
 
     position_field(editor, X, 72.0);
     click(editor, X);
@@ -308,7 +321,7 @@ fn drag_preview(editor: &mut Verification, checks: &mut Vec<Value>, depth: usize
     end
 }
 
-fn cancel_edits(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, depth: usize) -> VerifyResult {
+fn cancel_edits(editor: &mut Verification, output: Option<&Path>, checks: &mut Vec<Value>, depth: usize) -> VerifyResult {
     for (text, key_code, step) in [("27", KeyCode::Escape, "Escape draft"), ("1.5", KeyCode::Enter, "invalid Enter"), ("9", KeyCode::Enter, "same value Enter")] {
         edit(editor, X, text);
         tap(editor, key_code);
@@ -329,7 +342,7 @@ fn cancel_edits(editor: &mut Verification, output: &Path, checks: &mut Vec<Value
     capture(editor, output, checks, "canceled")
 }
 
-fn play_stop(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, depth: usize) -> VerifyResult {
+fn play_stop(editor: &mut Verification, output: Option<&Path>, checks: &mut Vec<Value>, depth: usize) -> VerifyResult {
     let before = (history(editor).undo_labels(), history(editor).redo_labels(), editor.state.scene_dirty);
     click(editor, "PlayButton");
     assert!(editor.state.is_playing);
@@ -367,7 +380,8 @@ fn play_stop(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, 
     capture(editor, output, checks, "stopped")
 }
 
-fn capture(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, name: &str) -> VerifyResult {
+fn capture(editor: &mut Verification, output: Option<&Path>, checks: &mut Vec<Value>, name: &str) -> VerifyResult {
+    let Some(output) = output else { return Ok(()); };
     let file = format!("ms-06-{name}-editor.png");
     let image = editor.capture(&output.join(&file))?;
     assert_eq!(image.dimensions(), (WINDOW[0], WINDOW[1]));
@@ -375,7 +389,8 @@ fn capture(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, na
     Ok(())
 }
 
-fn record_game(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>, name: &str) -> Result<blake3::Hash, Box<dyn std::error::Error>> {
+fn record_game(editor: &mut Verification, output: Option<&Path>, checks: &mut Vec<Value>, name: &str) -> Result<Option<blake3::Hash>, Box<dyn std::error::Error>> {
+    let Some(output) = output else { return Ok(None); };
     let file = format!("ms-06-{name}-game.png");
     let frame = game_frame(editor, &output.join(&file))?;
     let hash = blake3::hash(frame.as_raw());
@@ -401,7 +416,7 @@ fn record_game(editor: &mut Verification, output: &Path, checks: &mut Vec<Value>
             assert!(actual[0..3].iter().all(|v| v.abs_diff(expected) <= 1) && actual[3] == 255, "{name}: {actual:?}, expected RGB {expected} and opaque alpha");
         }
     }
-    Ok(hash)
+    Ok(Some(hash))
 }
 
 fn write_legacy_archives(project: &Path, scene: &SceneAsset) -> Result<[&'static str; 4], Box<dyn std::error::Error>> {
