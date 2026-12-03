@@ -1,5 +1,5 @@
 use super::{App, EditorState};
-use me_ecs::{Entity, ParentEntity, Resource, SceneRecordId};
+use me_ecs::{Entity, ParentEntity, Resource, SceneRecordId, bevy_ecs};
 use me_render::{SpriteRenderer, SpriteSkin2D, sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D}};
 use me_scene::sprite_parts_2d::{SpritePartBindingFault2D, SpritePartRuntime2D};
 use std::{collections::HashSet, path::PathBuf, time::{Duration, Instant, SystemTime}};

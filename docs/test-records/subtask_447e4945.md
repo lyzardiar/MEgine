@@ -17,6 +17,8 @@
 
 - 候选 `6cb7eb3` 的 `cargo check -p me-player --tests --message-format=short` 通过，退出码 `0`，覆盖正式启动预检单测的类型检查。随后同步 schema 兼容修正。
 - 提交门禁 `check-arch` 与资产 sidecar 检查通过，分别报告 36 条文件行数软限制提示及 77 项资产零配对错误。
+- `cargo check -q -p me-editor --message-format=short` 首次使用当前共享 schema 编译时退出码为 `1`，定位到 Editor 预览模块缺少 ECS 派生宏导入。已补齐导入，复检排队。
+- `cargo test -q -p me-scene --lib sprite_parts_2d::tests --message-format=short` 和 `cargo test -q -p me-player shared_sprite_player_startup_rejects_missing_root_before_presentation --message-format=short` 的重试均在编译阶段退出 `1`。共享缓存返回的旧 `me-asset` 缺少新 schema 导出，测试尚未执行。已从当前工作树的源码入口触发增量失效，下一轮在受管队列中。
 
 ## 待批次验证
 
