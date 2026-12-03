@@ -11,7 +11,8 @@
 - `git diff --check`、`git diff --cached --check`、`python scripts/check-arch.py` 和 `python scripts/check-frost-asset-meta.py` 均退出 `0`。架构检查报告 37 条文件行数软限制提示。资产检查扫描 77 项，问题为 0。
 - 受管检查复用 `G:/work/github/MEgine/target`。首轮 `cargo check -p me-editor --message-format=short` 退出 `1`，发现 Palette 文案仍引用旧 Grid 判定函数，已改用共享校验。
 - `cargo test -q -p me-scene prefab_grid_layout_and_invalid_size_repair_track_and_undo --lib` 退出 `0`，1 通过、0 失败。覆盖布局字段覆盖、非法尺寸预检和恢复，以及 NaN 位模式的撤销和重做。
-- 首轮 `cargo test -q -p me-editor tilemap_isometric_creation_and_grid_inspector --bin me-editor` 退出 `1`，测试代码的焦点顺序借用延续到了撤销步骤。已收窄借用范围并提交受管重跑。
+- 首轮 `cargo test -q -p me-editor tilemap_isometric_creation_and_grid_inspector --bin me-editor` 退出 `1`，测试代码的焦点顺序借用延续到了撤销步骤。收窄借用范围后，同命令重跑退出 `0`，1 通过、0 失败。覆盖创建、追加、非法输入不入历史、切换与预设撤销、块引用保留、恢复卡、200 px 控件边界和 Tab 顺序。
+- `cargo check -p me-editor --tests --message-format=short` 首次执行退出 `1`，写入共享缓存的 `arrayvec` 依赖文件时报 Windows `os error 3`。随后无头测试完成编译、链接及运行。同一共享缓存下重试类型检查退出 `0`，仅报告 `polygon_vertices.rs` 中既有的未使用字段告警。
 
 ## 待批次验证
 
