@@ -102,12 +102,13 @@ fn angles_differ(a: Pose, b: Pose) -> bool {
 pub(crate) struct HierarchyTransform {
     pub matrix: Mat4,
     pub active: bool,
+    pub complete: bool,
     pub depth: usize,
 }
 
 impl Default for HierarchyTransform {
     fn default() -> Self {
-        Self { matrix: Mat4::IDENTITY, active: true, depth: 0 }
+        Self { matrix: Mat4::IDENTITY, active: true, complete: true, depth: 0 }
     }
 }
 
@@ -121,10 +122,10 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
             break known;
         }
         if world.get_entity(next).is_err() {
-            break HierarchyTransform::default();
+            break HierarchyTransform { complete: false, ..Default::default() };
         }
         if path.contains(&next) {
-            break HierarchyTransform { active: false, ..Default::default() };
+            break HierarchyTransform { active: false, complete: false, ..Default::default() };
         }
         path.push(next);
         let Some(parent) = world.get::<ParentEntity>(next) else { break HierarchyTransform::default() };
