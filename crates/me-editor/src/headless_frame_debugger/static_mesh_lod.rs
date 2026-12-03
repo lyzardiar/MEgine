@@ -2,8 +2,10 @@
 
 mod authoring;
 mod fixture;
+mod frames;
 mod input;
 mod lifecycle;
+mod plan;
 
 use super::{Editor, Result, require};
 use me_ecs::{Entity, SceneRecordId};
@@ -17,25 +19,36 @@ use std::{fs, path::Path};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 const FLAG: &str = "--verify-static-mesh-lod";
+const PLAN_FLAG: &str = "--static-mesh-lod-plan";
 const OUTPUT_ROOT: &str = "tmp/docs-artifacts/static-mesh-lod";
 const WINDOW: [u32; 2] = [880, 640];
 const INSPECTOR: f32 = 200.0;
 const CTRL: ModifiersState = ModifiersState::CONTROL;
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
-    let index = args.iter().position(|arg| arg == FLAG)?;
+    let plan_index = args.iter().position(|arg| arg == PLAN_FLAG);
+    let Some(index) = args.iter().position(|arg| arg == FLAG) else {
+        return plan_index.map(|_| Err(format!("{PLAN_FLAG} requires {FLAG}").into()));
+    };
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), format!("{FLAG} requires --nographics"))?;
         let path = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("expected --verify-static-mesh-lod <output directory>")?;
         let output = crate::headless_physics_3d::evidence::output_directory_under(Path::new(path), OUTPUT_ROOT)?;
+        let plan_path = plan_index.map(|index| args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--"))
+            .ok_or("expected --static-mesh-lod-plan <JSON>")).transpose()?;
         let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
         let executable = std::env::current_exe()?;
         let mut binary = blake3::Hasher::new();
         std::io::copy(&mut fs::File::open(&executable)?, &mut binary)?;
         let mut rerun = vec!["--nographics", FLAG, path.as_str()];
         if no_timestamps { rerun.push("--no-gpu-timestamps"); }
+        if let Some(path) = plan_path { rerun.extend([PLAN_FLAG, path.as_str()]); }
         let mut report = Report::default();
-        let result = trapped(|| run(&output, no_timestamps, &mut report));
+        let result: Result = std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("static-mesh-lod-verification".into()).stack_size(16 * 1024 * 1024)
+                .spawn_scoped(scope, || trapped(|| run(&output, no_timestamps, plan_path.map(Path::new), &mut report)).map_err(|error| error.to_string()))?;
+            worker.join().map_err(|_| "LODGroup verification worker panicked")?.map_err(Into::into)
+        });
         let error = result.as_ref().err().map(ToString::to_string);
         let exit_code = u8::from(result.is_err());
         let saved = output.join("ld-07-editor-report.json");
@@ -70,20 +83,22 @@ struct Report {
 #[derive(Serialize)]
 struct Case { name: &'static str, passed: bool, error: Option<String>, steps: Vec<Value> }
 
-fn run(output: &Path, no_timestamps: bool, report: &mut Report) -> Result {
+fn run(output: &Path, no_timestamps: bool, plan_path: Option<&Path>, report: &mut Report) -> Result {
     let project = output.join("project");
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: no_timestamps, ..Default::default() })?;
     report.adapter = gpu.caps.adapter_name.clone();
     report.backend = format!("{:?}", gpu.caps.backend);
     let mut editor = Editor::new(gpu, project);
-    report.fixture = fixture::stage(&mut editor)?;
+    report.fixture = fixture::stage(&mut editor, plan_path.is_some())?;
     let mut probe = Probe { editor, output, steps: Vec::new() };
     run_case(&mut probe, report, "add-component", Probe::add_component);
     run_case(&mut probe, report, "author-input-and-bounds", Probe::author_fields);
     run_case(&mut probe, report, "level-count-and-undo", Probe::level_controls);
     run_case(&mut probe, report, "scene-preview-and-member-identity", Probe::preview_and_member_identity);
     run_case(&mut probe, report, "archives-and-play-stop", Probe::archives_and_play);
-    require(report.cases.iter().all(|case| case.passed), "see ld-07-editor-report.json for failed cases")
+    let author_ok = report.cases.iter().all(|case| case.passed);
+    if let Some(path) = plan_path { frames::run(&mut probe.editor, output, path, &report.fixture, author_ok)?; }
+    require(author_ok, "see ld-07-editor-report.json for failed cases")
 }
 
 fn run_case<'a>(probe: &mut Probe<'a>, report: &mut Report, name: &'static str, case: impl FnOnce(&mut Probe<'a>) -> Result) {
