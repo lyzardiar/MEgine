@@ -14,6 +14,12 @@
 - `editor-author-receipt.json` 为 **3 通过、0 失败**，SHA-256 `07f673c2cfaaefd5ffd313428dc0d1aa948532bd0bb2885e8f9d92456ede1232`。CO-UE-03、旧档和 Tilemap 槽检查均通过。已校验 18 张 PNG 均为 880×640。`project/assets/author.mscene.ron` 和 `project/assets/author-saved.mscene.bin` 已产出，二进制头为 `MSCENE44`。
 - 主工作区 `tmp/docs-artifacts/composite-collider-2d/subtask_a7fd1272/` 已保留 `editor/` 下的两份回执、离屏帧、夹具和归档，以及 `editor-run.log`、`editor-run.exit` 和分轮源码指纹。发布后的两份回执和两份归档 SHA-256 与原件一致。临时联调源码已撤回。
 
+## 父分支合并冲突复检
+
+- 执行 `git merge -X ignore-cr-at-eol agentcrew/task_90796b9d`。在 `crates/me-editor/src/headless_composite_collider_2d.rs` 保留固定步入口和独立作者回执，将夹具安装接到父分支的 `shared::install`。
+- `rustfmt --edition 2024 --config skip_children=true --emit stdout --quiet crates/me-editor/src/headless_composite_collider_2d.rs` 和 `git diff --cached --check` 退出 0。定向源码检查退出 0，确认入口仅改模块声明和安装调用，旧 RON、MSCENE41、Tilemap 资产和 sidecar 的名称与嵌入字节来源一致。初次源码比较把常量可见性计入差异，退出 1，改为比较名称和值后通过。
+- `cargo check -p me-editor --message-format=short` 在编译前取消，未取得本轮编译结果。本轮采用定向静态复检，CO-01 的 F1 失败仍以合并前同次无头回执为据。
+
 ## 合流后复跑
 
 ```powershell

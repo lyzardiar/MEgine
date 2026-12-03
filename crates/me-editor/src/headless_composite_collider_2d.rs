@@ -4,6 +4,7 @@ mod archive;
 mod author;
 mod input;
 mod runtime;
+mod shared;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, sha256, write_json};
 use crate::headless_polygon_collider_2d::replay::Editor;
@@ -77,7 +78,7 @@ fn verify_author(output: &Path, project: &Path, capture: bool) -> Result {
         fs::write(&fixture, author::fixture()).map_err(message)?;
         fs::copy(&fixture, assets.join("author.mscene.ron")).map_err(message)?;
         fixtures.push(fixture);
-        fixtures.extend(archive::install(project)?);
+        fixtures.extend(shared::install(project)?);
         let editor = Editor::new(project, output, SIZE, capture)?;
         let mut probe = Probe::new(editor, capture);
         for (id, check) in [("CO-UE-03", author::run as fn(&mut Probe) -> Result), ("CO-07.legacy", archive::legacy), ("CO-07.tilemap-slot", archive::tilemap_slot)] {
