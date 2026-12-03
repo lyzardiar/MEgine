@@ -1,5 +1,6 @@
 //! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
 
+use super::v22::ImageV22;
 use super::common::TextV4;
 use super::v6::ColliderV6;
 use crate::format::*;
@@ -29,7 +30,7 @@ macro_rules! entity_v27 {
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
-            ui_image: Option<SerializedUiImage>,
+            ui_image: Option<ImageV22>,
             ui_text: Option<TextV4>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
@@ -88,7 +89,7 @@ macro_rules! entity_v27 {
                     rect_transform: self.rect_transform,
                     ui_canvas: self.ui_canvas,
                     canvas_scaler: self.canvas_scaler,
-                    ui_image: self.ui_image,
+                    ui_image: self.ui_image.map(Into::into),
                     ui_text: self.ui_text.map(Into::into),
                     ui_button: self.ui_button,
                     rigid_body_2d: self.rigid_body_2d,

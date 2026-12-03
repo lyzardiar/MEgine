@@ -1,5 +1,6 @@
 //! Frozen entity layouts from Canvas effects through polygon colliders (MSCENE31–35).
 
+use super::v22::ImageV22;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 
 use super::v33::TextV33;
@@ -30,7 +31,7 @@ struct EntityV31<M, P, C> {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<TextV33>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -165,7 +166,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
