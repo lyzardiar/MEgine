@@ -28,6 +28,7 @@ mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
+mod particle_noise_replay;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod script_execution_priority;
@@ -458,6 +459,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = composite_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CompositeColliderVerificationFailed", error));
+    }
+    if let Some(result) = particle_noise_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));

@@ -1,4 +1,4 @@
-//! Prefab field keys and atomic edits for the two ParticleSystem2D sprite fields.
+//! Prefab field keys and atomic edits for ParticleSystem2D author fields.
 
 use crate::PrefabAsset;
 use crate::transaction::{NOOP_TRANSACTION_ID, ParticleEdit, SceneOp, TransactionBatch, TransactionLog, TxError};
@@ -13,21 +13,25 @@ pub enum PrefabParticleField {
     Sprite,
     #[serde(rename = "particle_system_2d.flipbook")]
     Flipbook,
+    #[serde(rename = "particle_system_2d.noise")]
+    Noise,
 }
 
 impl PrefabParticleField {
-    pub const ALL: [Self; 2] = [Self::Sprite, Self::Flipbook];
+    pub const ALL: [Self; 3] = [Self::Sprite, Self::Flipbook, Self::Noise];
 
     pub const fn key(self) -> &'static str {
         match self {
             Self::Sprite => "particle_system_2d.sprite",
             Self::Flipbook => "particle_system_2d.flipbook",
+            Self::Noise => "particle_system_2d.noise",
         }
     }
 
     pub fn canon_eq(self, a: &ParticleSystem2D, b: &ParticleSystem2D) -> bool {
         match self {
             Self::Sprite => sprite_eq((a.sprite_guid, &a.sprite_path, a.sprite_slice_id), (b.sprite_guid, &b.sprite_path, b.sprite_slice_id)),
+            Self::Noise => a.noise == b.noise,
             Self::Flipbook => {
                 let (a, b) = (&a.flipbook, &b.flipbook);
                 a.enabled == b.enabled && a.mode == b.mode && a.start_phase == b.start_phase && a.wrap == b.wrap
@@ -46,6 +50,7 @@ impl PrefabParticleField {
                 to.sprite_slice_id = from.sprite_slice_id;
             }
             Self::Flipbook => to.flipbook.clone_from(&from.flipbook),
+            Self::Noise => to.noise = from.noise,
         }
     }
 }

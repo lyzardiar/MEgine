@@ -86,7 +86,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
                 ui.warning(card, &format!("{id}::condition_{i}"), &format!("{direction} · {label}"), width, pk::MUTED);
             }
         }
-        view.draw_sprites(&mut ui, card, &id, width);
+        view.draw_sprites(&mut ui, card, &id, width, false);
         let pick = format!("{CHOOSE}{}", slot.suffix());
         let button_node = button(&mut ui, card, &pick, "Choose Sprite…", width, suspended || slot != Slot::Default && index.is_none());
         if let Some((reference, Ok(_))) = &view.override_sprite {
@@ -116,7 +116,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     ui.warning(card, "RuleTileVariant::preview_base", &format!("Base · {name}"), width, pk::MUTED);
     ui.text(card, "RuleTileVariant::preview_rule", &preview_slot.title(), pk::MUTED, width);
     preview.draw_status(&mut ui, card, id, width);
-    preview.draw_sprites(&mut ui, card, id, width);
+    preview.draw_sprites(&mut ui, card, id, width, w < 260.0);
     root
 }
 
@@ -155,49 +155,64 @@ impl<'a> SlotView<'a> {
         }
     }
 
-    fn draw_sprites(&self, ui: &mut Ui<'_>, parent: UiNodeId, id: &str, width: f32) {
+    fn draw_sprites(&self, ui: &mut Ui<'_>, parent: UiNodeId, id: &str, width: f32, compact: bool) {
         ui.text(parent, &format!("{id}::base_label"), "Base Sprite", pk::HI, width);
-        show_sprite(ui, parent, &format!("{id}::base"), self.base_sprite.as_ref(), "—", width);
+        show_sprite(ui, parent, &format!("{id}::base"), self.base_sprite.as_ref(), "—", width, compact);
         if self.uses_default { ui.text(parent, &format!("{id}::uses_default"), "Uses base default", pk::MUTED, width); }
         ui.text(parent, &format!("{id}::override_label"), "Override", pk::HI, width);
-        show_sprite(ui, parent, &format!("{id}::override"), self.override_sprite.as_ref(), "Inherited", width);
+        show_sprite(ui, parent, &format!("{id}::override"), self.override_sprite.as_ref(), "Inherited", width, compact);
         ui.text(parent, &format!("{id}::final_label"), "Final Sprite", pk::HI, width);
-        if self.dormant {
+        let final_sprite = if self.dormant {
             ui.text(parent, &format!("{id}::final_value"), "—", pk::MUTED, width);
-            return;
-        }
-        let Some(base) = self.base_sprite.as_ref().filter(|(_, value)| value.is_ok()) else {
+            None
+        } else if let Some(base) = self.base_sprite.as_ref().filter(|(_, value)| value.is_ok()) {
+            let (sprite, label) = match self.override_sprite.as_ref() {
+                Some(sprite @ (_, Ok(_))) => (sprite, "From override"),
+                Some((_, Err(_))) => (base, "Fallback · Base Sprite"),
+                None => (base, "From base"),
+            };
+            show_sprite(ui, parent, &format!("{id}::final"), Some(sprite), "—", width, compact);
+            ui.warning(parent, &format!("{id}::final_source"), label, width, pk::MUTED);
+            ui.warning(parent, &format!("{id}::sampling"), sprite.1.as_ref().unwrap().sampling, width, pk::MUTED);
+            Some(sprite)
+        } else {
             let label = if self.base_sprite.is_some() { "Invalid base sprite" } else { "Placeholder · Missing base" };
             placeholder(ui, parent, &format!("{id}::placeholder"));
             ui.warning(parent, &format!("{id}::final_value"), label, width, pk::ERR);
-            return;
+            None
         };
-        let (sprite, label) = match self.override_sprite.as_ref() {
-            Some(sprite @ (_, Ok(_))) => (sprite, "From override"),
-            Some((_, Err(_))) => (base, "Fallback · Base Sprite"),
-            None => (base, "From base"),
-        };
-        let sampling = sprite.1.as_ref().unwrap().sampling;
-        ui.warning(parent, &format!("{id}::final_source"), label, width, pk::MUTED);
-        show_sprite(ui, parent, &format!("{id}::final"), Some(sprite), "—", width);
-        ui.warning(parent, &format!("{id}::sampling"), sampling, width, pk::MUTED);
+        if compact {
+            for (kind, label, sprite) in [("base", "Base Sprite reference", self.base_sprite.as_ref()),
+                ("override", "Override reference", self.override_sprite.as_ref()), ("final", "Final Sprite reference", final_sprite)] {
+                let Some(sprite) = sprite else { continue; };
+                ui.text(parent, &format!("{id}::{kind}::reference"), label, pk::HI, width);
+                sprite_reference(ui, parent, &format!("{id}::{kind}"), sprite, width);
+            }
+        }
     }
 }
 
-fn show_sprite(ui: &mut Ui<'_>, parent: UiNodeId, id: &str, sprite: Option<&SpriteRow<'_>>, empty: &str, width: f32) {
-    let Some((reference, result)) = sprite else { ui.text(parent, id, empty, pk::MUTED, width); return; };
-    let path = match result {
+fn show_sprite(ui: &mut Ui<'_>, parent: UiNodeId, id: &str, sprite: Option<&SpriteRow<'_>>, empty: &str, width: f32, compact: bool) {
+    let Some(sprite @ (reference, result)) = sprite else { ui.text(parent, id, empty, pk::MUTED, width); return; };
+    match result {
         Ok(sprite) => {
-            ui.thumbnail(parent, &format!("{id}::thumbnail"), reference.sprite, 24.0);
-            ui.warning(parent, &format!("{id}::name"), &sprite.name, width, pk::HI);
-            sprite.path.as_str()
+            let (row, name_width) = if compact {
+                let row = ui.add(parent, &format!("{id}::summary"), WidgetKind::Panel, UiStyle { direction: FlexDir::Row, width: Some(width), gap: 6.0, ..Default::default() });
+                (row, (width - 30.0).max(1.0))
+            } else { (parent, width) };
+            ui.thumbnail(row, &format!("{id}::thumbnail"), reference.sprite, 24.0);
+            ui.warning(row, &format!("{id}::name"), &sprite.name, name_width, pk::HI);
         }
         Err(error) => {
             let label = if id.ends_with("::override") { format!("Missing override · {error}") } else { error.clone() };
             ui.warning(parent, &format!("{id}::missing"), &label, width, pk::ERR);
-            reference.sprite_path
         }
-    };
+    }
+    if !compact { sprite_reference(ui, parent, id, sprite, width); }
+}
+
+fn sprite_reference(ui: &mut Ui<'_>, parent: UiNodeId, id: &str, (reference, resolved): &SpriteRow<'_>, width: f32) {
+    let path = resolved.as_ref().map_or(reference.sprite_path, |sprite| sprite.path.as_str());
     if !path.is_empty() { ui.warning(parent, &format!("{id}::path"), path, width, pk::MUTED); }
     let key = reference.sprite;
     ui.warning(parent, &format!("{id}::key"), &format!("{} #{}", key.guid, key.slice_id), width, pk::MUTED);
@@ -218,10 +233,11 @@ fn button(ui: &mut Ui<'_>, parent: UiNodeId, id: &str, label: &str, width: f32, 
 pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
     let ui = &state.rule_tile.variant;
     if !ui.reveal.replace(false) { return false; }
-    let id = if ui.preview_reveal.replace(false) { Some("RuleTileVariant::preview_title") } else { ui.focus.as_deref() };
+    let preview = ui.preview_reveal.replace(false);
+    let id = if preview { Some("RuleTileVariant::preview_title") } else { ui.focus.as_deref() };
     let Some(focus) = id.and_then(|id| find_rect(tree, id)) else { return false; };
     let Some(body) = find_rect(tree, "InspectorBody") else { return false; };
-    let shift = if focus.y < body.y + 4.0 { body.y + 4.0 - focus.y }
+    let shift = if preview || focus.y < body.y + 4.0 { body.y + 4.0 - focus.y }
         else if focus.y + focus.height > body.y + body.height - 4.0 { body.y + body.height - 4.0 - focus.y - focus.height }
         else { return false; };
     let Some((content, node)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
