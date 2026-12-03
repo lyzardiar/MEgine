@@ -166,12 +166,16 @@ impl EditorCompositor {
         -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
     {
         let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let image = self.capture_prepared_game(&scene, w, h)?;
+        Ok((image, scene.particle_draws_2d.stats().to_vec()))
+    }
+
+    pub(crate) fn capture_prepared_game(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) };
         let (pixels, _) = if let Some(screen) = &self.canvas.game_screen {
-            screen.with_draws(&scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
-        } else { self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)? };
-        let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
-        Ok((image, scene.particle_draws_2d.stats().to_vec()))
+            screen.with_draws(scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
+        } else { self.scene_renderer.render_headless_capture_with_draws(scene, w, h, canvas)? };
+        image::RgbaImage::from_raw(w, h, pixels).ok_or_else(|| "Invalid Game readback size".into())
     }
 
     pub(crate) fn prepare_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> crate::ViewportSceneSlot {
