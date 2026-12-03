@@ -7237,6 +7237,56 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 - `cargo test -q -p me-scene --message-format=short --lib --test canvas_scrollbar_archive -- prefab_links_roundtrip_copy_and_restore_without_sources prefab_registry_tracks_four_states_and_rename_read_only sb05_ sb08_` 退出 `0`。两条原失败 Prefab 用例、2 条 SB-05 与 4 条 SB-08 均通过。语法与 Git 差异检查退出 `0`。主工作区已保全并复核日志 SHA-256 `a5bb968e9e6c1d442865bf28ba69de62f7aae3195649728723d4810b80df5742`。[定向测试日志](../tmp/docs-artifacts/task_ae36781a/targeted-tests.log)
 - Release 跨包复验与同候选宿主对账仍由 `task_5c14ac13` 和 `task_e7783d35` 分别随各自候选执行。
 
+## Hub 离线安装固定 Release 验收（task_43064184）
+
+**门禁未签收。** 按 [离线安装规格 §5](designs/native-hub-offline-engine-install.md#5-固定候选验收) 复用 `fce6b82ec71133391835b1dc43b04ca6975a8e42`。冻结源码树 `5e325b93286135c6b543d6d14026a4149fedb172`，构建前后工作树均干净。Windows x64 MSVC、Release、Thin LTO、16 codegen units，Rust／Cargo 1.100.1。锁文件及 workspace manifest 的冻结 Git blob 指纹匹配。当前审查基线 `5b1ca59` 已前进，`Cargo.lock` 相对候选有变动，本次命令全部绑定旧冻结 Hub。独立复算 37 个原始文件及两包内角色载荷，退出 `0`。清单与审计位于 `G:/work/github/MEgine/tmp/docs-artifacts/testing-batches/hub-offline-install/task_43064184/release-fce6b82/`。
+
+| 冻结输入 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `b340cb4dd59d24b93e755673e6fefcd60a5b96192bae1576950be7cc838c9c17` |
+| `me-hub.exe` | `15fc218b6e7d4224221ed22ba6baec75e3474cc63f1f7050249547b635067bb2` |
+| `me-engine-package.exe` | `5fa25f56c2aa93dbb9919796e51f5bb5e05bd6839c44cc2deb87fd84f7948d1e` |
+| A ZIP / 清单 | `af4fb490519a6f27fd7c62ee89df64957d64d85ace0a6525b69d713cb94881db` / `84a3cb411dbc26316449b4ff126adc1326572c393da18368d9124530dd9fd50d` |
+| B ZIP / 清单 | `ff94e7667926c072c3d050024b63b781771ab406ecf90bbf63330fd99b4ad1e9` / `3a30529731881c72a13763583e0be651755517e0f3e36244467017d276e70654` |
+| A Editor / CLI / Player | `b7063b0a37ff67f29c8a023de3f0751a1187c4659f360b9eb4b0ea7e28c16085` / `5ef8b2008e2d97391ec6c153cf19515abf3dd25ab4d0e5fb50ad8c0200a04c67` / `1b50fdd6f4c0f3c1551ad299888a31783fd7c8de5d95acb0ecd1eeb30d47702c` |
+| B Editor / CLI / Player | `d9246018205f7d28693ad849d2be9fbbf6d6f8c44578ffee23cbb549fcf4a7a0` / `2c06916a33c40b2fc536b92ef20ba77d5cd3193e9e01afb1297da7caa57e90bf` / `00ce175d7c8187030ed33e1e49f23b1bef141082f0d99cce8b1ae177f0cd0495` |
+
+两包 SemVer 均为 `2.0.0-alpha.0`，分别注入 `hub-offline-fce6b82-a` 和 `hub-offline-fce6b82-b`。载荷 BLAKE3 指纹依次为 `835c540545251d95a9cef1a6ca92d2d24ff92fad391b569b10b3924ae1af921f` 和 `56d84dbaa7d97dfae04375e43808f00b778b4dde9abea6463e5e2be1956d6100`。两次原构建均退出 `0`，完整 Cargo 命令和各自环境见清单 `builds.A/B`。原 `me-engine-package.exe <安装根> <包路径>` 各退出 `0`。复算记录 `final-reuse-audit.json` SHA-256 为 `e4a891520365fc2b4a0302ec3e54a17e5644392ead18398bf0ec9b4dde630cf8`。
+
+下表的 Hub 命令均以冻结 `me-hub.exe --state-dir <该回执中的隔离状态目录>` 为前缀。证据路径以 `G:/work/github/MEgine/tmp/docs-artifacts/` 为根，`F` 对应本节所列的 `release-fce6b82/`。命令回执保存实际完整 argv、工作目录、日志路径及退出码。
+
+| 用例 | 命令与实际结果 | 实物回执 |
+| --- | --- | --- |
+| HI-01 安装与 Ready | 普通身份 `engine add <原安装>`、`engine import A.me-engine.zip` 均退出 `0`。锁 A 工程以 `project open <A工程> --target <editor 或 player> --headless` 启动，两次退出 `0`，Ready PID `39036`／`16664`，角色、构建、工程和场景相符。断网 AppContainer 的 HTTP 对照退出 `28`，同身份本地路径与发布探针退出 `0`，原 A／B 的 `engine import` 均在实际暂存根解析返回 `EnginePackagePathInvalid`、Windows 错误 `5`，退出 `4`，回滚且原登记、载荷和最近时间保持。常规身份独立断网客体未执行，本项未通过。 | `hi161-130812095019/receipt.json`、`F/hi01-02-retest/run-3027a1fc/receipt.json`、`F/hi01-02-retest/desktop-offline-retest/receipt.json` |
+| HI-02 并存与选择 | 普通身份 `engine import B.me-engine.zip` 退出 `0`，A／B 目录不同，旧载荷不变。锁 B 的 Editor／Player 后台 Ready 均退出 `0`，PID `37820`／`39380`。实测界面选 B 并持久化，独立进程 `project open <Unlocked> --target editor --headless` 命中 B、Ready PID `65620`、退出 `0`。`project open <LockA> --target editor --engine <B目录> --headless` 返回 `VersionMismatch`、退出 `4`，无新启动尝试。三个工程清单哈希保持，只有匹配 Ready 的工程推进最近打开时间。普通身份子项通过，A／B 共同断网前置未达成。 | `hi161-130812095019/receipt.json`、`F/hi01-02-retest/handoff-task_f597dbb9.json` 及其索引的 `verified.json` |
+| HI-03 重复与冲突 | 通过。重复执行 `engine import <包>`。原 A 与重压缩、重排后的 A 均为 `AlreadyInstalled`、退出 `0`。同 ID 不同载荷在 Verified 阶段返回 `EnginePackageConflict`、退出 `4`。三次操作后原登记、旧安装和根外见证保持，无自有残留。 | `hi-validation-kijjdwa4/receipt.json`，原包另见 `hi161-130812095019/receipt.json` |
+| HI-04 路径与损坏 | 未通过。越界、绝对路径、Windows 等价名、ZIP 链接、缺件、等长损坏和声明大小错均按预期退出 `4`，诊断包含具体条目，登记、旧载荷和根外见证保持，无自有暂存。真实 Windows junction 同样退出 `4`、未触碰外部见证。角色错配的首次拒绝退出 `4`，报告 B Player 与 A 身份不符，但回滚返回 Windows 错误 `32`，遗留一个暂存目录与一条日志。显式恢复清理后再作同一导入，退出 `4`、`EngineIdentityMismatch`，自动清理通过。首次残留仍判失败。 | `hi-validation-kijjdwa4/receipt.json`、`hi-validation-kijjdwa4/role-followup/receipt.json`、`hi-reparse-f922ef1b/receipt.json` |
+| HI-05 取消 | `engine import B.me-engine.zip --phase-control <目录> --pause-at <阶段>`。Extracting、Verified 屏障投递取消均退出 `6`、`Cancelled`。Registered 屏障迟到取消返回 `Installed`、退出 `0`，仅新增一次登记。三个样本均无自有暂存遗留，提交前的登记、旧载荷保持。 | `hi-phases-ij969dix/receipt.json` 的前两点及 `hi-phases-0vp0dnyc/receipt.json` 的 Registered |
+| HI-06 中断恢复 | 同一导入命令在 Extracting／Renamed／Registered 屏障确认 PID 后终止测试子进程，终止码均 `1`。两次 `engine recover` 每次均退出 `0`。首次分别为 `RemovedStaging`／`RolledBack`／`Completed`，第二次均返回空列表。前两点旧登记字节保持，最后一点保留唯一 B 登记，旧 A／旧安装及根外见证一致，无残留。重试分别 `Installed`／`Installed`／`AlreadyInstalled`，退出 `0`，三次 `project open <工程> --target editor --headless` 均取得匹配 Ready，退出 `0`。 | `hi-phases-ij969dix/receipt.json` 的 Extracting 与 `hi-phases-yh5kupd2/receipt.json` 的 Renamed、Registered |
+| HI-07 界面反馈 | `--verify-hub-offline-ui A.me-engine.zip <输出目录>`，退出 `0`。已登记 A／B 双卡、真实包预检，200 px 路径换 4 行。命中键盘入口、显式确认、进度、取消、失败路径、恢复重试及发布期取消门禁，离屏报告 10 项均通过。 | `hi161-130812095019/ui-ab/receipt.json` 与 `report/hub-offline-ui.ron`，报告 SHA-256 `96769e12c44b0754cb8c1423d32aacf82c77c86bd0dcfbacb44513f6e7b242ba` |
+
+HI-05／06 复验驱动为 `python -B tmp/docs-artifacts/hub-release-retest.py <candidate.json> phases [阶段用例名]`，驱动副本为 `F/hub-release-retest.py`。两次全阶段驱动退出 `1`，保留普通身份间歇发布失败 `EngineInstallPublishFailed`（Windows 错误 `5`），例如首轮 `kill-renamed-retry.out` 与第二轮 `kill-registered.out`，Hub 退出 `4` 且清理暂存。定向 `phases kill-renamed kill-registered` 退出 `0`。各轮回执 SHA-256 依次为 `92b1d00eed3da0e7d5c146f9c42280939afd1749e417aeaf8103688648ae2cc1`、`60ad35ff1c7dd6a07327eee18c4b00a1ed9744493f9e1a075a9238a0990a2ebb`、`9e6b626c98680e9fb9775d0ec4195d8427382d194e210c1696dce24967e960d7`。
+
+HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest.py <candidate.json> validation`，驱动退出 `1`。各 ZIP 输入按下表通过 `engine import <包>` 送入相同隔离目录。行名对应 `hi-validation-kijjdwa4/<行名>.out` 和回执里的 `runs`、`state` 键。原登记、旧安装树相对路径／长度／SHA-256、根外见证在每例前后均保持。
+
+| ZIP 样本 | SHA-256 | Hub 退出／阶段／诊断 |
+| --- | --- | --- |
+| `original` | 同冻结 A ZIP | `0`／Registered／AlreadyInstalled |
+| `recompressed` | `cd6d676a5564d86d32dc0aeeab8938279c7e753152908960b052f5eaf5d8745f` | `0`／Registered／AlreadyInstalled |
+| `conflict` | `338e422b0e4e4aeb35c420249dd0732d04424c957b945a5159d45a58e82c693e` | `4`／Verified／EnginePackageConflict |
+| `traversal` | `471334cdf7cee3d00c63edc2f226a9ca2e5283b8d1f5e3500a3b3ba0b5a51bbd` | `4`／Extracting／EnginePackagePathInvalid |
+| `absolute` | `595091fa34c6b4900ee395e756630685501cca2c6d552f3fa71def1e2ac3863b` | `4`／Extracting／EnginePackagePathInvalid |
+| `alias` | `ef40b48dd40c500ebd9bede1c0815c367cbada52ebe5c7429ca2061c1f25cdeb` | `4`／Extracting／EnginePackagePathInvalid |
+| `reparse` | `cc9964fbb87c41013703f5f8f9f361e104f030361606a92b3ed65c3fcc87cf56` | `4`／Extracting／EnginePackagePathInvalid |
+| `missing` | `8971d127411bc55172890c21ad7627ecd259b05df361b0053364d4201fb35cb4` | `4`／Extracting／EnginePackageIntegrityMismatch |
+| `same-size` | `36c77370c7ce01073f3b814d947bfdf68e0e05fce7fe3662fca6be43f63a21db` | `4`／Extracting／EnginePackageIntegrityMismatch |
+| `declared-size` | `e82676adf0e4f3e4610a75f7a0c1ef178a96efa3c64ac5538813820176e31c85` | `4`／Extracting／EnginePackageIntegrityMismatch |
+| `role-identity` | `6729309a50ea974308122613a60006841776a25f45dc7aa28ea073afe38861d2` | 首次 `4`／Extracting／EngineInstallRecoveryRequired，内含 EngineIdentityMismatch 与错误 `32`。复跑 `4`／Extracting／EngineIdentityMismatch，无残留。 |
+
+包矩阵回执 SHA-256 `cf740f812ad604b7911adfc9f8c5b7ee20fdcc6a552fd8907a5e63899d03a3f9`。角色错配首次残留的事务 ID 为 `88df4f58cc7489ba9466c176de3b2d76`。后续两次 `engine recover` 均退出 `0`，依次为 `RemovedStaging` 与空列表，登记、旧树和根外见证保持。后续回执 SHA-256 `b342014f9782e68d4de0d054e40e43a438ba1e084d7866e297d23f105b54a757`。真实 junction 使用冻结 A 包，`engine import A.me-engine.zip` 在 `engines/.offline-install` 报 `EngineInstallRecoveryRequired`，退出 `4`。原登记与根外见证哈希保持，回执 SHA-256 `5320235c8724c8612736482731691d64a82d553bcaecca59402f0b8e17d352b9`。
+
+待程序复审项为断网身份下的暂存路径错误 `5`、普通身份下间歇发布错误 `5`，以及错配回滚错误 `32`。本机常规身份无法枚举 Hyper-V 测试客体，`Get-VM` 返回权限拒绝。复审需在具备本地路径发布能力的独立断网 Windows 环境复验 A／B，同时用上表的原构建和负例复测失败分支。门禁通过后将同一冻结 Hub、包和逐项事务回执交 `task_40a99dea`。
+
 ## 2D 相机堆叠 · 双端 Release 与离屏走查
 
 - `task_4667393c` 的 `e6abe50` 已由 `9de116e` 合入。Windows x64 Release Editor／Player 固定在 `3420f5d`。受管构建 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics`、双端身份检查及 `crew-build -- python -B scripts/verify-camera-stack-2d.py --editor <冻结 Editor> --player <冻结 Player> --output <新目录>` 均退出 0。CS-01～09 通过，7 次作者与保存件回放、30 次输入运行、8 次旧档读取通过。15 对跨端输入终帧最大差为 0 LSB，所补跑的输入和旧档末步与各自普通帧逐通道一致。交换宿主的负例按预期退出 1。CS-06 使用规格中的目标分类替代用例，实际 RT 生产顺序留待接通该路径的候选验证。[双端回执](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_4667393c/release-3420f5d/final-02/acceptance.json) · [原 Base 竞争失败](../tmp/docs-artifacts/producer-cs04-base-l4iumr9z/receipt.json)

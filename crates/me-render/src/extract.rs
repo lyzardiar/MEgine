@@ -12,7 +12,8 @@ use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3, Vec4};
-use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
+use me_ecs::transform::RuntimeDisplayTransforms;
+use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -291,6 +292,7 @@ impl Default for ExtractedCamera {
 #[derive(Clone, Copy, Debug)]
 pub struct ExtractedMeshDraw {
     pub entity: Entity,
+    pub stable_id: Option<u64>,
     pub mesh_id: u32,
     pub model: Mat4,
     pub base_color: [f32; 4],
@@ -361,6 +363,8 @@ pub struct ExtractedScene {
     pub camera: ExtractedCamera,
     /// The active ECS camera, when one supplied the extracted camera matrices.
     pub active_camera: Option<Entity>,
+    /// Canvas and camera stacks use the same transform source as this extraction.
+    pub uses_runtime_display: bool,
     pub aspect: f32,
     pub debug_mode: DebugViewMode,
     pub env: SceneEnvironment,
@@ -383,7 +387,7 @@ pub struct ExtractedScene {
 impl Default for ExtractedScene {
     fn default() -> Self {
         Self {
-            camera: ExtractedCamera::default(), active_camera: None, aspect: 0.0,
+            camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
             dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
@@ -444,6 +448,7 @@ impl ExtractedScene {
                 camera_follow_bounds: None,
             },
             active_camera: None,
+            uses_runtime_display: false,
             aspect: aspect.max(0.25),
             debug_mode,
             env: SceneEnvironment {
@@ -488,6 +493,7 @@ impl ExtractedScene {
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
+                stable_id: None,
                 mesh_id,
                 skin: None,
                 model,
@@ -521,40 +527,76 @@ impl ExtractedScene {
 #[derive(me_ecs::bevy_ecs::system::SystemParam)]
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>)>,
     lod: LodQueries<'w, 's>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn extract_scene_system(
-    mut out: ResMut<ExtractedScene>,
-    pipe: Option<Res<RenderPipelineAsset>>,
-    hierarchy: SceneHierarchy,
-    q_cams: Query<(Entity, &Camera3D, &WorldTransform, Option<&crate::CameraFollow2D>)>,
-    q_dir: Query<(&DirectionalLight, &WorldTransform)>,
-    q_pts: Query<(&PointLight, &WorldTransform)>,
-    meshes: MeshQueries,
-    q_sprites: SpriteQuery,
-    q_masks: crate::sprite_mask::SpriteMaskQuery,
-    q_skins: Query<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>,
-    mut rigs: Option<ResMut<SpriteRigAssets2D>>,
-    visuals: Option<Res<QuadVisualOverrides2D>>,
-    tilemaps: TilemapQueries,
-    mut lighting: LightingQueries2D,
+/// Editor opt-in to retain an authoritative scene alongside the Game extraction during Play.
+#[derive(Resource, Default)]
+pub struct AuthoritativeScene(Option<ExtractedScene>);
+
+impl AuthoritativeScene {
+    pub fn get(world: &World) -> &ExtractedScene {
+        world.get_resource::<Self>().and_then(|scene| scene.0.as_ref()).unwrap_or_else(|| world.resource::<ExtractedScene>())
+    }
+}
+
+pub fn display_transform<'a>(display: Option<&'a RuntimeDisplayTransforms>, entity: Entity, authority: &'a WorldTransform) -> &'a WorldTransform {
+    display.and_then(|display| display.get(entity)).unwrap_or(authority)
+}
+
+#[derive(me_ecs::bevy_ecs::system::SystemParam)]
+#[doc(hidden)]
+pub struct SceneQueries<'w, 's> {
+    hierarchy: SceneHierarchy<'w, 's>,
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>)>,
+    dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
+    point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
+    meshes: MeshQueries<'w, 's>,
+    sprites: SpriteQuery<'w, 's>,
+    masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
+    skins: Query<'w, 's, (Entity, &'static SpriteSkin2D, Option<&'static SpriteRenderer>)>,
+    visuals: Option<Res<'w, QuadVisualOverrides2D>>,
+    tilemaps: TilemapQueries<'w, 's>,
+    lighting: LightingQueries2D<'w, 's>,
+}
+
+pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
+    display: Option<Res<RuntimeDisplayTransforms>>, authority: Option<ResMut<AuthoritativeScene>>, mut rigs: Option<ResMut<SpriteRigAssets2D>>,
 ) {
     me_base::profile_function!();
+    if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&queries.skins, true); }
     if let Some(p) = pipe {
         out.pipeline = *p;
     }
+    let display = display.as_deref();
+    extract_scene(&mut out, &mut queries, display, rigs.as_deref());
+    queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
+    if let Some(mut authority) = authority {
+        if display.is_some() {
+            let scene = authority.0.get_or_insert_with(ExtractedScene::default);
+            scene.aspect = out.aspect;
+            scene.debug_mode = out.debug_mode;
+            scene.pipeline = out.pipeline;
+            extract_scene(scene, &mut queries, None, rigs.as_deref());
+            scene.tilemaps.clone_from(&out.tilemaps);
+            queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
+        } else { authority.0 = None; }
+    }
+}
+
+fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
+    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, lighting, .. } = queries;
+    out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
-    let active_camera = q_cams.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
+    let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
     out.active_camera = active_camera.map(|(entity, ..)| entity);
-    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(_, cam, wt, follow)| {
-        ExtractedCamera::from_component(cam, wt, aspect, follow.and_then(|follow| follow.active_bounds(cam)))
+    out.camera = active_camera.map_or_else(ExtractedCamera::default, |(entity, cam, wt, follow)| {
+        ExtractedCamera::from_component(cam, display_transform(display, entity, wt), aspect, follow.and_then(|follow| follow.active_bounds(cam)))
     });
 
-    out.dir_light = q_dir.iter().next().map(|(dl, wt)| {
-        let m = wt.to_mat4();
+    out.dir_light = dir_lights.iter().next().map(|(entity, dl, wt)| {
+        let m = display_transform(display, entity, wt).to_mat4();
         let d = (m * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
         let dir = if d.length_squared() < 1e-4 || (d.x.abs() < 1e-3 && d.y.abs() < 1e-3) {
             Vec3::new(-0.45, -0.82, -0.35).normalize()
@@ -569,21 +611,21 @@ pub fn extract_scene_system(
     });
 
     out.point_lights.clear();
-    for (pl, wt) in &q_pts {
+    for (entity, pl, wt) in point_lights.iter() {
         out.point_lights.push(ExtractedPointLight {
-            position: wt.translation(),
+            position: display_transform(display, entity, wt).translation(),
             range: pl.range,
             color: Vec3::from_array(pl.color),
             intensity: pl.intensity,
         });
     }
 
-    out.lod_groups = meshes.lod.extract(&hierarchy);
+    out.lod_groups = meshes.lod.extract(hierarchy, display);
     out.draws.clear();
     out.skin_matrices.clear();
     out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
     let mut ordinary_draws = 0;
-    for (entity, mr, wt, skin, matrices, skeleton) in &meshes.renderers {
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
@@ -595,9 +637,10 @@ pub fn extract_scene_system(
         ordinary_draws += usize::from(!out.lod_groups.owns(entity));
         out.draws.push(ExtractedMeshDraw {
             entity,
+            stable_id: stable_id.map(|id| id.0),
             mesh_id: mr.mesh_id,
             skin,
-            model: wt.to_mat4(),
+            model: display_transform(display, entity, wt).to_mat4(),
             base_color: mr.base_color,
             metallic_roughness_model: [
                 mr.metallic.clamp(0.0, 1.0),
@@ -621,11 +664,8 @@ pub fn extract_scene_system(
             ],
         });
     }
-    if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&q_skins, true); }
-    let scene = &mut *out;
-    extract_sprites(&mut scene.sprites, &mut scene.sprite_mask_receivers, &q_sprites, &hierarchy, visuals.as_deref(), rigs.as_deref());
-    crate::sprite_mask::extract_masks(&mut out.sprite_masks, &q_masks, &hierarchy);
+    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs);
+    crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
     out.particle_draws_2d = Default::default();
-    tilemaps.extract(&mut out.tilemaps, &hierarchy);
-    lighting.extract(&mut out.lighting_2d, &hierarchy);
+    lighting.extract(&mut out.lighting_2d, hierarchy, display);
 }

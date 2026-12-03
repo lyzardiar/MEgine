@@ -12,9 +12,13 @@ fn replay(root: &Path, name: &str, scene: &str, input: &str) -> Value {
     let report = root.join(format!("{name}.json"));
     fs::write(&scene_path, scene).unwrap();
     fs::write(&script, input).unwrap();
+    replay_scene(root, &scene_path, script, report)
+}
+
+fn replay_scene(root: &Path, scene: &Path, script: PathBuf, report: PathBuf) -> Value {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::for_project(root.to_owned(), root.join("assets"));
-    state.open_scene_document(&scene_path, &mut app).unwrap();
+    state.open_scene_document(scene, &mut app).unwrap();
     app.tick_edit_only();
     let args = ["--width", "640", "--height", "360", "--canvas-screen-reader-evidence"].map(OsString::from);
     run(&mut app, &mut state, &Options::new(&args, script, report.clone()).unwrap()).unwrap();
@@ -31,6 +35,70 @@ fn raw(frame: &Value) -> TreeUpdate { serde_json::from_value(frame["evidence"]["
 fn node<'a>(tree: &'a TreeUpdate, label: &str) -> (NodeId, &'a Node) {
     tree.nodes.iter().find(|(id, node)| CanvasA11ySnapshot::owns_id(*id) && node.label() == Some(label))
         .map(|(id, node)| (*id, node)).unwrap()
+}
+
+#[test]
+#[ignore = "requires the frozen SR-05 scene, script and replay inputs"]
+fn sr05_editor_pointer_release() {
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+        let root = PathBuf::from(std::env::var_os("ME_SR05_HOST_FIXTURES").expect("SR-05 fixture directory"));
+        let output = PathBuf::from(std::env::var_os("ME_SR05_HOST_OUTPUT").expect("SR-05 evidence directory"));
+        fs::create_dir_all(&output).unwrap();
+        for (case, expected_focus, x, y) in [("transparent", "音量", 80, 70), ("modal", "确认", 400, 56)] {
+            for track in if case == "transparent" { &["pointer", "gamepad", "scroll"][..] } else { &["pointer", "gamepad"][..] } {
+                let project = root.join(case);
+                let scene = project.join(FIXTURE).join("scenes/Dynamic.mscene.ron");
+                let report = output.join(format!("{case}-{track}-editor.json"));
+                let script = output.join(format!("{case}-{track}.ron"));
+                match *track {
+                    "gamepad" => { fs::copy(project.join("gamepad.ron"), &script).unwrap(); }
+                    "scroll" => {
+                        let source = fs::read_to_string(project.join("pointer.ron")).unwrap();
+                        fs::write(&script, source.replace("[GamepadButton(North, true)]", "[Wheel(80.0, 120.0, 0.0, -16.0)]")
+                            .replace("Release(80.0, 120.0), GamepadButton(North, false)", "Release(80.0, 120.0)")).unwrap();
+                    }
+                    _ => {
+                        let source = fs::read_to_string(project.join("pointer.ron")).unwrap();
+                        let (frames, _) = source.rsplit_once("])").unwrap();
+                        fs::write(&script, format!(r#"{frames}
+                            (input: "[Press({x}.0, {y}.0)]"),
+                            (input: "[Release({x}.0, {y}.0)]"),
+                            (input: "[Release({x}.0, {y}.0)]"),
+                        ])"#)).unwrap();
+                    }
+                }
+                let result = replay_scene(&project, &scene, script, report.clone());
+                let frames = result["frames"].as_array().unwrap();
+                let label = |frame: usize| frames[frame]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == frames[frame]["focus"]).unwrap()["label"].as_str().unwrap();
+                assert_eq!(label(3), expected_focus, "{case}/{track}");
+                assert_eq!(label(4), expected_focus, "{case}/{track}");
+                assert_eq!(frames[4]["receipts"][0]["outcome"]["status"], "stale", "{case}/{track}");
+                assert_eq!(frames[4]["evidence"]["callbacks"], json!([]), "{case}/{track}: {}", report.display());
+                let pointer = |frame: usize, key: &str| &frames[frame]["evidence"]["scrollbar"][key][0];
+                if *track == "gamepad" {
+                    let callbacks = frames[2]["evidence"]["callbacks"].as_array().unwrap();
+                    assert_eq!(callbacks.len(), 1);
+                    assert_eq!(callbacks[0]["kind"], "toggle_value_changed");
+                } else {
+                    assert_eq!(pointer(2, "pointers")["capture"], 21);
+                    assert_eq!(frames[3]["evidence"]["scrollbar"]["cancels"].as_array().unwrap().len(), 1);
+                    assert_eq!(pointer(3, "cancels")["receiver"], 21);
+                    if *track == "pointer" { assert_eq!(pointer(3, "cancels")["reason"], "ReceiverInvalid"); }
+                    let release = pointer(4, "pointers");
+                    assert_eq!(release["consumed"], true);
+                    for field in ["hit", "receiver", "capture"] { assert_eq!(release[field], Value::Null); }
+                    if *track == "pointer" {
+                        assert_eq!(frames[5]["evidence"]["callbacks"], json!([]));
+                        let callbacks = frames[6]["evidence"]["callbacks"].as_array().unwrap();
+                        assert_eq!(callbacks.len(), 1);
+                        assert_eq!(callbacks[0]["kind"], "click");
+                        assert_eq!(frames[7]["evidence"]["callbacks"], json!([]));
+                    } else { assert_eq!(frames[3]["evidence"]["game_wheel"][0]["layout_changed"], true); }
+                }
+                println!("SR-05 Editor {case}/{track}: focus={expected_focus}, stale, late release=0");
+            }
+        }
+    }).unwrap().join().unwrap();
 }
 
 #[test]

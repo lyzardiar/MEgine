@@ -377,9 +377,9 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let lod = compositor.plan_lod_views(&render_views, &mut editor_state);
-        if editor_state.publish_lod_views(&lod) {
-            tree = crate::workspace::build_live_editor_ui_tree(&mut app, &editor_state, width as f32, height as f32);
-            paint = compositor.collect_ui_paint(&tree);
+        if let Some(updated) = compositor.refresh_lod_inspector(&mut editor_state, &lod,
+            |state| crate::workspace::build_live_editor_ui_tree(&mut app, state, width as f32, height as f32)) {
+            (tree, paint) = updated;
         }
         compositor.prepare_font_specimen(&mut editor_state, &tree);
         let stats = compositor.render_frame_with_view_plans(&render_views, ov, &mut editor_state, &paint, &target.view, [width, height], &lod);

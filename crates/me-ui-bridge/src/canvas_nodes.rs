@@ -85,8 +85,10 @@ impl CanvasFrame {
                 let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
-                let raycast_target = !scrollbars.handles.contains_key(&entity) && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
-                    || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
+                let is_handle = scrollbars.handles.contains_key(&entity);
+                let independent_raycast_target = !is_handle && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
+                    || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
+                let image_raycast_target = !is_handle && image.is_some_and(|image| image.raycast_target);
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);
@@ -106,7 +108,7 @@ impl CanvasFrame {
                 } else { image_clip.then_some(Some(local_rect)) };
                 if let Some(padded) = local_clip {
                     let exact_target = (padded == Some(local_rect)).then_some(target_rect);
-                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask.is_none());
+                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask);
                 }
                 child.legacy = axis_aligned;
                 let mut node = CanvasNode {
@@ -116,7 +118,7 @@ impl CanvasFrame {
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
-                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, scrollbar_ancestor: branch.scrollbar,
+                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, independent_raycast_target, image_raycast_target, scrollbar_ancestor: branch.scrollbar,
                     effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
@@ -138,6 +140,9 @@ impl CanvasFrame {
                             node.children_clipped_out = true;
                         }
                     }
+                }
+                if !self.scene_ghost_layout && let Some(image) = image {
+                    self.build_image_alpha_hit(world, view.id, &node, image);
                 }
                 self.node_indices.insert(entity, self.nodes.len());
                 self.nodes.push(node);
@@ -173,16 +178,18 @@ struct Branch {
 }
 
 impl Branch {
-    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, oriented: bool) {
+    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, mask: Option<&RectMask2D>) {
         let plane = local.filter(|rect| rect.size().cmpgt(Vec2::ZERO).all())
             .and_then(|rect| bounds(rect, |point| Some(paint_to_plane.transform_point2(point)).filter(|point| point.is_finite())))
             .filter(|rect| rect.width.is_finite() && rect.height.is_finite() && rect.width > 0.0 && rect.height > 0.0);
         let as_canvas_rect = |rect: UiRect| CanvasRect { min: [rect.x, rect.y], max: [rect.x + rect.width, rect.y + rect.height] };
         let rect = plane.map(as_canvas_rect).unwrap_or(CanvasRect { min: [0.0; 2], max: [0.0; 2] });
         // Preserve the oriented clip of existing UiImages. RectMask2D uses a plane AABB.
-        let (rect, inverse) = if oriented { (local.unwrap_or(rect), paint_to_plane.try_inverse()) }
-            else { (rect, plane.map(|_| Mat3::IDENTITY)) };
-        self.chain = Some(clips.push_rect(self.chain, rect, inverse));
+        self.chain = Some(if let Some(mask) = mask {
+            if plane.is_some() { clips.push_plane_rect(self.chain, rect, mask.softness) } else { clips.push_rect(self.chain, rect, None) }
+        } else {
+            clips.push_rect(self.chain, local.unwrap_or(rect), paint_to_plane.try_inverse())
+        });
         self.plane_clip = plane.and_then(|rect| self.plane_clip.map_or(Some(rect), |parent| intersect_rect(rect, parent)));
         self.clipped_out |= self.plane_clip.is_none();
         if self.legacy {

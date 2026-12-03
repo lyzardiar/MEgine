@@ -1,0 +1,1 @@
+(schema_version: 1, max_page_size: 2048, padding_px: 0, entries: [Sprite(guid: ((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 3)), path: "assets/textures/PackedBilinear.png", slice_id: 1), Sprite(guid: ((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 4)), path: "assets/textures/BilinearNeighbor.png", slice_id: 1)])

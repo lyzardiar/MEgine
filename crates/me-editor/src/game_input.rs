@@ -275,6 +275,7 @@ impl EditorState {
             self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
         }
         for issue in diagnostics { self.log_canvas_diagnostic(issue); }
+        me_ui_bridge::canvas_alpha_hit_replay::AlphaDiagnostics::record(&mut app.world, &controls);
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
         }
@@ -496,6 +497,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         if updated.target_size != viewport.target_size {
             viewport = updated;
             plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+            if let Some(member) = plan.as_ref().and_then(|screen| screen.plan.members().first()) {
+                scene.active_camera = member.entity();
+                scene.camera = member.extracted_camera();
+            }
         }
     }
     let [w, h] = viewport.target_size;

@@ -5,7 +5,7 @@ use crate::{controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInpu
 use me_asset::{NeighborCondition, RuleSymmetry, RuleTileAsset, TileCollision};
 use me_base::{AssetGuid, Vec3};
 use me_ui::{SplitAxis, UiTree, WidgetKind};
-use winit::event::MouseButton;
+use winit::event::{MouseButton, MouseScrollDelta};
 
 impl Replay {
     pub(in crate::headless_canvas) fn rect(&mut self, id: &str) -> UiRect { rect(&self.editor.tree(), id) }
@@ -137,8 +137,27 @@ impl Replay {
         self.click("SpriteEditorOpenBtn");
         if !self.has("SpriteSliceSelect_3") { self.click("SpriteSliceListPickBtn"); }
         self.click("SpriteSliceSelect_3");
-        self.click("SpriteSliceCreateRuleTileBtn");
-        self.submit_creation("QA Slice", sprite, 3)?;
+        let button = "SpriteSliceCreateRuleTileBtn";
+        let panel = crate::sprite_authoring_ui::SLICE_PROPERTIES;
+        let clip = self.rect(panel);
+        let before = self.rect(button);
+        let inside = |rect: UiRect| rect.y >= clip.y && rect.y + rect.height <= clip.y + clip.height;
+        if !inside(before) {
+            let cursor = midpoint(clip);
+            self.editor.move_cursor(cursor);
+            let tree = self.editor.tree();
+            assert_eq!(crate::controls_ctx::region_at(&tree, cursor[0], cursor[1], &[panel]).as_deref(), Some(panel));
+            let lines = (cursor[1] - midpoint(before)[1]) / crate::sprite_authoring_ui::ROW;
+            let editor = &mut self.editor;
+            editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut editor.state, &mut editor.app);
+        }
+        let after = self.rect(button);
+        assert!(inside(after) && after.x >= clip.x && after.x + after.width <= clip.x + clip.width,
+            "{button} stayed outside the Sprite Editor properties clip: {before:?} -> {after:?}, clip {clip:?}");
+        self.click(button);
+        let slice_path = self.submit_creation("QA Slice", sprite, 3)?;
+        println!("RT-02 Editor: {button} center {:?} -> {:?}, hit verified; {} saved Sprite {sprite} #3",
+            midpoint(before), midpoint(after), slice_path.file_name().unwrap().to_string_lossy());
 
         let original = fs::read(&path)?;
         let sidecar = AssetMeta::sidecar_path(&path);

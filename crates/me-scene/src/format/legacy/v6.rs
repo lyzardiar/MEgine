@@ -4,7 +4,7 @@ use super::super::{EntityRecord, SceneAsset, SceneFormatError};
 use super::common::{ButtonV4, DirLightRecord, MeshRecord, PointLightRecord, ScalerV4, TextV4};
 use super::v4::{CameraV4, ImageV4, SpriteV4};
 use super::v5::{CanvasV5, RectV5};
-use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsSettings2D, RigidBody2D, TileColliderGeometryMode, TilemapCollider2D};
+use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, TileColliderGeometryMode, TilemapCollider2D};
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize)]
@@ -12,14 +12,17 @@ pub(super) struct PhysicsSettingsV6 {
     pub(super) gravity: [f32; 2],
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum BodyKindV6 {
     Fixed,
     Dynamic,
     KinematicPosition,
 }
 
-#[derive(Archive, Deserialize)]
+/// Frozen 2D rigid body layout shared by MSCENE06 through MSCENE44.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct RigidBodyV6 {
     enabled: bool,
     kind: BodyKindV6,
@@ -44,6 +47,7 @@ impl From<RigidBodyV6> for RigidBody2D {
             enabled: body.enabled, kind, gravity_scale: body.gravity_scale, linear_damping: body.linear_damping,
             angular_damping: body.angular_damping, linear_velocity: body.linear_velocity, angular_velocity: body.angular_velocity,
             lock_rotation: body.lock_rotation, ccd_enabled: body.ccd_enabled, can_sleep: body.can_sleep,
+            interpolation: RigidBodyInterpolation2D::None,
         }
     }
 }

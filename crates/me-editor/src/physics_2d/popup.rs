@@ -38,6 +38,7 @@ pub(super) fn mask_label(mask: u32) -> String {
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::interpolation::press(name, state, app) { return true; }
     if composite_picker::press(name, state, app) { return true; }
     if joints_picker::press(name, state, app) { return true; }
     if state.open_menu == OpenMenu::PhysicsLayers && (name.starts_with("P2Popup") || name == "P2LayerPopup") {
@@ -95,6 +96,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
 }
 
 pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if super::interpolation::key(code, state, app) { return true; }
     if composite_picker::key(code, backwards, state, app) { return true; }
     if state.open_menu != OpenMenu::PhysicsLayers { return false; }
     let Some(popup) = state.physics_ui.popup.as_mut() else { return false; };

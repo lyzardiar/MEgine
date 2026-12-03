@@ -1,6 +1,9 @@
 //! Exact MSCENE43 writer layout with Canvas text overflow.
 
+use super::v22::ImageV22;
+use super::v11::SlotV11;
 use super::super::*;
+use super::v6::RigidBodyV6;
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
@@ -25,12 +28,12 @@ struct EntityV43 {
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
-    rigid_body_2d: Option<RigidBody2D>,
+    rigid_body_2d: Option<RigidBodyV6>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -43,7 +46,7 @@ struct EntityV43 {
     ui_scrollbar: Option<crate::SerializedUiScrollbar>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
-    scripts: Vec<ScriptSlot>,
+    scripts: Vec<SlotV11>,
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -102,13 +105,13 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
                 rotation: row.rotation, scale: row.scale, mesh: row.mesh,
                 camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
                 sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
-                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image, ui_text: row.ui_text,
+                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
-                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
+                rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
-                scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
+                scripts: row.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
                 shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
@@ -126,22 +129,20 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 #[test]
-fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_v44() {
+fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_current() {
     let record = EntityV43 { stable_id: 1, name: "Canvas label".into(), active: true, scale: [1.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0], ui_text: Some(UiText { text: "Original".into(), ..Default::default() }),
-        ui_text_overflow: Some(UiTextOverflow::Ellipsis), ..Default::default() };
+        ui_text_overflow: Some(UiTextOverflow::Ellipsis),
+        scripts: super::v11::priority_fixture_slots(), scripts_next_slot_id: Some(51), ..Default::default() };
     let scene = SceneV43 { schema_version: 43, name: "Canvas archive".into(), physics_2d: Default::default(),
         physics_3d: Default::default(), entities: vec![record] };
     let mut bytes = b"MSCENE43".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
 
-    let loaded = decode_scene_bin(&bytes).unwrap();
-    assert_eq!(loaded.schema_version, 44);
+    let loaded = super::assert_priority_migration(&bytes);
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
     let record = &loaded.entities[0];
     assert_eq!(record.ui_text.as_ref().unwrap().text, "Original");
     assert_eq!(record.ui_text_overflow, Some(UiTextOverflow::Ellipsis));
     assert!(record.composite_collider_2d.is_none() && record.composite_member_2d.is_none());
-    let encoded = encode_scene_bin(&loaded).unwrap();
-    assert!(encoded.starts_with(b"MSCENE44"));
-    assert_eq!(decode_scene_bin(&encoded).unwrap(), loaded);
 }

@@ -10,6 +10,7 @@ use crate::CanvasControlDiagnostic;
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Mat4, Vec2, Vec3};
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_render::{Camera3D, ExtractedScene, FrameCamera};
 use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, UiCanvas};
 use me_ui::{TextEngine, UiRect};
@@ -28,6 +29,8 @@ pub struct CanvasView {
     pub camera: Option<FrameCamera>,
     /// Retains the extraction's selected identity when its matrices fail validation.
     pub presented_camera: Option<Entity>,
+    /// Use the same runtime pose source as the extracted camera and scene objects.
+    pub uses_runtime_display: bool,
     /// Optional Scene camera for editing World canvases independently of the Game binding.
     pub world_preview: Option<FrameCamera>,
     /// Layout reference and independent Scene camera for Overlay authoring.
@@ -36,11 +39,11 @@ pub struct CanvasView {
 
 impl CanvasView {
     pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
-        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), world_preview: None, overlay_preview: None }
+        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
     }
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
-        Self { presented_camera: scene.active_camera, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
+        Self { presented_camera: scene.active_camera, uses_runtime_display: scene.uses_runtime_display, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
     }
 }
 
@@ -143,7 +146,8 @@ pub struct CanvasNode {
     pub(crate) target_scale_y: f32,
     pub(crate) pixel_perfect: bool,
     authored_preferred: [f32; 2],
-    pub(crate) raycast_target: bool,
+    pub(crate) independent_raycast_target: bool,
+    pub(crate) image_raycast_target: bool,
     scrollbar_ancestor: Option<Entity>,
     pub effective_group: me_ui::EffectiveCanvasGroup,
     button: Option<Entity>,
@@ -156,7 +160,7 @@ impl CanvasNode {
     /// Image-mask depth for this node's color and hit geometry.
     pub fn stencil_depth(&self) -> u8 { self.stencil_depth }
 
-    pub fn raycast_candidate(&self) -> bool { self.raycast_target && self.effective_group.effective_blocks_raycasts }
+    pub fn raycast_candidate(&self) -> bool { (self.independent_raycast_target || self.image_raycast_target) && self.effective_group.effective_blocks_raycasts }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +201,7 @@ pub struct CanvasFrame {
     pub(crate) screen: Option<std::sync::Arc<crate::canvas_screen::CanvasScreenPlan>>,
     pub(crate) clips: CanvasClip,
     pub(crate) masks: crate::canvas_mask::CanvasMasks,
+    pub(crate) image_alpha_hits: HashMap<Entity, crate::canvas_image_alpha_hit::ImageAlphaHit>,
     pub(crate) scene_ghost_layout: bool,
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) group_states: HashMap<Entity, me_ui::EffectiveCanvasGroup>,
@@ -326,8 +331,7 @@ impl CanvasFrame {
         let mut sample = None;
         self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
             && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
-            if let Some(status) = node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
-                && self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)) { return None; }
+            if self.scrollbar_ancestor_covers(node, window) { return None; }
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = old_target?;
@@ -341,14 +345,24 @@ impl CanvasFrame {
                 }
                 self.local_at(node, target, old_target, sample?)?
             };
-            if let Some(status) = self.scrollbar_status(node.entity).filter(|status| status.adjustable) && !self.scrollbar_contains(status, point) { return None; }
+            if self.outside_scrollbar_hit(node, point) { return None; }
             if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
             let text_shields = self.text_blocks_control_fallback(node.entity, point);
-            (text_shields || node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
+            (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
+                || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
                 interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
         })
+    }
+
+    pub(crate) fn scrollbar_ancestor_covers(&self, node: &CanvasNode, window: [f32; 2]) -> bool {
+        node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
+            .is_some_and(|status| self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)))
+    }
+
+    pub(crate) fn outside_scrollbar_hit(&self, node: &CanvasNode, point: CanvasLocalPoint) -> bool {
+        self.scrollbar_status(node.entity).is_some_and(|status| status.adjustable && !self.scrollbar_contains(status, point))
     }
 
     pub(crate) fn hit_shields(&self, entity: Entity) -> bool {
@@ -385,7 +399,7 @@ impl CanvasFrame {
         self.rebuild_scrollbars(world, bindings);
         for status in self.scrollbars.values().filter(|status| status.adjustable) {
             let node = &mut self.nodes[self.node_indices[&status.receiver.entity]];
-            node.raycast_target = true;
+            node.independent_raycast_target = true;
             node.receiver_interactable = Some(true);
             node.receiver_accepts_pointer = node.effective_group.effective_blocks_raycasts;
             node.button = None;
@@ -400,6 +414,7 @@ impl CanvasFrame {
         self.group_states.clear();
         self.clips.clear();
         self.masks.clear();
+        self.image_alpha_hits.clear();
         self.node_indices.clear();
         self.diagnostics.clear();
         self.auto_layout.clear();
@@ -536,7 +551,9 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
             let pivot = Vec2::from_array(rect.pivot);
             let ppu = canvas.world_pixels_per_unit;
             if !rect.pivot.into_iter().all(|v| (0.0..=1.0).contains(&v)) || !ppu.is_finite() || ppu <= 0.0 { return Err(CanvasIssue::InvalidCanvasTransform); }
-            let transform = world.get::<WorldTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?.to_mat4();
+            let authority = world.get::<WorldTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
+            let display = view.uses_runtime_display.then(|| world.get_resource::<RuntimeDisplayTransforms>()).flatten();
+            let transform = me_render::display_transform(display, entity, authority).to_mat4();
             let world_from_plane = transform * Mat4::from_scale(Vec3::new(ppu.recip(), ppu.recip(), 1.0));
             let projection = CanvasProjection::world(target_size, camera, world_from_plane, None).ok_or(CanvasIssue::InvalidCanvasTransform)?;
             let depth = (transform.w_axis.truncate() - camera.position).dot(camera.forward);

@@ -1,7 +1,7 @@
 //! Fixed Canvas content-fit acceptance through the native Editor host.
 
 mod authoring;
-pub(super) use authoring::set_narrow_inspector;
+pub(crate) use authoring::set_narrow_inspector;
 
 use super::{DIMENSIONS, Verification, VerifyResult, copy_fixture};
 use super::auto_layout::{center, click, drag, history, key, label, node, pick, redo, select, undo};

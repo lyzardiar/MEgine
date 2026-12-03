@@ -4,6 +4,9 @@ use me_base::{Quat, Vec2, Vec3};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, ParentEntity, SceneActive, WorldTransform};
 use std::collections::BTreeMap;
 
+#[path = "world2d/display_tests.rs"]
+mod display;
+
 fn app(gravity: [f32; 2]) -> App {
     let mut app = App::new();
     app.add_plugin(PhysicsPlugin);
