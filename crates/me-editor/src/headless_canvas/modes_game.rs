@@ -94,10 +94,18 @@ pub(super) fn verify(editor: &mut Verification, output: &Path) -> VerifyResult {
     authored.sorting_order = 0;
     edit_components(&mut editor.state, &mut editor.app, back, "Play Sort Order", [Edit::Canvas(Some(authored))]);
     let depth = editor.app.world.get::<LocalTransform>(near).unwrap().translation[2];
-    editor.app.world.get_mut::<LocalTransform>(near).unwrap().translation[2] = 0.0;
-    pixel(&capture(editor, wide, output, "game-tied-depth")?, [340, 360], BLUE);
+    let back_depth = editor.app.world.get::<LocalTransform>(back).unwrap().translation[2];
+    editor.app.world.get_mut::<LocalTransform>(near).unwrap().translation[2] = back_depth;
+    // Runtime display poses are published by the Play frame, after transform propagation.
+    editor.app.tick(0.0);
+    let image = capture(editor, wide, output, "game-tied-depth")?;
+    let frame = editor.app.world.resource::<CanvasRuntime>().frame();
+    let root_depth = |entity| frame.roots.iter().find(|root| root.entity == entity).unwrap().depth;
+    assert_eq!(root_depth(back), root_depth(near), "WorldSpace depth tie");
+    pixel(&image, [340, 360], BLUE);
     click(editor, wide, [340.0, 360.0], Some("BackButton"));
     editor.app.world.get_mut::<LocalTransform>(near).unwrap().translation[2] = depth;
+    editor.app.tick(0.0);
 
     let inner = editor.entity("InnerClip");
     editor.app.world.entity_mut(inner).insert(UiText {
@@ -221,12 +229,14 @@ fn optics(editor: &mut Verification, output: &Path, wide: UiRect, tall: UiRect) 
     let pose = *editor.app.world.get::<LocalTransform>(back).unwrap();
     editor.app.world.get_mut::<LocalTransform>(back).unwrap().translation = [0.0, 0.0, 9.0];
     editor.app.world.get_mut::<Camera3D>(camera).unwrap().near = 1.0;
+    editor.app.tick(0.0);
     let image = capture(editor, wide, output, "game-near-plane")?;
     pixel(&image, [700, 360], BLUE);
     assert_ne!(image.get_pixel(580, 360).0, [0, 0, 255, 255]);
     click(editor, wide, [700.0, 360.0], Some("BackButton"));
     click(editor, wide, [580.0, 360.0], None);
     editor.app.world.get_mut::<LocalTransform>(back).unwrap().translation[2] = -101.0;
+    editor.app.tick(0.0);
     let image = capture(editor, wide, output, "game-far-plane")?;
     assert_ne!(image.get_pixel(700, 360).0, [0, 0, 255, 255]);
     click(editor, wide, [700.0, 360.0], None);
@@ -244,6 +254,7 @@ fn optics(editor: &mut Verification, output: &Path, wide: UiRect, tall: UiRect) 
     *editor.app.world.get_mut::<RectTransform>(overlay).unwrap() = RectTransform {
         anchor_min: [0.0, 1.0], anchor_max: [0.0, 1.0], pivot: [0.0, 1.0], size_delta: [16.0, 16.0], ..initial
     };
+    editor.app.tick(0.0);
     let image = capture(editor, tall, output, "game-pixel-letterbox")?;
     assert_eq!(image.dimensions(), (1024, 768));
     pixel(&image, [8, 8], MAGENTA);

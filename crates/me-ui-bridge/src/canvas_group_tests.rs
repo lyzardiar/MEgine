@@ -85,8 +85,10 @@ fn canvas_group_composes_across_nested_canvases_and_preserves_mask_aperture() {
     parent.interactable = true;
     layout(&mut runtime, &mut world);
     assert_eq!(click(&mut runtime, &mut world, [40.0, 20.0]).click.unwrap().button, shield);
+    assert_eq!(runtime.focused_entity(), Some(shield));
     world.get_mut::<CanvasGroup>(group).unwrap().blocks_raycasts = false;
     layout(&mut runtime, &mut world);
+    assert_eq!(runtime.focused_entity(), Some(shield));
     assert!(runtime.frame().focusable(&world, shield));
     assert!(!runtime.frame().raycast_eligible(shield));
     assert_eq!(click(&mut runtime, &mut world, [40.0, 20.0]).click.unwrap().button, under);

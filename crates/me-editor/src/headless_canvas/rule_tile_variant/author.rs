@@ -1,7 +1,7 @@
 //! Route RuleTile variant authoring and atlas changes through a live Editor session.
 
 use super::{observations::*, *};
-use crate::state::OpenMenu;
+use crate::{state::OpenMenu, theme_ext::pk};
 use me_asset::{AssetMeta, ImporterKind, RuleTileAsset, RuleTileOverrideSprite, RuleTileVariantAsset, SpriteKey, TileCollision::{None as Empty, SolidCell}};
 use me_ecs::tilemap::CellCoord;
 
@@ -12,6 +12,7 @@ const CONFIRM: &str = "RuleTileVariantConfirmBaseBtn";
 const CHOOSE10: &str = "RuleTileVariantChooseSprite_10";
 const CHOOSE_DEFAULT: &str = "RuleTileVariantChooseSprite_Default";
 const CLEAR10: &str = "RuleTileVariantClearOverride_10";
+const PREVIEW10: &str = "RuleTileVariantPreview_10";
 const CLEAR_DEFAULT: &str = "RuleTileVariantClearOverride_Default";
 const LOCATE10: &str = "RuleTileVariantLocateSprite_10";
 const LOCATE_DEFAULT: &str = "RuleTileVariantLocateSprite_Default";
@@ -129,12 +130,36 @@ impl Replay {
         let v = self.guid(VARIANT, ImporterKind::RuleTileVariant)?;
         let v2 = self.guid(V2, ImporterKind::RuleTileVariant)?;
         self.driver.palette_target();
-        self.palette_search("V2");
+        self.palette_search("V");
         self.click(&format!("TilePaletteTile_{v2}"));
         let brush = self.driver.editor.state.tile_brush.tile().expect("selected Palette brush");
         assert_eq!((brush.tile_guid, brush.tile_path.as_str()), (v2, V2));
         self.click("TilePalettePaint");
-        self.frame("palette-ready", &INITIAL, false)?;
+        let sheet = self.guid(SHEET, ImporterKind::Sprite)?;
+        self.frame_with_editor("palette-ready", &INITIAL, true, |replay, tree, image| {
+            let state = &replay.driver.editor.state;
+            let selected = state.tile_palette.selected_tile(state).expect("Tile Palette has no selection");
+            assert_eq!((selected.tile_guid, selected.tile_path.as_str()), (v2, V2));
+            assert_eq!(state.tile_brush.tile().map(|tile| tile.tile_guid), Some(v2));
+            let id = format!("TilePaletteTile_{v2}");
+            let icon = replay.thumbnail_sample(tree, image, &format!("{id}::thumbnail"), SpriteKey { guid: sheet, slice_id: 7 }, RED);
+            let row_sample = |id: &str, expected_fill| {
+                let (row, clip, button) = super::input::geometry(tree, id);
+                let fill = tree.iter().find(|(_, node)| node.name == id).unwrap().1.style.fill_color;
+                assert!(button && fill == expected_fill, "wrong Palette selection fill for {id}");
+                let point = [(row.x + row.width - 6.0).floor() as u32, (row.y + row.height - 4.0).floor() as u32];
+                assert!(clip.contains(point[0] as f32 + 0.5, point[1] as f32 + 0.5), "{id} fill sample is clipped");
+                (point, pixel(image, point))
+            };
+            let (highlight_point, highlight) = row_sample(&id, pk::SEL);
+            let reference_id = format!("TilePaletteTile_{v}");
+            let (reference_point, reference) = row_sample(&reference_id, pk::INPUT);
+            replay.steps.push(json!({"checkpoint":"palette-default-icon", "editor_png":"palette-ready-editor.png", "selected_guid":selected.tile_guid.to_string(),
+                "control":id, "thumbnail":icon, "highlight":{"point":highlight_point,"rgba":highlight},
+                "unselected_reference":{"control":reference_id,"point":reference_point,"rgba":reference}, "asset_index_generation":replay.asset_revision()}));
+            assert!(highlight[0] > reference[0] && highlight[0].saturating_sub(highlight[1]) > reference[0].saturating_sub(reference[1]),
+                "selected V2 highlight absent from original frame: {highlight:?} compared with {reference:?}");
+        })?;
         let history = self.driver.history();
         self.scene_click([1, 1]);
         assert_eq!(self.driver.history(), (history.0 + 1, 0));
@@ -147,10 +172,14 @@ impl Replay {
         self.click("TilePalettePick");
         self.scene_click([0, 0]);
         assert_eq!(self.driver.editor.state.tile_brush.tile().map(|tile| tile.tile_guid), Some(v));
-        self.frame("scene-pick", &INITIAL, true)?;
-        let readout = self.labels();
-        self.steps.push(json!({"checkpoint":"scene-pick", "actual_guid":v.to_string(), "readout":readout}));
-        assert!(readout.iter().any(|(_, text)| text.contains("Scene Cell")), "Scene pick did not expose the cell diagnostic");
+        self.frame_with_editor("scene-pick", &INITIAL, true, |replay, tree, _| {
+            let readout = view_labels(tree);
+            let cell = replay.cell([0, 0]);
+            assert_eq!(cell["actual_guid"], v.to_string());
+            assert!(readout.iter().any(|(_, text)| text.contains("Scene Cell")), "Scene pick did not expose the cell diagnostic");
+            replay.steps.push(json!({"checkpoint":"scene-pick", "editor_png":"scene-pick-editor.png", "actual_guid":v.to_string(),
+                "asset_index_generation":replay.asset_revision(), "readout":readout, "cell":cell}));
+        })?;
         self.click("TilePaletteErase");
         let before = self.chunks();
         self.scene_click([0, 0]);
@@ -315,8 +344,10 @@ impl Replay {
         self.publish(APPLY);
         self.attest_variant(&cyan, &meta, [1, 0])?;
         let cyan_sample = [([0, 0], Some(10), CYAN, SolidCell)];
-        self.reveal("RuleTileVariant::preview_title");
-        let cyan_frame = self.frame("cyan-applied", &cyan_sample, true)?;
+        self.inspector_click(PREVIEW10);
+        let cyan_frame = self.frame_with_editor("cyan-applied", &cyan_sample, true, |replay, tree, image| {
+            replay.preview_geometry(tree, image, "cyan-applied-editor.png", source, false)
+        })?;
         assert_eq!(self.cell([0, 0])["sprite"]["slice_id"], 6);
         assert_eq!(self.chunks(), logical_chunks, "appearance changed logical revisions");
         assert_eq!(self.physics_frame().chunks, collision_chunks, "appearance changed physical slots, shapes or revisions");
@@ -403,6 +434,10 @@ impl Replay {
         self.attest_variant(&cyan, &meta, [0, 0])?;
         self.reveal("RuleTileVariant::slot_10::title");
         self.frame("reopened-dormant", &[DELETED[1], DELETED[3]], true)?;
+        self.inspector_click(PREVIEW10);
+        self.frame_with_editor("reopened-dormant-preview", &[DELETED[1], DELETED[3]], true, |replay, tree, image| {
+            replay.preview_geometry(tree, image, "reopened-dormant-preview-editor.png", source, true)
+        })?;
         assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
         Ok(())
     }
