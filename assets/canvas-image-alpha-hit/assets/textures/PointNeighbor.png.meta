@@ -1,0 +1,1 @@
+(schema_version: 2, guid: ((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 2)), importer: Sprite, sprite: (filter_mode: Nearest, srgb: true, pixels_per_unit: 100.0, mode: Multiple, next_slice_id: 3, slices: [(id: 1, name: "Probe", rect_px: (0,0,5,5), border: Some((1.0,1.0,1.0,1.0))), (id: 2, name: "TransparentColumn", rect_px: (1,0,1,5))]))

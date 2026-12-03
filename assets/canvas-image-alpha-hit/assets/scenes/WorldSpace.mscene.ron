@@ -1,0 +1,15 @@
+(schema_version: 44, name: "WorldSpace", entities: [
+    (stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, translation: (0,0,10), rotation: (0,0,0,1), scale: (1,1,1),
+        camera: Some((projection: Orthographic, orthographic_size: 3.84, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.04,0.05,0.08,1.0), active: true))),
+    (stable_id: 2, name: "Canvas", tag: "", parent_id: None, sibling_index: 2, translation: (0,0,0), rotation: (0.0,0.2588190451,0.0,0.9659258263), scale: (1,1,1),
+        rect_transform: Some((anchor_min: (0.5,0.5), anchor_max: (0.5,0.5), pivot: (0.5,0.5), anchored_position: (0,0), size_delta: (100,100))),
+        ui_canvas: Some((render_mode: WorldSpace, camera_binding: Entity(1), plane_distance: 1.0, world_pixels_per_unit: 100.0, pixel_perfect: false, scale_mode: ScaleWithScreenSize, reference_resolution: (1024,768)))),
+    (stable_id: 3, name: "Under_world-yaw-30", tag: "", parent_id: Some(2), sibling_index: 3, translation: (0,0,0), rotation: (0,0,0,1), scale: (1,1,1),
+        rect_transform: Some((anchor_min: (0.0,1.0), anchor_max: (0.0,1.0), pivot: (0.0,1.0), anchored_position: (25,-25), size_delta: (50,50))),
+        ui_image: Some((draw_mode: Simple, raycast_target: true, preserve_aspect: false, color: (1.0,1.0,1.0,1))),
+        ui_button: Some((interactable: true))),
+    (stable_id: 4, name: "Top_world-yaw-30", tag: "", parent_id: Some(2), sibling_index: 4, translation: (0,0,0), rotation: (0,0,0,1), scale: (1,1,1),
+        rect_transform: Some((anchor_min: (0.0,1.0), anchor_max: (0.0,1.0), pivot: (0.0,1.0), anchored_position: (25,-25), size_delta: (50,50))),
+        ui_image: Some((draw_mode: Simple, raycast_target: true, preserve_aspect: false, color: (1.0,1.0,1.0,1), alpha_hit_threshold: Some(0.5019607843137255), sprite_guid: Some(((31, 65, 108, 112, 104, 97, 72, 105, 128, 116, 46, 155, 205, 186, 99, 5))), sprite_path: "assets/textures/LoosePoint.png", sprite_slice_id: 1)),
+        ui_button: Some((interactable: true))),
+])

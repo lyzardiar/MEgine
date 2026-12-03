@@ -1,5 +1,6 @@
 //! Frozen text through MSCENE33 and branch-specific layouts through MSCENE36.
 
+use super::v22::ImageV22;
 use super::v11::SlotV11;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v25::SpriteV25;
@@ -165,7 +166,7 @@ struct EntityV34<T, P, L, C, S, M> {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<T>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -321,7 +322,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text.map(Into::into),
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
