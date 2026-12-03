@@ -10,7 +10,7 @@
 | 命令 | 范围 | 实际结果 |
 | --- | --- | --- |
 | `cargo test --locked --offline -q -p me-ecs --lib --message-format=short transform::display::tests` | 显示仿射、镜像、刚体边界、无效父链 | 2 通过，0 失败，退出码 0 |
-| `cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_follow_2d::` | RI-06 数值、阻尼、未提交指令、暂停／单步／恢复／停止和现有相机跟随用例 | 复跑已提交受管队列，测试退出码待记录 |
+| `cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_follow_2d::` | RI-06 数值、阻尼、未提交指令、暂停／单步／恢复／停止和现有相机跟随用例 | 首次完整运行 7 通过、4 失败，退出码 101。四个新用例均命中同一 PostUpdate 调度环。已调整顺序并复跑 |
 
 原始日志和联调输入 `physics-inputs.txt` 位于 `tmp/docs-artifacts/subtask_06ea0c68/`。七个物理输入文件的 Git blob 与 `aea676e1a95c746fece21d494310836d9f5c412c` 一致。场景夹具复用同批物理测试的逐绑定额外求解迭代，按规格的角速度与容差取证。
 

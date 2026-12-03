@@ -89,7 +89,7 @@ impl Plugin for PhysicsPlugin {
             .insert_resource(PhysicsSettings2D::default())
             .insert_resource(PhysicsEvents2D::default())
             .add_systems(Stage::First, (clear_physics_events_2d, clear_physics_events_3d))
-            .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.after(me_ecs::propagate_transforms_system))
+            .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.before(me_ecs::propagate_transforms_system))
             .register_type::<RigidBody3D>()
             .register_type::<FixedJoint3D>()
             .register_type::<HingeJoint3D>()
