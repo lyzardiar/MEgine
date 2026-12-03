@@ -93,6 +93,14 @@ impl Ids {
     }
 }
 
+/// Keep the fixture's prescribed angular speed within the analytic pose tolerance.
+/// Rapier linearizes rotation per solver iteration.
+pub fn configure_fixture_solver(world: &mut World) -> Result<(), String> {
+    let actor = Ids::find(world)?.entity(ACTOR);
+    let mut physics = world.get_resource_mut::<PhysicsWorld2D>().ok_or("Missing PhysicsWorld2D")?;
+    physics.set_body_additional_solver_iterations(actor, 60).then_some(()).ok_or_else(|| "Fixture Actor has no Rapier body".into())
+}
+
 struct Session<'a, H> {
     host: &'a mut H,
     ids: Ids,
@@ -145,6 +153,7 @@ impl<'a, H: ProbeHost> Session<'a, H> {
         }
         world.insert_resource(CameraFollowViewport2D { target_size: OUTPUT_SIZE, ..Default::default() });
         sync_bodies_and_colliders_2d(world);
+        configure_fixture_solver(world)?;
         world.get_resource_mut::<PhysicsWorld2D>().ok_or("Missing PhysicsWorld2D")?.set_step_event_capture(true);
         world.insert_resource(Recorder::new(ids));
         app.add_plugin(ProbeSystems);

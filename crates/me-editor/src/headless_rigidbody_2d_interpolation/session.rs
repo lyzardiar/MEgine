@@ -1,6 +1,6 @@
 //! RI-07 uses the same state controls as the Editor toolbar and keyboard.
 
-use super::{ACTOR_ID, EditorHost, Mode, STEP};
+use super::{ACTOR_ID, EditorHost, Mode, STEP, probe};
 use me_app::Time;
 use me_base::Vec2;
 use me_ecs::{Entity, LocalTransform, SceneRecordId, WorldTransform};
@@ -29,6 +29,7 @@ fn replay(host: &mut EditorHost, output: &Path, rows: &mut Vec<Value>) -> Result
     let edit = edit_state(host, actor)?;
     require(edit.1 == [1, 1] && edit.2 && edit.3 == Some(actor), "expected a dirty edit with Undo, Redo and Actor selected")?;
     host.start()?;
+    probe::configure_fixture_solver(&mut host.app.world)?;
     host.app.world.resource_mut::<PhysicsWorld2D>().set_step_event_capture(true);
     let frame = sample(host, rows, "play-f0", actor, None)?;
     frame.expect([0.0, 0.0, 170.0], [3.0, -2.0], &[])?;
@@ -75,6 +76,7 @@ fn replay(host: &mut EditorHost, output: &Path, rows: &mut Vec<Value>) -> Result
     require(stop.alpha.is_none(), "Stop retained the runtime display resource")?;
 
     host.start()?;
+    probe::configure_fixture_solver(&mut host.app.world)?;
     host.app.world.resource_mut::<PhysicsWorld2D>().set_step_event_capture(true);
     sample(host, rows, "replay-f0", restored, None)?.expect([0.0, 0.0, 170.0], [3.0, -2.0], &[])?;
     host.app.tick(1.5 * STEP);

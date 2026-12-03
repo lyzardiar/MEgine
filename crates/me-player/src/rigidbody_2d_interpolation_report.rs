@@ -84,6 +84,7 @@ fn verify_reload(host: &mut PlayerHost<'_>, rows: &mut Vec<Value>) -> Result<(),
     for mode in [Mode::None, Mode::Interpolate] {
         for checkpoint in ["start", "reload"] {
             host.reset(mode)?;
+            probe::configure_fixture_solver(&mut host.app.world)?;
             reload_sample(host, rows, checkpoint, 0, [0.0, 0.0, 170.0], [3.0, -2.0])?;
             host.app.tick(1.5 * STEP);
             let (draw, camera) = match mode {
