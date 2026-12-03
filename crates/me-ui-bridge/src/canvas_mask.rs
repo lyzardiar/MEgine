@@ -1,16 +1,67 @@
-//! One image-mask shape for template draws, raycasts, and receiver visibility.
+//! Canvas Sprite Alpha publication and image-mask shapes for draw, input, and visibility.
 
 use crate::{CanvasFrame, CanvasIssue, CanvasNode, CanvasSprite};
 use bevy_ecs::prelude::*;
-use me_base::{Mat3, Vec2, sprite_geometry::{SpriteGeometryIssue, SpriteQuadRegion, warn_sprite_geometry}};
-use me_render::{SceneRenderer, sprite_assets::{SpriteAssets, SpriteReference, SpriteSampling}};
+use me_base::{Mat3, SpriteDrawMode, Vec2, sprite_geometry::{SpriteGeometryIssue, SpriteQuadRegion, warn_sprite_geometry}};
+use me_render::{SceneRenderer, sprite_assets::{LoadedSpriteSourceAlpha, SpriteAssets, SpriteReference, SpriteSampling, SpriteSourceAlphaError, sprite_filter}};
 use me_scene::{MAX_UI_MASK_DEPTH, UiImage, UiMask};
 use me_ui::{UiRect, image_mask::{CpuMaskSampler, MaskAlphaSample, canvas_mask_geometry, effective_alpha_cutoff, mask_alpha_passes}, rect_layout::intersect_rect};
-use std::{collections::{BTreeSet, HashMap}, path::Path, sync::{Arc, Mutex}};
+use std::{collections::{BTreeSet, HashMap}, path::Path, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
 
 #[derive(Default, Resource)]
 pub struct CanvasMaskAssets {
     sprites: HashMap<SpriteReference, MaskSprite>,
+    image_alpha: HashMap<SpriteReference, Result<CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable>>,
+}
+
+/// Pin this immutable sample when building the input layout. Geometry uses source-relative pixels.
+#[derive(Clone, Debug)]
+pub struct CanvasImageAlphaSnapshot {
+    pub source: me_asset::SpriteRegion,
+    pub backing: CanvasSprite,
+    pub sampling: SpriteSampling,
+    pub version: u64,
+    sampler: CpuMaskSampler,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum CanvasImageAlphaUnavailable {
+    #[error("empty Sprite binding")]
+    EmptyBinding,
+    #[error("Sprite Alpha has not been published")]
+    Unpublished,
+    #[error("Sprite asset index: {0}")]
+    AssetIndex(String),
+    #[error("{0}")]
+    Resolve(SpriteSourceAlphaError),
+}
+
+impl CanvasImageAlphaSnapshot {
+    fn new(loaded: LoadedSpriteSourceAlpha) -> Result<Self, CanvasImageAlphaUnavailable> {
+        // A layout can retain its sample across removal and recreation of the resource.
+        static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+        let LoadedSpriteSourceAlpha { source, binding } = loaded;
+        let backing = binding.sprite.texture;
+        let sampler = CpuMaskSampler::new(binding.alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode))
+            .ok_or_else(|| CanvasImageAlphaUnavailable::Resolve(SpriteSourceAlphaError::UnreadableAlpha("invalid Sprite Alpha bounds or payload".into())))?;
+        Ok(Self { source, backing, sampling: binding.sampling, version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed), sampler })
+    }
+
+    fn matches(&self, loaded: &LoadedSpriteSourceAlpha) -> bool {
+        self.source == loaded.source && self.backing == loaded.binding.sprite.texture
+            && self.sampling == loaded.binding.sampling && self.sampler.shares_alpha(&loaded.binding.alpha)
+    }
+
+    /// Report texel coordinates in the original source image, including when reading an atlas page.
+    /// Pass Sliced when Tiled has reached its subdivision limit and emitted Sliced quads.
+    pub fn observe_quad(&self, point: [f32; 2], quad: &SpriteQuadRegion, mode: SpriteDrawMode) -> Option<MaskAlphaSample> {
+        let mut sample = if mode == SpriteDrawMode::Sliced { self.sampler.observe_sliced_quad(point, quad) } else { self.sampler.observe_quad(point, quad) }?;
+        let [x, y] = sample.texel;
+        let [backing_x, backing_y, _, _] = self.backing.rect_px;
+        let [source_x, source_y, _, _] = self.source.rect_px;
+        sample.texel = [source_x + (x - backing_x), source_y + (y - backing_y)];
+        Some(sample)
+    }
 }
 
 struct MaskSprite {
@@ -43,11 +94,23 @@ impl CanvasMaskAssets {
         let references: BTreeSet<_> = world.query::<(&UiMask, &UiImage)>().iter(world)
             .filter(|(mask, image)| mask.enabled && (image.sprite_guid.is_some() || !image.sprite_path.is_empty()))
             .map(|(_, image)| reference(image)).collect();
-        if references.is_empty() { return world.remove_resource::<Self>().is_some(); }
+        let alpha_references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
+            .filter(|image| image.raycast_target && image.alpha_hit_threshold.is_some() && image.draw_mode != SpriteDrawMode::Filled
+                && (image.sprite_guid.is_some() || !image.sprite_path.is_empty()))
+            .map(reference).collect();
+        if references.is_empty() && alpha_references.is_empty() { return world.remove_resource::<Self>().is_some(); }
         let current = world.get_resource::<Self>();
+        let refresh_alpha = !alpha_references.is_empty() && assets.as_ref().is_some_and(|assets| match assets {
+            Err(_) => true,
+            Ok(assets) => assets.source_alpha_inputs_changed(&alpha_references)
+                || current.is_some_and(|current| current.image_alpha.values().any(|sample| matches!(sample, Err(CanvasImageAlphaUnavailable::AssetIndex(_))))),
+        });
         let mut sprites = HashMap::new();
-        if let Ok(assets) = assets.get_or_insert_with(|| SpriteAssets::open(project)) {
-            if assets.atlas_pages_changed() { let _ = assets.refresh(); }
+        if refresh_alpha && matches!(assets, Some(Err(_))) { *assets = None; }
+        let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
+        let mut refresh_error = None;
+        if let Ok(assets) = assets {
+            if refresh_alpha || assets.atlas_pages_changed() { refresh_error = assets.refresh().err(); }
             for reference in references {
                 if let Ok(loaded) = assets.resolve_with_alpha(renderer, &reference) {
                     let sprite = loaded.sprite.texture;
@@ -62,10 +125,40 @@ impl CanvasMaskAssets {
                 }
             }
         }
+        let image_alpha = alpha_references.into_iter().map(|reference| {
+            let sample = match (&refresh_error, &mut *assets) {
+                (Some(error), _) => Err(CanvasImageAlphaUnavailable::AssetIndex(error.clone())),
+                (_, Err(error)) => Err(CanvasImageAlphaUnavailable::AssetIndex(error.clone())),
+                (_, Ok(assets)) => assets.resolve_with_source_alpha(renderer, &reference).map_err(CanvasImageAlphaUnavailable::Resolve)
+                    .and_then(|loaded| {
+                        let old = current.and_then(|current| current.image_alpha.get(&reference)).and_then(|sample| sample.as_ref().ok());
+                        match old.filter(|sample| sample.matches(&loaded)) {
+                            Some(old) => Ok(old.clone()),
+                            None => CanvasImageAlphaSnapshot::new(loaded),
+                        }
+                    }),
+            };
+            (reference, sample)
+        }).collect::<HashMap<_, _>>();
         let changed = current.is_none_or(|current| current.sprites.len() != sprites.len()
-            || sprites.iter().any(|(key, data)| current.sprites.get(key).is_none_or(|old| !old.matches(data.sprite, &data.alpha) || old.source_fallback != data.source_fallback)));
-        if changed { world.insert_resource(Self { sprites }); }
+            || sprites.iter().any(|(key, data)| current.sprites.get(key).is_none_or(|old| !old.matches(data.sprite, &data.alpha) || old.source_fallback != data.source_fallback))
+            || current.image_alpha.len() != image_alpha.len() || image_alpha.iter().any(|(key, sample)| {
+                match (current.image_alpha.get(key), sample) {
+                    (Some(Ok(old)), Ok(new)) => old.version != new.version,
+                    (Some(Err(old)), Err(new)) => old != new,
+                    _ => true,
+                }
+            }));
+        if changed { world.insert_resource(Self { sprites, image_alpha }); }
         changed
+    }
+
+    /// Read the current publication for this Image's binding, including failures for diagnostics.
+    pub fn image_alpha<'a>(world: &'a World, image: &UiImage) -> Result<&'a CanvasImageAlphaSnapshot, &'a CanvasImageAlphaUnavailable> {
+        static EMPTY_BINDING: CanvasImageAlphaUnavailable = CanvasImageAlphaUnavailable::EmptyBinding;
+        static UNPUBLISHED: CanvasImageAlphaUnavailable = CanvasImageAlphaUnavailable::Unpublished;
+        if image.sprite_guid.is_none() && image.sprite_path.is_empty() { return Err(&EMPTY_BINDING); }
+        world.get_resource::<Self>().and_then(|assets| assets.image_alpha.get(&reference(image))).ok_or(&UNPUBLISHED)?.as_ref()
     }
 
     pub fn sprite(&self, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> Option<CanvasSprite> {
@@ -308,3 +401,6 @@ fn sampled_bounds([left, top, right, bottom]: [i32; 4], covered: impl Fn(i32, i3
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod alpha_tests;

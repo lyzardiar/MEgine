@@ -55,6 +55,27 @@ pub struct LoadedSpriteAlpha {
     pub alpha: Arc<[u8]>,
 }
 
+/// Source import metadata paired with the Alpha backing image chosen for the same slice.
+pub struct LoadedSpriteSourceAlpha {
+    pub source: SpriteRegion,
+    pub binding: LoadedSpriteAlpha,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SpriteSourceAlphaError {
+    MissingSource(String),
+    InvalidSlice(String),
+    UnreadableAlpha(String),
+}
+
+impl std::fmt::Display for SpriteSourceAlphaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingSource(reason) | Self::InvalidSlice(reason) | Self::UnreadableAlpha(reason) => f.write_str(reason),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SpriteAtlasBinding {
     pub guid: AssetGuid,
@@ -125,7 +146,7 @@ pub enum SpriteSampling {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SamplingUse { Scene, Flipbook, Inline }
+enum SamplingUse { Scene, Flipbook, Inline, SourceAlpha }
 
 /// Refreshes the asset index and validated atlas catalog together, then resolves scene references.
 /// Mask callers can retain an immutable Alpha snapshot alongside the draw descriptor.
@@ -205,30 +226,49 @@ impl SpriteAssets {
         self.index.resolve(reference.guid, &reference.path).ok().map(|source| source.path.as_path())
     }
 
+    /// Poll publication files and check whether the current index can resolve the Alpha inputs.
+    pub fn source_alpha_inputs_changed<'a>(&self, references: impl IntoIterator<Item = &'a SpriteReference>) -> bool {
+        self.inline_sprite_sources_changed() || references.into_iter().any(|reference| {
+            if reference.guid.is_some_and(|guid| guid.is_zero()) { return false; }
+            if let Some(path) = self.source_path(reference) { return !self.watched_sources.contains_key(path); }
+            // An unresolved GUID can reappear at a path that has never been watched.
+            reference.guid.is_some() || self.watchable_hint(reference).is_some_and(|path| !self.watched_sources.contains_key(&path))
+        })
+    }
+
+    fn watchable_hint(&self, reference: &SpriteReference) -> Option<PathBuf> {
+        let path = Path::new(&reference.path);
+        (!reference.path.is_empty() && path.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)))
+            .then(|| self.project.join(path))
+    }
+
     pub(crate) fn index(&self) -> &SpriteAssetIndex { &self.index }
 
     /// Check the authored identity and source slice without uploading any textures.
     pub fn validate_source(&mut self, reference: &SpriteReference) -> Result<SpriteKey, String> {
-        self.source_region(reference, SamplingUse::Scene).map(|(key, _, _)| key)
+        self.source_region(reference, SamplingUse::Scene).map(|(key, _, _)| key).map_err(|error| error.to_string())
     }
 
-    fn source_region(&mut self, reference: &SpriteReference, usage: SamplingUse) -> Result<(SpriteKey, SpriteRegion, &SpriteAssetSource), String> {
-        if usage != SamplingUse::Scene && !reference.path.is_empty() && Path::new(&reference.path).components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
-            self.watched_sources.entry(self.project.join(&reference.path)).or_insert_with_key(|path| sprite_source_stamp(path));
+    fn source_region(&mut self, reference: &SpriteReference, usage: SamplingUse) -> Result<(SpriteKey, SpriteRegion, &SpriteAssetSource), SpriteSourceAlphaError> {
+        if usage != SamplingUse::Scene && let Some(path) = self.watchable_hint(reference) {
+            self.watched_sources.entry(path).or_insert_with_key(|path| sprite_source_stamp(path));
         }
         let source = if usage == SamplingUse::Flipbook { self.index.resolve_unambiguous(reference.guid, &reference.path) }
-            else { self.index.resolve(reference.guid, &reference.path) }.map_err(|err| err.to_string())?;
+            else { self.index.resolve(reference.guid, &reference.path) }.map_err(|err| SpriteSourceAlphaError::MissingSource(err.to_string()))?;
+        if usage == SamplingUse::SourceAlpha && source.meta.guid.is_zero() {
+            return Err(SpriteSourceAlphaError::MissingSource(format!("Sprite {} has a zero GUID", source.relative)));
+        }
         if usage != SamplingUse::Scene {
             self.watched_sources.entry(source.path.clone()).or_insert_with_key(|path| sprite_source_stamp(path));
         }
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
         let stamp = file_stamp(&source.path);
         let size = if let Some(&(_, size)) = self.resident.source_sizes.get(&key.guid).filter(|&&(cached, _)| cached == stamp) { size } else {
-            let size = source.dimensions().map_err(|err| format!("Sprite {}: {err}", source.relative))?;
+            let size = source.dimensions().map_err(|err| SpriteSourceAlphaError::UnreadableAlpha(format!("Sprite {}: {err}", source.relative)))?;
             self.resident.source_sizes.insert(key.guid, (stamp, size));
             size
         };
-        let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| format!("Sprite {}: {err}", source.relative))?;
+        let region = source.meta.sprite.region(size, key.slice_id).map_err(|err| SpriteSourceAlphaError::InvalidSlice(format!("Sprite {}: {err}", source.relative)))?;
         Ok((key, region, source))
     }
 
@@ -256,6 +296,21 @@ impl SpriteAssets {
     /// Resolve through the draw path and share the exact pixels uploaded for that binding.
     pub fn resolve_with_alpha(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSpriteAlpha, String> {
         let (sprite, sampling) = self.resolve_with_sampling(renderer, reference)?;
+        self.resident_alpha(sprite, sampling)
+    }
+
+    /// Resolve Canvas Image input from the source import, using a lossless atlas crop when available.
+    pub fn resolve_with_source_alpha(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSpriteSourceAlpha, SpriteSourceAlphaError> {
+        if reference.guid.is_some_and(|guid| guid.is_zero()) {
+            return Err(SpriteSourceAlphaError::MissingSource("Sprite reference has a zero GUID".into()));
+        }
+        let (key, source, _) = self.source_region(reference, SamplingUse::SourceAlpha)?;
+        let (sprite, sampling) = self.resolve_color_sample(renderer, reference, key, source, SamplingUse::SourceAlpha).map_err(SpriteSourceAlphaError::UnreadableAlpha)?;
+        let binding = self.resident_alpha(sprite, sampling).map_err(SpriteSourceAlphaError::UnreadableAlpha)?;
+        Ok(LoadedSpriteSourceAlpha { source, binding })
+    }
+
+    fn resident_alpha(&self, sprite: LoadedSprite, sampling: SpriteSampling) -> Result<LoadedSpriteAlpha, String> {
         let image = match &sampling {
             SpriteSampling::Atlas(atlas) => self.resident.pages.get(&(atlas.guid, atlas.page)).and_then(|page| page.image.as_ref().ok()),
             _ => self.resident.sources.get(&sprite.key.guid).map(|source| &source.image),
@@ -280,7 +335,7 @@ impl SpriteAssets {
                 if usage == SamplingUse::Scene && let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
                     self.normals.record_albedo(SpriteKey { guid, slice_id: reference.slice_id }, false);
                 }
-                return Err(error);
+                return Err(error.to_string());
             }
         };
         let paired = usage == SamplingUse::Scene && !source.meta.sprite.is_normal_unpaired();
@@ -289,16 +344,20 @@ impl SpriteAssets {
             let message = format!("Sprite {key:?} moved from {} to {relative}", reference.path);
             self.warn_once(message);
         }
-        let result = self.resolve_color_sample(renderer, reference, key, region);
+        let result = self.resolve_color_sample(renderer, reference, key, region, usage);
         if paired { self.normals.record_albedo(key, result.is_ok()); }
         result
     }
 
-    fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion) -> Result<(LoadedSprite, SpriteSampling), String> {
+    fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), String> {
         let fallback = if let Some((manifest, entry)) = self.atlas.lookup(key) {
             let rect = entry.content_rect_px;
             let atlas = AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index);
-            match load_page(&self.atlas, manifest, entry.page_index, &mut self.resident, renderer) {
+            // Current atlas pages store unrotated RGBA8 copies. A differently sized entry cannot replace the source slice.
+            let page = if usage == SamplingUse::SourceAlpha && (entry.source_size_px != region.rect_px[2..] || rect[2..] != region.rect_px[2..]) {
+                Err("atlas region does not preserve the source slice dimensions".into())
+            } else { load_page(&self.atlas, manifest, entry.page_index, &mut self.resident, renderer) };
+            match page {
                 Ok(page) => {
                     let texture = describe(page, region, rect);
                     tracing::debug!(source_guid = %key.guid, slice = key.slice_id, atlas = %atlas.guid, page = atlas.page, slot = page.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite atlas binding");
@@ -314,7 +373,12 @@ impl SpriteAssets {
         };
 
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
-        let image = self.resident.load_source(&self.project, &mut self.cache, source, renderer, None)?;
+        let image = self.resident.load_source(&self.project, &mut self.cache, source, renderer, None).map_err(|error| {
+            if usage == SamplingUse::SourceAlpha && let Some((atlas, reason)) = &fallback {
+                return format!("atlas {} page {}: {reason}; source: {error}", atlas.guid, atlas.page);
+            }
+            error
+        })?;
         let rect = region.rect_px;
         let [x, y, w, h] = rect;
         let [width, height] = image.size;
