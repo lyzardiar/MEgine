@@ -2,7 +2,7 @@
 
 ## 范围与证据
 
-按[系统规格 §4～5](../designs/camera-stack-2d.md#4-inspector快照与归档)和 [UE §5](../designs/camera-stack-2d-ue.md#5-候选离屏走查布置)验收 CS-02～05、CS-07。固定候选 `3420f5df016fcf91f0f4f7bbb99a3198a557f421`，Windows x64 Release Editor SHA-256 `8855da0368ba13b198ea73f8017baa8bc1bc7c6618925a8f747032e8853b6b52`，AMD Radeon RX 6800 XT／Vulkan。通过同一候选的画面、事件、事务及保存重开记录取证。
+按[系统规格 §4～5](../designs/camera-stack-2d.md#4-inspector快照与归档)和 [UE §2、§5](../designs/camera-stack-2d-ue.md#2-拾取和层掩码)验收 CS-02～05、CS-07。**离屏视觉走查通过，CS-04 Release 定向补验已签收。** 原双端固定候选 `3420f5df016fcf91f0f4f7bbb99a3198a557f421`，Windows x64 Release Editor SHA-256 `8855da0368ba13b198ea73f8017baa8bc1bc7c6618925a8f747032e8853b6b52`，AMD Radeon RX 6800 XT／Vulkan。原画面、事件、事务及保存重开证据继续有效。
 
 - QA 交接与验收根为 `tmp/docs-artifacts/testing-batches/camera-stack-2d/task_4667393c/release-3420f5d/`。输入事件、图像和实际命令见其 `final-02/acceptance.json`，Inspector 原始图及结构记录在 `final-02/authoring/inspector/`。
 - 本轮复核目标文件为 `docs/test-records/task_b524c8e1.md`。本地证据索引、身份日志和两张检查裁图在 `tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/`；原图尺寸、SHA-256、夹具指纹与报告关联均可由索引追溯。
@@ -49,13 +49,35 @@ $handoff = Get-Content 'tmp/docs-artifacts/testing-batches/camera-stack-2d/task_
 | 实际命中、行状态、Undo 和候选 | `replay-02/inspector-report.json`，SHA-256 `f6becaeb090831b367a2e84a560da1ad3ad5016d4abcec909f82af8e001acabf` |
 | 六张原帧及两张对照图 | `replay-02/frames.sha256.json`，SHA-256 `95b58d8321d25116946843e67895a132eca0f1820b1f2a6944a163f736a36357` |
 
-上述新增交互在补充探针构建通过。冻结 Release 的原入口复跑通过，新增交互若需纳入 Release 签收，由 QA 提供包含该探针的冻结候选并运行下列命令对应的离屏参数。
+### CS-04 Release 复审
 
-从仓库根目录运行以下命令可定向复现。输入使用冻结 Editor 保存的场景，输出使用全新目录。
+签收 QA 远端回执 `e829494e8aa264271007fe54c5b39d70cb5d69ca`。定向 Windows x64 Release Editor 以 `3420f5d` 为基线，叠加 `59c588a` 的三个取证文件。独立复核三个 Git blob、构建前后源码指纹、冻结二进制、基线回执和夹具，断链输入与原冻结 Editor 的保存件 SHA-256 一致。CS-02、03、05、07 以及 CS-04 已通过的渲染、输入与旧档结论沿用原双端回执。
+
+| Release 复审项 | 实测与原帧 |
+| --- | --- |
+| 200 px 断链同屏 | `cs04-missing-visible-inspector.png` 在 880×640 内同时显示 `Missing #102`、`Skipped · Target deleted` 和禁用的 Locate。点击 `(756,480)`，Hierarchy 无高亮，Undo／Redo 保持 0／0。 |
+| Replace 与 Undo | `cs04-replace-picker-inspector.png` 显示可用 `A #104`，并分别说明 `#101` 自引用、`#103` 重复引用、`#105` 已是 Base。实际点击 Replace `(784,480)`，再点击候选 `(712,139)`。换绑保留第二行和掩码 `0x2`，第一行 `#103 / 0x80000004` 保持。Undo／Redo 从 0／0 到 1／0，撤销后第二行恢复 `Missing #102`、Undo／Redo 为 0／1。见 `cs04-replaced-inspector.png`、`cs04-undo-missing-inspector.png`。 |
+| 获胜者定位 | 点击获胜者控件 `(780,452)` 后，Hierarchy 展开并以 1.5 px 边框高亮 `#101`，Inspector 仍显示落选 Base `#105`，事务增量 0，Undo／Redo 保持 0／1。见 `cs04-winner-before-locate-inspector.png`、`cs04-winner-located-inspector.png`。 |
+
+QA 的 Release 构建、身份检查、回放、独立审计均退出 `0`。本轮直接执行冻结 Editor `--engine-info`，退出 `0`。独立复核 8 个检查点、9 条命中和 6 张 880×640 原帧，事务和命中与已签收的 Debug 记录一致，RGBA 全帧最大差均为 `0 LSB`，复核退出 `0`。帧可沿用已目检且逐像素一致的画面。
+
+QA 证据根为 `tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a/`，详见 [QA 测试记录](task_52947de4.md)。
+
+| 证据 | SHA-256 |
+| --- | --- |
+| `handoff-task_b524c8e1.json` | `37176cf209cd10a0541814bf9f9a4647b627372f339f69c3e361e1b481f9e559` |
+| `candidate.json` | `175e15d8fe9ec906a3015f586acbe762d717150c4e82ab3db1b24efcecc880f9` |
+| 定向冻结 `me-editor.exe` | `e2d0200175dc62a841a6e05cdd2329fa01b6d2425f5b2233d304ecc16ac41e43` |
+| `replay-01/acceptance.json`，含实际 argv 与退出码 | `eba72d9293f89db054baa42729f04a07ff419d37e50547f7145fe044d888bcbf` |
+| `replay-01/inspector-report.json`，含命中和事务 | `4ede48615ec1f8757622a93e35768314ccba54465765a7a5164032c23cb730cc` |
+| `replay-01/frames.sha256.json`，含六张原帧路径 | `634472e1545ca1a5a2fcd22d3397c59a32c2cf0c8d350a12ecd56ca54a9feed2` |
+| 本任务 `tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-release-review/release-visual-review.json` | `ab3c8a21713c1f738640a882aa1c932c088d326318253b86ca0c5476a22ed669` |
+
+从仓库根目录定向复跑，沿用交接的冻结 Release Editor、隔离夹具和离屏参数，输出使用全新目录。
 
 ```powershell
-$qa = 'G:/work/github/MEgine/tmp/docs-artifacts/testing-batches/camera-stack-2d/task_4667393c/release-3420f5d'
-$fixture = "$qa/final-02/authoring/inspector/project/assets/scenes/cs07-missing.mscene.ron"
+$qa = 'G:/work/github/MEgine/tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a'
+$handoff = Get-Content -Raw "$qa/handoff-task_b524c8e1.json" | ConvertFrom-Json
 $out = "tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-$(Get-Date -Format yyyyMMddHHmmss)"
-cargo run --locked --offline -p me-editor -- --nographics --verify-camera-stack-2d-inspector "$out" --cs04-fixture "$fixture" --no-gpu-timestamps
+& $handoff.editor.path --nographics --verify-camera-stack-2d-inspector "$out" --cs04-fixture $handoff.fixture.path --no-gpu-timestamps
 ```
