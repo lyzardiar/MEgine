@@ -3,6 +3,9 @@ use crate::{EditorOverlayRenderer, ExtractedDirLight, ExtractedPointLight, Extra
 use me_base::{Mat4, Vec3};
 use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
 
+#[path = "particles_3d_gpu_tests.rs"]
+mod particles_3d;
+
 const SIZE: [u32; 2] = [96, 64];
 
 #[derive(Default)]
@@ -12,6 +15,7 @@ struct Trace<'a> {
     passes: Vec<(String, Option<String>)>,
     events: Vec<DebugEvent>,
     preview: Option<&'a OffscreenCaptureTarget>,
+    forward_preview: Option<(&'a OffscreenCaptureTarget, &'a OffscreenCaptureTarget)>,
 }
 
 impl FrameDebug3d for Trace<'_> {
@@ -52,6 +56,10 @@ impl FrameDebug3d for Trace<'_> {
     }
 
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
+        if let Some((color, depth)) = self.forward_preview.filter(|_| pass.label == "forward_pbr_pass") {
+            sample_attachment(gpu, encoder, pass.color.as_ref().unwrap().view, &color.view, false);
+            sample_attachment(gpu, encoder, pass.depth.as_ref().unwrap().view, &depth.view, true);
+        }
         if let Some(preview) = self.preview.filter(|_| self.stopped()) {
             let (view, is_depth) = if let Some(color) = &pass.color {
                 assert!(color.can_sample());

@@ -10,6 +10,7 @@ use crate::pbr_resources::{
 };
 use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
+use crate::particle_3d_frame::ParticleSubmission3D;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
 use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, GeometrySourceEvidence};
 use me_base::Vec3;
@@ -219,6 +220,8 @@ impl SceneRenderer {
         }
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
+        let particles = ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
+            &mut self.particle_pipelines_3d, &mut self.frame_2d.textures);
         let geometry_evidence = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
         if let Some(trace) = debug.as_deref_mut().filter(|_| geometry_evidence) {
             let evidence = (camera.view.is_finite() && view_proj_mat.is_finite()).then(|| GeometryCameraEvidence {
@@ -278,11 +281,11 @@ impl SceneRenderer {
                 if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
                 if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
                 f32::from(solid_clear),
-                0.0,
+                f32::from(particles.as_ref().is_some_and(ParticleSubmission3D::has_additive)),
             ],
             local_shadow_vp: local_vps,
             local_shadow_indices: local_indices,
-            clear_srgb: camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)),
+            clear_srgb: if solid_clear { camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)) } else { camera.clear_color },
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -476,6 +479,7 @@ impl SceneRenderer {
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
                 draws: forward_packets,
+                particles,
                 shadow_id,
                 depth_id,
                 hdr_id,

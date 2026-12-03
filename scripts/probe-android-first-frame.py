@@ -181,7 +181,8 @@ def probe(args, mode, port, production):
         def visible(frame):
             if ordinary:
                 return frame["center_bright_fraction"] >= 0.001
-            return 15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4
+            return (15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4
+                    and any(low < high for low, high in frame["rgb_extrema"]))
 
         row["visible"] = restored is not None and not home["app_focused"] and all(
             frame["app_focused"] and visible(frame) for frame in (first, restored))

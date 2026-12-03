@@ -1201,7 +1201,11 @@ impl crate::Device for super::Device {
                 },
                 location: gpu_allocator::MemoryLocation::GpuOnly,
                 linear: false,
-                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+                allocation_scheme: if self.shared.private_caps.dedicated_image_allocations {
+                    gpu_allocator::vulkan::AllocationScheme::DedicatedImage(image.raw)
+                } else {
+                    gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged
+                },
             })
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_image(image.raw, None) };
