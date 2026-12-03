@@ -2,6 +2,9 @@
 
 mod cases;
 mod replay;
+mod states;
+
+pub(super) use states::verify as verify_states;
 
 use super::{Verification, VerifyResult, copy_fixture};
 use me_scene::{CanvasEntityBinding, load_scene_ron, save_scene_ron};
