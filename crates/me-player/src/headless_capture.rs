@@ -120,7 +120,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     sample_particles(app, fixed_steps)?;
     let mut particles_3d = if options.particles_3d_report.is_some() {
         let mut report = particles_3d_report::Report::new(&app.world, &gpu, scene, canvas.target_size())?;
-        let cameras = presentation.particle_3d_cameras(app)?;
+        let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
         report.sample(&app.world, 0, cameras)?;
         Some(report)
     } else { None };
@@ -136,7 +136,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
         if let Some(report) = &mut particles_3d {
-            let cameras = presentation.particle_3d_cameras(app)?;
+            let cameras = presentation.particle_3d_cameras(app, canvas.target_size())?;
             report.sample(&app.world, u64::from(step), cameras)?;
         }
         if let Some(report) = &mut subemitters {

@@ -172,17 +172,21 @@ impl Presentation {
         CanvasScreenPresentation::build(&mut app.world, &scene, target)
     }
 
-    pub(crate) fn particle_3d_cameras(&mut self, app: &mut App) -> Result<Vec<ParticleReportCamera>, String> {
+    pub(crate) fn particle_3d_cameras(&mut self, app: &mut App, target_size: [u32; 2]) -> Result<Vec<ParticleReportCamera>, String> {
         let frame = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &frame);
         let scene = app.world.resource::<ExtractedScene>();
-        let camera_row = |entity: Option<me_ecs::Entity>, camera: &me_render::ExtractedCamera| ParticleReportCamera {
-            entity_id: entity.and_then(|entity| me_scene::scene_record_id(&app.world, entity)), submitted_quads: frame.submitted_quads(camera),
+        let camera_row = |entity: Option<me_ecs::Entity>, camera: me_render::ExtractedCamera| {
+            let submitted_quads = if frame.is_empty() { 0 } else {
+                let view = ExtractedScene { camera, active_camera: entity, particle_draws_3d: frame.clone(), ..scene.clone() };
+                self.renderer.frame_camera(&view, target_size).map_or(0, |camera| frame.submitted_quads_for_frame(&camera))
+            };
+            ParticleReportCamera { entity_id: entity.and_then(|entity| me_scene::scene_record_id(&app.world, entity)), submitted_quads }
         };
         if let Some(screen) = replanned.as_deref().or_else(|| app.world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_deref())) {
-            return Ok(screen.plan.members().iter().map(|member| camera_row(member.entity(), &member.extracted_camera())).collect());
+            return Ok(screen.plan.members().iter().map(|member| camera_row(member.entity(), member.extracted_camera())).collect());
         }
-        Ok(vec![camera_row(scene.active_camera, &scene.camera)])
+        Ok(vec![camera_row(scene.active_camera, scene.camera)])
     }
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
