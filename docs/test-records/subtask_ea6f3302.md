@@ -37,4 +37,5 @@
 
 - `git merge -X ignore-cr-at-eol agentcrew/task_fbd4d61b` 合入 `7227fcfb1ffd5321f496a90487f76205d83c21f0` 时，`crates/me-editor/src/tile_palette_assets.rs` 出现一处文件冲突，初次合入退出码 1。
 - 保留父分支的变体 Palette 默认图、基础校验和回退逻辑；Sprite 解析复用父分支的成功结果转换，并保留 Inspector 所需的错误原因。静态接线检查通过，核对 12 个探针控件和 GUID／切片选择键。暂存差异检查通过，退出码 0。
-- 合入后首次执行上表带两个依赖 Debug 配置的 `cargo check -p me-editor --tests`，退出码 1。共享 `target/debug/build` 下 `windows-link`、`unicode-ident` 的依赖文件写入报 Windows 错误 3。原命令已重试。
+- 合入后首次执行上表带两个依赖 Debug 配置的 `cargo check -p me-editor --tests`，退出码 1。共享 `target/debug/build` 下 `windows-link`、`unicode-ident` 的依赖文件写入报 Windows 错误 3。原命令重试通过，退出码 0，报告父分支探针未使用的 `PathBuf` 与既有未读字段两条警告。
+- 提交门禁通过。架构检查覆盖 25 个 crate，31 条软限警告；侧车门禁覆盖 59 件资产，缺失与错误均为 0。父分支头已验证为合并提交的祖先。
