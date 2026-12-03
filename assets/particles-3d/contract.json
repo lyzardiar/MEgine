@@ -1,0 +1,114 @@
+{
+  "fixed_dt": 0.016666666666666666,
+  "dimensions": [384, 256],
+  "counter_columns": ["fixed_step", "requested", "spawned", "expired", "dropped_capacity", "alive"],
+  "main_emitter_stable_id": 1010,
+  "main_frames": [
+    [0, 0, 0, 0, 0, 0],
+    [1, 2, 2, 0, 0, 2],
+    [2, 3, 2, 0, 1, 2],
+    [3, 4, 2, 0, 2, 2],
+    [4, 5, 3, 2, 2, 1],
+    [5, 5, 3, 2, 2, 1],
+    [6, 5, 3, 2, 2, 1],
+    [7, 5, 3, 3, 2, 0]
+  ],
+  "main_spawned_ordinals": [0, 1, 4],
+  "loop_emitter_stable_id": 1020,
+  "loop_frames": [
+    [0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0],
+    [2, 0, 0, 0, 0, 0],
+    [3, 0, 0, 0, 0, 0],
+    [4, 1, 1, 0, 0, 1],
+    [5, 1, 1, 0, 0, 1],
+    [6, 1, 1, 0, 0, 1],
+    [7, 1, 1, 1, 0, 0],
+    [8, 2, 2, 1, 0, 1]
+  ],
+  "world_emitter_stable_id": 2011,
+  "world_birth_columns": ["ordinal", "fixed_step", "world_origin", "world_unit_direction", "sample_3_4_5", "speed", "life_ticks", "start_edge"],
+  "world_births": [
+    [0, 2, [0.5, -0.5, 0.5], [0.6, 0.8, 0], [0.7767810225, 0.4479755163, 0.1845827103], 7.6606861353, 8, 0.3422913551],
+    [1, 4, [0.5, 2, 0.5], [-0.894427191, 0.4472135955, 0], [0.8760771155, 0.7569718957, 0.7256367207], 8.2564626932, 10, 0.6128183603]
+  ],
+  "world_sample_columns": ["fixed_step", "ordinal", "age_ticks", "world_center", "linear_rgba", "world_edge"],
+  "world_samples": [
+    [2, 0, 0, [0.5, -0.5, 0.5], [1.0, 0.25, 0.0, 0.75], 0.3422913551],
+    [3, 0, 1, [0.5766068614, -0.3978575182, 0.5], [0.75, 0.4375, 0.125, 0.6875], 0.3850777745],
+    [4, 0, 2, [0.6532137227, -0.2957150364, 0.5], [0.5, 0.625, 0.25, 0.625], 0.4278641939],
+    [4, 1, 0, [0.5, 2.0, 0.5], [1.0, 0.25, 0.0, 0.75], 0.6128183603],
+    [5, 0, 3, [0.7298205841, -0.1935725546, 0.5], [0.25, 0.8125, 0.375, 0.5625], 0.4706506133],
+    [5, 1, 1, [0.3769199211, 2.0615400395, 0.5], [0.8, 0.4, 0.1, 0.7], 0.6741001964],
+    [6, 1, 2, [0.2538398422, 2.1230800789, 0.5], [0.6, 0.55, 0.2, 0.65], 0.7353820324],
+    [7, 1, 3, [0.1307597633, 2.1846201184, 0.5], [0.4, 0.7, 0.3, 0.6], 0.7966638684]
+  ],
+  "world_zero_emitters": [2020, 2030],
+  "world_visibility_columns": ["fixed_step", "alive", "camera_submitted_quads"],
+  "world_visibility": [
+    [0, 0, 0],
+    [1, 2, 0],
+    [2, 3, 1],
+    [3, 3, 1],
+    [4, 4, 2],
+    [5, 4, 2],
+    [6, 2, 2],
+    [7, 2, 2]
+  ],
+  "billboard_fixed_step": 2,
+  "billboard_columns": ["stable_id", "pixel_center", "pixel_edge", "quadrant_pixels_TL_TR_BL_BR"],
+  "billboard_quadrant_linear_rgba8": [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]],
+  "billboard_probes": {
+    "BillboardPerspective": [
+      [3010, [224, 112], 64, [[208, 96], [240, 96], [208, 128], [240, 128]]],
+      [3011, [64, 128], 64, [[48, 112], [80, 112], [48, 144], [80, 144]]]
+    ],
+    "BillboardOrthographic": [
+      [3010, [224, 112], 64, [[208, 96], [240, 96], [208, 128], [240, 128]]],
+      [3011, [128, 128], 32, [[120, 120], [136, 120], [120, 136], [136, 136]]]
+    ],
+    "BillboardRoll": [
+      [3010, [208, 160], 64, [[192, 144], [224, 144], [192, 176], [224, 176]]],
+      [3011, [192, 64], 32, [[184, 56], [200, 56], [184, 72], [200, 72]]]
+    ]
+  },
+  "billboard_extra_columns": ["scene", "xy", "linear_rgba8"],
+  "billboard_extra_probes": [
+    ["BillboardPerspective", [88, 112], [0, 255, 0, 255]],
+    ["BillboardOrthographic", [88, 112], [0, 0, 0, 0]],
+    ["BillboardRoll", [246, 144], [0, 0, 0, 0]]
+  ],
+  "depth_blend_fixed_step": 2,
+  "depth_blend_baseline_fixed_step": 0,
+  "depth_blend_expected_alive": 20,
+  "depth_blend_expected_submitted_quads": 20,
+  "depth_blend_initial_linear_rgba": {"clear": [0, 0, 0.125, 0.25], "opaque": [0, 0, 0.5, 1]},
+  "depth_blend_source_linear_rgba": {"R": [1, 0, 0, 0.5], "G": [0, 0.5028864580325687, 0, 0.25098039215686274], "R25": [1, 0, 0, 0.25], "Mesh": [0, 0, 0.75, 0.5], "G50": [0, 1, 0, 0.5]},
+  "depth_blend_probe_columns": ["name", "xy", "initial_color_key", "visible_layers_far_to_near", "linear_rgba8"],
+  "depth_blend_probes": [
+    ["opaque-in-front", [48, 48], "opaque", [], [0, 0, 128, 255]],
+    ["alpha-in-front", [128, 48], "opaque", [[4022, "Alpha", "R"]], [128, 0, 64, 255]],
+    ["alpha-at-opaque-depth", [160, 48], "opaque", [[4022, "Alpha", "R"]], [128, 0, 64, 255]],
+    ["half-alpha-covered", [224, 48], "opaque", [], [0, 0, 128, 255]],
+    ["half-alpha-visible", [256, 48], "clear", [[4031, "Alpha", "R"]], [128, 0, 16, 159]],
+    ["half-add-covered", [320, 48], "opaque", [], [0, 0, 128, 255]],
+    ["half-add-visible", [352, 48], "clear", [[4041, "Additive", "G"]], [0, 32, 32, 64]],
+    ["far-red-near-green", [48, 128], "clear", [[4050, "Alpha", "R"], [4051, "Alpha", "G"]], [96, 32, 12, 183]],
+    ["far-green-near-red", [144, 128], "clear", [[4061, "Alpha", "G"], [4060, "Alpha", "R"]], [128, 16, 12, 183]],
+    ["equal-depth-hierarchy-order", [240, 128], "clear", [[4071, "Alpha", "R"], [4070, "Alpha", "G"]], [96, 32, 12, 183]],
+    ["far-add-near-alpha", [336, 128], "clear", [[4080, "Additive", "R"], [4081, "Alpha", "G"]], [96, 32, 24, 112]],
+    ["far-alpha-near-add", [48, 208], "clear", [[4091, "Alpha", "G"], [4090, "Additive", "R"]], [128, 32, 24, 112]],
+    ["add-alpha-add-interleave", [144, 208], "clear", [[4100, "Additive", "R25"], [4101, "Alpha", "G"], [4102, "Additive", "R25"]], [112, 32, 24, 112]],
+    ["particle-over-nearer-transparent-mesh", [228, 208], "clear", [[4110, "Alpha", "Mesh"], [4111, "Alpha", "R"]], [128, 0, 56, 207]],
+    ["transparent-mesh-only", [272, 208], "clear", [[4110, "Alpha", "Mesh"]], [0, 0, 112, 159]],
+    ["equal-depth-birth-order", [336, 208], "clear", [[4120, "Alpha", "R"], [4120, "Alpha", "G50"]], [64, 128, 8, 207]]
+  ],
+  "depth_unchanged_pixels": {"visible_alpha": [128, 48], "visible_additive": [352, 48]},
+  "baseline_commit": "a5086ad4a96576643dbb2a26ce3b2b9d8c6d12e3",
+  "baseline_columns": ["scene", "git_blob", "dimensions", "fixed_steps"],
+  "baseline_cases": [
+    ["assets/particles-2d/scenes/Main.mscene.ron", "d41269ce32f8ebffdd048e8d13ec6b6c2138525e", [320, 180], [0, 1, 3]],
+    ["assets/particles-2d/scenes/Blend.mscene.ron", "92e1f8ed2c66c2067dce099dedd3ab9366164e00", [320, 180], [1]],
+    ["assets/physics-3d-events-layers/scenes/Main.mscene.ron", "499daf93bdc88f81dade0643a4e0264345454df6", [1280, 720], [0, 60]]
+  ]
+}

@@ -454,7 +454,7 @@ pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dD
 
 pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
     scene.camera.projection == CameraProjection::Orthographic
-        && scene.camera.clear_flags == CameraClearFlags::SolidColor && scene.draws.is_empty()
+        && scene.camera.clear_flags == CameraClearFlags::SolidColor && !scene.has_3d_draws()
 }
 
 pub(crate) fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }

@@ -399,6 +399,11 @@ impl BindlessTextureTable {
         &self.textures[0].1
     }
 
+    /// Bind a resident texture individually, with the same fallback as a binding page.
+    pub fn texture_view(&self, handle: u16) -> &wgpu::TextureView {
+        self.textures.get(usize::from(handle)).map_or_else(|| self.white_view(), |(_, view)| view)
+    }
+
     pub(crate) fn is_linear_normal(&self, handle: u16) -> bool {
         self.textures.get(usize::from(handle)).is_some_and(|(texture, _)| texture.format() == wgpu::TextureFormat::Rgba8Unorm)
     }

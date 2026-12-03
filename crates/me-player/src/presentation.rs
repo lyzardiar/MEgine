@@ -5,6 +5,7 @@ use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrame
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
+use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteMaskAssets, SpriteReference};
 use me_render::tile_assets::TileAssets;
 use me_render::tilemap::{TilemapChunkStats, authored_tile_references, tile_animation_clock};
@@ -12,6 +13,8 @@ use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 use me_scene::{UiImage, UiMask};
 use me_ui_bridge::{CanvasFontAssets, CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use crate::canvas::{PlayerScreenPlan, layout_canvas};
+use crate::particles_3d_report::Camera as ParticleReportCamera;
+use me_vfx::ParticleRuntime3D;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -152,10 +155,50 @@ impl Presentation {
         });
     }
 
+    fn prepare_particles_3d(&mut self, app: &App) -> Result<ParticleDrawFrame3D, String> {
+        let simulation = app.world.get_resource::<ParticleRuntime3D>().map(ParticleRuntime3D::simulation);
+        let Some(simulation) = simulation.filter(|simulation| simulation.emitters().next().is_some()) else { return Ok(ParticleDrawFrame3D::default()); };
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project)).as_mut().map_err(|error| error.clone())?;
+        ParticleDrawFrame3D::prepare(simulation, &mut self.renderer, assets, ParticleSpritePolicy::Player)
+    }
+
+    fn replan_particle_screen(app: &mut App, frame: &ParticleDrawFrame3D) -> Option<Arc<CanvasScreenPresentation>> {
+        // Canvas may already have built a 2D camera stack before the 3D draw frame was ready.
+        let screen = app.world.get_resource::<PlayerScreenPlan>()?.0.as_ref()?;
+        if frame.is_empty() || screen.plan.mode() != me_render::CameraStackMode2D::Stacked { return None; }
+        let target = screen.plan.target();
+        let mut scene = app.world.resource::<ExtractedScene>().clone();
+        scene.particle_draws_3d = frame.clone();
+        CanvasScreenPresentation::build(&mut app.world, &scene, target)
+    }
+
+    pub(crate) fn particle_3d_cameras(&mut self, app: &mut App, target_size: [u32; 2]) -> Result<Vec<ParticleReportCamera>, String> {
+        let frame = self.prepare_particles_3d(app)?;
+        let replanned = Self::replan_particle_screen(app, &frame);
+        let scene = app.world.resource::<ExtractedScene>();
+        let camera_row = |entity: Option<me_ecs::Entity>, camera: me_render::ExtractedCamera| {
+            let submitted_quads = if frame.is_empty() { 0 } else {
+                let view = ExtractedScene { camera, active_camera: entity, particle_draws_3d: frame.clone(), ..scene.clone() };
+                self.renderer.frame_camera(&view, target_size).map_or(0, |camera| frame.submitted_quads_for_frame(&camera))
+            };
+            ParticleReportCamera { entity_id: entity.and_then(|entity| me_scene::scene_record_id(&app.world, entity)), submitted_quads }
+        };
+        if let Some(screen) = replanned.as_deref().or_else(|| app.world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_deref())) {
+            return Ok(screen.plan.members().iter().map(|member| camera_row(member.entity(), member.extracted_camera())).collect());
+        }
+        Ok(vec![camera_row(scene.active_camera, scene.camera)])
+    }
+
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
-        if self.sync_canvas_mask_assets(app)
-            && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view()
-        {
+        let particles_3d = self.prepare_particles_3d(app)?;
+        let replanned = Self::replan_particle_screen(app, &particles_3d);
+        let screen_changed = replanned.is_some();
+        if let Some(screen) = replanned {
+            CanvasScreenPresentation::report_diagnostics(&mut app.world, Some(&screen));
+            app.world.insert_resource(PlayerScreenPlan(Some(screen)));
+        }
+        let masks_changed = self.sync_canvas_mask_assets(app);
+        if (masks_changed || screen_changed) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
         }
         self.prepare_canvas(app, gpu);
@@ -167,6 +210,7 @@ impl Presentation {
         let clock = tile_animation_clock(&app.world);
         let mut scene = app.world.resource_mut::<ExtractedScene>();
         scene.particle_draws_2d = particles;
+        scene.particle_draws_3d = particles_3d;
         scene.tilemaps.set_animation_clock(Some(clock));
         Ok(())
     }

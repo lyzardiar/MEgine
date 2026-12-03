@@ -9,6 +9,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
+                 [--particles-3d-report JSON]
                  [--particle-2d-subemitters-report JSON --scene PATH]
                  [--particle-2d-subemitter-actions JSON]
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
@@ -43,6 +44,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
+--particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 Frame Debugger writes report.ron and preview.png (default: last step).
 Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
 Platformer state reports read the live scene after the last fixed step.
@@ -74,6 +76,7 @@ pub struct Options {
     pub platformer_state_report: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
+    pub particles_3d_report: Option<PathBuf>,
     pub particle_2d_subemitters_report: Option<PathBuf>,
     pub particle_2d_subemitter_actions: Option<PathBuf>,
     pub particle_2d_budgets: Budgets,
@@ -128,6 +131,7 @@ impl Options {
             platformer_state_report: None,
             camera_follow_report: None,
             particle_2d_collision_report: None,
+            particles_3d_report: None,
             particle_2d_subemitters_report: None,
             particle_2d_subemitter_actions: None,
             particle_2d_budgets: Budgets::default(),
@@ -166,6 +170,13 @@ impl Options {
                 "--width" => { options.width = dimension(value()?, flag)?; explicit_viewport = true; }
                 "--height" => { options.height = dimension(value()?, flag)?; explicit_viewport = true; }
                 "--frames" => frames = Some(unsigned_integer(value()?, flag)?),
+                "--particles-3d-report" => {
+                    let path = PathBuf::from(value().map_err(|_| format!("{flag} requires a .json output file"))?);
+                    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+                        return Err(format!("{flag} requires a .json output file"));
+                    }
+                    options.particles_3d_report = Some(path);
+                }
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
                 "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
@@ -297,6 +308,27 @@ impl Options {
             }
             frames = Some(crate::animated_tiles_report::LAST_STEP);
             output_dir = None;
+        }
+        if let Some(report) = &options.particles_3d_report {
+            if options.capture.is_none() { return Err("--particles-3d-report requires --headless-capture".into()); }
+            if options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some()
+                || options.static_mesh_lod_plan.is_some() || options.animated_tiles_report.is_some() || options.audio_report.is_some()
+                || options.physics_3d_joints_replay.is_some() || options.cooked_physics_report_flag().is_some()
+                || options.screen_reader_replay.is_some() || options.particle_2d_subemitter_actions.is_some()
+            {
+                return Err("--particles-3d-report requires the continuous --frames N capture schedule without other replay inputs".into());
+            }
+            let output = std::path::absolute(report).map_err(|error| format!("--particles-3d-report output {}: {error}", report.display()))?;
+            let existing_output = output.canonicalize().ok();
+            for path in [&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report,
+                &options.sprite_skin_report, &options.particle_2d_collision_report, &options.particle_2d_subemitters_report, &options.hub_result].into_iter().flatten()
+            {
+                if std::path::absolute(path).is_ok_and(|path| path == output || (cfg!(windows) && path.as_os_str().eq_ignore_ascii_case(output.as_os_str())))
+                    || existing_output.as_ref().is_some_and(|output| path.canonicalize().is_ok_and(|path| path == *output))
+                {
+                    return Err("--particles-3d-report requires a distinct output path".into());
+                }
+            }
         }
         match (options.nographics, output_dir) {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
@@ -495,6 +527,21 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)
+    }
+
+    #[test]
+    fn particles_3d_report_requires_a_distinct_json_and_normal_headless_schedule() {
+        let missing = parse(&["--particles-3d-report", "--headless-capture"]).err().unwrap();
+        assert!(missing.contains(".json output file"), "{missing}");
+        assert!(parse(&["--particles-3d-report", "frame.txt"]).err().unwrap().contains(".json output file"));
+        assert!(parse(&["--particles-3d-report", "frame.json", "--frames", "0"]).err().unwrap().contains("requires --headless-capture"));
+        assert!(parse(&["--particles-3d-report", "frame.json", "--headless-capture", "./frame.json"]).err().unwrap().contains("distinct output path"));
+        #[cfg(windows)]
+        assert!(parse(&["--particles-3d-report", "frame.json", "--headless-capture", "FRAME.JSON"]).err().unwrap().contains("distinct output path"));
+        assert!(parse(&["--particles-3d-report", "frame.json", "--headless-capture", "image.png", "--simulate-click", "1,2"])
+            .err().unwrap().contains("continuous --frames N"));
+        let options = parse(&["--particles-3d-report", "frame.JSON", "--headless-capture", "image.png", "--frames", "0"]).unwrap().unwrap();
+        assert_eq!((options.frames, options.particles_3d_report), (0, Some("frame.JSON".into())));
     }
 
     #[test]

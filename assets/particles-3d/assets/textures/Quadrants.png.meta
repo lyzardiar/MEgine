@@ -1,0 +1,4 @@
+(schema_version: 2, guid: ((134, 69, 14, 91, 230, 98, 85, 147, 178, 195, 4, 245, 239, 254, 185, 242)), importer: Sprite,
+    sprite: (pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 2,
+        slices: [(id: 1, name: "Quadrants", rect_px: (8, 0, 16, 16), pivot: None, border: None)]),
+)
