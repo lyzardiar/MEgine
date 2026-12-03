@@ -121,7 +121,7 @@ impl EditorInputController {
         if pressed && !alt && let Some(code) = code && crate::rule_tile_variant::key(code, ctrl || modifiers.super_key, shift, state, app) { return; }
         if pressed && !ctrl && !alt && crate::inspector_components::physics_3d::joint_picker_key(code, text, shift, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_components::physics_3d::popup_key(code, shift, state, app) { return; }
-        if pressed && !ctrl && !alt && state.open_menu == OpenMenu::Composite2DPicker && let Some(code) = code
+        if pressed && !ctrl && !alt && (state.open_menu == OpenMenu::Composite2DPicker || crate::physics_2d::interpolation::is_open(state)) && let Some(code) = code
             && crate::physics_2d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat

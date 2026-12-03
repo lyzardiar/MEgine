@@ -10,7 +10,7 @@ use me_scene::TransactionLog;
 use me_ui::{DockNode, DockTab, UiRect, UiStyle, UiTree, WidgetKind, paint::{PaintOutput, ViewportSlotRect}};
 use me_vfx::{ParticleNoise2D, ParticleSystem2D};
 use serde_json::{Value, json};
-use shared::{COOKED, LEGACY, PROJECT, Result, SCENE, STEP, close, entity, require};
+use shared::{COOKED, LEGACY, LEGACY45, PROJECT, Result, SCENE, STEP, close, entity, require};
 use std::{fs, path::Path, time::{Duration, Instant}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
@@ -24,15 +24,17 @@ pub(super) fn run(output: &Path) -> Result {
     require(output.starts_with(artifacts.canonicalize()?), "particle noise evidence resolved outside tmp/docs-artifacts")?;
     let project = output.join("project");
     crate::headless_canvas::copy_fixture(Path::new(PROJECT), &project)?;
-    if let Some(witness) = std::env::var_os("ME_PARTICLE_NOISE_LEGACY_WITNESS") {
-        let target = project.join(LEGACY);
-        fs::create_dir_all(target.parent().ok_or("missing legacy witness directory")?)?;
-        fs::copy(witness, target)?;
+    for (variable, relative) in [("ME_PARTICLE_NOISE_LEGACY_WITNESS", LEGACY), ("ME_PARTICLE_NOISE_INTERPOLATION_WITNESS", LEGACY45)] {
+        if let Some(witness) = std::env::var_os(variable) {
+            let target = project.join(relative);
+            fs::create_dir_all(target.parent().ok_or("missing legacy witness directory")?)?;
+            fs::copy(witness, target)?;
+        }
     }
     let source = me_scene::load_scene_ron(&project.join(SCENE))?;
     me_scene::save_scene_bin(&project.join(COOKED), &source)?;
-    require(fs::read(project.join(COOKED))?.starts_with(b"MSCENE45"), "particle noise Cook archive must be MSCENE45")?;
-    require(me_scene::load_scene_bin(&project.join(COOKED))? == source, "MSCENE45 Cook archive roundtrip changed author data")?;
+    require(fs::read(project.join(COOKED))?.starts_with(shared::current_magic().as_bytes()), "particle noise Cook archive must use the current MSCENE version")?;
+    require(me_scene::load_scene_bin(&project.join(COOKED))? == source, "Cook archive roundtrip changed author data")?;
     shared::verify(&project, SCENE, &output.join("editor-noise.json"), "Editor", |relative| {
         let (mut state, mut app) = open(&project, relative)?;
         state.enter_play_mode(&mut app);
@@ -134,7 +136,7 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     let saved = me_scene::load_scene_ron(&project.join(author))?;
     let cooked = output.join("Authoring.mscene.bin");
     me_scene::save_scene_bin(&cooked, &saved)?;
-    require(me_scene::load_scene_bin(&cooked)? == saved, "edited Noise author parameters changed in MSCENE45")?;
+    require(me_scene::load_scene_bin(&cooked)? == saved, "edited Noise author parameters changed in the binary archive")?;
     let (reopened_state, reopened) = open(project, author)?;
     state = reopened_state;
     app = reopened;
@@ -142,9 +144,6 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     require(noise(&app, emitter) == edited, "author settings did not reopen")?;
     *receipt = json!({"narrow":before,"locked":locked,"edited":edited,"cooked":cooked});
     state.select_entity(Some(emitter), &app);
-    field(&mut state, &mut app, "seed", "3", KeyCode::Enter)?;
-    field(&mut state, &mut app, "frequency", "1", KeyCode::Enter)?;
-    require(noise(&app, emitter) == baseline, "could not restore seed3/frequency1")?;
     state.dock.main = DockNode::Tabs { tabs:vec![DockTab::new("scene_view", "Scene", false)], active:0 };
     state.dock.maximized = None;
     state.scene_is_2d = true;
@@ -153,6 +152,18 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     state.cam_distance = 10.0;
     app.tick_edit_only();
     let now = Instant::now();
+    particle_preview::sync(&mut state, &mut app, now);
+    require(state.particle_preview.frame() == 0, "reopened Noise preview did not start at F0")?;
+    for _ in 0..3 { control(&mut state, &mut app, "ParticlePreviewStep")?; }
+    let reopened_preview = state.particle_preview.motion_samples();
+    let [reopened_particle] = reopened_preview.as_slice() else { return Err("reopened F3 preview requires one particle".into()); };
+    let reopened_pose = shared::pose(reopened_particle);
+    close(&reopened_pose, &[-0.682476, 0.045746, -3.566863, -0.002337], "reopened seed max/frequency2 preview F3")?;
+    receipt["reopened_preview"] = json!({"step":state.particle_preview.frame(), "birth_seed":state.particle_preview.seed(),
+        "noise_seed":edited.seed, "frequency":edited.frequency, "pose":reopened_pose});
+    field(&mut state, &mut app, "seed", "3", KeyCode::Enter)?;
+    field(&mut state, &mut app, "frequency", "1", KeyCode::Enter)?;
+    require(noise(&app, emitter) == baseline, "could not restore seed3/frequency1")?;
     particle_preview::sync(&mut state, &mut app, now);
     control(&mut state, &mut app, "ParticlePreviewPlay")?;
     particle_preview::sync(&mut state, &mut app, now);
@@ -182,6 +193,8 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     let dirty = state.scene_dirty;
     state.enter_play_mode(&mut app);
     require(state.particle_preview.playback() == Playback::Suspended && shared::motion(&app, emitter).is_empty(), "Play did not start independently at F0")?;
+    state.toggle_pause();
+    require(state.is_paused, "Play did not pause before manual steps")?;
     for _ in 0..3 { state.step_play_frame(&mut app); }
     require(shared::motion(&app, emitter) == preview, "Play F3 differs from preview")?;
     state.exit_play_mode(&mut app);

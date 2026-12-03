@@ -1,0 +1,5 @@
+[
+    Frame([Press(44.5, 56.5)]),
+    Frame([]),
+    Frame([Release(44.5, 56.5)]),
+]

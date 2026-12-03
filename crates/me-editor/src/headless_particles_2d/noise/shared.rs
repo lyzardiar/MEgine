@@ -13,7 +13,10 @@ pub(crate) const PROJECT: &str = "assets/particles-2d-noise";
 pub(crate) const SCENE: &str = "assets/scenes/Noise.mscene.ron";
 pub(crate) const COOKED: &str = "assets/scenes/Noise.mscene.bin";
 pub(crate) const LEGACY: &str = "witness/Legacy44.mscene.bin";
+pub(crate) const LEGACY45: &str = "witness/Legacy45.mscene.bin";
 pub(crate) const STEP: f32 = 0.125;
+
+pub(crate) fn current_magic() -> String { format!("MSCENE{:02}", me_scene::SCENE_SCHEMA_VERSION) }
 
 const SEED3: [[f32; 4]; 5] = [
     [0.0; 4], [0.229595, 0.182862, 1.836763, 1.462894], [0.627411, 0.532334, 3.182521, 2.795778],
@@ -209,6 +212,7 @@ pub(crate) fn verify(
     let mut fixed = Vec::new();
     let mut cadence = Vec::new();
     let mut legacy = Vec::new();
+    let mut legacy45 = Vec::new();
     let mut authoring = Value::Null;
     let result = (|| -> Result {
         run_fixed(&mut open(scene)?, &mut fixed)?;
@@ -221,15 +225,17 @@ pub(crate) fn verify(
             require(frame["fixed_step"] == step && frame["substeps"] == substeps, "PN-02 display cadence advanced incorrectly")?;
             require(frame["emitters"]["Seed3"] == fixed[step as usize]["emitters"]["Seed3"], format!("independent seed 3 session diverged at F{step}"))?;
         }
-        let historical_path = path(root, &[LEGACY])?;
-        require(fs::read(root.join(historical_path))?.starts_with(b"MSCENE44"), "legacy witness is not MSCENE44")?;
-        let mut historical = open(historical_path)?;
-        let ids = emitters(&mut historical, &["Legacy44"])?;
-        for step in 0..=5 {
-            if step > 0 { historical.tick_fixed_once(); }
-            let frame = sample(&historical, &ids)?;
-            legacy.push(frame.clone());
-            require(frame["emitters"]["Legacy44"] == fixed[step as usize]["emitters"]["LegacyRon"], format!("MSCENE44 differs from missing-field RON at F{step}"))?;
+        for (relative, name, magic, samples) in [(LEGACY, "Legacy44", b"MSCENE44", &mut legacy), (LEGACY45, "Legacy45", b"MSCENE45", &mut legacy45)] {
+            let historical_path = path(root, &[relative])?;
+            require(fs::read(root.join(historical_path))?.starts_with(magic), format!("{relative} has an unexpected archive version"))?;
+            let mut historical = open(historical_path)?;
+            let ids = emitters(&mut historical, &[name])?;
+            for step in 0..=5 {
+                if step > 0 { historical.tick_fixed_once(); }
+                let frame = sample(&historical, &ids)?;
+                samples.push(frame.clone());
+                require(frame["emitters"][name] == fixed[step as usize]["emitters"]["LegacyRon"], format!("{name} differs from missing-field RON at F{step}"))?;
+            }
         }
         Ok(())
     })();
@@ -238,11 +244,14 @@ pub(crate) fn verify(
     let witness = fs::read(root.join(LEGACY)).ok();
     let legacy_archive = witness.as_ref().and_then(|bytes| bytes.get(..8)).map(String::from_utf8_lossy);
     let legacy_blake3 = witness.as_ref().map(|bytes| blake3::hash(bytes).to_hex().to_string());
+    let witness45 = fs::read(root.join(LEGACY45)).ok();
+    let legacy45_blake3 = witness45.as_ref().map(|bytes| blake3::hash(bytes).to_hex().to_string());
     let receipt = json!({"host":host,"archive":String::from_utf8_lossy(&archive),"legacy_archive":legacy_archive,"scene":scene,"fixed_dt":STEP,
         "binary_blake3":binary_blake3,"scene_blake3":blake3::hash(&scene_bytes).to_hex().to_string(),"legacy_blake3":legacy_blake3,
-        "fixed":fixed,"mixed_cadence":cadence,"legacy":legacy,"authoring":authoring,"errors":errors,"exit_code":u8::from(!errors.is_empty())});
+        "fixed":fixed,"mixed_cadence":cadence,"legacy":legacy,"legacy45":legacy45,"legacy45_blake3":legacy45_blake3,
+        "authoring":authoring,"errors":errors,"exit_code":u8::from(!errors.is_empty())});
     if let Some(parent) = report.parent().filter(|parent| !parent.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
     fs::write(report, serde_json::to_vec_pretty(&receipt)?)?;
-    println!("Particle Noise {host}: fixed={} cadence={} legacy={} failures={} ({})", fixed.len(), cadence.len(), legacy.len(), errors.len(), report.display());
+    println!("Particle Noise {host}: fixed={} cadence={} legacy44={} legacy45={} failures={} ({})", fixed.len(), cadence.len(), legacy.len(), legacy45.len(), errors.len(), report.display());
     result.and(author_result)
 }

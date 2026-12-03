@@ -1,0 +1,37 @@
+(
+    schema_version: 44,
+    name: "RectMask2D Softness zero",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 90.0, fov_y_degrees: 60.0, near: 0.1, far: 500.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "Canvas", tag: "", parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0, 0), size_delta: (320, 180), rotation_degrees: 0.0)),
+            ui_canvas: Some((render_mode: ScreenSpaceOverlay, pixel_perfect: false, camera_binding: Entity(1), scale_mode: ScaleWithScreenSize, reference_resolution: (320, 180), world_pixels_per_unit: 1.0)),
+        ),
+        (
+            stable_id: 3, name: "Underlay", tag: "", parent_id: Some(2), sibling_index: 3,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0, 0), size_delta: (320, 180), rotation_degrees: 0.0)),
+            ui_image: Some((color: (0.0, 0.0, 0.0, 1.0), raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 4, name: "RectMask", tag: "", parent_id: Some(2), sibling_index: 4,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (40.0, -32.0), size_delta: (64.0, 48.0), rotation_degrees: 0.0)),
+            ui_rect_mask_2d: Some((enabled: true, padding: (0, 0, 0, 0), softness: (0, 0))),
+        ),
+        (
+            stable_id: 5, name: "Child", tag: "", parent_id: Some(4), sibling_index: 5,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (-24.0, 12.0), size_delta: (112.0, 72.0), rotation_degrees: 0.0)),
+            ui_image: Some((color: (1.0, 1.0, 1.0, 1.0), raycast_target: true)),
+            ui_button: Some((normal_color: (1.0, 1.0, 1.0, 1.0), hovered_color: (1.0, 1.0, 1.0, 1.0), focused_color: (1.0, 1.0, 1.0, 1.0), pressed_color: (1.0, 1.0, 1.0, 1.0))),
+        ),
+    ],
+)

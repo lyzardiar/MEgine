@@ -25,6 +25,7 @@ mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
+mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
 mod polygon_collider_replay;
@@ -89,6 +90,7 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
     audio_session::release_scene(&mut app.world);
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
+    me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
     Ok(())
@@ -471,12 +473,16 @@ fn run() -> me_project::Result<()> {
             return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
         }
         let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-        let (scene, script_entry) = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        let interpolation_report = options.rigidbody_2d_interpolation_report.is_some();
+        let (scene, script_entry) = if interpolation_report || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
             let project = Project::open(&project)?;
             let selected = options.scene.as_deref().unwrap_or(Path::new(&project.manifest.startup_scene));
             // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
             let role = if legacy_scene::is_legacy(selected) { Role::Editor } else { Role::Player };
             let scene = project.scene(options.scene.as_deref(), role, false)?;
+            if interpolation_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
+                return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, "the interpolation report uses a cooked .mscene.bin startup scene"));
+            }
             reporter.resolved(&project, &scene)?;
             (Some(scene.absolute), Some(project.manifest.script_entry))
         } else {
@@ -504,7 +510,9 @@ fn run() -> me_project::Result<()> {
         };
     }
     if options.is_headless() {
-        let result = if let Some((case, report)) = &options.physics_3d_joints_replay {
+        let result = if let Some(output) = &options.rigidbody_2d_interpolation_report {
+            rigidbody_2d_interpolation_report::run(&mut app, &project, scene.as_deref(), script_entry, &options, output)
+        } else if let Some((case, report)) = &options.physics_3d_joints_replay {
             physics_3d_joints_replay::run(&mut app, &project, legacy.as_deref(), script_entry, &options, *case, report)
         } else {
             capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
@@ -542,6 +550,7 @@ fn run() -> me_project::Result<()> {
 fn end_player_session(app: &mut App) {
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
     me_script::end_play_session(&mut app.world);
+    me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     audio_session::end(&mut app.world);
 }
 

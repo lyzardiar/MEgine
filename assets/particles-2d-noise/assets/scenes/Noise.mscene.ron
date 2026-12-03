@@ -1,5 +1,5 @@
 (
-    schema_version: 45, name: "Noise", entities: [
+    schema_version: 46, name: "Noise", entities: [
         (
             stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, layer: 0,
             translation: (0, 0, 10), rotation: (0,0,0,1), scale: (1,1,1),

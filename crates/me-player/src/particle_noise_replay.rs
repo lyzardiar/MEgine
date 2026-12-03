@@ -38,7 +38,7 @@ fn verify(root: &Path, output: &Path) -> shared::Result {
     let startup = project.manifest.startup_scene.as_str();
     let scene = if startup.ends_with(".mscene.bin") { shared::path(&root, &[startup, shared::COOKED])? }
         else { shared::path(&root, &[shared::COOKED])? };
-    shared::require(std::fs::read(root.join(scene))?.starts_with(b"MSCENE45"), "Player Noise fixture requires a cooked MSCENE45 scene")?;
+    shared::require(std::fs::read(root.join(scene))?.starts_with(shared::current_magic().as_bytes()), "Player Noise fixture requires a scene cooked with the current MSCENE version")?;
     let script = project.manifest.script_entry;
     shared::verify(&root, scene, output, "Player", |relative| {
         let mut app = crate::load_app(&root, Some(Path::new(relative)), true)?;

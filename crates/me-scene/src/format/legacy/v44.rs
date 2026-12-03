@@ -1,11 +1,12 @@
-//! Exact MSCENE44 writer layout before the particle noise module.
+//! MSCENE44 and MSCENE45 layouts before the particle noise module.
 
-use super::{super::*, particle_v44::ParticleV44};
+use super::{super::*, particle_v44::ParticleV44, v6::RigidBodyV6};
+use me_physics::{BodyKind, RigidBodyInterpolation2D};
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(Default, rkyv::Serialize))]
-struct EntityV44 {
+struct EntityV44<Body> {
     stable_id: u64,
     name: String,
     tag: String,
@@ -30,7 +31,7 @@ struct EntityV44 {
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
-    rigid_body_2d: Option<RigidBody2D>,
+    rigid_body_2d: Option<Body>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -81,17 +82,51 @@ struct EntityV44 {
 
 #[derive(Archive, Deserialize)]
 #[cfg_attr(test, derive(rkyv::Serialize))]
-struct SceneV44 {
+struct SceneV44<Body> {
     schema_version: u32,
     name: String,
     physics_2d: PhysicsSettings2D,
     physics_3d: PhysicsSettings3D,
-    entities: Vec<EntityV44>,
+    entities: Vec<EntityV44<Body>>,
+}
+
+#[derive(Archive, Deserialize)]
+struct RigidBodyV45 {
+    enabled: bool,
+    kind: BodyKind,
+    gravity_scale: f32,
+    linear_damping: f32,
+    angular_damping: f32,
+    linear_velocity: [f32; 2],
+    angular_velocity: f32,
+    lock_rotation: bool,
+    ccd_enabled: bool,
+    can_sleep: bool,
+    interpolation: RigidBodyInterpolation2D,
+}
+
+impl From<RigidBodyV45> for RigidBody2D {
+    fn from(body: RigidBodyV45) -> Self {
+        Self {
+            enabled: body.enabled, kind: body.kind, gravity_scale: body.gravity_scale, linear_damping: body.linear_damping,
+            angular_damping: body.angular_damping, linear_velocity: body.linear_velocity, angular_velocity: body.angular_velocity,
+            lock_rotation: body.lock_rotation, ccd_enabled: body.ccd_enabled, can_sleep: body.can_sleep, interpolation: body.interpolation,
+        }
+    }
 }
 
 pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let old = rkyv::from_bytes::<SceneV44, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if old.schema_version != 44 { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
+    let old = rkyv::from_bytes::<SceneV44<RigidBodyV6>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    into_current(old, 44)
+}
+
+pub(in crate::format) fn decode_bin_v45(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let old = rkyv::from_bytes::<SceneV44<RigidBodyV45>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    into_current(old, 45)
+}
+
+fn into_current(old: SceneV44<impl Into<RigidBody2D>>, version: u32) -> Result<SceneAsset, SceneFormatError> {
+    if old.schema_version != version { return Err(SceneFormatError::UnsupportedVersion(old.schema_version)); }
     Ok(SceneAsset {
         schema_version: old.schema_version,
         name: old.name,
@@ -106,7 +141,7 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
                 sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
                 canvas_scaler: row.canvas_scaler, ui_image: row.ui_image, ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
-                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
+                rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
@@ -137,7 +172,7 @@ fn particle_noise_legacy_v44_and_current_roundtrip() {
         acceleration: [0.0, -8.0], seed: ParticleSeed::Fixed(1), simulation_space: ParticleSimulationSpace::World,
         max_particles: 4, ..Default::default()
     };
-    let old = SceneV44 {
+    let old = SceneV44::<RigidBodyV6> {
         schema_version: 44, name: "Particle Noise Legacy".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![EntityV44 {
             stable_id: 1, name: "Legacy44".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
@@ -146,6 +181,21 @@ fn particle_noise_legacy_v44_and_current_roundtrip() {
     };
     let mut witness = b"MSCENE44".to_vec();
     witness.extend_from_slice(&rkyv::to_bytes::<Error>(&old).unwrap());
+    let body = RigidBody2D { enabled: false, interpolation: RigidBodyInterpolation2D::Interpolate, ..Default::default() };
+    let before_noise = SceneV44 {
+        schema_version: 45, name: "Particle Noise and Interpolation Legacy".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV44 {
+            stable_id: 1, name: "Legacy45".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
+            rigid_body_2d: Some(body), particle_system_2d: Some(particle.clone()), ..Default::default()
+        }],
+    };
+    let mut witness45 = b"MSCENE45".to_vec();
+    witness45.extend_from_slice(&rkyv::to_bytes::<Error>(&before_noise).unwrap());
+    let interpolation = decode_scene_bin(&witness45).unwrap();
+    assert_eq!(interpolation.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(interpolation.entities[0].rigid_body_2d, Some(body));
+    assert_eq!(interpolation.entities[0].particle_system_2d, Some(SerializedParticleSystem2D::from(particle.clone())));
+    assert_eq!(decode_scene_bin(&encode_scene_bin(&interpolation).unwrap()).unwrap(), interpolation);
     let mut current = decode_scene_bin(&witness).unwrap();
     assert_eq!(current.schema_version, SCENE_SCHEMA_VERSION);
     let imported = current.entities[0].particle_system_2d.as_mut().unwrap();
@@ -161,5 +211,8 @@ fn particle_noise_legacy_v44_and_current_roundtrip() {
 
     if let Some(path) = std::env::var_os("ME_PARTICLE_NOISE_LEGACY_WITNESS") {
         std::fs::write(path, witness).unwrap();
+    }
+    if let Some(path) = std::env::var_os("ME_PARTICLE_NOISE_INTERPOLATION_WITNESS") {
+        std::fs::write(path, witness45).unwrap();
     }
 }

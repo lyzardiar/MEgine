@@ -5,7 +5,7 @@ use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleCollision2D, ParticleColo
 use rkyv::{Archive, Deserialize, Serialize};
 
 #[derive(Archive, Deserialize, Serialize)]
-#[cfg_attr(test, derive(Clone))]
+#[cfg_attr(test, derive(Clone, serde::Deserialize), serde(default))]
 pub(super) struct ParticleV44 {
     pub(super) enabled: bool,
     pub(super) play_on_awake: bool,
