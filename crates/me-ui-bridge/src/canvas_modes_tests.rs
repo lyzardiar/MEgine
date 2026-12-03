@@ -31,6 +31,77 @@ fn view(app: &App, width: u32, height: u32) -> CanvasView {
     CanvasView::from_extracted(2, CanvasViewport::from_target(width, height, 1.0), app.world.resource::<ExtractedScene>(), 4096)
 }
 
+#[test]
+fn runtime_display_aligns_sprites_camera_and_canvas_with_authoritative_fallback() {
+    use me_base::{Quat, Vec2, Vec3};
+    use me_ecs::transform::{RuntimeDisplayBody2D, RuntimeDisplayTransforms};
+    use me_render::{AuthoritativeScene, CameraClearFlags, CameraFollow2D, CameraStack2D, CameraStackTarget2D, SpriteRenderer};
+
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).insert_resource(AuthoritativeScene::default());
+    let actor = app.world.spawn((LocalTransform::from_trs(Vec3::new(2.0, 1.0, 0.0), Quat::from_rotation_z(-170_f32.to_radians()), Vec3::ONE), WorldTransform::IDENTITY)).id();
+    let child = app.world.spawn((SpriteRenderer::default(), ParentEntity(actor), LocalTransform::from_translation(Vec3::new(1.0, 0.0, 3.0)))).id();
+    let independent = app.world.spawn((SpriteRenderer::default(), ParentEntity(actor), LocalTransform::from_translation(Vec3::Y))).id();
+    let camera = app.world.spawn((Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 5.0, clear_flags: CameraClearFlags::SolidColor, ..Default::default() },
+        LocalTransform::from_translation(Vec3::new(5.0, -1.0, 10.0)), WorldTransform::IDENTITY)).id();
+    let roots = [CanvasRenderMode::WorldSpace, CanvasRenderMode::ScreenSpaceCamera, CanvasRenderMode::ScreenSpaceOverlay].map(|render_mode| {
+        app.world.spawn((UiCanvas { render_mode, camera_binding: RuntimeCanvasCameraBinding::bind(camera), ..Default::default() }, RectTransform::default(),
+            ParentEntity(actor), LocalTransform::from_translation(Vec3::X), WorldTransform::IDENTITY)).id()
+    });
+    app.tick_edit_only();
+    let [world, camera_canvas, overlay] = roots;
+    let previous = view(&app, 800, 600);
+    let previous_layout = layout_frame(&mut app.world, previous);
+    let bodies = HashMap::from([
+        (actor, RuntimeDisplayBody2D { position: Vec2::new(1.0, 0.5), angle_delta: -10_f32.to_radians(), interpolating: true }),
+        (independent, RuntimeDisplayBody2D { position: Vec2::new(2.0, 5.0), angle_delta: 170_f32.to_radians(), interpolating: true }),
+    ]);
+    let centers = HashMap::from([(camera, Vec2::new(4.0, -1.5))]);
+    let display = RuntimeDisplayTransforms::sample(&mut app.world, 0.5, &bodies, &centers);
+    app.insert_resource(display);
+    let late = app.world.spawn((SpriteRenderer::default(), LocalTransform::from_translation(Vec3::new(-2.0, 1.0, 0.0)))).id();
+    app.tick_edit_only();
+
+    let displayed = app.world.resource::<ExtractedScene>();
+    let authority = AuthoritativeScene::get(&app.world);
+    let position = |scene: &ExtractedScene, entity| scene.sprites.iter().find(|sprite| sprite.entity == entity).unwrap().model.w_axis.truncate();
+    assert!(position(displayed, child).abs_diff_eq(Vec3::new(0.0, 0.5, 3.0), 1e-4));
+    assert!(position(displayed, independent).abs_diff_eq(Vec3::new(2.0, 5.0, 0.0), 1e-4));
+    assert_eq!(position(displayed, late), Vec3::new(-2.0, 1.0, 0.0));
+    assert_eq!(position(authority, child), app.world.get::<WorldTransform>(child).unwrap().translation());
+    assert_eq!(authority.camera.position, Vec3::new(5.0, -1.0, 10.0));
+    let current = view(&app, 800, 600);
+    assert_eq!(current.camera.unwrap().position, Vec3::new(4.0, -1.5, 10.0));
+    let layout = layout_frame(&mut app.world, current);
+    let origin = |layout: &crate::CanvasFrame, canvas| Vec2::from_array(layout.project_plane(canvas, [0.0, 0.0]).unwrap());
+    assert!(origin(&layout, world).abs_diff_eq(Vec2::new(160.0, 180.0), 1e-3));
+    assert_eq!(origin(&layout, overlay), origin(&previous_layout, overlay));
+    assert!(origin(&layout, camera_canvas).abs_diff_eq(origin(&previous_layout, camera_canvas), 1e-3));
+
+    app.world.entity_mut(camera).insert(CameraStack2D::default());
+    let displayed = app.world.resource::<ExtractedScene>().clone();
+    let stack = crate::CanvasScreenPresentation::build(&mut app.world, &displayed, CameraStackTarget2D { size: [800, 600], has_depth: true, max_texture_side: 4096 }).unwrap();
+    let mut runtime = CanvasRuntime::default();
+    let stacked = runtime.layout_screen(&mut app.world, 2, current.viewport, stack.canvas_plan());
+    assert_eq!(stacked.view().unwrap().camera.unwrap().position, current.camera.unwrap().position);
+    assert!(origin(stacked, world).abs_diff_eq(origin(&layout, world), 1e-3));
+
+    app.world.entity_mut(camera).remove::<CameraStack2D>().insert(CameraFollow2D {
+        enabled: true, bounds_enabled: true, bounds_min: [0.0, -10.0], bounds_max: [5.8, 10.0], ..Default::default()
+    });
+    app.world.get_mut::<Camera3D>(camera).unwrap().pixel_perfect_2d = Some(PixelPerfectCamera2D { reference_resolution: [8, 4], assets_pixels_per_unit: 2 });
+    app.tick_edit_only();
+    assert_eq!(app.world.resource::<ExtractedScene>().camera.position, Vec3::new(4.0, -1.5, 10.0));
+    assert_eq!(view(&app, 800, 600).camera.unwrap().position, Vec3::new(3.5, -1.5, 10.0));
+    assert_eq!(app.world.get::<WorldTransform>(camera).unwrap().translation(), Vec3::new(5.0, -1.0, 10.0));
+
+    app.world.remove_resource::<RuntimeDisplayTransforms>();
+    app.tick_edit_only();
+    let stopped = app.world.resource::<ExtractedScene>();
+    assert!(!stopped.uses_runtime_display);
+    assert_eq!(position(stopped, child), app.world.get::<WorldTransform>(child).unwrap().translation());
+}
+
 fn event(runtime: &mut CanvasRuntime, world: &mut World, point: [f32; 2], action: PointerAction) -> CanvasPointerEvent {
     runtime.route_pointer(world, CanvasPointerSample { pointer_id: 0, position: Some(point), action, time: 7 })
 }

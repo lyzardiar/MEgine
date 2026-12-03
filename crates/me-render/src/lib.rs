@@ -42,7 +42,7 @@ pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D};
 pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
 pub use camera_stack_2d::*;
 pub use extract::{
-    extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
+    display_transform, extract_scene_system, AuthoritativeScene, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
     PointLight, SceneEnvironment, ShadowCastingMode,
 };
