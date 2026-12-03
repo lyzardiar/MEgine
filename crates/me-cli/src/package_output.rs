@@ -86,7 +86,7 @@ fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Resul
         Err(error) => return Err(format!("{}: {error}", output.display()).into()),
         Ok(meta) if meta.is_dir() && !reparse(&meta) && replace_web => replace_web_output(output, parent, relative, stage)?,
         Ok(meta) if meta.is_dir() && !reparse(&meta) => {
-            let obsolete = obsolete_fonts(output, stage.path(), relative)?;
+            let obsolete = obsolete_payload(output, stage.path(), relative, true)?;
             merge_files(stage.path(), output, &manifest)?;
             for path in obsolete { fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?; }
             fs::rename(&manifest, &destination).map_err(|error| format!("{}: {error}", destination.display()))?;
@@ -107,7 +107,7 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
         for entry in parsed.files {
             files.insert(relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?);
         }
-        obsolete_fonts(output, stage.path(), manifest)?;
+        obsolete_payload(output, stage.path(), manifest, false)?;
         preserve_web_files(output, output, stage.path(), &files)?;
     }
     replace_output(output, parent, stage)
@@ -157,35 +157,52 @@ struct PreviousWeb { target: String, files: Vec<PreviousWebFile> }
 struct PreviousWebFile { path: String }
 
 #[derive(Deserialize)]
-struct PreviousFonts {
+struct PreviousPayload {
     #[serde(default)]
     font_payload: BTreeMap<String, String>,
+    #[serde(default)]
+    rule_tile_payload: BTreeMap<String, String>,
 }
 
-fn obsolete_fonts(output: &Path, stage: &Path, manifest: &Path) -> Result<Vec<PathBuf>, String> {
+fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<Vec<PathBuf>, String> {
     let Some(previous) = regular_source(output, manifest)? else { return Ok(Vec::new()); };
-    let error = |detail| format!("{}: cannot read previous package font payload: {detail}", previous.display());
+    let error = |detail| format!("{}: cannot read previous package payload: {detail}", previous.display());
     let text = fs::read_to_string(&previous).map_err(|err| error(err.to_string()))?;
-    let old: PreviousFonts = if manifest.extension().is_some_and(|ext| ext == "json") {
+    let old: PreviousPayload = if manifest.extension().is_some_and(|ext| ext == "json") {
         serde_json::from_str(&text).map_err(|err| error(err.to_string()))?
     } else {
         ron::from_str(&text).map_err(|err| error(err.to_string()))?
     };
     let mut obsolete = Vec::new();
-    for (path, hash) in old.font_payload {
+    let fonts = old.font_payload.into_iter().map(|entry| (entry, false));
+    let rules = old.rule_tile_payload.into_iter().filter(|_| desktop).map(|entry| (entry, true));
+    for ((path, hash), rule) in fonts.chain(rules) {
         let relative = relative_path(Path::new(&path)).map_err(|err| error(err.to_string()))?;
-        if path != PROJECT_FONT_SETTINGS_REL_PATH && !is_loose_font(&relative) {
+        if rule {
+            let source = Path::new(path.strip_suffix(".meta").unwrap_or(&path));
+            let is_tile = me_asset::RuleTileAsset::is_asset_path(source) || me_asset::RuleTileVariantAsset::is_asset_path(source);
+            let is_sprite = source.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "webp"));
+            if !relative.starts_with("assets") || !(is_tile || is_sprite) { return Err(error(format!("unexpected RuleTile payload path {path:?}"))); }
+        } else if path != PROJECT_FONT_SETTINGS_REL_PATH && !is_loose_font(&relative) {
             return Err(error(format!("unexpected font payload path {path:?}")));
         }
         if stage.join(&relative).is_file() { continue; }
         let Some(path) = regular_source(output, &relative)? else { continue; };
-        let bytes = fs::read(&path).map_err(|err| error(err.to_string()))?;
-        if blake3::hash(&bytes).to_hex().as_str() != hash {
-            return Err(format!("FontPackageFileChanged: {}", path.display()));
+        if hash_payload_file(&path)? != hash {
+            let code = if rule { "RuleTilePackageFileChanged" } else { "FontPackageFileChanged" };
+            return Err(format!("{code}: {}", path.display()));
         }
         obsolete.push(path);
     }
     Ok(obsolete)
+}
+
+pub(crate) fn hash_payload_file(path: &Path) -> Result<String, String> {
+    let error = |err| format!("{}: {err}", path.display());
+    let file = fs::File::open(path).map_err(error)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update_reader(file).map_err(error)?;
+    Ok(hash.finalize().to_hex().to_string())
 }
 
 fn merge_files(source: &Path, output: &Path, manifest: &Path) -> Result<(), String> {

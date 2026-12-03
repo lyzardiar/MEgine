@@ -90,6 +90,10 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::inspector_2d::text_overflow::key(code, shift, state, app) {
+            self.editor_shortcut_keys.insert(code);
+            return;
+        }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::canvas_layout_actions::aspect::key(code, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key {
             let handled = match code {

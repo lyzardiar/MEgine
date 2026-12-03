@@ -2,7 +2,7 @@
 
 use super::AuthoredSprites;
 use me_asset::SpriteAssetIndex;
-use me_scene::{EntityRecord, PrefabSourceRef, PrefabSourceRegistry};
+use me_scene::EntityRecord;
 use std::path::Path;
 
 impl AuthoredSprites {
@@ -10,20 +10,6 @@ impl AuthoredSprites {
         if let Some(mask) = &record.sprite_mask_2d {
             self.collect_reference(sprites, mask.sprite_guid, &mask.sprite_path, mask.sprite_slice_id, true)
                 .map_err(|error| format!("{}: entity {} ({}) SpriteMask2D: {error}", path.display(), record.stable_id, record.name))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn collect_prefab_sprite_masks(&mut self, project: &Path, sprites: &SpriteAssetIndex) -> Result<(), String> {
-        let prefabs = crate::package_scenes::prefab_files(&me_project::asset_mount(project))?;
-        if prefabs.is_empty() { return Ok(()); }
-        let mut registry = PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())?;
-        for path in prefabs {
-            let relative = path.strip_prefix(project).expect("Prefab is inside the asset mount");
-            let source = PrefabSourceRef { guid: None, path: relative.to_string_lossy().replace('\\', "/") };
-            if let Some(template) = &registry.register(&source).template {
-                for record in &template.entities { self.collect_sprite_mask(sprites, relative, record)?; }
-            }
         }
         Ok(())
     }

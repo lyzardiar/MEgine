@@ -11,8 +11,8 @@ use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
-use me_scene::SceneAsset;
-use std::{collections::BTreeSet, path::Path};
+use me_scene::{EntityRecord, PrefabSourceRef, PrefabSourceRegistry, SceneAsset};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Collection { Legacy, Windows, Web }
@@ -22,6 +22,7 @@ pub(crate) struct AuthoredSprites {
     pub(super) motions: BTreeSet<String>,
     pub(crate) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
+    pub(crate) tiles: BTreeMap<(AssetGuid, String), String>,
 }
 
 impl AuthoredSprites {
@@ -30,13 +31,14 @@ impl AuthoredSprites {
     }
 
     pub(crate) fn collect<'a>(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>, mode: Collection) -> Result<Self, BuildError> {
-        let mut authored = Self { keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new() };
+        let mut authored = Self { keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new(), tiles: BTreeMap::new() };
         let web = matches!(mode, Collection::Web);
         let mut world = World::new();
         let mut drivers = Vec::new();
         for (path, scene) in scenes {
             let is_startup = path == startup;
             for record in &scene.entities {
+                authored.collect_tiles(path, record);
                 let context = |component, error| format!("{}: entity {} ({}) {component}: {error}", path.display(), record.stable_id, record.name);
                 if let Some(sprite) = &record.sprite {
                     authored.collect_reference(sprites, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id, web || is_startup)
@@ -62,8 +64,21 @@ impl AuthoredSprites {
                 }
             }
         }
-        authored.collect_prefab_sprite_masks(project, sprites)?;
-        authored.collect_prefab_inline_sprites(project, sprites)?;
+        let prefabs = crate::package_scenes::prefab_files(&me_project::asset_mount(project))?;
+        if !prefabs.is_empty() {
+            let mut registry = PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())?;
+            for path in prefabs {
+                let relative = path.strip_prefix(project).expect("Prefab is inside the project");
+                let source = PrefabSourceRef { guid: None, path: relative.to_string_lossy().replace('\\', "/") };
+                if let Some(template) = &registry.register(&source).template {
+                    for record in &template.entities {
+                        authored.collect_sprite_mask(sprites, relative, record)?;
+                        authored.collect_inline_sprites(sprites, relative, record)?;
+                        authored.collect_tiles(relative, record);
+                    }
+                }
+            }
+        }
         if !drivers.is_empty() {
             match mode {
                 Collection::Legacy => authored.collect_motions(project, sprites, &mut world, &drivers)?,
@@ -83,6 +98,19 @@ impl AuthoredSprites {
             }
         }
         Ok(())
+    }
+
+    fn collect_tiles(&mut self, path: &Path, record: &EntityRecord) {
+        let Some(map) = &record.tilemap else { return; };
+        for chunk in &map.chunks {
+            for cell in &chunk.cells {
+                let tile = &map.tiles[cell.tile_index as usize];
+                self.tiles.entry((tile.tile_guid, tile.tile_path.clone())).or_insert_with(|| {
+                    let cell = me_ecs::tilemap::CellCoord::from_chunk_index(chunk.coord, cell.index).expect("validated Tilemap cell");
+                    format!("{}: Tilemap entity {} ({}) cell ({},{})", path.display(), record.stable_id, record.name, cell.x, cell.y)
+                });
+            }
+        }
     }
 
     fn collect_reference(&mut self, index: &SpriteAssetIndex, guid: Option<AssetGuid>, path: &str, slice: u32, required: bool) -> Result<(), String> {

@@ -1,10 +1,10 @@
 //! `me-cli new` project scaffolding and `me-cli build` standalone Player packaging.
 
-use crate::{audio_assets, cook::CookSummary};
+use crate::{audio_assets, cook::{CookSummary, RuleTileVariantDependency}};
 use crate::sprite_normals::SpritePayload;
 use crate::package_scenes::{PackageScenes, is_scene};
 use crate::font_pack::{FontPack, is_loose_font};
-use crate::package_output::stage_package;
+use crate::package_output::{hash_payload_file, stage_package};
 use me_app::App;
 use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAtlasCatalog, is_script_asset};
 use me_base::Vec3;
@@ -27,6 +27,10 @@ struct BuildManifest<'a> {
     total_triangles: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     animation_assets: Vec<String>,
+    #[serde(skip_serializing_if = "<[RuleTileVariantDependency]>::is_empty")]
+    rule_tile_variants: &'a [RuleTileVariantDependency],
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    rule_tile_payload: std::collections::BTreeMap<String, String>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -177,6 +181,16 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
     payload.stage(project_dir, out_dir, &summary)?;
     fonts.stage(out_dir)?;
+    let variant_sources: BTreeSet<_> = summary.rule_tile_variant_dependencies.iter().flat_map(|variant| {
+        [variant.variant_path.as_str(), variant.base_path.as_str()].into_iter().chain(variant.sprites.iter().map(|dep| dep.sprite_path.as_str()))
+    }).collect();
+    let mut rule_tile_payload = std::collections::BTreeMap::new();
+    for relative in variant_sources {
+        for path in [relative.to_owned(), format!("{relative}.meta")] {
+            let hash = hash_payload_file(&out_dir.join(&path))?;
+            rule_tile_payload.insert(path, hash);
+        }
+    }
 
     let player_name = if cfg!(windows) {
         "me-player.exe"
@@ -212,6 +226,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
         animation_assets: payload.authored.animation_payload_files(),
+        rule_tile_variants: &summary.rule_tile_variant_dependencies,
+        rule_tile_payload,
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),

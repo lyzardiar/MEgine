@@ -1,0 +1,41 @@
+(
+    schema_version: 41,
+    name: "Text overflow archive",
+    entities: [
+        (
+            stable_id: 10,
+            name: "Label",
+            tag: "",
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((size_delta: (48.0, 24.0))),
+            aspect_ratio_fitter: Some((mode: WidthControlsHeight, aspect_ratio: 2.0)),
+            ui_text: Some((
+                text: "A<link=\"claim\">中<sprite=coin>B</link>…",
+                font: Some((path: "assets/fonts/primary.ttf")),
+                fallback_fonts: [(path: "assets/fonts/fallback.ttf")],
+                rich_text: true,
+                inline_sprites_enabled: true,
+                inline_sprite_bindings: [(
+                    key: "coin",
+                    sprite: (path: "assets/Sprites/Geometry.png", slice_id: 1),
+                    width_em: 0.8,
+                    height_em: 0.6,
+                    alt: "金币",
+                )],
+            )),
+            ui_text_links: Some((on_link_click: ScriptCallback(fn_name: "claim_reward"))),
+        ),
+        (
+            stable_id: 11,
+            name: "Literal",
+            tag: "",
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            rect_transform: Some(()),
+            ui_text: Some((text: "<link=literal>纯文字</link>")),
+        ),
+    ],
+)
