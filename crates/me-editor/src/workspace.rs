@@ -27,14 +27,19 @@ pub fn build_editor_ui_tree(
     width: f32,
     height: f32,
 ) -> UiTree {
-    build_workspace(app, state, width, height, false)
+    build_workspace(app, state, width, height, false, true)
 }
 
 pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
-    build_workspace(app, state, width, height, true)
+    build_workspace(app, state, width, height, true, true)
 }
 
-fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool) -> UiTree {
+/// Lay out view-only input against the current publication without advancing the Edit preview.
+pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
+    build_workspace(app, state, width, height, false, false)
+}
+
+fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession::cancel_if_stale(state, app);
@@ -51,7 +56,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     *state.canvas_controls.frame.borrow_mut() = control_frame;
     crate::sprite_authoring_ui::begin_frame(state);
     crate::inspector_panel::prefab::clear_frame(state);
-    crate::composite_scene::refresh_edit_snapshot(app, state);
+    if publish_composite { crate::composite_scene::refresh_edit_snapshot(app, state); }
     let mut tree = UiTree::new();
     let root = tree.spawn(
         "EditorRoot",
