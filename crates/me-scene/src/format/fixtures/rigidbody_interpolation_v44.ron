@@ -1,0 +1,38 @@
+(
+    schema_version: 44,
+    name: "RI-08 interpolation archive",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (
+            stable_id: 1,
+            name: "Actor",
+            tag: "",
+            parent_id: None,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.9961947, 0.08715574),
+            scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((
+                kind: Dynamic,
+                gravity_scale: 0.0,
+                linear_damping: 0.0,
+                angular_damping: 0.0,
+                linear_velocity: (128.0, 64.0),
+                angular_velocity: 22.340214,
+                ccd_enabled: true,
+                can_sleep: false,
+            )),
+            collider_2d: Some((shape: Ball(radius: 0.25))),
+        ),
+        (
+            stable_id: 2,
+            name: "Gate",
+            tag: "",
+            parent_id: None,
+            sibling_index: 1,
+            translation: (4.0, 2.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Ball(radius: 0.25), is_sensor: true)),
+        ),
+    ],
+)
