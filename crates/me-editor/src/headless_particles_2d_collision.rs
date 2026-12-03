@@ -1,11 +1,12 @@
 //! Isolated Editor Game replay inputs for the 2D particle collision matrix.
 
-use super::{Camera, Contract, Editor, Result, Tolerance, require};
-use crate::particle_preview::{self, Playback};
+use super::{Camera, Contract, Editor, Result, Tolerance, inspector_capture, require};
+use crate::{controls::EditorInputController, controls_ctx::hover_name, inspector_particle_2d, keyboard::EditorKeyInput, particle_preview::{self, Playback}};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::{SceneName, TransactionLog, particle_collision_evidence as evidence};
 use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
+use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 const PACK: &str = "assets/particles-2d-collision";
 const SCENES: [&str; 4] = ["SweepAndFilter", "TieAndCorner", "BudgetAndRegression", "BudgetAndRegressionT5b"];
@@ -61,8 +62,55 @@ pub(super) fn run(output: &Path) -> Result {
             fs::write(output.join(format!("{name}-r{run}.json")), serde_json::to_vec_pretty(&serde_json::json!({ "frames": report }))?)?;
         }
     }
+    editor.state.open_scene_document(&project.join(PACK).join("scenes/SweepAndFilter.mscene.ron"), &mut editor.app)?;
+    capture_radius_scale(&mut editor)?;
     fs::write(output.join("adapter.json"), serde_json::to_vec_pretty(&serde_json::json!({
         "name": adapter.name, "backend": format!("{:?}", adapter.backend), "size": [320, 180],
+    }))?)?;
+    Ok(())
+}
+
+fn capture_radius_scale(editor: &mut Editor) -> Result {
+    use inspector_capture::{Capture, SIZE, bounds, field, layout, node, scroll_to_group, visible};
+    const GROUP: &str = "Particle2DFoldCollision";
+    const FIELD: &str = "Particle2DField_collision.radius_scale";
+    const DRAFT: &str = "1.25";
+    const PNG: &str = "inspector-radius-scale-focused.png";
+
+    let emitter = editor.select("T1_Emitter")?;
+    let author = |app: &me_app::App| app.world.get::<ParticleSystem2D>(emitter).map(|v| v.collision).ok_or("T1 has no ParticleSystem2D");
+    let committed = author(&editor.app)?;
+    let history = editor.history();
+    let dirty = editor.state.scene_dirty;
+    require(committed.enabled && committed.radius_scale == 0.5 && !dirty, "unexpected T1 Collision baseline")?;
+
+    let capture = Capture::new(&editor.gpu, &mut editor.state);
+    require(inspector_particle_2d::handle(GROUP, &mut editor.state, &mut editor.app), "Collision group did not open")?;
+    let (tree, body) = scroll_to_group(&mut editor.app, &mut editor.state, GROUP)?;
+    let input = node(&tree, FIELD)?;
+    visible(&tree, input, body)?;
+    let rect = input.computed_rect;
+    let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    require(hover_name(&tree, x, y) == FIELD, "Radius Scale center hit is obstructed")?;
+    let mut controls = EditorInputController::default();
+    controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    for event in [ElementState::Pressed, ElementState::Released] {
+        controls.handle_mouse_button(MouseButton::Left, event, &tree, &mut editor.state, &mut editor.app, None);
+    }
+    for (code, text) in [(KeyCode::Digit1, "1"), (KeyCode::Period, "."), (KeyCode::Digit2, "2"), (KeyCode::Digit5, "5")] {
+        controls.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: Some(text) }, &mut editor.state, &mut editor.app, None);
+    }
+    require(author(&editor.app)? == committed && editor.history() == history && editor.state.scene_dirty == dirty,
+        "Radius Scale draft changed authoring before Enter")?;
+
+    let (tree, body) = layout(&mut editor.app, &editor.state)?;
+    let paint = editor.compositor.collect_ui_paint(&tree);
+    let committed_value = committed.radius_scale.to_string();
+    let field = field(&tree, body, &paint, FIELD, &committed_value, Some(DRAFT))?;
+    require(field.editable, "Radius Scale draft is not editable")?;
+    capture.save(&mut editor.compositor, &editor.gpu, &editor.app, &editor.state, &paint, &editor.output.join(PNG))?;
+    fs::write(editor.output.join("inspector-radius-scale-focused.json"), serde_json::to_vec_pretty(&serde_json::json!({
+        "png": PNG, "size": SIZE, "inspector_clip": bounds(body), "emitter": "T1_Emitter", "field": field,
     }))?)?;
     Ok(())
 }
