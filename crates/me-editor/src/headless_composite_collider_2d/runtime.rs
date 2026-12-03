@@ -33,7 +33,7 @@ pub(crate) fn run(host: &mut dyn Host, mode: &str, output: &Path, args: &[String
     let mut results = Vec::new();
     let setup = project(output, mode);
     if let Ok(root) = &setup {
-        let mut replay = Replay { host, root: root.clone(), variant: String::new(), ids: HashMap::new(), steps: Vec::new(), inputs: Vec::new() };
+        let mut replay = Replay { host, root: root.clone(), variant: String::new(), ids: HashMap::new(), steps: Vec::new(), inputs: Vec::new(), observations: Vec::new() };
         let cases: [(&str, fn(&mut Replay<'_>) -> Result); 6] = [
             ("CO-01", cases::co_01), ("CO-02", cases::co_02), ("CO-03", cases::co_03),
             ("CO-04", remaining::co_04), ("CO-05", remaining::co_05), ("CO-06", remaining::co_06),
@@ -76,6 +76,7 @@ struct Replay<'a> {
     ids: HashMap<Entity, u64>,
     steps: Vec<Value>,
     inputs: Vec<PathBuf>,
+    observations: Vec<Value>,
 }
 
 impl Replay<'_> {
@@ -85,7 +86,7 @@ impl Replay<'_> {
             .unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).into()))
                 .unwrap_or_else(|| "composite runtime case panicked".into())));
         json!({"id": id, "passed": result.is_ok(), "error": result.err(), "inputs": std::mem::take(&mut self.inputs),
-            "steps": std::mem::take(&mut self.steps)})
+            "steps": std::mem::take(&mut self.steps), "observations": std::mem::take(&mut self.observations)})
     }
 
     fn fixture(&mut self, name: &str, gravity: [f32; 2], entities: &[String]) -> Result {
@@ -116,7 +117,7 @@ impl Replay<'_> {
     fn sync(&mut self) { sync_bodies_and_colliders_2d(self.world()); }
 
     fn observe(&mut self, label: &str, value: Value) {
-        self.steps.last_mut().expect("sample before adding an observation")["observations"][label] = value;
+        self.observations.push(json!({"label": label, "variant": self.variant, "value": value}));
     }
 
     fn refresh_ids(&mut self) {

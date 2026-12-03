@@ -1,5 +1,5 @@
 use super::*;
-use me_physics::{CompositeCollider2D, CompositeIssue2D, CompositeMember2D, CompositeMemberStatus2D};
+use me_physics::{CompositeIssue2D, CompositeMember2D, CompositeMemberStatus2D, RuntimeBodyBinding};
 
 pub(super) fn row(world: &World, ids: &HashMap<Entity, u64>, label: &str, variant: &str, sample: &PhysicsStepSample2D,
     rays: &[PhysicsRayProbe2D], points: &[(Vec2, QueryFilter2D)], bodies: &[Entity], groups: &[Entity],
@@ -33,30 +33,35 @@ pub(super) fn row(world: &World, ids: &HashMap<Entity, u64>, label: &str, varian
     })).collect();
     let physics = world.resource::<PhysicsWorld2D>();
     let groups: Vec<_> = groups.iter().map(|&group| {
-        let publication = physics.composite_snapshot(group).map(|snapshot| json!({"generation": snapshot.generation, "area": snapshot.area,
-            "rings": snapshot.rings.iter().map(|ring| json!({"island": ring.island, "hole": ring.is_hole, "vertices": ring.vertices})).collect::<Vec<_>>(),
-            "handles": snapshot.handles.iter().copied().map(|handle| {
+        let snapshot = physics.composite_snapshot(group);
+        json!({"stable_id": id(group), "publication": physics.composite_publication(), "generation": snapshot.map(|state| state.generation),
+            "area": snapshot.map(|state| state.area), "issue": physics.composite_group_issue(group).map(issue),
+            "rings": snapshot.into_iter().flat_map(|state| &state.rings).map(|ring| json!({
+                "island": ring.island, "is_hole": ring.is_hole, "vertices": ring.vertices
+            })).collect::<Vec<_>>(),
+            "handles": snapshot.into_iter().flat_map(|state| state.handles.iter().copied()).map(|handle| {
                 let (index, generation) = handle.into_raw_parts();
                 json!({"index": index, "generation": generation, "owner_stable_id": physics.collider_entity(handle).and_then(id)})
-            }).collect::<Vec<_>>() }));
-        json!({"stable_id": id(group), "exists": world.get::<CompositeCollider2D>(group).is_some(), "publication": publication,
-            "issue": physics.composite_group_issue(group).map(issue)})
+            }).collect::<Vec<_>>()})
     }).collect();
     let mut members: Vec<_> = physics.composite_members().collect();
     members.sort_by_key(|&(entity, _)| id(entity));
     let members: Vec<_> = members.into_iter().map(|(entity, status)| {
-        let binding = world.get::<CompositeMember2D>(entity).map(|member| member.group);
+        let binding = world.get::<CompositeMember2D>(entity).map(|member| match member.group {
+            RuntimeBodyBinding::Unassigned => json!({"kind": "Unassigned"}),
+            RuntimeBodyBinding::Entity { stable_id, .. } => json!({"kind": "Entity", "stable_id": stable_id}),
+            RuntimeBodyBinding::Missing(stable_id) => json!({"kind": "Missing", "stable_id": stable_id}),
+        });
         let (state, group, reason) = match status {
             CompositeMemberStatus2D::Consumed { group } => ("Consumed", id(group), None),
             CompositeMemberStatus2D::Fallback { group, issue: reason } => ("Fallback", group.and_then(id), Some(issue(reason))),
         };
-        json!({"stable_id": id(entity), "binding": binding, "status": state, "published_group": group, "issue": reason,
+        json!({"stable_id": id(entity), "binding": binding, "status": state, "group_stable_id": group, "issue": reason,
             "independent_registered": physics.independent_collider_2d(entity).is_some()})
     }).collect();
     json!({"label": label, "variant": variant, "fixed_step": sample.fixed_step, "fixed_dt": sample.fixed_dt,
         "rays": ray_samples, "points": point_samples, "bodies": body_samples, "contacts": contacts,
-        "events": {"collisions": collisions, "triggers": triggers}, "groups": groups, "members": members, "observations": {},
-        "publication_sequence": physics.composite_publication()})
+        "events": {"collisions": collisions, "triggers": triggers}, "groups": groups, "members": members, "observations": {}})
 }
 
 fn issue(issue: CompositeIssue2D) -> Value {

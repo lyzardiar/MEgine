@@ -28,7 +28,7 @@ pub(super) fn co_01(run: &mut Replay<'_>) -> Result {
     let handles = snapshot.handles.clone();
     let shared_edge = snapshot.rings.iter().any(|ring| ring.vertices.iter().zip(ring.vertices.iter().cycle().skip(1))
         .any(|(a, b)| close(a[0], 2.0) && close(b[0], 2.0) && (a[1] - b[1]).abs() > EPS));
-    run.observe("source_seam", json!({"x": 2.0, "boundary_contains_shared_edge": shared_edge}));
+    run.observe("source seam", json!({"x": 2.0, "boundary_contains_shared_edge": shared_edge}));
     ensure(!shared_edge, || "CO-01 shared source edge x=2 was published".into())?;
 
     let (mut enters, mut seam_support, mut x) = (0, 0, initial.position.x);
@@ -50,7 +50,7 @@ pub(super) fn co_01(run: &mut Replay<'_>) -> Result {
             if (x - 2.0).abs() <= 0.15 { seam_support += 1; }
         }
     }
-    run.observe("slide_summary", json!({"final_x": x, "collision_enters": enters, "seam_support_contacts": seam_support}));
+    run.observe("slide summary", json!({"final_x": x, "collision_enters": enters, "seam_support_contacts": seam_support}));
     ensure((3.65..=3.85).contains(&x) && enters == 1 && seam_support > 0, || format!("CO-01 F210 x={x}, Enter={enters}, seam support contacts={seam_support}"))?;
     let snapshot = run.physics().composite_snapshot(group).ok_or("CO-01 missing final group")?;
     ensure(snapshot.generation == generation && snapshot.handles == handles, || "CO-01 steady slide changed published group identity".into())
