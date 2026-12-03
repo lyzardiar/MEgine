@@ -6453,6 +6453,12 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 - Android 保留的 Release lint 中间报告确认 `HardcodedDebugMode`，归档 Manifest 为 `android:debuggable="false"`，暂存目录无 APK。Android P1 仍成立。本轮为原始中间证据复核，Android 未重建，模拟器未运行。WebGPU 10/10 和跨包 47 项沿用上一轮已记录结果。
 - 复核证据位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/recheck-e52d668-retained/`，含冻结身份、逐项命令、退出码及原始 lint 摘要。总回执 `receipt.json` SHA-256 `19793d69a26685b142251259c209e2b52a17fc15b146a4f3adc49496161ffe33`。发布不通过，两项 P1 需提交修复候选后再复验。
 
+### 固定 Release 收口复验（79a0539）
+
+- 同提交冻结 Editor／Player／CLI。复跑九场景 13 个检查点，Edit 派发、Play VM 实例化、作者写入均为 0，UE-AE-01～06 全过。同 PID `26156` 两轮 Play → F15 → Stop 均记录故障槽 `ROLLBACK ops=2`、健康槽 `COMMIT ops=1`、零事件告警与作者恢复。
+- Windows 正式扫描与出包矩阵 13/13 通过。启用次场景与启动场景的八条拒绝输入均退出 3，无发布目录。正常出包核对 18 项闭包。WebGPU Release 矩阵 10/10 通过，无头浏览器正例达到 Ready，F0 和 F60 对账通过。
+- Android 生产负例六项均退出 3，无发布目录。正例首轮因缺 `libclang.dll` 于原生编译阶段退出 5。已补齐 libclang 18.1.1 并提交正例复跑。历史重组 Release 的 `lintVitalRelease`、载荷和 F0 证据以及 x86_64 Debug 的设备证据分别保留。逐项命令、指纹及发布覆盖见 [独立验收记录](test-records/task_51e958a6.md)。
+
 ## task_1b5490a4 · Canvas 图像遮罩夹具返工复核
 
 静态验收通过。复核远端和干净源码 `417b4afb39c5002bdbc0d087a9a5ffa55f7e4e91`。制作人签收的 `docs/designs/canvas-image-mask.md` §6 与该候选 §6 正文一致。原 P1 缺件已关闭，保留 `6bde89a` 和 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/review.json`。
