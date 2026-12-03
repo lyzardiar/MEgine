@@ -8,12 +8,15 @@
 
 ## 局部验证
 
+实现候选提交 `746b5b9ba863666d8cb07e27a554a7c1595a0fe1`。
+
 | 命令 | 退出码 | 实际结果 |
 | --- | --- | --- |
 | `python -B scripts/check-arch.py` | 0 | 25 个 crate 通过架构检查，37 条既有文件长度提示；混音实现 336 行，规格上限 380 行。 |
 | `git diff --cached --check` | 0 | 暂存差异无空白错误。 |
-| `cargo check --locked -p me-project --message-format=short` | 待返回 | 受管构建队列已接收，使用主工作区共享缓存。 |
-| `cargo test --locked -q -p me-project --test audio_mixer audio_mixer_shared_contract -- --exact` | 待返回 | 单包单用例，受管构建队列已接收。 |
+| `cargo check --locked -p me-project --message-format=short` | 0 | 通过，实际检查耗时 8.60 秒，使用主工作区共享缓存。 |
+| `cargo test --locked -q -p me-project --test audio_mixer audio_mixer_shared_contract -- --exact` | 0 | 1 通过，0 失败，耗时 0.01 秒。覆盖五个内置 ID、改名调父和同名重建、16 步短路、环与悬空、深度 8／9、原始 RON 字节、旧工程零写盘及磁盘写保护。 |
+| 实现提交钩子 | 0 | 资产和侧车完整性检查扫描 77 项，0 缺失、0 错误。 |
 
 定向测试使用系统临时目录，运行结束由测试守卫清理。无保留的本地抓帧或验证产物。
 
