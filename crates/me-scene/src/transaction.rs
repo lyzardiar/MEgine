@@ -48,6 +48,9 @@ mod canvas_binding_tests;
 mod camera_follow_transaction;
 #[path = "camera_stack_transaction.rs"]
 mod camera_stack_transaction;
+#[path = "lod_group_transaction.rs"]
+mod lod_group_transaction;
+pub use lod_group_transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
 #[cfg(test)]
 #[path = "camera_follow_transaction_tests.rs"]
 mod camera_follow_transaction_tests;
@@ -155,6 +158,8 @@ pub enum TxError {
     CameraFollowBlocksCameraRemoval,
     #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
     CameraStackRequiresOrthographic(u64),
+    #[error("{0}")]
+    InvalidLodGroup(&'static str),
     #[error("Camera Stack 2D on entity {owner} has an ineligible overlay at index {index}")]
     InvalidCameraStackOverlay { owner: u64, index: usize },
     #[error("transaction stack is empty")]
@@ -244,6 +249,8 @@ pub enum SceneOp {
     RemoveCamera3D { entity_bits: u64 },
     #[serde(skip)]
     SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
+    #[serde(skip)]
+    SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
     RemoveLight2D { entity_bits: u64 },
@@ -303,6 +310,7 @@ enum InverseOp {
     DespawnCanvas(Vec<Entity>),
     RestoreCameraFollow(Entity, CameraFollowBefore),
     RestoreCameraStack(Entity, Option<CameraStack2D>),
+    RestoreLodGroup(Entity, Option<me_render::LodGroup>),
     RestoreCamera3D(Entity, Camera3D),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
@@ -426,6 +434,7 @@ impl TransactionLog {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned_entities);
+        lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
@@ -547,6 +556,7 @@ impl TransactionLog {
             self.rebind_history(&remapped, &stable_ids);
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
+        lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         self.undo_stack.push(CommittedTransaction {
@@ -636,6 +646,7 @@ fn apply_single_op(
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
         SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
+        SceneOp::SetLodGroup { entity_bits, group } => lod_group_transaction::apply(world, *entity_bits, group),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),
@@ -881,6 +892,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
         InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
+        InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => {
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }

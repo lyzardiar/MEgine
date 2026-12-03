@@ -88,6 +88,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
         crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);

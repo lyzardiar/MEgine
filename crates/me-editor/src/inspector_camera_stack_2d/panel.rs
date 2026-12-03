@@ -176,7 +176,7 @@ fn overlay(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, row: &Camer
     tree.add_child(parent, card);
 }
 
-fn shift_scroll(tree: &mut UiTree, state: &EditorState, delta: f32, body: UiRect) -> bool {
+pub(crate) fn shift_scroll(tree: &mut UiTree, state: &EditorState, delta: f32, body: UiRect) -> bool {
     let Some((id, node)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
     let old = (body.y - node.computed_rect.y).max(0.0);
     let new = (old + delta).clamp(0.0, (node.computed_rect.height - body.height + 16.0).max(0.0));

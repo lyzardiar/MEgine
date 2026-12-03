@@ -98,6 +98,7 @@ mod headless_camera_follow_2d;
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
 mod inspector_camera_stack_2d;
+mod inspector_lod_group;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
 mod lighting_2d_panel;
