@@ -179,3 +179,11 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 缺口：Play 复合碰撞体独立回退线框缺定向像素验证；现有 Scene 探针为 Edit 态。RI-06 现有独立碰撞体线框图审计通过，但不覆盖复合回退。不能将整批标记为完整通过，需程序补 Play 定向探针后复验。未修改业务源码。
 
 物理项目补上临时 `meproject.ron` 指向 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 后，`crew-build -- $c/me-cli.exe build $p/physics-editor/project --target windows --out $p/physics-cooked-retry` 退出 0，场景 BIN 已生成。对该 Cook 包以 `$c/me-player.exe --project $p/physics-cooked-retry --scene assets/physics-2d-mvp/scenes/Main.mscene.bin --width 1280 --height 720 --frames <0|36|90> --headless-capture $p/physics-cooked-retry-<帧>.png` 三次均退出 0，但三次日志均为 `draws=0`；只能证明加载和运行到指定帧，未提供跨包物理事件或位姿真值，Player 2D 物理跨包完整回归仍缺，需补具备物理状态断言的探针。
+
+## 2026-12-03 主干复核
+
+当前集成提交 `467ade196d1cf1dfbbeca03d625cc395d65bb47d`，本地 `rewrite/v2` 为 `d83427a404f3c5793690cfb65ce265bafaf575e9`。`git diff --name-only f54cc054 HEAD -- Cargo.toml Cargo.lock crates assets .cargo` 无输出；全部非文档差异仅为三个 animator 验证脚本。夹具树 `c59cbe0aea49c8e32d5f0027d72ccdd9442625e3`，因此沿用上节相同 Release 构建输入、Cook 和回执，不再全量编译。实测 candidate.json、Editor、Player 的 SHA-256 与上节一致；双端 trace 文件 SHA-256 亦分别为 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4` 和 `6595cc014be62686d7b96298e4926cb6a7c49779aa78af2c44ae8ae6b40d5135`。
+
+本轮提交了 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor`，受管队列提示等待前置编译释放锁，本次未取得退出码；不计为新通过。上节已记录该命令先前退出 0 及 24 张原图审计结果。
+
+仍不满足完整签收：Player 的普通 2D 物理 Cook 回放只有 `draws=0` 的退出 0 抓帧，无位姿、碰撞和触发真值断言；应补跨包状态探针。Play 下独立碰撞体及复合碰撞体独立回退线框仍缺针对状态的像素断言：`crates/me-editor/src/headless_composite_collider_2d/scene.rs:198` 的现有复合 Scene 探针明确排除 Play，`crates/me-editor/src/physics_2d/wireframe.rs:28` 存在 Play 分支，现有 Edit 态结果不能覆盖。请程序补充探针后定向复测，再交 task_2f63ff5f。既有 RI-06 图的审计通过不等同于这两项 Play 状态均通过。
