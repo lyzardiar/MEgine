@@ -18,5 +18,6 @@
 ## 单包快检与待测
 
 - `git diff --cached --check`、架构检查和资产完整性检查均退出 `0`。
-- `cargo test --locked --offline -q -p me-scene --lib format::` 正在等待受管队列。原始日志保存在 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format.log`。
+- 首轮定向测试编译退出 `101`，v42 夹具测试缺少冻结刚体的 Serde 反序列化派生。已补上仅测试启用的派生。首轮日志 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format-initial.log`。
+- `cargo test --locked --offline -q -p me-scene --lib --message-format=short format::` 正在等待受管队列。原始日志保存在 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format.log`。
 - Inspector 键盘事务、实际 Cook 工程交给 Player 后的重开，以及 Editor／Player 显示序列在集成批次验证。本次冻结夹具聚焦归档迁移。

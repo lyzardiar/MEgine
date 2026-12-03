@@ -13,6 +13,7 @@ pub(super) struct PhysicsSettingsV6 {
 }
 
 #[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum BodyKindV6 {
     Fixed,
     Dynamic,
@@ -21,6 +22,7 @@ enum BodyKindV6 {
 
 /// Frozen 2D rigid body layout shared by MSCENE06 through MSCENE44.
 #[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct RigidBodyV6 {
     enabled: bool,
     kind: BodyKindV6,
