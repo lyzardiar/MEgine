@@ -1,6 +1,6 @@
 //! Assemble the authenticated browser package using the production Web Player.
 
-use crate::{build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
+use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
     toolchain_check::WebToolchain, web_manifest::ScenePlan};
 use me_asset::ScriptAssetIndex;
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
@@ -110,6 +110,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     if output.starts_with(&root) || root.starts_with(&output) {
         return Err(WebBuildError::new(2, "UnsafeOutDirInsideProject", output.display().to_string(), "Choose an --out directory disjoint from the project."));
     }
+    let mixer = AudioMixerPack::preflight(&root)?;
     let _cache_lock = me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build")
         .map_err(|error| WebBuildError::new(if error.is_activity_conflict() { 5 } else { 1 }, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
     let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
@@ -127,6 +128,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         }
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
         fonts.stage(stage).map_err(WebBuildError::io)?;
+        mixer.stage(stage).map_err(WebBuildError::io)?;
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;

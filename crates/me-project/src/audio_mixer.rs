@@ -1,0 +1,336 @@
+//! Project audio mixer graph, shared read states, and atomic RON persistence.
+
+use crate::{ProjectError, Result, atomic_ron, cache_paths::is_reparse_or_symlink};
+use me_base::AssetGuid;
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::Path};
+
+pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
+pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 1;
+pub const MAX_MIXER_DEPTH: usize = 8;
+pub const MAX_MIXER_GROUPS: usize = 64;
+pub const MAX_MIXER_SNAPSHOTS: usize = 64;
+pub const MAX_MIXER_NAME_BYTES: usize = 64;
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(transparent)]
+#[rkyv(compare(PartialEq), derive(Debug))]
+pub struct MixerGroupId(pub AssetGuid);
+
+impl MixerGroupId {
+    pub const MASTER: Self = Self(AssetGuid([12, 198, 129, 22, 44, 89, 80, 238, 139, 150, 7, 11, 165, 57, 247, 247]));
+    pub const MUSIC: Self = Self(AssetGuid([73, 174, 87, 247, 85, 55, 81, 95, 171, 71, 140, 140, 81, 176, 103, 214]));
+    pub const SFX: Self = Self(AssetGuid([23, 141, 83, 53, 8, 126, 93, 165, 166, 31, 88, 124, 129, 164, 81, 133]));
+    pub const UI: Self = Self(AssetGuid([18, 63, 70, 238, 223, 213, 88, 214, 172, 89, 194, 107, 138, 5, 29, 186]));
+
+    pub fn new_v4() -> Result<Self> { random_guid().map(Self) }
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[serde(transparent)]
+#[rkyv(compare(PartialEq), derive(Debug))]
+pub struct MixerSnapshotId(pub AssetGuid);
+
+impl MixerSnapshotId {
+    pub const DEFAULT: Self = Self(AssetGuid([75, 234, 27, 18, 237, 230, 83, 213, 165, 213, 24, 112, 85, 19, 59, 144]));
+
+    pub fn new_v4() -> Result<Self> { random_guid().map(Self) }
+}
+
+fn random_guid() -> Result<AssetGuid> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| ProjectError::new("RandomUnavailable", error.to_string()))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(AssetGuid::from_bytes(bytes))
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+#[rkyv(compare(PartialEq), derive(Debug))]
+pub struct MixerGroupRef {
+    pub id: MixerGroupId,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name_hint: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum SceneLoadMixerPolicy {
+    #[default]
+    ResetToStartupSnapshot,
+    KeepCurrentSnapshot,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixerGroupDef {
+    pub id: MixerGroupId,
+    pub name: String,
+    #[serde(default, alias = "parent")]
+    pub output: Option<MixerGroupId>,
+    #[serde(default = "default_unity_gain")]
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixerGroupOverride {
+    pub volume: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MixerSnapshotDef {
+    pub id: MixerSnapshotId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<MixerGroupId, MixerGroupOverride>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioMixerAsset {
+    #[serde(default = "default_schema_v1")]
+    pub schema_version: u32,
+    #[serde(default = "default_snapshot_id", alias = "startup_snapshot")]
+    pub default_snapshot: MixerSnapshotId,
+    #[serde(default)]
+    pub scene_load_policy: SceneLoadMixerPolicy,
+    pub groups: Vec<MixerGroupDef>,
+    pub snapshots: Vec<MixerSnapshotDef>,
+}
+
+fn default_schema_v1() -> u32 { AUDIO_MIXER_SCHEMA_VERSION }
+fn default_snapshot_id() -> MixerSnapshotId { MixerSnapshotId::DEFAULT }
+fn default_unity_gain() -> f32 { 1.0 }
+
+const BUILTIN_GROUPS: [(MixerGroupId, &str); 4] = [
+    (MixerGroupId::MASTER, "Master"), (MixerGroupId::MUSIC, "Music"), (MixerGroupId::SFX, "Sfx"), (MixerGroupId::UI, "Ui"),
+];
+
+#[derive(Clone, Debug)]
+pub enum AudioMixerLoadState {
+    Legacy,
+    Ready(AudioMixerAsset),
+    BlockedCorruptFile(ProjectError),
+    BlockedNewerSchema { version: u32, error: ProjectError },
+}
+
+impl AudioMixerLoadState {
+    pub fn for_runtime(self) -> (AudioMixerAsset, Option<ProjectError>) {
+        match self {
+            Self::Ready(asset) => (asset, None),
+            Self::Legacy => (AudioMixerAsset::builtin_default(), None),
+            Self::BlockedCorruptFile(error) | Self::BlockedNewerSchema { error, .. } => (AudioMixerAsset::builtin_default(), Some(error)),
+        }
+    }
+}
+
+impl AudioMixerAsset {
+    pub fn builtin_default() -> Self {
+        let groups = BUILTIN_GROUPS.into_iter().map(|(id, name)| MixerGroupDef {
+            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false,
+        }).collect();
+        let snapshots = vec![MixerSnapshotDef { id: MixerSnapshotId::DEFAULT, name: "Default".into(), overrides: BTreeMap::new() }];
+        Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
+    }
+
+    pub fn load_state(project: &Path) -> AudioMixerLoadState {
+        let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        match read_source(&path) {
+            Ok(None) => AudioMixerLoadState::Legacy,
+            Ok(Some(text)) => Self::load_state_from_ron(&path, text.as_bytes()),
+            Err(error) => AudioMixerLoadState::BlockedCorruptFile(error),
+        }
+    }
+
+    /// Decode a present project or packaged VFS entry with its diagnostic path.
+    pub fn load_state_from_ron(path: &Path, bytes: &[u8]) -> AudioMixerLoadState {
+        let text = match std::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => return AudioMixerLoadState::BlockedCorruptFile(ProjectError::at("InvalidAudioMixerRon", path, error)),
+        };
+        match decode(text, path) {
+            Ok(asset) => AudioMixerLoadState::Ready(asset),
+            Err((Some(version), error)) => AudioMixerLoadState::BlockedNewerSchema { version, error },
+            Err((None, error)) => AudioMixerLoadState::BlockedCorruptFile(error),
+        }
+    }
+
+    pub fn from_ron(text: &str) -> Result<Self> {
+        decode(text, Path::new(PROJECT_AUDIO_MIXER_REL_PATH)).map_err(|(_, error)| error)
+    }
+
+    pub fn save(&self, project: &Path) -> Result<()> {
+        let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        self.validate_at(&path)?;
+        let replace = read_mixer_ron(project)?.is_some();
+        if !replace {
+            fs::create_dir_all(path.parent().expect("fixed audio mixer parent"))
+                .map_err(|error| ProjectError::at("WriteAudioMixerFailed", &path, error))?;
+        }
+        atomic_ron(&path, self, replace)
+    }
+
+    /// Root first, then ascending depth and stable ID, independent of authored vector order.
+    pub fn topological_order(&self) -> Result<Vec<MixerGroupId>> {
+        let depths = validate_graph(self)?;
+        let mut ordered: Vec<_> = depths.into_iter().collect();
+        ordered.sort_unstable_by_key(|&(id, depth)| (depth, id));
+        Ok(ordered.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// Resolve an explicit binding without changing the authored reference.
+    pub fn resolve_group(&self, reference: &MixerGroupRef) -> MixerGroupId {
+        if self.groups.iter().any(|group| group.id == reference.id) { reference.id } else { MixerGroupId::MASTER }
+    }
+
+    fn validate_at(&self, path: &Path) -> Result<()> {
+        validate_mixer_graph(self).map_err(|error| ProjectError::at(&error.code, path, error.message))
+    }
+}
+
+/// Read and strictly validate without rewriting or normalizing the source RON.
+pub fn read_mixer_ron(project: &Path) -> Result<Option<String>> {
+    let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let Some(text) = read_source(&path)? else { return Ok(None); };
+    decode(&text, &path).map_err(|(_, error)| error)?;
+    Ok(Some(text))
+}
+
+fn read_source(path: &Path) -> Result<Option<String>> {
+    for (entry, directory) in [(path.parent().expect("fixed audio mixer parent"), true), (path, false)] {
+        let metadata = match fs::symlink_metadata(entry) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(ProjectError::at("ReadAudioMixerFailed", path, error)),
+        };
+        if is_reparse_or_symlink(&metadata) || !(if directory { metadata.is_dir() } else { metadata.is_file() }) {
+            return Err(ProjectError::at("InvalidAudioMixerPath", path, format_args!("expected a plain file or directory at {}", entry.display())));
+        }
+    }
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::InvalidData => Err(ProjectError::at("InvalidAudioMixerRon", path, error)),
+        Err(error) => Err(ProjectError::at("ReadAudioMixerFailed", path, error)),
+    }
+}
+
+fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Option<u32>, ProjectError)> {
+    #[derive(Deserialize)]
+    struct SchemaProbe {
+        #[serde(default = "default_schema_v1")]
+        schema_version: u32,
+    }
+    let text = text.trim_start_matches('\u{feff}');
+    let invalid = |error| (None, ProjectError::at("InvalidAudioMixerRon", path, error));
+    let probe: SchemaProbe = ron::from_str(text).map_err(invalid)?;
+    if probe.schema_version != AUDIO_MIXER_SCHEMA_VERSION {
+        let newer = (probe.schema_version > AUDIO_MIXER_SCHEMA_VERSION).then_some(probe.schema_version);
+        return Err((newer, ProjectError::at("UnsupportedAudioMixerSchema", path, probe.schema_version)));
+    }
+    let asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
+    asset.validate_at(path).map_err(|error| (None, error))?;
+    Ok(asset)
+}
+
+pub fn validate_mixer_graph(asset: &AudioMixerAsset) -> Result<()> { validate_graph(asset).map(|_| ()) }
+
+fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usize>> {
+    let groups = &asset.groups;
+    if asset.schema_version != AUDIO_MIXER_SCHEMA_VERSION {
+        return Err(ProjectError::new("UnsupportedAudioMixerSchema", asset.schema_version.to_string()));
+    }
+    if !(BUILTIN_GROUPS.len()..=MAX_MIXER_GROUPS).contains(&groups.len()) {
+        return Err(ProjectError::new("InvalidMixerGroupCount", groups.len().to_string()));
+    }
+    let mut parents = BTreeMap::new();
+    for group in groups {
+        if group.id.0.is_zero() || parents.insert(group.id, group.output).is_some() {
+            return Err(ProjectError::new("InvalidMixerGroupId", group.id.0.to_string()));
+        }
+    }
+    for (id, name) in BUILTIN_GROUPS {
+        if !parents.contains_key(&id) { return Err(ProjectError::new("MissingBuiltinMixerGroup", name)); }
+    }
+    let master = groups.iter().find(|group| group.id == MixerGroupId::MASTER).expect("checked built-in IDs");
+    if master.name != "Master" || master.output.is_some() {
+        return Err(ProjectError::new("InvalidMixerMaster", "Master must keep its name and have no output"));
+    }
+    check_groups(groups, "MissingMixerOutput", |group| group.id != MixerGroupId::MASTER && group.output.is_none())?;
+    check_groups(groups, "InvalidMixerGroupName", |group| !valid_name(&group.name))?;
+    check_groups(groups, "InvalidMixerGroupVolume", |group| !valid_volume(group.volume))?;
+    check_groups(groups, "MixerSelfLoop", |group| group.output == Some(group.id))?;
+    check_groups(groups, "DanglingOutputTarget", |group| group.output.is_some_and(|id| !parents.contains_key(&id)))?;
+
+    // An absent entry is white, an entry without depth is gray, and a resolved depth is black.
+    let mut visits = BTreeMap::new();
+    for group in groups { visit(group.id, &parents, &mut visits)?; }
+    let depths: BTreeMap<_, _> = visits.into_iter().map(|(id, depth)| (id, depth.expect("resolved mixer depth"))).collect();
+    check_groups(groups, "MixerDepthExceeded", |group| depths[&group.id] > MAX_MIXER_DEPTH)?;
+    let mut names = BTreeSet::new();
+    check_groups(groups, "DuplicateMixerGroupName", |group| !names.insert((group.output, group.name.to_lowercase())))?;
+    validate_snapshots(asset, &parents)?;
+    Ok(depths)
+}
+
+fn check_groups(groups: &[MixerGroupDef], code: &str, mut invalid: impl FnMut(&MixerGroupDef) -> bool) -> Result<()> {
+    if let Some(group) = groups.iter().find(|group| invalid(group)) {
+        return Err(ProjectError::new(code, format!("{} ({:?})", group.id.0, group.name)));
+    }
+    Ok(())
+}
+
+fn visit(id: MixerGroupId, parents: &BTreeMap<MixerGroupId, Option<MixerGroupId>>, visits: &mut BTreeMap<MixerGroupId, Option<usize>>) -> Result<usize> {
+    if let Some(depth) = visits.get(&id) {
+        return depth.ok_or_else(|| ProjectError::new("CycleDetected", id.0.to_string()));
+    }
+    visits.insert(id, None);
+    let depth = match parents[&id] {
+        Some(parent) => 1 + visit(parent, parents, visits)?,
+        None => 0,
+    };
+    visits.insert(id, Some(depth));
+    Ok(depth)
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_MIXER_NAME_BYTES && name == name.trim()
+        && !name.chars().any(|ch| ch == '/' || ch == '\\' || ch.is_control())
+}
+
+fn valid_volume(volume: f32) -> bool { (0.0..=2.0).contains(&volume) }
+
+fn validate_snapshots(asset: &AudioMixerAsset, parents: &BTreeMap<MixerGroupId, Option<MixerGroupId>>) -> Result<()> {
+    let snapshots = &asset.snapshots;
+    if !(1..=MAX_MIXER_SNAPSHOTS).contains(&snapshots.len()) {
+        return Err(ProjectError::new("InvalidMixerSnapshotCount", snapshots.len().to_string()));
+    }
+    let mut ids = BTreeSet::new();
+    for snapshot in snapshots {
+        if snapshot.id.0.is_zero() || !ids.insert(snapshot.id) {
+            return Err(ProjectError::new("InvalidMixerSnapshotId", snapshot.id.0.to_string()));
+        }
+    }
+    if !ids.contains(&MixerSnapshotId::DEFAULT) { return Err(ProjectError::new("MissingDefaultMixerSnapshot", "Default")); }
+    let mut names = BTreeSet::new();
+    for snapshot in snapshots {
+        if !valid_name(&snapshot.name) || (snapshot.id == MixerSnapshotId::DEFAULT && snapshot.name != "Default") {
+            return Err(ProjectError::new("InvalidMixerSnapshotName", format!("{:?}", snapshot.name)));
+        }
+        if !names.insert(snapshot.name.as_str()) {
+            return Err(ProjectError::new("DuplicateMixerSnapshotName", format!("{:?}", snapshot.name)));
+        }
+    }
+    if !ids.contains(&asset.default_snapshot) {
+        return Err(ProjectError::new("DanglingDefaultMixerSnapshot", asset.default_snapshot.0.to_string()));
+    }
+    for snapshot in snapshots {
+        for (id, setting) in &snapshot.overrides {
+            if !parents.contains_key(id) { return Err(ProjectError::new("UnknownMixerOverrideGroup", id.0.to_string())); }
+            if !valid_volume(setting.volume) { return Err(ProjectError::new("InvalidMixerOverrideVolume", format!("{}: {}", id.0, setting.volume))); }
+        }
+    }
+    Ok(())
+}
