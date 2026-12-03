@@ -25,6 +25,7 @@ mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
+mod rigidbody_2d_interpolation_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod tilemap_capture;
@@ -463,12 +464,16 @@ fn run() -> me_project::Result<()> {
             return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
         }
         let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-        let (scene, script_entry) = if reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        let interpolation_report = options.rigidbody_2d_interpolation_report.is_some();
+        let (scene, script_entry) = if interpolation_report || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
             let project = Project::open(&project)?;
             let selected = options.scene.as_deref().unwrap_or(Path::new(&project.manifest.startup_scene));
             // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
             let role = if legacy_scene::is_legacy(selected) { Role::Editor } else { Role::Player };
             let scene = project.scene(options.scene.as_deref(), role, false)?;
+            if interpolation_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
+                return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, "the interpolation report uses a cooked .mscene.bin startup scene"));
+            }
             reporter.resolved(&project, &scene)?;
             (Some(scene.absolute), Some(project.manifest.script_entry))
         } else {
@@ -496,7 +501,9 @@ fn run() -> me_project::Result<()> {
         };
     }
     if options.is_headless() {
-        let result = if let Some((case, report)) = &options.physics_3d_joints_replay {
+        let result = if let Some(output) = &options.rigidbody_2d_interpolation_report {
+            rigidbody_2d_interpolation_report::run(&mut app, &project, scene.as_deref(), script_entry, &options, output)
+        } else if let Some((case, report)) = &options.physics_3d_joints_replay {
             physics_3d_joints_replay::run(&mut app, &project, legacy.as_deref(), script_entry, &options, *case, report)
         } else {
             capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)

@@ -95,6 +95,7 @@ mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
+mod headless_rigidbody_2d_interpolation;
 #[cfg(test)]
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
@@ -657,6 +658,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_rigidbody_2d_interpolation::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Rigidbody 2D interpolation verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_composite_collider_2d::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Composite Collider 2D verification failed: {error}"); std::process::exit(1); }
         return;
