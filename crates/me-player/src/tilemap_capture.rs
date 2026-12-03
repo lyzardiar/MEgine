@@ -35,6 +35,11 @@ pub(super) fn preflight(project: &Path, scene: &Path, world: &mut World) -> Resu
                     })?;
                 }
             }
+            ResolvedTileAsset::Variant(tile) => {
+                for output in validation.validate_variant(tile, sprites) {
+                    output.map_err(|error| format!("{context}: {error}"))?;
+                }
+            }
         }
     }
     Ok(())
@@ -44,7 +49,7 @@ pub(super) fn report(tiles: &TileAssets, used: &BTreeMap<TileAssetRef, TileUse>)
     let (mut source, mut atlas, mut fallback) = (0, 0, 0);
     for reference in used.keys() {
         let rule = tiles.rule_state(reference);
-        let states = rule.into_iter().flat_map(|rule| rule.outputs.values())
+        let states = rule.into_iter().flat_map(|rule| rule.output_slots().map(|(_, _, state)| state))
             .chain(tiles.state(reference).filter(|_| rule.is_none()));
         for state in states {
             let TileAssetState::Ready(tile) = state else { continue };

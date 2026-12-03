@@ -1,6 +1,7 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
 mod sources;
+mod rule_tile_variants;
 
 use crate::audio_assets::{self, CookedAudio};
 use crate::package_scenes::PackageScenes;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 pub(crate) use sources::is_link;
+pub(crate) use rule_tile_variants::RuleTileVariantDependency;
 use sources::{SourceItem, collect_sources};
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -40,6 +42,8 @@ pub struct CookSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tile_animation_frame_warnings: Vec<TileAnimationFrameWarning>,
     pub rule_tile_dependencies: Vec<RuleTileSpriteDependency>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rule_tile_variant_dependencies: Vec<RuleTileVariantDependency>,
     #[serde(skip)]
     pub(crate) tile_payload: BTreeSet<String>,
     #[serde(skip)]
@@ -125,6 +129,7 @@ pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, a
 fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
+    let (used_rules, rule_tile_variant_dependencies) = rule_tile_variants::collect(&tiles, sprites, &authored.tiles)?;
     let mut tile_report = tiles.check_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
     let rule_tile_dependencies = tiles.validate_rule_tile_sprite_dependencies(sprites).map_err(|err| err.to_string())?;
     let sources_with_bad_frames: Vec<_> = tile_report.frame_warnings.iter().filter_map(|warning| {
@@ -140,7 +145,8 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     let mut sprite_normals = SpriteNormals::collect(sprites);
     if !sprite_normals.unavailable.is_empty() {
         let required: BTreeSet<_> = authored.required.iter().copied().chain(tile_report.dependencies.iter().map(|dep| dep.sprite.guid))
-            .chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid)).collect();
+            .chain(rule_tile_dependencies.iter().map(|dep| dep.sprite.guid))
+            .chain(rule_tile_variant_dependencies.iter().flat_map(|variant| variant.sprites.iter().map(|dep| dep.sprite.guid))).collect();
         sprite_normals.unavailable.retain(|(guid, _)| guid.is_none_or(|guid| !required.contains(&guid)));
         sprite_normals.broken_sources.retain(|_, guid| !required.contains(guid));
     }
@@ -389,8 +395,12 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         }
     }
 
-    let tile_payload = tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])
-        .chain(rule_tile_dependencies.iter().flat_map(|dep| [dep.tile_path.clone(), dep.sprite_path.clone()])).collect();
+    if !rule_tile_variant_dependencies.is_empty() {
+        println!("Validated {} RuleTileVariant assets", rule_tile_variant_dependencies.len());
+    }
+    let tile_payload = tile_dependencies.iter().map(|dep| dep.tile_path.clone())
+        .chain(rule_tile_dependencies.iter().filter(|dep| used_rules.contains(&dep.tile_guid)).map(|dep| dep.tile_path.clone()))
+        .chain(rule_tile_variant_dependencies.iter().flat_map(|variant| [variant.variant_path.clone(), variant.base_path.clone()])).collect();
     let published: BTreeSet<_> = atlases.iter().map(|atlas| atlas.atlas_guid).collect();
     let mount = me_project::asset_mount(project_dir);
     let atlas_authors = items.iter().filter_map(|item| match item {
@@ -413,6 +423,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         tile_dependencies,
         tile_animation_frame_warnings,
         rule_tile_dependencies,
+        rule_tile_variant_dependencies,
         tile_payload,
         atlas_authors,
         sprite_normals,

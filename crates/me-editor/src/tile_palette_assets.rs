@@ -71,6 +71,7 @@ impl Catalog {
         let path = match self.tiles.as_ref().and_then(|tiles| tiles.resolve_tile(reference.tile_guid, &reference.tile_path).ok()) {
             Some(ResolvedTileAsset::Static(tile)) => tile.source.relative.clone(),
             Some(ResolvedTileAsset::Rule(tile)) => tile.source.relative.clone(),
+            Some(ResolvedTileAsset::Variant(tile)) => tile.source.relative.clone(),
             None => reference.tile_path.clone(),
         };
         TileRef { tile_guid: reference.tile_guid, tile_path: path }
@@ -193,6 +194,7 @@ impl Catalog {
         match self.tiles.as_ref().and_then(|tiles| tiles.resolve_tile(reference.tile_guid, &reference.tile_path).ok()) {
             Some(ResolvedTileAsset::Static(tile)) => return Some(tile.source.path.clone()),
             Some(ResolvedTileAsset::Rule(tile)) => return Some(tile.source.path.clone()),
+            Some(ResolvedTileAsset::Variant(tile)) => return Some(tile.source.path.clone()),
             None => {}
         }
         let path = state.project_root.join(&reference.tile_path);

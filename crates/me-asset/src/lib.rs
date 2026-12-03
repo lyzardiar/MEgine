@@ -28,6 +28,7 @@ pub use model_index::{ModelAssetIndex, ModelSource};
 mod prefab_index;
 pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};
 mod rule_tile;
+mod rule_tile_variant;
 mod script_index;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod server;
@@ -54,13 +55,14 @@ pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, 
 pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_project_font_settings_from_vfs};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
+pub use rule_tile_variant::{RuleTileBaseRef, RuleTileOverrideSprite, RuleTileRuleOverride, RuleTileVariantAsset, RuleTileVariantAssetSource};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
 pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
 pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, SkinVertex2D, SpriteRig2DAsset, SpriteRigAssetIndex, SpriteRigAssetSource, SpriteRigError, SpriteRigFaultCode, SpriteSkinMesh2D};
-pub use tile::{ResolvedRuleTile, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
+pub use tile::{ResolvedRuleTile, ResolvedRuleTileVariant, ResolvedTile, ResolvedTileAsset, ResolvedTileSprite, TileAsset, TileAssetIndex, TileAssetSource, TileCollision, TileSpriteDependency, TileSpriteRule};
 pub use tile::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimationFrameWarning, TileAnimationLoopMode, TileAnimationSample, TileAnimationSampler, TilePhaseMode, TileSpriteDependencies, TileSpriteRef, cell_hash_phase};
 
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +91,10 @@ pub enum AssetError {
     InvalidRuleTile(String),
     #[error("unsupported RuleTile version {0} (expected 1)")]
     UnsupportedRuleTileVersion(u32),
+    #[error("invalid RuleTileVariant: {0}")]
+    InvalidRuleTileVariant(String),
+    #[error("unsupported RuleTileVariant version {0} (expected 1)")]
+    UnsupportedRuleTileVariantVersion(u32),
     #[error("gltf error: {0}")]
     Gltf(String),
     #[error("corrupt cooked artifact: {0}")]

@@ -43,6 +43,113 @@ fn occupied(guid: AssetGuid, match_group: &str) -> RuleTileNeighbor<'_> {
     RuleTileNeighbor::Occupied { guid, match_group }
 }
 
+const VARIANT: &str = "assets/WallSkin.ruletilevariant.ron";
+
+#[test]
+fn variant_asset_writes_sorted_stable_ids_and_keeps_dormant_overrides() {
+    use crate::{RuleTileBaseRef, RuleTileOverrideSprite, RuleTileRuleOverride, RuleTileVariantAsset};
+    let project = Project::new();
+    let mut asset = project.asset();
+    let first = asset.add_rule().unwrap();
+    let second = asset.add_rule().unwrap();
+    asset.rules[1].enabled = false;
+    let base = asset.create(&project.0, TILE).unwrap();
+    let mut variant = RuleTileVariantAsset::new(RuleTileBaseRef { guid: base.meta.guid, path: TILE.into() });
+    let sprite = RuleTileOverrideSprite::new(asset.default_sprite_key(), SPRITE);
+    variant.default_override = Some(sprite.clone());
+    variant.rule_overrides = [100, second, first].map(|rule_id| RuleTileRuleOverride { rule_id, sprite: sprite.clone() }).into();
+    let created = variant.create(&project.0, VARIANT).unwrap();
+    assert_ne!(created.meta.guid, base.meta.guid);
+    assert_eq!(created.meta.importer, ImporterKind::RuleTileVariant);
+    let loaded = RuleTileVariantAsset::load(&created.path).unwrap();
+    assert_eq!(loaded.rule_overrides.iter().map(|entry| entry.rule_id).collect::<Vec<_>>(), [first, second, 100]);
+    assert_eq!(loaded.sprite_override(Some(100)), Some(&sprite));
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    let ResolvedTileAsset::Variant(resolved) = index.resolve_tile(created.meta.guid, VARIANT).unwrap() else { panic!("expected variant"); };
+    assert_eq!(resolved.active_overrides().map(|slot| (slot.rule_id, slot.sprite)).collect::<Vec<_>>(), [(None, sprite.key()), (Some(first), sprite.key())]);
+    let sidecar = AssetMeta::sidecar_path(&created.path);
+    let original_asset = fs::read(&created.path).unwrap();
+    let original_sidecar = fs::read(&sidecar).unwrap();
+    let moved = "assets/MovedSkin.ruletilevariant.ron";
+    project.move_pair(VARIANT, moved);
+    let updated = variant.update(&project.0, VARIANT, created.meta.guid).unwrap();
+    assert_eq!(updated.relative, moved);
+    assert_eq!(fs::read(&updated.path).unwrap(), original_asset);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&updated.path)).unwrap(), original_sidecar);
+
+    variant.rule_overrides[0].rule_id = 0;
+    assert!(variant.validate().unwrap_err().to_string().contains("rule ID 0"));
+    variant.rule_overrides[0].rule_id = first;
+    assert!(variant.validate().unwrap_err().to_string().contains("duplicate rule ID"));
+    variant.rule_overrides = (1..=128).map(|rule_id| RuleTileRuleOverride { rule_id, sprite: sprite.clone() }).collect();
+    assert!(variant.validate().is_ok());
+    variant.rule_overrides.push(RuleTileRuleOverride { rule_id: 129, sprite });
+    assert!(variant.validate().unwrap_err().to_string().contains("at most 128"));
+}
+
+#[test]
+fn variant_index_uses_guid_and_preserves_occupied_cells_on_broken_bases() {
+    use crate::{ResolvedTileAsset, RuleTileBaseRef, RuleTileVariantAsset};
+    use NeighborCondition::*;
+    let project = Project::new();
+    let mut asset = project.asset();
+    asset.match_group = "wall".into();
+    let rule_id = asset.add_rule().unwrap();
+    asset.rules[0].neighbors[1] = This;
+    let base = asset.create(&project.0, TILE).unwrap();
+    let base_guid = base.meta.guid;
+    let variant = RuleTileVariantAsset::new(RuleTileBaseRef { guid: base_guid, path: TILE.into() });
+    let skin = variant.create(&project.0, VARIANT).unwrap();
+    let skin_guid = skin.meta.guid;
+    let moved = "assets/Moved.ruletile.ron";
+    project.move_pair(TILE, moved);
+    let replacement = asset.create(&project.0, TILE).unwrap();
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    let ResolvedTileAsset::Variant(resolved) = index.resolve_tile(skin_guid, VARIANT).unwrap() else { panic!("expected variant"); };
+    assert!(!resolved.stale_path_hint && resolved.base.stale_path_hint);
+    assert_eq!(resolved.base.source.relative, moved);
+    assert_eq!(index.rule_tile_group(skin_guid), "wall");
+    assert_eq!(index.rule_tile_family(skin_guid), base_guid);
+    let neighbor = index.rule_tile_neighbor(Some(skin_guid));
+    assert!(This.matches(base_guid, neighbor));
+    assert!(!NotThis.matches(base_guid, neighbor));
+    assert!(MatchGroup("other".into()).matches(base_guid, neighbor));
+    assert!(MatchGroup("wall".into()).matches(replacement.meta.guid, neighbor));
+    assert!(Specific { guid: skin_guid, path: String::new() }.matches(base_guid, neighbor));
+    assert!(!Specific { guid: base_guid, path: String::new() }.matches(base_guid, neighbor));
+    let neighbors = |north| std::array::from_fn(|i| if i == 1 { north } else { RuleTileNeighbor::Empty });
+    let legacy = asset.evaluate(base_guid, &neighbors(occupied(base_guid, "wall")));
+    assert_eq!(legacy.rule_id, Some(rule_id));
+    assert_eq!(asset.evaluate(index.rule_tile_family(skin_guid), &neighbors(neighbor)), legacy);
+
+    let duplicate_path = project.0.join("assets/duplicate.png");
+    base.meta.write(&duplicate_path).unwrap();
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    assert!(index.resolve_tile(skin_guid, VARIANT).unwrap_err().to_string().contains("duplicate RuleTile GUID"));
+    fs::remove_file(AssetMeta::sidecar_path(&duplicate_path)).unwrap();
+    fs::write(project.0.join(moved), "invalid RON").unwrap();
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    assert!(index.resolve_tile(skin_guid, VARIANT).unwrap_err().to_string().contains(moved));
+    fs::remove_file(AssetMeta::sidecar_path(&project.0.join(moved))).unwrap();
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    assert!(index.resolve_tile(skin_guid, VARIANT).unwrap_err().to_string().contains("identity conflict"));
+    assert_eq!(index.rule_tile_family(skin_guid), skin_guid);
+    assert_eq!(index.rule_tile_group(skin_guid), "");
+    let broken = index.rule_tile_neighbor(Some(skin_guid));
+    assert!(AnyNonEmpty.matches(base_guid, broken));
+    assert!(!Empty.matches(base_guid, broken));
+    assert!(NotThis.matches(base_guid, broken));
+    assert!(!MatchGroup("wall".into()).matches(base_guid, broken));
+
+    let chain = RuleTileVariantAsset::new(RuleTileBaseRef { guid: skin_guid, path: VARIANT.into() });
+    assert!(chain.create(&project.0, "assets/Chain.ruletilevariant.ron").unwrap_err().to_string().contains("expected RuleTile"));
+    // A manually authored chain is rejected during strict resolution and remains readable for repair.
+    fs::write(&skin.path, ron::to_string(&chain).unwrap()).unwrap();
+    let index = TileAssetIndex::scan(&project.0).unwrap();
+    assert!(index.resolve_tile(skin_guid, VARIANT).unwrap_err().to_string().contains("expected RuleTile"));
+    assert_eq!(index.resolve_rule_tile_variant_source(skin_guid, VARIANT).unwrap().asset, chain);
+}
+
 #[test]
 fn seven_predicates_distinguish_empty_static_missing_and_group_members() {
     use NeighborCondition::*;
