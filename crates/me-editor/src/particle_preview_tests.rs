@@ -15,6 +15,8 @@ use winit::keyboard::KeyCode;
 
 #[path = "particle_preview_subemitter_tests.rs"]
 mod subemitters;
+#[path = "particle_preview_3d_tests.rs"]
+mod three_d;
 
 fn main_emitter(dt: f64) -> ParticleSystem2D {
     ParticleSystem2D {
@@ -36,7 +38,7 @@ fn seed_probe(mode: ParticleSeed) -> ParticleSystem2D {
 fn preview(config: ParticleSystem2D, dt: f64) -> ParticlePreview {
     let mut preview = ParticlePreview::default();
     preview.replace_target(Some(Target {
-        entity: Entity::from_raw_u32(1).unwrap(), name: "MainEmitter".into(), config, pose: Mat4::IDENTITY,
+        entity: Entity::from_raw_u32(1).unwrap(), name: "MainEmitter".into(), config: Config::TwoD(config), pose: Mat4::IDENTITY,
         has_pose: true, dt, active: true, error: None, order: u32::MAX, record_id: None, references: Vec::new(),
     }));
     preview
@@ -137,7 +139,7 @@ fn seek_publishes_only_latest_request_and_keeps_completed_image() {
 
     preview.seek(1, no_seed);
     let mut delayed = preview.replay.take().unwrap();
-    delayed.simulation.step();
+    delayed.simulation.step(None);
     delayed.simulated = 1;
     preview.seek(4, no_seed);
     let latest = preview.replay.as_ref().unwrap().id;
