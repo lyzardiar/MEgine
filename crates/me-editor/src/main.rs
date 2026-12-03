@@ -59,6 +59,7 @@ mod headless_platformer_sample;
 mod headless_audio_ue;
 mod headless_script_ui;
 mod headless_script_debugger;
+mod headless_script_execution_priority;
 mod headless_skinning_3d;
 mod headless_urp;
 mod project_startup;
@@ -95,6 +96,7 @@ mod lighting_2d_actions;
 mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
+mod headless_rigidbody_2d_interpolation;
 #[cfg(test)]
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
@@ -204,6 +206,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(ScriptPlugin)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
         .add_plugin(me_scene::SceneParticlePlugin2D)
+        .insert_resource(me_render::AuthoritativeScene::default())
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
@@ -574,9 +577,9 @@ impl NativeEditorRunner {
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
                     let lod = comp.plan_lod_views(&views, &mut self.editor_state);
-                    if self.editor_state.publish_lod_views(&lod) {
-                        tree = workspace::build_live_editor_ui_tree(&mut self.app, &self.editor_state, cfg.width as f32, cfg.height as f32);
-                        paint = comp.collect_ui_paint(&tree);
+                    if let Some(updated) = comp.refresh_lod_inspector(&mut self.editor_state, &lod,
+                        |state| workspace::build_live_editor_ui_tree(&mut self.app, state, cfg.width as f32, cfg.height as f32)) {
+                        (tree, paint) = updated;
                     }
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);
                     #[cfg(windows)]
@@ -640,6 +643,7 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if headless_script_execution_priority::run_if_requested(&args) { return; }
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
@@ -657,6 +661,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_rigidbody_2d_interpolation::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Rigidbody 2D interpolation verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_composite_collider_2d::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Composite Collider 2D verification failed: {error}"); std::process::exit(1); }
         return;

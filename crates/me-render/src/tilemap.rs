@@ -13,6 +13,7 @@ use crate::sprite_pass::{World2dDrawKind, World2dOrder, World2dSortKey, world_so
 use me_base::{AssetGuid, Vec3};
 use me_ecs::bevy_ecs::system::SystemParam;
 use me_ecs::tilemap::{CellCoord, Grid2D, GridGeometry2D, TileChunk, TileRef, Tilemap};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::{DetectChanges, Entity, HierarchyOrder, LocalTransform, ParentEntity, Query, Ref, SceneHierarchy, WorldTransform};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
@@ -158,7 +159,7 @@ pub struct TilemapQueries<'w, 's> {
 }
 
 impl TilemapQueries<'_, '_> {
-    pub(crate) fn extract(&self, out: &mut ExtractedTilemaps, hierarchy: &SceneHierarchy) {
+    pub(crate) fn extract(&self, out: &mut ExtractedTilemaps, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
         out.instance.get_or_insert_with(TilemapSceneInstance::new);
         let mut old: HashMap<_, _> = out.layers.drain(..).map(|layer| (layer.entity, layer.chunks)).collect();
         let had_layers = !old.is_empty();
@@ -181,29 +182,44 @@ impl TilemapQueries<'_, '_> {
             };
             let active = tilemap.enabled && hierarchy.is_active(entity);
             let grid_entity = parent.map(|parent| parent.0);
-            let (grid, issue) = if active {
-                match self.geometry(&tilemap, grid_entity, local) {
-                    Ok(grid) => (Some(grid), None),
-                    Err(error) => (None, Some(error)),
-                }
-            } else { (None, None) };
-            let z = grid.map_or(0.0, |grid| grid.world_z());
-            out.layers.push(ExtractedTilemap { entity, grid_entity, visible: active, sort_key: world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, z, entity, order),
-                color: tilemap.color, light_mode: light_mode.copied().unwrap_or_default(), grid, issue, chunks });
+            let mut layer = ExtractedTilemap { entity, grid_entity, visible: active, sort_key: world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, 0.0, entity, order),
+                color: tilemap.color, light_mode: light_mode.copied().unwrap_or_default(), grid: None, issue: None, chunks };
+            if active { self.update_geometry(&mut layer, &tilemap, local, order, display); }
+            out.layers.push(layer);
         }
         if had_layers && !retained_layer { out.instance = Some(TilemapSceneInstance::new()); }
         out.layers.sort_unstable_by_key(|layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
         if changed || !old.is_empty() { out.refresh_used_references(); }
     }
 
-    fn geometry(&self, tilemap: &Tilemap, parent: Option<Entity>, local: Option<&LocalTransform>) -> Result<GridGeometry2D, String> {
-        let (grid, world) = parent.and_then(|entity| self.grids.get(entity).ok()).ok_or("Tilemap requires a direct Grid2D parent with a world transform")?;
+    /// Keep the render cache identity and chunk data shared across both editor views.
+    pub(crate) fn restore_authoritative_geometry(&self, out: &mut ExtractedTilemaps) {
+        for layer in out.layers.iter_mut().filter(|layer| layer.visible) {
+            if let Ok((_, tilemap, _, local, order, _)) = self.layers.get(layer.entity) {
+                self.update_geometry(layer, &tilemap, local, order, None);
+            }
+        }
+        out.layers.sort_unstable_by_key(|layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
+    }
+
+    fn update_geometry(&self, layer: &mut ExtractedTilemap, tilemap: &Tilemap, local: Option<&LocalTransform>, order: Option<&HierarchyOrder>, display: Option<&RuntimeDisplayTransforms>) {
+        (layer.grid, layer.issue) = match self.geometry(tilemap, layer.grid_entity, local, display) {
+            Ok(grid) => (Some(grid), None),
+            Err(error) => (None, Some(error)),
+        };
+        let z = layer.grid.map_or(0.0, |grid| grid.world_z());
+        layer.sort_key = world_sort_key(&tilemap.sorting_layer, tilemap.order_in_layer, z, layer.entity, order);
+    }
+
+    fn geometry(&self, tilemap: &Tilemap, parent: Option<Entity>, local: Option<&LocalTransform>, display: Option<&RuntimeDisplayTransforms>) -> Result<GridGeometry2D, String> {
+        let (entity, grid, world) = parent.and_then(|entity| self.grids.get(entity).ok().map(|(grid, world)| (entity, grid, world)))
+            .ok_or("Tilemap requires a direct Grid2D parent with a world transform")?;
         if let Some(local) = local
             && (local.translation_vec() != Vec3::ZERO || local.scale_vec() != Vec3::ONE || !matches!(local.rotation, [0.0, 0.0, 0.0, 1.0 | -1.0]))
         {
             return Err("Tilemap local transform must be identity".into());
         }
         if !tilemap.has_valid_color() { return Err("Tilemap color must be finite RGBA in [0, 1]".into()); }
-        grid.geometry(world.to_mat4()).map_err(|error| error.to_string())
+        grid.geometry(crate::display_transform(display, entity, world).to_mat4()).map_err(|error| error.to_string())
     }
 }

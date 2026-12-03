@@ -1,0 +1,59 @@
+(
+    schema_version: 24,
+    name: "Rigidbody2D Interpolation",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", sibling_index: 0,
+            translation: (3.0, -2.0, 20.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor, clear_color: (0.04, 0.06, 0.09, 1.0), fov_y_degrees: 60.0, near: 0.1, far: 500.0, active: true)),
+            camera_follow_2d: Some((target: Entity(2), offset: (3.0, -2.0), dead_zone: (0.0, 0.0), damping: (0.0, 0.0), snap_on_start: true, teleport_distance: 8.0)),
+        ),
+        (
+            stable_id: 2, name: "Actor", tag: "", sibling_index: 1, layer: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.9961947, 0.087155744), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((41, 237, 204, 48, 97, 139, 84, 31, 140, 70, 172, 239, 2, 209, 133, 43))), sprite_path: "assets/Textures/Heading.png", color: (1.0, 0.68, 0.24, 1.0))),
+            rigid_body_2d: Some((kind: Dynamic, gravity_scale: 0.0, linear_damping: 0.0, angular_damping: 0.0, linear_velocity: (128.0, 64.0), angular_velocity: 22.340214, can_sleep: false)),
+            collider_2d: Some((shape: Ball(radius: 0.25), friction: 0.0, restitution: 0.0, collision_mask: 1)),
+        ),
+        (
+            stable_id: 3, name: "Gate", tag: "", sibling_index: 2, layer: 0,
+            translation: (4.0, 2.0, -1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((color: (0.22, 0.75, 0.46, 0.45))),
+            collider_2d: Some((shape: Ball(radius: 0.25), is_sensor: true, collision_mask: 1)),
+        ),
+        (
+            stable_id: 4, name: "Contact Ball", tag: "", sibling_index: 3, layer: 1,
+            translation: (0.0, 10.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Dynamic, gravity_scale: 0.0, angular_damping: 0.0, linear_velocity: (128.0, 0.0), ccd_enabled: true, can_sleep: false)),
+            collider_2d: Some((shape: Ball(radius: 0.25), friction: 0.0, restitution: 0.0, collision_mask: 2)),
+        ),
+        (
+            stable_id: 5, name: "Contact Wall", tag: "", sibling_index: 4, layer: 1,
+            translation: (4.0, 10.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Fixed)),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.1, 2.0)), friction: 0.0, restitution: 0.0, collision_mask: 2)),
+        ),
+        (
+            stable_id: 6, name: "Inherited Marker", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (1.0, 0.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.5, 0.5, 1.0),
+            sprite: Some((color: (0.26, 0.75, 1.0, 1.0))),
+        ),
+        (
+            stable_id: 7, name: "Independent Kinematic Child", tag: "", parent_id: Some(2), sibling_index: 1, layer: 2,
+            translation: (0.8682409, -4.924039, 1.0), rotation: (0.0, 0.0, -0.9961947, 0.087155744), scale: (1.0, 1.0, 1.0),
+            sprite: Some((sprite_guid: Some(((41, 237, 204, 48, 97, 139, 84, 31, 140, 70, 172, 239, 2, 209, 133, 43))), sprite_path: "assets/Textures/Heading.png", color: (0.73, 0.47, 1.0, 1.0))),
+            rigid_body_2d: Some((kind: KinematicPosition, linear_velocity: (256.0, 0.0), angular_damping: 0.0)),
+            collider_2d: Some((shape: Ball(radius: 0.25), collision_mask: 4)),
+        ),
+        (
+            stable_id: 8, name: "Mirrored Parent", tag: "", parent_id: Some(2), sibling_index: 2,
+            translation: (-1.0, -1.0, 1.0), rotation: (0.0, 0.0, 0.38268343, 0.9238795), scale: (-1.5, 0.75, 2.0),
+        ),
+        (
+            stable_id: 9, name: "Affine Marker", tag: "", parent_id: Some(8), sibling_index: 0,
+            translation: (0.5, 0.25, 1.0), rotation: (0.0, 0.0, 0.25881904, 0.9659258), scale: (1.0, 0.5, 0.5),
+            sprite: Some((color: (1.0, 0.48, 0.60, 1.0))),
+        ),
+    ],
+)

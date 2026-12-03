@@ -54,6 +54,8 @@ pub struct Time {
     pub max_fixed_substeps: u32,
     pub fixed_accumulator: f64,
     pub fixed_steps_this_frame: u32,
+    /// The current frame was advanced by the explicit fixed-step entry point.
+    pub single_fixed_step: bool,
     pub frame_count: u64,
 }
 
@@ -66,6 +68,7 @@ impl Default for Time {
             max_fixed_substeps: 8,
             fixed_accumulator: 0.0,
             fixed_steps_this_frame: 0,
+            single_fixed_step: false,
             frame_count: 0,
         }
     }
@@ -82,6 +85,13 @@ impl Time {
         if self.fixed_dt == DEFAULT_FIXED_STEP_SECONDS as f32 { DEFAULT_FIXED_STEP_SECONDS } else if self.fixed_dt == 1e-4_f32 { 1e-4 } else { f64::from(self.fixed_dt) }
     }
 
+    /// The interval actually used to count and subtract accumulator steps.
+    pub fn effective_fixed_step_seconds(&self) -> f64 { f64::from(self.fixed_dt.max(1e-4)) }
+
+    pub fn fixed_interpolation_alpha(&self) -> f32 {
+        (self.fixed_accumulator / self.effective_fixed_step_seconds()).clamp(0.0, 1.0) as f32
+    }
+
     /// Advance clock by raw `dt` (clamped against NaN/negative/huge spikes) and compute substeps.
     pub fn advance(&mut self, raw_dt: f32) -> u32 {
         let dt = if raw_dt.is_finite() && raw_dt >= 0.0 {
@@ -91,7 +101,8 @@ impl Time {
         };
         self.begin_frame(dt as f64);
 
-        let fixed = self.fixed_dt.max(1e-4) as f64;
+        self.single_fixed_step = false;
+        let fixed = self.effective_fixed_step_seconds();
         self.fixed_accumulator += dt as f64;
         let mut steps = 0u32;
         while self.fixed_accumulator >= fixed && steps < self.max_fixed_substeps {
@@ -115,6 +126,7 @@ impl Time {
     fn advance_fixed_once(&mut self) {
         self.begin_frame(self.fixed_step_seconds().max(1e-4));
         self.fixed_steps_this_frame = 1;
+        self.single_fixed_step = true;
     }
 }
 

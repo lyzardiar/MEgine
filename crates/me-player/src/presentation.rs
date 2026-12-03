@@ -142,7 +142,7 @@ impl Presentation {
         });
     }
 
-    fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
+    pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         if self.sync_canvas_mask_assets(app)
             && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view()
         {
@@ -196,6 +196,15 @@ impl Presentation {
         }
         self.renderer.render_headless_capture_with_draws(scene, width, height, canvas)
             .map_err(|err| format!("capture {width}x{height}: {err}"))
+    }
+
+    pub(crate) fn prepared_extracted_scene(&self, app: &App) -> ExtractedScene {
+        let mut scene = app.world.resource::<ExtractedScene>().clone();
+        if let Some(member) = self.screen.as_ref().and_then(|screen| screen.plan.members().first()) {
+            scene.active_camera = member.entity();
+            scene.camera = member.extracted_camera();
+        }
+        scene
     }
 
     pub(crate) fn capture_lod_draws(&mut self, app: &mut App, gpu: &GpuDevice, size: [u32; 2], viewport: FrameDebugTarget)

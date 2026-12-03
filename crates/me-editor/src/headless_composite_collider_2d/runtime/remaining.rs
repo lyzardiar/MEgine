@@ -1,6 +1,6 @@
 //! CO-04 through CO-06 against the shared scene loader and fixed-step clock.
 
-use super::{Replay, Result, ZERO, entity, group as group_row, hit, move_to, ray, sensor as sensor_row};
+use super::{Fixture, Replay, Result, ZERO, entity, group as group_row, hit, move_to, ray, sensor as sensor_row};
 use me_base::Vec2;
 use me_ecs::Entity;
 use me_physics::{Collider2D, CompositeBuildError2D, CompositeCollider2D, CompositeIssue2D, CompositeMember2D, CompositeMemberStatus2D,
@@ -18,8 +18,7 @@ const OTHER: u64 = 300;
 
 pub(super) fn co_04(run: &mut Replay<'_>) -> Result<()> {
     let center = Vec2::splat(2.);
-    run.fixture("co04-hole", ZERO, &[group(GROUP), rect(A, GROUP, [0., 0.], [4., 1.]), rect(B, GROUP, [0., 3.], [4., 4.]),
-        rect(103, GROUP, [0., 1.], [1., 3.]), rect(104, GROUP, [3., 1.], [4., 3.]), sensor(center)])?;
+    run.open(hole_fixture())?;
     let union = run.entity(GROUP)?;
     let sensor = run.entity(SENSOR)?;
     let rays = [ray(center, Vec2::X, 4., true), ray(Vec2::new(0.5, 2.), Vec2::X, 4., false)];
@@ -37,8 +36,17 @@ pub(super) fn co_04(run: &mut Replay<'_>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn hole_fixture() -> Fixture {
+    Fixture::new("co04-hole", vec![group(GROUP), rect(A, GROUP, [0., 0.], [4., 1.]), rect(B, GROUP, [0., 3.], [4., 4.]),
+        rect(103, GROUP, [0., 1.], [1., 3.]), rect(104, GROUP, [3., 1.], [4., 3.]), sensor(Vec2::splat(2.))])
+}
+
+pub(crate) fn islands_fixture() -> Fixture {
+    Fixture::new("co05-islands", vec![group(GROUP), rect(A, GROUP, [0., 0.], [1., 1.]), rect(B, GROUP, [3., 0.], [4., 1.])])
+}
+
 pub(super) fn co_05(run: &mut Replay<'_>) -> Result<()> {
-    run.fixture("co05-islands", ZERO, &[group(GROUP), rect(A, GROUP, [0., 0.], [1., 1.]), rect(B, GROUP, [3., 0.], [4., 1.])])?;
+    run.open(islands_fixture())?;
     let union = run.entity(GROUP)?;
     let b = run.entity(B)?;
     let rays = [ray(Vec2::new(-1., 0.5), Vec2::X, 6., true), ray(Vec2::splat(2.), Vec2::NEG_Y, 4., true)];
@@ -61,26 +69,32 @@ pub(super) fn co_05(run: &mut Replay<'_>) -> Result<()> {
     curves(run)
 }
 
-fn curves(run: &mut Replay<'_>) -> Result<()> {
-    let shapes = [(A, Vec2::ZERO, Vec2::X, 0., "Ball(radius:0.5)"),
-        (B, Vec2::new(4., 0.), Vec2::X, 0.75, "CapsuleX(half_height:0.75,radius:0.5)"),
-        (CURVE, Vec2::new(8., 0.), Vec2::Y, 0.75, "CapsuleY(half_height:0.75,radius:0.5)")];
+const CURVES: [(u64, Vec2, Vec2, f32, &str); 3] = [(A, Vec2::ZERO, Vec2::X, 0., "Ball(radius:0.5)"),
+    (B, Vec2::new(4., 0.), Vec2::X, 0.75, "CapsuleX(half_height:0.75,radius:0.5)"),
+    (CURVE, Vec2::new(8., 0.), Vec2::Y, 0.75, "CapsuleY(half_height:0.75,radius:0.5)")];
+
+pub(crate) fn curves_fixture() -> Fixture {
     let mut rows = vec![group(GROUP)];
-    rows.extend(shapes.iter().map(|&(id, center, _, _, kind)| shape(id, GROUP, center, kind, true)));
-    run.fixture("co05-curves", ZERO, &rows)?;
+    rows.extend(CURVES.iter().map(|&(id, center, _, _, kind)| shape(id, GROUP, center, kind, true)));
+    Fixture::new("co05-curves", rows)
+}
+
+pub(crate) fn curve_poles() -> impl Iterator<Item = (Vec2, Vec2)> {
+    CURVES.into_iter().flat_map(|(_, center, axis, half_height, _)| {
+        [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|normal| (center + normal * (0.5 + half_height * axis.dot(normal).abs()), normal))
+    })
+}
+
+fn curves(run: &mut Replay<'_>) -> Result<()> {
+    run.open(curves_fixture())?;
     let union = run.entity(GROUP)?;
-    let mut poles = Vec::new();
-    for &(_, center, axis, half_height, _) in &shapes {
-        for normal in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
-            poles.push((center + normal * (0.5 + half_height * axis.dot(normal).abs()), normal));
-        }
-    }
+    let poles: Vec<_> = curve_poles().collect();
     let rays: Vec<_> = poles.iter().map(|&(pole, normal)| ray(pole + normal, -normal, 1.1, true)).collect();
     let sample = run.sample("curves-f0", 0, &rays, &[], &[], &[union])?;
     let rings = topology(run, union, None, 3, 0)?;
     let mut measures = Vec::new();
     let mut failures = Vec::new();
-    for (id, center, axis, half_height, _) in shapes {
+    for (id, center, axis, half_height, _) in CURVES {
         let ring = rings.iter().find(|ring| ring.vertices.iter().all(|point| (point[0] - center.x).abs() < 2.))
             .ok_or_else(|| format!("no curve outline for source #{id}"))?;
         check(ring.vertices.len() >= 16, format!("curve #{id} vertex count: {}", ring.vertices.len()))?;
@@ -202,7 +216,7 @@ fn retained_overlap(run: &mut Replay<'_>) -> Result<()> {
 
 fn fallback_and_recovery(run: &mut Replay<'_>) -> Result<()> {
     let probes = [Vec2::new(2.5, 0.5), Vec2::new(100., 0.)];
-    run.fixture("co06-fallback", ZERO, &[group(GROUP), rect(B, GROUP, [2., 0.], [5., 1.]), shape(CURVE, GROUP, probes[1], "Ball(radius:20.0)", false), sensor(probes[0])])?;
+    run.open(fallback_fixture())?;
     let (union, b, curve, sensor) = (run.entity(GROUP)?, run.entity(B)?, run.entity(CURVE)?, run.entity(SENSOR)?);
     let enter_group = TriggerEvent2D { kind: Enter, sensor, other: union };
     let enter_b = TriggerEvent2D { kind: Enter, sensor, other: b };
@@ -277,6 +291,10 @@ fn fallback_and_recovery(run: &mut Replay<'_>) -> Result<()> {
     triggers(&sample, &fallback)?;
     run.step();
     triggers(&run.sample("fallback-delete-hold", 8, &[], &probes, &[sensor], &[union])?, &[])
+}
+
+pub(crate) fn fallback_fixture() -> Fixture {
+    Fixture::new("co06-fallback", vec![group(GROUP), rect(B, GROUP, [2., 0.], [5., 1.]), shape(CURVE, GROUP, Vec2::new(100., 0.), "Ball(radius:20.0)", false), sensor(Vec2::new(2.5, 0.5))])
 }
 
 fn group(id: u64) -> String { group_row(id, 3, u32::MAX) }

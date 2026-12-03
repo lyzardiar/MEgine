@@ -6,6 +6,7 @@ use crate::{ExtractedSprite, SpriteRenderer, SpriteTexture};
 use me_base::shadow_2d::{ShadowContours2D, ShadowPolygon2D, ShadowPolygonError, ShadowProjection2D};
 use me_base::{AssetGuid, Mat4, Vec2};
 use me_ecs::{Component, Entity, HierarchyOrder, Local, Query, SceneHierarchy, WorldTransform};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::bevy_ecs::system::SystemParam;
 use me_ecs::tilemap::Tilemap;
 use std::borrow::Cow;
@@ -162,8 +163,8 @@ pub struct LightingQueries2D<'w, 's> {
 }
 
 impl LightingQueries2D<'_, '_> {
-    pub(crate) fn extract(&mut self, out: &mut ExtractedLighting2D, hierarchy: &SceneHierarchy) {
-        extract_lighting_2d(out, &self.lights, &self.casters, hierarchy, &mut self.diagnostics);
+    pub(crate) fn extract(&mut self, out: &mut ExtractedLighting2D, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
+        extract_lighting_2d(out, &self.lights, &self.casters, hierarchy, &mut self.diagnostics, display);
         out.lit_external.clear();
         if out.active_lights() != 0 {
             out.lit_external.extend(self.receivers.iter().filter(|(entity, mode)| mode.is_lit() && hierarchy.is_active(*entity))
@@ -172,7 +173,7 @@ impl LightingQueries2D<'_, '_> {
     }
 }
 
-pub(crate) fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQuery2D<'_, '_>, casters: &CasterQuery2D<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, diagnostics: &mut LightingDiagnostics2D) {
+fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQuery2D<'_, '_>, casters: &CasterQuery2D<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, diagnostics: &mut LightingDiagnostics2D, display: Option<&RuntimeDisplayTransforms>) {
     out.lights.clear();
     out.casters.clear();
     // Sort the sparse component sets rather than scanning all scene entities.
@@ -186,7 +187,7 @@ pub(crate) fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQ
         }
         let radiance = light.color.map(|channel| srgb_to_linear(channel) * light.intensity);
         let point = if light.kind == Light2DKind::Point {
-            match extract_point(light, transform.to_mat4()) {
+            match extract_point(light, crate::display_transform(display, entity, transform).to_mat4()) {
                 Ok(point) => point,
                 Err(issue) => { diagnostics.warn(entity, issue); continue; }
             }
@@ -197,7 +198,7 @@ pub(crate) fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQ
     casters.sort_unstable_by_key(|(entity, _, _, order, ..)| stable_order(*entity, *order));
     for (entity, caster, transform, _, sprite, tilemap, outlines) in casters {
         let layers = caster.target_sorting_layers.bits();
-        match extract_caster(caster, transform.to_mat4(), sprite.is_some_and(|sprite| sprite.enabled), tilemap, outlines) {
+        match extract_caster(caster, crate::display_transform(display, entity, transform).to_mat4(), sprite.is_some_and(|sprite| sprite.enabled), tilemap, outlines) {
             Ok(shape) => out.casters.push(ExtractedCaster2D { entity, layers, self_shadows: caster.self_shadows, shape }),
             Err(issue) => diagnostics.warn(entity, issue),
         }

@@ -1,6 +1,6 @@
 //! Script-slot Inspector layout and script asset schema summary.
 
-use super::{script_actions as actions, script_assets as assets, script_ui::{self, FieldTarget}};
+use super::{script_actions as actions, script_assets as assets, script_ui::{self, DraftTarget, FieldTarget}};
 use crate::{insp_widgets::{checkbox_box, fmt_num, picker_field}, kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
 use me_app::App;
 use me_ecs::Entity;
@@ -110,6 +110,13 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
     button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
     button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
+    let priority = DraftTarget::ExecutionPriority(entity, id);
+    let row = property(tree, body, &format!("ScriptPriority_{id}"), "Execution Priority", "i32", narrow, false, 24.0);
+    input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, !state.is_playing);
+    wrapped(tree, body, &format!("ScriptPriorityHint_{id}"), "Lower values run first in Fixed Update and Update. Equal values use hierarchy and slot order.", pk::MUTED, width - 2.0 * ROW_PAD);
+    if !state.is_playing && state.script_ui.priority_error == Some(key) {
+        wrapped(tree, body, &format!("ScriptPriorityError_{id}"), actions::PRIORITY_RANGE, pk::ERR, width - 2.0 * ROW_PAD);
+    }
     if state.is_playing && (state.hovered == asset_id || state.hovered == format!("ScriptMoveUp_{id}") || state.hovered == format!("ScriptMoveDown_{id}")) {
         wrapped(tree, body, "ScriptStructureLocked::hint", "Stop Play Mode to modify script slot structure", pk::MUTED, width - 16.0);
     }
@@ -212,19 +219,19 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
         tree.add_child(row, group);
         for (axis, value) in axes.iter().enumerate() {
             let target = FieldTarget { axis: Some(axis), ..target.clone() };
-            input_box(tree, state, group, &target, &fmt_num(*value), Some(axis), false, editable);
+            input_box(tree, state, group, DraftTarget::Field(target), &fmt_num(*value), Some(axis), false, editable);
         }
     } else {
         match value {
             Value::Vec2(_) | Value::Vec3(_) => unreachable!(),
             Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0),
             Value::I32(value) => {
-                input_box(tree, state, row, &target, &value.to_string(), None, false, editable);
+                input_box(tree, state, row, DraftTarget::Field(target), &value.to_string(), None, false, editable);
                 button(tree, state, row, &format!("ScriptDec_{id}_{name}"), "", Some(ic::MINUS), Some(22.0), editable);
                 button(tree, state, row, &format!("ScriptInc_{id}_{name}"), "", Some(ic::PLUS), Some(22.0), editable);
             }
-            Value::F32(value) => input_box(tree, state, row, &target, &fmt_num(*value), None, false, editable),
-            Value::Str(value) => input_box(tree, state, row, &target, value, None, true, editable),
+            Value::F32(value) => input_box(tree, state, row, DraftTarget::Field(target), &fmt_num(*value), None, false, editable),
+            Value::Str(value) => input_box(tree, state, row, DraftTarget::Field(target), value, None, true, editable),
             Value::Color(color) => {
                 let swatch = crate::insp_widgets::color_swatch_btn(tree, state, &input, *color);
                 let style = tree.get(swatch).unwrap().style;
@@ -284,16 +291,17 @@ fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, kind: &s
     controls
 }
 
-fn input_box(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, target: &FieldTarget, value: &str, axis: Option<usize>, string: bool, enabled: bool) {
+fn input_box(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, target: DraftTarget, value: &str, axis: Option<usize>, string: bool, enabled: bool) {
     let id = target.id();
-    let draft = state.script_ui.draft.as_ref().filter(|draft| draft.target == *target && state.focused_input == FocusedInput::InspectorScript);
+    let draft = state.script_ui.draft.as_ref().filter(|draft| enabled && draft.target == target && state.focused_input == FocusedInput::InspectorScript);
+    let priority_error = matches!(target, DraftTarget::ExecutionPriority(entity, slot) if enabled && state.script_ui.priority_error == Some((entity, slot)));
     let input = kit::search_box(tree, &id, draft.map_or(value, |draft| &draft.text), "", draft.is_some(), &state.ime_preedit);
     let style = tree.get(input).unwrap().style;
     tree.set_style(input, UiStyle {
         height: Some(if axis.is_some() { 22.0 } else { 24.0 }),
         border_width: if draft.is_some() { 1.5 } else { 1.0 },
-        border_color: if state.script_ui.flashing(&id) { pk::ERR } else if draft.is_some() { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
-        text_color: if draft.is_some() { pk::WHITE } else { pk::HI },
+        border_color: if priority_error || state.script_ui.flashing(&id) { pk::ERR } else if draft.is_some() { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
+        text_color: if !enabled && matches!(target, DraftTarget::ExecutionPriority(..)) { pk::MUTED } else if draft.is_some() { pk::WHITE } else { pk::HI },
         ..style
     });
     if let Some(axis) = axis {
@@ -306,6 +314,7 @@ fn input_box(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, target: &
     }
     tree.add_child(parent, input);
     focus(tree, state, input, enabled);
+    if priority_error { tree.set_style(input, UiStyle { border_color: pk::ERR, ..tree.get(input).unwrap().style }); }
     if string && let Some(draft) = draft {
         let counter = kit::text(tree, format!("{id}::bytes"), &format!("{}/16384B", draft.text.len()), 9.0, pk::MUTED, FontKind::Mono, Some(64.0));
         tree.add_child(parent, counter);

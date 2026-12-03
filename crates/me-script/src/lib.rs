@@ -182,6 +182,10 @@ pub struct ScriptFixedUpdate;
 #[derive(SystemSet, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ScriptPhysicsEvents;
 
+/// Opt in to diagnostics for successful Disable/Destroy callbacks, including read-only retirement.
+#[derive(me_ecs::Resource)]
+pub struct ScriptTeardownTrace;
+
 pub fn script_fixed_update_system(world: &mut World) {
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session {

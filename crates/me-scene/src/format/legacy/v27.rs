@@ -1,7 +1,8 @@
 //! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
 
+use super::v11::SlotV11;
 use super::common::TextV4;
-use super::v6::ColliderV6;
+use super::v6::{ColliderV6, RigidBodyV6};
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -32,7 +33,7 @@ macro_rules! entity_v27 {
             ui_image: Option<SerializedUiImage>,
             ui_text: Option<TextV4>,
             ui_button: Option<SerializedUiButton>,
-            rigid_body_2d: Option<RigidBody2D>,
+            rigid_body_2d: Option<RigidBodyV6>,
             collider_2d: Option<ColliderV6>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -44,7 +45,7 @@ macro_rules! entity_v27 {
             ui_scroll_rect: Option<SerializedScrollRect>,
             ui_input_field: Option<SerializedUiInputField>,
             ui_navigation: Option<SerializedUiNavigation>,
-            scripts: Vec<ScriptSlot>,
+            scripts: Vec<SlotV11>,
             scripts_next_slot_id: Option<u32>,
             light_2d: Option<SerializedLight2D>,
             shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -91,7 +92,7 @@ macro_rules! entity_v27 {
                     ui_image: self.ui_image,
                     ui_text: self.ui_text.map(Into::into),
                     ui_button: self.ui_button,
-                    rigid_body_2d: self.rigid_body_2d,
+                    rigid_body_2d: self.rigid_body_2d.map(Into::into),
                     collider_2d: self.collider_2d.map(Into::into),
                     tilemap_collider_2d: self.tilemap_collider_2d,
                     animation_player_2d: self.animation_player_2d,
@@ -104,7 +105,7 @@ macro_rules! entity_v27 {
                     ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
                     ui_input_field: self.ui_input_field,
                     ui_navigation: self.ui_navigation,
-                    scripts: self.scripts,
+                    scripts: self.scripts.into_iter().map(Into::into).collect(),
                     scripts_next_slot_id: self.scripts_next_slot_id,
                     light_2d: self.light_2d,
                     shadow_caster_2d: self.shadow_caster_2d,

@@ -16,6 +16,7 @@ use std::sync::Arc;
 mod composite;
 #[cfg(test)]
 mod composite_tests;
+mod display;
 mod joints;
 mod one_way;
 pub(crate) mod polygon;
@@ -24,18 +25,21 @@ mod step;
 use joints::JointState;
 use composite::CompositeState;
 pub use composite::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+use display::{BodyDisplayHistory, with_solver_config};
+pub use display::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
+pub(crate) use display::remove_display_binding;
 use polygon::{CachedPolygon, PolygonGeometry};
 pub use polygon::{PolygonColliderDiagnostic2D, PolygonColliderIssue2D};
 pub use report::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, sample_physics_2d};
 pub(crate) use step::step_physics_2d_system;
 pub use step::{ParticleQuerySnapshot2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 
-#[derive(Clone, Copy)]
 struct BodyBinding {
     handle: RigidBodyHandle,
     config: RigidBody2D,
     observed_pose: Pose,
     frozen: Option<FrozenBody>,
+    display: BodyDisplayHistory,
 }
 
 #[derive(Clone, Copy)]
@@ -99,6 +103,8 @@ pub struct PhysicsWorld2D {
     pub(crate) orders: HashMap<Entity, u32>,
     overlaps: Overlaps,
     fixed_steps: u64,
+    display_revision: u64,
+    step_event_capture: Option<Vec<PhysicsStepEvents2D>>,
     replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
     one_way: OneWayState,
@@ -134,6 +140,8 @@ impl Default for PhysicsWorld2D {
             orders: HashMap::new(),
             overlaps: Overlaps::default(),
             fixed_steps: 0,
+            display_revision: 0,
+            step_event_capture: None,
             replaced_colliders: Vec::new(),
             changed_sensors: HashSet::new(),
             one_way: OneWayState::default(),
@@ -160,6 +168,14 @@ impl PhysicsWorld2D {
     pub fn body_is_sleeping(&self, entity: Entity) -> Option<bool> {
         let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
         body.is_dynamic().then(|| body.is_sleeping())
+    }
+
+    /// Set a live body's extra Rapier solver iterations for the current binding.
+    pub fn set_body_additional_solver_iterations(&mut self, entity: Entity, iterations: u16) -> bool {
+        let Some(handle) = self.body_handle(entity) else { return false; };
+        let Some(body) = self.rigid_body_set.get_mut(handle) else { return false; };
+        body.set_additional_solver_iterations(usize::from(iterations));
+        true
     }
 
     /// Whether this pair currently contributes an active solid collision event.
@@ -288,8 +304,9 @@ impl PhysicsWorld2D {
         let config = config.filter(|config| config.enabled);
         if let Some(binding) = self.entity_to_body.get(&entity) {
             if let Some(config) = config.filter(|config| config.kind == binding.config.kind) {
-                let config = config.sanitized();
+                let config = with_solver_config(config, config.sanitized());
                 let binding = self.entity_to_body.get_mut(&entity).unwrap();
+                binding.track_display_config(config);
                 if config != binding.config {
                     update_body(&mut self.rigid_body_set[binding.handle], config, binding.config);
                     if binding.frozen.is_some() { freeze_body(&mut self.rigid_body_set[binding.handle]); }
@@ -299,7 +316,8 @@ impl PhysicsWorld2D {
             }
             self.remove_body_and_colliders(world, entity, events);
         }
-        let config = config?.sanitized();
+        let config = config?;
+        let config = with_solver_config(config, config.sanitized());
         let builder = match config.kind {
             BodyKind::Fixed => RigidBodyBuilder::fixed(),
             BodyKind::Dynamic => RigidBodyBuilder::dynamic(),
@@ -314,7 +332,7 @@ impl PhysicsWorld2D {
             }
         }
         let handle = self.rigid_body_set.insert(body);
-        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None });
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default() });
         self.body_to_entity.insert(handle, entity);
         Some(handle)
     }
@@ -525,7 +543,8 @@ impl PhysicsWorld2D {
         let mut pre_step = HashMap::new();
         let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
             let body = &self.rigid_body_set[binding.handle];
-            (!body.is_fixed() && !body.is_sleeping()).then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
+            (binding.display.writeback_reset || (!body.is_fixed() && !body.is_sleeping()))
+                .then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
         }).collect();
         // The child's inverse parent transform must include its parent's writeback from this step.
         bodies.sort_by_key(|&(depth, entity, _)| (depth, entity.to_bits()));
@@ -572,6 +591,12 @@ fn update_body(body: &mut RigidBody, config: RigidBody2D, previous: RigidBody2D)
 
 fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Pose, dt: Option<f32>) {
     let handle = binding.handle;
+    if dt.is_some() && let Some(target) = binding.display.pending_reset.take() {
+        bodies[handle].set_position(target, true);
+        binding.display.break_on_commit = true;
+        binding.display.writeback_reset = true;
+        return;
+    }
     let externally_moved = pose_changed(binding.observed_pose, pose);
     if let Some(dt) = dt
         && binding.config.kind == BodyKind::KinematicPosition
@@ -587,8 +612,9 @@ fn push_transform(bodies: &mut RigidBodySet, binding: &mut BodyBinding, pose: Po
         if target.translation.is_finite() && target.rotation.angle().is_finite() && pose_changed(*bodies[handle].next_position(), target) {
             bodies[handle].set_next_kinematic_position(target);
         }
-    } else if externally_moved {
+    } else if externally_moved && (*bodies[handle].position() != pose || *bodies[handle].next_position() != pose) {
         bodies[handle].set_position(pose, true);
+        binding.display.break_on_commit = true;
     }
     binding.observed_pose = pose;
 }
