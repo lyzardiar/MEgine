@@ -162,6 +162,8 @@ struct PreviousPayload {
     font_payload: BTreeMap<String, String>,
     #[serde(default)]
     rule_tile_payload: BTreeMap<String, String>,
+    #[serde(default)]
+    audio_mixer_hash: Option<String>,
 }
 
 fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<Vec<PathBuf>, String> {
@@ -174,6 +176,15 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
         ron::from_str(&text).map_err(|err| error(err.to_string()))?
     };
     let mut obsolete = Vec::new();
+    if let Some(hash) = old.audio_mixer_hash.filter(|_| desktop) {
+        let relative = Path::new(me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH);
+        if !stage.join(relative).is_file() && let Some(path) = regular_source(output, relative)? {
+            if hash_payload_file(&path)? != hash {
+                return Err(format!("AudioMixerPackageFileChanged: {}", path.display()));
+            }
+            obsolete.push(path);
+        }
+    }
     let fonts = old.font_payload.into_iter().map(|entry| (entry, false));
     let rules = old.rule_tile_payload.into_iter().filter(|_| desktop).map(|entry| (entry, true));
     for ((path, hash), rule) in fonts.chain(rules) {

@@ -139,6 +139,28 @@ fn args(fixture: &Fixture, output: &Path) -> Vec<String> {
 }
 
 #[test]
+fn web_audio_mixer_is_required_vfs_content_from_preflight() {
+    use me_project::audio_mixer::AudioMixerAsset;
+
+    let fixture = Fixture::new();
+    let relative = "ProjectSettings/AudioMixer.ron";
+    let source = fixture.project.join(relative);
+    let original = format!("// original mixer\n{}\n", ron::to_string(&AudioMixerAsset::builtin_default()).unwrap());
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, &original).unwrap();
+    let output = fixture.stage.path().join("mixer-output");
+    run_with_bindings(&args(&fixture, &output), |_| {
+        fs::write(&source, "(").unwrap();
+        Ok(staged_bindings)
+    }).unwrap();
+    let index: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    let file = index.files.iter().find(|file| file.path == relative).unwrap();
+    assert!(file.required && file.vfs);
+    assert_eq!(file.blake3, blake3::hash(original.as_bytes()).to_hex().as_str());
+    assert_eq!(fs::read(output.join(relative)).unwrap(), original.as_bytes());
+}
+
+#[test]
 fn web_animation_closure_preflight_and_manifest() {
     let fixture = Fixture::new();
     let required = files(REQUIRED);

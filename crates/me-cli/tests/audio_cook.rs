@@ -1,4 +1,5 @@
 use me_asset::{AssetMeta, ImporterKind};
+use me_project::audio_mixer::{AudioMixerAsset, read_mixer_ron};
 use std::{fs, path::{Path, PathBuf}, process::{Command, Output}};
 
 fn cli(command: &str, project: &Path, trailing: &[&str], output: Option<&Path>) -> Output {
@@ -32,6 +33,78 @@ fn cache_files(cache: &Path) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "mcook"))
         .collect()
+}
+
+const MIXER_PATH: &str = "ProjectSettings/AudioMixer.ron";
+
+#[test]
+fn audio_mixer_invalid_config_exits_three_before_cook_or_publish() {
+    let mut cycle = AudioMixerAsset::builtin_default();
+    let group = cycle.groups.iter_mut().find(|group| group.output.is_some()).unwrap();
+    group.output = Some(group.id);
+    let mut future = AudioMixerAsset::builtin_default();
+    future.schema_version += 1;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path().join("project");
+    let mixer = project.join(MIXER_PATH);
+    let source = project.join("assets/Clip.wav");
+    fs::create_dir_all(mixer.parent().unwrap()).unwrap();
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, wav()).unwrap();
+    for (kind, text) in [("syntax", "(".into()), ("route", ron::to_string(&cycle).unwrap()), ("schema", ron::to_string(&future).unwrap())] {
+        fs::write(&mixer, &text).unwrap();
+        for target in ["windows", "web-wasm", "android-apk"] {
+            let output = stage.path().join(format!("{kind}-{target}"));
+            if kind == "syntax" {
+                fs::create_dir(&output).unwrap();
+                fs::write(output.join("previous-package.txt"), "keep me").unwrap();
+            }
+            let result = cli("build", &project, &["--target", target], Some(&output));
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.code(), Some(3), "{kind}/{target}: {stderr}");
+            assert!(stderr.contains("AudioMixerPreflightFailed") && stderr.contains(MIXER_PATH), "{stderr}");
+            assert!(!project.join("Library").exists());
+            assert!(!AssetMeta::sidecar_path(&source).exists());
+            assert_eq!(fs::read_to_string(&mixer).unwrap(), text);
+            if kind == "syntax" {
+                assert_eq!(fs::read_to_string(output.join("previous-package.txt")).unwrap(), "keep me");
+                assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+            } else {
+                assert!(!output.exists());
+            }
+        }
+    }
+    // Development Cook still imports assets even when the project mixer cannot be read.
+    let result = cli("cook", &project, &[], None);
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(AssetMeta::sidecar_path(&source).is_file());
+}
+
+#[test]
+fn audio_mixer_windows_packages_original_text_and_rebuilds_without_it() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path().join("project");
+    let output = stage.path().join("package");
+    let mixer = project.join(MIXER_PATH);
+    let packaged = output.join(MIXER_PATH);
+    let text = format!("// retain author formatting\r\n{}\r\n", ron::to_string(&AudioMixerAsset::builtin_default()).unwrap());
+    fs::create_dir_all(mixer.parent().unwrap()).unwrap();
+    fs::create_dir_all(project.join("assets")).unwrap();
+    fs::write(project.join("assets/Clip.wav"), wav()).unwrap();
+    fs::write(&mixer, &text).unwrap();
+    let result = cli("build", &project, &["--target", "windows"], Some(&output));
+    assert_eq!(result.status.code(), Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(fs::read(&packaged).unwrap(), text.as_bytes());
+    assert_eq!(read_mixer_ron(&output).unwrap().as_deref(), Some(text.as_str()));
+    assert!(!AssetMeta::sidecar_path(&packaged).exists());
+
+    fs::remove_file(&mixer).unwrap();
+    let cook = cli("cook", &project, &["--clean"], None);
+    assert_eq!(cook.status.code(), Some(0), "{}", String::from_utf8_lossy(&cook.stderr));
+    let rebuild = cli("build", &project, &["--target", "windows"], Some(&output));
+    assert_eq!(rebuild.status.code(), Some(0), "{}", String::from_utf8_lossy(&rebuild.stderr));
+    assert_eq!(read_mixer_ron(&output).unwrap(), None);
+    assert!(!mixer.exists());
 }
 
 #[test]

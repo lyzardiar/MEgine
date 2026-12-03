@@ -1,0 +1,245 @@
+use me_base::AssetGuid;
+use me_project::{StagingDir, audio_mixer::*};
+use std::{collections::BTreeMap, fs, path::Path};
+
+#[test]
+fn audio_mixer_shared_contract() {
+    fixed_ids_and_ron();
+    stable_identity();
+    validation_order();
+    depth_and_order();
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    disk_round_trip_and_protection(temp.path());
+}
+
+fn fixed_ids_and_ron() {
+    let mixer = AudioMixerAsset::builtin_default();
+    let expected = [
+        ("Master", "0cc68116-2c59-50ee-8b96-070ba539f7f7", "((12,198,129,22,44,89,80,238,139,150,7,11,165,57,247,247))"),
+        ("Music", "49ae57f7-5537-515f-ab47-8c8c51b067d6", "((73,174,87,247,85,55,81,95,171,71,140,140,81,176,103,214))"),
+        ("Sfx", "178d5335-087e-5da5-a61f-587c81a45185", "((23,141,83,53,8,126,93,165,166,31,88,124,129,164,81,133))"),
+        ("Ui", "123f46ee-dfd5-58d6-ac59-c26b8a051dba", "((18,63,70,238,223,213,88,214,172,89,194,107,138,5,29,186))"),
+    ];
+    for (group, (name, uuid, tuple)) in mixer.groups.iter().zip(expected) {
+        assert_eq!(group.name, name);
+        assert_eq!(group.id.0.to_string(), uuid);
+        assert_eq!(ron::to_string(&group.id).unwrap(), tuple);
+        assert_eq!(group.output, (name != "Master").then_some(MixerGroupId::MASTER));
+        assert_eq!(group.volume, 1.0);
+        assert!(!group.muted);
+    }
+    assert_eq!(mixer.groups.len(), expected.len());
+    assert_eq!(mixer.snapshots.len(), 1);
+    let default = &mixer.snapshots[0];
+    assert_eq!(default.name, "Default");
+    assert_eq!(default.id, mixer.default_snapshot);
+    assert_eq!(default.id.0.to_string(), "4bea1b12-ede6-53d5-a5d5-187055133b90");
+    assert_eq!(ron::to_string(&default.id).unwrap(), "((75,234,27,18,237,230,83,213,165,213,24,112,85,19,59,144))");
+    assert!(default.overrides.is_empty());
+
+    let ron = ron::to_string(&mixer).unwrap();
+    let aliases = ron.replace("schema_version:1,", "").replace("default_snapshot:", "startup_snapshot:").replace("output:", "parent:");
+    let aliases = aliases.replace(",volume:1.0,muted:false", "").replace("scene_load_policy:ResetToStartupSnapshot,", "");
+    assert_eq!(AudioMixerAsset::from_ron(&aliases).unwrap(), mixer);
+
+    let mut configured = mixer;
+    configured.snapshots[0].overrides.insert(MixerGroupId::SFX, MixerGroupOverride { volume: 0.5, muted: None });
+    let stored = ron::to_string(&configured).unwrap();
+    assert!(stored.contains(&format!("overrides:{{{}:(volume:0.5)}}", expected[2].2)));
+    assert_eq!(AudioMixerAsset::from_ron(&stored).unwrap(), configured);
+
+    let binding = MixerGroupRef { id: MixerGroupId::SFX, name_hint: String::new() };
+    assert_eq!(ron::to_string(&binding).unwrap(), format!("(id:{})", expected[2].2));
+    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(&binding).unwrap();
+    assert_eq!(rkyv::from_bytes::<MixerGroupRef, rkyv::rancor::Error>(&archive).unwrap(), binding);
+}
+
+fn stable_identity() {
+    let mut mixer = AudioMixerAsset::builtin_default();
+    let id = MixerGroupId::new_v4().unwrap();
+    let snapshot_id = MixerSnapshotId::new_v4().unwrap();
+    for guid in [id.0, snapshot_id.0] {
+        assert_eq!(guid.as_bytes()[6] >> 4, 4);
+        assert_eq!(guid.as_bytes()[8] >> 6, 2);
+    }
+    mixer.groups.push(group(id, "Weapons", MixerGroupId::SFX));
+    mixer.snapshots.push(MixerSnapshotDef { id: snapshot_id, name: "Combat".into(), overrides: BTreeMap::new() });
+    let reference = MixerGroupRef { id, name_hint: "Weapons".into() };
+    mixer.groups[4].name = "Effects".into();
+    mixer.groups[4].output = Some(MixerGroupId::UI);
+    mixer.snapshots[1].name = "Action".into();
+    let edited = AudioMixerAsset::from_ron(&ron::to_string(&mixer).unwrap()).unwrap();
+    assert_eq!(edited.groups[4].id, id);
+    assert_eq!(edited.snapshots[1].id, snapshot_id);
+    assert_eq!(edited.resolve_group(&reference), id);
+
+    mixer.groups.pop();
+    mixer.snapshots.pop();
+    let replacement = MixerGroupId::new_v4().unwrap();
+    assert_ne!(replacement, id);
+    mixer.groups.push(group(replacement, "Weapons", MixerGroupId::SFX));
+    let replacement_snapshot = MixerSnapshotId::new_v4().unwrap();
+    assert_ne!(replacement_snapshot, snapshot_id);
+    mixer.snapshots.push(MixerSnapshotDef { id: replacement_snapshot, name: "Combat".into(), overrides: BTreeMap::new() });
+    validate_mixer_graph(&mixer).unwrap();
+    assert_eq!(mixer.resolve_group(&reference), MixerGroupId::MASTER);
+    assert_eq!(reference.name_hint, "Weapons");
+}
+
+fn custom_id(n: u8) -> MixerGroupId { MixerGroupId(AssetGuid([n; 16])) }
+
+fn group(id: MixerGroupId, name: &str, parent: MixerGroupId) -> MixerGroupDef {
+    MixerGroupDef { id, name: name.into(), output: Some(parent), volume: 1.0, muted: false }
+}
+
+fn add_chain(mixer: &mut AudioMixerAsset, depth: usize) {
+    let mut parent = MixerGroupId::SFX;
+    for n in 2..=depth as u8 {
+        let id = custom_id(n);
+        mixer.groups.push(group(id, &format!("Chain{n}"), parent));
+        parent = id;
+    }
+}
+
+fn validation_order() {
+    type Gate = (&'static str, fn(&mut AudioMixerAsset));
+    let gates: [Gate; 16] = [
+        ("UnsupportedAudioMixerSchema", |m| m.schema_version = 0),
+        ("InvalidMixerGroupCount", |m| {
+            for i in m.groups.len()..=MAX_MIXER_GROUPS {
+                m.groups.push(group(custom_id(i as u8), &format!("Extra{i}"), MixerGroupId::MASTER));
+            }
+        }),
+        ("InvalidMixerGroupId", |m| m.groups[4].id = m.groups[5].id),
+        ("MissingBuiltinMixerGroup", |m| m.groups[3].id = custom_id(90)),
+        ("InvalidMixerMaster", |m| m.groups[0].name = "Main".into()),
+        ("MissingMixerOutput", |m| m.groups[1].output = None),
+        ("InvalidMixerGroupName", |m| m.groups[1].name = " Music".into()),
+        ("InvalidMixerGroupVolume", |m| m.groups[1].volume = f32::NAN),
+        ("MixerSelfLoop", |m| m.groups[4].output = Some(m.groups[4].id)),
+        ("DanglingOutputTarget", |m| m.groups[1].output = Some(custom_id(100))),
+        ("CycleDetected", |m| {
+            m.groups[4].output = Some(m.groups[5].id);
+            m.groups[5].output = Some(m.groups[4].id);
+        }),
+        ("MixerDepthExceeded", |m| add_chain(m, 9)),
+        ("DuplicateMixerGroupName", |m| m.groups[1].name = "sFx".into()),
+        ("InvalidMixerSnapshotCount", |m| {
+            for i in 1..=MAX_MIXER_SNAPSHOTS as u8 {
+                m.snapshots.push(MixerSnapshotDef { id: MixerSnapshotId(custom_id(i).0), name: format!("Extra{i}"), overrides: BTreeMap::new() });
+            }
+        }),
+        ("InvalidMixerSnapshotName", |m| m.snapshots[0].name = "default".into()),
+        ("UnknownMixerOverrideGroup", |m| {
+            m.snapshots[0].overrides.insert(custom_id(100), MixerGroupOverride { volume: 1.0, muted: None });
+        }),
+    ];
+    let mut base = AudioMixerAsset::builtin_default();
+    base.groups.push(group(custom_id(80), "A", MixerGroupId::MUSIC));
+    base.groups.push(group(custom_id(81), "B", MixerGroupId::MUSIC));
+    for (i, (code, change)) in gates.iter().enumerate() {
+        let mut invalid = base.clone();
+        change(&mut invalid);
+        assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, *code, "gate {}", i + 1);
+        if let Some((_, later)) = gates.get(i + 1) {
+            let mut both = base.clone();
+            later(&mut both);
+            change(&mut both);
+            assert_eq!(validate_mixer_graph(&both).unwrap_err().code, *code, "precedence at gate {}", i + 1);
+        }
+    }
+
+    let mut invalid = base.clone();
+    invalid.groups[4].id = MixerGroupId::default();
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "InvalidMixerGroupId");
+    for name in ["", "weapons/laser", "weapons\\laser", "weapons\nlaser", &"声".repeat(22)] {
+        invalid = base.clone();
+        invalid.groups[4].name = name.into();
+        assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "InvalidMixerGroupName");
+    }
+    invalid = base.clone();
+    invalid.default_snapshot = MixerSnapshotId::default();
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "DanglingDefaultMixerSnapshot");
+    invalid.snapshots.clear();
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "InvalidMixerSnapshotCount");
+    invalid.snapshots.push(MixerSnapshotDef { id: MixerSnapshotId(custom_id(1).0), name: "New".into(), overrides: BTreeMap::new() });
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "MissingDefaultMixerSnapshot");
+    invalid = base.clone();
+    invalid.snapshots.push(MixerSnapshotDef { id: MixerSnapshotId(custom_id(1).0), name: "Default".into(), overrides: BTreeMap::new() });
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "DuplicateMixerSnapshotName");
+    invalid = base;
+    invalid.snapshots[0].overrides.insert(MixerGroupId::MASTER, MixerGroupOverride { volume: f32::INFINITY, muted: Some(true) });
+    assert_eq!(validate_mixer_graph(&invalid).unwrap_err().code, "InvalidMixerOverrideVolume");
+}
+
+fn depth_and_order() {
+    let mut mixer = AudioMixerAsset::builtin_default();
+    add_chain(&mut mixer, 8);
+    mixer.groups.push(group(custom_id(90), "Music", MixerGroupId::SFX));
+    let order = mixer.topological_order().unwrap();
+    assert_eq!(order[0], MixerGroupId::MASTER);
+    assert_eq!(order.last(), Some(&custom_id(8)));
+    for (position, id) in order.iter().enumerate() {
+        let node = mixer.groups.iter().find(|g| &g.id == id).unwrap();
+        if let Some(parent) = node.output { assert!(order[..position].contains(&parent)); }
+    }
+    mixer.groups.reverse();
+    assert_eq!(mixer.topological_order().unwrap(), order);
+}
+
+fn disk_round_trip_and_protection(project: &Path) {
+    let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    assert!(read_mixer_ron(project).unwrap().is_none());
+    let state = AudioMixerAsset::load_state(project);
+    assert!(matches!(state, AudioMixerLoadState::Legacy));
+    let (mut mixer, diagnostic) = state.for_runtime();
+    assert_eq!(mixer, AudioMixerAsset::builtin_default());
+    assert!(diagnostic.is_none());
+    assert_eq!(fs::read_dir(project).unwrap().count(), 0);
+
+    mixer.save(project).unwrap();
+    let first = read_mixer_ron(project).unwrap().unwrap();
+    assert_eq!(AudioMixerAsset::from_ron(&first).unwrap(), mixer);
+    mixer.groups[1].volume = 0.25;
+    mixer.save(project).unwrap();
+    let second = read_mixer_ron(project).unwrap().unwrap();
+    assert_ne!(first, second);
+    assert_eq!(AudioMixerAsset::from_ron(&second).unwrap(), mixer);
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    let exact = format!("\u{feff}// Retain authored formatting\r\n{second}\r\n");
+    fs::write(&path, &exact).unwrap();
+    assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
+    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(asset) if asset == mixer));
+    assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
+
+    let mut cyclic = mixer.clone();
+    cyclic.groups[1].output = Some(MixerGroupId::SFX);
+    cyclic.groups[2].output = Some(MixerGroupId::MUSIC);
+    let cycle = ron::to_string(&cyclic).unwrap();
+    let invalid_sources: [(&[u8], &str, Option<u32>); 5] = [
+        (b"(groups: [", "InvalidAudioMixerRon", None),
+        (b"\xff", "InvalidAudioMixerRon", None),
+        (cycle.as_bytes(), "CycleDetected", None),
+        (b"(schema_version: 0, groups: [])", "UnsupportedAudioMixerSchema", None),
+        (b"(groups: FutureGroups(1, 2), schema_version: 42)", "UnsupportedAudioMixerSchema", Some(42)),
+    ];
+    for (bytes, code, version) in invalid_sources {
+        fs::write(&path, bytes).unwrap();
+        let state = AudioMixerAsset::load_state(project);
+        match (&state, version) {
+            (AudioMixerLoadState::BlockedNewerSchema { version: actual, .. }, Some(expected)) => assert_eq!(*actual, expected),
+            (AudioMixerLoadState::BlockedCorruptFile(_), None) => {}
+            _ => panic!("unexpected disk state {state:?}"),
+        }
+        let (fallback, diagnostic) = state.for_runtime();
+        assert_eq!(fallback, AudioMixerAsset::builtin_default());
+        let (packed_fallback, packed_diagnostic) = AudioMixerAsset::load_state_from_ron(&path, bytes).for_runtime();
+        assert_eq!(packed_fallback, fallback);
+        for error in [diagnostic.unwrap(), packed_diagnostic.unwrap(), read_mixer_ron(project).unwrap_err(), mixer.save(project).unwrap_err()] {
+            assert_eq!(error.code, code);
+            assert_eq!(error.path.as_deref(), Some(path.as_path()));
+        }
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}
