@@ -31,6 +31,7 @@ mod physics_2d_mvp_report;
 mod rigidbody_2d_interpolation_report;
 mod composite_collider_replay;
 mod particle_noise_replay;
+mod particles_3d_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod trail_evidence;

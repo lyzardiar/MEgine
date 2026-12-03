@@ -75,7 +75,7 @@ fn child_frame(simulation: &ParticleSimulation2D, key: u64) -> ChildFrame {
 }
 
 fn preview_child(state: &EditorState) -> ChildFrame {
-    child_frame(&state.particle_preview.completed.as_ref().unwrap().simulation, 1)
+    child_frame(state.particle_preview.completed.as_ref().unwrap().simulation.two_d().unwrap(), 1)
 }
 
 fn scene_pixels(compositor: &mut EditorCompositor, target: &OffscreenCaptureTarget, gpu: &GpuDevice, state: &mut EditorState, app: &mut App) -> blake3::Hash {
@@ -189,13 +189,13 @@ fn scene_subemitters_actual_seeds_and_target_changes_invalidate_scrub() {
     state.particle_preview.step(no_seed);
     let f2 = preview_child(&state);
     assert_eq!((state.particle_preview.seed(), f2.seed), (Some(11), 37));
-    assert_eq!(state.particle_preview.completed.as_ref().unwrap().simulation.actual_seed(2), Some(77));
+    assert_eq!(state.particle_preview.completed.as_ref().unwrap().simulation.two_d().unwrap().actual_seed(2), Some(77));
     scrub(&mut state, &mut app, now, 1);
     scrub(&mut state, &mut app, now, 2);
     assert_eq!(preview_child(&state), f2);
     state.particle_preview.restart();
     assert_eq!(preview_child(&state).seed, 37);
-    assert_eq!(state.particle_preview.completed.as_ref().unwrap().simulation.actual_seed(2), Some(77));
+    assert_eq!(state.particle_preview.completed.as_ref().unwrap().simulation.two_d().unwrap().actual_seed(2), Some(77));
 
     for change in ["config", "pose", "identity"] {
         state.particle_preview.seek(2, || 7);
@@ -212,7 +212,7 @@ fn scene_subemitters_actual_seeds_and_target_changes_invalidate_scrub() {
     }
     state.particle_preview.step(|| 7);
     state.particle_preview.step(no_seed);
-    let sim = &state.particle_preview.completed.as_ref().unwrap().simulation;
+    let sim = state.particle_preview.completed.as_ref().unwrap().simulation.two_d().unwrap();
     assert_eq!(sim.sub_emitter_step().rejected(me_vfx::ParticleSubEmitterRejection2D::SubEmitterTargetMissing), 1);
     assert_eq!(sim.sub_emitter_step().alive, 0);
     app.world.entity_mut(other).insert(SceneRecordId(CHILD));
@@ -231,7 +231,7 @@ fn scene_subemitters_actual_seeds_and_target_changes_invalidate_scrub() {
     sync(&mut state, &mut app, now);
     assert_eq!(state.particle_preview.frame(), 1);
     state.particle_preview.step(no_seed);
-    let sim = &state.particle_preview.completed.as_ref().unwrap().simulation;
+    let sim = state.particle_preview.completed.as_ref().unwrap().simulation.two_d().unwrap();
     assert_eq!(sim.sub_emitter_step().rejected(me_vfx::ParticleSubEmitterRejection2D::SubEmitterTargetIneligible), 1);
 }
 
@@ -258,7 +258,7 @@ fn scene_subemitters_capture_child_colliders_and_finish_after_the_child_tail() {
     let preview = &mut state.particle_preview;
     preview.step(no_seed);
     preview.step(no_seed);
-    let sim = &preview.completed.as_ref().unwrap().simulation;
+    let sim = preview.completed.as_ref().unwrap().simulation.two_d().unwrap();
     assert!(!sim.is_playing(scene::EMITTER));
     assert_eq!((preview.playback(), sim.sub_emitter_step().alive), (Playback::Paused, 1));
     preview.step(no_seed);

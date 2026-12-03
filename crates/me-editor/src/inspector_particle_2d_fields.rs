@@ -246,7 +246,7 @@ fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Is
 }
 
 impl Curve {
-    pub(super) fn assign(&mut self, fields: &BTreeMap<String, String>) -> Result<(), Issue> {
+    pub(crate) fn assign(&mut self, fields: &BTreeMap<String, String>) -> Result<(), Issue> {
         let Some(key) = self.selected else { return Ok(()); };
         for (field, raw) in fields {
             let value = parse_f32(field, raw)?;

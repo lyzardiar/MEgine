@@ -380,6 +380,7 @@ pub struct ExtractedScene {
     pub trails_2d: Vec<crate::trail_2d::ExtractedTrail2D>,
     pub sorting_groups_2d: crate::SortingGroups2D,
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
+    pub particle_draws_3d: crate::particle_3d_frame::ParticleDrawFrame3D,
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
     /// CPU pose candidates. Submission packs resident draws against the device limit.
@@ -394,12 +395,15 @@ impl Default for ExtractedScene {
             dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
             trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
+            particle_draws_3d: Default::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
         }
     }
 }
 
 impl ExtractedScene {
+    pub(crate) fn has_3d_draws(&self) -> bool { !self.draws.is_empty() || !self.particle_draws_3d.is_empty() }
+
     /// Standalone 3D PBR Material Preview Sphere scene for the Inspector `Preview` viewport.
     pub fn material_preview(mr: Option<MeshRenderer>, aspect: f32) -> Self {
         Self::interactive_preview(1, mr, 0.0, 0.18, 1.0, 0.5, Vec3::ZERO, DebugViewMode::Lit, aspect)
@@ -491,6 +495,7 @@ impl ExtractedScene {
             sprite_mask_receivers: Default::default(),
             trails_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(),
+            particle_draws_3d: Default::default(),
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
@@ -683,5 +688,6 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
         out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
     }
     out.particle_draws_2d = Default::default();
+    out.particle_draws_3d = Default::default();
     lighting.extract(&mut out.lighting_2d, hierarchy, display);
 }

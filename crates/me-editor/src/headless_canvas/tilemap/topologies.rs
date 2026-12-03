@@ -1,7 +1,9 @@
 //! Isometric input and Editor Game evidence for the shared candidate.
 
 mod frames;
+mod slope;
 mod spatial;
+mod tall_brush;
 mod ui;
 
 use super::{Replay, VerifyResult, DIMS, copy_fixture};
@@ -16,6 +18,15 @@ const SCENE: &str = "assets/tilemap-topologies/scenes/Isometric.mscene.ron";
 const RED: &str = "assets/tilemap-topologies/Tiles/IsoRed.tile.ron";
 
 pub(in crate::headless_canvas) fn verify(output: &Path, args: &[String]) -> VerifyResult {
+    let stages = match args.iter().position(|arg| arg == "--tilemap-topologies-probe") {
+        None => &["A1", "Scene", "UI", "Tall Brush", "Table B", "Editor Game"][..],
+        Some(index) => match args.get(index + 1).map(String::as_str) {
+            Some("ui") => &["UI"],
+            Some("slope") => &["SlopeBall"],
+            Some("tall-brush") => &["Tall Brush"],
+            _ => return Err("--tilemap-topologies-probe expects ui, slope or tall-brush".into()),
+        },
+    };
     let fixture = match args.iter().position(|arg| arg == "--tilemap-topologies-fixture") {
         Some(index) => PathBuf::from(args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected fixture pack directory")?),
         None => std::env::current_dir()?.join(PACK),
@@ -34,9 +45,12 @@ pub(in crate::headless_canvas) fn verify(output: &Path, args: &[String]) -> Veri
         ("A1", spatial::a1 as fn(&mut Replay, &mut Value) -> VerifyResult),
         ("Scene", spatial::scene),
         ("UI", ui::controls),
+        ("Tall Brush", tall_brush::verify),
         ("Table B", table_b),
         ("Editor Game", frames::capture),
+        ("SlopeBall", slope::verify),
     ] {
+        if !stages.contains(&id) { continue; }
         if let Err(error) = replay.case(id, |replay| run(replay, &mut report)) {
             eprintln!("{error}");
             failures.push(error.to_string());

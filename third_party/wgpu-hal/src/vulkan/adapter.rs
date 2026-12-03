@@ -2394,6 +2394,8 @@ impl super::Instance {
             && info.driver == "gfxstream"
             && info.name.contains("SwiftShader");
         let private_caps = super::PrivateCapabilities {
+            // gfxstream SwiftShader can copy stale host-visible staging bytes on startup.
+            inline_staging: gfxstream_swiftshader,
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
             // Timeline waits below the completed counter can time out on this adapter.

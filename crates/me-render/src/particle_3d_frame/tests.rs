@@ -1,0 +1,72 @@
+use super::*;
+use crate::extract::CameraProjection;
+
+fn particle(center: Vec3, size: f32, hierarchy_order: u32, ordinal: u64) -> ParticleQuad3D {
+    ParticleQuad3D { center, size, hierarchy_order, ordinal, color: [1.0; 4], sprite: SpriteTexture::default(), blend: ParticleBlendMode::Alpha }
+}
+
+#[test]
+fn billboard_axes_follow_perspective_ortho_and_roll() {
+    let position = Vec3::new(2.0, 3.0, 4.0);
+    let forward = Vec3::new(1.0, -1.0, -1.0).normalize();
+    let up = Vec3::Y;
+    let right = forward.cross(up).normalize();
+    let center = position + forward * 3.0;
+    let frame = ParticleDrawFrame3D { quads: Arc::from([particle(center, 1.0, 0, 0)]), ..Default::default() };
+    for camera in [
+        ExtractedCamera::from_pose_perspective(position, forward, up, 60.0, 1.0, 0.1, 20.0),
+        ExtractedCamera::from_pose_perspective(position, forward, right, 60.0, 1.0, 0.1, 20.0),
+        ExtractedCamera::from_pose_ortho(position, forward, up, 2.0, 1.0),
+    ] {
+        let vp = camera.proj * camera.view;
+        let visible = frame.sorted(camera.view, vp);
+        assert_eq!(frame.submitted_quads(&camera), 1);
+        let quad = &visible[0];
+        assert!((quad.depth - 3.0).abs() < 1e-5);
+        let ndc = |p: Vec4| p.truncate() / p.w;
+        let top_left = ndc(quad.origin);
+        let bottom_right = ndc(quad.origin + quad.right + quad.down);
+        assert!(top_left.x < 0.0 && top_left.y > 0.0 && bottom_right.x > 0.0 && bottom_right.y < 0.0);
+        assert!((top_left.x.abs() - top_left.y.abs()).abs() < 1e-5);
+        let world_right = (vp.inverse() * quad.right).truncate().normalize();
+        let expected = if camera.projection == CameraProjection::Perspective && camera.view.row(1).truncate().dot(up).abs() < 1e-5 {
+            forward.cross(right).normalize()
+        } else { right };
+        assert!(world_right.abs_diff_eq(expected, 1e-5));
+    }
+}
+
+#[test]
+fn counts_exact_homogeneous_clipping_including_oblique_near_intersection() {
+    let mut camera = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 90.0, 1.0, 1.0, 20.0);
+    // Tilt the near plane so the billboard crosses it while its center is outside.
+    camera.proj.x_axis.z = 0.75;
+    let frame = ParticleDrawFrame3D {
+        quads: Arc::from([
+            particle(Vec3::new(0.0, 0.0, -0.9), 0.6, 0, 0),
+            particle(Vec3::new(0.0, 0.0, -0.5), 0.6, 1, 0),
+            particle(Vec3::new(-1.2, 0.0, -1.1), 0.4, 2, 0),
+            particle(Vec3::new(0.0, 0.0, 1.0), 3.0, 3, 0),
+        ]),
+        ..Default::default()
+    };
+    assert_eq!(frame.submitted_quads(&camera), 1);
+    let visible = frame.sorted(camera.view, camera.proj * camera.view);
+    assert_eq!(visible.iter().map(|v| v.quad.hierarchy_order).collect::<Vec<_>>(), [0]);
+    // Survives with every original corner outside.
+    let origin = Vec4::new(-2.0, 2.0, 0.5, 1.0);
+    assert!(intersects_clip(origin, Vec4::X * 4.0, -Vec4::Y * 4.0));
+    // Each plane overlaps individually, while no polygon area survives all planes.
+    assert!(!intersects_clip(origin, Vec4::new(3.0, 0.0, 0.0, 0.0), Vec4::new(0.0, -3.0, -2.0, 0.0)));
+}
+
+#[test]
+fn viewport_count_uses_the_effective_orthographic_aspect() {
+    let camera = ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.0, 1.0);
+    let scene = crate::ExtractedScene { camera, particle_draws_3d: ParticleDrawFrame3D {
+        quads: Arc::from([particle(Vec3::new(1.75, 0.0, -2.0), 0.3, 0, 0)]), ..Default::default()
+    }, ..Default::default() };
+    assert_eq!(scene.particle_draws_3d.submitted_quads(&camera), 1);
+    let narrow = scene.frame_camera([32, 64], 4096).unwrap();
+    assert_eq!(scene.particle_draws_3d.submitted_quads_for_frame(&narrow), 0);
+}

@@ -4,7 +4,7 @@
 use crate::compositor::EditorCompositor;
 use crate::state::{CompKind, DockDragPreview, EditorState};
 use crate::theme_ext::build_ide_theme;
-use crate::{build_editor_app, build_viewport_scene, collect_active_views, gpu_label, overlay_cfg, state, workspace};
+use crate::{build_editor_app, build_viewport_scene, gpu_label, overlay_cfg, state, workspace};
 use me_agent::{AgentHost, AgentRunState};
 use me_app::{App, CorePlugin};
 use me_base::Vec3;
@@ -376,8 +376,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let mut needs_stats = editor_state.game_show_stats;
     let (tree, paint, view_count, game_stats) = loop {
         let (mut tree, mut paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
-        let (mut s0, s1, mut s2) = collect_active_views(&mut app, &editor_state, &paint);
-        compositor.prepare_canvas(&mut app, &mut editor_state, &paint, &mut s0, &mut s2);
+        let (s0, s1, s2) = compositor.prepare_viewports(&mut app, &mut editor_state, &paint);
         let ov = overlay_cfg(&app, &editor_state);
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
