@@ -1,5 +1,6 @@
 //! Frozen MSCENE25 layout from 31ee149.
 
+use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
@@ -64,7 +65,7 @@ struct EntityAudioV25 {
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
     sprite_skin_2d: Option<SerializedSpriteSkin2D>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -86,7 +87,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
     let encoded = rkyv::to_bytes::<Error>(&scene).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 audio layout".into())); }
     Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(),
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
@@ -149,7 +150,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
             collider_3d: None,
             fixed_joint_3d: None,
             hinge_joint_3d: None,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: None,

@@ -1,8 +1,9 @@
 use super::*;
 use crate::transaction::{NOOP_TRANSACTION_ID, SceneOp, TransactionBatch, TransactionLog};
 use me_asset::{AssetMeta, AudioAssetIndex, AudioClipHeader, AudioLoadType, AudioPayloadCompression, AudioPayloadEncoding, AudioSourceFormat, ImporterKind};
-use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource, VoiceParams};
+use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource, MixerGroupRef, VoiceParams};
 use me_base::AssetGuid;
+use me_project::audio_mixer::{AudioMixerAsset, MixerGroupId, MixerSnapshotId};
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -37,7 +38,7 @@ fn audio_scene_authoring_and_restore_contract() {
     let original = SerializedAudioSource {
         clip: AudioClipRef::Asset { guid, path: "assets/missing.ogg".into() }, bus: AudioBus::Music, volume: 0.375,
         pitch: 1.25, looping: true, loop_region: Some([600, 1_200]), priority: 93,
-        play_on_awake: true, spatial: false, min_distance: 2.0, max_distance: 75.0,
+        play_on_awake: true, spatial: false, min_distance: 2.0, max_distance: 75.0, output_group: None,
     };
     assert!(ron::from_str::<SerializedAudioSource>("()").unwrap().play_on_awake);
     assert!(!AudioSource::default().play_on_awake);
@@ -81,6 +82,86 @@ fn audio_scene_authoring_and_restore_contract() {
     exercise_history(&mut world, entity, &original);
     exercise_switch(&mut world, stable_id, &original, &files);
     println!("MSCENE22/23/24 preserved, author round-trip and history verified, switch voices/streams/files (3/2/2) -> (0/0/0)");
+}
+
+#[test]
+fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
+    let files = AudioArtifacts::named("mixer-archive");
+    let older = SerializedAudioSource {
+        clip: AudioClipRef::Asset { guid: AssetGuid::from_hash(b"v51-clip"), path: "assets/room.ogg".into() },
+        bus: AudioBus::Music, volume: 0.375, pitch: 1.25, looping: true, loop_region: Some([11, 29]), priority: 93,
+        play_on_awake: false, spatial: true, min_distance: 2.0, max_distance: 75.0, output_group: None,
+    };
+    let legacy_ron = ron::from_str::<SerializedAudioSource>("(bus: Bgm)").unwrap();
+    assert_eq!(legacy_ron.bus, AudioBus::Music);
+    assert!(legacy_ron.output_group.is_none());
+    assert_eq!(AudioSource::default().bus, AudioBus::Sfx);
+    assert!(AudioSource::default().output_group.is_none());
+
+    let v51 = legacy::encode_v51_audio_for_test(older.clone());
+    let v51_path = files.0.join("legacy.mscene.bin");
+    fs::write(&v51_path, &v51).unwrap();
+    let legacy_mtime = fs::metadata(&v51_path).unwrap().modified().unwrap();
+    let mut scene = load_scene_bin(&v51_path).unwrap();
+    assert_eq!(scene.schema_version, 52);
+    assert!(scene.audio_startup_snapshot.is_none());
+    assert_eq!(scene.entities[0].audio_source.as_ref(), Some(&older));
+    assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener));
+    assert!(scene.entities[0].sorting_group.is_some());
+    assert!(scene.entities[1].audio_source.is_none());
+    let v49 = binary::decode_scene_bin(&legacy::encode_v49_for_test(scene.clone())).unwrap();
+    assert_eq!(v49, scene);
+
+    let resolved = MixerGroupRef { id: MixerGroupId::MUSIC, name_hint: "Previous".into() };
+    let orphan = MixerGroupRef { id: MixerGroupId(AssetGuid::from_hash(b"deleted-mixer-group")), name_hint: "Renamed".into() };
+    scene.entities[0].audio_source.as_mut().unwrap().output_group = Some(resolved);
+    scene.entities[1].audio_source = Some(SerializedAudioSource { output_group: Some(orphan.clone()), ..Default::default() });
+    let fallback = AudioMixerAsset::builtin_default();
+    assert_eq!(fallback.resolve_group(&orphan), MixerGroupId::MASTER);
+    let mut authored = fallback.clone();
+    authored.groups.iter_mut().find(|group| group.id == MixerGroupId::MUSIC).unwrap().name = "Renamed".into();
+    assert_eq!(scene.refresh_audio_group_name_hints(&authored), 1);
+    assert_eq!(scene.refresh_audio_group_name_hints(&authored), 0);
+    let refreshed = scene.entities[0].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
+    assert_eq!((refreshed.id, refreshed.name_hint.as_str()), (MixerGroupId::MUSIC, "Renamed"));
+    assert_eq!(scene.entities[1].audio_source.as_ref().unwrap().output_group.as_ref(), Some(&orphan));
+
+    let snapshot = MixerSnapshotId(AssetGuid::from_hash(b"authored-startup-snapshot"));
+    scene.audio_startup_snapshot = Some(snapshot);
+    let bin_path = files.0.join("routed.mscene.bin");
+    let ron_path = files.0.join("routed.mscene.ron");
+    save_scene_bin(&bin_path, &scene).unwrap();
+    save_scene_ron(&ron_path, &scene).unwrap();
+    let bin = fs::read(&bin_path).unwrap();
+    let ron = fs::read(&ron_path).unwrap();
+    assert!(bin.starts_with(b"MSCENE52"));
+    assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
+    let reopened = load_scene_ron(&ron_path).unwrap();
+    assert_eq!(reopened, scene);
+
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &reopened).unwrap();
+    assert_eq!(world.get_resource::<crate::SceneStartupSnapshot>().unwrap().0, snapshot);
+    let entity = ids[&2];
+    let original = scene.entities[1].audio_source.as_ref().unwrap();
+    assert_eq!(SerializedAudioSource::from(world.get::<AudioSource>(entity).unwrap()), *original);
+    let mut history = TransactionLog::default();
+    let changed = SerializedAudioSource { output_group: None, ..original.clone() };
+    let op = SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value: Some(changed.clone()) };
+    assert_ne!(history.apply(&mut world, TransactionBatch { label: "Clear output group".into(), ops: vec![op] }).unwrap().0, NOOP_TRANSACTION_ID);
+    assert_eq!(SerializedAudioSource::from(world.get::<AudioSource>(entity).unwrap()), changed);
+    history.undo(&mut world).unwrap();
+    assert_eq!(SerializedAudioSource::from(world.get::<AudioSource>(entity).unwrap()), *original);
+    assert_eq!(capture_scene_document(&mut world, "Recaptured").audio_startup_snapshot, Some(snapshot));
+    try_restore_scene_snapshot(&mut world, &v49).unwrap();
+    assert!(world.get_resource::<crate::SceneStartupSnapshot>().is_none());
+
+    assert_eq!(fs::read(&v51_path).unwrap(), v51);
+    assert_eq!(fs::metadata(&v51_path).unwrap().modified().unwrap(), legacy_mtime);
+    assert_eq!(fs::read(&bin_path).unwrap(), bin);
+    assert_eq!(fs::read(&ron_path).unwrap(), ron);
+    let names: std::collections::BTreeSet<_> = fs::read_dir(&files.0).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(names, ["assets", "legacy.mscene.bin", "routed.mscene.bin", "routed.mscene.ron"].map(String::from).into());
 }
 
 fn exercise_history(world: &mut World, entity: Entity, original: &SerializedAudioSource) {
@@ -179,8 +260,12 @@ struct AudioArtifacts(PathBuf);
 
 impl AudioArtifacts {
     fn new() -> Self {
+        Self::named("authoring")
+    }
+
+    fn named(case: &str) -> Self {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts")
-            .join(format!("scene-audio-test-{}", std::process::id()));
+            .join(format!("scene-audio-test-{case}-{}", std::process::id()));
         fs::create_dir_all(path.join("assets")).unwrap();
         Self(path)
     }
@@ -197,7 +282,9 @@ impl AudioArtifacts {
 
 impl Drop for AudioArtifacts {
     fn drop(&mut self) {
-        for name in ["audio.mscene.ron", "audio.mscene.bin", "stream.pcm"] { let _ = fs::remove_file(self.0.join(name)); }
+        for name in ["audio.mscene.ron", "audio.mscene.bin", "stream.pcm", "legacy.mscene.bin", "routed.mscene.bin", "routed.mscene.ron"] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
         for name in ["missing.ogg", "renamed.wav"] {
             let path = self.0.join("assets").join(name);
             let _ = fs::remove_file(AssetMeta::sidecar_path(&path));
