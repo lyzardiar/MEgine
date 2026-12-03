@@ -7014,6 +7014,14 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 主工作区证据 `tmp/docs-artifacts/testing-batches/camera-stack-2d/subtask_85f507a2/me-render.log` 的 SHA-256 为 `9f14cccf987a8ff0575ebb2e91a54c1bd6cbd870a284fea494c0ab31cca22ac4`。同目录 `verify-managed.ps1` 复用共享 `target/` 在受管队列内执行定向命令。
 - 集成批次需接入 Editor／Player 主屏与输入归属、场景往返，并在同一 Release 候选复验 CS-01～09。重点核对宿主在 Resize、零尺寸和成员恢复后共同更新计划与输入，以及辅助生产前序和 Base 回退时的画布筛选。
 
+### 多边形 Collider2D · Windows Release 固定候选（`task_5c14ac13`）
+
+候选源码 `2b682224a2ec3b7ae6d1383350b65f2d17270dbb`，构建前后工作树干净。使用受管共享缓存执行 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics`，Windows x64 MSVC Release 构建退出 0，双端角色标识通过。候选、指纹及两档离屏证据由本机共享目录 `G:/work/github/MEgine/tmp/docs-artifacts/polygon-collider-2d/task_5c14ac13/2b68222/` 发布。该验收登记计为 0 个新功能任务。
+
+后台复跑入口为 `crew-build -- python scripts/verify-polygon-collider-2d.py --editor <候选 Editor.exe> --player <候选 Player.exe>`。两档 Editor（1280×720、880×640）各通过六项真实 Scene 输入回放并生成 21 张抓帧，涵盖 PC-03 修复、PC-06 顶点事务及 PC-07 重开与 Play／Pause／Stop。Player F0 成功加载 Editor 保存场景及两种 PC-08 旧档。Player 接缝位置抽样在 F105 到 F106 横跨 x=2，F210 位置为 (3.749986, 2.149929)。首轮通用抓帧的参数组合被拒绝，使用 `--headless-capture` 的补跑已通过，上述 Player 结果见 `run-17105250/player-retry/receipt.json`。
+
+Player 专用多边形验收入口返回未知参数。F0 加载与位置抽样仍缺射线 TOI、字段、法线和逐步事件等门禁证据。PC-01～08 整单暂未签收，跨包与既有物理回归及双端分项复核由本单续记。
+
 ## Prefab 变体固定 Release 双端验收（`task_1437de99`）
 
 复用 `9ee3cddf3a440594317556999901b4bf954d61a3` 同次构建的 Windows x64 MSVC Release Editor／Player／CLI，源码树 `c91edcc92874e56fd0ee6561010f13a2ad8654fc`。构建前后工作树干净，Rust／Cargo 1.100.1、锁定离线、ThinLTO、16 codegen units。候选清单 SHA-256 为 `65a6fbafc4caf079376a7de56c8c0b388081135fae3e5f94c176e938aca04eb0`。复算三个程序、构建日志及回放证据，均与清单一致。[候选清单](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/release-9ee3cdd/candidate.json)
