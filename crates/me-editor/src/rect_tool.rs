@@ -539,7 +539,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if let Some(group) = group { projected.draw_group(tree, parent, &app.world, group, &mut occupied); }
         let color = if group.is_some() || driver.is_some() || !missing_sprite(app, state, entity) { pk::RECT_OUTLINE } else { pk::ERR };
         let quad = projected.quad(node.local_rect);
-        if !state.scene_is_2d || app.world.get::<me_scene::RectMask2D>(entity).is_none() { outline(tree, parent, viewport, quad, color, false); }
+        if app.world.get::<me_scene::RectMask2D>(entity).is_none() { outline(tree, parent, viewport, quad, color, false); }
         if let Some(group) = group_feedback {
             let top_left = quad.into_iter().flatten().reduce(Vec2::min);
             if let Some(p) = top_left { crate::inspector_canvas_group::scene_tag(tree, parent, &group, p.to_array(), viewport); }
@@ -551,8 +551,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
         return;
     }
-    if !state.scene_is_2d { return; }
     crate::canvas_clip_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
+    if !state.scene_is_2d { return; }
     let Some((area, _)) = sprite_rect(app, state, entity, viewport) else { return };
     decorate(tree, parent, [area.x, area.y, area.width.max(1.0), area.height.max(1.0)], if missing_sprite(app, state, entity) { pk::ERR } else { pk::RECT_OUTLINE }, true);
     for (x, y) in HANDLES {
