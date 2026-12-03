@@ -197,3 +197,11 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 旧 Release 证据独立复审：`python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor` 退出 0；12 对、24 张原图，26 条轨迹运行，每象限至少 10 个线框像素。报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，轨迹 SHA-256 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`。这些只证明旧候选 RI-06，不覆盖新候选新增探针。
 
 仍需在队列可用时冻结同源 Release Editor／Player／CLI、记录指纹并重跑 RI-06、Player Cook 物理与跟随相机跨包回放、Play 独立与复合回退线框像素；然后交 `task_2f63ff5f`。复合回退入口：`me-editor --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_f5178fa2-new --composite-collider-play-scene-only`。Player 物理入口：`me-player --nographics --project <Cook目录> --physics-2d-mvp-report <报告JSON>`。RI-08 旧档和保存件跨包缺口仍按先前记录处理，不能判完整通过。
+
+## 2026-12-03 集成候选再复核（1fb018dc）
+
+- 当前集成提交 `1fb018dc624282211adac8efaeadd63c6cfcc402`，本地及远端 `rewrite/v2` 均为 `a4148ece3fd18ea07ae6779a36eb61e95a029707`；前置 `5b33c9e`、`6d6f177` 均为当前提交祖先。工作树最初干净。
+- 检索 `G:/work/github/MEgine/tmp/shared-release-candidates/*/candidate.json`，没有候选在 `Cargo.toml`、`Cargo.lock`、`crates`、`assets`、`.cargo` 的输入与当前提交一致。`7fa61fc` 有锁文件、Editor Play 探针及 Player 物理探针等差异，不能用作当前候选。
+- `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player -p me-cli` 在受管队列等待锁超过六分钟，未开始编译；停止等待后退出 1。没有新构建、候选指纹或新回放结果。复现需在队列释放后执行上述命令并冻结同源产物。
+- `python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor` 退出 0：12 对、24 张图，26 条轨迹，每象限最少 10 像素；报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，轨迹 SHA-256 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`。`git diff --name-only 7c1ab50 HEAD -- assets/rigidbody-2d-interpolation` 无差异。该审计仅证明旧候选，不证明新增探针。
+- 未完成：新候选同源构建和 Cook，RI-06 新图与 Play 独立／复合回退线框像素、Player 2D 物理及相机跨包回放、RI-08 旧档及保存件完整真值。不能签收 RI-01～08 全通过，也不能交付视觉签收。已有 7c1ab50 Cook、轨迹和回归证据见上文；仅在核对相应源码和夹具差异后复用。
