@@ -74,6 +74,22 @@ fn tiled_tail_uses_the_whole_block_and_sliced_reuses_draw_fallback() {
 }
 
 #[test]
+fn source_alpha_clamps_sliced_blocks_and_keeps_the_full_tiled_tail_block() {
+    let sampler = sampler(&[255, 0, 128, 255, 0].repeat(5), [5; 2], [0, 0, 5, 5], QuadFilter::Linear);
+    let outer = UiRect { x: 0.0, y: 0.0, width: 9.5, height: 5.0 };
+    let build = |mode| canvas_mask_geometry(outer, mode, [5; 2], [1.0; 4], [1.0; 2], false, false);
+    let sliced = build(SpriteDrawMode::Sliced);
+    let point = [1.0, 2.5];
+    let center = sliced.quads.iter().find(|quad| sampler.observe_quad(point, quad).is_some()).unwrap();
+    assert_eq!(sampler.observe_quad(point, center).unwrap().alpha, 0.5);
+    assert_eq!(sampler.observe_sliced_quad(point, center).unwrap().alpha, 0.0);
+
+    let tiled = build(SpriteDrawMode::Tiled);
+    assert_eq!(sampler.alpha_at([3.875, 2.5], &tiled.quads), 1.0);
+    assert!((sampler.alpha_at([8.375, 2.5], &tiled.quads) - 112.0 / 255.0).abs() < 1e-6);
+}
+
+#[test]
 fn cutoff_is_inclusive_for_positive_alpha_and_normalizes_invalid_values() {
     for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(effective_alpha_cutoff(invalid), DEFAULT_ALPHA_CUTOFF);
