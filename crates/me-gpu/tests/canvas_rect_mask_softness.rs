@@ -111,6 +111,18 @@ fn rect_mask_softness_zero_axes_padding_and_nested_clips() {
     let siblings = capture.draw(&halves);
     capture.gray(&siblings, &[(44, 54, 188), (44, 59, 0), (44, 64, 188)]);
 
+    // These three projected draws share a run. The final hard draw must restore the original bindings.
+    let hard_color = |rect, color| OrderedPrimitive::Projected(ProjectedQuad::new(solid(rect, color), Mat4::IDENTITY, projection, &hard, None).unwrap());
+    let mixed = capture.draw(&[
+        hard_color([44.0, 54.0, 1.0, 2.0], [1.0, 0.0, 0.0, 1.0]),
+        project(&[(RECT, [9, 0])]),
+        hard_color([44.0, 55.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]),
+    ]);
+    let over_red = pixel(&mixed, 320, 44, 54);
+    let [r, g, b, a] = over_red;
+    assert!(r == 255 && g.abs_diff(188) <= 1 && b.abs_diff(188) <= 1 && a == 255, "soft draw over hard red: {over_red:?}");
+    assert_eq!(pixel(&mixed, 320, 44, 55), [0, 0, 255, 255]);
+
     // A fade in the final row proves the shader consumes the runtime count across row boundaries.
     let width = capture.gpu.device.limits().max_texture_dimension_2d as usize;
     let mut deep = vec![CanvasSoftClip::new([-100.0; 2], [200.0; 2], [1, 1]).unwrap(); width / 2];
