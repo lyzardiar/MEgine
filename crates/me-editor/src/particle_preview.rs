@@ -346,6 +346,13 @@ impl ParticlePreview {
 
     pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seeds.parent) }
 
+    pub(crate) fn sampled_emitter(&self, entity: Entity) -> Option<(&ParticleSimulation2D, u64)> {
+        let target = self.target.as_ref()?;
+        let key = if target.entity == entity { scene::EMITTER }
+            else { target.references.iter().position(|reference| reference.entity == Some(entity))? as u64 + 1 };
+        Some((&self.completed.as_ref()?.simulation, key))
+    }
+
     pub(crate) fn motion_samples(&self) -> Vec<me_vfx::ParticleMotionSample2D> {
         self.completed.as_ref().map_or_else(Vec::new, |frame| frame.simulation.motion_samples(scene::EMITTER))
     }

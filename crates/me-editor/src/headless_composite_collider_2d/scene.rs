@@ -5,6 +5,7 @@ mod cases;
 use super::{Editor, INSPECTOR_WIDTH, Result, SIZE, message, require, sha256, write_json};
 use super::input::{Probe, clipped_rect, node_rect, rect_json, scene_strokes};
 use super::runtime::{Fixture, sample::publication};
+use crate::physics_2d::composite::{SOURCE_REASON, SOURCE_STATUS};
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, SceneRecordId};
 use me_physics::{PhysicsWorld2D, QueryFilter2D};
@@ -80,7 +81,30 @@ struct Expected<'a> {
     points: &'a [Point<'a>],
     rays: &'a [Ray],
     reason: Option<&'a str>,
+    source: Option<SourceInspector<'a>>,
     grayscale: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SourceInspector<'a> {
+    id: u64,
+    status: &'a str,
+    reason: Option<(&'a str, &'a str)>,
+}
+
+impl SourceInspector<'_> {
+    fn evidence(self, labels: &[Value], selected: Option<u64>, members: &[Value], scroll: f32) -> Value {
+        let status = inspector_text(labels, SOURCE_STATUS, Some(self.status), 1);
+        let reason = inspector_text(labels, SOURCE_REASON, self.reason.map(|(text, _)| text), usize::from(self.reason.is_some()));
+        let member = members.iter().find(|row| row["stable_id"] == self.id);
+        let binding_passed = selected == Some(self.id) && member.is_some_and(|row| row["binding"]["stable_id"] == GROUP
+            && match self.reason {
+                Some((_, issue)) => row["status"] == "Fallback" && row["issue"]["kind"] == issue && row["independent_registered"] == true,
+                None => row["status"] == "Consumed" && row["group_stable_id"] == GROUP && row["issue"].is_null() && row["independent_registered"] == false,
+            });
+        json!({"source_stable_id": self.id, "scroll_offset": scroll, "binding_passed": binding_passed,
+            "passed": binding_passed && scroll > 0.0 && status["passed"] == true && reason["passed"] == true, "status": status, "reason": reason})
+    }
 }
 
 struct Ray {
@@ -207,12 +231,13 @@ impl SceneProbe<'_> {
         let strokes = scene_strokes(&tree);
         let (labels, inspector_labels) = frame_labels(&tree);
         let build_error = groups.first().and_then(|group| group["issue"]["detail"].as_str());
-        let reason = expected.reason.map(|prefix| wrapped_reason(&inspector_labels, prefix, build_error));
+        let reason = expected.reason.map(|prefix| inspector_text(&inspector_labels, prefix, build_error, 2));
+        let source = expected.source.map(|source| source.evidence(&inspector_labels, window_selected, &members, state.insp_scroll));
         let mut row = json!({"id": id, "fixture": self.fixture, "viewport": self.size, "scene_rect": rect_json(scene), "inspector_rect": rect_json(inspector),
             "camera": camera, "grayscale": expected.grayscale, "selected_stable_id": window_selected, "group_stable_id": GROUP,
             "publication_kind": "edit_preview", "publication": sequence, "generation": generation, "groups": groups, "members": members, "rings": rings,
             "shared_ring_vertex": shared_vertex, "scene_strokes": strokes,
-            "scene_labels": labels, "inspector_labels": inspector_labels, "wrap": reason, "points": points, "rays": rays, "retired_handles": handles,
+            "scene_labels": labels, "inspector_labels": inspector_labels, "wrap": reason, "source_inspector": source, "points": points, "rays": rays, "retired_handles": handles,
             "query_filter": "solids", "input": std::mem::take(&mut self.probe.steps)});
         let result = (|| {
             if self.capture {
@@ -236,6 +261,7 @@ impl SceneProbe<'_> {
             require(expected.boundary_labels.iter().all(|label| labels.iter().any(|row| row["text"] == *label && row["clip"].is_array()
                 && row["parent"].as_str().is_some_and(|parent| parent.starts_with("scene_view::composite_label::")))),
                 || format!("Scene is missing a visible boundary label from {:?}", expected.boundary_labels))?;
+            require(source.as_ref().is_none_or(|row| row["passed"] == true), || format!("source Inspector binding, status or reason mismatch: {source:?}"))?;
             require(reason.is_none_or(|row| row["passed"] == true), || "long reason does not wrap into visible inert Inspector lines".into())
         })();
         row["passed"] = json!(result.is_ok());
@@ -261,14 +287,15 @@ fn frame_labels(tree: &UiTree) -> (Vec<Value>, Vec<Value>) {
     (scene, inspector)
 }
 
-fn wrapped_reason(labels: &[Value], prefix: &str, expected: Option<&str>) -> Value {
-    let mut lines: Vec<_> = labels.iter().filter(|row| row["id"].as_str().is_some_and(|name| name.starts_with(prefix))).collect();
+fn inspector_text(labels: &[Value], prefix: &str, expected: Option<&str>, min_lines: usize) -> Value {
+    let display = format!("{prefix}::display");
+    let mut lines: Vec<_> = labels.iter().filter(|row| row["parent"] == display).collect();
     lines.sort_by(|a, b| a["rect"][1].as_f64().unwrap().total_cmp(&b["rect"][1].as_f64().unwrap()));
     let text = lines.iter().filter_map(|row| row["text"].as_str()).collect::<Vec<_>>().join(" ");
-    let passed = lines.len() > 1 && Some(text.as_str()) == expected && lines.iter().all(|row| row["pointer_transparent"] == true
+    let passed = lines.len() >= min_lines && (if lines.is_empty() { None } else { Some(text.as_str()) }) == expected && lines.iter().all(|row| row["pointer_transparent"] == true
         && row["clip"].as_array().zip(row["rect"].as_array()).is_some_and(|(clip, rect)| clip.iter().zip(rect)
             .all(|(a, b)| (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 0.01)));
-    json!({"prefix": prefix, "text": text, "lines": lines, "passed": passed})
+    json!({"prefix": prefix, "text": text, "expected": expected, "lines": lines, "passed": passed})
 }
 
 #[test]
