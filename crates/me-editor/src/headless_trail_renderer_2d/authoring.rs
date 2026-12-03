@@ -15,7 +15,6 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 const CTRL: ModifiersState = ModifiersState::CONTROL;
 const PLAIN: ModifiersState = ModifiersState::empty();
-const BASELINE: &str = "1939b8fce482201b5e0133b40009b2a0379d5306";
 const SEARCH: &str = "AddComponentSearch";
 const ADD: &str = "InspAddTrail2D";
 const MENU: &str = "Menu_Trail2D";
@@ -33,12 +32,6 @@ pub(super) fn run(out: &Path) -> Result<EvidenceCase> {
     let out = root.join(out).join("authoring");
     fs::create_dir_all(&out).map_err(display)?;
     let mut case = EvidenceCase::default();
-    for (key, scene, hash, binary) in [
-        ("legacy_ron", "assets/sprite-mask-2d/assets/scenes/Legacy.mscene.ron", "f4509e7b43c533cec6c69acc340bf764951180a5fed55187eb61551fd36f5d54", false),
-        ("legacy_binary", "assets/canvas-aspect-ratio-fitter-history/scenes/Legacy40.mscene.bin", "721c13358f13bb610f77b43413e88244053e879549f2e3cb5a2fe0a80e56eb3f", true),
-    ] {
-        record(&mut case, key, legacy(&root.join(scene), scene, hash, binary));
-    }
     let authored = full_fixture();
     for (key, verify) in [
         ("add_remove", Replay::add_remove as fn(&mut Replay, &TrailRenderer2D) -> Result<Value>),
@@ -75,19 +68,6 @@ fn record(case: &mut EvidenceCase, key: &str, result: Result<Value>) {
 fn load(path: &Path, binary: bool) -> Result<SceneAsset> {
     let read = if binary { me_scene::load_scene_bin } else { me_scene::load_scene_ron };
     read(path).map_err(|error| format!("{}: {error}", path.display()))
-}
-
-fn legacy(path: &Path, scene: &str, hash: &str, binary: bool) -> Result<Value> {
-    let bytes = fs::read(path).map_err(display)?;
-    // Git may check out the RON fixture with CRLF on Windows. Hash the baseline blob's LF form.
-    let actual = if binary { sha256(bytes.as_slice())? } else {
-        sha256(String::from_utf8(bytes).map_err(display)?.replace("\r\n", "\n").as_bytes())?
-    };
-    require(actual == hash, || format!("{scene}: baseline fixture SHA-256 is {actual}, expected {hash}"))?;
-    let archive = load(path, binary)?;
-    require(!archive.entities.is_empty() && archive.entities.iter().all(|row| row.trail_renderer_2d.is_none()),
-        || format!("{scene}: expected nonempty scene with TrailRenderer2D absent from every entity"))?;
-    Ok(json!({"baseline_sha": BASELINE, "baseline_sha256": actual, "scene": scene, "trail": null, "entity_count": archive.entities.len()}))
 }
 
 fn full_fixture() -> TrailRenderer2D {

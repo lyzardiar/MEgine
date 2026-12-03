@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod camera_stack_probe;
+pub(crate) use camera_stack_probe::capture_trail_legacy;
 mod camera_stack_inspector;
 mod graph_checks;
 #[path = "headless_canvas_image_mask.rs"]
