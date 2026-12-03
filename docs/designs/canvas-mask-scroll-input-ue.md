@@ -68,7 +68,7 @@
 | --- | --- | --- | --- | --- |
 | 标题栏 | `Enabled` | `Chk_RectMaskEnabled` | Checkbox | 默认 `true`。取消勾选后立即解除该节点对自身后代的矩形裁剪与射线裁剪拦截，但保留 `padding` 配置。 |
 | 裁剪内边距 | `Padding (L / B / R / T)` | `Input_MaskPadLeft`<br>`Input_MaskPadBottom`<br>`Input_MaskPadRight`<br>`Input_MaskPadTop`<br>`Btn_MaskPadReset` | 4 个 `f32` 拖拽步进框（步长 `1.0`，范围 `-10000.0..=10000.0`，保留 `1` 位小数）+ `[0]` 重置按钮 | 默认 `[0.0, 0.0, 0.0, 0.0]`，对应实体未旋转局部 Y-up 坐标系的 `[left, bottom, right, top]`。<br>• **正值向内收缩裁剪框**，**负值向外扩张裁剪框**。<br>• 输入非有限值（`NaN`/`Inf`）或非法文本失焦时自动回退上一有效值并闪烁红框 `200 ms`。 |
-| 边缘柔化（预留） | `Softness (X / Y)` | `Input_MaskSoftnessX`<br>`Input_MaskSoftnessY` | 2 个 `u32` 步进框（`0..=1024`）+ `v1 Hard Clip` 说明徽章 | 默认 `[0, 0]`。v1 允许读写并持久化至 `.mscene.ron`，右侧常驻次级胶囊 `Reserved in v1`，提示当前执行硬边界裁剪。 |
+| 边缘柔化 | `Softness (X / Y)` | `Input_MaskSoftnessX`<br>`Input_MaskSoftnessY` | 2 个 `u32` 步进框（`0..=1024`） | 默认 `[0, 0]`。生效行为、单位、200 px 布局及事务见 [RectMask2D Softness](canvas-rect-mask-softness.md) §1～3。 |
 | 诊断与只读摘要 | `Effective Clip` | `Lbl_MaskEffectiveClip` | 只读信息行 / 告警条 | 实时显示扣减 `padding` 并与祖先裁剪求交后的有效区域 `Clip: [x0, y0] .. [x1, y1] (W × H)`。<br>• 若 `W <= 0.0 || H <= 0.0`：显示琥珀提示条 `Zero Clip Area: All descendants are clipped and unclickable.`<br>• 若同实体挂载 `UiImage { clip_children: true }`：显示蓝灰提示 `Intersects with UiImage.clip_children rect.`<br>• 若自身或祖先含非零 Z 旋转：显示提示 `Rotated ancestor detected: clipping uses canvas-space AABB.` |
 
 ### 2.2 `ScrollRect` Inspector (`Fold_ScrollRect`) 与拓扑异常一键恢复
