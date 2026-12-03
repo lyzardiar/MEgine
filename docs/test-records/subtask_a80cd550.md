@@ -11,9 +11,11 @@
 | `cargo run -q -p me-scene --example generate_particles_3d_legacy_v51` | 在 `556c58d6573622a4b70e0ba55abc4322fd5d881f` 的未改动写入器上生成成对固定夹具，退出 0。RON 入库前按仓库文本换行规范转为 LF。 |
 | 基线字段静态对账 | MSCENE51 的 73 个实体字段、5 个场景字段及归档跳过标记与基线布局匹配。 |
 | `git diff --cached --check` | 退出 0。 |
-| `cargo test -q -p me-scene --lib -- particle_3d_tests isometric_schema particle_subemitter_tests` | 首轮 13 通过、1 失败，退出 101。失败用例误把 Play 快照的 ECS 句柄键断言为文档 ID，已按现有快照契约纠正断言，同组复测已进入受管 Debug 队列。本地验证临时使用 `me-vfx` 核心提交 `20c518dddd5ff79941de89c1ffddaca6df8d4f04`。 |
+| `cargo test -q -p me-scene --lib -- particle_3d_tests isometric_schema particle_subemitter_tests` | 最终复测 14 通过、0 失败、312 项未选中，退出 0。覆盖 5 个新归档用例及 9 个等距网格／2D 子发射器回归用例。使用受管 Debug 队列、共享 `target/` 和上游 `me-vfx` 修复提交 `f61765ec281ac3aec901f6b69e4f082caf5b72c4`。 |
 
 定向用例见 `crates/me-scene/src/format/particle_3d_tests.rs`，断言旧格式的 3D 字段缺省为 `None`，逐项比较 2D 作者组件、相机跟随、子发射器引用与父子顺序。新格式覆盖所有 3D 作者设置、Sprite GUID／路径／切片、非法曲线字段、删除撤销和实际粒子会话前后的归档一致性。
+
+首轮 13 通过、1 失败，退出 101。Play 快照断言误用文档 ID，已在 `706bb56abe9f574f951fd576ff3ef5e69f7cf74e` 改为快照 ECS 句柄键。第二轮使用上游早期提交 `20c518dddd5ff79941de89c1ffddaca6df8d4f04` 时，`me-vfx` 在 `simulation.rs:513` 访问私有的 `EmissionSchedule::duration`，报 E0616 并退出 101。最终复测使用上游已推送的字段可见性修复，测试完成后已清除临时验证覆盖层。
 
 ## 固定夹具
 
@@ -24,7 +26,13 @@
 | `particles_3d_legacy_v51.bin` | `89a4a0d6818f5c87164d79250946e5203577041942d120b3965227730b165bce` |
 | `particles_3d_legacy_v51.ron` | `573435fd40d74a9ed139934262b9ca4ea811b4201840392010421c219af6d2d0` |
 
-本地生成器及定向输出位于 `tmp/docs-artifacts/subtask_a80cd550/`。`generate_particles_3d_legacy_v51.rs` 放到基线的 `crates/me-scene/examples/` 后可执行表中命令。首轮日志 `me-scene-directed-first.log` 的 SHA-256 为 `90223ecb8382aee7dc82d46adf09023f53f3a7fb2960fde3e35609c3a4db2a2d`，复测输出为 `me-scene-directed.log`。
+本地生成器及定向输出位于 `tmp/docs-artifacts/subtask_a80cd550/`。`generate_particles_3d_legacy_v51.rs` 放到基线的 `crates/me-scene/examples/` 后可执行表中命令。
+
+| 本地测试日志 | SHA-256 |
+| --- | --- |
+| `me-scene-directed-first.log` | `90223ecb8382aee7dc82d46adf09023f53f3a7fb2960fde3e35609c3a4db2a2d` |
+| `me-scene-directed-upstream-compile.log` | `6461943d98bdca5c0c8072999329ae1fe330cc6be0d76ab7389d6952de0b9605` |
+| `me-scene-directed.log` | `d41f0ee1d8cfc869ee3d10c048f6a6e242098c44af83463f67e514b6df9d8e8b` |
 
 ## 待批次验证
 
