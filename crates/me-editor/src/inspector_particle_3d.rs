@@ -26,6 +26,7 @@ const ADD: &str = "AddParticle3D";
 const ADD_INSP: &str = "InspAddParticle3D";
 const MENU: &str = "Particle3DComponentMenu";
 const TEXTURE: &str = "Particle3DTexture";
+const MAX_ALIVE: &str = "Particle3DField_max_particles";
 const BLEND: &str = "Particle3DBlend";
 const PREVIEW: &str = "Particle3DPreviewKind";
 const FOLDS: [&str; 5] = ["Component", "Main", "Emission", "OverLifetime", "Renderer"];
@@ -206,7 +207,8 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         state.particle_3d_inspector.folds[fold] ^= true;
         return true;
     }
-    if command == "RevealTexture" { reveal_texture(state); return true; }
+    if command == "RevealTexture" { reveal_renderer_field(state, TEXTURE); return true; }
+    if command == "RevealMaxAlive" { reveal_renderer_field(state, MAX_ALIVE); return true; }
     if command == "LocateTexture" { locate_texture(state, app); return true; }
     if state.is_playing { return true; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) { fields::begin(state, app, field); return true; }
@@ -280,13 +282,12 @@ fn locate_texture(state: &mut EditorState, app: &App) {
     } else { open_picker(state, TEXTURE); }
 }
 
-/// Route a viewport texture diagnostic back to the same Inspector field as the picker.
-pub(crate) fn reveal_texture(state: &mut EditorState) {
-    state.particle_3d_inspector.folds[0] = true;
-    state.particle_3d_inspector.folds[4] = true;
-    state.particle_3d_inspector.focus = Some(TEXTURE.into());
-    state.particle_3d_inspector.reveal.set(true);
-    state.focus_panel = FocusPanel::Inspector;
+fn reveal_renderer_field(state: &mut EditorState, field: &str) {
+    let inspector = &mut state.particle_3d_inspector;
+    inspector.folds[0] = true;
+    inspector.folds[4] = true;
+    inspector.focus = Some(field.into());
+    inspector.reveal.set(true);
 }
 
 pub(crate) use fields::{finish, keep_text_focus};
