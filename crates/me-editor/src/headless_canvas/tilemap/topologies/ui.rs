@@ -1,4 +1,5 @@
 use super::{PACK, Replay, SCENE, Value, VerifyResult, cell_point, cells, copy_fixture, json, open, select_red};
+use crate::controls::tile_brush::Mode;
 use crate::{controls_ctx::hover_name, state::{EditorLayout, FocusedInput}};
 use me_ecs::{ParentEntity, tilemap::{Grid2D, GridLayout2D}};
 use me_ui::{UiRect, dock::{DockNode, DockTab, SplitAxis}};
@@ -19,15 +20,16 @@ pub(super) fn controls(replay: &mut Replay, report: &mut Value) -> VerifyResult 
     }
     let mut narrow = Vec::new();
     let mut normal = Replay::new(replay.root(), &replay.output.join("ui-normal-1600x900"), super::DIMS, Some(&replay.ui.gpu))?;
-    match normal.case("Normal Inspector and Palette", |child| sidebar_case(child, 320.)) {
-        Ok(()) => report["ui"]["normal"] = sidebar_evidence(&mut normal, super::DIMS),
+    match normal.case("Normal Inspector and Palette", |child| sidebar_case(child, 320., Some(false))) {
+        Ok(()) => report["ui"]["normal"] = sidebar_evidence(&mut normal, super::DIMS, Some(false)),
         Err(error) => failures.push(error.to_string()),
     }
     for (size, layout) in [([1600, 900], EditorLayout::TwoByThree), ([1024, 720], EditorLayout::Default), ([880, 640], EditorLayout::Default)] {
         let mut child = Replay::new(replay.root(), &replay.output.join(format!("ui-{}x{}", size[0], size[1])), size, Some(&replay.ui.gpu))?;
         child.ui.state.apply_layout(layout);
-        match child.case("200 px Inspector and Palette", |child| sidebar_case(child, 200.)) {
-            Ok(()) => narrow.push(sidebar_evidence(&mut child, size)),
+        let compact = (size == [880, 640]).then_some(true);
+        match child.case("200 px Inspector and Palette", |child| sidebar_case(child, 200., compact)) {
+            Ok(()) => narrow.push(sidebar_evidence(&mut child, size, compact)),
             Err(error) => failures.push(format!("{size:?} {error}")),
         }
     }
@@ -36,10 +38,17 @@ pub(super) fn controls(replay: &mut Replay, report: &mut Value) -> VerifyResult 
     Ok(())
 }
 
-fn sidebar_evidence(replay: &mut Replay, size: [u32; 2]) -> Value {
+fn sidebar_evidence(replay: &mut Replay, size: [u32; 2], compact: Option<bool>) -> Value {
+    let mut frames = vec!["grid.png", "layer.png", "stroke.png"];
+    let mut brush = Value::Null;
+    if let Some(compact) = compact {
+        if compact { frames.push("brush-menu.png"); }
+        frames.push("brush-first-stroke.png");
+        brush = json!({"compact": compact, "row_px": replay.rect("SceneTileBrushRow").width, "first_stroke": [-1, -1]});
+    }
     json!({"window": size, "inspector_px": replay.rect("InspectorOuter").width, "palette_px": replay.palette_bounds().width,
         "focus_isolated": true, "replay_dir": replay.output.file_name().unwrap().to_string_lossy(),
-        "frames": ["grid.png", "layer.png", "stroke.png"]})
+        "scene_brush": brush, "frames": frames})
 }
 
 fn create(replay: &mut Replay) -> VerifyResult {
@@ -129,7 +138,7 @@ fn game_tile_quads(replay: &mut Replay) -> Result<usize, Box<dyn std::error::Err
     Ok(stats.tilemap.quads)
 }
 
-fn sidebar_case(replay: &mut Replay, width: f32) -> VerifyResult {
+fn sidebar_case(replay: &mut Replay, width: f32, compact: Option<bool>) -> VerifyResult {
     open(replay, SCENE)?;
     replay.palette();
     dock_sidebars(replay, width);
@@ -168,13 +177,6 @@ fn sidebar_case(replay: &mut Replay, width: f32) -> VerifyResult {
     replay.tool("BoxFill");
     let mode = replay.ui.state.tile_brush.mode();
     assert!(mode.is_some(), "Box Fill must activate a brush mode");
-    let compact = replay.rect("SceneTileBrushRow").width < 420.;
-    assert_eq!(replay.has("SceneTileBrushMenu"), compact);
-    if compact {
-        replay.click("SceneTileBrushMenu");
-        replay.click("SceneTileBrush_Box Fill");
-        assert_eq!(replay.ui.state.tile_brush.mode(), mode);
-    }
     replay.capture("layer")?;
     replay.click_palette_search();
     replay.keyboard_text(KeyCode::KeyE, "e");
@@ -197,6 +199,42 @@ fn sidebar_case(replay: &mut Replay, width: f32) -> VerifyResult {
     assert_eq!(cells(replay, layer).iter().map(|(coord, _)| *coord).collect::<Vec<_>>(), [[-1, -1], [-1, 0], [0, -1], [0, 0]]);
     assert_eq!(replay.history().0, history.0 + 1);
     replay.capture("stroke")?;
+    replay.undo();
+    if let Some(compact) = compact { scene_brush(replay, layer, compact)?; }
+    Ok(())
+}
+
+fn scene_brush(replay: &mut Replay, layer: me_ecs::Entity, compact: bool) -> VerifyResult {
+    const TOOLS: &[&str] = &["SceneTileBrush_Paint", "SceneTileBrush_Erase", "SceneTileBrush_Pick", "SceneTileBrush_Box Fill"];
+    let row = replay.rect("SceneTileBrushRow");
+    assert_eq!(replay.has("SceneTileBrushMenu"), compact, "Scene brush at {row:?}");
+    assert!(!replay.has("SceneTileBrushPopup"));
+    if compact {
+        assert_geometry(replay, row, &["SceneTileBrushMenu"]);
+        assert!(TOOLS.iter().all(|name| !replay.has(name)), "closed menu must hide inline tools");
+        replay.click("SceneTileBrushMenu");
+        assert!(replay.ui.state.tile_brush.menu_open);
+        let popup = replay.rect("SceneTileBrushPopup");
+        assert_geometry(replay, popup, TOOLS);
+        replay.capture("brush-menu")?;
+        replay.click("SceneTileBrush_Erase");
+        assert_eq!(replay.ui.state.tile_brush.mode(), Some(Mode::Erase));
+        assert!(!replay.has("SceneTileBrushPopup"));
+        replay.click("SceneTileBrushMenu");
+    } else {
+        assert_geometry(replay, row, TOOLS);
+    }
+    replay.click("SceneTileBrush_Paint");
+    assert_eq!(replay.ui.state.tile_brush.mode(), Some(Mode::Paint));
+    assert!(!replay.ui.state.tile_brush.menu_open && !replay.has("SceneTileBrushPopup"));
+    let history = replay.history().0;
+    let point = cell_point(replay, -1, -1);
+    replay.pointer(point, Pressed);
+    assert!(replay.ui.state.tile_brush.captured(), "first press after tool selection must start the stroke");
+    replay.pointer(point, Released);
+    assert_eq!(cells(replay, layer).iter().map(|(coord, _)| *coord).collect::<Vec<_>>(), [[-1, -1]]);
+    assert_eq!(replay.history().0, history + 1);
+    replay.capture("brush-first-stroke")?;
     replay.undo();
     Ok(())
 }
