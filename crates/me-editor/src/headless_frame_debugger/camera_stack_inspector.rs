@@ -1,5 +1,6 @@
 //! Camera stack authoring acceptance through the live Inspector and scene document routes.
 
+mod diagnostics;
 mod fixture;
 mod input;
 
@@ -26,11 +27,22 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
         let output = std::path::absolute(output)?;
         fs::create_dir_all(&output)?;
         let mut report = Report::default();
-        let result = run(&output, &mut report, args.iter().any(|arg| arg == "--no-gpu-timestamps"));
+        let no_timestamps = args.iter().any(|arg| arg == "--no-gpu-timestamps");
+        let cs04 = args.iter().position(|arg| arg == "--cs04-fixture");
+        let result = if let Some(index) = cs04 {
+            let source = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected --cs04-fixture <missing scene RON>")?;
+            std::thread::scope(|scope| -> Result {
+                let replay = std::thread::Builder::new().name("camera-stack-cs04".into()).stack_size(16 * 1024 * 1024)
+                    .spawn_scoped(scope, || diagnostics::run(&output, &mut report, no_timestamps, Path::new(source)).map_err(|err| err.to_string()))?;
+                replay.join().map_err(|_| "CS-04 replay panicked")??;
+                Ok(())
+            })
+        } else { run(&output, &mut report, no_timestamps) };
         report.error = result.as_ref().err().map(ToString::to_string);
         fs::write(output.join("inspector-report.json"), serde_json::to_vec_pretty(&report)?)?;
         result?;
-        println!("Camera Stack 2D Inspector CS-02/CS-07 PASS ({} checkpoints, {} saved scenes)", report.steps.len(), report.scenes.len());
+        let cases = if cs04.is_some() { "CS-04" } else { "CS-02/CS-07" };
+        println!("Camera Stack 2D Inspector {cases} PASS ({} checkpoints, {} saved scenes)", report.steps.len(), report.scenes.len());
         Ok(())
     })())
 }
@@ -63,6 +75,8 @@ struct Report {
     pixels: Vec<Pixel>,
     workspaces: Vec<Workspace>,
     scenes: Vec<fixture::SavedScene>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    diagnostics: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -99,7 +113,11 @@ impl Probe<'_> {
     }
 
     fn record(&mut self, name: &str) -> Result<State> {
-        let entity = self.entity(fixture::BASE)?;
+        self.record_base(name, fixture::BASE)
+    }
+
+    fn record_base(&mut self, name: &str, id: u64) -> Result<State> {
+        let entity = self.entity(id)?;
         let world = &self.editor.app.world;
         let stack = world.get::<CameraStack2D>(entity).ok_or("fixture Base has no Camera Stack 2D")?;
         let rows = stack.overlays.iter().map(|overlay| {
@@ -115,7 +133,7 @@ impl Probe<'_> {
         }).collect::<Result<Vec<_>>>()?;
         let history = world.resource::<TransactionLog>();
         let editor = &self.editor.state;
-        let state = State { stack: Stack { id: fixture::BASE, enabled: stack.enabled, base_mask: stack.base_layer_mask, rows },
+        let state = State { stack: Stack { id, enabled: stack.enabled, base_mask: stack.base_layer_mask, rows },
             dirty: editor.scene_dirty, undo: history.undo_len(), redo: history.redo_len(), playing: editor.is_playing, paused: editor.is_paused };
         self.report.steps.push(Step { name: name.into(), state: state.clone() });
         Ok(state)
