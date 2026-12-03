@@ -98,6 +98,13 @@ def main():
         original = editor_dir / ('project' if case == 'default' else f'cases/{case}/project')
         project = run / 'projects' / case
         shutil.copytree(original, project)
+        if case == 'default':
+            fixture = ROOT / 'assets/tilemap-topologies'
+            for authored in fixture.rglob('*'):
+                if authored.is_file():
+                    copied = project / 'assets/tilemap-topologies' / authored.relative_to(fixture)
+                    if not copied.is_file() or copied.read_bytes() != authored.read_bytes():
+                        raise ValueError(f'default project fixture differs: {copied}')
         source = run / f'{case}-source.png'
         atlas = run / f'{case}-atlas.png'
         checked(run, f'{case}-source', [binaries['player'], '--project', project, '--scene', SCENE,
