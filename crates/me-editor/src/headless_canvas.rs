@@ -56,6 +56,10 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         let result = (|| -> VerifyResult {
             if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-scrollbar-authoring requires --nographics".into()); }
             let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-canvas-scrollbar-authoring requires an output directory")?;
+            if let Some(index) = args.iter().position(|arg| arg == "--scrollbar-inspector-states") {
+                let fixtures = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--scrollbar-inspector-states requires a fixture directory")?;
+                return scrollbar_authoring::verify_states(Path::new(output), Path::new(fixtures));
+            }
             verify_scrollbar_authoring(Path::new(output))
         })();
         if let Err(error) = result {
