@@ -174,7 +174,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-atlas-editor") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/sprite-atlas-editor", String::as_str);
-        atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification");
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("sprite-atlas-editor-verification".into()).stack_size(8 * 1024 * 1024);
+            let job = worker.spawn_scoped(scope, || atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification"))
+                .expect("spawn Sprite Atlas editor verification");
+            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+        });
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-project-sprite-slices") {

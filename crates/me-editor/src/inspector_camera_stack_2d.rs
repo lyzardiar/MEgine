@@ -16,7 +16,7 @@ use me_ui::UiTree;
 use std::{cell::{Cell, RefCell}, collections::HashSet, time::Instant};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
-const ADD: &str = "CameraStack2D_Add";
+pub(crate) const ADD: &str = "CameraStack2D_Add";
 const ENABLED: &str = "CameraStack2D_Enabled";
 const ADD_OVERLAY: &str = "CameraStack2D_AddOverlay";
 const MASK_BASE: &str = "CameraStack2D_Mask_Base";
@@ -295,15 +295,19 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     if state.open_menu == OpenMenu::CameraStack2D { return popup::key(state, app, code, text, ctrl, shift, alt, repeat); }
     if state.open_menu != OpenMenu::None || state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || ctrl || alt { return false; }
     let current = state.camera_stack.focus.clone();
-    if matches!(code, Some(KeyCode::Space | KeyCode::Enter)) && let Some(id) = current {
-        if !state.camera_stack.order.borrow().contains(&id) { return false; }
-        if !repeat { command(&id, state, app); }
+    let action = current.as_deref().or_else(|| (state.sprite_ui.target.as_deref() == Some(ADD)).then_some(ADD));
+    if matches!(code, Some(KeyCode::Space | KeyCode::Enter)) && let Some(id) = action {
+        if !state.camera_stack.order.borrow().iter().any(|entry| entry == id) { return false; }
+        if !repeat {
+            if id == ADD { state.sprite_ui.target = None; }
+            command(id, state, app);
+        }
         return true;
     }
     if code != Some(KeyCode::Tab) || current.is_none() && state.camera_follow.focus.is_some() { return false; }
     let id = {
         let order = state.camera_stack.order.borrow();
-        if order.is_empty() { return false; }
+        if order.is_empty() || current.is_none() && order.as_slice() == [ADD] && state.sprite_ui.has_camera_stops() { return false; }
         let at = current.as_ref().and_then(|current| order.iter().position(|id| id == current));
         order[match at {
             Some(i) if shift => (i + order.len() - 1) % order.len(),

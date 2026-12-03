@@ -6,6 +6,7 @@ use me_anim::{AnimationClip2D, TrackProperty2D, TrackValue2D};
 use me_asset::{AssetMeta, SpriteRig2DAsset};
 use me_render::SpriteSkin2D;
 use me_scene::animation_2d::{AnimationPlayer2D, RuntimeAnimationTarget2D};
+use winit::event::MouseScrollDelta;
 
 fn edit_weight(editor: &mut Verification, value: &str) {
     reveal(editor, "Input_VtxWeight_4_0");
@@ -322,6 +323,11 @@ pub(super) fn narrow(editor: &mut Verification, project: &Path, output: &Path) -
     let metadata = rect(&timeline, "Tl2dMetadata");
     assert!(metadata.y >= transport.y + transport.height);
     assert_eq!(rect(&timeline, "Tl2dRulerHeader").width, 144.0);
+    if find_named_rect(&timeline, "Tl2dBoneKey_1_2_30").is_none() {
+        let tracks = rect(&timeline, "Tl2dTracks");
+        editor.move_cursor([tracks.x + tracks.width * 0.5, tracks.y + tracks.height * 0.5]);
+        editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&timeline), &mut editor.state, &mut editor.app);
+    }
     click(editor, "Tl2dBoneKey_1_2_30");
     let timeline = editor.tree();
     assert!(no_overlap(rect(&timeline, "Input_Tl2dBoneTick"), rect(&timeline, "Input_Tl2dBone_0")));

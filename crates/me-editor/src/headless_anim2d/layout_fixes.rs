@@ -65,6 +65,12 @@ pub(super) fn verify(editor: &mut Verification, project: &Path, ui: &Path, inspe
     assert!(find_named_rect(&editor.tree(), "Anim2dPreviewBanner_scene_view").is_none());
     println!("P2-1 {size}: Move, Rotate and Exit Preview click through; banner {banner:?}");
 
+    if w < 1000 && let DockNode::Split { second, .. } = &mut editor.state.dock.main
+        && let DockNode::Split { first, .. } = second.as_mut()
+        && let DockNode::Split { ratio, .. } = first.as_mut() {
+        // Leave room below the event lane and key row for the single-row picker.
+        *ratio = 0.32;
+    }
     click(editor, "Tl2dStepKey_0_15");
     let footer = "Btn_Tl2dOpenSlicePicker";
     click(editor, footer);

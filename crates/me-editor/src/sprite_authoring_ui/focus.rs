@@ -27,6 +27,10 @@ struct Stop {
     reveal: Option<(&'static str, f32, f32)>,
 }
 
+impl State {
+    pub(crate) fn has_camera_stops(&self) -> bool { self.order.borrow().iter().any(|stop| camera_control(&stop.name)) }
+}
+
 pub(crate) fn begin_frame(state: &EditorState) { state.sprite_ui.hints.borrow_mut().clear(); }
 
 fn find(tree: &UiTree, name: &str) -> Option<(UiNodeId, UiRect)> {
@@ -133,7 +137,7 @@ pub(crate) fn register(tree: &mut UiTree, state: &EditorState) {
     for (id, node) in tree.iter() {
         let name = node.name.as_str();
         if name.contains("::") || name.starts_with("ActivePopoverMenu_Disabled_") { continue; }
-        if scope == "InspectorBody" && !camera_control(name) { continue; }
+        if scope == "InspectorBody" && !camera_control(name) && name != crate::inspector_camera_stack_2d::ADD { continue; }
         if !matches!(node.kind, WidgetKind::Button { .. }) && name != "SpriteSliceCanvas" { continue; }
         let mut parent = node.parent;
         let mut scroll_area = (scope == "InspectorBody").then_some("InspectorBody");
