@@ -10,6 +10,9 @@ use me_base::{
 use me_jobs::par_chunks_mut;
 use std::collections::HashMap;
 
+mod display;
+pub use display::{RuntimeDisplayBody2D, RuntimeDisplayTransforms};
+
 /// Strictly 48-byte, 16-byte/4-byte aligned POD local transform component.
 #[repr(C)]
 #[derive(Component, Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -231,10 +234,14 @@ pub fn propagate_transforms_system(
     q_changed: Query<(Entity, &LocalTransform), Changed<LocalTransform>>,
     q_all: Query<(Entity, &LocalTransform, Option<&ParentEntity>)>,
     mut q_world: Query<(Entity, &mut WorldTransform)>,
+    mut removed_parents: RemovedComponents<ParentEntity>,
+    mut removed_locals: RemovedComponents<LocalTransform>,
 ) {
     me_base::profile_function!();
 
-    let need_rebuild = buckets.topology_dirty || buckets.entries.is_empty() || !q_topo.is_empty();
+    let parents_removed = removed_parents.read().count() != 0;
+    let locals_removed = removed_locals.read().count() != 0;
+    let need_rebuild = buckets.topology_dirty || buckets.entries.is_empty() || !q_topo.is_empty() || parents_removed || locals_removed;
 
     if !need_rebuild && q_changed.is_empty() {
         return;

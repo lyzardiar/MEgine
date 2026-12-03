@@ -118,6 +118,22 @@ impl PhysicsWorld2D {
         self.entity_to_body.get(&entity)?.display.sample
     }
 
+    /// Turn the current world basis from its committed angle, or from a pending author's angle.
+    pub fn display_basis_angle(&self, entity: Entity, live_angle: f32) -> Option<f32> {
+        let binding = self.entity_to_body.get(&entity)?;
+        let observed = binding.observed_pose;
+        let live = Pose::new(observed.translation, live_angle);
+        let changed = super::pose_changed(observed, live);
+        Some(if changed { live_angle } else { binding.display.sample?.current.angle })
+    }
+
+    /// Continue from an explicitly displayed single-step pose without touching Rapier.
+    pub fn settle_display_samples(&mut self) {
+        for binding in self.entity_to_body.values_mut() {
+            if let Some(sample) = &mut binding.display.sample { sample.previous = sample.current; }
+        }
+    }
+
     /// Queue an explicit discontinuous world-space pose for the next fixed step of this binding.
     /// The last request wins. Velocity follows the body's existing solver state and configuration.
     pub fn queue_body_pose_reset(&mut self, entity: Entity, pose: BodyDisplayPose2D) -> bool {
@@ -151,7 +167,7 @@ impl PhysicsWorld2D {
 }
 
 // Frame scripts can invalidate a binding even on a render frame without a fixed step.
-pub(crate) fn refresh_display_bindings(world: &mut World) {
+pub fn refresh_display_bindings(world: &mut World) {
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let physics = &mut *physics;
         let mut hierarchy = HashMap::new();

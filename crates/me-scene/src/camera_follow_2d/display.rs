@@ -1,0 +1,108 @@
+//! Convert committed fixed-step poses and camera centers into runtime-only transforms.
+
+use super::{CameraFollowViewport2D, CameraProjection, live_pose, scene_has_3d_draws};
+use bevy_ecs::prelude::*;
+use me_base::{Affine3A, Mat4, Vec2, camera_follow_2d::FollowBounds2D};
+use me_ecs::{LocalTransform, ParentEntity, WorldTransform, transform::{RuntimeDisplayBody2D, RuntimeDisplayTransforms}};
+use me_physics::{BodyDisplaySample2D, BodyKind, PhysicsWorld2D, RigidBody2D, RigidBodyInterpolation2D};
+use me_render::{Camera3D, CameraFollow2D, RuntimeEntityBinding};
+use std::collections::HashMap;
+
+type FollowTarget = (Entity, Option<(Entity, u64)>);
+
+#[derive(Clone, Copy)]
+pub(super) struct TargetPose {
+    pub entity: Entity,
+    pub affine: Affine3A,
+    pub boundary: Option<(Entity, u64)>,
+}
+
+pub(super) struct CameraCenter {
+    pub center: [f64; 2],
+    pub target: Option<FollowTarget>,
+    pub snap: bool,
+}
+
+#[derive(Clone, Copy, Component)]
+pub(super) struct CameraCenterHistory {
+    previous: [f64; 2],
+    current: [f64; 2],
+    target: Option<FollowTarget>,
+}
+
+impl CameraCenterHistory {
+    pub(super) fn settle(&mut self) { self.previous = self.current; }
+
+    pub(super) fn record(prior: Option<Self>, sample: CameraCenter, fixed_step: bool) -> Self {
+        if let Some(prior) = prior.filter(|prior| !sample.snap && prior.target == sample.target) {
+            if fixed_step { return Self { previous: prior.current, current: sample.center, target: sample.target }; }
+            if prior.current == sample.center { return prior; }
+        }
+        Self { previous: sample.center, current: sample.center, target: sample.target }
+    }
+
+    fn center(self, displayed: &RuntimeDisplayTransforms, latest: bool, binding: RuntimeEntityBinding) -> [f64; 2] {
+        if !latest && let Some((target, Some((body, _)))) = self.target
+            && matches!(binding, RuntimeEntityBinding::Entity { entity, .. } if entity == target)
+            && displayed.interpolation_source(target) == Some(body)
+        {
+            let alpha = f64::from(displayed.alpha());
+            std::array::from_fn(|axis| self.previous[axis] + alpha * (self.current[axis] - self.previous[axis]))
+        } else { self.current }
+    }
+}
+
+fn committed_body(world: &World, entity: Entity) -> Option<(&PhysicsWorld2D, &RigidBody2D, BodyDisplaySample2D)> {
+    let body = world.get::<RigidBody2D>(entity).filter(|body| body.enabled)?;
+    let physics = world.get_resource::<PhysicsWorld2D>()?;
+    Some((physics, body, physics.display_sample(entity)?))
+}
+
+fn display_body(physics: &PhysicsWorld2D, entity: Entity, sample: BodyDisplaySample2D, world: Mat4, alpha: Option<f32>, interpolating: bool) -> RuntimeDisplayBody2D {
+    let pose = alpha.map_or(sample.current, |alpha| sample.previous.interpolate(sample.current, alpha));
+    let world_angle = world.x_axis.y.atan2(world.x_axis.x);
+    let current_angle = physics.display_basis_angle(entity, world_angle).unwrap_or(sample.current.angle);
+    RuntimeDisplayBody2D { position: pose.position, angle_delta: pose.angle - current_angle, interpolating }
+}
+
+pub(super) fn committed_pose(world: &World, entity: Entity, remaining: usize) -> Option<TargetPose> {
+    let local = world.get::<LocalTransform>(entity)?.to_affine();
+    if let Some((physics, _, sample)) = committed_body(world, entity) {
+        let raw = Mat4::from(live_pose(world, entity, remaining)?);
+        if !raw.is_finite() { return None; }
+        let matrix = display_body(physics, entity, sample, raw, None, false).apply(raw);
+        if !matrix.is_finite() { return None; }
+        return Some(TargetPose { entity, affine: Affine3A::from_mat4(matrix), boundary: Some((entity, sample.revision)) });
+    }
+    let Some(parent) = world.get::<ParentEntity>(entity) else { return Some(TargetPose { entity, affine: local, boundary: None }); };
+    let parent = committed_pose(world, parent.0, remaining.checked_sub(1)?)?;
+    Some(TargetPose { entity, affine: parent.affine * local, boundary: parent.boundary })
+}
+
+pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
+    let mut query = world.query_filtered::<(Entity, &WorldTransform), With<RigidBody2D>>();
+    let bodies = query.iter(world).filter_map(|(entity, transform)| {
+        let (physics, body, sample) = committed_body(world, entity)?;
+        let interpolating = body.kind != BodyKind::Fixed && body.interpolation == RigidBodyInterpolation2D::Interpolate;
+        let fraction = (interpolating && !latest).then_some(alpha);
+        Some((entity, display_body(physics, entity, sample, transform.to_mat4(), fraction, interpolating)))
+    }).collect();
+    let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
+    let mut cameras = world.query::<(Entity, &Camera3D, &CameraFollow2D, &CameraCenterHistory)>();
+    let viewport = *world.resource::<CameraFollowViewport2D>();
+    let has_bounds = cameras.iter(world).any(|(_, _, follow, _)| follow.bounds_enabled);
+    let has_draws = has_bounds && scene_has_3d_draws(world);
+    let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, follow, history)| {
+        if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }
+        let mut center = history.center(&tree, latest, follow.target);
+        if follow.bounds_enabled {
+            let pose = Affine3A::from_mat4(tree.get(entity)?.to_mat4());
+            let half = viewport.half_extents(camera, pose, has_draws)?;
+            center = FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max).0.clamp_center(center, half);
+        }
+        let center = Vec2::new(center[0] as f32, center[1] as f32);
+        (center != tree.get(entity)?.translation().truncate()).then_some((entity, center))
+    }).collect();
+    let tree = if centers.is_empty() { tree } else { RuntimeDisplayTransforms::sample(world, alpha, &bodies, &centers) };
+    world.insert_resource(tree);
+}

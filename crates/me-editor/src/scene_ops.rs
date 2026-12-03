@@ -138,6 +138,7 @@ impl EditorState {
         self.release_game_input();
         self.game_input.pointer.clear();
         self.particle_preview.suspend();
+        me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::tile_anim_scene_preview::reset_runtime(app);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
@@ -174,7 +175,6 @@ impl EditorState {
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
         app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
-        sync_bodies_and_colliders_2d(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
         audio::lifecycle(app, Lifecycle::GameMute(self.game_mute_audio));
         for error in audio::production::prepare_play(app, &self.project_root) { self.log("WARN", error); }

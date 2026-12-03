@@ -57,7 +57,7 @@ pub use tilemap_contract::{
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
 pub use transforms3d::{EffectiveCollider3D, effective_collider_3d};
 pub use world2d::{ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
-pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D};
+pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use world2d::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};
 pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
 pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
@@ -89,7 +89,7 @@ impl Plugin for PhysicsPlugin {
             .insert_resource(PhysicsSettings2D::default())
             .insert_resource(PhysicsEvents2D::default())
             .add_systems(Stage::First, (clear_physics_events_2d, clear_physics_events_3d))
-            .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.after(me_ecs::propagate_transforms_system))
+            .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.before(me_ecs::propagate_transforms_system))
             .register_type::<RigidBody3D>()
             .register_type::<FixedJoint3D>()
             .register_type::<HingeJoint3D>()
