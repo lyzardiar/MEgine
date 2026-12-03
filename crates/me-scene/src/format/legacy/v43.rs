@@ -131,19 +131,17 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
 fn composite_archive_reads_v43_canvas_overflow_and_resaves_as_current() {
     let record = EntityV43 { stable_id: 1, name: "Canvas label".into(), active: true, scale: [1.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0], ui_text: Some(UiText { text: "Original".into(), ..Default::default() }),
-        ui_text_overflow: Some(UiTextOverflow::Ellipsis), ..Default::default() };
+        ui_text_overflow: Some(UiTextOverflow::Ellipsis),
+        scripts: super::v11::priority_fixture_slots(), scripts_next_slot_id: Some(51), ..Default::default() };
     let scene = SceneV43 { schema_version: 43, name: "Canvas archive".into(), physics_2d: Default::default(),
         physics_3d: Default::default(), entities: vec![record] };
     let mut bytes = b"MSCENE43".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
 
-    let loaded = decode_scene_bin(&bytes).unwrap();
+    let loaded = super::assert_priority_migration(&bytes);
     assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
     let record = &loaded.entities[0];
     assert_eq!(record.ui_text.as_ref().unwrap().text, "Original");
     assert_eq!(record.ui_text_overflow, Some(UiTextOverflow::Ellipsis));
     assert!(record.composite_collider_2d.is_none() && record.composite_member_2d.is_none());
-    let encoded = encode_scene_bin(&loaded).unwrap();
-    assert!(encoded.starts_with(SCENE_BIN_MAGIC));
-    assert_eq!(decode_scene_bin(&encoded).unwrap(), loaded);
 }

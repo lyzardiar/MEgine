@@ -1,6 +1,6 @@
 # task_e9ef1e47 · QuickJS 脚本槽执行优先级
 
-规格见 `docs/designs/script-slot-execution-priority.md` §1–5。实现从 `MSCENE44` 升到 `MSCENE45`，历史槽档案各自使用冻结布局。零值按原层级、运行实体键和槽向量下标打破并列，固定步和帧更新在各自同步后冻结派发表。Prefab 记录区分继承槽的整槽覆盖与本地新增槽，保留既有新增槽冲突分配和恢复入口。
+规格见 `docs/designs/script-slot-execution-priority.md` §1–5。合入 `rewrite/v2` 后，带执行优先级的场景写入 `MSCENE46`，主线 `MSCENE45` 及更早的槽档案各自使用冻结布局。零值按原层级、运行实体键和槽向量下标打破并列，固定步和帧更新在各自同步后冻结派发表。Prefab 记录区分继承槽的整槽覆盖与本地新增槽，保留既有新增槽冲突分配和恢复入口。
 
 ## 变更路径
 
@@ -36,7 +36,7 @@ cargo run -q -p me-player -- --nographics --project "<运行目录>/cooked-rev2"
 cargo run -q -p me-player -- --nographics --project "<运行目录>/author" --script-execution-priority-report "<运行目录>/player-author"
 ```
 
-实际产物已保留在主工作区 `tmp/docs-artifacts/script-execution-priority/task_e9ef1e47/run-158ef73b4fc3d4369f88369085e14e17/`。共享用例每端从独立会话执行两次，按稳定 ID 比对回调，重复层级键用例读取本端运行实体键。报告包含帧、固定子步号、事件序号、源码修订、热重载提交点、Inspector 事务深度和场景指纹。退休探针从已成功执行的只读回调取证。
+首次交付的合入前回放产物保留在主工作区 `tmp/docs-artifacts/script-execution-priority/task_e9ef1e47/run-158ef73b4fc3d4369f88369085e14e17/`。用合入后的 Editor 按上述命令重新生成 `MSCENE46` 成品。共享用例每端从独立会话执行两次，按稳定 ID 比对回调，重复层级键用例读取本端运行实体键。报告包含帧、固定子步号、事件序号、源码修订、热重载提交点、Inspector 事务深度和场景指纹。退休探针从已成功执行的只读回调取证。
 
 | 实测入口 | 结果 | JSONL SHA-256 |
 | --- | --- | --- |
@@ -50,6 +50,14 @@ Rev1 源码和场景指纹两端一致，64 个共享检查点的稳定 ID、槽
 Inspector 在 200 逻辑像素下输入宽 179 px，边界值、错误提示及 Play 只读态均有离屏证据。三次有效编辑留下 3 层撤销，等值、拒绝、取消和锁定均保持栈深。作者保存重开的 RON BLAKE3 为 `919c7a47bb36e8b03314c526480bb5148a0a08f90ec446341b8d1156fc5d8253`，Player 已验证该编辑的二进制成品。
 
 首轮 Prefab 用例输入了两个根实体，引擎按规则拒绝。改为单根子树后定向复测通过。共享 `target/` 曾命中其他工作树的脚本槽与 Canvas 接口缓存。最终无头验证在受管队列内刷新对应源码时间戳后构建，继续复用了共享增量目录。
+
+## 合入预检返工
+
+按要求执行 `git merge -X ignore-cr-at-eol rewrite/v2`，退出 0。平台同步提交 `d489be1` 已含主线 `abeccee`，Git 无未合并条目。检查了 `crates/me-player/src/args.rs`、`crates/me-scene/src/format/legacy.rs`、`crates/me-scene/src/format/legacy/v43.rs` 和 `crates/me-scene/src/format/legacy/v44.rs`。Player 保留脚本优先级与 Rigidbody2D 插值的无头入口，旧档保留冻结槽与冻结刚体的组合。
+
+主线已有的 `MSCENE45` 保存 Rigidbody2D 插值和旧槽布局。新增 `crates/me-scene/src/format/legacy/v45.rs`，字段顺序与归档属性逐项对照主线写入定义。用例覆盖 45 版非空脚本槽、Rigidbody2D 插值、RectMask 软边和重新保存。43 版回归同时检查文本溢出与非空旧槽。合入后的 Cook 夹具使用 `MSCENE46`。
+
+在 `abeccee` 集成基线上，`cargo check -q -p me-player --message-format=short` 和 `cargo check -q -p me-editor --message-format=short` 均退出 0。执行 `cargo test -q -p me-scene --lib format::legacy::`，退出 0，13 通过、0 失败，覆盖 43 至 45 版受影响的二进制读档。
 
 ## 待批次验证
 

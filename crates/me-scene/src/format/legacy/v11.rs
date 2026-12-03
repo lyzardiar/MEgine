@@ -14,7 +14,7 @@ use me_physics::PhysicsSettings2D;
 use me_script::model::{ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 use rkyv::{Archive, Deserialize};
 
-// The slot layout remained identical through MSCENE44.
+// The slot layout remained identical through MSCENE45 on rewrite/v2.
 #[derive(Archive, Deserialize, rkyv::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct SlotV11 {
