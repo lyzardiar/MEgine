@@ -11,6 +11,9 @@ mod audio_transaction;
 #[path = "particle_2d_transaction.rs"]
 mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
+#[path = "trail_2d_transaction.rs"]
+mod trail_2d_transaction;
+pub use trail_2d_transaction::TrailEdit;
 #[path = "physics_3d_transaction.rs"]
 mod physics_3d_transaction;
 pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
@@ -135,6 +138,12 @@ pub enum TxError {
     ParticleAlreadyAttached(u64),
     #[error("entity {0} has no Particle System 2D")]
     MissingParticleComponent(u64),
+    #[error("entity {0} already has Trail Renderer 2D")]
+    TrailAlreadyAttached(u64),
+    #[error("entity {0} has no Trail Renderer 2D")]
+    MissingTrailComponent(u64),
+    #[error("entity {entity}: invalid Trail Renderer 2D field {field}")]
+    InvalidTrailSettings { entity: u64, field: &'static str },
     #[error("entity {0} has no SkinnedMesh3D")]
     MissingSkinnedMesh3D(u64),
     #[error("entity {0} has no Animator state '{1}'")]
@@ -185,6 +194,8 @@ pub enum SceneOp {
     SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
     #[serde(skip)]
     EditParticle2D { entity_bits: u64, edit: ParticleEdit },
+    #[serde(skip)]
+    EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
     SpawnCanvas(Vec<CanvasSpawn>),
     #[serde(skip)]
@@ -325,6 +336,7 @@ enum InverseOp {
     RestorePrefabNode(Box<prefab_transaction::PrefabNodeSnapshot>),
     RestorePrefabInstance(Box<prefab_transaction::PrefabInstanceBefore>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
+    RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     RestoreScripts(Entity, ScriptComponents),
@@ -671,6 +683,7 @@ fn apply_single_op(
             prefab_transaction::apply_command(world, op, spawned),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
                 let live = world.get_entity_mut(entity_from_bits(*entity_bits)?).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
@@ -920,6 +933,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
+        InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
