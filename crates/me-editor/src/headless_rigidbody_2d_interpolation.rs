@@ -1,6 +1,7 @@
 //! Editor Game adapter for the shared Rigidbody2D replay.
 
 mod author;
+mod frames;
 mod session;
 
 use crate::compositor::EditorCompositor;
@@ -12,7 +13,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_physics::{RigidBody2D, RigidBodyInterpolation2D};
 use me_project::{Project, Role};
 use me_render::{ExtractedScene, RenderPipelineAsset};
-use me_scene::rigidbody_2d_interpolation_probe::{self as probe, MAX_FIXED_STEPS, Mode, OUTPUT_SIZE, ProbeHost, STEP_SECONDS as STEP};
+use me_scene::rigidbody_2d_interpolation_probe::{self as probe, CaptureCheckpoint, MAX_FIXED_STEPS, Mode, OUTPUT_SIZE, ProbeHost, STEP_SECONDS as STEP};
 use me_ui::UiRect;
 use std::{ffi::OsString, fs, path::{Path, PathBuf}, sync::Arc};
 
@@ -52,9 +53,10 @@ fn verify(output: &Path, project: Option<&Path>) -> Result<(), String> {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|error| error.to_string())?;
     let mut host = EditorHost::new(project, scene, output.clone(), gpu);
     let runtime = probe::run(&mut host, &output);
+    let frames = host.frames.finish(&output);
     let lifecycle = session::run(&mut host, &output);
     host.stop();
-    let results = [runtime, lifecycle, author::run(&output)];
+    let results = [runtime, frames, lifecycle, author::run(&output)];
     let failed: Vec<_> = results.into_iter().filter_map(Result::err).collect();
     if failed.is_empty() { Ok(()) } else { Err(failed.join(" | ")) }
 }
@@ -68,7 +70,7 @@ struct EditorHost {
     scene: PathBuf,
     output: PathBuf,
     mode: Mode,
-    captured: [bool; 2],
+    frames: frames::Evidence,
 }
 
 impl EditorHost {
@@ -76,7 +78,7 @@ impl EditorHost {
         let state = EditorState::for_project(project.root.clone(), project.assets.clone());
         let compositor = EditorCompositor::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
         Self { app: crate::build_editor_app(true), state, compositor, gpu, project, scene, output,
-            mode: Mode::None, captured: [false; 2] }
+            mode: Mode::None, frames: frames::Evidence::default() }
     }
 
     fn open(&mut self, mode: Mode) -> Result<(), String> {
@@ -129,13 +131,10 @@ impl ProbeHost for EditorHost {
     fn app(&mut self) -> &mut App { &mut self.app }
 
     fn present(&mut self) -> Result<ExtractedScene, String> {
-        let (scene, width, height) = self.prepare()?;
-        let i = usize::from(self.mode == Mode::Interpolate);
-        if !self.captured[i] && self.app.world.resource::<Time>().elapsed_seconds == f64::from(1.5 * STEP) {
-            let path = self.output.join(format!("editor-game-{:?}-1.5H.png", self.mode));
-            self.capture(&scene, width, height, &path)?;
-            self.captured[i] = true;
-        }
-        Ok(scene)
+        self.prepare().map(|(scene, _, _)| scene)
+    }
+
+    fn capture_checkpoint(&mut self, frame: CaptureCheckpoint, scene: &ExtractedScene) {
+        frames::Evidence::record(self, frame, scene);
     }
 }

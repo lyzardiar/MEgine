@@ -5,7 +5,7 @@ use crate::state::EditorState;
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_physics::{Collider2D, ColliderShape2D, effective_collider_2d};
+use me_physics::{Collider2D, ColliderShape2D, PhysicsWorld2D, effective_collider_2d};
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -24,7 +24,11 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity) { continue; }
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
-        let Some(effective) = effective_collider_2d(collider, local, world) else { continue; };
+        // In Play, frame scripts can edit the ECS transform before the next physics commit.
+        let effective = if state.is_playing {
+            app.world.get_resource::<PhysicsWorld2D>().and_then(|physics| physics.independent_collider_2d(entity))
+        } else { effective_collider_2d(collider, local, world) };
+        let Some(effective) = effective else { continue; };
         let points = boundary(effective.shape).into_iter().map(|point| {
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
             let clip = matrix * Vec3::new(position.x, position.y, world.to_mat4().w_axis.z).extend(1.0);
