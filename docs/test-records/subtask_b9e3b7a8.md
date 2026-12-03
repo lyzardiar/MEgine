@@ -14,7 +14,7 @@
 | 命令 | 实际结果 |
 | --- | --- |
 | `cargo check -p me-editor --message-format=short` | 退出码 1。依赖构建阶段 `enumn` 的 `link.exe` 返回 1104，`windows` 在共享 `target/debug/build/windows-core/afa302567a3a45c5/out/` 缺少 `libwindows_core-afa302567a3a45c5.rmeta`。 |
-| `cargo test -q -p me-editor particle_preview::tests` | 布局拆分前退出码 0。复用共享 `target/`，后台运行 22 项，22 通过，0 失败，310 筛除。包含 4 项 3D 用例。拆分后的同范围复测已进入共享队列。 |
+| `cargo test -q -p me-editor particle_preview::tests` | 布局拆分前后均退出 0。候选 `dfe35cc46eebdf2d8b456fd6242f85af964860a9` 复用共享 `target/` 完成复测，22 通过，0 失败，310 筛除，用例耗时 2.47 秒。包含 4 项 3D 用例。 |
 | `git diff --check` | 退出码 0。 |
 | `git hook run pre-commit` | 首次提交因 `particle_preview_ui.rs` 超出 268 行上限被拒。将布局计算移入 `particle_preview_ui/layout.rs` 后，门禁退出码 0，检查 25 个包。 |
 
