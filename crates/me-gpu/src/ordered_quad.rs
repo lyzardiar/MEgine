@@ -12,6 +12,7 @@ mod normal;
 #[path = "ordered_mask.rs"]
 mod ordered_mask;
 mod primitive;
+mod soft_clip;
 mod stream;
 pub use canvas_effect::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};
 use canvas_effect::{EffectPipelines, EffectScratch};
@@ -335,11 +336,14 @@ pub struct OrderedQuadStats {
 pub struct OrderedQuadRenderer {
     pipeline: wgpu::RenderPipeline,
     projected_pipeline: wgpu::RenderPipeline,
+    soft_projected_pipeline: OnceLock<wgpu::RenderPipeline>,
     additive_pipeline: OnceLock<wgpu::RenderPipeline>,
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
+    soft_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
     uniform_layout: wgpu::BindGroupLayout,
+    soft_uniform_layout: wgpu::BindGroupLayout,
     glyph_layout: wgpu::BindGroupLayout,
     white_lightmap: LightMap2D,
     flat_normal: wgpu::BindGroup,
@@ -380,13 +384,17 @@ impl OrderedQuadRenderer {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-gpu-ordered-quad"), source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
+        let uniform_binding = wgpu::BindGroupLayoutEntry {
+            binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None,
+        };
         let uniform_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-uniform-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                count: None,
-            }],
+            entries: &[uniform_binding],
+        });
+        let soft_uniform_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("me-gpu-ordered-soft-clip-layout"),
+            entries: &[uniform_binding, soft_clip::texture_binding()],
         });
         let glyph_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ordered-quad-glyph-layout"),
@@ -404,9 +412,14 @@ impl OrderedQuadRenderer {
             label: Some("me-gpu-ordered-quad-layout"),
             bind_group_layouts: &[Some(&uniform_layout), Some(&textures.layout), Some(&glyph_layout), Some(&textures.layout)], immediate_size: 0,
         });
+        let soft_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("me-gpu-ordered-quad-soft-layout"),
+            bind_group_layouts: &[Some(&soft_uniform_layout), Some(&textures.layout), Some(&glyph_layout), Some(&textures.layout)], immediate_size: 0,
+        });
         let pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, false, QuadBlend::Alpha);
         let projected_pipeline = create_ordered_pipeline(gpu, &shader, &layout, format, true, QuadBlend::Alpha);
-        Self { pipeline, projected_pipeline, additive_pipeline: OnceLock::new(), shader, layout, format, uniform_layout, glyph_layout,
+        Self { pipeline, projected_pipeline, soft_projected_pipeline: OnceLock::new(), additive_pipeline: OnceLock::new(),
+            shader, layout, soft_layout, format, uniform_layout, soft_uniform_layout, glyph_layout,
             white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures),
             effect_pipelines: OnceLock::new(), effect_scratch: std::sync::Mutex::new(None), stencil_pipelines: StencilPipelines::default() }
     }
@@ -445,11 +458,11 @@ impl OrderedQuadRenderer {
             return OrderedQuadStats::default();
         }
         if observer.is_some() { pass.push_debug_group(label); }
-        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let shared = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
         let quads = frame.quads.iter().map(|quad| (quad.instance, true, quad.source));
-        draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads, |quad| &mut quad.material, &mut observer);
+        draw_instances(gpu, textures, &mut pass, &mut stats, shared.normals, 4, quads, |quad| &mut quad.material, &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
@@ -483,7 +496,8 @@ impl OrderedQuadRenderer {
         let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
         if draws.peek().is_none() { return OrderedQuadStats::default(); }
         if observer.is_some() { pass.push_debug_group(label); }
-        let normals = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let shared = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let normals = shared.normals;
         let mut stats = OrderedQuadStats::default();
         while let Some(draw) = draws.next() {
             if let Some((first, blend)) = draw.streamed() {
@@ -499,7 +513,7 @@ impl OrderedQuadRenderer {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
             } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
-                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, light_slice, false, &mut observer)
+                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, &shared, primitives, light_slice, false, &mut observer)
             {
                 break;
             }
@@ -525,16 +539,16 @@ impl OrderedQuadRenderer {
         self.render_canvas_primitives(gpu, encoder, textures, frame, lightmap, trace).0
     }
 
-    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) -> NormalPages<'_> {
+    fn bind_shared(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>) -> SharedBindings<'_> {
         self.bind_shared_with_masks(gpu, textures, pass, space, glyph_atlas, lightmap, None)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn bind_shared_with_masks(&self, gpu: &GpuDevice, textures: &BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, space: OrderedQuadSpace,
         glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>, masks: Option<&(wgpu::TextureView, Option<wgpu::TextureView>)>,
-    ) -> NormalPages<'_> {
+    ) -> SharedBindings<'_> {
         let lightmap = lightmap.unwrap_or(&self.white_lightmap);
-        let uniform = ordered_uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
+        let (uniform_buffer, uniform) = ordered_uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
         let glyphs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-gpu-ordered-quad-glyphs"), layout: &self.glyph_layout,
@@ -547,8 +561,15 @@ impl OrderedQuadRenderer {
         });
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);
-        NormalPages { directional: lightmap.layer_stride() == 4, fallback: &self.flat_normal }
+        let normals = NormalPages { directional: lightmap.layer_stride() == 4, fallback: &self.flat_normal };
+        SharedBindings { uniform_buffer, uniform, normals }
     }
+}
+
+struct SharedBindings<'a> {
+    uniform_buffer: wgpu::Buffer,
+    uniform: wgpu::BindGroup,
+    normals: NormalPages<'a>,
 }
 
 fn effect_texture_binding(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -569,9 +590,10 @@ fn ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_sampl
     let module = wgsl::parse_str(&shader).expect("ordered quad WGSL");
     let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).expect("valid ordered quad shader");
     let options = glsl::Options::default();
-    for entry in ["fs_main", "fs_mask"] {
-        let (module, info) = process_overrides(&module, &info, Some((ShaderStage::Fragment, entry)), &Default::default()).expect("resolve pipeline constants");
-        let pipeline = glsl::PipelineOptions { shader_stage: ShaderStage::Fragment, entry_point: entry.into(), multiview: None };
+    for (stage, entry) in [(ShaderStage::Vertex, "vs_projected_soft"), (ShaderStage::Fragment, "fs_main"), (ShaderStage::Fragment, "fs_mask"),
+        (ShaderStage::Fragment, "fs_main_soft"), (ShaderStage::Fragment, "fs_mask_soft")] {
+        let (module, info) = process_overrides(&module, &info, Some((stage, entry)), &Default::default()).expect("resolve pipeline constants");
+        let pipeline = glsl::PipelineOptions { shader_stage: stage, entry_point: entry.into(), multiview: None };
         glsl::Writer::new(String::new(), &module, &info, &options, &pipeline, Default::default()).unwrap()
             .write().unwrap_or_else(|error| panic!("{entry}: {error}"));
     }

@@ -165,7 +165,7 @@ impl CanvasNode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanvasHit {
     pub entity: Entity,
-    /// The nearest ancestor button, even when it is disabled.
+    /// The nearest ancestor button reached by the hit, including a disabled button.
     pub button: Option<Entity>,
 }
 
@@ -328,7 +328,7 @@ impl CanvasFrame {
         let mut current_root = None;
         let mut sample = None;
         self.nodes.iter().rev().filter(|node| (node.raycast_candidate() || node.effective_group.effective_blocks_raycasts
-            && self.text_link_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
+            && self.text_raycast_candidate(node.entity)) && !node.clipped_out && self.scrollbar_handle_owner(node.entity).is_none()).find_map(|node| {
             if let Some(status) = node.scrollbar_ancestor.and_then(|entity| self.scrollbar_status(entity)).filter(|status| status.adjustable)
                 && self.window_to_local(status.receiver.entity, window).is_some_and(|point| self.scrollbar_contains(status, point)) { return None; }
             let projection = self.roots[node.root_index].projection;
@@ -345,10 +345,11 @@ impl CanvasFrame {
                 self.local_at(node, target, old_target, sample?)?
             };
             if let Some(status) = self.scrollbar_status(node.entity).filter(|status| status.adjustable) && !self.scrollbar_contains(status, point) { return None; }
-            (point.in_view && point.in_frustum && point.in_rect && point.in_clip
-                && (node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some())).then_some(CanvasHitDetail {
-                entity: node.entity, canvas: node.canvas, button: node.button, input: node.input,
-                interactable: node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
+            if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
+            let text_shields = self.text_blocks_control_fallback(node.entity, point);
+            (text_shields || node.raycast_candidate() || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
+                entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
+                interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })
         })
     }
