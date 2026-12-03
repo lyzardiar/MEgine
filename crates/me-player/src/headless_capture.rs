@@ -4,7 +4,7 @@ mod text_overflow;
 mod rect_mask_softness;
 mod static_mesh_lod;
 
-use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
+use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
@@ -31,6 +31,7 @@ pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Opt
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
+    if let Some(path) = &options.particles_3d_report { particles_3d_report::prepare_output(path)?; }
     let mut subemitter_actions = options.particle_2d_subemitter_actions.as_deref()
         .map(|path| particle_subemitter_evidence::ReplayActions::load(path, u64::from(options.frames))).transpose()?;
     let subemitter_path = options.particle_2d_subemitters_report.as_deref().map(|path| particle_subemitter_evidence::prepare_output(path, "json")).transpose()?;
@@ -70,7 +71,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
         let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
-        if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() { canvas.refresh(app); }
+        if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
@@ -117,6 +118,12 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sample_particles(app, fixed_steps)?;
+    let mut particles_3d = if options.particles_3d_report.is_some() {
+        let mut report = particles_3d_report::Report::new(&app.world, &gpu, scene, canvas.target_size())?;
+        let cameras = presentation.particle_3d_cameras(app)?;
+        report.sample(&app.world, 0, cameras)?;
+        Some(report)
+    } else { None };
     let mut subemitters = if subemitter_path.is_some() {
         let mut report = particle_subemitter_evidence::Report::begin(&mut app.world, options.particle_2d_budgets)?;
         report.sample_with_actions(&mut app.world, 0, subemitter_actions.as_mut())?;
@@ -128,6 +135,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
+        if let Some(report) = &mut particles_3d {
+            let cameras = presentation.particle_3d_cameras(app)?;
+            report.sample(&app.world, u64::from(step), cameras)?;
+        }
         if let Some(report) = &mut subemitters {
             if fixed_steps != u64::from(step) { return Err(format!("Player did not reach fixed step {step}")); }
             report.sample_with_actions(&mut app.world, fixed_steps, subemitter_actions.as_mut())?;
@@ -195,6 +206,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     }
     if let Some(path) = &options.particle_2d_collision_report {
         platformer_capture::write_json(path, &serde_json::json!({ "frames": particle_frames }))?;
+    }
+    if let (Some(path), Some(report)) = (&options.particles_3d_report, particles_3d) {
+        report.write(path)?;
+        println!("Particle 3D Player report F0..F{fixed_steps} -> {}", path.display());
     }
     if let (Some(path), Some(report)) = (subemitter_path, subemitters) {
         let file = std::fs::File::create(&path).map_err(|err| format!("create report {}: {err}", path.display()))?;
