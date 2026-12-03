@@ -1,0 +1,815 @@
+{
+  "schema_version": 1,
+  "spec": "docs/designs/canvas-rect-mask-softness.md#4-共用双端真值",
+  "project": "meproject.ron",
+  "coordinates": "top-left target pixels unless explicitly marked Canvas plane",
+  "frame_contract": "Frame 0 is initial. Frame N is sampled after replay entry N-1 and its fixed step. Click targets are ordered per-frame deltas.",
+  "defaults": {
+    "viewport": [
+      320,
+      180
+    ],
+    "dpi": 1,
+    "render_mode": "ScreenSpaceOverlay",
+    "target_px_per_logical_px": 1,
+    "pixel_perfect": false,
+    "msaa_samples": 1,
+    "background_rgba": [
+      0,
+      0,
+      0,
+      255
+    ],
+    "blend_space": "linear",
+    "encoding": "sRGB8",
+    "alpha_max_delta": 0
+  },
+  "cases": [
+    {
+      "id": "zero",
+      "covers": ["MS-01"],
+      "scene": "assets/scenes/zero.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/edge.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [103, 56], "center": [103.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [104, 56], "center": [104.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.0, 56.0], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "legacy-zero-bin",
+      "covers": ["MS-01"],
+      "scene": "assets/scenes/zero.mscene.bin",
+      "viewport": [320, 180],
+      "replay": "replays/edge.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
+      "archive": {"magic": "MSCENE44", "generated_from_commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "source_ron": "assets/scenes/zero.mscene.ron", "source_ron_sha256": "d48abb394e080843ce0105ef25d5370a25de5ae3f64413f39128858571f52466", "sha256": "090546f72e13257157d998a1b1ad08d253a327611b34a4ae03b4c665773fd5e0"},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [103, 56], "center": [103.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [104, 56], "center": [104.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.0, 56.0], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "x",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/x.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "legacy_ron": {"reserved_softness": [9, 0], "schema_version": 44, "paired_archive_case": "legacy-nonzero-bin"},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [99, 56], "center": [99.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 32], "center": [72.5, 32.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "y",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/y.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 9], "effective_softness": [0, 9]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [72, 36], "center": [72.5, 36.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 75], "center": [72.5, 75.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "xy",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/xy.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 9], "effective_softness": [9, 9]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 36], "center": [44.5, 36.5], "coverage": 0.25, "rgba": [137, 137, 137, 255], "max_channel_delta": 1},
+          {"xy": [49, 49], "center": [49.5, 49.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [39, 36], "center": [39.5, 36.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "half-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/half-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [32, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.484375, "rgba": [185, 185, 185, 255], "max_channel_delta": 1},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "narrow-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/narrow-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/narrow-width.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 72, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [16, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.96875, "rgba": [251, 251, 251, 255], "max_channel_delta": 1},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [55.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [71.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [72.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "padding",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/padding.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/padding.ron",
+      "clips": [{"entity": "RectMask", "rect": [48, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [52, 56], "center": [52.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [48, 56], "center": [48.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "click_targets": ["Underlay"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [48.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [52.5, 56.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "axis-cap",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/axis-cap.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axis-cap.ron",
+      "clips": [{"entity": "RectMask", "rect": [512, 409.6, 3072, 1024], "space": "canvas_top_left", "authored_softness": [4096, 0], "effective_softness": [1024, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 0.078125},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [79, 56], "center": [79.5, 56.5], "coverage": 0.49375, "rgba": [186, 186, 186, 255], "max_channel_delta": 1},
+          {"xy": [120, 56], "center": [120.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [79.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [239.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [240.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "camera-x",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-x.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [99, 56], "center": [99.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 32], "center": [72.5, 32.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "camera-y",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-y.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 9], "effective_softness": [0, 9]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [72, 36], "center": [72.5, 36.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 75], "center": [72.5, 75.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "camera-xy",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-xy.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 9], "effective_softness": [9, 9]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 36], "center": [44.5, 36.5], "coverage": 0.25, "rgba": [137, 137, 137, 255], "max_channel_delta": 1},
+          {"xy": [49, 49], "center": [49.5, 49.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [39, 36], "center": [39.5, 36.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "camera-half-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-half-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [32, 0]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.484375, "rgba": [185, 185, 185, 255], "max_channel_delta": 1},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "camera-narrow-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-narrow-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/narrow-width.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 72, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [16, 0]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.96875, "rgba": [251, 251, 251, 255], "max_channel_delta": 1},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [55.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [71.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [72.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "camera-padding",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-padding.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/padding.ron",
+      "clips": [{"entity": "RectMask", "rect": [48, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [52, 56], "center": [52.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [48, 56], "center": [48.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "click_targets": ["Underlay"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [48.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [52.5, 56.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "camera-axis-cap",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/camera-axis-cap.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axis-cap.ron",
+      "clips": [{"entity": "RectMask", "rect": [512, 409.6, 3072, 1024], "space": "canvas_top_left", "authored_softness": [4096, 0], "effective_softness": [1024, 0]}],
+      "projection": {"mode": "ScreenSpaceCamera", "target_px_per_logical_px": 0.078125},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [79, 56], "center": [79.5, 56.5], "coverage": 0.49375, "rgba": [186, 186, 186, 255], "max_channel_delta": 1},
+          {"xy": [120, 56], "center": [120.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [79.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [239.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [240.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "world-x",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-x.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [99, 56], "center": [99.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 32], "center": [72.5, 32.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-y",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-y.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 9], "effective_softness": [0, 9]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [72, 36], "center": [72.5, 36.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 75], "center": [72.5, 75.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-xy",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-xy.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 9], "effective_softness": [9, 9]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 36], "center": [44.5, 36.5], "coverage": 0.25, "rgba": [137, 137, 137, 255], "max_channel_delta": 1},
+          {"xy": [49, 49], "center": [49.5, 49.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [39, 36], "center": [39.5, 36.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-half-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-half-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [32, 0]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.484375, "rgba": [185, 185, 185, 255], "max_channel_delta": 1},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-narrow-width",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-narrow-width.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/narrow-width.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 72, 80], "space": "canvas_top_left", "authored_softness": [1024, 0], "effective_softness": [16, 0]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [55, 56], "center": [55.5, 56.5], "coverage": 0.96875, "rgba": [251, 251, 251, 255], "max_channel_delta": 1},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [55.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [71.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [72.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "world-padding",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-padding.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/padding.ron",
+      "clips": [{"entity": "RectMask", "rect": [48, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 1.0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [52, 56], "center": [52.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [48, 56], "center": [48.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "click_targets": ["Underlay"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [48.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [52.5, 56.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-axis-cap",
+      "covers": ["MS-02", "MS-04"],
+      "scene": "assets/scenes/world-axis-cap.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/axis-cap.ron",
+      "clips": [{"entity": "RectMask", "rect": [512, 409.6, 3072, 1024], "space": "canvas_top_left", "authored_softness": [4096, 0], "effective_softness": [1024, 0]}],
+      "projection": {"mode": "WorldSpace", "target_px_per_logical_px": 0.078125},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [79, 56], "center": [79.5, 56.5], "coverage": 0.49375, "rgba": [186, 186, 186, 255], "max_channel_delta": 1},
+          {"xy": [120, 56], "center": [120.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [79.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [239.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [240.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "legacy-nonzero-bin",
+      "covers": ["MS-02"],
+      "scene": "assets/scenes/x.mscene.bin",
+      "viewport": [320, 180],
+      "replay": "replays/axes.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "archive": {"magic": "MSCENE44", "generated_from_commit": "de07f23d197372e7f6da6fe08161781a3109eff2", "source_ron": "assets/scenes/x.mscene.ron", "source_ron_sha256": "be3fe02f3eb6cb58a05377bdc9e3704f43ed5f34211b415eafb32b9c8397007f", "sha256": "162943db71373bd754492db8a8f9d16946e72aa7d9c77649fe0dc893aebea3c4"},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [99, 56], "center": [99.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [72, 32], "center": [72.5, 32.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [40, 56], "center": [40.5, 56.5], "coverage": 0.05555555555555555, "rgba": [67, 67, 67, 255], "max_channel_delta": 1}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.5, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 4, "replay_index": 3, "pixel_set": "settled", "pointer": [40.25, 56.0], "click_targets": ["Child"]},
+        {"frame": 5, "replay_index": 4, "pixel_set": "settled", "pointer": [44.5, 36.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "rotated-zero",
+      "covers": ["MS-01"],
+      "scene": "assets/scenes/rotated-zero.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/rotated.ron",
+      "clips": [{"entity": "Outer", "rect": [56, 32, 120, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}, {"entity": "Rotated", "rect": [61, 46, 83, 66], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [61, 56], "center": [61.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [60, 56], "center": [60.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [61.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [60.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "scroll-zero",
+      "covers": ["MS-01"],
+      "scene": "assets/scenes/scroll-zero.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/scroll.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": null, "effective_softness": [0, 0]}, {"entity": "Viewport", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": null, "effective_softness": [0, 0]}],
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 31], "center": [72.5, 31.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 80], "center": [72.5, 80.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 68], "center": [72.5, 68.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [72, 44], "center": [72.5, 44.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0}
+        ],
+        "initial": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 31], "center": [72.5, 31.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 80], "center": [72.5, 80.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 68], "center": [72.5, 68.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 44], "center": [72.5, 44.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "initial", "scroll": {"entity": "Scroll", "viewport": "Viewport", "content": "Content", "viewport_rect": [40, 32, 104, 80], "content_offset_top_left": [0, 0], "normalized": [0, 1.0], "change_count": 0}},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "wheel_lines": [0, -1], "wheel_consumed": true, "click_targets": [], "scroll": {"entity": "Scroll", "viewport": "Viewport", "content": "Content", "viewport_rect": [40, 32, 104, 80], "content_offset_top_left": [0, -24], "normalized": [0, 0.5], "change_count": 1}}
+      ]
+    },
+    {
+      "id": "template-zero",
+      "covers": ["MS-01"],
+      "scene": "assets/scenes/template-zero.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/template.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "same_host_baseline": {"commit": "4e0b94ba5498ae9989ae8f7fb844c3d146deb871", "max_channel_delta": 0},
+      "template_comparison": {"entity": "Template", "alpha_cutoff": 0.5, "sprite": "assets/Textures/Mask.png", "target_rect": [40, 32, 104, 80], "hole_texel_rect": [3, 26, 6, 33], "same_binary_coverage_as": null},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0, "template": {"texel": [4, 24], "alpha_u8": 191, "stencil_pass": true, "cpu_hit": true}},
+          {"xy": [44, 60], "center": [44.5, 60.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0, "template": {"texel": [4, 28], "alpha_u8": 0, "stencil_pass": false, "cpu_hit": false}},
+          {"xy": [44, 62], "center": [44.5, 62.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0, "template": {"texel": [4, 30], "alpha_u8": 0, "stencil_pass": false, "cpu_hit": false, "sibling_draws": true}}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [44.5, 60.5], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [44.5, 62.5], "click_targets": ["LaterSibling"]}
+      ]
+    },
+    {
+      "id": "rotated-soft",
+      "covers": ["MS-03"],
+      "scene": "assets/scenes/rotated-soft.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/rotated.ron",
+      "clips": [{"entity": "Outer", "rect": [56, 32, 120, 80], "space": "canvas_top_left", "authored_softness": [11, 0], "effective_softness": [11, 0]}, {"entity": "Rotated", "rect": [61, 46, 83, 66], "space": "canvas_top_left", "authored_softness": [1, 0], "effective_softness": [1, 0]}],
+      "pixel_sets": {
+        "settled": [
+          {"xy": [61, 56], "center": [61.5, 56.5], "coverage": 0.25, "rgba": [137, 137, 137, 255], "max_channel_delta": 1},
+          {"xy": [60, 56], "center": [60.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [61.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [60.5, 56.5], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "scroll-soft",
+      "covers": ["MS-05"],
+      "scene": "assets/scenes/scroll-soft.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/scroll.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}, {"entity": "Viewport", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 31], "center": [72.5, 31.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 80], "center": [72.5, 80.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 68], "center": [72.5, 68.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0},
+          {"xy": [72, 44], "center": [72.5, 44.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0}
+        ],
+        "initial": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1},
+          {"xy": [39, 56], "center": [39.5, 56.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 31], "center": [72.5, 31.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 80], "center": [72.5, 80.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 68], "center": [72.5, 68.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0},
+          {"xy": [72, 44], "center": [72.5, 44.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "initial", "scroll": {"entity": "Scroll", "viewport": "Viewport", "content": "Content", "viewport_rect": [40, 32, 104, 80], "content_offset_top_left": [0, 0], "normalized": [0, 1.0], "change_count": 0}},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "wheel_lines": [0, -1], "wheel_consumed": true, "click_targets": [], "scroll": {"entity": "Scroll", "viewport": "Viewport", "content": "Content", "viewport_rect": [40, 32, 104, 80], "content_offset_top_left": [0, -24], "normalized": [0, 0.5], "change_count": 1}}
+      ]
+    },
+    {
+      "id": "template-soft",
+      "covers": ["MS-05"],
+      "scene": "assets/scenes/template-soft.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/template.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "template_comparison": {"entity": "Template", "alpha_cutoff": 0.5, "sprite": "assets/Textures/Mask.png", "target_rect": [40, 32, 104, 80], "hole_texel_rect": [3, 26, 6, 33], "same_binary_coverage_as": "template-zero"},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1, "template": {"texel": [4, 24], "alpha_u8": 191, "stencil_pass": true, "cpu_hit": true}},
+          {"xy": [44, 60], "center": [44.5, 60.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0, "template": {"texel": [4, 28], "alpha_u8": 0, "stencil_pass": false, "cpu_hit": false}},
+          {"xy": [44, 62], "center": [44.5, 62.5], "coverage": 1, "rgba": [0, 255, 0, 255], "max_channel_delta": 0, "template": {"texel": [4, 30], "alpha_u8": 0, "stencil_pass": false, "cpu_hit": false, "sibling_draws": true}}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [44.5, 56.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [44.5, 60.5], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [44.5, 62.5], "click_targets": ["LaterSibling"]}
+      ]
+    },
+    {
+      "id": "four-layers",
+      "covers": ["MS-03"],
+      "scene": "assets/scenes/four-layers.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/edge.ron",
+      "clips": [{"entity": "RectMask1", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}, {"entity": "RectMask2", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}, {"entity": "RectMask3", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}, {"entity": "RectMask4", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.0625, "rgba": [71, 71, 71, 255], "max_channel_delta": 1},
+          {"xy": [72, 56], "center": [72.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [40.0, 56.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [39.99, 56.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [104.0, 56.0], "click_targets": ["Underlay"]}
+      ]
+    },
+    {
+      "id": "overlay-2x",
+      "covers": ["MS-04"],
+      "scene": "assets/scenes/overlay-2x.mscene.ron",
+      "viewport": [640, 360],
+      "replay": "replays/double.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [9, 0], "effective_softness": [9, 0]}],
+      "projection": {"mode": "ScreenSpaceOverlay", "target_px_per_logical_px": 2},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [88, 112], "center": [88.5, 112.5], "coverage": 0.4722222222222222, "rgba": [183, 183, 183, 255], "max_channel_delta": 1},
+          {"xy": [79, 112], "center": [79.5, 112.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [98, 112], "center": [98.5, 112.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [80.0, 112.0], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [79.98, 112.0], "click_targets": ["Underlay"]},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [88.5, 112.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "world-perspective",
+      "covers": ["MS-04"],
+      "scene": "assets/scenes/world-perspective.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/perspective.ron",
+      "clips": [{"entity": "RectMask", "rect": [0, -12, 40, 12], "space": "canvas_plane_uv_y_up", "authored_softness": [8, 0], "effective_softness": [8, 0]}],
+      "projection": {"mode": "WorldSpace", "camera": "Perspective", "pxx": 1, "pyy": 1.7777777777777777, "camera_from_plane_origin": [0, 0, -80], "camera_from_plane_u": [1, 0, -0.5], "camera_from_plane_v": [0, 1, 0]},
+      "pixel_sets": {
+        "settled": [
+          {"xy": [167, 89], "center": [167.5, 89.5], "coverage": 0.48, "rgba": [184, 184, 184, 255], "max_channel_delta": 1},
+          {"xy": [159, 89], "center": [159.5, 89.5], "coverage": 0, "rgba": [0, 0, 0, 255], "max_channel_delta": 0},
+          {"xy": [179, 89], "center": [179.5, 89.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "settled"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "settled", "pointer": [167.5, 89.5], "click_targets": ["Child"]},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "pointer": [159.5, 89.5], "click_targets": []},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [179.5, 89.5], "click_targets": ["Child"]}
+      ]
+    },
+    {
+      "id": "held-softness",
+      "covers": ["MS-06"],
+      "scene": "assets/scenes/held-softness.mscene.ron",
+      "viewport": [320, 180],
+      "replay": "replays/held-softness.ron",
+      "clips": [{"entity": "RectMask", "rect": [40, 32, 104, 80], "space": "canvas_top_left", "authored_softness": [0, 0], "effective_softness": [0, 0]}],
+      "pixel_sets": {
+        "settled": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 0.5, "rgba": [188, 188, 188, 255], "max_channel_delta": 1}
+        ],
+        "initial": [
+          {"xy": [44, 56], "center": [44.5, 56.5], "coverage": 1, "rgba": [255, 255, 255, 255], "max_channel_delta": 0}
+        ]
+      },
+      "frames": [
+        {"frame": 0, "replay_index": null, "click_targets": [], "pixel_set": "initial"},
+        {"frame": 1, "replay_index": 0, "pixel_set": "initial", "pointer": [44.5, 56.5], "pointer_actions": ["press"], "click_targets": []},
+        {"frame": 2, "replay_index": 1, "pixel_set": "settled", "softness_edit": ["RectMask", [9, 0]], "click_targets": []},
+        {"frame": 3, "replay_index": 2, "pixel_set": "settled", "pointer": [44.5, 56.5], "pointer_actions": ["release"], "click_targets": ["Child"]}
+      ]
+    }
+  ]
+}

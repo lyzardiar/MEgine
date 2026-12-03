@@ -14,6 +14,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--canvas-aspect-report JSON]
+                 [--canvas-rect-mask-softness-report JSON]
                  [--canvas-text-overflow-report JSON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
@@ -74,6 +75,7 @@ pub struct Options {
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
     pub canvas_aspect_report: Option<PathBuf>,
+    pub canvas_rect_mask_softness_report: Option<PathBuf>,
     pub canvas_text_overflow_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
 }
@@ -125,6 +127,7 @@ impl Options {
             clicks: Vec::new(),
             event_script: None,
             canvas_aspect_report: None,
+            canvas_rect_mask_softness_report: None,
             canvas_text_overflow_report: None,
             screen_reader_replay: None,
         };
@@ -202,6 +205,7 @@ impl Options {
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
+                "--canvas-rect-mask-softness-report" => options.canvas_rect_mask_softness_report = Some(value()?.into()),
                 "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
@@ -323,6 +327,11 @@ impl Options {
                 return Err("--canvas-text-overflow-report requires a distinct output path".into());
             }
             frames = Some(0);
+        }
+        if let Some(report) = &options.canvas_rect_mask_softness_report
+            && (options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+        {
+            return Err("--canvas-rect-mask-softness-report requires a JSON file, --headless-capture and --canvas-event-script".into());
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
