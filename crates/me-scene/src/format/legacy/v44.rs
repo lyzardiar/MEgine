@@ -129,12 +129,13 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
 
 #[test]
 fn particle_noise_legacy_v44_and_current_roundtrip() {
-    use me_vfx::{ParticleBurst, ParticleNoise2D, ParticleSeed, ParticleShape};
+    use me_vfx::{ParticleBurst, ParticleNoise2D, ParticleSeed, ParticleShape, ParticleSimulationSpace};
 
     let particle = ParticleV44 {
         duration: 1.0, looping: false, rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }],
         shape: ParticleShape::Point, direction_degrees: [0.0; 2], start_speed: [1.0; 2], lifetime: [1.0; 2],
-        acceleration: [0.0, -8.0], seed: ParticleSeed::Fixed(1), ..Default::default()
+        acceleration: [0.0, -8.0], seed: ParticleSeed::Fixed(1), simulation_space: ParticleSimulationSpace::World,
+        max_particles: 4, ..Default::default()
     };
     let old = SceneV44 {
         schema_version: 44, name: "Particle Noise Legacy".into(), physics_2d: Default::default(), physics_3d: Default::default(),

@@ -2,7 +2,7 @@
 
 use me_app::{App, Time};
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform, SceneRecordId};
+use me_ecs::{Entity, LocalTransform, SceneRecordId, WorldTransform};
 use me_scene::SceneName;
 use me_vfx::{ParticleMotionSample2D, ParticleRuntime2D};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Erro
 pub(crate) const PROJECT: &str = "assets/particles-2d-noise";
 pub(crate) const SCENE: &str = "assets/scenes/Noise.mscene.ron";
 pub(crate) const COOKED: &str = "assets/scenes/Noise.mscene.bin";
-pub(crate) const LEGACY: &str = "assets/scenes/Legacy44.mscene.bin";
+pub(crate) const LEGACY: &str = "witness/Legacy44.mscene.bin";
 pub(crate) const STEP: f32 = 0.125;
 
 const SEED3: [[f32; 4]; 5] = [
@@ -37,7 +37,7 @@ pub(crate) fn entity(app: &mut App, name: &str) -> Result<Entity> {
         .ok_or_else(|| format!("missing {name} in particle fixture").into())
 }
 
-pub(crate) fn path<'a>(root: &Path, paths: &'a [&str]) -> Result<&'a str> {
+pub(crate) fn path<'a>(root: &Path, paths: &[&'a str]) -> Result<&'a str> {
     paths.iter().copied().find(|path| root.join(path).is_file()).ok_or_else(|| format!("missing fixture scene {paths:?}").into())
 }
 
@@ -80,7 +80,7 @@ fn sample(app: &App, emitters: &BTreeMap<String, Entity>) -> Result<Value> {
             "particles":sim.motion_samples(key).into_iter().map(|p| json!({
                 "ordinal":p.ordinal,"age":p.age_ticks,"life":p.life_ticks,"position":p.center.to_array(),"velocity":p.velocity.to_array(),"radius":p.radius,
             })).collect::<Vec<_>>(),
-            "draw_ordinals":sim.collect_quads_for_emitter(key).iter().map(|quad| quad.ordinal).collect::<Vec<_>>(),
+            "draw_ordinals":sim.quads(key).iter().map(|quad| quad.ordinal).collect::<Vec<_>>(),
             "trace":sim.collision_trace(key).iter().map(|trace| json!({
                 "kind":format!("{:?}",trace.kind), "from":trace.from.to_array(), "position":trace.center.to_array(),
                 "velocity":trace.velocity.to_array(), "radius":trace.radius, "hit":trace.contact.map(hit),
@@ -112,6 +112,7 @@ fn run_fixed(app: &mut App, frames: &mut Vec<Value>) -> Result {
         "LocalChild","WorldChild","StaticBounce","ScriptedBounce","NoNoiseBounce"];
     let ids = emitters(app, &names)?;
     let parent = entity(app, "MovingParent")?;
+    let moving_wall = entity(app, "MovingWall")?;
     start_trace(app);
     for step in 0..=9 {
         if step == 3 {
@@ -119,11 +120,18 @@ fn run_fixed(app: &mut App, frames: &mut Vec<Value>) -> Result {
             *app.world.get_mut::<LocalTransform>(parent).ok_or("missing parent transform")? = trs;
         }
         if step > 0 { app.tick_fixed_once(); }
-        let frame = sample(app, &ids)?;
+        let mut frame = sample(app, &ids)?;
+        let wall = app.world.get::<WorldTransform>(moving_wall).ok_or("missing scripted wall world transform")?.to_mat4().w_axis.truncate().to_array();
+        frame["scripted_wall_position"] = json!(wall);
         frames.push(frame.clone());
         require(frame["fixed_step"] == step && frame["substeps"] == u32::from(step != 0), format!("wrong fixed step F{step}"))?;
         for name in names { require(frame["emitters"][name]["actual_seed"] == 1, format!("{name}: wrong birth seed"))?; }
         let e = &frame["emitters"];
+        for name in ["Disabled","ZeroStrength"] {
+            for key in ["particles","draw_ordinals","requested","born","expired","queries","hits"] {
+                require(e[name][key] == e["LegacyRon"][key], format!("PN-01 {name} changed {key} at F{step}"))?;
+            }
+        }
         if step == 0 || step == 9 {
             for name in names.into_iter().filter(|name| !name.ends_with("Child")) {
                 require(e[name]["alive"] == 0 && e[name]["born"] == u64::from(step == 9) && e[name]["expired"] == u64::from(step == 9),
@@ -143,6 +151,7 @@ fn run_fixed(app: &mut App, frames: &mut Vec<Value>) -> Result {
             }
         }
         if step == 2 {
+            for name in ["LocalChild","WorldChild"] { single(app, ids[name], 2, SEED3[1], name)?; }
             single(app, ids["Seed0"], 2, [-0.192832,0.090565,-1.542654,0.724518], "seed 0")?;
             single(app, ids["SeedMax"], 2, [-0.236618,0.046038,-1.892941,0.368302], "seed max")?;
             require(e["Seed0"]["noise_seed"] == 0 && e["SeedMax"]["noise_seed"] == u32::MAX, "wrong extreme noise seeds")?;
@@ -161,6 +170,7 @@ fn run_fixed(app: &mut App, frames: &mut Vec<Value>) -> Result {
             let born = particles.get(1).ok_or("World child ordinal 1 missing at F4")?;
             close(&pose(born), &[2.850134,-1.901050,-1.198931,0.791603], "World child F4")?;
         }
+        if step <= 2 { close(&wall, &[if step == 2 { 0.25 } else { 2.125 },0.0,0.0], "fixed-script wall pose")?; }
         for (name, wall) in [("StaticBounce",13),("ScriptedBounce",14)] {
             let collision = &e[name];
             let counts = match step { 1 => Some((0,0)), 2 => Some((2,1)), 3 => Some((1,0)), _ => None };
@@ -191,7 +201,11 @@ pub(crate) fn verify(
     root: &Path, scene: &str, report: &Path, host: &str, mut open: impl FnMut(&str) -> Result<App>,
     mut editor_checks: impl FnMut(&mut Value) -> Result,
 ) -> Result {
-    let archive = if scene.ends_with(".bin") { fs::read(root.join(scene))?[..8].to_vec() } else { b"RON".to_vec() };
+    let scene_bytes = fs::read(root.join(scene))?;
+    let archive = if scene.ends_with(".bin") {
+        scene_bytes.get(..8).ok_or("truncated particle scene archive")?.to_vec()
+    } else { b"RON".to_vec() };
+    let binary_blake3 = blake3::Hasher::new().update_reader(fs::File::open(std::env::current_exe()?)?)?.finalize().to_hex().to_string();
     let mut fixed = Vec::new();
     let mut cadence = Vec::new();
     let mut legacy = Vec::new();
@@ -207,7 +221,9 @@ pub(crate) fn verify(
             require(frame["fixed_step"] == step && frame["substeps"] == substeps, "PN-02 display cadence advanced incorrectly")?;
             require(frame["emitters"]["Seed3"] == fixed[step as usize]["emitters"]["Seed3"], format!("independent seed 3 session diverged at F{step}"))?;
         }
-        let mut historical = open(path(root, &[LEGACY])?)?;
+        let historical_path = path(root, &[LEGACY])?;
+        require(fs::read(root.join(historical_path))?.starts_with(b"MSCENE44"), "legacy witness is not MSCENE44")?;
+        let mut historical = open(historical_path)?;
         let ids = emitters(&mut historical, &["Legacy44"])?;
         for step in 0..=5 {
             if step > 0 { historical.tick_fixed_once(); }
@@ -219,7 +235,11 @@ pub(crate) fn verify(
     })();
     let author_result = editor_checks(&mut authoring);
     let errors: Vec<_> = [result.as_ref().err(), author_result.as_ref().err()].into_iter().flatten().map(ToString::to_string).collect();
-    let receipt = json!({"host":host,"archive":String::from_utf8_lossy(&archive),"legacy_archive":"MSCENE44","scene":scene,"fixed_dt":STEP,
+    let witness = fs::read(root.join(LEGACY)).ok();
+    let legacy_archive = witness.as_ref().and_then(|bytes| bytes.get(..8)).map(String::from_utf8_lossy);
+    let legacy_blake3 = witness.as_ref().map(|bytes| blake3::hash(bytes).to_hex().to_string());
+    let receipt = json!({"host":host,"archive":String::from_utf8_lossy(&archive),"legacy_archive":legacy_archive,"scene":scene,"fixed_dt":STEP,
+        "binary_blake3":binary_blake3,"scene_blake3":blake3::hash(&scene_bytes).to_hex().to_string(),"legacy_blake3":legacy_blake3,
         "fixed":fixed,"mixed_cadence":cadence,"legacy":legacy,"authoring":authoring,"errors":errors,"exit_code":u8::from(!errors.is_empty())});
     if let Some(parent) = report.parent().filter(|parent| !parent.as_os_str().is_empty()) { fs::create_dir_all(parent)?; }
     fs::write(report, serde_json::to_vec_pretty(&receipt)?)?;
