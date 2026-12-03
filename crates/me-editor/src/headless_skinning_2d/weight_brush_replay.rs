@@ -9,6 +9,7 @@ const START: [f32; 2] = [0., 0.];
 const END: [f32; 2] = [8., 0.];
 const NO_HIT: [f32; 2] = [32., 32.];
 const BRUSH_FIELDS: [(&str, &str, &str); 2] = [("Input_Skin2dBrushRadius", "12", "8"), ("Input_Skin2dBrushStrength", "35", "50")];
+const BRUSH_ORDER: [&str; 6] = ["Btn_Skin2dPaintWeights", "Pick_Skin2dBrushJoint", "Btn_Skin2dBrushAdd", "Btn_Skin2dBrushSubtract", BRUSH_FIELDS[0].0, BRUSH_FIELDS[1].0];
 
 fn editor(project: &Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>) -> Result<Verification, Box<dyn std::error::Error>> {
     let mut editor = Verification::with_gpu(project, DEVICE, gpu.clone());
@@ -103,7 +104,13 @@ fn preview(value: &Value, drag: bool) {
     }
 }
 
-fn capture(editor: &mut Verification, output: &Path, report: &mut Value, label: &str, observation: &Value) -> VerifyResult {
+fn bounds(r: UiRect) -> Value { json!([r.x, r.y, r.width, r.height]) }
+
+fn visible(body: UiRect, control: UiRect) -> bool {
+    body.contains(control.x, control.y) && body.contains(control.x + control.width, control.y + control.height)
+}
+
+fn capture(editor: &mut Verification, output: &Path, report: &mut Value, label: &str, observation: &Value) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
     let file = format!("scene/{label}.png");
     let image = editor.capture(&output.join(&file))?;
     assert_eq!(image.dimensions(), (DEVICE[0], DEVICE[1]));
@@ -112,6 +119,134 @@ fn capture(editor: &mut Verification, output: &Path, report: &mut Value, label: 
     let view = rect(&tree, "scene_view");
     report["scene"][label] = json!({"path": file, "state": label, "device_size": DEVICE, "inspector_width": inspector.width,
         "viewport": [view.x, view.y, view.width, view.height], "observation": observation});
+    Ok(image)
+}
+
+fn inspector_layout(editor: &mut Verification, output: &Path, report: &mut Value) -> VerifyResult {
+    let DockNode::Split { second: work, .. } = &mut editor.state.dock.main else { unreachable!() };
+    let DockNode::Split { second: inspector, .. } = work.as_mut() else { unreachable!() };
+    *inspector = split(SplitAxis::Vertical, 0.18, tabs(&["inspector"]), tabs(&["console"]));
+    let tree = editor.tree();
+    let body = rect(&tree, "InspectorBody");
+    let entry = rect(&tree, BRUSH_ORDER[0]);
+    editor.state.insp_scroll = (editor.state.insp_scroll + entry.y + entry.height - body.y - body.height - 4.0).max(0.0);
+    let mut steps = Vec::new();
+    let mut scrolled_back = false;
+    for (reverse, index) in [(false, 0), (false, 1), (false, 2), (false, 3), (false, 4), (false, 5), (true, 4), (true, 3), (true, 2), (true, 1), (true, 0)] {
+        let id = BRUSH_ORDER[index];
+        let tree = editor.tree();
+        let was_visible = visible(rect(&tree, "InspectorBody"), rect(&tree, id));
+        let scroll_before = editor.state.insp_scroll;
+        key(editor, KeyCode::Tab, if reverse { ModifiersState::SHIFT } else { ModifiersState::empty() });
+        let tree = editor.tree();
+        let body = rect(&tree, "InspectorBody");
+        let control = rect(&tree, id);
+        let observation = observe(editor);
+        assert_eq!(observation["inspector_focus"], id, "{} focus", if reverse { "Shift+Tab" } else { "Tab" });
+        assert!(visible(body, control), "focused {id} is clipped: {control:?}, {body:?}");
+        assert_eq!(hover_name(&tree, control.x + control.width / 2.0, control.y + control.height / 2.0), id);
+        let scroll_after = editor.state.insp_scroll;
+        if index == 0 && !reverse { assert!(!was_visible && scroll_after > scroll_before); }
+        let moved_back = reverse && !was_visible && scroll_after < scroll_before;
+        steps.push(json!({"key": if reverse { "Shift+Tab" } else { "Tab" }, "focus": id, "control": bounds(control), "clip": bounds(body),
+            "was_visible": was_visible, "scroll_before": scroll_before, "scroll_after": scroll_after}));
+        if index == 5 || moved_back && !scrolled_back {
+            capture(editor, output, report, if reverse { "narrow-shift-tab" } else { "narrow-tab" }, &observation)?;
+        }
+        scrolled_back |= moved_back;
+    }
+    assert!(scrolled_back, "Shift+Tab did not reveal an offscreen brush control");
+    report["inspector"]["keyboard"] = json!({"width": 220, "steps": steps});
+    for (width, frame) in [(239., "width-239"), (240., "width-240")] {
+        layout(editor, width, false, "timeline");
+        reveal(editor, BRUSH_FIELDS[1].0);
+        let tree = editor.tree();
+        let body = rect(&tree, "InspectorBody");
+        let radius = rect(&tree, BRUSH_FIELDS[0].0);
+        let strength = rect(&tree, BRUSH_FIELDS[1].0);
+        near(body.width, width);
+        assert!(visible(body, radius) && visible(body, strength));
+        if width < 240.0 { assert!(strength.y >= radius.y + radius.height); }
+        else { assert_eq!(radius.y, strength.y); assert!(strength.x >= radius.x + radius.width); }
+        let observation = observe(editor);
+        capture(editor, output, report, frame, &observation)?;
+        report["inspector"]["breakpoints"][frame] = json!({"width": body.width, "radius": bounds(radius), "strength": bounds(strength)});
+    }
+    layout(editor, 220., false, "timeline");
+    Ok(())
+}
+
+fn drag_readout(editor: &mut Verification, image: &image::RgbaImage, view: UiRect, report: &mut Value) {
+    let tree = editor.tree();
+    let readouts: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name == "scene_view::weight_brush_readout" => Some((text.as_str(), node.computed_rect)),
+        _ => None,
+    }).collect();
+    for expected in ["v0 0 → 0.5", "v1 0.5 → 0.75"] {
+        let (_, control) = readouts.iter().find(|(text, _)| *text == expected).expect("changed vertex text missing from drag frame");
+        assert!(visible(view, *control), "{expected} outside Scene");
+    }
+    let [x, y] = screen(view, START, 2.5, false).map(|v| v.round() as u32);
+    let cyan = |x, y| {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        g > 150 && b > 175 && r.abs_diff(102) < 35
+    };
+    let mut sectors = Vec::new();
+    for (name, right, origin) in [("left_arc", false, x), ("right_arc", true, x + 20)] {
+        let hits = (1..12).filter(|index| {
+            let angle = std::f32::consts::PI * *index as f32 / 12.0;
+            let sx = (origin as f32 + (if right { 20.0 } else { -20.0 }) * angle.sin()).round() as u32;
+            let sy = (y as f32 + 20.0 * angle.cos()).round() as u32;
+            (sx - 2..=sx + 2).any(|px| (sy - 2..=sy + 2).any(|py| cyan(px, py)))
+        }).count();
+        assert_eq!(hits, 11, "drag {name} has occluded samples");
+        sectors.push((name, hits));
+    }
+    for (name, sy) in [("upper_tangent", y - 20), ("lower_tangent", y + 20)] {
+        let hits = (x + 1..x + 20).filter(|&px| (sy - 2..=sy + 2).any(|py| cyan(px, py))).count();
+        assert_eq!(hits, 19, "drag {name} has occluded samples");
+        sectors.push((name, hits));
+    }
+    report["scene"]["drag"]["outline_samples"] = json!(sectors);
+    report["scene"]["drag"]["readouts"] = json!(readouts.into_iter().map(|(text, rect)| json!({"text": text, "bounds": bounds(rect)})).collect::<Vec<_>>());
+}
+
+fn invalid_frame(editor: &mut Verification, output: &Path, report: &mut Value, observation: &Value) -> VerifyResult {
+    let diagnostic = observation["diagnostic"].as_str().expect("disabled Scene reason");
+    let tree = editor.tree();
+    let body = rect(&tree, "InspectorBody");
+    let reason_bottom = tree.iter().filter(|(_, node)| node.name.starts_with("Skin2d::brushDisabled"))
+        .map(|(_, node)| node.computed_rect.y + node.computed_rect.height).fold(0.0, f32::max);
+    editor.state.insp_scroll = (editor.state.insp_scroll + reason_bottom - body.y - body.height + 4.0).max(0.0);
+    let tree = editor.tree();
+    let entry = rect(&tree, BRUSH_ORDER[0]);
+    let inspector = rect(&tree, "InspectorBody");
+    let scene = rect(&tree, "scene_view");
+    let center = [entry.x + entry.width / 2.0, entry.y + entry.height / 2.0];
+    assert!(visible(inspector, entry));
+    assert_eq!(label(editor, BRUSH_ORDER[0]), "Paint Weights");
+    assert_ne!(hover_name(&tree, center[0], center[1]), BRUSH_ORDER[0]);
+    assert!(!tree.iter().any(|(_, node)| matches!(node.name.as_str(), "scene_view::weight_brush_boundary" | "scene_view::weight_brush_changed_outline" | "scene_view::weight_brush_readout")));
+    let mut evidence = Vec::new();
+    for (prefix, clip) in [("scene_view::weight_brush_reason", scene), ("Skin2d::brushDisabled", inspector)] {
+        let mut lines: Vec<_> = tree.iter().filter_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, font_size } if node.name.starts_with(prefix) => Some((text.as_str(), *font_size, node.computed_rect)),
+            _ => None,
+        }).collect();
+        lines.sort_by(|a, b| a.2.y.total_cmp(&b.2.y));
+        assert!(lines.len() > 1, "{prefix} did not wrap");
+        assert_eq!(lines.iter().map(|line| line.0).collect::<Vec<_>>().join(" "), diagnostic);
+        for (text, size, rect) in &lines {
+            assert!(visible(clip, *rect), "{prefix} clipped {text:?}: {rect:?}, {clip:?}");
+            assert!(crate::kit::measure(text, *size, me_ui::FontKind::Sans) <= rect.width);
+        }
+        evidence.push(json!({"node": prefix, "clip": bounds(clip), "lines": lines.into_iter().map(|(text, _, rect)| json!({"text": text, "bounds": bounds(rect)})).collect::<Vec<_>>() }));
+    }
+    editor.click_position(center);
+    assert_eq!(observe(editor)["status"], "disabled");
+    capture(editor, output, report, "invalid", observation)?;
+    report["scene"]["invalid"]["diagnostics"] = json!(evidence);
+    report["scene"]["invalid"]["disabled_entry"] = bounds(entry);
     Ok(())
 }
 
@@ -139,6 +274,7 @@ pub(super) fn math(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::Gp
     }
     let narrow = observe(&mut edit);
     capture(&mut edit, output, report, "narrow", &narrow)?;
+    inspector_layout(&mut edit, output, report)?;
     control(&mut edit, "Btn_Skin2dBrushAdd");
     for (id, _, original) in BRUSH_FIELDS {
         reveal(&mut edit, id);
@@ -154,7 +290,8 @@ pub(super) fn math(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::Gp
     edit.move_cursor(end);
     let drag = observe(&mut edit);
     report["vertices"] = drag["vertices"].clone();
-    capture(&mut edit, output, report, "drag", &drag)?;
+    let drag_frame = capture(&mut edit, output, report, "drag", &drag)?;
+    drag_readout(&mut edit, &drag_frame, view, report);
     preview(&hover, false);
     preview(&drag, true);
     assert_projection(&drag, view, [160., 80.], [180., 80.], 20.);
@@ -372,11 +509,16 @@ pub(super) fn faults(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::
             let before = hash(&path)?;
             crate::control_actions::inspect_asset(&mut edit.state, path.clone());
             select(&mut edit, ARM);
-            let view = setup_projection(&mut edit, 2.5);
             let invalid_state = observe(&mut edit);
-            if case == "negative" { capture(&mut edit, output, report, "invalid", &invalid_state)?; }
+            if case == "negative" {
+                layout(&mut edit, 220., false, "timeline");
+                invalid_frame(&mut edit, output, report, &invalid_state)?;
+            }
+            let view = setup_projection(&mut edit, 2.5);
             let point = screen(view, START, 2.5, false);
-            edit.click_position(point);
+            down(&mut edit, point);
+            assert_eq!(observe(&mut edit)["captured"], false);
+            up(&mut edit, point);
             ctrl(&mut edit, KeyCode::KeyS);
             let scene_save = observe(&mut edit);
             let scene_hash = hash(&path)?;

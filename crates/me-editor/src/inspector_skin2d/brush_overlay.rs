@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 const CURRENT: [f32; 4] = crate::theme_ext::hex(0x38BDF8);
 const CHANGE: [f32; 4] = crate::theme_ext::hex(0xFFB454);
 const REGION: [f32; 4] = [0.45, 0.88, 0.98, 0.95];
+const LINE_HEIGHT: f32 = 17.0;
+const READOUT: &str = "scene_view::weight_brush_readout";
 
 struct Preview<'a> {
     status: &'static str,
@@ -68,6 +70,7 @@ pub(crate) fn weight_brush_probe(state: &EditorState, app: &App, view: UiRect) -
         "dirty": doc.is_some_and(Draft::dirty),
         "undo_len": undo_len, "redo_len": redo_len, "captured": preview.status == "drag",
         "radius_px": preview.radius, "vertices": &*preview.vertices,
+        "inspector_focus": brush.focus.filter(|_| state.focus_panel == FocusPanel::Inspector),
         "source_to_device": preview.target.map(|target| json!({
             "origin": target.projection.origin.to_array(), "x_axis": target.projection.x_axis.to_array(), "y_axis": target.projection.y_axis.to_array(),
         })),
@@ -80,7 +83,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let preview = Preview::new(state, app, view);
     state.skin2d.brush.detail_max.set(0);
     let Some(target) = preview.target else {
-        if let Some(diagnostic) = preview.diagnostic { scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 20.0), &diagnostic, pk::ERR); }
+        if let Some(diagnostic) = preview.diagnostic { disabled_caption(tree, parent, view, &diagnostic); }
         return;
     };
     let projection = target.projection;
@@ -91,12 +94,11 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     const ARC_STEPS: usize = 48;
     // A chord midpoint lies inside its disk. Keep that chord while culling edges covered by other capsules.
     let chord_radius = preview.radius * ((std::f32::consts::PI / ARC_STEPS as f32).cos() - 1e-4);
+    let mut outline = Vec::new();
     let mut boundary = |a: Vec2, b: Vec2| {
         let midpoint = (a + b) * 0.5;
         if segments.iter().all(|[from, to]| math::segment_distance(midpoint, *from, *to) >= chord_radius) {
-            let points = [projection.point(a), projection.point(b)];
-            crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, pk::EDITOR, 3.0, false, "scene_view::weight_brush_boundary_edge");
-            crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, REGION, 1.35, false, "scene_view::weight_brush_boundary");
+            outline.push([projection.point(a), projection.point(b)]);
         }
     };
     for &[from, to] in &segments {
@@ -116,7 +118,16 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let mut hits = 0;
     let mut changed = 0;
     let mut readout = Vec::new();
-    let mut displayed = Vec::new();
+    let mut displayed: Vec<UiRect> = Vec::new();
+    let warning = preview.diagnostic.filter(|_| preview.status != "cancelled");
+    let detail_bottom = view.height - 38.0 - if warning.is_some() { LINE_HEIGHT } else { 0.0 };
+    let free = |rect: UiRect| {
+        let padding = Vec2::splat(2.0);
+        let min = Vec2::new(rect.x, rect.y) - padding;
+        let size = Vec2::new(rect.width, rect.height) + 2.0 * padding;
+        rect.x >= 0.0 && rect.y >= 0.0 && rect.x + rect.width <= view.width && rect.y + rect.height <= detail_bottom
+            && outline.iter().all(|&[a, b]| crate::physics_2d::clip_outline_segment(a - min, b - a, size).is_none())
+    };
     for vertex in preview.vertices.iter() {
         let center = projection.point(Vec2::from_array(vertex.pos_px));
         let hit = vertex.distance.is_some_and(|distance| distance <= preview.radius);
@@ -135,13 +146,17 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         let color = if vertex.changed { CHANGE } else { CURRENT };
         let pos = center + Vec2::new(6.0, if center.y < 20.0 { 4.0 } else { -19.0 });
         let width = kit::measure(&text, 11.0, FontKind::Mono) + 8.0;
-        let free = displayed.iter().all(|&(x, y, w): &(f32, f32, f32)| (pos.y - y).abs() >= 16.0 || pos.x >= x + w || x >= pos.x + width);
-        if free && pos.x + width <= view.width && pos.y + 16.0 <= view.height - 38.0 {
-            scene::caption(tree, parent, view, pos, &text, color);
-            displayed.push((pos.x, pos.y, width));
+        let rect = UiRect { x: pos.x, y: pos.y, width, height: LINE_HEIGHT };
+        if free(rect) && displayed.iter().all(|&other| !overlaps(rect, other)) {
+            scene::named_caption(tree, parent, view, pos, &text, color, READOUT);
+            displayed.push(rect);
         } else {
             readout.push((text, color));
         }
+    }
+    for points in outline.iter().copied() {
+        crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, pk::EDITOR, 3.0, false, "scene_view::weight_brush_boundary_edge");
+        crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, REGION, 1.35, false, "scene_view::weight_brush_boundary");
     }
     let joint_name = state.skin2d.drafts.get(&target.guid).and_then(|doc| doc.as_ref().ok()).and_then(|doc| doc.history.value.skeleton.joints.iter().find(|joint| joint.id == target.joint)).map_or("", |joint| joint.name.as_str());
     let status = match preview.status { "drag" => "Stroke", "hover" => "Preview", "cancelled" => "Stroke canceled", _ => "Ready" };
@@ -153,26 +168,47 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         let counts = format!("{changed} {noun} will change · {hits} in range");
         scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 38.0), &counts, CURRENT);
     }
-    let count = ((view.height - 70.0) / 16.0).clamp(0.0, 6.0) as usize;
-    let rows = readout.len().min(count);
-    if rows > 0 {
+    let width = readout.iter().map(|(text, _)| kit::measure(text, 11.0, FontKind::Mono) + 8.0).fold(0.0, f32::max).min((view.width - 16.0).max(0.0));
+    let place = (1..=readout.len().min(6)).rev().find_map(|rows| {
+        let height = rows as f32 * LINE_HEIGHT;
+        let bottom = detail_bottom - height;
+        [bottom, 8.0].into_iter().flat_map(|y| [8.0, view.width - width - 8.0].map(|x| UiRect { x, y, width, height }))
+            .find(|&rect| free(rect) && displayed.iter().all(|&other| !overlaps(rect, other))).map(|rect| (rows, rect))
+    });
+    if let Some((rows, UiRect { x, y, width, height })) = place {
         let max = readout.len() - rows;
         state.skin2d.brush.detail_max.set(max);
         let start = state.skin2d.brush.detail_scroll.min(max);
-        let height = rows as f32 * 16.0;
-        let width = view.width.min(180.0);
         let panel = tree.spawn("scene_view::weight_brush_details", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([8.0, view.height - 38.0 - height]), width: Some(width), height: Some(height), overlay: true, fill_color: pk::EDITOR, ..Default::default()
+            absolute_pos: Some([x, y]), width: Some(width), height: Some(height), overlay: true, fill_color: pk::EDITOR, ..Default::default()
         });
         tree.add_child(parent, panel);
         let bounds = UiRect { x: 0.0, y: 0.0, width, height };
         for (row, (text, color)) in readout.iter().skip(start).take(rows).enumerate() {
-            scene::caption(tree, panel, bounds, Vec2::new(0.0, row as f32 * 16.0), text, *color);
+            scene::named_caption(tree, panel, bounds, Vec2::new(0.0, row as f32 * LINE_HEIGHT), text, *color, READOUT);
         }
     }
-    if preview.status != "cancelled" && let Some(diagnostic) = preview.diagnostic {
-        scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 54.0 - rows as f32 * 16.0), &diagnostic, pk::WARN);
+    if let Some(diagnostic) = warning {
+        scene::caption(tree, parent, view, Vec2::new(8.0, detail_bottom), &diagnostic, pk::WARN);
     }
+}
+
+fn overlaps(a: UiRect, b: UiRect) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+fn disabled_caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, diagnostic: &str) {
+    let width = (view.width - 16.0).min(400.0);
+    if width <= 16.0 { return; }
+    let panel = tree.spawn("scene_view::weight_brush_disabled", WidgetKind::Panel, UiStyle {
+        width: Some(width), direction: FlexDir::Column, pad: Some([6.0, 4.0, 6.0, 4.0]),
+        overlay: true, fill_color: pk::EDITOR, hit_test_transparent: true, ..Default::default()
+    });
+    wrapped(tree, panel, "scene_view::weight_brush_reason", diagnostic, pk::ERR, width - 16.0);
+    let rows = tree.get(panel).unwrap().children.len();
+    let height = rows as f32 * LINE_HEIGHT + 8.0;
+    tree.set_style(panel, UiStyle { absolute_pos: Some([8.0, (view.height - height - 4.0).max(0.0)]), height: Some(height), ..tree.get(panel).unwrap().style });
+    tree.add_child(parent, panel);
 }
 
 fn weight_text(weight: f32, decimals: usize) -> String {
