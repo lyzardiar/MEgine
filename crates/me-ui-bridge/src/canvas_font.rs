@@ -288,6 +288,8 @@ impl CanvasTextGeometry {
             width: rect.width * scale_x, height: rect.height * scale_y,
         }
     }
+
+    pub fn glyph_raster_scale(self) -> f32 { self.scale[0].max(self.scale[1]).max(1.0) }
 }
 
 pub(crate) struct LayoutTextInputs<'a> {
