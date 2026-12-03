@@ -19,7 +19,7 @@ fn node<'a>(tree: &'a UiTree, id: &str) -> Result<&'a UiNode> {
     tree.iter().find_map(|(_, node)| (node.name == id).then_some(node)).ok_or_else(|| format!("missing Editor UI node {id}").into())
 }
 
-fn clip(tree: &UiTree, target: &UiNode) -> Option<UiRect> {
+pub(super) fn clip(tree: &UiTree, target: &UiNode) -> Option<UiRect> {
     let mut output = UiRect { x: 0.0, y: 0.0, width: WINDOW[0] as f32, height: WINDOW[1] as f32 };
     let mut parent = target.parent;
     while let Some(ancestor) = parent.and_then(|id| tree.get(id)) {
@@ -29,7 +29,7 @@ fn clip(tree: &UiTree, target: &UiNode) -> Option<UiRect> {
     Some(output)
 }
 
-fn fits(inner: UiRect, outer: UiRect) -> bool {
+pub(super) fn fits(inner: UiRect, outer: UiRect) -> bool {
     outer.contains(inner.x + 0.01, inner.y + 0.01) && outer.contains(inner.x + inner.width - 0.01, inner.y + inner.height - 0.01)
 }
 

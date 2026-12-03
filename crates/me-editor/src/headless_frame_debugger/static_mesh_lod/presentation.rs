@@ -1,20 +1,31 @@
-use super::{Probe, Result, frames::evidence, input::bounds, require};
+use super::{Probe, Result, fixture, frames::evidence, input::{PREVIEW, bounds, clip, fits}, lifecycle::{Expected, LEVEL_TRIANGLES}, require};
 use crate::{controls::hover_name, lod_viewport::LodHudPaint};
 use image::RgbaImage;
-use serde_json::json;
+use me_render::LodSelectionStatus;
+use me_ui::{UiTree, WidgetKind};
+use serde_json::{Value, json};
 use winit::event::MouseScrollDelta;
 
 impl Probe<'_> {
-    pub(super) fn capture_presentation(&mut self, step: &str, workspace_file: Option<&str>, clipped: bool) -> Result {
+    pub(super) fn capture_presentation(&mut self, step: &str, workspace_file: Option<&str>, clipped: bool, scene_expected: Expected, game_level: usize) -> Result {
+        // Position the selected preview and its summary in the fixture's 200 px Inspector before painting.
+        let tree = self.editor.tree();
+        let preview = crate::workspace::find_rect(&tree, PREVIEW).ok_or("missing Scene Preview control")?;
+        let body = crate::workspace::find_rect(&tree, "InspectorBody").ok_or("missing InspectorBody")?;
+        self.editor.state.insp_scroll = (self.editor.state.insp_scroll + preview.y - body.y - body.height * 0.48).max(0.0);
         let scene = self.editor.slot("scene_view")?;
         let game = self.editor.slot("game_view")?;
         let frame = self.editor.app.world.resource::<me_app::Time>().frame_count;
+        let before = self.editor.presented_frames;
         self.editor.compositor.lod_draws = Some(Vec::new());
         self.editor.compositor.lod_hud_paint = Some(Vec::new());
-        let result = self.editor.frame();
+        let result = self.editor.frame_with_tree();
         let draws = self.editor.compositor.lod_draws.take().unwrap_or_default();
         let hud = self.editor.compositor.lod_hud_paint.take().unwrap_or_default();
-        result?;
+        let tree = result?;
+        let presented = self.editor.presented_frames;
+        require(presented == before + 1, "preview probe did not capture the first presented frame")?;
+        let manual = matches!(scene_expected.2, LodSelectionStatus::Fallback | LodSelectionStatus::CulledByPreview);
         let captures = self.output.join("editor-captures");
         std::fs::create_dir_all(&captures)?;
         let pixels = self.editor.target.readback_rgba8(&self.editor.gpu)?;
@@ -29,12 +40,24 @@ impl Probe<'_> {
             let draw = draws.iter().find(|row| row.target == view).ok_or("missing same-frame Draw evidence")?;
             let paint = hud.iter().find(|row| row.view_id == id).ok_or("missing same-frame HUD")?;
             require([ordinary.width(), ordinary.height()] == draw.target_size, "raw texture size differs from Draw target")?;
-            let reference = if id == 0 { Some(reference_pixels(&ordinary, &workspace, bounds(slot), paint, clipped)?) } else { None };
-            self.steps.push(json!({"step": step, "simulation_frame": frame, "view_id": id, "viewport_rect": bounds(slot),
-                "workspace": workspace_info, "target": image, "hud": paint, "draw": draw, "draw_counts": evidence::count(draw), "reference_pixels": reference}));
+            let selection = draw.lod_view.as_ref().and_then(|view| view.selections.iter().find(|row| row.group_stable_id == Some(fixture::GROUP)))
+                .ok_or("actual Draw report omitted fixture group")?;
+            let (requested, effective, status) = if id == 0 { scene_expected } else { (Some(game_level), Some(game_level), LodSelectionStatus::Selected) };
+            require(selection.requested_level == requested && selection.effective_level == effective && selection.status == format!("{status:?}")
+                && (id == 0 || selection.preview.is_none()), format!("{step}: target {id} used a different LOD in actual Draw"))?;
+            let triangles = effective.map_or(0, |level| LEVEL_TRIANGLES[level]);
+            for pass in ["forward_pbr_pass", "shadow_csm_pass"] {
+                require(draw.passes.iter().find(|row| row.label == pass).is_some_and(|row| row.lod_triangles_for(fixture::GROUP) == triangles),
+                    format!("{step}: target {id} expected {triangles} group triangles in {pass}"))?;
+            }
+            let inspector = (id == 0).then(|| inspector_summary(&tree, paint, step)).transpose()?;
+            let reference = if id == 0 && manual { Some(reference_pixels(&ordinary, &workspace, bounds(slot), paint, clipped)?) } else { None };
+            self.steps.push(json!({"step": step, "simulation_frame": frame, "previous_presentation_frame": before, "presentation_frame": presented,
+                "view_id": id, "viewport_rect": bounds(slot), "workspace": workspace_info, "target": image, "hud": paint, "inspector": inspector,
+                "draw": draw, "draw_counts": evidence::count(draw), "reference_pixels": reference}));
         }
         require(self.editor.app.world.resource::<me_app::Time>().frame_count == frame, "presentation readback advanced the simulation")?;
-        if !clipped {
+        if manual && !clipped {
             let scene_hud = hud.iter().find(|row| row.view_id == 0).ok_or("missing Scene HUD")?;
             let [x, y, w, h] = scene_hud.rect;
             let center = scene_hud.reference_center_workspace.ok_or("missing projected center")?;
@@ -57,7 +80,7 @@ impl Probe<'_> {
         let world_per_pixel = 0.9 * self.editor.state.cam_distance / scene.height;
         let saved = self.editor.state.cam_target;
         self.editor.state.cam_target += me_base::Vec3::new(x - scene.x - 6.5, hud_top - 9.5 - y, 0.0) * world_per_pixel;
-        let result = self.capture_presentation("ld-ue-01-cull-projection-clip", None, true);
+        let result = self.capture_presentation("ld-ue-01-cull-projection-clip", None, true, (None, None, LodSelectionStatus::CulledByPreview), 1);
         self.editor.state.cam_target = saved;
         result
     }
@@ -75,6 +98,21 @@ impl Probe<'_> {
         self.steps.push(json!({"step": step, "pointer": part, "point": [x, y], "hit": hit, "distance_before": before, "distance_after": after}));
         require(hit == "scene_view" && after < before, format!("{step}: {part} did not pass wheel input to Scene"))
     }
+}
+
+fn inspector_summary(tree: &UiTree, hud: &LodHudPaint, step: &str) -> Result<Vec<Value>> {
+    let mut labels = Vec::new();
+    for (_, node) in tree.iter() {
+        if !node.name.starts_with("LodGroup_SceneStatus_") && !node.name.starts_with("LodGroup_PreviewOnly::label") { continue; }
+        let WidgetKind::Label { text, .. } = &node.kind else { continue; };
+        let visible = clip(tree, node).is_some_and(|area| fits(node.computed_rect, area));
+        labels.push((text.as_str(), visible, json!({"id": node.name, "text": text, "rect": bounds(node.computed_rect), "visible": visible})));
+    }
+    let expected = hud.rows.iter().flat_map(|row| row.split_whitespace()).collect::<Vec<_>>();
+    let inspector = labels.iter().flat_map(|row| row.0.split_whitespace()).collect::<Vec<_>>();
+    require(inspector == expected, format!("{step}: painted Inspector summary {inspector:?} differs from HUD {expected:?}"))?;
+    require(labels.iter().all(|row| row.1), format!("{step}: a summary row is clipped in the painted Inspector"))?;
+    Ok(labels.into_iter().map(|row| row.2).collect())
 }
 
 fn reference_pixels(target: &RgbaImage, workspace: &RgbaImage, slot: [f32; 4], hud: &LodHudPaint, clipped: bool) -> Result<serde_json::Value> {

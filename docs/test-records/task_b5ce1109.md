@@ -39,3 +39,20 @@ python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 - `880×640` 工作区中的 Inspector 正文宽 `200 px`，阈值轨道宽 `184 px` 且完整可见。默认分界偏移实测 `92 / 138 / 173 px`，首级改为 `60%` 后是 `74 / 138 / 173 px`。强制回退和手动 Cull 的工作区各检出 41 个未遮挡球线像素及 5 个 HUD 叠区球线像素，十字两臂各 6 个像素。额外边缘样本检出 8 个裁剪边缘像素，界外 0，十字两臂仍可辨。两态的 HUD 和十字共四个滚轮取样均命中 `scene_view`，相机距离从 `17.7778` 变为 `15.6444`。
 - 原始证据在主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-final/`，包括 `editor-frames.json`、`ld-07-editor-report.json`、`editor-captures/`、阈值条 PNG 及 `presentation-receipt.json`。本次进程参数与退出码保存在任务根目录的 `editor-final-native.json`，可用 `python -X utf8 -B $proof/reconcile.py $proof/editor-final` 对账。最终回执 SHA-256 为 `347eec6fd1b6a553cb32b77205130d02102648367425ce2f8333d864c65da902`，Editor 二进制 SHA-256 为 `750a56321d6dedc59b9d11b59f8f0334ebbd9cea78228ade3095953df43b408f`。
 - 正式同提交 Release 双端矩阵和视觉复核继续沿用上游批次安排。
+
+## Inspector 首帧摘要返工
+
+`editor-final/ld-ue-01-03-forced-missing.png` 和 `ld-ue-01-04-preview-cull.png` 保留作为错位复现。专项探针原先在 `render_frame_with_debugger` 发布本帧计划之前收集了 Inspector 的绘制数据。正式窗口与普通离屏抓图已有发布后刷新步骤。`crates/me-editor/src/compositor.rs`、`main.rs`、`headless.rs` 与 `headless_frame_debugger.rs` 统一复用该步骤，专项探针记录实际提交绘制的 UI 树，视口继续使用同一份已求解计划。
+
+`crates/me-editor/src/headless_frame_debugger/static_mesh_lod/{input,lifecycle,presentation}.rs` 对 `Auto → 强制缺失级 → Cull → Auto` 的首个合成帧核对可见 Inspector 摘要、HUD 和实际 Draw。在 200 px Inspector 内预先布置可见的摘要区，真实作者输入的过程中记录呈现帧计数，排除中间补画。Game 每帧校验请求／生效 LOD1 且无预览覆盖。参考球、裁剪、透传、阈值条和 14 个原计划样本继续复跑，既有证据保留在 `editor-final/`。
+
+沿用前节生成的 `plan.json`，构建和回放使用独立的 `editor-summary-rework/` 输出目录。
+
+```powershell
+$proof = 'tmp/docs-artifacts/static-mesh-lod/task_b5ce1109'
+cargo build --offline -q -p me-editor --bin me-editor --message-format=short
+$editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
+& $editor --nographics --verify-static-mesh-lod "$proof/editor-summary-rework" --static-mesh-lod-plan "$proof/plan.json" --no-gpu-timestamps
+```
+
+正式 Release 验证由 `task_23766bd4` 与 `task_2fbc22e6` 共用冻结候选。

@@ -242,6 +242,14 @@ impl EditorCompositor {
         })
     }
 
+    pub(crate) fn refresh_lod_inspector(&mut self, state: &mut crate::state::EditorState, plans: &LodViewportPlans,
+        rebuild: impl FnOnce(&crate::state::EditorState) -> UiTree) -> Option<(UiTree, PaintOutput)> {
+        if !state.publish_lod_views(plans) { return None; }
+        let tree = rebuild(state);
+        let paint = self.collect_ui_paint(&tree);
+        Some((tree, paint))
+    }
+
     fn create_target(&self, view_id: u32, width: u32, height: u32) -> ViewportRenderTarget {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {

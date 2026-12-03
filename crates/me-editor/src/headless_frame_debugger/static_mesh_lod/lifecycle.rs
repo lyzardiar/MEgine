@@ -7,8 +7,8 @@ use me_scene::format::SerializedLodMemberRef;
 use serde_json::{Value, json};
 use winit::keyboard::{KeyCode, ModifiersState};
 
-const LEVEL_TRIANGLES: [u64; 3] = [120, 48, 12];
-type Expected = (Option<usize>, Option<usize>, LodSelectionStatus);
+pub(super) const LEVEL_TRIANGLES: [u64; 3] = [120, 48, 12];
+pub(super) type Expected = (Option<usize>, Option<usize>, LodSelectionStatus);
 
 impl Probe<'_> {
     fn hierarchy_click(&mut self, id: u64) -> Result {
@@ -17,14 +17,17 @@ impl Probe<'_> {
     }
 
     fn preview(&mut self, id: &str) -> Result {
+        let before = self.editor.presented_frames;
         self.click(PREVIEW)?;
-        self.click(id)
+        self.click(id)?;
+        require(self.editor.presented_frames == before, "preview input presented an unrecorded frame")
     }
 
     fn views(&mut self, step: &str, scene_expected: Expected, game_level: usize, freeze: bool) -> Result {
         match step {
-            "ld-ue-01-forced-missing" => { self.capture_presentation(step, Some("ld-ue-01-03-forced-missing.png"), false)?; }
-            "ld-ue-01-cull" => { self.capture_presentation(step, Some("ld-ue-01-04-preview-cull.png"), false)?; }
+            "ld-ue-01-auto" | "ld-ue-01-auto-restored" => self.capture_presentation(step, None, false, scene_expected, game_level)?,
+            "ld-ue-01-forced-missing" => self.capture_presentation(step, Some("ld-ue-01-03-forced-missing.png"), false, scene_expected, game_level)?,
+            "ld-ue-01-cull" => self.capture_presentation(step, Some("ld-ue-01-04-preview-cull.png"), false, scene_expected, game_level)?,
             _ => self.editor.frame()?,
         }
         let group = self.entity(fixture::GROUP)?;
