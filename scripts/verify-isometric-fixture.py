@@ -62,6 +62,12 @@ def main():
         require(f'name: "{name}"' in scene, f'missing scene entity {name}')
     require('layout: Isometric' in scene, 'missing Isometric layout')
     require('cell_size: (2.0, 1.0)' in scene and 'orthographic_size: 5.625' in scene, 'wrong grid or camera')
+    require(re.search(r'\(coord: \(0, 0\), cells: \[([^\]]+)\]\)', scene) is not None, 'missing corner chunk')
+    corner = re.search(r'\(coord: \(0, 0\), cells: \[([^\]]+)\]\)', scene).group(1)
+    require('(index: 254, tile_index: 6)' in corner and '(index: 255, tile_index: 7)' in corner,
+            'C1-16 foreground cells must be cyan (14,15) and amber (15,15)')
+    require(re.search(r'\(coord: \(0, 1\), cells: \[([^\]]*\(index: 15, tile_index: 6\)[^\]]*)\]\)', scene),
+            'C1-16 back cell (15,16) must be cyan')
     for name in NAMES:
         tile_path = f'Tiles/{name}.tile.ron'
         require('tile_guid: ' + guid_text[tile_path] in scene and 'assets/tilemap-topologies/' + tile_path in scene, f'{name}: scene reference missing')
