@@ -281,6 +281,7 @@ pub(crate) fn sync_scene_cell(state: &mut EditorState, app: &App, assets: &TileA
 
 pub(crate) fn activate(state: &mut EditorState, app: &App, mode: Mode) -> bool {
     if state.is_playing || !state.scene_is_2d || state.tile_brush.target_for(app, state).is_err() { return false; }
+    state.skin2d.brush.exit();
     state.tile_brush.cancel("Tool changed");
     state.rect_tool = false;
     state.hovered_gizmo_axis = None;

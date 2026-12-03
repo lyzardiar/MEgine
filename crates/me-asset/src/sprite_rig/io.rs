@@ -5,7 +5,7 @@ use crate::sprite_index::{project_asset_files, regular_file};
 use crate::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -63,10 +63,20 @@ impl SpriteRigAssetIndex {
 impl SpriteRig2DAsset {
     /// Decode an explicitly selected authoring file, including invalid drafts for Inspector repair.
     pub fn read_draft(path: &Path) -> Result<Self, SpriteRigError> {
+        Self::read_draft_snapshot(path).map(|(asset, _)| asset)
+    }
+
+    pub fn read_draft_snapshot(path: &Path) -> Result<(Self, String), SpriteRigError> {
         let text = std::fs::read_to_string(path).map_err(|error| {
             if error.kind() == ErrorKind::NotFound { missing(None, &path.to_string_lossy()) } else { file_error(path, error) }
         })?;
-        ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| file_error(path, error))
+        let asset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| file_error(path, error))?;
+        Ok((asset, text))
+    }
+
+    pub fn check_draft_snapshot(path: &Path, expected: &str) -> Result<(), SpriteRigError> {
+        let actual = std::fs::read_to_string(path).map_err(|error| file_error(path, error))?;
+        check_snapshot(&actual, expected).map_err(|error| file_error(path, error))
     }
 
     /// Load a resolved path, accepting only legal rounding drift and canonicalizing empty slots in memory.
@@ -100,13 +110,22 @@ impl SpriteRig2DAsset {
 
     /// Save by identity, retaining every sidecar byte and the joint ID allocation history.
     pub fn update(&self, project: &Path, hint: &str, guid: AssetGuid) -> Result<SpriteRigAssetSource, SpriteRigError> {
-        // The allocation cursor check and replacement are one operation for in-process writers.
+        self.update_snapshot(project, hint, guid, None).map(|(source, _)| source)
+    }
+
+    pub fn update_checked(&self, project: &Path, hint: &str, guid: AssetGuid, expected: &str) -> Result<String, SpriteRigError> {
+        self.update_snapshot(project, hint, guid, Some(expected)).map(|(_, text)| text)
+    }
+
+    fn update_snapshot(&self, project: &Path, hint: &str, guid: AssetGuid, expected: Option<&str>) -> Result<(SpriteRigAssetSource, String), SpriteRigError> {
+        // The baseline and allocation checks share the update lock with the atomic replacement.
         static UPDATES: parking_lot::Mutex<()> = parking_lot::const_mutex(());
         self.validate()?;
         let _update = UPDATES.lock();
         let index = SpriteRigAssetIndex::scan(project)?;
         let source = index.resolve(guid, hint)?;
         let (_, path) = asset_path(project, &source.relative)?;
+        if let Some(expected) = expected { Self::check_draft_snapshot(&path, expected)?; }
         let previous = Self::read_draft(&path)?;
         if self.skeleton.next_joint_id < previous.skeleton.next_joint_id {
             return Err(invalid(None, None, format!("next_joint_id cannot decrease from {}", previous.skeleton.next_joint_id)));
@@ -116,9 +135,24 @@ impl SpriteRig2DAsset {
             return Err(invalid(Some(joint.id), None, "joint ID has already been allocated"));
         }
         let text = pretty(self, &path)?;
-        crate::file::atomic_write(&path, text.as_bytes()).map_err(|error| file_error(&path, error))?;
-        Ok(source.clone())
+        crate::file::atomic_replace(&path, text.as_bytes(), || {
+            if let Some(expected) = expected {
+                read_identity(&path, &source.relative, Some(guid), hint).map_err(io::Error::other)
+                    .and_then(|meta| if meta.guid == guid { Ok(()) } else { Err(snapshot_conflict()) })?;
+                check_snapshot(&std::fs::read_to_string(&path)?, expected)?;
+            }
+            Ok(())
+        }).map_err(|error| file_error(&path, error))?;
+        Ok((source.clone(), text))
     }
+}
+
+fn snapshot_conflict() -> io::Error {
+    io::Error::other("Rig changed on disk. Reload the Rig before painting or saving.")
+}
+
+fn check_snapshot(actual: &str, expected: &str) -> io::Result<()> {
+    if actual == expected { Ok(()) } else { Err(snapshot_conflict()) }
 }
 
 fn asset_path(project: &Path, relative: &str) -> Result<(String, PathBuf), SpriteRigError> {
