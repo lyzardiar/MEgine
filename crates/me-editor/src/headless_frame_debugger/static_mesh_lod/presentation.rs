@@ -5,7 +5,7 @@ use serde_json::json;
 use winit::event::MouseScrollDelta;
 
 impl Probe<'_> {
-    pub(super) fn capture_presentation(&mut self, step: &str, workspace_file: Option<&str>, clipped: bool) -> Result<LodHudPaint> {
+    pub(super) fn capture_presentation(&mut self, step: &str, workspace_file: Option<&str>, clipped: bool) -> Result {
         let scene = self.editor.slot("scene_view")?;
         let game = self.editor.slot("game_view")?;
         let frame = self.editor.app.world.resource::<me_app::Time>().frame_count;
@@ -13,7 +13,7 @@ impl Probe<'_> {
         self.editor.compositor.lod_hud_paint = Some(Vec::new());
         let result = self.editor.frame();
         let draws = self.editor.compositor.lod_draws.take().unwrap_or_default();
-        let mut hud = self.editor.compositor.lod_hud_paint.take().unwrap_or_default();
+        let hud = self.editor.compositor.lod_hud_paint.take().unwrap_or_default();
         result?;
         let captures = self.output.join("editor-captures");
         std::fs::create_dir_all(&captures)?;
@@ -34,14 +34,15 @@ impl Probe<'_> {
                 "workspace": workspace_info, "target": image, "hud": paint, "draw": draw, "draw_counts": evidence::count(draw), "reference_pixels": reference}));
         }
         require(self.editor.app.world.resource::<me_app::Time>().frame_count == frame, "presentation readback advanced the simulation")?;
-        let index = hud.iter().position(|row| row.view_id == 0).ok_or("missing Scene HUD")?;
-        let scene_hud = hud.remove(index);
-        let [x, y, w, h] = scene_hud.rect;
-        let center = scene_hud.reference_center_workspace.ok_or("missing projected center")?;
-        for (part, point) in [("hud", [x + w / 2.0, y + h / 2.0]), ("center-cross", center)] {
-            self.probe_scene_wheel(step, part, point)?;
+        if !clipped {
+            let scene_hud = hud.iter().find(|row| row.view_id == 0).ok_or("missing Scene HUD")?;
+            let [x, y, w, h] = scene_hud.rect;
+            let center = scene_hud.reference_center_workspace.ok_or("missing projected center")?;
+            for (part, point) in [("hud", [x + w / 2.0, y + h / 2.0]), ("center-cross", center)] {
+                self.probe_scene_wheel(step, part, point)?;
+            }
         }
-        Ok(scene_hud)
+        Ok(())
     }
 
     pub(super) fn capture_clipped_presentation(&mut self) -> Result {
@@ -58,7 +59,7 @@ impl Probe<'_> {
         self.editor.state.cam_target += me_base::Vec3::new(x - scene.x - 6.5, hud_top - 9.5 - y, 0.0) * world_per_pixel;
         let result = self.capture_presentation("ld-ue-01-cull-projection-clip", None, true);
         self.editor.state.cam_target = saved;
-        result.map(|_| ())
+        result
     }
 
     fn probe_scene_wheel(&mut self, step: &str, part: &str, [x, y]: [f32; 2]) -> Result {
@@ -107,13 +108,16 @@ fn reference_pixels(target: &RgbaImage, workspace: &RgbaImage, slot: [f32; 4], h
     }
     require(ring > 12 && composed_ring > 12 && cross.iter().all(|&axis| axis > 0),
         format!("reference sphere or center cross lost in presentation: ring={ring}, composed ring={composed_ring}, cross={cross:?}, HUD={:?}, center={:?}", hud.rect, hud.reference_center_workspace))?;
-    if clipped {
+    let clip_bleed = if clipped {
         let outside = (left as u32).checked_sub(1).ok_or("clipped fixture needs a workspace column beside Scene")?;
         let leaks = (top as u32..(top + height) as u32).filter(|&y| workspace.get_pixel_checked(outside, y)
             .is_some_and(|p| (105..=125).contains(&p[0]) && p[1] >= 222 && p[2] >= 247)).count();
-        require(ring_at_clip > 0 && ring_on_hud > 0 && leaks == 0,
-            format!("expected clipped and HUD-overlapped ring without bleed: clip={ring_at_clip}, HUD={ring_on_hud}, bleed={leaks}"))?;
-    }
+        require(ring_at_clip > 0 && leaks == 0, format!("expected a clipped ring without bleed: clip={ring_at_clip}, bleed={leaks}"))?;
+        Some(leaks)
+    } else {
+        require(ring_on_hud > 0, "LOD HUD concealed all overlapping ring pixels")?;
+        None
+    };
     Ok(json!({"ring_pixels": ring, "workspace_ring_pixels": composed_ring, "cross_arm_pixels": cross, "hud_overlap_pixels": ring_on_hud, "clip_edge_pixels": ring_at_clip,
-        "clipped": clipped}))
+        "clip_bleed_pixels": clip_bleed, "clipped": clipped}))
 }

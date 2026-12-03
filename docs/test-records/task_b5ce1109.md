@@ -34,4 +34,5 @@ python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 - 上游双端驱动的 13 项正反例均通过，退出 `0`。`git diff --check` 退出 `0`。
 - `377c584` 单包 Debug 构建退出 `0`。首次离屏回放生成 14 个计划样本，全部有效目标的末步冻结回放与原目标纹理相同，最大通道差 `0`。LD-01 双顺序保持 Scene `12`、Game `48` 三角。LD-04 Forward `48 → 0 → 48 → 0`、CSM `48 → 48 → 48 → 0`。LD-05 Forward `48 → 12 → 120 → 0 → 48 → 0`。
 - 首次原生回放退出 `1`。LD-07 的 5 组作者回放中 4 组通过，强制缺失级的原目标纹理可辨识球线和十字，较高的 HUD 覆盖了合成帧的球心。已补正 HUD 的收窄和垂直避让，按同一计划复跑。首次原始证据在 `first-pass/`，`editor-frames.json` SHA-256 为 `520cc71d91cc9074e579ff79e3606f371ac588ec3fa284d64233864668295c7b`，`ld-07-editor-report.json` SHA-256 为 `883eb778a1a734fd0f3925a595058af27e23e9f8b29a525803591efc59f26950`。
+- `ada3e4e` 单包 Debug 构建退出 `0`。强制缺失回退和手动 Cull 均实测 41 个工作区球线像素，十字两臂各 6 个可见像素，HUD 叠区各保留 5 个可辨识球线像素，四个滚轮探针均路由到 `scene_view`。边缘取样测得 8 个裁剪边缘像素、界外 0，HUD 叠区为 0。该步原同时要求叠区与边缘相交，导致进程退出 `1`。已按两类取样分别判定叠区与裁剪，复跑仍使用同一计划。原始证据在 `retest/`，`ld-07-editor-report.json` SHA-256 为 `7c8a43eabde7c6aa52f8e138e7fe6fb54453486a7a8ac7ea86325abc7a1b90fd`。
 - 本次原生 Debug 定向运行的证据归档到主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/`。正式同提交 Release 双端矩阵和视觉复核继续沿用上游批次安排。
