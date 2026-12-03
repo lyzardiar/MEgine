@@ -155,7 +155,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: entity.stable_id,
             name: entity.name,
             tag: entity.tag,

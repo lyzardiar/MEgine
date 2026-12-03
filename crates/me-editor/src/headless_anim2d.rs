@@ -27,7 +27,12 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     let Some(index) = args.iter().position(|arg| arg == "--verify-animation-2d-editor") else { return false };
     assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-animation-2d-editor requires --nographics");
     let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-animation-2d-editor requires an output directory");
-    verify(Path::new(output)).expect("Animation 2D Editor verification");
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().name("animation-2d-editor-verification".into()).stack_size(8 * 1024 * 1024);
+        let job = worker.spawn_scoped(scope, || verify(Path::new(output)).expect("Animation 2D Editor verification"))
+            .expect("spawn Animation 2D Editor verification");
+        if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+    });
     true
 }
 

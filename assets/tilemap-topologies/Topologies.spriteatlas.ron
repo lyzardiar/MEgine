@@ -1,0 +1,10 @@
+(schema_version: 1, max_page_size: 2048, padding_px: 2, entries: [
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 1),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 2),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 3),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 4),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 5),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 6),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 7),
+    Sprite(guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)), path: "assets/tilemap-topologies/Textures/IsoSwatches.png", slice_id: 8),
+])

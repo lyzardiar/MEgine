@@ -182,6 +182,7 @@ impl EditorState {
         for error in audio::production::prepare_play(app, &self.project_root) { self.log("WARN", error); }
         audio::lifecycle(app, Lifecycle::EnterPlay);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
+        if let Err(error) = me_vfx::initialize_particle_simulation_3d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();
         self.play_step_count = 0;
@@ -257,6 +258,7 @@ impl EditorState {
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
+        me_vfx::reset_particle_simulation_3d(&mut app.world);
         me_render::TrailRuntime2D::end_session(&mut app.world);
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();

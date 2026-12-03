@@ -1,0 +1,8 @@
+(
+    version: 1,
+    sprite_guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)),
+    sprite_slice_id: 6,
+    sprite_path: "assets/tilemap-topologies/Textures/IsoSwatches.png",
+    tint: (1.0, 1.0, 1.0, 1.0),
+    collision: SolidCell,
+)

@@ -118,6 +118,8 @@ mod lighting_2d_tests;
 #[cfg(test)]
 mod particle_2d_tests;
 #[cfg(test)]
+mod particle_3d_tests;
+#[cfg(test)]
 mod particle_subemitter_tests;
 #[cfg(test)]
 mod prefab_instance_tests;
@@ -141,8 +143,8 @@ mod script_tests;
 mod tests;
 
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
-use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
-pub use me_vfx::SerializedParticleSystem2D;
+use me_vfx::{ParticleValidationError, reset_particle_simulation_2d, reset_particle_simulation_3d};
+pub use me_vfx::{ParticleSystem3D as SerializedParticleSystem3D, SerializedParticleSystem2D};
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteMask2D as SerializedSpriteMask2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
 pub(crate) use tilemap::validate_tile_ref;
@@ -352,6 +354,8 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particle_system_2d: Option<SerializedParticleSystem2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub particle_system_3d: Option<SerializedParticleSystem3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_size_fitter: Option<ContentSizeFitter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_slider: Option<SerializedUiSlider>,
@@ -466,6 +470,8 @@ pub enum SceneFormatError {
     InvalidTilemap { entity: u64, reason: String },
     #[error("entity {entity} ({name}): invalid ParticleSystem2D {source}")]
     InvalidParticleSettings { entity: u64, name: String, source: ParticleValidationError },
+    #[error("entity {entity} ({name}): invalid ParticleSystem3D {source}")]
+    InvalidParticle3DSettings { entity: u64, name: String, source: ParticleValidationError },
 }
 
 type SceneRecordData = (
@@ -613,6 +619,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         light_2d: world.get::<SerializedLight2D>(e).cloned(),
         shadow_caster_2d: world.get::<SerializedShadowCaster2D>(e).cloned(),
         particle_system_2d: world.get::<SerializedParticleSystem2D>(e).cloned(),
+        particle_system_3d: world.get::<SerializedParticleSystem3D>(e).cloned(),
         ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
@@ -649,16 +656,18 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
     })
 }
 
-fn particle_record_error(record: &EntityRecord) -> Option<SceneFormatError> {
-    let source = record.particle_system_2d.as_ref()?.validate().err()?;
-    Some(SceneFormatError::InvalidParticleSettings { entity: record.stable_id, name: record.name.clone(), source })
+fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFormatError> + '_ {
+    let particle_2d = record.particle_system_2d.as_ref().and_then(|particle| particle.validate().err())
+        .map(|source| SceneFormatError::InvalidParticleSettings { entity: record.stable_id, name: record.name.clone(), source });
+    particle_2d.into_iter().chain(record.particle_system_3d.as_ref().and_then(|particle| particle.validate().err())
+        .map(|source| SceneFormatError::InvalidParticle3DSettings { entity: record.stable_id, name: record.name.clone(), source }))
 }
 
 /// Check records before replacing the scene. Keep bad authored emitter values available for repair.
 /// The particle simulation validates the same values and leaves those emitters inactive.
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(&scene.entities)?;
-    for err in scene.entities.iter().filter_map(particle_record_error) {
+    for err in scene.entities.iter().flat_map(particle_record_errors) {
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
     me_audio::stop_all_scene_voices(world);
@@ -669,6 +678,7 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     }
     AnimationRuntime2D::stop(world);
     reset_particle_simulation_2d(world);
+    reset_particle_simulation_3d(world);
     let existing: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalTransform>>()
         .iter(world)

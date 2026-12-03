@@ -83,7 +83,7 @@ pub use transaction::{
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
 use bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
-use me_vfx::{ParticleRuntime2D, ParticleSystem2D, particle_fixed_update_2d};
+use me_vfx::{ParticleRuntime2D, ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D, particle_fixed_update_2d, particle_fixed_update_3d};
 
 pub struct ScenePlugin;
 
@@ -115,6 +115,21 @@ impl Plugin for SceneParticlePlugin2D {
         app.add_plugin(me_vfx::ParticlePlugin2D);
         app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
             .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
+    }
+}
+
+/// Publish the 3D session after fixed simulation has committed the scene pose.
+pub struct SceneParticlePlugin3D;
+
+impl Plugin for SceneParticlePlugin3D {
+    fn name(&self) -> &'static str { "me.scene.particle_3d" }
+
+    fn build(&self, app: &mut App) {
+        app.world.register_component::<ParticleSystem3D>();
+        app.add_systems(Stage::FixedUpdate, (
+            (hierarchy::sync_hierarchy_order, me_ecs::propagate_transforms_system).chain().run_if(any_with_component::<ParticleSystem3D>),
+            particle_fixed_update_3d,
+        ).chain().after(me_script::ScriptFixedUpdate).after(PhysicsFixedUpdate).after(me_script::ScriptPhysicsEvents).run_if(resource_exists::<ParticleRuntime3D>));
     }
 }
 
