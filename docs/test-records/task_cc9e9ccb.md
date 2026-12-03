@@ -61,3 +61,25 @@ crew-build -- python -X utf8 -B "$o/parent-matrix-r2.py" $o
 python -X utf8 -B "$o/check-parent-matrix.py" $o
 python -X utf8 -B "$o/parent-finalize.py" $o
 ```
+
+## 2026-12-03 集成候选复验（task_cc9e9ccb）
+
+保留上方 11fda1b 的原判定（54 通过、10 失败），不以本次结果改写历史。当前 HEAD `6794fa9ecbbfdd9039898113f76ea7bd143555fb` 相对 `origin/rewrite/v2` `fff4dcbf4d6e621c54eaeca7e8b457111eb9f5b0` 仅有本记录差异。8da7653 之后 GPU viewport、Editor compositor、Canvas focus 等源码变化，旧候选不能当作当前主干同源；因此使用共享 target 执行 `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player`，退出 0，耗时 8m34s（另有队列等待）。Windows x64 Release 双端冻结在 `G:/work/github/MEgine/tmp/shared-release-candidates/6794fa9/`：
+
+- `candidate.json` SHA-256 `4e1669130fe1fa8a74a81e4f7874b7bf21e9b69f26f555c1a953e7cffaa42057`。
+- `me-editor.exe` SHA-256 `c08003b60cfa5d5b514a5e75609850adf3da38342f7d8d6a74ef29c353ea28d2`；供 task_43814a3e 离屏视觉走查复用。
+- `me-player.exe` SHA-256 `5e51e7f07cdb24a0966d3a676a72f5b7c3de1de48f24f1c923ae22ee6a9172a1`。
+
+本地证据根 `tmp/docs-artifacts/canvas-text-overflow/task_cc9e9ccb/`，`recheck-6794-matrix/parent-matrix/assertions.json` SHA-256 `d5128dbfbd7913dc81cdb6b5804413a60a9e3daa68fbdc7113d5e43ff47661af`。矩阵 64 次双端双尺寸进程和 TO-02 四次修订夹具复跑均退出 0，汇总断言 64/64 通过，32 组跨端语义、几何、探针和事件一致；可用整帧抓图最大差 0。完整 argv、场景及输入哈希、报告、日志在 `parent-matrix/runs.json` 与 `parent-matrix-r2/runs.json`。逐项判定：
+
+- TO-01：`scripts/verify-canvas-text-overflow-history.py` 在新候选与指定 8da7653 双端双尺寸分别运行 4 次，各退出 0；每候选 24 组旧 RON/BIN 对 Legacy 帧比较，像素最大差 0，文本、点、语义、事件及一次 claim 点击一致。新候选回执在 `recheck-6794/{editor,player}-{320,640}/receipt.json`。V41 RON SHA-256 `afe684cac97ed9cd062ee66afc6a43b90fbdde1ba3f9a5930dad8b4d6866198e`；BIN `219e1d531df90ddfd453656785ca7d5b04768b3e8def28c010a0a54ac99f3ef2`；Legacy `50428b539afbb694a41e41ad37de24f5b161a1f4dacf95ef32f4c335fadb1951`；回放 `8c00060c8ae3a61644b91ddb3278c13321a3e0bfa4effef7f87555a3c52fd695`。
+- TO-02：双端两尺寸通过；2× 固定点 (102,114) 双端均 `[255,255,255,255]`，偏差 0 LSB。修订字体 Latin SHA-256 `75e58a4e01bf7394beded8e3ab6f6d51f50013dae98cc650adc5a35af41ca498`，CJK `30c047f47b3a16779c26ee33d0745e4fefeb73a29571f6c6e17e4da1ab48fa49`；它们保存在 `recheck-6794-matrix/parent-matrix-r2/project/assets/Fonts/`。
+- TO-03、06：组合字素、ZWJ、旗帜、行高阈值、软折行及旋转 Camera／WorldSpace Mask 用例分别通过；跨端回执在矩阵中。
+- TO-04、05：RTL／混排、分片与标记点双端两尺寸通过；间隙与标记无链接或父按钮事件，透明孔与合法链接正常。
+- TO-07：收缩取消、恢复、旧释放零点击及新手势一次派发通过，双端双尺寸通过。
+- TO-08：新候选 `--nographics --verify-canvas-text-overflow-authoring` 退出 0；200 px 输入事务、撤销重做、保存重开和 Stop 恢复见 `recheck-6794-author/editor-authoring-report.json`。新保存场景 SHA-256 `fa8b6bb6bc6a7c57781b5f232f93eb422df68b2648d690b095c3b599f6b188cf`；同一场景双端两尺寸四次进程退出 0，整帧最大差 0，文本、语义与事件一致，见 `recheck-6794-saved/`。
+- FA／LK／IS：新候选 LK Editor／Player、FA Editor／Player 各退出 0；IS Editor 50 个检查点两尺寸零失败，IS Player 退出 0。日志在 `recheck-6794-matrix/parent-regression/` 及 `is-player.log`，IS 原始回执在 `tmp/docs-artifacts/canvas-text-inline-sprites/task_cc9e9ccb-6794-recheck/`。FA／IS 打包、Cook 与 WebGPU 不在此原生回归范围。
+
+复现：以仓库根为 CWD，运行 `python scripts/verify-canvas-text-overflow-history.py --editor G:/work/github/MEgine/tmp/shared-release-candidates/6794fa9/me-editor.exe --width 320 --output tmp/docs-artifacts/canvas-text-overflow/task_cc9e9ccb/repro-editor-320`；将 editor 替换 player、320 替换 640 覆盖其余组合。矩阵用 `python G:/work/github/MEgine/tmp/docs-artifacts/canvas-text-overflow/task_cc9e9ccb/release-11fda1b/parent-matrix.py tmp/docs-artifacts/canvas-text-overflow/task_cc9e9ccb/recheck-6794-matrix`，再运行同目录 `parent-matrix-r2.py` 与 `check-parent-matrix.py`（均传相同证据目录，并将旧证据目录 `python-deps` 加入 PYTHONPATH）；具体失败复跑参数可从 runs.json 读取。原脚本首跑缺少 fixture-inputs.json 退出 1，复制既有种子清单后复跑退出 0。回归汇总脚本首次在复制 IS 证据时触发 Windows 长路径错误退出 1；IS Editor 实际检查已通过，IS Player 和作者探针分别直接补跑退出 0。
+
+限制：规格 §5 约定的统一入口 `scripts/verify-canvas-text-overflow.py` 当前不存在，现由旧临时矩阵脚本及专项脚本完成验证，需程序补齐可维护统一入口。视觉走查尚未执行；冻结 Editor 与原始帧已备好交 task_43814a3e。以上为机器门禁，不代替视觉结论。
