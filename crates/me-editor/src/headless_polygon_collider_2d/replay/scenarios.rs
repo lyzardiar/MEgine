@@ -39,7 +39,9 @@ fn start(editor: &mut Editor, vertex: usize, point: [f32; 2]) -> Result {
 
 pub(super) fn repair(editor: &mut Editor) -> Result {
     editor.fresh("crossing")?;
+    require(crate::overlay_cfg(&editor.app, &editor.state).gizmo_origin.is_some(), || "fixture has no transform Gizmo before vertex editing".into())?;
     editor.click(EDIT_VERTICES)?;
+    require(crate::overlay_cfg(&editor.app, &editor.state).gizmo_origin.is_none(), || "transform Gizmo renders during vertex editing".into())?;
     let loaded = editor.record("pc03-loaded", true)?;
     loaded.author.expect(&CROSSING, false, 0, 0)?;
     first_error(&loaded, Some(REPAIR_ERROR))?;
@@ -59,6 +61,7 @@ pub(super) fn repair(editor: &mut Editor) -> Result {
     start(editor, 1, CROSSING[1])?;
     let pressed = editor.record("pc03-v1-press", false)?;
     captured(&pressed, 1)?;
+    require(pressed.view.hit == Some(Handle::Vertex(1)), || "repair vertex lost the pointer hit".into())?;
     unchanged(&loaded.author, &pressed)?;
     editor.move_local([-1., 1.])?;
     let draft = editor.record("pc03-repair-draft", false)?;
@@ -71,7 +74,53 @@ pub(super) fn repair(editor: &mut Editor) -> Result {
     closed(&fixed)?;
     let sample = editor.physics([0.25, 3.], [0.25, 0.25], 4.)?;
     require(sample.rays[0].len() == 1 && sample.rays[0][0].entity == entity && sample.points[0] == [entity] && sample.polygon_diagnostics.is_empty(),
-        || format!("repair did not register on the next sync: {sample:?}"))
+        || format!("repair did not register on the next sync: {sample:?}"))?;
+    editor.key(KeyCode::KeyZ, CTRL);
+    let undone = editor.record("pc03-undo", false)?;
+    undone.author.expect(&CROSSING, true, 0, 1)?;
+    first_error(&undone, Some(REPAIR_ERROR))?;
+    let sample = editor.physics([0.25, 3.], [0.25, 0.25], 4.)?;
+    require(sample.rays[0].is_empty() && sample.points[0].is_empty(), || "undo left the repaired collider in physics queries".into())?;
+    editor.key(KeyCode::KeyY, CTRL);
+    unchanged(&fixed.author, &editor.record("pc03-redo", false)?)?;
+
+    let midpoint = Handle::Midpoint(3);
+    editor.hover_handle(midpoint, [1., 0.])?;
+    let hover = editor.record("pc03-e3-midpoint-hover", false)?;
+    require(hover.view.hit == Some(midpoint) && hover.view.hovered == Some(midpoint), || "closing midpoint lost the pointer hit".into())?;
+    editor.edge(ElementState::Pressed);
+    editor.edge(ElementState::Released);
+    let inserted = editor.record("pc03-e3-midpoint-insert", false)?;
+    inserted.author.expect(&[[0., 0.], [-1., 1.], [0., 2.], [2., 0.], [1., 0.]], true, 2, 0)?;
+    require(inserted.view.selected == Some(4) && editor.input.active_drag.is_none(), || "closing midpoint did not select the inserted vertex".into())?;
+    editor.key(KeyCode::KeyZ, CTRL);
+    editor.record("pc03-midpoint-undo", false)?.author.expect(fixed.author.points(), true, 1, 1)?;
+
+    // This part of the X axis is outside the vertex and midpoint hit radii.
+    editor.move_local([0.5, 0.])?;
+    let hidden = editor.record("pc03-hidden-gizmo-hover", false)?;
+    require(hidden.view.active && hidden.view.hit.is_none(), || "hidden Gizmo probe overlaps a polygon handle or lost vertex mode".into())?;
+    let viewport = editor.scene_rect()?;
+    require(editor.state.hovered_gizmo_axis.is_none()
+        && crate::gizmo_drag::try_begin_gizmo_drag(editor.cursor, viewport, &mut editor.state, &editor.app).is_none(),
+        || "hidden transform Gizmo still accepts input".into())?;
+    editor.click(EDIT_VERTICES)?;
+    let exited = editor.record("pc03-exit-vertex-tool", false)?;
+    require(!exited.view.active && exited.view.projected.is_empty() && crate::overlay_cfg(&editor.app, &editor.state).gizmo_origin.is_some(),
+        || "exiting vertex mode did not restore the transform Gizmo".into())?;
+    editor.move_local([0.5, 0.])?;
+    require(editor.state.hovered_gizmo_axis == Some(me_render::GizmoAxis::X), || "restored X axis did not receive Scene hover".into())?;
+    editor.edge(ElementState::Pressed);
+    require(matches!(editor.input.active_drag, Some(crate::controls::ActiveDrag::Gizmo(ref drag)) if drag.axis == me_render::GizmoAxis::X),
+        || "restored X axis did not capture the Scene press".into())?;
+    editor.move_local([0.8, 0.])?;
+    editor.edge(ElementState::Released);
+    let moved = editor.record("pc03-transform-after-exit", false)?;
+    moved.author.expect(fixed.author.points(), true, 2, 0)?;
+    let translation = editor.app.world.get::<me_ecs::LocalTransform>(entity).ok_or("missing transform after drag")?.translation;
+    editor.steps.last_mut().unwrap()["translation"] = json!(translation);
+    require(Vec3::from_array(translation).distance(Vec3::new(0.3, 0., 0.)) <= EPS,
+        || format!("restored X axis drag produced translation {translation:?}"))
 }
 
 pub(super) fn transactions(editor: &mut Editor) -> Result {

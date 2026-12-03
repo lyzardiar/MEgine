@@ -14,6 +14,7 @@ use me_scene::{
 use std::path::Path;
 
 mod scrollbar;
+mod pointer_release;
 
 const LIVE: CanvasA11yHostState = CanvasA11yHostState::OPERABLE;
 

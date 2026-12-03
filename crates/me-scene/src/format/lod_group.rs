@@ -97,7 +97,7 @@ pub(crate) fn reassign_world(world: &mut World, ids: &HashMap<Entity, (u64, u64)
     }
 }
 
-fn rebind(group: &mut LodGroup, entities: &HashMap<u64, Entity>) -> bool {
+pub(crate) fn rebind(group: &mut LodGroup, entities: &HashMap<u64, Entity>) -> bool {
     let mut changed = false;
     for member in group.levels.iter_mut().flat_map(|level| &mut level.members) {
         if let LodMemberRef::Resolved { entity, .. } = member && let Some(&restored) = entities.get(&entity.to_bits()) {

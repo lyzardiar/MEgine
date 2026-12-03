@@ -1,0 +1,208 @@
+//! Scene-only author preview and per-viewport presentation of the renderer's LOD result.
+
+use crate::state::EditorState;
+use me_ecs::Entity;
+use me_render::{LodGroup, LodMemberIssueKind, LodScenePreviewOverride, LodSelection, LodSelectionIssue, LodSelectionStatus, LodViewDiagnostics, LodViewPlan};
+
+pub(crate) const LOD_VIEW_IDS: [u32; 2] = [0, 2];
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum LodScenePreviewMode {
+    #[default]
+    Auto,
+    Level(usize),
+    Cull,
+}
+
+#[derive(Default)]
+pub(crate) struct LodViewportState {
+    preview: Option<LodScenePreviewOverride>,
+    results: [Vec<LodSelection>; 2],
+    diagnostics: [LodViewDiagnostics; 2],
+}
+
+pub(crate) type LodViewportPlans = [Option<LodViewPlan>; 2];
+
+pub(crate) fn view_index(view_id: u32) -> Option<usize> { LOD_VIEW_IDS.iter().position(|&id| id == view_id) }
+
+impl EditorState {
+    pub(crate) fn lod_view_selection(&self, view_id: u32, group: Entity) -> Option<&LodSelection> {
+        self.lod_views.results[view_index(view_id)?].iter().find(|selection| selection.group == group)
+    }
+
+    pub(crate) fn lod_scene_preview(&self, group: Entity) -> LodScenePreviewMode {
+        match self.lod_preview_override() {
+            Some(LodScenePreviewOverride::Level { group: target, level }) if target == group => LodScenePreviewMode::Level(level),
+            Some(LodScenePreviewOverride::Cull { group: target }) if target == group => LodScenePreviewMode::Cull,
+            _ => LodScenePreviewMode::Auto,
+        }
+    }
+
+    /// Returns true only when the temporary view choice changed. The selected group is the only write target.
+    pub(crate) fn set_lod_scene_preview(&mut self, app: &me_app::App, group: Entity, mode: LodScenePreviewMode) -> bool {
+        if self.is_playing || self.is_paused || self.selected != Some(group) { return false; }
+        let Some(component) = app.world.get::<LodGroup>(group) else { return false; };
+        let preview = match mode {
+            LodScenePreviewMode::Auto => None,
+            LodScenePreviewMode::Level(level) if level < component.levels.len() => Some(LodScenePreviewOverride::Level { group, level }),
+            LodScenePreviewMode::Level(_) => return false,
+            LodScenePreviewMode::Cull => Some(LodScenePreviewOverride::Cull { group }),
+        };
+        let changed = self.lod_views.preview != preview;
+        self.lod_views.preview = preview;
+        changed
+    }
+
+    pub(crate) fn clear_lod_scene_preview(&mut self) { self.lod_views.preview = None; }
+
+    pub(crate) fn lod_preview_override(&self) -> Option<LodScenePreviewOverride> {
+        self.lod_views.preview.filter(|preview| !self.is_playing && !self.is_paused && self.selected == Some(match *preview {
+            LodScenePreviewOverride::Level { group, .. } | LodScenePreviewOverride::Cull { group } => group,
+        }))
+    }
+
+    pub(crate) fn sync_lod_scene_preview(&mut self, app: &me_app::App) {
+        if let Some(preview) = self.lod_views.preview {
+            let (group, level) = match preview {
+                LodScenePreviewOverride::Level { group, level } => (group, Some(level)),
+                LodScenePreviewOverride::Cull { group } => (group, None),
+            };
+            if self.selected != Some(group) || !app.world.get::<LodGroup>(group).is_some_and(|lod| level.is_none_or(|level| level < lod.levels.len())) {
+                self.clear_lod_scene_preview();
+            }
+        }
+    }
+
+    pub(crate) fn publish_lod_views(&mut self, plans: &LodViewportPlans) -> bool {
+        let group = self.inspected_entity();
+        let mut changed = false;
+        for (index, id) in LOD_VIEW_IDS.into_iter().enumerate() {
+            let plan = plans[index].as_ref();
+            let debugger = &self.tools.frame_dbg;
+            let frozen = debugger.frozen(id) && debugger.preview.is_some();
+            let presented = if frozen { debugger.session.as_ref().and_then(|session| session.lod_plan()) } else { plan };
+            let selections = presented.map_or(&[][..], LodViewPlan::selections);
+            let previous = &mut self.lod_views.results[index];
+            if previous.as_slice() != selections {
+                if let Some(plan) = presented { self.lod_views.diagnostics[index].record(u64::from(id), plan); }
+                let current = |selection: &&LodSelection| Some(selection.group) == group;
+                changed |= previous.iter().find(current) != selections.iter().find(current);
+                previous.clear();
+                previous.extend_from_slice(selections);
+            }
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy)]
+pub(crate) struct LodHudContext {
+    pub(crate) group: Entity,
+    pub(crate) read_only: bool,
+}
+
+pub(crate) fn status_lines(selection: &LodSelection, read_only: bool) -> Vec<String> {
+    use LodSelectionStatus::*;
+    let coverage = selection.coverage.map_or_else(|| "—".into(), |coverage| {
+        let mut label = format!("{:.2}%", coverage * 100.0);
+        if let Some((index, threshold)) = selection.levels.iter().map(|level| f64::from(level.min_screen_height)).enumerate()
+            .filter(|(_, threshold)| (coverage - threshold).abs() < 0.0001)
+            .min_by(|(_, a), (_, b)| (coverage - a).abs().total_cmp(&(coverage - b).abs()))
+        {
+            let relation = if coverage == threshold {
+                label = format!("{}%", coverage * 100.0);
+                "="
+            } else if coverage < threshold { "<" } else { ">" };
+            label.push_str(&format!(" {relation} LOD{index} threshold"));
+        }
+        label
+    });
+    let level = |index: Option<usize>| index.map_or_else(|| "—".into(), |index| format!("LOD{index}"));
+    let coverage = format!("Coverage {coverage}");
+    let mut rows = Vec::new();
+    if selection.status == ViewportSuspended { rows.push("Viewport suspended".into()); }
+    if selection.preview.is_some() { rows.push("Scene preview only".into()); }
+    rows.push(coverage);
+    if selection.status == CulledByPreview { rows.push("Preview: Cull".into()); }
+    let forced = if matches!(selection.preview, Some(LodScenePreviewOverride::Level { .. })) { " · Forced" } else { "" };
+    rows.push(format!("Requested {}{forced}", level(selection.requested_level)));
+    let unavailable = if selection.status == NoUsableLevels { " · No usable levels" } else { "" };
+    rows.push(format!("Effective {}{unavailable}", level(selection.effective_level)));
+    rows.push(format!("Forward: {}", match (selection.status, selection.effective_level, selection.color_visible) {
+        (ViewportSuspended, _, _) => "Viewport suspended",
+        (_, None, _) => "No selected level",
+        (_, Some(_), Some(false)) => "Outside frustum",
+        (_, Some(_), Some(true)) => "In frustum",
+        (_, Some(_), None) => "Frustum unavailable",
+    }));
+    if selection.status == CulledByThreshold { rows.push("Culled by threshold".into()); }
+    if selection.status == Fallback { rows.push("Fallback".into()); }
+    if matches!(selection.status, Fallback | NoUsableLevels) {
+        // Lead with the requested level, then report other unavailable levels for the all-missing case.
+        let other = (0..selection.levels.len()).filter(|index| Some(*index) != selection.requested_level && selection.status == NoUsableLevels);
+        for index in selection.requested_level.into_iter().chain(other) {
+            let info = &selection.levels[index];
+            if info.empty { rows.push(format!("LOD{index} has no members")); }
+            for issue in &info.member_issues {
+                rows.push(format!("LOD{index} {} · ID {}", member_issue(issue.kind), issue.stable_id));
+            }
+        }
+    }
+    if selection.status == LodUnresolved { rows.push("LOD unresolved".into()); }
+    for issue in &selection.issues {
+        rows.push(match issue {
+            LodSelectionIssue::InvalidThresholds => "Invalid thresholds",
+            LodSelectionIssue::InvalidWorldSphere => "Invalid world sphere",
+            LodSelectionIssue::InvalidProjection => "Invalid projection",
+        }.into());
+    }
+    if selection.effective_level.is_none() && selection.color_visible == Some(false) { rows.push("Reference sphere outside frustum".into()); }
+    if read_only { rows.push("Read-only while playing".into()); }
+    rows
+}
+
+fn member_issue(kind: LodMemberIssueKind) -> &'static str {
+    use LodMemberIssueKind::*;
+    match kind {
+        Missing => "member missing",
+        NotStrictDescendant => "member outside group",
+        OwnedByNearerGroup => "member owned by nearer group",
+        SkinnedMesh => "member uses skinned mesh",
+        Duplicate => "member duplicated",
+        MissingMeshRenderer => "MeshRenderer missing",
+        MissingWorldTransform => "world transform missing",
+        Inactive => "member inactive",
+        Disabled => "MeshRenderer disabled",
+        MeshUnavailable => "mesh unavailable",
+        FilteredByView => "member filtered by view",
+    }
+}
+
+pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], gpu: &me_gpu::GpuDevice, atlas: &mut me_gpu::GlyphAtlas,
+    engine: &mut me_ui::TextEngine, rects: &mut Vec<me_gpu::SdfRectInstance>, text: &mut Vec<me_gpu::TextQuadInstance>,
+) {
+    use crate::theme_ext::pk;
+    use me_ui::{FontKind, TextAlign, TextRun, UiRect};
+    let margin = 8.0;
+    let left = rect.x.max(0.0) + margin;
+    let top = rect.y.max(0.0) + margin;
+    let right = (rect.x + rect.width).min(output[0] as f32) - margin;
+    let bottom = (rect.y + rect.height).min(output[1] as f32) - margin;
+    let row_height = 16.0;
+    let count = rows.len().min(((bottom - top - margin) / row_height).floor() as usize);
+    let width = (right - left).min(320.0);
+    if count == 0 || width < 24.0 { return; }
+    let height = count as f32 * row_height + margin;
+    let y = bottom - height;
+    let clip = [left, y, width, height];
+    rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, 0.90],
+        border_color: pk::FLOAT_BORDER, border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 });
+    for (index, row) in rows[..count].iter().enumerate() {
+        let rect = UiRect { x: left + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
+        engine.emit_text(gpu, atlas, TextRun { text: row, font_size: 11.0, font: FontKind::Sans, color: pk::HI, rect, clip,
+            align: TextAlign::Left, ellipsis: true }, text);
+    }
+}

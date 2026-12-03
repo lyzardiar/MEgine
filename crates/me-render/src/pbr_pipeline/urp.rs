@@ -11,6 +11,7 @@ use crate::pbr_resources::{
 use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
+use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, GeometrySourceEvidence};
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
@@ -218,6 +219,16 @@ impl SceneRenderer {
         }
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
+        let geometry_evidence = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
+        if let Some(trace) = debug.as_deref_mut().filter(|_| geometry_evidence) {
+            let evidence = (camera.view.is_finite() && view_proj_mat.is_finite()).then(|| GeometryCameraEvidence {
+                entity_bits: scene.active_camera.map(|entity| entity.to_bits()),
+                projection: camera.projection,
+                view: camera.view.to_cols_array(),
+                view_projection: view_proj_mat.to_cols_array(),
+            });
+            trace.geometry_view(evidence, scene, plan);
+        }
         let inv_view_proj_mat = view_proj_mat.inverse();
 
         let env = &scene.env;
@@ -298,6 +309,20 @@ impl SceneRenderer {
                     skin_info,
                 });
                 let lod = plan.and_then(|plan| plan.draw_source(d.entity));
+                let color_visible = lod.is_none_or(|(_, visible)| visible);
+                let cast_shadows = d.render_flags[2].round() as u8;
+                let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
+                    renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
+                    mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
+                    index_sha256: self.mesh_index_fingerprints[d.mesh_id as usize],
+                    color_decision: match (color_visible, cast_shadows, scene.debug_mode) {
+                        (false, _, _) => GeometryColorDecision::OutsideFrustum,
+                        (_, 3, _) => GeometryColorDecision::ShadowsOnly,
+                        (_, _, crate::DebugViewMode::Wireframe) => GeometryColorDecision::WireframeOnly,
+                        _ => GeometryColorDecision::Eligible,
+                    },
+                    cast_shadows,
+                });
                 packets.push(DrawPacket {
                     obj_idx,
                     entity: d.entity,
@@ -307,11 +332,12 @@ impl SceneRenderer {
                     wire,
                     skin_mesh,
                     skin_info,
-                    cast_shadows: d.render_flags[2].round() as u8,
+                    cast_shadows,
                     double_sided: d.tex_extra[3] > 0.5,
                     transparent: d.is_transparent(),
-                    color_visible: lod.is_none_or(|(_, visible)| visible),
+                    color_visible,
                     lod_source: lod.map(|(source, _)| source),
+                    geometry_source,
                 });
             }
         }

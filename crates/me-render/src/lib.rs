@@ -11,6 +11,7 @@ mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
 pub mod lod_group;
+pub mod lod_draw_evidence;
 pub mod frame_debugger;
 mod frame_debug_preview;
 pub mod gizmo;
@@ -57,7 +58,7 @@ pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
 };
-pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
+pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{

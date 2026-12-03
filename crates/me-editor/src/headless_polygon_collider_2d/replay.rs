@@ -13,7 +13,7 @@ use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{path::{Path, PathBuf}, sync::Arc};
-use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
+use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
 
 mod scenarios;
 mod snapshot;
@@ -31,9 +31,9 @@ const EDIT_VERTICES: &str = snapshot::EDIT_VERTICES;
 
 struct Capture { gpu: Arc<GpuDevice>, target: OffscreenCaptureTarget, compositor: EditorCompositor }
 
-pub(super) struct Editor {
-    app: App,
-    state: EditorState,
+pub(crate) struct Editor {
+    pub(crate) app: App,
+    pub(crate) state: EditorState,
     input: EditorInputController,
     capture: Option<Capture>,
     output: PathBuf,
@@ -88,8 +88,41 @@ fn same_points(actual: &[[f32; 2]], expected: &[[f32; 2]]) -> Result {
         || format!("expected ordered points {expected:?}, got {actual:?}"))
 }
 
+#[test]
+fn polygon_pc03_closing_edge_and_transform_restore() {
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(capture_pc03_replay).unwrap().join().unwrap();
+}
+
+#[cfg(test)]
+fn capture_pc03_replay() {
+    let capture_dir = std::env::var_os("ME_EDITOR_PC03_CAPTURE_DIR").map(PathBuf::from);
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let output = capture_dir.as_deref().unwrap_or(stage.path());
+    let binary_blake3 = capture_dir.as_ref().map(|_| {
+        let binary = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        blake3::Hasher::new().update_reader(binary).unwrap().finalize().to_hex().to_string()
+    });
+    std::fs::create_dir_all(output).unwrap();
+    for (label, size) in [("main", super::MAIN), ("narrow", super::NARROW)] {
+        let folder = output.join(label);
+        let project = folder.join("project");
+        let assets = project.join("assets");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&assets).unwrap();
+        let fixture = super::fixture_ron("crossing", &CROSSING, 1.);
+        std::fs::write(assets.join("crossing.mscene.ron"), &fixture).unwrap();
+        let mut editor = Editor::new(&project, &folder, size, capture_dir.is_some()).unwrap();
+        let result = scenarios::repair(&mut editor);
+        if capture_dir.is_some() {
+            super::write_json(&folder.join("pc03-receipt.json"), &json!({"size": size, "fixture_blake3": blake3::hash(fixture.as_bytes()).to_hex().as_str(),
+                "binary_blake3": binary_blake3, "result": result, "steps": editor.steps})).unwrap();
+        }
+        result.unwrap_or_else(|error| panic!("{label}: {error}"));
+    }
+}
+
 impl Editor {
-    pub(super) fn new(project: &Path, output: &Path, size: [u32; 2], capture: bool) -> Result<Self> {
+    pub(crate) fn new(project: &Path, output: &Path, size: [u32; 2], capture: bool) -> Result<Self> {
         let mut state = EditorState::for_project(project.to_path_buf(), project.join("assets"));
         state.show_activity_bar = false;
         state.show_grid = false;
@@ -122,10 +155,14 @@ impl Editor {
 
     fn open(&mut self, name: &str) -> Result {
         let path = self.scene_path(name);
-        self.state.open_scene_document(&path, &mut self.app)?;
-        require(self.state.active_scene_path.as_deref() == Some(path.as_path()), || format!("Open did not activate {name}"))?;
+        self.open_path(&path)?;
         self.event = json!({"kind": "open", "scene": name});
         Ok(())
+    }
+
+    pub(crate) fn open_path(&mut self, path: &Path) -> Result {
+        self.state.open_scene_document(path, &mut self.app)?;
+        require(self.state.active_scene_path.as_deref() == Some(path), || format!("Open did not activate {}", path.display()))
     }
 
     fn fresh(&mut self, name: &str) -> Result {
@@ -140,7 +177,7 @@ impl Editor {
         Ok(())
     }
 
-    fn entity(&mut self, id: u64) -> Result<Entity> {
+    pub(crate) fn entity(&mut self, id: u64) -> Result<Entity> {
         let world = &mut self.app.world;
         world.query::<Entity>().iter(world).find(|&e| scene_record_id(world, e) == Some(id)).ok_or_else(|| format!("missing stable entity {id}"))
     }
@@ -151,7 +188,7 @@ impl Editor {
         require(self.state.selected == Some(entity), || format!("Hierarchy did not select stable entity {id}"))
     }
 
-    fn tree(&mut self) -> UiTree {
+    pub(crate) fn tree(&mut self) -> UiTree {
         workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, self.size[0] as f32, self.size[1] as f32)
     }
 
@@ -168,14 +205,14 @@ impl Editor {
         Ok(())
     }
 
-    fn move_to(&mut self, [x, y]: [f32; 2]) {
+    pub(crate) fn move_to(&mut self, [x, y]: [f32; 2]) {
         let tree = self.tree();
         self.input.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
         self.cursor = [x, y];
         self.event = json!({"kind": "move", "screen": self.cursor});
     }
 
-    fn edge(&mut self, edge: ElementState) {
+    pub(crate) fn edge(&mut self, edge: ElementState) {
         let tree = self.tree();
         let renderer = self.capture.as_mut().map(|capture| &mut capture.compositor.scene_renderer);
         self.input.handle_mouse_button(MouseButton::Left, edge, &tree, &mut self.state, &mut self.app, renderer);
@@ -183,7 +220,7 @@ impl Editor {
         self.event = json!({"kind": if edge.is_pressed() { "press" } else { "release" }, "button": "left", "screen": self.cursor});
     }
 
-    fn key(&mut self, code: KeyCode, mods: ModifiersState) {
+    pub(crate) fn key(&mut self, code: KeyCode, mods: ModifiersState) {
         self.input.modifiers = mods;
         for pressed in [true, false] {
             let renderer = self.capture.as_mut().map(|capture| &mut capture.compositor.scene_renderer);
@@ -191,6 +228,13 @@ impl Editor {
         }
         self.input.modifiers = ModifiersState::empty();
         self.event = json!({"kind": "keys", "key": format!("{code:?}"), "modifiers": format!("{mods:?}")});
+    }
+
+    pub(crate) fn text(&mut self, text: &str) { self.input.handle_ime_commit(text, &mut self.state); }
+
+    pub(crate) fn wheel(&mut self, lines: f32) {
+        let tree = self.tree();
+        crate::controls_ctx::route_wheel_scroll(self.cursor, MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut self.state, &mut self.app);
     }
 
     fn blur(&mut self) {
@@ -264,8 +308,12 @@ impl Editor {
 
     fn frame(&mut self, filename: &str) -> Result {
         let tree = self.tree();
+        self.capture_tree(&tree, filename)
+    }
+
+    pub(crate) fn capture_tree(&mut self, tree: &UiTree, filename: &str) -> Result {
         let Some(Capture { gpu, target, compositor }) = &mut self.capture else { return Ok(()); };
-        let paint = compositor.collect_ui_paint(&tree);
+        let paint = compositor.collect_ui_paint(tree);
         let (scene, preview, game) = compositor.prepare_views(&mut self.app, &mut self.state, &paint);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();

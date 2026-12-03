@@ -34,22 +34,25 @@ pub enum RuleTileNeighbor<'a> {
     #[default]
     Empty,
     Occupied { guid: AssetGuid, match_group: &'a str },
+    OccupiedVariant { guid: AssetGuid, family_guid: AssetGuid, match_group: &'a str },
 }
 
 impl NeighborCondition {
-    pub fn matches(&self, own_guid: AssetGuid, neighbor: RuleTileNeighbor<'_>) -> bool {
-        let RuleTileNeighbor::Occupied { guid, match_group } = neighbor else {
-            return matches!(self, Self::DontCare | Self::NotThis | Self::Empty);
+    pub fn matches(&self, own_family: AssetGuid, neighbor: RuleTileNeighbor<'_>) -> bool {
+        let (guid, family_guid, match_group) = match neighbor {
+            RuleTileNeighbor::Empty => return matches!(self, Self::DontCare | Self::NotThis | Self::Empty),
+            RuleTileNeighbor::Occupied { guid, match_group } => (guid, guid, match_group),
+            RuleTileNeighbor::OccupiedVariant { guid, family_guid, match_group } => (guid, family_guid, match_group),
         };
         match self {
             Self::DontCare | Self::AnyNonEmpty => true,
             Self::Empty => false,
-            Self::This => guid == own_guid,
-            Self::NotThis => guid != own_guid,
+            Self::This => family_guid == own_family,
+            Self::NotThis => family_guid != own_family,
             Self::Specific { guid: expected, .. } => guid == *expected,
             Self::MatchGroup(name) => {
                 let name = name.trim();
-                !name.is_empty() && (guid == own_guid || match_group == name)
+                !name.is_empty() && (family_guid == own_family || match_group == name)
             }
         }
     }
@@ -332,12 +335,12 @@ impl RuleTileAsset {
             .filter_map(|index| self.sprite_reference(index))
     }
 
-    /// Match against a real or virtual neighborhood in RULE_NEIGHBOR_OFFSETS order.
-    pub fn evaluate(&self, guid: AssetGuid, neighbors: &[RuleTileNeighbor<'_>; 8]) -> RuleTileMatch {
+    /// Match in RULE_NEIGHBOR_OFFSETS order using the center cell's family GUID.
+    pub fn evaluate(&self, family_guid: AssetGuid, neighbors: &[RuleTileNeighbor<'_>; 8]) -> RuleTileMatch {
         for (index, rule) in self.rules.iter().enumerate().filter(|(_, rule)| rule.enabled) {
             for &transform in rule.symmetry.transforms() {
                 let permutation = transform.neighbor_permutation();
-                if rule.neighbors.iter().zip(permutation).all(|(expected, slot)| expected.matches(guid, neighbors[slot])) {
+                if rule.neighbors.iter().zip(permutation).all(|(expected, slot)| expected.matches(family_guid, neighbors[slot])) {
                     let sprite = SpriteKey { guid: rule.sprite_guid.unwrap_or(self.default_sprite_guid), slice_id: rule.sprite_slice_id };
                     return RuleTileMatch {
                         rule_id: Some(rule.id), rule_index: Some(index), sprite,

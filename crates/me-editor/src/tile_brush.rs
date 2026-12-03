@@ -2,11 +2,12 @@
 
 use crate::controls_ctx::resolve_hit;
 use crate::state::{ActiveModal, EditorState, FocusedInput, OpenMenu};
+use crate::tile_brush_rule_preview::{self as rules, SceneCellDiagnostic};
 use me_app::App;
 use me_base::Mat4;
 use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileCellEdit, TileRef, Tilemap, layer_grid_geometry};
 use me_ecs::{Entity, ParentEntity, WorldTransform};
-use me_render::tile_assets::{ReadyTile, TileAssetState};
+use me_render::tile_assets::{ReadyTile, TileAssetState, TileAssets};
 use me_scene::{SceneName, SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
 use std::collections::{HashMap, HashSet};
@@ -112,6 +113,8 @@ pub(crate) struct TileBrush {
     sample: Option<Arc<ReadyTile>>,
     rule_revision: Option<u64>,
     pub(super) hover: Option<CellCoord>,
+    pinned_cell: Option<CellCoord>,
+    cell_diagnostic: Option<(SceneCellDiagnostic, u64, u64)>,
     stroke: Option<Stroke>,
     pointer: Option<[f32; 2]>,
     feedback: Option<String>,
@@ -131,10 +134,25 @@ impl TileBrush {
     pub(crate) fn preview_counts(&self) -> Option<(usize, usize)> { self.stroke.as_ref().map(|stroke| (stroke.changed, stroke.chunks.len())) }
     pub(crate) fn captured(&self) -> bool { self.stroke.is_some() }
 
+    fn diagnostic_coord(&self, state: &EditorState) -> Option<CellCoord> {
+        if self.mode == Some(Mode::Pick) || state.is_playing && state.scene_is_2d { self.hover.or(self.pinned_cell) }
+        else { self.pinned_cell }
+    }
+
+    pub(crate) fn scene_cell(&self, app: &App, state: &EditorState) -> Option<&SceneCellDiagnostic> {
+        let (diagnostic, asset_revision, chunk_revision) = self.cell_diagnostic.as_ref()?;
+        let cell = self.diagnostic_coord(state)?;
+        if diagnostic.cell != cell || *asset_revision != state.asset_index_revision { return None; }
+        let map = app.world.get::<Tilemap>(self.target?)?;
+        (map.chunk(cell.split()?.0)?.revision() == *chunk_revision).then_some(diagnostic)
+    }
+
     pub(crate) fn set_target(&mut self, layer: Option<Entity>) {
         if self.target == layer { return; }
         self.cancel("Target layer changed");
         self.target = layer;
+        self.pinned_cell = None;
+        self.cell_diagnostic = None;
         self.feedback = self.feedback.take().filter(|message| message.starts_with("Stroke canceled"));
     }
 
@@ -175,7 +193,7 @@ impl TileBrush {
         if !self.captured() { self.clear_feedback(); }
         self.deactivate("Scene changed");
         self.generation = self.generation.wrapping_add(1);
-        self.target = None;
+        self.set_target(None);
     }
 
     pub(crate) fn pointer_left(&mut self) {
@@ -237,8 +255,8 @@ impl TileBrush {
                 Mode::Paint if self.tile.is_none() => text.push_str(" · Select a Tile to paint"),
                 Mode::Paint if !self.can_paint() => text.push_str(" · Tile reference unavailable"),
                 Mode::Erase | Mode::Pick if placed.is_none() => text.push_str(" · Empty cell"),
-                Mode::Pick => if let Some(result) = map.and_then(|map| crate::tile_brush_rule_preview::pick(state, map, cell)) {
-                    text.push_str(&format!(" · {}", crate::tile_brush_rule_preview::summary(result)));
+                Mode::Pick => if let Some(result) = self.scene_cell(app, state).and_then(|diagnostic| diagnostic.matched) {
+                    text.push_str(&format!(" · {}", rules::summary(result)));
                 },
                 _ => {}
             }
@@ -250,6 +268,15 @@ impl TileBrush {
     fn lock(&self, target: Target, mode: Mode) -> StrokeLock {
         StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: (mode == Mode::Paint).then(|| self.sample.clone()).flatten(), rule_revision: (mode == Mode::Paint).then_some(self.rule_revision).flatten() }
     }
+}
+
+pub(crate) fn sync_scene_cell(state: &mut EditorState, app: &App, assets: &TileAssets) {
+    let brush = &state.tile_brush;
+    let diagnostic = brush.target.zip(brush.diagnostic_coord(state)).and_then(|(layer, cell)| {
+        let map = app.world.get::<Tilemap>(layer)?;
+        Some((rules::scene_cell(assets, map, cell)?, state.asset_index_revision, map.chunk(cell.split()?.0)?.revision()))
+    });
+    state.tile_brush.cell_diagnostic = diagnostic;
 }
 
 pub(crate) fn activate(state: &mut EditorState, app: &App, mode: Mode) -> bool {
@@ -338,6 +365,7 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
     match mode {
         Mode::Pick => {
             let tile = tilemap.tile_at(cell).cloned();
+            brush.pinned_cell = tile.as_ref().map(|_| cell);
             crate::tile_palette::pick_tile(state, tile);
             state.tile_brush.hover = Some(cell);
         }

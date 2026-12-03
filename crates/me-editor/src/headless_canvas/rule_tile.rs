@@ -134,9 +134,9 @@ fn equal_frame(actual: &image::RgbaImage, expected: &image::RgbaImage, reason: &
 
 fn center(x: i32, y: i32) -> [u32; 2] { [(164 + 8 * x) as u32, (86 - 8 * y) as u32] }
 
-struct Replay {
-    editor: Verification,
-    output: PathBuf,
+pub(super) struct Replay {
+    pub(super) editor: Verification,
+    pub(super) output: PathBuf,
 }
 
 impl Replay {
@@ -147,14 +147,16 @@ impl Replay {
         Ok(replay)
     }
 
-    fn with_gpu(project: &Path, output: &Path, dimensions: [u32; 2], gpu: std::sync::Arc<me_gpu::GpuDevice>) -> Self {
+    pub(super) fn with_gpu(project: &Path, output: &Path, dimensions: [u32; 2], gpu: std::sync::Arc<me_gpu::GpuDevice>) -> Self {
         Self { editor: Verification::with_gpu(project, dimensions, gpu), output: output.to_owned() }
     }
 
-    fn root(&self) -> &Path { &self.editor.state.project_root }
+    pub(super) fn root(&self) -> &Path { &self.editor.state.project_root }
 
-    fn open(&mut self) -> VerifyResult {
-        let path = self.root().join(MAIN);
+    fn open(&mut self) -> VerifyResult { self.open_at(MAIN) }
+
+    pub(super) fn open_at(&mut self, relative: &str) -> VerifyResult {
+        let path = self.root().join(relative);
         let editor = &mut self.editor;
         editor.state.apply_layout(EditorLayout::TwoByThree);
         editor.state.open_scene_document(&path, &mut editor.app)?;
@@ -167,7 +169,7 @@ impl Replay {
         Ok(())
     }
 
-    fn capture(&mut self, view_id: u32, label: &str) -> Result<(image::RgbaImage, TilemapStats), Box<dyn std::error::Error>> {
+    pub(super) fn capture(&mut self, view_id: u32, label: &str) -> Result<(image::RgbaImage, TilemapStats), Box<dyn std::error::Error>> {
         let [w, h] = SIZE;
         let mut paint = PaintOutput::default();
         let rect = UiRect { x: 0.0, y: 0.0, width: w as f32, height: h as f32 };
@@ -189,13 +191,15 @@ impl Replay {
         Ok((image, stats.frame_2d.tilemap))
     }
 
-    fn history(&self) -> (usize, usize) {
+    pub(super) fn history(&self) -> (usize, usize) {
         let log = self.editor.app.world.resource::<TransactionLog>();
         (log.undo_len(), log.redo_len())
     }
 
-    fn layer(&mut self) -> &Tilemap {
-        let layer = self.editor.entity("WallLayer");
+    pub(super) fn entity_layer(&mut self) -> me_ecs::Entity { self.editor.entity("WallLayer") }
+
+    pub(super) fn layer(&mut self) -> &Tilemap {
+        let layer = self.entity_layer();
         self.editor.app.world.get::<Tilemap>(layer).unwrap()
     }
 

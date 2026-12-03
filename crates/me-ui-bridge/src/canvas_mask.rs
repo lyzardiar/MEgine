@@ -227,9 +227,22 @@ impl CanvasFrame {
     }
 
     fn mask_has_pixel(&self, node: &CanvasNode, rect: UiRect) -> Option<bool> {
+        self.mask_has_pixel_matching(node, rect, |_| true)
+    }
+
+    pub(crate) fn mask_has_paint_pixel(&self, node: &CanvasNode, window: UiRect, paint: UiRect) -> bool {
+        if node.hit_mask.is_none() { return true; }
+        self.mask_has_pixel_matching(node, window, |point| {
+            let position = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
+            me_ui::rect_layout::contains_pixel(paint, position)
+        }).unwrap_or(false)
+    }
+
+    fn mask_has_pixel_matching(&self, node: &CanvasNode, rect: UiRect, accepts: impl Fn(crate::CanvasLocalPoint) -> bool) -> Option<bool> {
         let [left, top, right, bottom] = self.mask_pixel_region(node, rect)?;
-        if left < right && top < bottom && self.mask_pixel_passes(node, left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
-        Some((top..bottom).any(|y| (left..right).any(|x| self.mask_pixel_passes(node, x, y))))
+        let covered = |x, y| self.mask_sample_point(node, [x as f32 + 0.5, y as f32 + 0.5]).is_some_and(&accepts);
+        if left < right && top < bottom && covered(left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
+        Some((top..bottom).any(|y| (left..right).any(|x| covered(x, y))))
     }
 
     /// Bounds of the effective mask coverage on the window's physical pixel grid.
@@ -271,9 +284,13 @@ impl CanvasFrame {
     }
 
     fn mask_sample_passes(&self, node: &CanvasNode, pixel: [f32; 2]) -> bool {
+        self.mask_sample_point(node, pixel).is_some()
+    }
+
+    fn mask_sample_point(&self, node: &CanvasNode, pixel: [f32; 2]) -> Option<crate::CanvasLocalPoint> {
         let projection = self.roots[node.root_index].projection;
         projection.unproject(pixel.into()).and_then(|sample| self.local_at(node, pixel, Some(pixel), sample))
-            .is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
+            .filter(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
     }
 }
 

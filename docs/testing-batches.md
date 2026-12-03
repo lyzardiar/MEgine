@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D 复合碰撞体｜静态并集与固定步运行时（`task_18adf617`）
+
+- `95f223a` 随 `443f42b` 合入，包含并集 `30c1565`、固定步 `5638745` 和定向用例 `ec7fdf0`。试合并后的物理源码及锁文件与实测候选一致。
+- `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- world2d::composite_tests::composite_fixed_step_co_01_through_06 --exact --ignored --nocapture` 首轮退出 101，10 场景通过、1 失败，CO-06 固定步 3 缺少 Tilemap Exit。修正末步传感器复核后同命令退出 0，1 个测试内的 11 个场景通过。覆盖 210 步过缝、空凹域及孔、离散岛去重、双向掩码、换代清除旧句柄，以及矩形块和轮廓块与复合组之间的同一步 Enter／Exit。 [首轮失败](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06-initial.log) · [通过日志](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06.log)
+- 追加的制作人几何定向检查在排队时取消。正式 Release Editor／Player、CO-07 作者及旧档对照和受影响的独立 Collider、Polygon、Tilemap 回归待 `task_acd90f7f` 合入后交 `task_a8ed49a2`。 [复合碰撞体规格 §5～6](designs/composite-collider-2d.md#5-共用双端固定步验收)
+
 ## 静态网格 LODGroup｜计数夹具与旧档基线（`task_6a27efd2`）
 
 - `75c69eea4` 随 `2e8fc51` 合入。`python -B scripts/generate-static-mesh-lod.py` 退出 0，三档 GLB 及 sidecar 的指纹一致，实有 120／48／12 三角和 360／144／36 索引。LD-01～04 的公式对账为 23 帧、25 个视图样本，覆盖双视口反序、精确阈值、镜像与 Resize。QA 的 `cargo test --locked --offline -q -p me-asset --test static_mesh_lod_fixtures --message-format=short` 退出 0，1 通过、0 失败。 [夹具校验](../tmp/docs-artifacts/static-mesh-lod-group/task_6a27efd2/fixtures.log) · [相机输入](../assets/static-mesh-lod-group/camera-script.json)
@@ -7008,6 +7014,14 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 主工作区证据 `tmp/docs-artifacts/testing-batches/camera-stack-2d/subtask_85f507a2/me-render.log` 的 SHA-256 为 `9f14cccf987a8ff0575ebb2e91a54c1bd6cbd870a284fea494c0ab31cca22ac4`。同目录 `verify-managed.ps1` 复用共享 `target/` 在受管队列内执行定向命令。
 - 集成批次需接入 Editor／Player 主屏与输入归属、场景往返，并在同一 Release 候选复验 CS-01～09。重点核对宿主在 Resize、零尺寸和成员恢复后共同更新计划与输入，以及辅助生产前序和 Base 回退时的画布筛选。
 
+### 多边形 Collider2D · Windows Release 固定候选（`task_5c14ac13`）
+
+候选源码 `2b682224a2ec3b7ae6d1383350b65f2d17270dbb`，构建前后工作树干净。使用受管共享缓存执行 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics`，Windows x64 MSVC Release 构建退出 0，双端角色标识通过。候选、指纹及两档离屏证据由本机共享目录 `G:/work/github/MEgine/tmp/docs-artifacts/polygon-collider-2d/task_5c14ac13/2b68222/` 发布。该验收登记计为 0 个新功能任务。
+
+后台复跑入口为 `crew-build -- python scripts/verify-polygon-collider-2d.py --editor <候选 Editor.exe> --player <候选 Player.exe>`。两档 Editor（1280×720、880×640）各通过六项真实 Scene 输入回放并生成 21 张抓帧，涵盖 PC-03 修复、PC-06 顶点事务及 PC-07 重开与 Play／Pause／Stop。Player F0 成功加载 Editor 保存场景及两种 PC-08 旧档。Player 接缝位置抽样在 F105 到 F106 横跨 x=2，F210 位置为 (3.749986, 2.149929)。首轮通用抓帧的参数组合被拒绝，使用 `--headless-capture` 的补跑已通过，上述 Player 结果见 `run-17105250/player-retry/receipt.json`。
+
+Player 专用多边形验收入口返回未知参数。F0 加载与位置抽样仍缺射线 TOI、字段、法线和逐步事件等门禁证据。PC-01～08 整单暂未签收，跨包与既有物理回归及双端分项复核由本单续记。
+
 ## Prefab 变体固定 Release 双端验收（`task_1437de99`）
 
 复用 `9ee3cddf3a440594317556999901b4bf954d61a3` 同次构建的 Windows x64 MSVC Release Editor／Player／CLI，源码树 `c91edcc92874e56fd0ee6561010f13a2ad8654fc`。构建前后工作树干净，Rust／Cargo 1.100.1、锁定离线、ThinLTO、16 codegen units。候选清单 SHA-256 为 `65a6fbafc4caf079376a7de56c8c0b388081135fae3e5f94c176e938aca04eb0`。复算三个程序、构建日志及回放证据，均与清单一致。[候选清单](../tmp/docs-artifacts/testing-batches/prefab-variants/task_1437de99/release-9ee3cdd/candidate.json)
@@ -7190,3 +7204,9 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 - 主干 `7a5dca4` 纳入 `04d7e1c`，在 `crates/me-scene/src/format/prefab_instance_tests.rs` 为 `ScrollbarHandle` 与 `ScrollbarScrollRect` 设置不同的合法目标。保留 `CanvasBindingSlot::ALL` 全量断言，并核对目标句柄、稳定 ID 和两个槽的解析结果。原 `fd2f1e9` 跨包失败记录保留在 `task_5c14ac13` 节。
 - `cargo test -q -p me-scene --message-format=short --lib --test canvas_scrollbar_archive -- prefab_links_roundtrip_copy_and_restore_without_sources prefab_registry_tracks_four_states_and_rename_read_only sb05_ sb08_` 退出 `0`。两条原失败 Prefab 用例、2 条 SB-05 与 4 条 SB-08 均通过。语法与 Git 差异检查退出 `0`。主工作区已保全并复核日志 SHA-256 `a5bb968e9e6c1d442865bf28ba69de62f7aae3195649728723d4810b80df5742`。[定向测试日志](../tmp/docs-artifacts/task_ae36781a/targeted-tests.log)
 - Release 跨包复验与同候选宿主对账仍由 `task_5c14ac13` 和 `task_e7783d35` 分别随各自候选执行。
+
+## 2D 相机堆叠 · 双端 Release 与离屏走查
+
+- `task_4667393c` 的 `e6abe50` 已由 `9de116e` 合入。Windows x64 Release Editor／Player 固定在 `3420f5d`。受管构建 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics`、双端身份检查及 `crew-build -- python -B scripts/verify-camera-stack-2d.py --editor <冻结 Editor> --player <冻结 Player> --output <新目录>` 均退出 0。CS-01～09 通过，7 次作者与保存件回放、30 次输入运行、8 次旧档读取通过。15 对跨端输入终帧最大差为 0 LSB，所补跑的输入和旧档末步与各自普通帧逐通道一致。交换宿主的负例按预期退出 1。CS-06 使用规格中的目标分类替代用例，实际 RT 生产顺序留待接通该路径的候选验证。[双端回执](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_4667393c/release-3420f5d/final-02/acceptance.json) · [原 Base 竞争失败](../tmp/docs-artifacts/producer-cs04-base-l4iumr9z/receipt.json)
+- `task_52947de4` 的 `e829494` 已由 `ade0175` 合入。以 `3420f5d` 叠加 `59c588a` 三处取证文件固定 Release Editor，构建、身份检查、离屏回放及审计均退出 0。实际入口为 `--nographics --verify-camera-stack-2d-inspector <新目录> --cs04-fixture <隔离夹具> --no-gpu-timestamps`。在 880×640／200 px 下，CS-04 的 8 个检查点和 9 条命中均通过，6 张原帧与 Debug 对照最大差 0 LSB。沿用字节等价的旧档夹具和原双端证据。[候选清单](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a/candidate.json) · [回放回执](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a/replay-01/acceptance.json)
+- `task_b524c8e1` 的补充探针 `59c588a` 及视觉签收 `c10853d` 已由 `1c9452e` 合入。保留 `194a490` 的重排、Resize、Play／Stop 与双端视觉结论。Release 复核退出 0，断链标签、禁用 Locate 和原因同屏可见。Replace 换绑保留第二行及掩码 `0x2`，只记一笔，撤销恢复 `Missing #102`。获胜者 `#101` 在 Hierarchy 高亮，Inspector 保持 `#105`，事务增量为 0。[Release 视觉核对](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-release-review/release-visual-review.json) · [Debug 原始复跑](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-recheck/replay-02/run.json)

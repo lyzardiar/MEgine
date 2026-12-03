@@ -3,9 +3,12 @@
 use crate::state::EditorState;
 use me_asset::{QuadTransform2D, RuleTileMatch};
 use me_base::AssetGuid;
-use me_ecs::{World, tilemap::{CellCoord, TileRef, Tilemap, TilemapChanges, rule_neighbors_with}};
-use me_render::tile_assets::{ReadyTile, ResolvedTileCell, TileAssetState, TileAssets};
+use me_ecs::{World, tilemap::{CellCoord, TileRef, Tilemap, TilemapChanges}};
+use me_render::tile_assets::{ReadyTile, ResolvedTileCell, TileAssets};
 use std::collections::HashMap;
+
+mod scene_cell;
+pub(crate) use scene_cell::{SceneCellDiagnostic, build_scene_cell, scene_cell};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Paint<'a> {
@@ -40,8 +43,7 @@ fn query_preview<'a, 'tile>(map: &'tile Tilemap, edits: &HashMap<CellCoord, Opti
                     let previous = resolve(cell, &current)?;
                     if (previous.sprite(), previous.transform()) == (next.sprite(), next.transform()) { return None; }
                 }
-                let sample = match next.state { Some(TileAssetState::Ready(tile)) => Some(tile.as_ref()), _ => None };
-                Paint::Cell { sample, transform: next.transform() }
+                Paint::Cell { sample: next.sample(), transform: next.transform() }
             }
             None if direct && mask => Paint::Erase,
             None => return None,
@@ -50,19 +52,13 @@ fn query_preview<'a, 'tile>(map: &'tile Tilemap, edits: &HashMap<CellCoord, Opti
     }).collect()
 }
 
-pub(crate) fn pick(state: &EditorState, map: &Tilemap, cell: CellCoord) -> Option<RuleTileMatch> {
-    let tile = map.tile_at(cell)?;
-    crate::tile_palette::with_tile_assets(state, |assets| {
-        let rule = assets.resolve_rule_tile(tile.tile_guid, &tile.tile_path).ok()?;
-        let neighbors = rule_neighbors_with(cell, |neighbor| map.tile_at(neighbor).map(|tile| tile.tile_guid))
-            .map(|guid| assets.rule_tile_neighbor(guid));
-        Some(rule.source.asset.evaluate(tile.tile_guid, &neighbors))
-    }).flatten()
-}
-
 pub(crate) fn summary(result: RuleTileMatch) -> String {
     let Some((index, id)) = result.rule_index.zip(result.rule_id) else { return "Default".into() };
-    let pose = match result.transform {
+    format!("Rule #{index} (ID:{id}, {})", pose(result.transform))
+}
+
+fn pose(transform: QuadTransform2D) -> &'static str {
+    match transform {
         QuadTransform2D::Identity => "0°",
         QuadTransform2D::Rotate90CW => "90°",
         QuadTransform2D::Rotate180 => "180°",
@@ -70,8 +66,7 @@ pub(crate) fn summary(result: RuleTileMatch) -> String {
         QuadTransform2D::FlipX => "Mirror X",
         QuadTransform2D::FlipY => "Mirror Y",
         QuadTransform2D::FlipXY => "Mirror XY",
-    };
-    format!("Rule #{index} (ID:{id}, {pose})")
+    }
 }
 
 pub(crate) fn invalidate(state: &EditorState, world: &mut World, guid: AssetGuid, before: &str, after: &str) {
@@ -88,7 +83,8 @@ pub(crate) fn invalidate(state: &EditorState, world: &mut World, guid: AssetGuid
 mod tests {
     use super::*;
     use me_asset::{NeighborCondition, RuleSymmetry, RuleTileAsset, SpriteKey, TilingRule};
-    use me_render::tile_assets::{RuleTileGroups, match_rule_tile};
+    use me_render::{SpriteTexture, sprite_assets::SpriteSampling, tile_assets::{RuleTileGroups, TileAssetState, TileCellStatus, TileGpuBinding, match_rule_tile}};
+    use std::sync::Arc;
 
     #[test]
     fn tile_rule_virtual_corner_changes_neighbor_and_leaves_chunk_revisions_intact() {
@@ -110,10 +106,18 @@ mod tests {
         let revisions = map.chunks().map(|(coord, chunk)| (coord, chunk.revision())).collect::<Vec<_>>();
         let empty = HashMap::new();
         let edits = HashMap::from([(corner, Some(&tile))]);
+        let samples = [1, 2].map(|slice_id| TileAssetState::Ready(Arc::new(ReadyTile {
+            tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid, slice_id },
+            texture: SpriteTexture { texture: 1, texture_size: [2, 1], rect_px: [slice_id - 1, 0, 1, 1], pixels_per_unit: 1.0,
+                pivot: [0.5; 2], border: [0.0; 4], filter: me_gpu::QuadFilter::Nearest },
+            normal: None, tint: [1.0; 4], sampling: SpriteSampling::Source { path: "assets/Swatches.png".into() },
+            gpu: TileGpuBinding { slot: 1, binding_page: 0, generation: 1 },
+        })));
         let preview = query_preview(&map, &edits, |cell, query| {
             let guid = query(cell)?.tile_guid;
             let matched = match_rule_tile(&asset, guid, cell, |neighbor| query(neighbor).map(|tile| tile.tile_guid), &groups);
-            Some(ResolvedTileCell { matched: Some(matched), state: None })
+            Some(ResolvedTileCell { actual_guid: guid, family_guid: guid, base: None, matched: Some(matched),
+                state: Some(&samples[(matched.sprite.slice_id - 1) as usize]), status: TileCellStatus::Base, override_slot: None })
         });
         let direct = preview.iter().find(|entry| entry.cell == corner).unwrap();
         assert!(direct.direct && !direct.mask);

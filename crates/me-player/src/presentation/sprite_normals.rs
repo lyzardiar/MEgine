@@ -8,8 +8,10 @@ use me_render::tilemap::TileAssetRef;
 use std::collections::BTreeSet;
 
 pub(super) fn add_tile_keys(keys: &mut BTreeSet<SpriteKey>, tiles: &TileAssets, reference: &TileAssetRef) {
-    let states = tiles.rule_state(reference).map(|rule| rule.outputs.values());
-    for state in states.into_iter().flatten().chain(tiles.state(reference)) {
+    let rule = tiles.rule_state(reference);
+    let states = rule.into_iter().flat_map(|rule| rule.output_slots().map(|(_, _, state)| state))
+        .chain(tiles.state(reference).filter(|_| rule.is_none()));
+    for state in states {
         if let TileAssetState::Ready(tile) = state { keys.insert(tile.sprite); }
     }
 }

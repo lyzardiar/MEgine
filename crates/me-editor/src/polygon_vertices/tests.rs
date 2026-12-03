@@ -31,7 +31,7 @@ impl Editor {
             width: Some(VIEW.width), height: Some(VIEW.height), clip_children: true, ..Default::default()
         });
         tree.set_root(root);
-        draw(&mut tree, root, &self.app, &self.state, [VIEW.width, VIEW.height]);
+        draw(&mut tree, root, &self.app, &self.state, [VIEW.width, VIEW.height], false);
         tree.compute_layout(VIEW.width, VIEW.height);
         crate::rect_tool_layout::finalize_strokes(&mut tree);
         tree
@@ -215,7 +215,7 @@ fn polygon_vertices_hit_order_and_pointer_transparent_style_are_static() {
     editor.state.gizmo_mode = me_render::GizmoMode::Scale;
     let tree = editor.scene();
     let at = editor.model().handles[0].screen;
-    assert!(crate::gizmo_drag::try_begin_gizmo_drag(at, VIEW, &mut editor.state, &editor.app).is_some());
+    assert!(crate::gizmo_drag::try_begin_gizmo_drag(at, VIEW, &mut editor.state, &editor.app).is_none());
     editor.motion(&tree, at);
     assert!(editor.state.hovered_gizmo_axis.is_none());
     let hover = editor.scene();

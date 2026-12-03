@@ -24,7 +24,7 @@ impl Probe<'_> {
         self.editor.state.dock.maximized = None;
     }
 
-    fn locate<const N: usize>(&mut self, names: [&str; N], require_hit: bool) -> Result<[[f32; 2]; N]> {
+    pub(super) fn locate<const N: usize>(&mut self, names: [&str; N], require_hit: bool) -> Result<[[f32; 2]; N]> {
         let mut latest = Vec::new();
         for _ in 0..8 {
             let tree = self.editor.tree();

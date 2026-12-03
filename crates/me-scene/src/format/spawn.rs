@@ -1,8 +1,8 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, font, joints_3d, lod_group, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, composite_2d, font, joints_3d, lod_group, particle_record_error, tilemap};
 use super::upgrade::next_legacy_index;
-use crate::{RuntimeAnimationTarget2D, UiButton};
+use crate::{RuntimeAnimationTarget2D, UiButton, UiTextOverflow};
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -86,6 +86,8 @@ pub(super) fn spawn_prepared_records(
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
         let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
+        let composite_target = |id| stable_copy_target(id).filter(|&(target, _)| world.get::<me_physics::CompositeCollider2D>(target).is_some());
+        let composite_member = rec.composite_member_2d.map(|member| composite_2d::resolve(member, composite_target, missing_id));
         let scripts = rec.resolve_scripts(|id| stable_target(id).map_or_else(
             || ScriptEntityRef::Missing(missing_id(id)),
             |(target, stable_id)| ScriptEntityRef::bind_stable(target, stable_id),
@@ -111,6 +113,7 @@ pub(super) fn spawn_prepared_records(
         if let Some(follow) = follow { owner.insert(follow); }
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }
+        if let Some(member) = composite_member { owner.insert(member); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
@@ -174,12 +177,14 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
+    if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
     if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
     if let Some(shadow) = rec.ui_shadow { cmd.insert(shadow.normalized()); }
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
     if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
     if let Some(collider) = &rec.collider_2d { cmd.insert(collider.clone()); }
+    if let Some(group) = rec.composite_collider_2d { cmd.insert(group); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d { cmd.insert(collider); }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
