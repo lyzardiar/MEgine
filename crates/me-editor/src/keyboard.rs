@@ -112,6 +112,8 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && crate::inspector_components::physics_3d::joint_picker_key(code, text, shift, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_components::physics_3d::popup_key(code, shift, state, app) { return; }
+        if pressed && !ctrl && !alt && state.open_menu == OpenMenu::Composite2DPicker && let Some(code) = code
+            && crate::physics_2d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }
         if code == Some(KeyCode::Escape) && pressed && !repeat
             && (crate::inspector_sprite_mask::cancel_number(state) || crate::sprite_authoring_ui::escape(self, state) || self.dismiss_canvas_authoring_escape(state, app)) {
