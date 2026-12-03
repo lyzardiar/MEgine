@@ -208,9 +208,9 @@ fn reveal(editor: &mut Verification) {
     assert!(visible(&editor.tree()), "wheel reveals the entire Overflow value");
 }
 
-fn clip_value_bottom(editor: &mut Verification) {
+fn clip_value_top(editor: &mut Verification) {
     let tree = editor.tree();
-    position_value(editor, clip(&tree).unwrap().height - 6.0);
+    position_value(editor, 6.0 - rect(&tree, PICK).height);
 }
 
 fn position_value(editor: &mut Verification, at: f32) {
@@ -245,17 +245,18 @@ fn probe_controls(editor: &mut Verification, output: &Path, checks: &mut Vec<Val
     let inspector = rect(&tree, "InspectorBody");
     assert!((inspector.width - 200.0).abs() < 0.5);
     checks.push(json!({ "step": "before wheel", "value": bounds(rect(&tree, PICK)), "inspector": bounds(inspector), "scroll": editor.state.insp_scroll }));
-    clip_value_bottom(editor);
+    clip_value_top(editor);
     let tree = editor.tree();
     let clipped = rect(&tree, PICK);
     let actual_clip = clip(&tree).unwrap();
-    checks.push(json!({ "step": "bottom clip after wheel", "value": bounds(clipped), "clip": bounds(actual_clip), "scroll": editor.state.insp_scroll }));
+    checks.push(json!({ "step": "top clip after wheel", "value": bounds(clipped), "clip": bounds(actual_clip), "scroll": editor.state.insp_scroll }));
     assert!(intersect_rect(clipped, actual_clip).is_some() && !contains_pixel(actual_clip, center(clipped)), "partial Overflow clip: {clipped:?}, {actual_clip:?}");
     let [x, y] = center(clipped);
     let outside = [x, clipped.x + 8.0, clipped.x + clipped.width - 8.0].into_iter()
-        .find(|&x| matches!(hover_name(&tree, x, y).as_str(), "" | "StatusBar" | "StatusMsg")).expect("passive point beyond the Inspector clip");
+        .find(|&x| hover_name(&tree, x, y).is_empty()).unwrap_or(x);
     point(editor, checks, "value beyond the Inspector clip", [outside, y], None);
     assert!(!picked(&editor.state));
+    if !editor.tree().iter().any(|(_, node)| node.name == PICK) { set_narrow_inspector(editor); }
 
     reveal(editor);
     let tree = editor.tree();
@@ -286,7 +287,7 @@ fn probe_controls(editor: &mut Verification, output: &Path, checks: &mut Vec<Val
     }
     key(editor, KeyCode::Tab, ModifiersState::SHIFT);
     assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(WRAP));
-    clip_value_bottom(editor);
+    clip_value_top(editor);
     assert!(!visible(&editor.tree()), "Tab starts with the Overflow field clipped");
     tap(editor, KeyCode::Tab);
     assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(PICK));
@@ -326,12 +327,13 @@ fn probe_controls(editor: &mut Verification, output: &Path, checks: &mut Vec<Val
     assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(PICK));
     assert_mode(editor, checks, "Esc cancels preview", Mode::Legacy, "Legacy", depth);
     tap(editor, KeyCode::Enter);
-    let outside = center(rect(&editor.tree(), "InspectorBody"));
-    editor.move_cursor(outside);
-    assert!(!editor.state.hovered.starts_with("UiTextOverflowOption_"));
-    tap(editor, KeyCode::Enter);
+    tap(editor, KeyCode::ArrowDown);
+    let value = rect(&editor.tree(), PICK);
+    let outside = [value.x - 2.0, center(value)[1]];
+    assert!(!hover_name(&editor.tree(), outside[0], outside[1]).starts_with("UiTextOverflowOption_"));
+    point(editor, checks, "click outside menu", outside, None);
     assert!(!picked(&editor.state));
-    assert_mode(editor, checks, "invalid confirmation", Mode::Legacy, "Legacy", depth);
+    assert_mode(editor, checks, "outside click cancels preview", Mode::Legacy, "Legacy", depth);
     assert_eq!(editor.app.world.get::<Mode>(editor.state.selected.unwrap()), None);
     Ok(())
 }

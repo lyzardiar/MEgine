@@ -39,6 +39,10 @@ mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
+pub(crate) mod lod_group;
+pub use lod_group::{SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
+#[cfg(test)]
+mod lod_archive_tests;
 pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
 #[cfg(test)]
 mod camera_stack_tests;
@@ -143,7 +147,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 42;
+pub const SCENE_SCHEMA_VERSION: u32 = 43;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -390,6 +394,8 @@ pub struct EntityRecord {
     pub camera_stack_2d: Option<SerializedCameraStack2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio_fitter: Option<AspectRatioFitter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod_group: Option<SerializedLodGroup>,
     #[serde(default, skip_serializing_if = "UiTextOverflow::omit", deserialize_with = "UiTextOverflow::deserialize_optional")]
     pub ui_text_overflow: Option<UiTextOverflow>,
 }
@@ -467,7 +473,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some());
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || record.lod_group.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -600,6 +606,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
         ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         camera_stack_2d: world.get::<me_render::CameraStack2D>(e).map(|stack| camera_stack::capture(world, stack, target_id)),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
@@ -674,7 +681,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.ui_scrollbar.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.ui_scrollbar.is_some() || record.lod_group.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

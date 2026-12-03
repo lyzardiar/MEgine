@@ -1,4 +1,4 @@
-//! Exact MSCENE41 writer layout from 52ca4e9.
+//! Exact MSCENE41 writer layout from 426d4b9.
 
 use super::super::*;
 use rkyv::{Archive, Deserialize, rancor::Error};
@@ -115,7 +115,8 @@ pub(in crate::format) fn decode_bin_v41(payload: &[u8]) -> Result<SceneAsset, Sc
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
-                aspect_ratio_fitter: row.aspect_ratio_fitter, ui_text_overflow: None,
+                aspect_ratio_fitter: row.aspect_ratio_fitter,
+                lod_group: None, ui_text_overflow: None,
         }).collect(),
     })
 }

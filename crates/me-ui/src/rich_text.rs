@@ -93,6 +93,34 @@ pub struct ParsedRichText {
 }
 
 impl ParsedRichText {
+    pub(crate) fn plain_for_layout(text: String) -> Self {
+        let scalar_bytes = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).collect();
+        Self { text, styles: Vec::new(), link_colors: Vec::new(), links: Vec::new(), diagnostics: Vec::new(), scalar_bytes, sprites: Vec::new(), semantic_text: None }
+    }
+
+    /// The leading strong mark carries the original paragraph direction into the fragment shaper.
+    pub(crate) fn shape_fragment(&self, bytes: Range<usize>, rtl: bool) -> (Self, usize, usize) {
+        let direction = if rtl { '\u{200f}' } else { '\u{200e}' };
+        let prefix_bytes = direction.len_utf8();
+        let mut text = String::with_capacity(prefix_bytes + bytes.len());
+        text.push(direction);
+        text.push_str(&self.text[bytes.clone()]);
+        let mut fragment = Self::plain_for_layout(text);
+        let first_style = self.styles.partition_point(|style| style.byte_range.end <= bytes.start);
+        fragment.styles.extend(self.styles[first_style..].iter().take_while(|style| style.byte_range.start < bytes.end).map(|style| RichTextRun {
+            byte_range: (prefix_bytes + style.byte_range.start.max(bytes.start) - bytes.start)..(prefix_bytes + style.byte_range.end.min(bytes.end) - bytes.start),
+            style: style.style,
+        }));
+        let start = self.scalar_bytes.partition_point(|&byte| byte < bytes.start);
+        let end = self.scalar_bytes.partition_point(|&byte| byte < bytes.end);
+        let sprite_start = self.sprites.partition_point(|sprite| sprite.logical_index < start);
+        fragment.sprites.extend(self.sprites[sprite_start..].iter().take_while(|sprite| sprite.logical_index < end).cloned().map(|mut sprite| {
+            sprite.logical_index = 1 + sprite.logical_index - start;
+            sprite
+        }));
+        (fragment, start, sprite_start)
+    }
+
     /// Visible byte/scalar coordinates. Typed inline slots occupy one scalar;
     /// use `semantic_text` for a spoken label.
     pub fn text(&self) -> &str { &self.text }

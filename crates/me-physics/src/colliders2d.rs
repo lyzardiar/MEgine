@@ -1,5 +1,5 @@
 use crate::{
-    Collider2D, ColliderShape2D, ComputedTileColliderChunks2D, MIN_COLLIDER_SIZE_2D, TileColliderGeometryMode, TilemapCollider2D,
+    Collider2D, ColliderShape2D, CompositeCollider2D, ComputedTileColliderChunks2D, MIN_COLLIDER_SIZE_2D, TileColliderGeometryMode, TilemapCollider2D,
     components2d::{finite_or, same_dimension}, transforms2d::TransformFrame, world2d::polygon::PolygonGeometry,
 };
 use me_base::Vec2;
@@ -37,6 +37,14 @@ impl Surface {
             sensor: config.is_sensor,
             group,
             mask: config.collision_mask,
+        }
+    }
+
+    pub fn composite(config: CompositeCollider2D, group: u32) -> Self {
+        Self {
+            friction: finite_or(config.friction, 0.5).max(0.0),
+            restitution: finite_or(config.restitution, 0.1).clamp(0.0, 1.0),
+            density: 1.0, sensor: false, group, mask: config.collision_mask,
         }
     }
 

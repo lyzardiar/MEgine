@@ -115,7 +115,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
-            ui_scrollbar: None, aspect_ratio_fitter: None, ui_text_overflow: None,
+            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,

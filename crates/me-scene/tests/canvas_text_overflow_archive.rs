@@ -29,7 +29,7 @@ fn edit(log: &mut TransactionLog, world: &mut World, entity: Entity, mode: Optio
 }
 
 #[test]
-fn legacy_ron_and_original_mscene41_load_as_legacy_and_play_without_writing() {
+fn text_overflow_legacy_ron_and_original_mscene41_load_as_legacy_and_play_without_writing() {
     let root = scratch("legacy");
     let ron = root.join("legacy.mscene.ron");
     let bin = root.join("legacy.mscene.bin");
@@ -66,7 +66,7 @@ fn legacy_ron_and_original_mscene41_load_as_legacy_and_play_without_writing() {
 }
 
 #[test]
-fn new_ron_and_binary_preserve_modes_and_canonicalize_legacy() {
+fn text_overflow_new_ron_and_binary_preserve_modes_and_canonicalize_legacy() {
     let root = scratch("reopen");
     let ron = root.join("scene.mscene.ron");
     let bin = root.join("scene.mscene.bin");
@@ -81,7 +81,7 @@ fn new_ron_and_binary_preserve_modes_and_canonicalize_legacy() {
     assert_eq!(captured, original);
     save_scene_ron(&ron, &captured).unwrap();
     save_scene_bin(&bin, &captured).unwrap();
-    assert_eq!(&fs::read(&bin).unwrap()[..8], b"MSCENE42");
+    assert_eq!(&fs::read(&bin).unwrap()[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
     for reopened in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
         assert_eq!(reopened, original);
         let ids = restore_scene_snapshot(&mut world, &reopened);
@@ -105,7 +105,7 @@ fn new_ron_and_binary_preserve_modes_and_canonicalize_legacy() {
 }
 
 #[test]
-fn undo_redo_play_restore_and_copy_keep_the_authored_mode() {
+fn text_overflow_undo_redo_play_restore_and_copy_keep_the_authored_mode() {
     let mut world = World::new();
     let original = legacy_scene();
     let label = restore_scene_snapshot(&mut world, &original)[&10];
@@ -158,7 +158,7 @@ fn undo_redo_play_restore_and_copy_keep_the_authored_mode() {
 }
 
 #[test]
-fn prefab_overflow_is_one_field_and_applies_to_source_and_siblings() {
+fn text_overflow_prefab_is_one_field_and_applies_to_source_and_siblings() {
     let root = scratch("prefab");
     let relative = "assets/Label.prefab.ron";
     let path = root.join(relative);
