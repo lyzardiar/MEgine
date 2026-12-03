@@ -41,9 +41,41 @@ $env:ME_SR05_HOST_OUTPUT = "$base/canvas-screen-reader/task_ee10fd37/editor-$(Ge
 cargo test --locked --offline -q -p me-editor --bin me-editor -- headless_screen_reader::tests::sr05_editor_pointer_release --exact --ignored --nocapture
 ```
 
+## Debug Player 补验结果
+
+复用 `task_a340fd41` 从 `9160b691824c6e8522dd56ce132521bc390a206c` 构建的单包 Debug Player。该构建退出 `0`。构建回执 `tmp/docs-artifacts/canvas-text-overflow/task_a340fd41/summary.json` 的 SHA-256 为 `502bda144ff838f5c4b465dc08945d1fc6e5e52a1c6681b56ca1bddf53871a9b`。实际运行文件的 SHA-256 为 `e550aea9c5e6fe2e6fbed98ac47e82c8ee821c7e516b44785f2c90a28b4c974a`，与构建回执及运行前后实算指纹一致。`git merge-base --is-ancestor bcd6e5b 9160b69` 和两个修复源文件的 `git diff --exit-code bcd6e5b 9160b69 -- crates/me-ui-bridge/src/canvas_input.rs crates/me-ui-bridge/src/canvas_pointer.rs` 均退出 `0`。
+
+在两个隔离工程中核对原夹具和侧车，共 22 个资产文件。两条指针输入逐字节保留原四帧，并追加合法点击和重复松开。手柄、滚动和点击使用上述 Editor Game 回执的同一份 RON。
+
+| Debug Player 回放 | 进程退出码／帧数 | 第 3 帧 | 第 4 帧及后续 |
+| --- | --- | --- | --- |
+| 透明指针 | `0`／8 | 取消音乐捕获 `21`，焦点转音量 | `stale`，已消费、无命中／接收者／捕获、零回调。第 6 帧开始 `20` 点击一次，第 7 帧重复松开零回调 |
+| 模态指针 | `0`／8 | 取消音乐捕获 `21`，焦点转确认 | `stale`，已消费、无命中／接收者／捕获、零回调。第 6 帧确认 `31` 点击一次，第 7 帧重复松开零回调 |
+| 透明手柄 | `0`／5 | 焦点转音量 | `stale`，松键零新增回调。第 2 帧保留一次合法值变 |
+| 模态手柄 | `0`／5 | 焦点转确认 | `stale`，松键零新增回调。第 2 帧保留一次合法值变 |
+| 滚动裁切 | `0`／5 | 取消音乐捕获，焦点转音量 | `stale`，已消费、无命中／接收者／捕获、零回调 |
+
+31 帧的焦点、指针事件、取消、请求和回调均与 Debug Editor Game 回执一致。双方逻辑视口为 `640×360`、DPR 1，Player 渲染目标为 `640×360`，Editor Game 的渲染目标为 `800×450`。首次核对将 Editor 渲染目标当作逻辑视口而退出 `1`，透明指针原进程已退出 `0`。改按逻辑视口对账后复用已生成的透明指针报告，补跑其余四组，完成核对退出 `0`。
+
+本分支重编使用临时集成测试命令 `cargo test --locked --offline -p me-player --test canvas_screen_reader_evidence --message-format=json -- player_cli_replays_sr05_pointer_release --exact --ignored --nocapture`，在运行前退出 `101`。`me-scene` 的 V11 转换遇到 `ScriptSlot.execution_priority` 字段不匹配。失败日志为 `player-debug-20261203-121710/cargo.log`，SHA-256 `23d535a8f9a3fec1b2d72b48180edb666c26bb09cb2faf0bc0c4a9b44487fbd7`。
+
+本次实际运行使用 `replay-verified-player.py`。每组的完整 argv、工作目录、退出码、输入指纹、日志和原始报告分存于 `player-verified-20261203-124709/` 下的 `transparent/` 和 `modal/`。输出根目录的 `player-frame-summary.json` 统一索引五组证据，SHA-256 `11dab1e8c4e9e5c2ebd55d818ca300d89b6beda8b826c36a54ec2b5f4f2ce44c`。
+
+```powershell
+$proof = 'G:/work/github/MEgine/tmp/docs-artifacts/canvas-screen-reader/task_ee10fd37'
+$run = "$proof/player-verified-20261203-124709"
+python -X utf8 -B "$proof/replay-verified-player.py" $run
+```
+
+该命令核对本次已保存的逐帧报告。用新的输出目录并提供已固定的程序路径，可重跑五组。
+
+```powershell
+python -X utf8 -B "$proof/replay-verified-player.py" "$proof/player-verified-$(Get-Date -Format yyyyMMdd-HHmmss)" "$run/me-player.exe"
+```
+
 ## 待批次验证
 
-本单的新运行证据为 Debug Editor Game。修复后的 Player 和同源 Release 双端由 `task_74e058ca` 在集成提交复验。核对编译回执、两个程序的来源和实算指纹，以上两枚旧候选指纹均不得复用。使用原 `pointer.ron`、`gamepad.ron` 回放四条失效和四条手柄对照，另用本单产出的后续点击和滚动输入核对相邻行为。两端都要留第 3 帧取消、焦点及第 4 帧消费、命中、接收者、陈旧请求、零回调的逐帧记录。
+同源 Release 双端由 `task_74e058ca` 在集成提交复验。核对编译回执、两个程序的来源和实算指纹，以上两枚旧候选指纹均不得复用。使用原 `pointer.ron`、`gamepad.ron` 回放四条失效和四条手柄对照，另用本单产出的后续点击和滚动输入核对相邻行为。两端都要留第 3 帧取消、焦点及第 4 帧消费、命中、接收者、陈旧请求、零回调的逐帧记录。
 
 在对应的透明或模态隔离工程根目录执行。`$editor`、`$player` 为本次冻结程序的绝对路径，`$script` 是对应原始或追加控制输入的绝对路径，`$editorReport`、`$playerReport` 指向新证据目录。
 
