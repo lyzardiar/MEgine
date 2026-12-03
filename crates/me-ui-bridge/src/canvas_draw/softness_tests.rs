@@ -152,6 +152,41 @@ fn rect_mask_softness_rotated_mask_uses_canvas_aabb() {
 }
 
 #[test]
+fn rect_mask_softness_orthographic_world_keeps_right_edge_half_open() {
+    use me_app::{App, CorePlugin};
+    use me_render::RenderPlugin;
+    use me_scene::{load_scene_ron, restore_scene_snapshot};
+    let mut app = App::new();
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-rect-mask-softness/assets/scenes/world-x.mscene.ron");
+    let ids = restore_scene_snapshot(&mut app.world, &load_scene_ron(&path).unwrap());
+    app.tick(0.0);
+    let (under, mask, child) = (ids[&3], ids[&4], ids[&5]);
+    let viewport = CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0);
+    let view = CanvasView::from_extracted(0, viewport, app.world.resource::<ExtractedScene>(), 4096);
+    let mut runtime = CanvasRuntime::default();
+    let sample = |x, action| CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, position: Some([x, 56.0]), action, time: 1 };
+    for softness in [[0, 0], [9, 0]] {
+        app.world.get_mut::<RectMask2D>(mask).unwrap().softness = softness;
+        runtime.begin_play(&mut app.world);
+        runtime.layout_frame(&mut app.world, view);
+        for (x, receiver) in [(39.99, under), (40.0, child), (104.0_f32.next_down(), child), (104.0, under), (104.0_f32.next_up(), under), (104.5, under)] {
+            assert_eq!(runtime.frame().hit_test_detail([x, 56.0]).unwrap().entity, receiver, "{softness:?} at {x}");
+            assert_eq!(runtime.route_pointer(&mut app.world, sample(x, PointerAction::Press(Left))).capture.unwrap().entity, receiver);
+            assert_eq!(runtime.route_pointer(&mut app.world, sample(x, PointerAction::Release(Left))).click.unwrap().button, receiver);
+        }
+        assert_eq!(runtime.click_count(child), 2);
+        assert_eq!(runtime.click_count(under), 4);
+    }
+    let x = 104.0_f32.next_down();
+    assert_eq!(runtime.route_pointer(&mut app.world, sample(x, PointerAction::Press(Left))).capture.unwrap().entity, child);
+    app.world.get_mut::<RectMask2D>(mask).unwrap().softness = [0, 0];
+    runtime.layout_frame(&mut app.world, view);
+    assert!(runtime.take_pointer_cancels().is_empty());
+    assert_eq!(runtime.route_pointer(&mut app.world, sample(x, PointerAction::Release(Left))).click.unwrap().button, child);
+}
+
+#[test]
 fn rect_mask_softness_world_perspective_uses_logical_distance() {
     let mut world = World::new();
     let fov = 2.0 * ASPECT.recip().atan().to_degrees();

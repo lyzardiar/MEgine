@@ -1,0 +1,45 @@
+(
+    schema_version: 46,
+    name: "Script Execution Priority",
+    entities: [
+        (
+            stable_id: 501, name: "P", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((color: (0.25, 0.6, 0.85, 1.0))),
+            scripts: [
+                (slot_id: 41, enabled: true, execution_priority: 10,
+                    script_guid: Some(((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 1))), script_path: "assets/script-execution-priority/Scripts/Shared.js",
+                    fields: [(name: "label", value: Str("A"))]),
+                (slot_id: 7, enabled: true, execution_priority: 0,
+                    script_guid: Some(((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 2))), script_path: "assets/script-execution-priority/Scripts/Other.js",
+                    fields: [(name: "label", value: Str("B"))]),
+            ],
+            scripts_next_slot_id: Some(51),
+        ),
+        (
+            stable_id: 502, name: "Q", tag: "", parent_id: Some(501), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((color: (0.25, 0.6, 0.85, 1.0))),
+            scripts: [
+                (slot_id: 25, enabled: true, execution_priority: -10,
+                    script_guid: Some(((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 1))), script_path: "assets/script-execution-priority/Scripts/Shared.js",
+                    fields: [(name: "label", value: Str("C"))]),
+            ],
+            scripts_next_slot_id: Some(31),
+        ),
+        (
+            stable_id: 503, name: "R", tag: "", parent_id: None, sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((color: (0.25, 0.6, 0.85, 1.0))),
+            scripts: [
+                (slot_id: 9, enabled: true, execution_priority: 0,
+                    script_guid: Some(((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 2))), script_path: "assets/script-execution-priority/Scripts/Other.js",
+                    fields: [(name: "label", value: Str("D"))]),
+                (slot_id: 2, enabled: false, execution_priority: -20,
+                    script_guid: Some(((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 2))), script_path: "assets/script-execution-priority/Scripts/Other.js",
+                    fields: [(name: "label", value: Str("E"))]),
+            ],
+            scripts_next_slot_id: Some(21),
+        ),
+    ],
+)
