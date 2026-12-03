@@ -19,7 +19,9 @@ Editor 运行时将 `ld-07-editor-report.json`、冻结 Frame Debugger RON、离
 - `python scripts/generate-static-mesh-lod.py` 退出 `0`，三份 GLB 的 sidecar、索引指纹和 `360/144/36` 索引对照通过。
 - `1f6fb34` 上的首次运行退出 `101`。`crates/me-scene/src/transaction.rs:252` 的 `SceneOp::SetLodGroup` 缺少 `LodGroup` 的 Serde 实现。门禁证据为 `tmp/docs-artifacts/static-mesh-lod/subtask_8129b456-debug/build-gate.json`，SHA-256 为 `F6DBB63E3E76FC4A7E1B462587F90C3E8AF47F8E4230BD4F8E819830C98A4CC1`。`efd4d45` 将该编辑器事务排除出通用序列化，复跑使用该正式修复。
 - 首轮离屏实跑退出 `1`，四组通过。级数用例在关闭成员菜单后立即发送 Tab 时读到了旧的菜单焦点顺序。`ab36b9c` 修复输入路由，复跑保留连续 `Escape → Tab` 输入。首轮报告在 `tmp/docs-artifacts/static-mesh-lod/subtask_8129b456-local-probe/ld-07-editor-report.json`。
-- 采用 `e3a6662` 输入的定向复跑已提交受管 Cargo 队列，结果随同任务记录更新。
+- 候选代码 `f6cf2c1` 基于 `e3a6662` 的定向复跑退出 `0`。在 AMD Radeon RX 6800 XT／Vulkan 上五组均通过，共记录 301 个证据步骤。实测正文宽 `200 px`、控件操作区 `184×24 px`。八级跳过新增，一级跳过移除。有效增删各一笔 Undo，两次撤销都恢复三级及原阈值条。最小正 `f32` 阈值折半不可表示，禁用行反馈后作者值及 Undo 深度保持原样。
+- 同帧 Auto／强制缺失级／Cull／Auto 的 Scene Forward 与主光各为 `12 → 48 → 0 → 12` 三角，Game 各为 `48`，全程零预览事务。RON／二进制重开、同名重建保持缺失、Undo 重连，以及 Play／Pause 和 Stop 恢复均通过。
+- 最终报告为 `tmp/docs-artifacts/static-mesh-lod/subtask_8129b456-debug/ld-07-editor-report.json`，SHA-256 为 `77F077B56EECE4B4BA57909A8DD73BD36A969BBFEBBE6C2292EFF24C2503CABC`。同目录包含 12 份正式冻结报告和 7 张离屏画面。
 
 ## 批次验收
 
