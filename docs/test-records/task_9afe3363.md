@@ -18,9 +18,9 @@
 | 1024×720 | 9/9 | `y=238–509`，高 271 逻辑 px |
 | 880×640 | 9/9 | `y=239–451`，高 212 逻辑 px，画布高 26 逻辑 px |
 
-排版修复后 27/27 组通过，退出 `0`。880×640 的 F2 在 `y=406–415`、`421–430`、`438–443` 显示三行琥珀字，逐行像素覆盖与其余两档一致。三档 F2 均为 `Queries 4/4 · Hits 2/2 · Skipped 2/2 · Clamped 0/0`。F3 三档均无琥珀告警，保留 `Queries 4/4 · Skipped 0/2 · Clamped 0/0`。复算 48 张 PNG 的原始 RGBA BLAKE3，均与报告一致。折行函数移至子模块后的同矩阵复跑已排入受管队列。
+修复提交 `31f427084aafc9d9ab2ca414c8d225e691981768` 在同一矩阵上 27/27 组通过，退出 `0`，报告与拆分前的通过轮次逐字节一致。880×640 的 F2 在 `y=406–415`、`421–430`、`438–443` 显示三行琥珀字，逐行像素覆盖与其余两档一致。三档 F2 均为 `Queries 4/4 · Hits 2/2 · Skipped 2/2 · Clamped 0/0`。F3 三档均无琥珀告警，保留 `Queries 4/4 · Skipped 0/2 · Clamped 0/0`。复算 48 张 PNG 的原始 RGBA BLAKE3，均与报告一致。
 
-实跑 GPU 为 AMD Radeon RX 6800 XT、Vulkan。离屏实际 DPI 缩放为 `1.0`（100%，1 逻辑 px 对应 1 捕获像素）。架构检查、`git diff --check` 和暂存区文档范围检查通过。首轮编译因 `me-scene` 找不到 `me-physics` 的 `AreaDirectionalForce2D` 与 `body_area_force_contributions` 退出 `101`。受管重试刷新当前工作树 `crates/me-physics/src/lib.rs` 的时间戳以使 Cargo 重验缓存，完成编译及探针，退出 `0`。两轮日志及退出码均已归档。
+实跑 GPU 为 AMD Radeon RX 6800 XT、Vulkan。离屏实际 DPI 缩放为 `1.0`（100%，1 逻辑 px 对应 1 捕获像素）。架构检查、`git diff --check` 和暂存区文档范围检查通过。首轮编译因 `me-scene` 找不到 `me-physics` 的 `AreaDirectionalForce2D` 与 `body_area_force_contributions` 退出 `101`。首次通过轮次及最终复跑均在受管队列中刷新当前工作树 `crates/me-physics/src/lib.rs` 的时间戳，使 Cargo 重验缓存，两次均退出 `0`。三轮日志及退出码均已归档。
 
 ## 复现与证据
 
@@ -30,7 +30,7 @@
 cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=short -- --nographics --verify-particles-2d-narrow tmp/docs-artifacts/task_9afe3363/matrix-repro
 ```
 
-主工作区证据目录 `tmp/docs-artifacts/task_9afe3363/`。`matrix-debug-r2/summary.json` 的 SHA-256 为 `1b6570bd7ed977d59a6e00c99a7fbef0846be80e3f25982be2ac8cb4ec6a3b3c`。同目录 48 张全尺寸 RGBA 原帧中包含三档共六张 T5 F2／F3。`receipt-verification.txt` 记录解码、指纹和像素复核结果。
+主工作区证据目录 `tmp/docs-artifacts/task_9afe3363/`。`matrix-final/summary.json` 的 SHA-256 为 `1b6570bd7ed977d59a6e00c99a7fbef0846be80e3f25982be2ac8cb4ec6a3b3c`。`matrix-final/` 的 48 张全尺寸 RGBA 原帧中包含三档共六张 T5 F2／F3。`receipt-final-verification.txt` 记录解码、指纹和像素复核结果。
 
 | 880×640 原帧 | RGBA BLAKE3 |
 | --- | --- |
