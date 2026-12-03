@@ -138,6 +138,7 @@ impl EditorState {
         self.release_game_input();
         self.game_input.pointer.clear();
         self.particle_preview.suspend();
+        me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::tile_anim_scene_preview::reset_runtime(app);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));

@@ -76,6 +76,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
 pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
     use winit::keyboard::KeyCode;
     let Some(owner) = state.inspected_entity() else { return false; };
+    if key == KeyCode::NumpadEnter && softness_draft(state).is_some() {
+        crate::inspector_2d_actions::commit_field(state, app);
+        return true;
+    }
     if shift && key == KeyCode::Enter && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("Input_FieldInitialText")
         && app.world.get::<UiInputField>(owner).is_some_and(|input| input.line_type != InputLineType::SingleLine) {
         state.numeric_draft.push('\n');

@@ -1,6 +1,6 @@
 use super::ordered_mask::StencilTrace;
-use super::{CanvasEffect, CanvasMask, CanvasStencilState, NormalPages, OrderedQuad, OrderedQuadRenderer, OrderedQuadStats, ProjectedQuad,
-    ProjectedTriangle, QuadMaterial, draw_instances};
+use super::{CanvasEffect, CanvasMask, CanvasStencilState, OrderedQuad, OrderedQuadRenderer, OrderedQuadStats, ProjectedQuad,
+    ProjectedTriangle, QuadMaterial, SharedBindings, draw_instances};
 use crate::{BindlessTextureTable, GpuDevice, OrderedDrawObserver, wgpu};
 use std::sync::Arc;
 
@@ -71,7 +71,7 @@ impl QuadMaterial {
 impl OrderedQuadRenderer {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_primitives(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        normals: NormalPages<'_>, primitives: &[OrderedPrimitive], light_slice: Option<u8>, stencil: bool, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+        shared: &SharedBindings<'_>, primitives: &[OrderedPrimitive], light_slice: Option<u8>, stencil: bool, observer: &mut Option<&mut dyn OrderedDrawObserver>,
     ) -> bool {
         for run in primitives.chunk_by(|a, b| {
             std::mem::discriminant(a) == std::mem::discriminant(b)
@@ -81,27 +81,32 @@ impl OrderedQuadRenderer {
             if first.effect().is_some() { continue; }
             let state = first.stencil_state();
             let projected = !matches!(first, OrderedPrimitive::Quad(_));
-            if stencil {
-                pass.set_pipeline(self.stencil_pipeline(gpu, projected, state));
-                pass.set_stencil_reference(u32::from(state.reference()));
-                if let Some(observer) = observer.as_deref_mut() {
-                    let mut trace = StencilTrace::new(observer, state);
-                    if Self::draw_primitive_run(gpu, textures, pass, stats, normals, run, light_slice, &mut Some(&mut trace))
-                        || trace.finish() { return true; }
-                    continue;
-                }
+            if !stencil && state != CanvasStencilState::Read(0) { continue; }
+            let stencil_state = stencil.then_some(state);
+            let pipeline = if stencil {
+                self.stencil_pipeline(gpu, projected, state)
+            } else if projected {
+                &self.projected_pipeline
             } else {
-                if state != CanvasStencilState::Read(0) { continue; }
-                pass.set_pipeline(if projected { &self.projected_pipeline } else { &self.pipeline });
+                &self.pipeline
+            };
+            pass.set_pipeline(pipeline);
+            if stencil { pass.set_stencil_reference(u32::from(state.reference())); }
+            if let Some(observer) = observer.as_deref_mut().filter(|_| stencil) {
+                let mut trace = StencilTrace::new(observer, state);
+                if self.draw_primitive_run(gpu, textures, pass, stats, shared, run, light_slice, stencil_state, pipeline, &mut Some(&mut trace))
+                    || trace.finish() { return true; }
+            } else if self.draw_primitive_run(gpu, textures, pass, stats, shared, run, light_slice, stencil_state, pipeline, observer) {
+                return true;
             }
-            if Self::draw_primitive_run(gpu, textures, pass, stats, normals, run, light_slice, observer) { return true; }
         }
         false
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_primitive_run(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        normals: NormalPages<'_>, run: &[OrderedPrimitive], light_slice: Option<u8>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+    fn draw_primitive_run(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+        shared: &SharedBindings<'_>, run: &[OrderedPrimitive], light_slice: Option<u8>, stencil: Option<CanvasStencilState>,
+        pipeline: &wgpu::RenderPipeline, observer: &mut Option<&mut dyn OrderedDrawObserver>,
     ) -> bool {
         match &run[0] {
             OrderedPrimitive::Quad(_) => {
@@ -111,17 +116,14 @@ impl OrderedQuadRenderer {
                     if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
                     (instance, true, quad.source)
                 });
-                draw_instances(gpu, textures, pass, stats, normals, 4, quads, |quad| &mut quad.material, observer)
+                draw_instances(gpu, textures, pass, stats, shared.normals, 4, quads, |quad| &mut quad.material, observer)
             }
             OrderedPrimitive::Projected(_) => {
-                let triangles = run.iter().flat_map(|item| {
+                let quads = run.iter().map(|item| {
                     let OrderedPrimitive::Projected(quad) = item else { unreachable!() };
-                    quad.triangles().enumerate().map(|(i, mut tri)| {
-                        if let Some(slice) = light_slice { tri.material.set_light_slice(slice); }
-                        (tri, i == 0, quad.source)
-                    })
+                    quad
                 });
-                draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
+                self.draw_projected(gpu, textures, pass, stats, shared, quads, light_slice, None, stencil, pipeline, observer)
             }
             OrderedPrimitive::Triangle(_) => {
                 let triangles = run.iter().map(|item| {
@@ -130,14 +132,10 @@ impl OrderedQuadRenderer {
                     if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
                     (instance, true, triangle.source)
                 });
-                draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
+                draw_instances(gpu, textures, pass, stats, shared.normals, 3, triangles, |tri| &mut tri.material, observer)
             }
             OrderedPrimitive::MaskPush { mask, .. } | OrderedPrimitive::MaskPop { mask, .. } => {
-                let triangles = mask.pieces().iter().flat_map(|quad| quad.triangles().enumerate().map(|(i, mut tri)| {
-                    mask.set_cutoff(&mut tri.material);
-                    (tri, i == 0, quad.source)
-                }));
-                draw_instances(gpu, textures, pass, stats, normals, 3, triangles, |tri| &mut tri.material, observer)
+                self.draw_projected(gpu, textures, pass, stats, shared, mask.pieces().iter(), None, Some(mask), stencil, pipeline, observer)
             }
             OrderedPrimitive::CanvasEffect(_) | OrderedPrimitive::MaskedEffect { .. } => unreachable!(),
         }

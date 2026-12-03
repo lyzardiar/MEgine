@@ -109,7 +109,7 @@ impl Form<'_> {
         }
     }
 
-    fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) {
+    fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) -> UiNodeId {
         let row = self.row(tree, parent, &format!("{id}Row"), title);
         let button = if allowed && !self.state.is_playing {
             picker_field(tree, self.state, id, None, value, self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id))
@@ -120,6 +120,7 @@ impl Form<'_> {
             field
         };
         tree.add_child(row, button);
+        button
     }
 
     pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: bool, allowed: bool) {
@@ -191,6 +192,14 @@ fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBo
         BodyKind::KinematicPosition => ("Kinematic", "Target Velocity", "Target Angular Velocity"),
     };
     form.picker(tree, section, "P2BodyKind", "Body Type", kind, rb.enabled);
+    let editable = super::interpolation::editable(state, form.entity.unwrap(), rb);
+    let interpolation = form.picker(tree, section, super::interpolation::PICK, "Interpolation", super::interpolation::label(rb.interpolation), editable);
+    if !editable {
+        let field = tree.get_mut(interpolation).unwrap();
+        field.kind = WidgetKind::Panel;
+        field.style.hit_test_transparent = true;
+    }
+    form.message(tree, section, "P2InterpolationHint", if rb.kind == BodyKind::Fixed { "Applies only to moving bodies" } else { "Interpolate smooths Game motion with a one-fixed-step delay" }, pk::MUTED);
     for (field, label) in [
         (Field::GravityScale, "Gravity Scale"), (Field::LinearDamping, "Linear Damping"), (Field::AngularDamping, "Angular Damping"),
         (Field::Velocity, velocity), (Field::AngularVelocity, angular),

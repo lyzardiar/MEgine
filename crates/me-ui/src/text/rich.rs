@@ -98,19 +98,19 @@ impl TextEngine {
     ) {
         let rect = run.rect;
         if ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f32::is_finite) || rect.width < 1.0 || rect.height < 1.0 { return; }
-        self.emit_layout_items(gpu, atlas, run, Some(style.layout), layout, Some(parsed), emit, |glyph| {
+        self.emit_layout_items(gpu, atlas, run, Some(style.layout), layout, Some(parsed), 1.0, emit, |glyph| {
             glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
         });
     }
 
-    /// Paint the frame's explicit overflow snapshot, including fractional text boxes.
+    /// Paint the explicit overflow snapshot in layout units using the target's glyph raster density.
     #[allow(clippy::too_many_arguments)]
     pub fn emit_canvas_visible_items<'a>(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, parsed: &'a ParsedRichText, run: TextRun<'_>,
-        style: CanvasTextStyle<'_>, visible: &super::CanvasVisibleText, emit: impl FnMut(CanvasRichTextItem<'a>), mut paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
+        style: CanvasTextStyle<'_>, visible: &super::CanvasVisibleText, raster_scale: f32, emit: impl FnMut(CanvasRichTextItem<'a>), mut paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
     ) {
         let run = TextRun { rect: visible.text_rect(), ..run };
         if !crate::focus_nav::is_focus_rect(run.rect) { return; }
-        self.emit_layout_items(gpu, atlas, run, Some(style.layout), visible.layout(), Some(parsed), emit, |glyph| {
+        self.emit_layout_items(gpu, atlas, run, Some(style.layout), visible.layout(), Some(parsed), raster_scale, emit, |glyph| {
             glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
         });
     }

@@ -39,9 +39,12 @@ impl PhysicsEvents2D {
         self.triggers.clear();
     }
 
-    pub(crate) fn append_sorted(&mut self, mut events: Self, orders: &HashMap<Entity, u32>) {
-        events.collisions.sort_by_key(|e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
-        events.triggers.sort_by_key(|e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+    pub(crate) fn sort(&mut self, orders: &HashMap<Entity, u32>) {
+        self.collisions.sort_by_key(|e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
+        self.triggers.sort_by_key(|e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+    }
+
+    pub(crate) fn append(&mut self, mut events: Self) {
         self.collisions.append(&mut events.collisions);
         self.triggers.append(&mut events.triggers);
     }
@@ -252,15 +255,24 @@ impl Overlaps {
     ) {
         let mut incoming = incoming.0.into_inner().unwrap();
         let final_state_pair = |(a, b), sensor| final_state(a, sensor) || final_state(b, sensor);
-        // The backend may leave sensor intersections at the pre-integration pose
-        // or report a transient CCD crossing. Use final positions for reconciled triggers.
-        incoming.retain(|raw| !raw.event.sensor() || !final_state_pair((raw.event.collider1(), raw.event.collider2()), true));
+        // Rapier updates its broad phase after integration, but can leave the narrow phase
+        // at the starting pose. Keep complete primitive CCD crossings between two clear poses.
+        let mut transient_starts = HashSet::new();
+        let mut transient_stops = HashSet::new();
+        for raw in incoming.iter().filter(|raw| raw.event.sensor()) {
+            let pair = pair_key(raw.event.collider1(), raw.event.collider2());
+            if !final_state_pair(pair, true) && !self.pairs.contains_key(&pair) && !final_pose_triggers.contains(&pair) {
+                if raw.event.started() { transient_starts.insert(pair); } else { transient_stops.insert(pair); }
+            }
+        }
+        transient_starts.retain(|pair| transient_stops.contains(pair));
+        incoming.retain(|raw| !raw.event.sensor() || transient_starts.contains(&pair_key(raw.event.collider1(), raw.event.collider2())));
         let flags = CollisionEventFlags::SENSOR;
         incoming.extend(final_pose_triggers.iter().filter(|pair| !self.pairs.contains_key(pair)).map(|&(a, b)| {
             RawEvent { event: CollisionEvent::Started(a, b, flags), contact: Contact::default() }
         }));
         incoming.extend(self.pairs.iter().filter_map(|(&(a, b), pair)| {
-            (pair.kind == PairKind::Trigger && final_state_pair((a, b), true) && !final_pose_triggers.contains(&(a, b))).then_some(
+            (pair.kind == PairKind::Trigger && !final_pose_triggers.contains(&(a, b))).then_some(
                 RawEvent { event: CollisionEvent::Stopped(a, b, flags), contact: Contact::default() })
         }));
         incoming.sort_by_key(|raw| {

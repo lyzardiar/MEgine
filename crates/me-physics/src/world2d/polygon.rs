@@ -274,29 +274,28 @@ impl PhysicsWorld2D {
         self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
     }
 
-    pub(super) fn final_pose_trigger_pairs(&self, tilemap_handles: &HashSet<ColliderHandle>) -> HashSet<ColliderPair> {
+    pub(super) fn final_pose_trigger_pairs(&self) -> HashSet<ColliderPair> {
         let mut pairs = HashSet::new();
-        if (self.polygon_colliders.is_empty() && self.composite_colliders.is_empty()) || !self.collider_to_entity.values().any(|owner| owner.is_sensor) { return pairs; }
         let dispatcher = self.narrow_phase.query_dispatcher();
         let query = self.broad_phase.as_query_pipeline(dispatcher, &self.rigid_body_set, &self.collider_set, QueryFilter::default());
         let body_type = |collider: &Collider| collider.parent().and_then(|handle| self.rigid_body_set.get(handle))
             .map_or(RigidBodyType::Fixed, |body| body.body_type());
-        for &handle in self.polygon_colliders.keys().chain(self.composite_colliders.keys()).chain(tilemap_handles) {
+        for (&handle, owner) in &self.collider_to_entity {
+            if !owner.is_sensor { continue; }
             let collider = &self.collider_set[handle];
             if !collider.is_enabled() { continue; }
             let bounds = collider.compute_aabb();
             if !bounds.mins.is_finite() || !bounds.maxs.is_finite() { continue; }
             let collider_type = body_type(collider);
             for (other_handle, other) in query.intersect_aabb_conservative(bounds) {
-                if handle == other_handle || !other.is_enabled() || !(collider.is_sensor() || other.is_sensor())
+                if handle == other_handle || !other.is_enabled()
                     || (collider.parent().is_some() && collider.parent() == other.parent())
                     || !collider.collision_groups().test(other.collision_groups()) { continue; }
                 if self.collider_entity(handle) == self.collider_entity(other_handle) { continue; }
                 let other_type = body_type(other);
                 if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
                 let pair = pair_key(handle, other_handle);
-                // Both owners can visit the same pair. Always test it in the same orientation.
-                if pair.0 != handle && (self.has_boundary(other_handle) || tilemap_handles.contains(&other_handle)) { continue; }
+                if pair.0 != handle && other.is_sensor() { continue; }
                 if dispatcher.intersection_test(&collider.position().inv_mul(other.position()), collider.shape(), other.shape())
                     .is_ok_and(|hit| hit.intersecting)
                 {

@@ -9,7 +9,7 @@ use me_app::App;
 use me_ecs::{Entity, World};
 use me_gpu::GpuDevice;
 use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
-use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
+use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_rect_mask_softness_probe::Probe, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
 use me_ui_bridge::canvas_text_overflow_report::{CanvasTextOverflowReplay, ReplayFrame};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
@@ -36,9 +36,19 @@ struct AcceptanceFrame {
     checks: Vec<Checkpoint>,
 }
 
-pub fn load_event_script(path: &Path) -> Result<Vec<ScriptFrame>, String> {
+pub enum EventScript {
+    Frames(Vec<ScriptFrame>),
+    RectMaskSoftness(Probe),
+}
+
+pub fn load_event_script(path: &Path) -> Result<EventScript, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
+    if source.starts_with("RectMaskSoftnessProbe(") { return Probe::parse(source, path).map(EventScript::RectMaskSoftness); }
+    parse_frames(source, path).map(EventScript::Frames)
+}
+
+fn parse_frames(source: &str, path: &Path) -> Result<Vec<ScriptFrame>, String> {
     if source.starts_with("AspectRatioProbe(") { return aspect::parse(source, path); }
     if CanvasTextOverflowReplay::recognizes(source) {
         let replay = CanvasTextOverflowReplay::parse(source, path)?;
@@ -366,7 +376,7 @@ mod tests {
         let mut full = draws.iter().filter(|item| item.entity == names["P04_Rad360_100_CW"]);
         let quad = full.next().expect("full fill emits one command");
         assert!(!quad.projected && quad.sectors.is_none() && full.next().is_none(), "full fill uses one quad");
-        let frames = load_event_script(&project.join(pack).join("repros/fill_click_events.ron")).unwrap();
+        let EventScript::Frames(frames) = load_event_script(&project.join(pack).join("repros/fill_click_events.ron")).unwrap() else { panic!("expected Canvas event frames"); };
         assert_eq!(frames.len(), 10);
         for (index, frame) in frames.into_iter().enumerate() {
             canvas.apply_frame(&mut app, frame.events, 0.0, &[], None).unwrap();

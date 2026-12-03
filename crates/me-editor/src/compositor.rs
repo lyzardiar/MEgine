@@ -8,11 +8,11 @@ use me_ecs::bevy_ecs;
 use me_gpu::{
     wgpu, BlitParams, GlyphAtlas, GpuDevice, SdfUiRenderer, UiTextRenderer, ViewportBlitRenderer,
 };
-use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, OverlayDrawDesc, SceneRenderer};
+use me_render::{EditorOverlayRenderer, ExtractedScene, Frame2dStats, FrameDebugTarget, OverlayDrawDesc, SceneRenderer, lod_draw_evidence::LodFrameDrawEvidence};
 use me_ui::{PaintOutput, TextEngine, UiPainter, UiTree};
 use std::sync::Arc;
 use crate::canvas_preview::{CanvasPreview, CanvasResources};
-use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodViewportPlans};
+use crate::lod_viewport::{self, LOD_VIEW_IDS, LodHudContext, LodHudPaint, LodViewportPlans};
 use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
@@ -54,6 +54,8 @@ pub struct EditorCompositor {
     font_specimen: Option<crate::font_importer::painter::SpecimenPainter>,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
+    pub(crate) lod_draws: Option<Vec<LodFrameDrawEvidence>>,
+    pub(crate) lod_hud_paint: Option<Vec<LodHudPaint>>,
     pub(crate) canvas: CanvasPreview,
     scene_lighting_preview: me_render::Lighting2DPreview,
     pub(crate) lighting_stats: Option<me_render::Lighting2DStats>,
@@ -97,6 +99,8 @@ impl EditorCompositor {
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
             viewports: Vec::new(),
+            lod_draws: None,
+            lod_hud_paint: None,
             canvas: CanvasPreview::default(),
             scene_lighting_preview: Default::default(),
             lighting_stats: None,
@@ -166,12 +170,16 @@ impl EditorCompositor {
         -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
     {
         let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let image = self.capture_prepared_game(&scene, w, h)?;
+        Ok((image, scene.particle_draws_2d.stats().to_vec()))
+    }
+
+    pub(crate) fn capture_prepared_game(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) };
         let (pixels, _) = if let Some(screen) = &self.canvas.game_screen {
-            screen.with_draws(&scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
-        } else { self.scene_renderer.render_headless_capture_with_draws(&scene, w, h, canvas)? };
-        let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
-        Ok((image, scene.particle_draws_2d.stats().to_vec()))
+            screen.with_draws(scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
+        } else { self.scene_renderer.render_headless_capture_with_draws(scene, w, h, canvas)? };
+        image::RgbaImage::from_raw(w, h, pixels).ok_or_else(|| "Invalid Game readback size".into())
     }
 
     pub(crate) fn prepare_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> crate::ViewportSceneSlot {
@@ -188,6 +196,10 @@ impl EditorCompositor {
 
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
         self.ensure_viewport_size(view_id, width.max(64), height.max(64))
+    }
+
+    pub(crate) fn viewport_color(&self, view_id: u32) -> Option<&wgpu::TextureView> {
+        self.viewports.iter().find(|target| target.view_id == view_id).map(|target| &target.view)
     }
 
     fn ensure_viewport_size(&mut self, view_id: u32, w: u32, h: u32) -> &ViewportRenderTarget {
@@ -228,6 +240,14 @@ impl EditorCompositor {
             }
             Some(self.scene_renderer.build_lod_view_plan(scene, size, preview))
         })
+    }
+
+    pub(crate) fn refresh_lod_inspector(&mut self, state: &mut crate::state::EditorState, plans: &LodViewportPlans,
+        rebuild: impl FnOnce(&crate::state::EditorState) -> UiTree) -> Option<(UiTree, PaintOutput)> {
+        if !state.publish_lod_views(plans) { return None; }
+        let tree = rebuild(state);
+        let paint = self.collect_ui_paint(&tree);
+        Some((tree, paint))
     }
 
     fn create_target(&self, view_id: u32, width: u32, height: u32) -> ViewportRenderTarget {
@@ -308,14 +328,24 @@ impl EditorCompositor {
                 let primitives = self.canvas.primitives(view_id);
                 let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
+                let trace = self.lod_draws.is_some() && matches!(view_id, 0 | 2);
                 let stats = if let Some(screen) = self.canvas.game_screen.as_ref().filter(|_| view_id == 2) {
                     match screen.with_draws(scene, primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| {
-                        if let Some(plan) = lod { self.scene_renderer.render_camera_stack_2d_with_lod_plan(input, target, plan) }
+                        if let Some(draws) = self.lod_draws.as_mut() {
+                            let (stats, evidence) = self.scene_renderer.render_camera_stack_2d_with_draw_evidence(input, target, lod)?;
+                            draws.push(evidence);
+                            Ok(stats)
+                        } else if let Some(plan) = lod { self.scene_renderer.render_camera_stack_2d_with_lod_plan(input, target, plan) }
                         else { self.scene_renderer.render_camera_stack_2d(input, target) }
                     }) {
                         Ok(stats) => stats.frame_2d(),
                         Err(error) => { tracing::error!(%error, "Game camera stack presentation failed"); continue; }
                     }
+                } else if trace {
+                    let viewport = if view_id == 0 { FrameDebugTarget::SceneView } else { FrameDebugTarget::GameView };
+                    let (stats, evidence) = self.scene_renderer.render_frame_with_draw_evidence(scene, target, canvas, viewport, preview, lod);
+                    self.lod_draws.as_mut().unwrap().push(evidence);
+                    stats
                 } else if let Some(plan) = lod {
                     self.scene_renderer.render_frame_with_draws_lod_plan(scene, target, canvas, preview, plan)
                 } else { self.scene_renderer.render_frame_with_draws_lighting(scene, target, canvas, preview, None) };
@@ -414,13 +444,26 @@ impl EditorCompositor {
         let mut lod_paint = None;
         for slot in &paint.viewports {
             let Some(index) = lod_viewport::view_index(slot.view_id) else { continue; };
-            let (plan, hud) = if let Some(debug) = debug.as_ref().filter(|debug| debug.target == slot.view_id) { (debug.lod_plan, debug.lod_hud) }
+            let debug = debug.as_ref().filter(|debug| debug.target == slot.view_id);
+            let (plan, hud) = if let Some(debug) = debug { (debug.lod_plan, debug.lod_hud) }
                 else { (lod_plans[index].as_ref(), lod_hud) };
             let (Some(plan), Some(hud)) = (plan, hud) else { continue; };
             let Some(selection) = plan.selection(hud.group) else { continue; };
             let (rects, text) = lod_paint.get_or_insert_with(|| (paint.overlay_sdf_rects.clone(), paint.overlay_text_quads.clone()));
             let rows = lod_viewport::status_lines(selection, hud.read_only);
-            lod_viewport::paint_hud(slot.rect, swapchain_size, &rows, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, rects, text);
+            let center = if slot.view_id == 0 { selection.world_sphere.zip(plan.frame_camera()).and_then(|(sphere, camera)|
+                me_render::LodReferenceOverlay { sphere, camera }.center_target_px()) } else { None };
+            let center_workspace = center.map(|[x, y]| {
+                let rect = slot.rect;
+                let [left, top, w, h] = debug.map_or([rect.x.round(), rect.y.round(), rect.width.round().max(2.0), rect.height.round().max(2.0)], |debug| debug.target_rect(rect));
+                let [tw, th] = plan.target_size();
+                [left + x * w / tw.max(1) as f32, top + y * h / th.max(1) as f32]
+            });
+            let painted = lod_viewport::paint_hud(slot.rect, swapchain_size, &rows, center_workspace, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, rects, text);
+            if let (Some(records), Some((rect, count))) = (&mut self.lod_hud_paint, painted) {
+                records.push(LodHudPaint { view_id: slot.view_id, rect, reference_center_target: center, reference_center_workspace: center_workspace,
+                    rows: rows.into_iter().take(count).collect() });
+            }
         }
         if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
             for slot in paint.viewports.iter().filter(|slot| slot.view_id == debug.target && debug.lod_hud.is_some() && paint.floating_viewports.contains(&slot.view_id)) {

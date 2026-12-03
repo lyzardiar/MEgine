@@ -1,6 +1,6 @@
 //! Authored script slot edits and reversible Inspector previews.
 
-use super::{script_assets as assets, script_ui::{Draft, FieldTarget, Picker, Popup, Preview}};
+use super::{script_assets as assets, script_ui::{Draft, DraftTarget, FieldTarget, Picker, Popup, Preview}};
 use crate::state::{ColorTarget, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_base::AssetGuid;
@@ -19,6 +19,17 @@ impl FieldTarget {
         let mut id = format!("ScriptField_{}_{}", self.slot, self.name);
         if let Some(axis) = self.axis { id.push_str(["_X", "_Y", "_Z"][axis]); }
         id
+    }
+}
+
+pub(crate) const PRIORITY_RANGE: &str = "Enter an integer from -2147483648 to 2147483647.";
+
+impl DraftTarget {
+    pub(crate) fn id(&self) -> String {
+        match self {
+            Self::Field(field) => field.id(),
+            Self::ExecutionPriority(_, slot) => format!("ScriptExecutionPriority_{slot}"),
+        }
     }
 }
 
@@ -136,15 +147,35 @@ pub(crate) fn commit_draft(state: &mut EditorState, app: &mut App) {
     let Some(draft) = state.script_ui.draft.take() else { return };
     state.focused_input = FocusedInput::None;
     state.ime_preedit.clear();
-    if let Some((_, current)) = field(state, app, &draft.target) {
-        if let Some((value, clamped)) = parse_text(current, draft.target.axis, &draft.text) {
-            set_field(state, app, &draft.target, Some(value), "set_script_field");
+    let target = match draft.target {
+        DraftTarget::Field(target) => target,
+        DraftTarget::ExecutionPriority(entity, id) => {
+            if state.is_playing || slot(app, entity, id).is_none() { return; }
+            if let Ok(value) = draft.text.trim().parse::<i32>() {
+                edit_slot(state, app, entity, id, "set_script_execution_priority", |slots, index| slots[index].execution_priority = value);
+            } else {
+                state.script_ui.priority_error = Some((entity, id));
+                state.status_message = PRIORITY_RANGE.into();
+            }
+            return;
+        }
+    };
+    if let Some((_, current)) = field(state, app, &target) {
+        if let Some((value, clamped)) = parse_text(current, target.axis, &draft.text) {
+            set_field(state, app, &target, Some(value), "set_script_field");
             if clamped { state.status_message = "Clamped to i32 range".into(); }
         } else {
-            state.script_ui.flash = Some((draft.target.id(), Instant::now()));
+            state.script_ui.flash = Some((target.id(), Instant::now()));
             state.status_message = "Invalid script field value".into();
         }
     }
+}
+
+pub(crate) fn begin_execution_priority(state: &mut EditorState, app: &App, entity: Entity, id: u32) {
+    if state.is_playing { return; }
+    let Some(slot) = slot(app, entity, id) else { return; };
+    state.script_ui.priority_error = None;
+    begin_text_draft(state, DraftTarget::ExecutionPriority(entity, id), slot.execution_priority.to_string());
 }
 
 pub(crate) fn begin_draft(state: &mut EditorState, target: FieldTarget, value: &Value) {
@@ -156,6 +187,10 @@ pub(crate) fn begin_draft(state: &mut EditorState, target: FieldTarget, value: &
         Value::Str(value) => value.clone(),
         _ => return,
     };
+    begin_text_draft(state, DraftTarget::Field(target), text);
+}
+
+fn begin_text_draft(state: &mut EditorState, target: DraftTarget, text: String) {
     state.focused_input = FocusedInput::InspectorScript;
     state.ime_preedit.clear();
     state.script_ui.draft = Some(Draft { target, text, replace: true });

@@ -39,8 +39,10 @@ impl EditorState {
         }
         if self.selected != entity && !self.inspector_locked {
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
+            crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
             if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
+            if crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
@@ -272,6 +274,7 @@ impl EditorState {
             return;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");

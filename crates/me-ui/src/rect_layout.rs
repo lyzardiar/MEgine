@@ -101,8 +101,11 @@ impl CanvasViewport {
     pub fn window_to_target_unbounded(self, position: [f32; 2]) -> Option<[f32; 2]> {
         if !self.is_valid() || !position.into_iter().all(f32::is_finite) { return None; }
         let slot = self.window_slot;
-        let point = [(position[0] - slot.x) / slot.width, (position[1] - slot.y) / slot.height];
-        let mapped = [point[0] * self.target_size[0] as f32, point[1] * self.target_size[1] as f32];
+        let target = self.target_rect();
+        let x = position[0] - slot.x;
+        let y = position[1] - slot.y;
+        let mapped = [if slot.width == target.width { x } else { x / slot.width * target.width },
+            if slot.height == target.height { y } else { y / slot.height * target.height }];
         mapped.into_iter().all(f32::is_finite).then_some(mapped)
     }
 

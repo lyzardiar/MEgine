@@ -2,6 +2,8 @@
 
 任务 `task_88841aac`，对应 Phase 3C CPU 粒子首版。交付世界 XY 粒子发射、生命周期曲线、Sprite 采样、Alpha／Additive 混合、Editor 独立预览及双端运行。GPU Compute、粒子碰撞、子发射器、预热、序列帧及 3D 粒子在后续阶段接入。 [能力路线图](unity-capability-roadmap.md) · [批次台账](../testing-batches.md)
 
+CPU 固定步噪声见 [2D 粒子噪声扰动](particles-2d-noise.md)。
+
 ## 1. 作者数据与默认值
 
 `ParticleSystem2D` 挂接场景实体，序列化字段为 `particle_system_2d: Option<SerializedParticleSystem2D>`。新组件采用 `serde(default)`。时长、寿命、Burst 时间和发射率使用 `f64`，几何、颜色及曲线值使用 `f32`，曲线关键点为 `(t, value)`。参数编辑、添加和移除走场景事务，可撤销。每粒子的运行状态、时钟、缓存和实际随机种子属于会话数据。

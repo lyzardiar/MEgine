@@ -88,6 +88,39 @@ fn same_points(actual: &[[f32; 2]], expected: &[[f32; 2]]) -> Result {
         || format!("expected ordered points {expected:?}, got {actual:?}"))
 }
 
+#[test]
+fn polygon_pc03_closing_edge_and_transform_restore() {
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(capture_pc03_replay).unwrap().join().unwrap();
+}
+
+#[cfg(test)]
+fn capture_pc03_replay() {
+    let capture_dir = std::env::var_os("ME_EDITOR_PC03_CAPTURE_DIR").map(PathBuf::from);
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let output = capture_dir.as_deref().unwrap_or(stage.path());
+    let binary_blake3 = capture_dir.as_ref().map(|_| {
+        let binary = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        blake3::Hasher::new().update_reader(binary).unwrap().finalize().to_hex().to_string()
+    });
+    std::fs::create_dir_all(output).unwrap();
+    for (label, size) in [("main", super::MAIN), ("narrow", super::NARROW)] {
+        let folder = output.join(label);
+        let project = folder.join("project");
+        let assets = project.join("assets");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&assets).unwrap();
+        let fixture = super::fixture_ron("crossing", &CROSSING, 1.);
+        std::fs::write(assets.join("crossing.mscene.ron"), &fixture).unwrap();
+        let mut editor = Editor::new(&project, &folder, size, capture_dir.is_some()).unwrap();
+        let result = scenarios::repair(&mut editor);
+        if capture_dir.is_some() {
+            super::write_json(&folder.join("pc03-receipt.json"), &json!({"size": size, "fixture_blake3": blake3::hash(fixture.as_bytes()).to_hex().as_str(),
+                "binary_blake3": binary_blake3, "result": result, "steps": editor.steps})).unwrap();
+        }
+        result.unwrap_or_else(|error| panic!("{label}: {error}"));
+    }
+}
+
 impl Editor {
     pub(crate) fn new(project: &Path, output: &Path, size: [u32; 2], capture: bool) -> Result<Self> {
         let mut state = EditorState::for_project(project.to_path_buf(), project.join("assets"));
@@ -279,6 +312,10 @@ impl Editor {
     }
 
     pub(crate) fn capture_tree(&mut self, tree: &UiTree, filename: &str) -> Result {
+        self.capture_tree_with_grayscale(tree, filename, false)
+    }
+
+    pub(crate) fn capture_tree_with_grayscale(&mut self, tree: &UiTree, filename: &str, grayscale: bool) -> Result {
         let Some(Capture { gpu, target, compositor }) = &mut self.capture else { return Ok(()); };
         let paint = compositor.collect_ui_paint(tree);
         let (scene, preview, game) = compositor.prepare_views(&mut self.app, &mut self.state, &paint);
@@ -286,7 +323,15 @@ impl Editor {
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         compositor.render_frame(&views, crate::overlay_cfg(&self.app, &self.state), false, &paint, &target.view, self.size);
         let rgba = target.readback_rgba8(gpu).map_err(|error| error.to_string())?;
-        let image = image::RgbaImage::from_raw(self.size[0], self.size[1], rgba).ok_or("unexpected Editor frame byte count")?;
+        let mut image = image::RgbaImage::from_raw(self.size[0], self.size[1], rgba).ok_or("unexpected Editor frame byte count")?;
+        if grayscale {
+            for pixel in image.pixels_mut() {
+                let [r, g, b, _] = pixel.0;
+                // Rec.709 luma on the rendered sRGB bytes; preserve the alpha channel.
+                let y = ((2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b) + 5000) / 10_000) as u8;
+                pixel.0[..3].fill(y);
+            }
+        }
         image.save(self.output.join(filename)).map_err(|error| error.to_string())
     }
 

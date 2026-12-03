@@ -8,6 +8,7 @@ use me_asset::SpriteFilterMode;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec2, Vec3};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, warn_sprite_geometry};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_gpu::{OrderedQuad, OrderedQuadSource, QuadFilter};
 use std::collections::HashMap;
 
@@ -106,13 +107,13 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>)>;
 
 pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
-    hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
+    hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
 ) {
     out.clear();
     receivers.clear();
     for (entity, sprite, transform, order, skin, pose) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
-        let model = transform.to_mat4();
+        let model = crate::display_transform(display, entity, transform).to_mat4();
         if !model.is_finite() { continue; }
         let sort_key = world_sort_key(&sprite.sorting_layer, sprite.order_in_layer, model.w_axis.z, entity, order);
         let missing = visuals.and_then(|visuals| visuals.missing_frame(entity, QuadChannel2D::Sprite));

@@ -18,13 +18,15 @@ pub(super) struct Probe {
 pub(super) const CTRL: ModifiersState = ModifiersState::CONTROL;
 
 impl Probe {
-    pub fn new(mut editor: Editor, capture: bool) -> Self {
+    pub fn new(editor: Editor, capture: bool) -> Self { Self::with_layout(editor, capture, SIZE[0], INSPECTOR_WIDTH) }
+
+    pub fn with_layout(mut editor: Editor, capture: bool, width: u32, inspector: f32) -> Self {
         let tabs = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
         let left = 172.0;
-        let width = SIZE[0] as f32;
+        let width = width as f32;
         let right = width - left - 2.0 * DOCK_SPLIT_PX;
         editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (left + 0.25) / (width - DOCK_SPLIT_PX), first: tabs("hierarchy", "Hierarchy"),
-            second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (right - INSPECTOR_WIDTH + 0.25) / right, first: tabs("scene_view", "Scene"), second: tabs("inspector", "Inspector") }) };
+            second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (right - inspector + 0.25) / right, first: tabs("scene_view", "Scene"), second: tabs("inspector", "Inspector") }) };
         Self { editor, steps: Vec::new(), capture }
     }
 
@@ -270,7 +272,7 @@ impl Probe {
     }
 }
 
-fn scene_strokes(tree: &UiTree) -> std::collections::BTreeMap<String, usize> {
+pub(super) fn scene_strokes(tree: &UiTree) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
     for kind in tree.iter().filter_map(|(_, n)| n.name.strip_prefix(crate::composite_scene::STROKE_PREFIX))
         .filter(|kind| matches!(*kind, "Outer" | "Hole" | "Authored" | "Fallback")) {
@@ -285,7 +287,7 @@ fn node(tree: &UiTree, name: &str) -> Result<(UiNodeId, UiRect)> {
     tree.iter().find(|(_, node)| node.name == name).map(|(id, node)| (id, node.computed_rect)).ok_or_else(|| format!("missing control {name}"))
 }
 
-fn clipped_rect(tree: &UiTree, id: UiNodeId) -> Option<UiRect> {
+pub(super) fn clipped_rect(tree: &UiTree, id: UiNodeId) -> Option<UiRect> {
     let node = tree.get(id)?;
     let mut rect = node.computed_rect;
     let mut parent = node.parent;
@@ -303,4 +305,4 @@ fn clipped_rect(tree: &UiTree, id: UiNodeId) -> Option<UiRect> {
 }
 
 fn midpoint(r: UiRect) -> [f32; 2] { [r.x + r.width * 0.5, r.y + r.height * 0.5] }
-fn rect_json(r: UiRect) -> [f32; 4] { [r.x, r.y, r.width, r.height] }
+pub(super) fn rect_json(r: UiRect) -> [f32; 4] { [r.x, r.y, r.width, r.height] }
