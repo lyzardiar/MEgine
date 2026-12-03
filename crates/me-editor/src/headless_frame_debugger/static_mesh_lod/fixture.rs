@@ -17,6 +17,17 @@ pub(super) const GROUP: u64 = 10;
 pub(super) const FINE: u64 = 11;
 pub(super) const SPARE: u64 = 14;
 pub(super) const EMPTY: u64 = 20;
+pub(super) const CAMERA: u64 = 21;
+pub(super) const RECEIVER: u64 = 20;
+pub(super) const LOCAL_LIGHT: u64 = 23;
+pub(super) const COUNT_SOURCE: &str = "assets/scenes/lod-count-source.mscene.ron";
+pub(super) const COUNT_RON: &str = "assets/scenes/lod-count-reopen.mscene.ron";
+pub(super) const COUNT_BIN: &str = "assets/scenes/lod-count-reopen.mscene.bin";
+pub(super) const AUTHOR_RON: &str = "assets/scenes/ld-authored.mscene.ron";
+pub(super) const AUTHOR_BIN: &str = "assets/scenes/ld-authored.mscene.bin";
+pub(super) const LEGACY_ROOT: &str = "assets/static-mesh-lod-group-history";
+pub(super) const LEGACY_RON: &str = "assets/scenes/Legacy41.mscene.ron";
+pub(super) const LEGACY_BIN: &str = "assets/scenes/Legacy41.mscene.bin";
 
 #[derive(Deserialize)]
 struct Script { group: Group, camera_defaults: CameraDefaults, main_light: Light }
@@ -33,7 +44,7 @@ struct Group {
 }
 
 #[derive(Deserialize)]
-struct Mesh { stable_id: u64, mesh: String, triangles: usize }
+struct Mesh { stable_id: u64, mesh: String, triangles: usize, index_sha256: String }
 
 #[derive(Deserialize)]
 struct CameraDefaults { near: f32, far: f32, perspective_pyy: f32 }
@@ -48,7 +59,7 @@ fn entity(id: u64, name: &str, parent: Option<u64>) -> Result<EntityRecord> {
 
 pub(super) fn fingerprint(path: &Path) -> Result<String> { Ok(blake3::hash(&fs::read(path)?).to_hex().to_string()) }
 
-pub(super) fn stage(editor: &mut Editor) -> Result<Value> {
+pub(super) fn stage(editor: &mut Editor, counts: bool) -> Result<Value> {
     let source = Path::new(PACK);
     let project = editor.state.project_root.clone();
     fs::create_dir_all(project.join("assets/meshes"))?;
@@ -79,15 +90,11 @@ pub(super) fn stage(editor: &mut Editor) -> Result<Value> {
         let mut member = entity(mesh.stable_id, name, Some(GROUP))?;
         member.mesh = Some((&MeshRenderer { mesh_id, ..Default::default() }).into());
         entities.push(member);
-        assets.push(json!({"path": mesh.mesh, "blake3": fingerprint(&staged)?, "meta_blake3": fingerprint(&staged_meta)?,
+        assets.push(json!({"path": mesh.mesh, "mesh_id": mesh_id, "stable_id": mesh.stable_id, "index_sha256": mesh.index_sha256,
+            "blake3": fingerprint(&staged)?, "meta_blake3": fingerprint(&staged_meta)?,
             "index_count": model.mesh.indices.len(), "index_blake3": blake3::hash(bytemuck::cast_slice(&model.mesh.indices)).to_hex().as_str()}));
     }
-    let mut spare = entity(SPARE, "LOD Spare", Some(GROUP))?;
-    spare.mesh = entities[1].mesh.clone();
-    spare.translation = [1.25, 0.0, 0.0];
-    entities.push(spare);
-    entities.push(entity(EMPTY, "LOD Add Component Target", None)?);
-    let mut camera = entity(21, "Game Camera", None)?;
+    let mut camera = entity(CAMERA, "Game Camera", None)?;
     camera.translation = [0.0, 0.0, 3.0];
     let CameraDefaults { near, far, perspective_pyy } = script.camera_defaults;
     camera.camera = Some(Camera3D { near, far, fov_y_degrees: (2.0 * perspective_pyy.recip().atan()).to_degrees(), ..Default::default() });
@@ -97,6 +104,11 @@ pub(super) fn stage(editor: &mut Editor) -> Result<Value> {
     light.dir_light = Some(SerializedDirLight { color: [1.0; 3], intensity: 3.0, cast_shadows: script.main_light.cast_shadows });
     entities.push(light);
     let mut scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Static Mesh LOD Authoring".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities };
+    if counts { stage_count_scene(&project, &scene)?; }
+    let mut spare = entity(SPARE, "LOD Spare", Some(GROUP))?;
+    spare.mesh = scene.entities[1].mesh.clone();
+    spare.translation = [1.25, 0.0, 0.0];
+    scene.entities.splice(4..4, [spare, entity(EMPTY, "LOD Add Component Target", None)?]);
     let mut scenes = Vec::new();
     for path in [SOURCE, TINY, NO_BOUNDS] {
         let lod = scene.entities[0].lod_group.as_mut().unwrap();
@@ -110,4 +122,21 @@ pub(super) fn stage(editor: &mut Editor) -> Result<Value> {
         scenes.push(json!({"path": path, "blake3": fingerprint(&target)?}));
     }
     Ok(json!({"camera_script_blake3": blake3::hash(&camera_script).to_hex().as_str(), "assets": assets, "scenes": scenes}))
+}
+
+fn stage_count_scene(project: &Path, fixture: &SceneAsset) -> Result {
+    let mut scene = fixture.clone();
+    scene.name = "Static Mesh LOD Counts".into();
+    let mut receiver = entity(RECEIVER, "Independent Shadow Receiver", None)?;
+    receiver.translation = [4.0, -2.0, 0.0];
+    receiver.scale = [2.0, 0.1, 2.0];
+    receiver.mesh = Some((&MeshRenderer { mesh_id: 0, cast_shadows: me_render::ShadowCastingMode::Off, ..Default::default() }).into());
+    scene.entities.push(receiver);
+    let mut local = entity(LOCAL_LIGHT, "Local Shadow Fixture", None)?;
+    local.translation = [0.0, 3.0, 0.0];
+    scene.entities.push(local);
+    crate::scene_document::save_scene_document(&project.join(COUNT_SOURCE), COUNT_SOURCE, &scene)?;
+    let manifest = me_project::ProjectManifest { schema_version: me_project::SCHEMA_VERSION, name: scene.name,
+        engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: COUNT_SOURCE.into(), script_entry: String::new() };
+    super::super::write_ron(&project.join(me_project::PROJECT_FILE), &manifest)
 }

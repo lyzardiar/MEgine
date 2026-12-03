@@ -10,6 +10,14 @@ pub const MIN_COLLIDER_SIZE_2D: f32 = 1e-4;
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneLayer(pub u8);
 
+/// Selects the presentation pose between committed 2D physics steps.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum RigidBodyInterpolation2D {
+    #[default]
+    None,
+    Interpolate,
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
 #[serde(default)]
@@ -24,6 +32,7 @@ pub struct RigidBody2D {
     pub lock_rotation: bool,
     pub ccd_enabled: bool,
     pub can_sleep: bool,
+    pub interpolation: RigidBodyInterpolation2D,
 }
 
 impl Default for RigidBody2D {
@@ -39,6 +48,7 @@ impl Default for RigidBody2D {
             lock_rotation: false,
             ccd_enabled: false,
             can_sleep: true,
+            interpolation: RigidBodyInterpolation2D::None,
         }
     }
 }
@@ -51,6 +61,8 @@ impl RigidBody2D {
             angular_damping: finite_or(self.angular_damping, 0.05).max(0.0),
             linear_velocity: self.linear_velocity.map(|v| finite_or(v, 0.0)),
             angular_velocity: finite_or(self.angular_velocity, 0.0),
+            // The solver compares sanitized configs to decide whether to wake a body.
+            interpolation: RigidBodyInterpolation2D::None,
             ..self
         }
     }

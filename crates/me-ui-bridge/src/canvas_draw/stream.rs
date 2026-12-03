@@ -1,8 +1,9 @@
 //! Emit mask boundaries and color in Canvas preorder.
 
 use super::*;
-use me_gpu::CanvasMask;
+use me_gpu::{CanvasMask, CanvasSoftClip};
 use crate::{CanvasOwner, CanvasRoot, CanvasScreenSpan};
+use std::{collections::HashMap, sync::Arc};
 
 impl CanvasRuntime {
     /// Append the complete production Canvas stream in paint order.
@@ -47,6 +48,7 @@ impl CanvasRuntime {
     ) {
         let frame = self.frame();
         let mut clips = Vec::new();
+        let mut soft_chains = HashMap::new();
         // The bar paints its track and handle together at the root. Mask boundaries are emitted separately below.
         let commands = self.collect_draw_commands(world, &mut resolve_sprite, None, true);
         let mut effects = EffectHost::collect(frame, world);
@@ -83,7 +85,13 @@ impl CanvasRuntime {
                 let mut text_effect = effects.remove(&(node.entity, false));
                 let scrollbar = scrollbar::Appearance::from_frame(self, world, node);
                 if commands.is_empty() && mask.is_none() && image_effect.is_none() && text_effect.is_none() && scrollbar.is_none() { continue; }
-                let paint = PaintProjection::new(frame, node, &mut clips, preview);
+                let soft_clips = frame.clips.soft_chain_id(node.clip_chain).map(|id| {
+                    &*soft_chains.entry(id).or_insert_with(|| {
+                        frame.clips.soft_chain(id).filter_map(|(rect, softness)| CanvasSoftClip::new(rect.min, rect.max, softness))
+                            .collect::<Arc<[_]>>()
+                    })
+                }).filter(|clips| !clips.is_empty());
+                let paint = PaintProjection::new(frame, node, &mut clips, soft_clips, preview);
                 if let Some(mask) = mask {
                     let color = commands.iter().find(|command| command.mask_source).map(|command| command.color);
                     let Some((push, pop)) = mask_pair(world, mask, &paint, color, parent_depth) else {
@@ -152,11 +160,12 @@ fn mask_pair(world: &World, mask: &crate::canvas_mask::MaskShape, paint: &PaintP
     let image = world.get::<UiImage>(mask.entity)?;
     let source = OrderedQuadSource { entity_bits: mask.entity.to_bits(), sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id, sprite_sort_key: None };
     let sprite = mask.sprite;
+    let show_graphic = mask.show_graphic && color.is_some();
     let pieces = mask.regions.iter().filter_map(|region| {
         let [x, y, right, bottom] = region.target;
         let quad = OrderedQuad::sprite([x, y, right - x, bottom - y], sprite.uv_for_source(region.source), color.unwrap_or([1.0; 4]), sprite.texture, sprite.filter, None);
         let quad = sprite.isolate_sampling(quad, region.source, region.sample).with_debug_source(source);
-        paint.mask_quad(quad)
+        paint.mask_quad(quad, show_graphic)
     }).collect();
-    CanvasMask::new(pieces, mask.cutoff)?.pair(parent_depth, mask.show_graphic && color.is_some())
+    CanvasMask::new(pieces, mask.cutoff)?.pair(parent_depth, show_graphic)
 }

@@ -10,6 +10,7 @@ use crate::CanvasControlDiagnostic;
 use bevy_ecs::prelude::*;
 use me_base::{Mat3, Mat4, Vec2, Vec3};
 use me_ecs::{ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, WorldTransform, sibling_sort_key};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_render::{Camera3D, ExtractedScene, FrameCamera};
 use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, ContentFitMode, ContentSizeFitter, RectTransform, RuntimeCanvasCameraBinding, SceneLayer, SceneName, UiCanvas};
 use me_ui::{TextEngine, UiRect};
@@ -28,6 +29,8 @@ pub struct CanvasView {
     pub camera: Option<FrameCamera>,
     /// Retains the extraction's selected identity when its matrices fail validation.
     pub presented_camera: Option<Entity>,
+    /// Use the same runtime pose source as the extracted camera and scene objects.
+    pub uses_runtime_display: bool,
     /// Optional Scene camera for editing World canvases independently of the Game binding.
     pub world_preview: Option<FrameCamera>,
     /// Layout reference and independent Scene camera for Overlay authoring.
@@ -36,11 +39,11 @@ pub struct CanvasView {
 
 impl CanvasView {
     pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
-        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), world_preview: None, overlay_preview: None }
+        Self { id, viewport, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
     }
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
-        Self { presented_camera: scene.active_camera, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
+        Self { presented_camera: scene.active_camera, uses_runtime_display: scene.uses_runtime_display, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
     }
 }
 
@@ -548,7 +551,9 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
             let pivot = Vec2::from_array(rect.pivot);
             let ppu = canvas.world_pixels_per_unit;
             if !rect.pivot.into_iter().all(|v| (0.0..=1.0).contains(&v)) || !ppu.is_finite() || ppu <= 0.0 { return Err(CanvasIssue::InvalidCanvasTransform); }
-            let transform = world.get::<WorldTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?.to_mat4();
+            let authority = world.get::<WorldTransform>(entity).ok_or(CanvasIssue::InvalidCanvasTransform)?;
+            let display = view.uses_runtime_display.then(|| world.get_resource::<RuntimeDisplayTransforms>()).flatten();
+            let transform = me_render::display_transform(display, entity, authority).to_mat4();
             let world_from_plane = transform * Mat4::from_scale(Vec3::new(ppu.recip(), ppu.recip(), 1.0));
             let projection = CanvasProjection::world(target_size, camera, world_from_plane, None).ok_or(CanvasIssue::InvalidCanvasTransform)?;
             let depth = (transform.w_axis.truncate() - camera.position).dot(camera.forward);

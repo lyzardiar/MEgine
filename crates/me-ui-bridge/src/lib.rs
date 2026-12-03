@@ -73,6 +73,8 @@ pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresen
 pub mod canvas_stack_probe;
 pub mod canvas_aspect_ratio_probe;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_rect_mask_softness_probe;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_text_overflow_report;
 #[cfg(test)]
 mod canvas_screen_tests;

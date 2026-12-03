@@ -2,6 +2,7 @@
 
 use super::v22::ImageV22;
 use super::super::*;
+use super::v6::RigidBodyV6;
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
@@ -31,7 +32,7 @@ struct EntityV43 {
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
-    rigid_body_2d: Option<RigidBody2D>,
+    rigid_body_2d: Option<RigidBodyV6>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -105,7 +106,7 @@ pub(in crate::format) fn decode_bin_v43(payload: &[u8]) -> Result<SceneAsset, Sc
                 sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
                 canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
-                rigid_body_2d: row.rigid_body_2d, collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
+                rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,

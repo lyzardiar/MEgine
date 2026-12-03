@@ -20,9 +20,7 @@ pub const OUTPUT_ROOT: &str = "tmp/docs-artifacts/canvas-text-overflow";
 pub struct TextOverflowEventTrace(Vec<Value>);
 
 impl TextOverflowEventTrace {
-    pub fn take(world: &mut World) -> Vec<Value> {
-        std::mem::take(&mut world.resource_mut::<Self>().0)
-    }
+    pub fn take(world: &mut World) -> Vec<Value> { std::mem::take(&mut world.resource_mut::<Self>().0) }
 
     pub fn record(world: &mut World, event: &CanvasPointerEvent, queued: bool) {
         if !world.contains_resource::<Self>() { return; }

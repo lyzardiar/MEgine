@@ -30,7 +30,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             name == "InspLayerPick" || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
-                | "P2BodyKind" | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
+                | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
         if !eligible { continue; }
         order.1.push((node.name.clone(), node.computed_rect));
@@ -87,8 +87,8 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         }
         return true;
     }
-    if matches!(key, KeyCode::Enter | KeyCode::Space) && state.focused_input == FocusedInput::None
-        && let Some(name) = state.physics_ui.keyboard_target.clone() {
+    if state.focused_input == FocusedInput::None && let Some(name) = state.physics_ui.keyboard_target.clone()
+        && (matches!(key, KeyCode::Enter | KeyCode::Space) || key == KeyCode::NumpadEnter && name == super::interpolation::PICK) {
         let target_exists = state.physics_ui.keyboard_order.borrow().1.iter().any(|(target, _)| *target == name);
         if target_exists { return super::popup_press(&name, state, app) || super::handle_command(&name, state, app); }
     }

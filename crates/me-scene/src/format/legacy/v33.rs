@@ -3,7 +3,7 @@
 use super::v22::ImageV22;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v25::SpriteV25;
-use super::v6::ColliderV6;
+use super::v6::{ColliderV6, RigidBodyV6};
 use crate::{UiTextAlignH, UiTextAlignV};
 use me_base::FontAssetRef;
 use crate::format::*;
@@ -170,7 +170,7 @@ struct EntityV34<T, P, L, C, S, M> {
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
-    rigid_body_2d: Option<RigidBody2D>,
+    rigid_body_2d: Option<RigidBodyV6>,
     collider_2d: Option<C>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -326,7 +326,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_button: row.ui_button,
-            rigid_body_2d: row.rigid_body_2d,
+            rigid_body_2d: row.rigid_body_2d.map(Into::into),
             collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,

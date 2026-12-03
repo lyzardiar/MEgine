@@ -7,12 +7,14 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
+                 [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particle-2d-subemitters-report JSON --scene PATH]
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--canvas-aspect-report JSON]
+                 [--canvas-rect-mask-softness-report JSON]
                  [--canvas-text-overflow-report JSON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
@@ -30,6 +32,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
 Sprite Mask proof: me-player --nographics --verify-sprite-mask-evidence DIR [--no-gpu-timestamps]
 Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
+       me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
@@ -51,10 +54,12 @@ pub struct Options {
     pub capture: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
+    pub static_mesh_lod_plan: Option<PathBuf>,
     pub replay_step: Option<u32>,
     pub no_gpu_timestamps: bool,
     pub nographics: bool,
     pub animated_tiles_report: Option<PathBuf>,
+    pub rigidbody_2d_interpolation_report: Option<PathBuf>,
     pub hub_result: Option<PathBuf>,
     pub frames: u32,
     pub benchmark: Option<BenchmarkFrames>,
@@ -70,6 +75,7 @@ pub struct Options {
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
     pub canvas_aspect_report: Option<PathBuf>,
+    pub canvas_rect_mask_softness_report: Option<PathBuf>,
     pub canvas_text_overflow_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
 }
@@ -100,10 +106,12 @@ impl Options {
             capture: None,
             sprite_skin_report: None,
             frame_debug_capture: None,
+            static_mesh_lod_plan: None,
             replay_step: None,
             no_gpu_timestamps: false,
             nographics: false,
             animated_tiles_report: None,
+            rigidbody_2d_interpolation_report: None,
             hub_result: None,
             frames: 1,
             benchmark: None,
@@ -119,6 +127,7 @@ impl Options {
             clicks: Vec::new(),
             event_script: None,
             canvas_aspect_report: None,
+            canvas_rect_mask_softness_report: None,
             canvas_text_overflow_report: None,
             screen_reader_replay: None,
         };
@@ -127,6 +136,8 @@ impl Options {
         let mut samples = None;
         let mut args = args.into_iter().peekable();
         let mut output_dir: Option<PathBuf> = None;
+        let mut explicit_project = false;
+        let mut explicit_viewport = false;
         let mut joint_case = None;
         let mut joint_report = None;
         let mut screen_reader_script = None;
@@ -140,11 +151,11 @@ impl Options {
             };
             match flag {
                 "--help" | "-h" => return Ok(None),
-                "--project" => options.project = value()?.into(),
+                "--project" => { options.project = value()?.into(); explicit_project = true; }
                 "--scene" => options.scene = Some(value()?.into()),
                 "--hub-result" => options.hub_result = Some(value()?.into()),
-                "--width" => options.width = dimension(value()?, flag)?,
-                "--height" => options.height = dimension(value()?, flag)?,
+                "--width" => { options.width = dimension(value()?, flag)?; explicit_viewport = true; }
+                "--height" => { options.height = dimension(value()?, flag)?; explicit_viewport = true; }
                 "--frames" => frames = Some(unsigned_integer(value()?, flag)?),
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
@@ -162,6 +173,11 @@ impl Options {
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
                 STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
+                "--rigidbody-2d-interpolation-report" => {
+                    let dir = value()?;
+                    if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
+                    options.rigidbody_2d_interpolation_report = Some(dir.into());
+                }
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
                 "--headless-capture" => {
                     let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
@@ -171,6 +187,11 @@ impl Options {
                     let dir = value()?;
                     if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
                     options.frame_debug_capture = Some(dir.into());
+                }
+                "--static-mesh-lod-plan" => {
+                    let path = value()?;
+                    if path.is_empty() { return Err(format!("{flag} requires a plan file")); }
+                    options.static_mesh_lod_plan = Some(path.into());
                 }
                 "--replay-step" => options.replay_step = Some(unsigned_integer(value()?, flag)?),
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
@@ -184,6 +205,7 @@ impl Options {
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
+                "--canvas-rect-mask-softness-report" => options.canvas_rect_mask_softness_report = Some(value()?.into()),
                 "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
@@ -216,6 +238,23 @@ impl Options {
             (None, None) => {}
             _ => return Err("--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together".into()),
         }
+        if options.rigidbody_2d_interpolation_report.is_some() {
+            if !options.nographics || !explicit_project {
+                return Err("--rigidbody-2d-interpolation-report requires --nographics --project COOKED_DIR".into());
+            }
+            if options.scene.is_some() || output_dir.is_some() || explicit_viewport || frames.is_some() || warmup.is_some() || samples.is_some()
+                || options.replay_step.is_some() || !options.clicks.is_empty() || options.camera_follow_lifecycle_check
+                || options.physics_3d_joints_replay.is_some() || options.screen_reader_replay.is_some()
+                || !options.particle_2d_budgets.is_default()
+                || [&options.capture, &options.frame_debug_capture, &options.animated_tiles_report, &options.audio_report,
+                    &options.sprite_skin_report, &options.physics_2d_joints_state, &options.platformer_state_report,
+                    &options.camera_follow_report, &options.particle_2d_collision_report, &options.particle_2d_subemitters_report,
+                    &options.event_script, &options.canvas_aspect_report, &options.canvas_text_overflow_report].into_iter().any(Option::is_some)
+            {
+                return Err("--rigidbody-2d-interpolation-report uses the cooked startup scene and its own frame schedule and outputs".into());
+            }
+            [options.width, options.height] = me_scene::rigidbody_2d_interpolation_probe::OUTPUT_SIZE;
+        }
         if let Some(report) = &options.animated_tiles_report {
             if !options.nographics { return Err("--animated-tiles-report requires --nographics".into()); }
             if output_dir.as_ref().is_some_and(|out| out != report) {
@@ -238,7 +277,8 @@ impl Options {
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
-                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
+                && options.rigidbody_2d_interpolation_report.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -287,6 +327,11 @@ impl Options {
                 return Err("--canvas-text-overflow-report requires a distinct output path".into());
             }
             frames = Some(0);
+        }
+        if let Some(report) = &options.canvas_rect_mask_softness_report
+            && (options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+        {
+            return Err("--canvas-rect-mask-softness-report requires a JSON file, --headless-capture and --canvas-event-script".into());
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
@@ -373,11 +418,24 @@ impl Options {
         } else if !options.particle_2d_budgets.is_default() {
             return Err("particle budget flags require --particle-2d-subemitters-report".into());
         }
+        if options.static_mesh_lod_plan.is_some() {
+            if options.capture.is_none() && options.frame_debug_capture.is_none() {
+                return Err("--static-mesh-lod-plan requires --headless-capture or --frame-debug-capture".into());
+            }
+            if frames.is_some() || options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
+                || options.audio_report.is_some() || options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some()
+                || options.screen_reader_replay.is_some() || options.camera_follow_report.is_some() || options.platformer_state_report.is_some()
+                || options.sprite_skin_report.is_some() || options.physics_2d_joints_state.is_some() || options.particle_2d_collision_report.is_some()
+                || options.particle_2d_subemitters_report.is_some() || options.canvas_aspect_report.is_some() || options.canvas_text_overflow_report.is_some()
+            {
+                return Err("--static-mesh-lod-plan owns the frame schedule and requires its own capture outputs".into());
+            }
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.rigidbody_2d_interpolation_report.is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -405,6 +463,20 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)
+    }
+
+    #[test]
+    fn rigidbody_2d_interpolation_report_requires_cooked_project_and_headless_schedule() {
+        let replay = ["--rigidbody-2d-interpolation-report", "evidence/player"];
+        let args = [&replay[..], &["--nographics", "--project", "cooked"]].concat();
+        let options = parse(&args).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.rigidbody_2d_interpolation_report, Some("evidence/player".into()));
+        assert_eq!([options.width, options.height], me_scene::rigidbody_2d_interpolation_probe::OUTPUT_SIZE);
+        assert!(parse(&[&replay[..], &["--nographics"]].concat()).is_err());
+        assert!(parse(&[&replay[..], &["--project", "cooked"]].concat()).is_err());
+        assert!(parse(&[&args[..], &["--frames", "1"]].concat()).is_err());
+        assert!(parse(&[&args[..], &["--headless-capture", "frame.png"]].concat()).is_err());
     }
 
     #[test]
@@ -502,6 +574,16 @@ mod tests {
     fn frame_debug_modifiers_require_frame_debug_capture() {
         assert_eq!(parse(&["--headless-capture", "--replay-step", "0"]).err().unwrap(), "--replay-step requires --frame-debug-capture");
         assert_eq!(parse(&["--no-gpu-timestamps"]).err().unwrap(), "--no-gpu-timestamps requires --frame-debug-capture");
+    }
+
+    #[test]
+    fn static_mesh_lod_plan_uses_the_headless_capture_and_replay_flags() {
+        let options = parse(&["--static-mesh-lod-plan", "plan.json", "--headless-capture", "frame.png", "--frame-debug-capture", "debug", "--replay-step", "0"]).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.static_mesh_lod_plan.as_deref(), Some(std::path::Path::new("plan.json")));
+        assert_eq!(options.replay_step, Some(0));
+        assert!(parse(&["--static-mesh-lod-plan", "plan.json"]).is_err());
+        assert!(parse(&["--static-mesh-lod-plan", "plan.json", "--headless-capture", "frame.png", "--frames", "0"]).is_err());
     }
 
     #[test]

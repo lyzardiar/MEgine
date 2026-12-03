@@ -17,6 +17,7 @@ impl ScreenMap {
     fn origin(self) -> Vec2 { Vec2::new(self.rect.x, self.rect.y + self.rect.height) }
     pub fn to_target(self, point: Vec2) -> Vec2 { self.origin() + point * self.scale() }
     pub fn to_plane(self, point: Vec2) -> Vec2 { (point - self.origin()) / self.scale() }
+    pub fn target_from_plane(self) -> Mat4 { mat4_from_2d(Mat3::from_scale_angle_translation(self.scale(), 0.0, self.origin())) }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -30,9 +31,8 @@ pub(crate) struct CanvasProjection {
 
 impl CanvasProjection {
     pub fn overlay(target_size: [u32; 2], screen: ScreenMap) -> Self {
-        let target_from_plane = Mat3::from_scale_angle_translation(screen.scale(), 0.0, screen.origin());
         Self {
-            plane_to_clip: OrderedQuadSpace::Screen(target_size).view_proj() * mat4_from_2d(target_from_plane),
+            plane_to_clip: OrderedQuadSpace::Screen(target_size).view_proj() * screen.target_from_plane(),
             visible: screen.rect, screen: Some(screen), target_size: target_size.map(|value| value as f32).into(), world: None,
         }
     }

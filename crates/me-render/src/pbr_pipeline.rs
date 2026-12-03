@@ -45,6 +45,7 @@ pub struct SceneRenderer {
     meshes: Vec<MeshAllocation>,
     wire_meshes: Vec<MeshAllocation>,
     mesh_meta: Vec<MeshMetadata>,
+    mesh_index_fingerprints: Vec<[u8; 32]>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
     skin_meshes: skinning::SkinMeshes,
     skin_palette: SkinPaletteBuffer,
@@ -73,6 +74,7 @@ impl SceneRenderer {
         let mut meshes = Vec::new();
         let mut wire_meshes = Vec::new();
         let mut mesh_meta = Vec::new();
+        let mut mesh_index_fingerprints = Vec::new();
         let mut pick_meshes = Vec::new();
         for (name, builtin) in [
             ("Cube", create_cube_mesh(0.5)),
@@ -93,6 +95,7 @@ impl SceneRenderer {
             meshes.push(alloc);
             wire_meshes.push(wire_alloc);
             mesh_meta.push(MeshMetadata::from_cooked(id, name, None, true, &builtin));
+            mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&builtin.indices));
             pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(&builtin));
         }
         let builtin_mesh_count = meshes.len();
@@ -113,6 +116,7 @@ impl SceneRenderer {
             meshes,
             wire_meshes,
             mesh_meta,
+            mesh_index_fingerprints,
             pick_meshes,
             skin_meshes: skinning::SkinMeshes::default(),
             skin_palette,
@@ -140,6 +144,7 @@ impl SceneRenderer {
         self.meshes.truncate(self.builtin_mesh_count);
         self.wire_meshes.truncate(self.builtin_mesh_count);
         self.mesh_meta.truncate(self.builtin_mesh_count);
+        self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
         self.textures.reset_custom_layers();
     }
@@ -256,6 +261,7 @@ impl SceneRenderer {
         self.meshes.push(alloc);
         self.wire_meshes.push(wire_alloc);
         self.mesh_meta.push(MeshMetadata::from_cooked(id, name, source_path, false, mesh));
+        self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&mesh.indices));
         self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(mesh));
         Some((id, skin_alloc))
     }

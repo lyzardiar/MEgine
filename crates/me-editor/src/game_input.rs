@@ -497,6 +497,10 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         if updated.target_size != viewport.target_size {
             viewport = updated;
             plan = CanvasScreenPresentation::build(&mut app.world, &scene, target(viewport.target_size));
+            if let Some(member) = plan.as_ref().and_then(|screen| screen.plan.members().first()) {
+                scene.active_camera = member.entity();
+                scene.camera = member.extracted_camera();
+            }
         }
     }
     let [w, h] = viewport.target_size;

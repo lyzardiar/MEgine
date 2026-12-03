@@ -118,6 +118,10 @@ fn eligible(state: &EditorState, app: &App, entity: Entity) -> bool {
         && !state.hidden_entities.contains(&entity.to_bits()) && !state.locked_entities.contains(&entity.to_bits()) && EditorState::is_entity_active(app, entity)
 }
 
+pub(crate) fn is_editing(state: &EditorState, app: &App, entity: Entity) -> bool {
+    state.polygon_vertices.source.as_ref().is_some_and(|source| source.entity == entity) && eligible(state, app, entity)
+}
+
 pub(crate) fn toggle(state: &mut EditorState, app: &App, entity: Entity) -> bool {
     reconcile(state, app);
     if state.polygon_vertices.source.as_ref().is_some_and(|source| source.entity == entity) {
@@ -129,6 +133,7 @@ pub(crate) fn toggle(state: &mut EditorState, app: &App, entity: Entity) -> bool
     close(state);
     state.polygon_vertices.source = Some(Source { entity, collider: collider.clone(), changed });
     state.polygon_vertices.focused = true;
+    state.hovered_gizmo_axis = None;
     state.focus_panel = FocusPanel::Scene;
     true
 }
@@ -238,7 +243,7 @@ pub(crate) fn snapshot(state: &EditorState, app: &App, viewport: UiRect) -> Opti
     if !enabled { return None; }
     let mapping = PolygonMapping::from_world(matrix, current.0.offset);
     let tool = &state.polygon_vertices;
-    let active = eligible(state, app, entity) && tool.source.as_ref().is_some_and(|source| source.entity == entity);
+    let active = is_editing(state, app, entity);
     let same_source = active && tool.source.as_ref().is_some_and(|source| source.matches(current));
     let draft = tool.draft.as_ref().filter(|draft| same_source && draft.matrix == matrix);
     let points = draft.map_or(vertices(current.0)?, |draft| draft.vertices.as_slice());
