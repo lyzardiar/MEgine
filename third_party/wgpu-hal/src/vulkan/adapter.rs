@@ -2390,15 +2390,18 @@ impl super::Instance {
 
         let alignments = phd_capabilities.to_hal_alignments(has_robust_buffer_access2);
 
+        // SwiftShader behind Android gfxstream can time out on a timeline wait for
+        // a value below the completed counter. Use the existing Vulkan fence pool.
+        let broken_timeline_waits = cfg!(target_os = "android")
+            && info.driver == "gfxstream"
+            && info.name.contains("SwiftShader");
         let private_caps = super::PrivateCapabilities {
             image_view_usage: phd_capabilities.device_api_version >= vk::API_VERSION_1_1
                 || phd_capabilities.supports_extension(khr::maintenance2::NAME),
-            timeline_semaphores: match phd_features.timeline_semaphore {
-                Some(features) => features.timeline_semaphore == vk::TRUE,
-                None => phd_features
+            timeline_semaphores: !broken_timeline_waits
+                && phd_features
                     .timeline_semaphore
-                    .is_some_and(|ext| ext.timeline_semaphore != 0),
-            },
+                    .is_some_and(|features| features.timeline_semaphore == vk::TRUE),
             texture_d24: supports_format(
                 &self.shared.raw,
                 phd,

@@ -5,7 +5,8 @@
 - 沿用 `task_05ec0ba6` 的同包失败回执。生产双 ABI 基线 `1f0ac644e33b661a53faf5de3fcc9ed78d625ac9`，APK SHA-256 `c20b9a7bc61a9e73b6caf64bed008401c9d8bc75724827806957f1ea46629fec`，原失败回执 SHA-256 `eb84c10b6d61c621e5ff4fdf3faa6739e0c27f25a8a89b0b3cbaffc130ffb1dd`。
 - 在同一 API 36 x86_64 无窗口 AVD 以 `-gpu swiftshader` 重跑基线，退出 **1**。实际适配器为 Vulkan / Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0))。应用焦点下首帧亮度 0.000，仅 F0，未产生 Ready。Home 前后均为 PID 2613，恢复未达门禁。
 - 原失败线程采样因权限只返回 `debuggerd: root is required`。本轮在该临时 AVD 上以 `adb root` 重采，`android_main` 在 `NativeSwapchain::acquire → DeviceShared::wait_for_fence → gfxstream_vk_WaitSemaphores → qemu_pipe_read`。首次取帧时交换链信号量的历史提交索引为 0，尚未调用 `vkAcquireNextImageKHR`。
-- `third_party/wgpu-hal/src/vulkan/swapchain/native.rs` 只在已有提交记录时等待交换链取帧信号量，首次使用直接向驱动取图。相同逻辑覆盖窗口重建后首次取帧。已有提交仍按实际索引等待，保留超时处理、信号量生命周期，以及上游混合时间线提交补值。`third_party/wgpu-hal/README-MENGINE.md` 记录依赖补丁。
+- 同一 SDK 的宿主 SwiftShader ICD 用最小 Vulkan 探针验证了等待语义。计数器 0 等待 0 和计数器 1 等待 1 均立即返回 `VK_SUCCESS`，计数器 1 等待 0 则在 1012.84 ms 后返回 `VK_TIMEOUT`。启动上传已经可以推进计数器，后续交换链信号量复用也可能等待早于当前计数的提交。
+- `third_party/wgpu-hal/src/vulkan/adapter.rs` 针对 Android 的 `gfxstream` SwiftShader 适配器选用 wgpu 既有的 Vulkan fence pool。取帧仍等待对应 GPU 提交，启动和窗口重建均使用同一同步路径。上游混合时间线提交补值继续覆盖使用时间线信号量的适配器。`third_party/wgpu-hal/README-MENGINE.md` 记录依赖补丁。
 
 ## 原始证据与复现
 
@@ -18,6 +19,8 @@ $out = "$artifacts/task_9cfe611e"
 python -B -u "$out/rooted-repro.py" "$artifacts/task_47bfc1f7/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5682 --display-size 1280x720 --rotation 0 --out "$out/baseline-repro" --mode swiftshader-vulkan
 $LASTEXITCODE
 ```
+
+宿主 SwiftShader 探针为 `python -B -u "$out/host-swiftshader-timeline.py" <ANDROID_HOME>`，退出 **0**。实际适配器、计数值、Vulkan 返回值和耗时见 `host-swiftshader-timeline.log`。
 
 ## 待批次验证
 
