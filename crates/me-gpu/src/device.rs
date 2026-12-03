@@ -53,7 +53,7 @@ impl GpuDevice {
     }
 
     pub async fn new_headless_async(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {
-        Self::init_with_instance(create_instance(config), config, None).await
+        Self::init_with_instance(create_instance(config), config, None, false).await
     }
 
     #[cfg(target_os = "android")]
@@ -64,16 +64,19 @@ impl GpuDevice {
             descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
             let instance = wgpu::Instance::new(descriptor);
             let surface = instance.create_surface(window).map_err(|error| GpuError::Surface(error.to_string()))?;
-            let gpu = Self::init_with_instance(instance, config, Some(&surface)).await?;
+            let gpu = Self::init_with_instance(instance, config, Some(&surface), backend == wgpu::Backends::VULKAN).await?;
             Ok((gpu, surface))
         });
         match open(wgpu::Backends::VULKAN, Arc::clone(&window)) {
             Ok(result) => Ok(result),
             Err(error) => {
                 tracing::warn!(%error, "Android Vulkan unavailable; trying GLES");
-                open(wgpu::Backends::GL, window).map_err(|gl| match (&error, &gl) {
-                    (GpuError::RequestDevice(_), GpuError::NoAdapter | GpuError::Surface(_)) => error,
-                    _ => gl,
+                open(wgpu::Backends::GL, window).map_err(|gl| {
+                    tracing::warn!(error = %gl, "Android GLES fallback unavailable");
+                    match (&error, &gl) {
+                        (GpuError::RequestDevice(_), GpuError::NoAdapter | GpuError::Surface(_)) => error,
+                        _ => gl,
+                    }
                 })
             }
         }
@@ -94,7 +97,7 @@ impl GpuDevice {
     ) -> Result<(Arc<Self>, wgpu::Surface<'window>), GpuError> {
         let instance = create_instance(config);
         let surface = instance.create_surface(target).map_err(|error| GpuError::Surface(error.to_string()))?;
-        let gpu = Self::init_with_instance(instance, config, Some(&surface)).await?;
+        let gpu = Self::init_with_instance(instance, config, Some(&surface), false).await?;
         Ok((gpu, surface))
     }
 
@@ -112,8 +115,10 @@ impl GpuDevice {
         instance: wgpu::Instance,
         config: GpuDeviceConfig,
         compatible_surface: Option<&wgpu::Surface<'_>>,
+        try_default_power_preference: bool,
     ) -> Result<Arc<Self>, GpuError> {
         let browser = cfg!(target_arch = "wasm32");
+        let mobile = cfg!(target_os = "android");
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: !browser && config.force_software_warp,
@@ -122,12 +127,14 @@ impl GpuDevice {
         };
         let adapter = match instance.request_adapter(&options).await {
             Ok(adapter) => Ok(adapter),
-            Err(_) if browser => instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::None, ..options }).await,
+            Err(_) if browser || try_default_power_preference => instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::None, ..options }).await,
             Err(error) => Err(error),
-        }.map_err(|_| GpuError::NoAdapter)?;
+        }.map_err(|error| {
+            if mobile { tracing::warn!(%error, "Android GPU adapter request failed"); }
+            GpuError::NoAdapter
+        })?;
 
         let info = adapter.get_info();
-        let mobile = cfg!(target_os = "android");
         let mobile_gl = mobile && info.backend == wgpu::Backend::Gl;
         if mobile && compatible_surface.is_some_and(|surface| surface.get_capabilities(&adapter).formats.is_empty()) {
             return Err(GpuError::NoAdapter);
@@ -216,6 +223,10 @@ impl GpuDevice {
         tracing::info!(
             adapter = %caps.adapter_name,
             backend = ?caps.backend,
+            driver = %info.driver,
+            driver_info = %info.driver_info,
+            vendor = info.vendor,
+            device_id = info.device,
             bindless = caps.supports_bindless_textures,
             non_uniform = caps.supports_non_uniform_indexing,
             bc = caps.supports_bc_compression,
