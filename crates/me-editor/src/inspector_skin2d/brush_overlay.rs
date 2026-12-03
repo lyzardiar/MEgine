@@ -78,6 +78,7 @@ pub(crate) fn weight_brush_probe(state: &EditorState, app: &App, view: UiRect) -
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {
     let view = UiRect { x: 0.0, y: 0.0, width: size[0], height: size[1] };
     let preview = Preview::new(state, app, view);
+    state.skin2d.brush.detail_max.set(0);
     let Some(target) = preview.target else {
         if let Some(diagnostic) = preview.diagnostic { scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 20.0), &diagnostic, pk::ERR); }
         return;
@@ -93,7 +94,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let mut boundary = |a: Vec2, b: Vec2| {
         let midpoint = (a + b) * 0.5;
         if segments.iter().all(|[from, to]| math::segment_distance(midpoint, *from, *to) >= chord_radius) {
-            crate::rect_tool_layout::named_stroke_segment(tree, parent, view, [projection.point(a), projection.point(b)], REGION, 1.35, false, "scene_view::weight_brush_boundary");
+            let points = [projection.point(a), projection.point(b)];
+            crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, pk::EDITOR, 3.0, false, "scene_view::weight_brush_boundary_edge");
+            crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, REGION, 1.35, false, "scene_view::weight_brush_boundary");
         }
     };
     for &[from, to] in &segments {
@@ -104,6 +107,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     }
     for &center in points {
         for i in 0..ARC_STEPS {
+            if preview.status == "hover" && i % 4 >= 2 { continue; }
             let point = |i| center + Vec2::from_angle(i as f32 * std::f32::consts::TAU / ARC_STEPS as f32) * preview.radius;
             boundary(point(i), point(i + 1));
         }
@@ -112,37 +116,84 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     let mut hits = 0;
     let mut changed = 0;
     let mut readout = Vec::new();
+    let mut displayed = Vec::new();
     for vertex in preview.vertices.iter() {
         let center = projection.point(Vec2::from_array(vertex.pos_px));
-        let hit = vertex.distance.is_some_and(|distance| distance < preview.radius);
+        let hit = vertex.distance.is_some_and(|distance| distance <= preview.radius);
         hits += usize::from(hit);
         changed += usize::from(vertex.changed);
         if !view.contains(center.x, center.y) { continue; }
         let old = math::target_weight(&vertex.before, target.joint);
         let next = math::target_weight(&vertex.after, target.joint);
-        let color = if vertex.changed { CHANGE } else { CURRENT };
         if vertex.changed {
-            scene::ring(tree, parent, "scene_view::weight_brush_changed_outline", center, 7.0, CHANGE, pk::EDITOR, false);
+            diamond(tree, parent, center);
+        } else {
+            let (edge, fill) = if hit { (CURRENT, pk::EDITOR) } else { (pk::EDITOR, CURRENT) };
+            scene::ring(tree, parent, "scene_view::weight_brush_vertex", center, 3.8, edge, fill, false);
         }
-        let mut fill = color;
-        fill[3] = 0.2 + 0.8 * next;
-        scene::ring(tree, parent, "scene_view::weight_brush_vertex", center, 3.8, color, fill, false);
-        if hit && readout.len() < 8 { readout.push(format!("v{} {:.2} → {:.2}", vertex.index, old, next)); }
-        else if points.is_empty() && preview.vertices.len() <= 24 {
-            scene::caption(tree, parent, view, center + Vec2::new(5.0, -16.0), &format!("v{} {:.2}", vertex.index, old), color);
+        let text = if vertex.changed { format!("v{} {}", vertex.index, prediction_text(old, next)) } else { format!("v{} {}", vertex.index, weight_text(old, 3)) };
+        let color = if vertex.changed { CHANGE } else { CURRENT };
+        let pos = center + Vec2::new(6.0, if center.y < 20.0 { 4.0 } else { -19.0 });
+        let width = kit::measure(&text, 11.0, FontKind::Mono) + 8.0;
+        let free = displayed.iter().all(|&(x, y, w): &(f32, f32, f32)| (pos.y - y).abs() >= 16.0 || pos.x >= x + w || x >= pos.x + width);
+        if free && pos.x + width <= view.width && pos.y + 16.0 <= view.height - 38.0 {
+            scene::caption(tree, parent, view, pos, &text, color);
+            displayed.push((pos.x, pos.y, width));
+        } else {
+            readout.push((text, color));
         }
     }
     let joint_name = state.skin2d.drafts.get(&target.guid).and_then(|doc| doc.as_ref().ok()).and_then(|doc| doc.history.value.skeleton.joints.iter().find(|joint| joint.id == target.joint)).map_or("", |joint| joint.name.as_str());
-    let status = match preview.status { "drag" => "Stroke", "hover" => "Preview", "cancelled" => "Cancelled", _ => "Ready" };
-    let sign = if state.skin2d.brush.settings.remove { "−" } else { "+" };
-    let footer = format!("{status} · #{}, {joint_name} · {sign}{:.1}px · {hits} hit / {changed} changed", target.joint, preview.radius);
+    let status = match preview.status { "drag" => "Stroke", "hover" => "Preview", "cancelled" => "Stroke canceled", _ => "Ready" };
+    let mode = if state.skin2d.brush.settings.remove { "Subtract" } else { "Add" };
+    let footer = format!("{status} · {mode} · {joint_name} (#{})", target.joint);
     scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 20.0), &footer, if changed > 0 { CHANGE } else { CURRENT });
-    let count = ((view.height - 44.0) / 16.0).max(0.0).min(8.0) as usize;
-    for (row, text) in readout.iter().take(count).enumerate() {
-        scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 38.0 - row as f32 * 16.0), text, CHANGE);
+    let noun = if changed == 1 { "vertex" } else { "vertices" };
+    if !points.is_empty() {
+        let counts = format!("{changed} {noun} will change · {hits} in range");
+        scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 38.0), &counts, CURRENT);
     }
+    let count = ((view.height - 70.0) / 16.0).clamp(0.0, 6.0) as usize;
     let rows = readout.len().min(count);
-    if let Some(diagnostic) = preview.diagnostic {
-        scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 38.0 - rows as f32 * 16.0), &diagnostic, pk::WARN);
+    if rows > 0 {
+        let max = readout.len() - rows;
+        state.skin2d.brush.detail_max.set(max);
+        let start = state.skin2d.brush.detail_scroll.min(max);
+        let height = rows as f32 * 16.0;
+        let width = view.width.min(180.0);
+        let panel = tree.spawn("scene_view::weight_brush_details", WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([8.0, view.height - 38.0 - height]), width: Some(width), height: Some(height), overlay: true, fill_color: pk::EDITOR, ..Default::default()
+        });
+        tree.add_child(parent, panel);
+        let bounds = UiRect { x: 0.0, y: 0.0, width, height };
+        for (row, (text, color)) in readout.iter().skip(start).take(rows).enumerate() {
+            scene::caption(tree, panel, bounds, Vec2::new(0.0, row as f32 * 16.0), text, *color);
+        }
+    }
+    if preview.status != "cancelled" && let Some(diagnostic) = preview.diagnostic {
+        scene::caption(tree, parent, view, Vec2::new(8.0, view.height - 54.0 - rows as f32 * 16.0), &diagnostic, pk::WARN);
+    }
+}
+
+fn weight_text(weight: f32, decimals: usize) -> String {
+    let text = format!("{weight:.decimals$}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn prediction_text(before: f32, after: f32) -> String {
+    let old = weight_text(before, 3);
+    let next = weight_text(after, 3);
+    if old == next { format!("{before} → {after}") } else { format!("{old} → {next}") }
+}
+
+fn diamond(tree: &mut UiTree, parent: UiNodeId, center: Vec2) {
+    for (name, size, color) in [
+        ("scene_view::weight_brush_diamond_edge", 18.0, pk::EDITOR),
+        ("scene_view::weight_brush_changed_outline", 14.0, CHANGE),
+    ] {
+        let mark = kit::text(tree, name, "◆", size, color, FontKind::Mono, Some(size));
+        let x = center.x - kit::measure("◆", size, FontKind::Mono) * 0.5;
+        tree.set_style(mark, UiStyle { absolute_pos: Some([x, center.y - size * 0.6]), overlay: true, ..tree.get(mark).unwrap().style });
+        tree.add_child(parent, mark);
     }
 }

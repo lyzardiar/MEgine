@@ -161,7 +161,7 @@ pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
     let mut fields = state.skin2d.tab_fields.borrow_mut();
     fields.clear();
     state.skin2d.tab_body.set(find_rect(tree, "InspectorBody"));
-    fields.extend(tree.iter().filter(|(_, n)| !n.name.contains("::") && ["Input_Rig", "Input_Vtx", "Input_Tl2dBone", "Input_Skin2dBrush"].iter().any(|p| n.name.starts_with(p)))
+    fields.extend(tree.iter().filter(|(_, n)| brush::tab_stop(&n.name, &n.kind) || (!n.name.contains("::") && ["Input_Rig", "Input_Vtx", "Input_Tl2dBone"].iter().any(|p| n.name.starts_with(p))))
         .map(|(_, n)| (n.name.clone(), n.computed_rect)));
     fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
 }
@@ -409,8 +409,8 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
         wrapped(tree, frame, "Skin2d::missingRenderer", "⚠ SpriteRenderer required for skinning source & sorting", pk::WARN, width);
         action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width);
     }
-    brush::component(tree, app, state, frame, entity, width);
     let views = row(tree, frame, "Skin2d::views", width);
     action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, (width - 4.0) / 2.0);
     action(tree, state, views, "Chk_Skin2dShowWire", if state.skin2d.show_wire { "✓ Mesh Wire" } else { "□ Mesh Wire" }, pk::TEXT, (width - 4.0) / 2.0);
+    brush::component(tree, app, state, frame, entity, width, tiny);
 }

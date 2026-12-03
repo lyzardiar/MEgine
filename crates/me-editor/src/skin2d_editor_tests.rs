@@ -361,6 +361,36 @@ fn brush_probe(editor: &Editor, view: UiRect) -> serde_json::Value {
 }
 
 #[test]
+fn weight_brush_inspector_uses_compact_rows_and_keyboard_focus() {
+    let (mut editor, _, _) = weight_brush_fixture();
+    let mut input = EditorInputController::default();
+    for width in [220.0, 239.0, 240.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(720.0), ..Default::default() });
+        tree.set_root(root);
+        inspector_skin2d::component(&mut tree, &editor.app, &editor.state, root, editor.target, width);
+        tree.compute_layout(width, 720.0);
+        let wire = rect(&tree, "Chk_Skin2dShowWire");
+        let entry = rect(&tree, "Btn_Skin2dPaintWeights");
+        let radius = rect(&tree, "Input_Skin2dBrushRadius");
+        let strength = rect(&tree, "Input_Skin2dBrushStrength");
+        assert!(entry.y >= wire.y + wire.height);
+        if width < 240.0 { assert!(strength.y >= radius.y + radius.height); }
+        else { assert_eq!(strength.y, radius.y); }
+        assert!(strength.x + strength.width <= width);
+        inspector_skin2d::register_focus(&tree, &editor.state);
+    }
+    editor.state.focus_panel = FocusPanel::Inspector;
+    editor.command("Btn_Skin2dBrushAdd");
+    brush_key(&mut input, &mut editor, KeyCode::Tab, false);
+    brush_key(&mut input, &mut editor, KeyCode::Enter, false);
+    brush_key(&mut input, &mut editor, KeyCode::Tab, false);
+    assert_eq!(editor.state.numeric_field.as_deref(), Some("Input_Skin2dBrushRadius"));
+    brush_key(&mut input, &mut editor, KeyCode::Tab, false);
+    assert_eq!(editor.state.numeric_field.as_deref(), Some("Input_Skin2dBrushStrength"));
+}
+
+#[test]
 fn weight_brush_scene_prediction_cancel_history_and_conflict() {
     let (mut editor, tree, view) = weight_brush_fixture();
     let mut input = EditorInputController::default();
