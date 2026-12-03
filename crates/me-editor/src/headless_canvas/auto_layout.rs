@@ -121,7 +121,7 @@ fn expect_rects(editor: &mut Verification, expected: &[(&str, [f32; 4])]) {
     for &(name, dimensions) in expected { expect_rect(editor, name, dimensions); }
 }
 
-pub(super) fn select(editor: &mut Verification, name: &str) -> Entity {
+pub(crate) fn select(editor: &mut Verification, name: &str) -> Entity {
     let entity = editor.entity(name);
     let id = format!("EntityRow_{}", entity.to_bits());
     let tree = editor.tree();
@@ -138,11 +138,11 @@ pub(super) fn select(editor: &mut Verification, name: &str) -> Entity {
     entity
 }
 
-pub(super) fn node<'a>(tree: &'a UiTree, id: &str) -> &'a me_ui::UiNode {
+pub(crate) fn node<'a>(tree: &'a UiTree, id: &str) -> &'a me_ui::UiNode {
     tree.iter().find(|(_, n)| n.name == id).unwrap_or_else(|| panic!("missing UiTree node {id}")).1
 }
 
-pub(super) fn label(tree: &UiTree, id: &str) -> String {
+pub(crate) fn label(tree: &UiTree, id: &str) -> String {
     let text = |id: &str| match &node(tree, id).kind {
         WidgetKind::Label { text, .. } => text.clone(),
         _ => panic!("{id} is not a label"),
@@ -159,7 +159,7 @@ pub(super) fn label(tree: &UiTree, id: &str) -> String {
 
 pub(super) fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
-pub(super) fn click(editor: &mut Verification, id: &str) {
+pub(crate) fn reveal(editor: &mut Verification, id: &str) -> UiTree {
     let mut tree = editor.tree();
     let rect = node(&tree, id).computed_rect;
     let mut ancestor = node(&tree, id).parent;
@@ -176,6 +176,11 @@ pub(super) fn click(editor: &mut Verification, id: &str) {
         }
         ancestor = parent.parent;
     }
+    tree
+}
+
+pub(crate) fn click(editor: &mut Verification, id: &str) {
+    let tree = reveal(editor, id);
     let [x, y] = center(node(&tree, id).computed_rect);
     assert_eq!(hover_name(&tree, x, y), id, "{id} must receive pointer at {x:.1},{y:.1}");
     editor.click_position([x, y]);
@@ -193,7 +198,7 @@ fn click_presented(editor: &mut Verification, tree: &UiTree, id: &str) {
     }
 }
 
-pub(super) fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
+pub(crate) fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
     editor.controls.modifiers = modifiers;
     for pressed in [true, false] {
         editor.controls.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));

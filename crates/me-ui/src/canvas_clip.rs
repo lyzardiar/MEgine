@@ -4,7 +4,7 @@ use crate::rect_layout::CanvasRect;
 use me_base::{Mat3, Vec2};
 
 /// Valid for the layout frame that created it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipChainId(usize);
 
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +12,8 @@ pub struct ClipRect {
     pub rect: CanvasRect,
     pub plane_to_local: Option<Mat3>,
     parent: Option<ClipChainId>,
+    softness: [u32; 2],
+    soft_chain: Option<ClipChainId>,
 }
 
 #[derive(Default)]
@@ -23,8 +25,18 @@ impl CanvasClip {
     pub fn clear(&mut self) { self.rects.clear(); }
 
     pub fn push_rect(&mut self, parent: Option<ClipChainId>, rect: CanvasRect, plane_to_local: Option<Mat3>) -> ClipChainId {
+        self.push(parent, rect, plane_to_local, [0; 2])
+    }
+
+    /// Append an axis-aligned hard rectangle in the common plane with optional paint softness.
+    pub fn push_plane_rect(&mut self, parent: Option<ClipChainId>, rect: CanvasRect, softness: [u32; 2]) -> ClipChainId {
+        self.push(parent, rect, Some(Mat3::IDENTITY), softness)
+    }
+
+    fn push(&mut self, parent: Option<ClipChainId>, rect: CanvasRect, plane_to_local: Option<Mat3>, softness: [u32; 2]) -> ClipChainId {
         let id = ClipChainId(self.rects.len());
-        self.rects.push(ClipRect { rect, plane_to_local, parent });
+        let soft_chain = if softness == [0; 2] { self.soft_chain_id(parent) } else { Some(id) };
+        self.rects.push(ClipRect { rect, plane_to_local, parent, softness, soft_chain });
         id
     }
 
@@ -40,5 +52,17 @@ impl CanvasClip {
 
     pub fn contains(&self, id: Option<ClipChainId>, point: Vec2) -> bool {
         self.chain(id).all(|clip| clip.plane_to_local.is_some_and(|inverse| clip.rect.contains(inverse.transform_point2(point))))
+    }
+
+    /// The innermost soft member identifies the paint chain, including across intervening hard clips.
+    pub fn soft_chain_id(&self, id: Option<ClipChainId>) -> Option<ClipChainId> { self.rects.get(id?.0)?.soft_chain }
+
+    pub fn soft_chain(&self, id: ClipChainId) -> impl Iterator<Item = (CanvasRect, [u32; 2])> {
+        let mut next = self.soft_chain_id(Some(id));
+        std::iter::from_fn(move || {
+            let clip = self.rects.get(next?.0)?;
+            next = self.soft_chain_id(clip.parent);
+            Some((clip.rect, clip.softness))
+        })
     }
 }

@@ -447,14 +447,14 @@ impl TextEngine {
     fn emit_layout(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
         out_quads: &mut Vec<TextQuadInstance>, color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
     ) {
-        self.emit_layout_items(gpu, atlas, run, canvas, layout, None, |item| {
+        self.emit_layout_items(gpu, atlas, run, canvas, layout, None, 1.0, |item| {
             if let CanvasRichTextItem::Glyph(quad) = item { out_quads.push(quad); }
         }, color);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn emit_layout_items<'a>(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
-        parsed: Option<&'a crate::ParsedRichText>, mut emit: impl FnMut(CanvasRichTextItem<'a>), mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
+        parsed: Option<&'a crate::ParsedRichText>, raster_scale: f32, mut emit: impl FnMut(CanvasRichTextItem<'a>), mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
     ) {
         let base_y = block_y(run, layout, canvas);
         let (raster, fonts) = if layout.registered_fonts {
@@ -475,12 +475,12 @@ impl TextEngine {
                         if let Some(item) = sprite.aligned(parsed, line_index, base_x, base_y) { emit(CanvasRichTextItem::InlineSprite(item)); }
                     }
                 }
-                let Some((cache_key, gx, gy)) = glyph else { break; };
-                if let Some(cached) = raster.fetch_or_upload(fonts, gpu, atlas, cache_key) {
-                    let x = base_x + gx + cached.left as f32;
-                    let y = base_y + line.line_y + gy - cached.top as f32;
+                let Some((key, gx, gy)) = glyph else { break; };
+                if let Some((cached, gx, logical_per_texel)) = raster.fetch_for_paint(fonts, gpu, atlas, key, gx, raster_scale) {
+                    let x = base_x + gx + cached.left as f32 * logical_per_texel;
+                    let y = base_y + line.line_y + gy - cached.top as f32 * logical_per_texel;
                     emit(CanvasRichTextItem::Glyph(TextQuadInstance {
-                        bounds: [if snap { x.round() } else { x }, if snap { y.round() } else { y }, cached.region.width as f32, cached.region.height as f32],
+                        bounds: [if snap { x.round() } else { x }, if snap { y.round() } else { y }, cached.region.width as f32 * logical_per_texel, cached.region.height as f32 * logical_per_texel],
                         uv_rect: [
                             cached.region.uv_min[0],
                             cached.region.uv_min[1],

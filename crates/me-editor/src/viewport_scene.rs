@@ -8,12 +8,13 @@ use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
 use me_ecs::WorldTransform;
-use me_render::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
+use me_render::{AuthoritativeScene, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
 use me_ui::PaintOutput;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.filter(|_| !crate::inspector_components::physics_3d::joint_tool::tool_active(state)).and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
+    let gizmo_origin = sel.filter(|&e| !crate::inspector_components::physics_3d::joint_tool::tool_active(state) && !crate::polygon_vertices::is_editing(state, app, e))
+        .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel
         .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
@@ -45,7 +46,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         let wt = app.world.get::<WorldTransform>(e)?;
         Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
     });
-    let extracted = app.world.resource::<ExtractedScene>();
+    let extracted = AuthoritativeScene::get(&app.world);
     let camera_frame = if sel.is_some() && sel == extracted.active_camera {
         extracted.pixel_perfect_world_frame(game_input::game_viewport_metrics(&app.world).texture_limit)
     } else { None };
@@ -77,10 +78,11 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 /// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
 /// vs `Game` (`view_id: 2`, `MainCamera`).
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
-    let extracted = app.world.resource::<ExtractedScene>();
+    let extracted = if is_scene_view { AuthoritativeScene::get(&app.world) } else { app.world.resource::<ExtractedScene>() };
     if !is_scene_view && extracted.active_camera.is_none() {
         return ExtractedScene {
             aspect,
+            uses_runtime_display: extracted.uses_runtime_display,
             camera: me_render::ExtractedCamera {
                 projection: me_render::CameraProjection::Orthographic,
                 clear_flags: me_render::CameraClearFlags::SolidColor,
@@ -118,6 +120,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
         true
     });
     if is_scene_view {
+        scene.debug_mode = app.world.resource::<ExtractedScene>().debug_mode;
         scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
         for layer in &mut scene.tilemaps.layers {
             if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {

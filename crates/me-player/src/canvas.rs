@@ -279,7 +279,7 @@ impl PlayerCanvas {
         println!("Canvas standard input: {}", serde_json::json!({"frame": index, "wheel": wheel, "east": east, "escape": escape}));
     }
 
-    fn sync_layout(&self, app: &mut App) {
+    pub(crate) fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(self.view_id, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
         let target = CameraStackTarget2D { size: self.target_size(), max_texture_side: self.max_texture_side, has_depth: false };
         let plan = app.world.resource_scope(|world, scene: Mut<ExtractedScene>| CanvasScreenPresentation::build(world, &scene, target));

@@ -1,13 +1,14 @@
 //! Native headless capture and fixed-step replay.
 
 mod text_overflow;
+mod rect_mask_softness;
 mod static_mesh_lod;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
-use crate::canvas_events::{CanvasEvent, ScriptFrame, load_event_script};
+use crate::canvas_events::{CanvasEvent, EventScript, ScriptFrame, load_event_script};
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
@@ -15,6 +16,18 @@ use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
 use me_scene::particle_subemitter_evidence;
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
 use std::{path::Path, sync::Arc};
+
+pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>) -> Result<(PlayerCanvas, Presentation), String> {
+    let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+    begin_player_session(app, project, script_entry)?;
+    if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
+        me_scene::particle_collision_evidence::enable(&mut app.world);
+    }
+    let presentation = Presentation::new(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy)?;
+    me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+    begin_play_camera_follow_2d(&mut app.world);
+    Ok((canvas, presentation))
+}
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
@@ -26,14 +39,25 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let report_platformer = options.platformer_state_report.is_some() || (options.capture.is_some()
         && (benchmark_scene || scene.is_some_and(|path| path.ends_with(platformer_capture::MAIN_SCENE))));
     let mut script_exceptions = Vec::new();
-    let frames = if let Some(script) = &options.event_script {
-        load_event_script(script)?
+    let (frames, softness_probe) = if let Some(script) = &options.event_script {
+        match load_event_script(script)? {
+            EventScript::Frames(frames) if options.canvas_rect_mask_softness_report.is_some() => {
+                let scene = scene.ok_or("RectMask2D fixture replay requires a scene")?;
+                let probe = rect_mask_softness::fixture_probe(project, scene, [options.width, options.height], frames)?;
+                (Vec::new(), Some((probe, script.as_path())))
+            }
+            EventScript::Frames(frames) => (frames, None),
+            EventScript::RectMaskSoftness(probe) => (Vec::new(), Some((probe, script.as_path()))),
+        }
     } else {
-        options.clicks.iter().flat_map(|click| {
+        (options.clicks.iter().flat_map(|click| {
             let position = Some(click.to_array());
             [true, false].map(|pressed| ScriptFrame { events: vec![CanvasEvent::left(position, pressed)], ..Default::default() })
-        }).collect()
+        }).collect(), None)
     };
+    if softness_probe.is_some() {
+        rect_mask_softness::validate(options)?;
+    }
     let aspect_probe = frames.first().is_some_and(|frame| frame.aspect.is_some());
     if aspect_probe && options.canvas_aspect_report.is_none() { return Err("AspectRatioProbe requires --canvas-aspect-report".into()); }
     if !aspect_probe && options.canvas_aspect_report.is_some() { return Err("--canvas-aspect-report requires an AspectRatioProbe script".into()); }
@@ -43,18 +67,15 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
-        let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-        begin_player_session(app, project, script_entry)?;
-        if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
-            me_scene::particle_collision_evidence::enable(&mut app.world);
-        }
-        let presentation = Presentation::new(app, Arc::clone(&gpu), HEADLESS_FORMAT, project, legacy)?;
-        me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
-        begin_play_camera_follow_2d(&mut app.world);
+        let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
         if options.frames == 0 || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let Some((probe, script)) = softness_probe {
+        let scene = scene.ok_or("RectMaskSoftnessProbe requires a scene")?;
+        return rect_mask_softness::replay(app, &mut canvas, &mut presentation, &gpu, probe, script, scene, options);
+    }
     if overflow_probe {
         let default_report = Path::new(TEXT_OVERFLOW_OUTPUT).join(format!("player-{}x{}/frames.json", options.width, options.height));
         let output = options.canvas_text_overflow_report.as_deref().unwrap_or(&default_report);

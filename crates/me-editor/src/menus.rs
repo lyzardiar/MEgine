@@ -449,7 +449,7 @@ pub fn attach_active_popover(
         ),
     };
 
-    if anchor == crate::inspector_2d::text_overflow::PICK && entries.is_empty() { return; }
+    if entries.is_empty() && matches!(anchor, crate::inspector_2d::text_overflow::PICK | crate::physics_2d::interpolation::PICK) { return; }
     let r = if anchor == "__CONTEXT__" {
         UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 }
     } else if anchor == "__ANCHOR__" {

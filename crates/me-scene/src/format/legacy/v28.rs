@@ -1,7 +1,7 @@
 //! Frozen MSCENE28 layout from 923aa66.
 
 use super::common::TextV4;
-use super::v6::ColliderV6;
+use super::v6::{ColliderV6, RigidBodyV6};
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -31,7 +31,7 @@ struct EntityV28 {
     ui_image: Option<SerializedUiImage>,
     ui_text: Option<TextV4>,
     ui_button: Option<SerializedUiButton>,
-    rigid_body_2d: Option<RigidBody2D>,
+    rigid_body_2d: Option<RigidBodyV6>,
     collider_2d: Option<ColliderV6>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -108,7 +108,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_image: row.ui_image,
             ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
-            rigid_body_2d: row.rigid_body_2d,
+            rigid_body_2d: row.rigid_body_2d.map(Into::into),
             collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,
