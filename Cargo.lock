@@ -2153,6 +2153,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
+ "blake3",
  "image",
  "me-anim",
  "me-app",
