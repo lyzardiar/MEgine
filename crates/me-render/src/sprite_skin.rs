@@ -17,10 +17,29 @@ pub struct SpriteSkin2D {
     pub enabled: bool,
     pub rig_guid: Option<AssetGuid>,
     pub rig_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_member: Option<SpritePartMember2D>,
 }
 
 impl Default for SpriteSkin2D {
-    fn default() -> Self { Self { enabled: true, rig_guid: None, rig_path: String::new() } }
+    fn default() -> Self { Self { enabled: true, rig_guid: None, rig_path: String::new(), shared_member: None } }
+}
+
+/// Authored member selection, keyed by scene record ID and library-local IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct SpritePartMember2D {
+    pub group_root_id: u64,
+    pub category_id: u32,
+    pub part_id: u32,
+}
+
+/// Library binding on the stable scene entity that receives bone animation.
+#[derive(Component, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[require(LocalTransform, WorldTransform)]
+pub struct SharedSpriteSkeleton2D {
+    pub library_guid: AssetGuid,
+    #[serde(default)]
+    pub library_path: String,
 }
 
 /// Transient animation or preview overrides. Absent joints use the authored bind pose.

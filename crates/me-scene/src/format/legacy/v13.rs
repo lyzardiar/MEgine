@@ -164,7 +164,7 @@ impl From<EntityV13> for EntityRecord {
     fn from(entity: EntityV13) -> Self {
         Self {
             trail_renderer_2d: None,
-            sorting_group: None,
+            sorting_group: None, shared_sprite_skeleton_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
