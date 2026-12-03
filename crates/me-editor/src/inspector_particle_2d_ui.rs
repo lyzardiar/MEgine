@@ -306,7 +306,7 @@ fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f
     row
 }
 
-pub(super) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool) {
+pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool) {
     let btn = kit::text_btn(tree, state, id, None, title, false, 24.0, false, false, if enabled { pk::TEXT } else { pk::DIM });
     if !enabled { tree.get_mut(btn).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(parent, btn);
@@ -369,7 +369,7 @@ pub(super) fn numeric_input(tree: &mut UiTree, state: &EditorState, field: &str,
     input
 }
 
-pub(super) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4], error: bool) {
+pub(crate) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4], error: bool) {
     let width = (width - 16.0 - if error { 18.0 } else { 0.0 }).max(32.0);
     let mut lines = Vec::new();
     let mut line = String::new();

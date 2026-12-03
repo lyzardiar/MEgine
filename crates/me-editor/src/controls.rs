@@ -12,6 +12,7 @@ mod wheel;
 mod window;
 mod weight_brush;
 mod camera_fly;
+mod particle_input;
 #[path = "scene_2d_gizmo_input.rs"]
 pub(crate) mod scene_2d_gizmo_input;
 
@@ -108,12 +109,7 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
-        if crate::particle_preview::input::captured_move(&mut state.particle_preview, x) { return; }
-        if state.particle_preview.is_3d() && self.active_drag.is_none()
-            && tree.is_some_and(|tree| crate::controls_ctx::region_at(tree, x, y, &[crate::particle_preview::input::ROOT]).is_some()) {
-            state.tile_brush.pointer_left();
-            return;
-        }
+        if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_panel::trail::motion(state, x) { return; }
@@ -328,9 +324,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         let preview_3d = state.particle_preview.is_3d();
-        let camera_navigation = button != MouseButton::Left || self.modifiers.alt_key() || self.space_held;
-        if preview_3d && self.active_drag.is_none()
-            && crate::particle_preview::input::pointer_with_navigation(state, app, tree, self.cursor_px, button, btn_state, camera_navigation) { return; }
+        if self.particle_capture_button(button, btn_state, tree, state, app) { return; }
         if self.weight_brush_button(button, btn_state, tree, state, app) { return; }
         if self.mask_softness_pointer(tree, button, btn_state, state, app) { return; }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::polygon_vertices::pointer_button(state, app, tree, self.cursor_px, button, btn_state) { return; }
@@ -353,6 +347,7 @@ impl EditorInputController {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
+        if crate::inspector_particle_3d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if crate::controls_ctx::inspector_pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
         if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
@@ -689,6 +684,7 @@ impl EditorInputController {
             name.as_str(),
             "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
         ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, &name) && !crate::physics_2d::same_draft_group(state, &name) && !crate::inspector_particle_2d::keep_text_focus(state, &name)
+            && !crate::inspector_particle_3d::keep_text_focus(state, &name)
             && !crate::inspector_camera_follow_2d::input::same_field(state, &name) && !crate::inspector_sprite_mask::keep_number_focus(state, &name)
             && !(crate::inspector_canvas_control_actions::is_field(&name) && state.numeric_field.as_deref() == Some(&name))
             && !(name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&name)).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
