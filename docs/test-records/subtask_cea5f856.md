@@ -109,3 +109,15 @@ python scripts/probe-android-first-frame.py "$artifacts/candidate-ordinary-produ
 ```
 
 正式 Release APK 复验留给 `task_51e958a6`，包括正式包的启动与恢复门禁、设备像素基准比对及完整批次场景。本次覆盖 x86_64 API 36 的两种 GLES 路径。共享 pixel-perfect 顶点入口也被其他平台使用，跨端回归纳入批次验证。
+
+## 父分支合入复查
+
+执行 `git merge -X ignore-cr-at-eol agentcrew/task_0ad6de8e`，解决 `scripts/probe-android-first-frame.py` 冲突。保留 Vulkan 对照和 Lavapipe 模式、Vulkan 亮度判据及 logcat 缓冲设置，同时保留 GLES 帧缓冲采样和普通 GLES 稀疏亮像素判据。`--ordinary-scene` 可按原单独开关使用，提供场景路径时同时校验 Ready 回执中的启动场景。显示尺寸设置、安装和锁定旋转沿用父分支顺序，显式旋转只写入一次。
+
+Python CLI 冒烟验证覆盖普通场景裸开关、指定场景及 Vulkan 对照参数、默认动画三组解析，退出 0。`git diff --check` 退出 0。复用已有普通场景候选 APK 执行下列定向验证，退出 0。本轮范围为脚本合并验证，Vulkan 实机执行与正式 Release 仍沿用批次安排。
+
+```powershell
+python scripts/probe-android-first-frame.py "$artifacts/candidate-ordinary-production.json" @avdArgs --port 5596 --out "$artifacts/merge-validation" --mode swangle --ordinary-scene assets/prefab-variants/scenes/SixInstances.mscene.bin --gles-layer "$artifacts/libmengine_frame_probe_coverage.so"
+```
+
+`emulator-5596` 实际为 Gl / Google SwiftShader，Ready 观察耗时 2.797 s，首帧及恢复帧亮度均为 1.233，PID 2775／2775／2775。EGL 默认窗口采样到 `255,255,0,255`，与启动场景预期一致。APK SHA-256 `5bedb4d00f5443e8207b414d4621c64d1c39fe25a522d507ff95d8cfb6477541`，`merge-validation/swangle/receipt.json` SHA-256 `65171243bd01efe6994c5efad22f6a5ecec4b6c612e896e9c1bd51fb3aa9df3f`，进程退出码见 `merge-validation.exit`。
