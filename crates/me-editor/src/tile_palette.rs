@@ -27,16 +27,16 @@ pub(crate) const TITLE: &str = "Tile Palette";
 pub(crate) const EDIT_ONLY: &str = "Tile editing is available in Edit Mode";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum TileTool { #[default] Paint, Erase, Pick }
+pub(crate) enum TileTool { #[default] Paint, Erase, Pick, BoxFill }
 
 impl TileTool {
     const ALL: [Self; 3] = [Self::Paint, Self::Erase, Self::Pick];
     pub(crate) fn brush_mode(self) -> crate::controls::tile_brush::Mode {
         use crate::controls::tile_brush::Mode;
-        match self { Self::Paint => Mode::Paint, Self::Erase => Mode::Erase, Self::Pick => Mode::Pick }
+        match self { Self::Paint => Mode::Paint, Self::Erase => Mode::Erase, Self::Pick => Mode::Pick, Self::BoxFill => Mode::BoxFill }
     }
-    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick" } }
-    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick" } }
+    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill" } }
+    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick", Self::BoxFill => "SceneTileBrush_Box Fill" } }
 }
 
 #[derive(Default)]
@@ -343,7 +343,7 @@ pub(crate) fn deactivate_tool(state: &mut EditorState, reason: &str) {
 pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) -> bool {
     sync(state, app);
     if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d || !state.dock.is_tab_present(ID) { return false; }
-    if tool == TileTool::Paint && state.tile_palette.selected_tile(state).is_none() {
+    if matches!(tool, TileTool::Paint | TileTool::BoxFill) && state.tile_palette.selected_tile(state).is_none() {
         state.status_message = "Select a Tile to paint".into();
         if state.tile_palette.chosen.is_some() { return false; }
     }
