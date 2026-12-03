@@ -22,14 +22,18 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
     if !state.skin2d.inspect_asset { return; }
     state.insp_scroll = 0.0;
     if let Some(meta) = identity(state, path) {
-        use std::collections::hash_map::Entry;
-        match state.skin2d.drafts.entry(meta.guid) {
-            Entry::Vacant(entry) => { entry.insert(SpriteRig2DAsset::read_draft(path).map(Draft::new)); }
-            Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_ok_and(|doc| doc.saved != doc.history.value) { return; }
-                let disk = SpriteRig2DAsset::read_draft(path);
-                if entry.get().as_ref().map(|doc| &doc.saved) != disk.as_ref() { let _ = entry.insert(disk.map(Draft::new)); }
-            }
+        load_draft(state, meta.guid, path);
+    }
+}
+
+pub(super) fn load_draft(state: &mut EditorState, guid: AssetGuid, path: &Path) {
+    use std::collections::hash_map::Entry;
+    match state.skin2d.drafts.entry(guid) {
+        Entry::Vacant(entry) => { entry.insert(Draft::read(path)); }
+        Entry::Occupied(mut entry) => {
+            if entry.get().as_ref().is_ok_and(|doc| doc.saved != doc.history.value) { return; }
+            let disk = Draft::read(path);
+            if entry.get().as_ref().map(|doc| &doc.disk) != disk.as_ref().map(|doc| &doc.disk) { let _ = entry.insert(disk); }
         }
     }
 }
@@ -62,42 +66,58 @@ fn create(state: &mut EditorState) {
 
 fn save(state: &mut EditorState) {
     let Some((guid, path)) = current(state) else { return };
-    let relative = state.rel_path(&path);
-    let project = state.project_root.clone();
-    let Some(doc) = draft_mut(state) else { return };
-    let value = &doc.history.value;
-    if let Err(error) = value.validate().and_then(|()| value.update(&project, &relative, guid).map(|_| ())) {
-        doc.result = Some(Err(error));
-        doc.reveal_error();
-        state.skin2d.reveal = issue_row(doc);
-    } else {
-        doc.saved = value.clone();
-        doc.result = Some(Ok("Rig saved".into()));
-        state.skin2d.invalidate();
+    let _ = save_guid(state, guid, &path);
+}
+
+pub(super) fn save_guid(state: &mut EditorState, guid: AssetGuid, path: &Path) -> Result<(), SpriteRigError> {
+    let relative = state.rel_path(path);
+    let project = &state.project_root;
+    let Some(Ok(doc)) = state.skin2d.drafts.get_mut(&guid) else {
+        return Err(SpriteRigError::RigMissing { guid: Some(guid), hint: relative });
+    };
+    match doc.history.value.update_checked(project, &relative, guid, &doc.disk) {
+        Ok(disk) => {
+            doc.disk = disk;
+            doc.saved = doc.history.value.clone();
+            doc.result = Some(Ok("Rig saved".into()));
+            state.skin2d.invalidate();
+            Ok(())
+        }
+        Err(error) => {
+            doc.result = Some(Err(error.clone()));
+            doc.reveal_error();
+            state.skin2d.reveal = issue_row(doc);
+            Err(error)
+        }
     }
+}
+
+pub(super) fn step_doc(doc: &mut Draft, redo: bool) {
+    let next = doc.history.value.skeleton.next_joint_id;
+    doc.history.step(redo);
+    doc.validation.take();
+    doc.history.value.skeleton.next_joint_id = doc.history.value.skeleton.next_joint_id.max(next);
+    doc.result = None;
 }
 
 pub(crate) fn shortcut(code: KeyCode, state: &mut EditorState) -> bool {
     if state.focus_panel != FocusPanel::Inspector || !selected(state) || !matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) { return false; }
     if state.is_playing { return true; }
     if code == KeyCode::KeyS { save(state); }
-    else if let Some(doc) = draft_mut(state) {
-        let next = doc.history.value.skeleton.next_joint_id;
-        doc.history.step(code == KeyCode::KeyY);
-        doc.history.value.skeleton.next_joint_id = doc.history.value.skeleton.next_joint_id.max(next);
-        doc.result = None;
-    }
+    else if let Some(doc) = draft_mut(state) { step_doc(doc, code == KeyCode::KeyY); }
     true
 }
 
-fn open(state: &mut EditorState, anchor: &str) {
+pub(super) fn open(state: &mut EditorState, anchor: &str) {
     state.canvas_picker = Some(anchor.into());
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
 }
 
 pub(crate) fn picker_entries(state: &EditorState, anchor: &str) -> Option<Vec<MenuEntry>> {
-    let mut entries = if anchor == "Slot_Skin2dRig" {
+    let mut entries = if anchor == "Pick_Skin2dBrushJoint" {
+        brush::joint_entries(state)?
+    } else if anchor == "Slot_Skin2dRig" {
         let mut values = vec![item("SkinRigPick_None", None, "Unassigned", "")];
         values.extend(state.asset_index.iter().filter_map(|asset| {
             if !SpriteRig2DAsset::is_asset_path(&asset.path) { return None; }
@@ -174,6 +194,7 @@ pub(crate) fn drop_rig(state: &mut EditorState, app: &mut App, entity: Entity, p
 }
 
 fn set_skin(state: &mut EditorState, app: &mut App, entity: Entity, skin: Option<SpriteSkin2D>, label: &str) {
+    if state.selected == Some(entity) { state.skin2d.brush.cancel(); }
     if state.is_playing || app.world.get::<SpriteSkin2D>(entity).map(SerializedSpriteSkin2D::from) == skin.as_ref().map(SerializedSpriteSkin2D::from) { return; }
     let value = skin.as_ref().map(SerializedSpriteSkin2D::from);
     if state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetSpriteSkin2D { entity_bits: entity.to_bits(), value }] }).is_some() {
@@ -183,6 +204,7 @@ fn set_skin(state: &mut EditorState, app: &mut App, entity: Entity, skin: Option
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if brush::command(name, state, app) { return true; }
     if name == "ProjCreate_SpriteRig2D" { if !state.is_playing { create(state); } return true; }
     if name == "Fold_SpriteSkin2D" {
         if !state.canvas_fields_folded.remove(name) { state.canvas_fields_folded.insert("Fold_SpriteSkin2D"); }
@@ -318,10 +340,11 @@ pub(crate) fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool
     if state.focused_input != FocusedInput::InspectorCanvas || state.open_menu != OpenMenu::None { return false; }
     let Some(current) = state.numeric_field.as_deref() else { return false };
     let timeline = current.starts_with("Input_Tl2dBone");
-    if !timeline && Field::parse(current).is_none() { return false; }
+    let brush = current.starts_with("Input_Skin2dBrush");
+    if !timeline && !brush && Field::parse(current).is_none() { return false; }
     let next = {
         let fields = state.skin2d.tab_fields.borrow();
-        let fields: Vec<_> = fields.iter().filter(|(id, _)| id.starts_with("Input_Tl2dBone") == timeline).collect();
+        let fields: Vec<_> = fields.iter().filter(|(id, _)| id.starts_with("Input_Tl2dBone") == timeline && id.starts_with("Input_Skin2dBrush") == brush).collect();
         let Some(index) = fields.iter().position(|(id, _)| id == current) else { return false };
         fields[(index + if reverse { fields.len() - 1 } else { 1 }) % fields.len()].clone()
     };
@@ -333,7 +356,8 @@ pub(crate) fn tab(state: &mut EditorState, app: &mut App, reverse: bool) -> bool
             let delta = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
             state.insp_scroll = (state.insp_scroll + delta).max(0.0);
         }
-        asset_command(&next.0, state);
+        if brush { self::brush::command(&next.0, state, app); }
+        else { asset_command(&next.0, state); }
     }
     true
 }
@@ -375,6 +399,7 @@ impl Field {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, name: &str) -> bool {
+    if brush::commit_field(state, name) { return true; }
     let Some(field) = Field::parse(name) else { return false };
     let input = state.numeric_draft.trim().to_owned();
     if state.is_playing { return true; }

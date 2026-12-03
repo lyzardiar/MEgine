@@ -229,20 +229,7 @@ impl SpriteRig2DAsset {
             for slot in slots.iter_mut() {
                 slot.weight = (f64::from(slot.weight) / sum) as f32;
             }
-            // Close the f32 rounding remainder in the same slot order used by skinning.
-            if slots.iter().map(|slot| slot.weight).sum::<f32>() != 1.0
-                && let Some(last) = slots.iter().rposition(|slot| slot.weight > 0.0)
-            {
-                let mut prefix = 0.0;
-                for slot in &mut slots[..last] {
-                    slot.weight = slot.weight.min(1.0 - prefix);
-                    prefix += slot.weight;
-                }
-                slots[last].weight = 1.0 - prefix;
-            }
-            for slot in slots.iter_mut().filter(|slot| slot.weight == 0.0) {
-                *slot = BoneWeight2D::default();
-            }
+            vertex.canonicalize_influences();
         }
     }
 }
@@ -344,6 +331,25 @@ impl SpriteSkinMesh2D {
 }
 
 impl SkinVertex2D {
+
+    /// Close the f32 rounding remainder in the slot order used by skinning.
+    pub fn canonicalize_influences(&mut self) {
+        let slots = &mut self.influences;
+        if slots.iter().map(|slot| slot.weight).sum::<f32>() != 1.0
+            && let Some(last) = slots.iter().rposition(|slot| slot.weight > 0.0)
+        {
+            let mut prefix = 0.0;
+            for slot in &mut slots[..last] {
+                slot.weight = slot.weight.min(1.0 - prefix);
+                prefix += slot.weight;
+            }
+            slots[last].weight = 1.0 - prefix;
+        }
+        for slot in slots.iter_mut().filter(|slot| slot.weight == 0.0) {
+            *slot = BoneWeight2D::default();
+        }
+    }
+
     /// Resolve a validated vertex UV relative to its reference Sprite slice.
     pub fn local_uv(&self, reference_size_px: [u32; 2]) -> [f32; 2] {
         self.uv_norm.unwrap_or_else(|| [self.pos_px[0] / reference_size_px[0] as f32, self.pos_px[1] / reference_size_px[1] as f32])

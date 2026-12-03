@@ -160,6 +160,7 @@ impl EditorState {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
         self.lod_views = Default::default();
+        self.skin2d.brush.cancel();
         self.is_playing = true;
         self.is_paused = false;
         self.script_debug.play_changed(true);

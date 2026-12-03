@@ -10,6 +10,7 @@ mod sprite_asset;
 mod sprite_preview;
 mod wheel;
 mod window;
+mod weight_brush;
 mod camera_fly;
 #[path = "scene_2d_gizmo_input.rs"]
 pub(crate) mod scene_2d_gizmo_input;
@@ -82,6 +83,7 @@ pub struct EditorInputController {
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
     tile_brush_left_held: bool,
+    weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
 }
 
@@ -96,26 +98,17 @@ impl Default for EditorInputController {
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
             tile_brush_left_held: false,
+            weight_brush_left_held: false,
             tile_brush_has_pointer: false,
         }
     }
 }
 
 impl EditorInputController {
-    pub(crate) fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
-        self.tile_brush_has_pointer = false;
-        state.tile_brush.pointer_left();
-    }
-
-    pub(crate) fn sync_tile_brush_hover(&self, tree: &UiTree, state: &mut EditorState, app: &App) {
-        if self.tile_brush_has_pointer && self.active_drag.is_none() && !self.space_held {
-            tile_brush::sync_hover(state, app, tree, self.cursor_px);
-        }
-    }
-
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if self.move_weight_brush(tree, state, app) { return; }
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_camera_stack_2d::motion(state, self.cursor_px) || crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
         if crate::inspector_components::physics_3d::joint_tool::motion(state, app, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key()) || crate::physics_2d::joints_gizmo::motion(state, app, self.cursor_px, self.modifiers.shift_key()) { return; }
@@ -327,6 +320,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.weight_brush_button(button, btn_state, tree, state, app) { return; }
         if self.mask_softness_pointer(tree, button, btn_state, state, app) { return; }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::polygon_vertices::pointer_button(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }
@@ -980,9 +974,9 @@ impl EditorInputController {
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
 
-            "GizmoMoveBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
-            "GizmoRotBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
-            "GizmoScaleBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),
