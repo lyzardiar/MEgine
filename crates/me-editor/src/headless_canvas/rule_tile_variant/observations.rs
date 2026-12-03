@@ -6,7 +6,7 @@ use super::*;
 use me_asset::{AssetMeta, ImporterKind, RuleTileAsset, RuleTileVariantAsset, TileCollision};
 use me_base::AssetGuid;
 use me_ecs::tilemap::CellCoord;
-use me_ui::WidgetKind;
+use me_ui::{UiTree, WidgetKind};
 use me_render::sprite_assets::SpriteSampling;
 pub(super) use physics::PhysicsFrame;
 
@@ -24,6 +24,11 @@ pub(super) type Expect = ([i32; 2], Option<u32>, [u8; 4], TileCollision);
 
 impl Replay {
     pub(super) fn frame(&mut self, name: &str, expected: &[Expect], inspector: bool) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.frame_with_editor(name, expected, inspector, |_, _, _| {})
+    }
+
+    pub(super) fn frame_with_editor(&mut self, name: &str, expected: &[Expect], inspector: bool,
+        inspect: impl FnOnce(&mut Self, &UiTree, &image::RgbaImage)) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let generation = self.asset_revision();
         let probes: std::collections::BTreeSet<_> = [[-1, 0], [0, 0], [-1, 4], [0, 4], [4, 0], [32, 0], [33, 0]].into_iter()
             .chain(expected.iter().map(|(cell, ..)| *cell))
@@ -47,12 +52,16 @@ impl Replay {
             sample
         }).collect();
         let chunks = self.chunks();
-        let labels = if inspector {
-            self.driver.editor.capture(&self.driver.output.join(format!("{name}-editor.png")))?;
-            self.labels()
-        } else { Vec::new() };
+        let (labels, editor_hash) = if inspector {
+            let tree = self.driver.editor.tree();
+            let path = self.driver.output.join(format!("{name}-editor.png"));
+            let image = self.driver.editor.capture_tree(&tree, None, &path)?;
+            assert_eq!([image.width(), image.height()], WINDOW, "{name}: incorrect whole-window capture size");
+            inspect(self, &tree, &image);
+            (view_labels(&tree), Some(hash(&path)?))
+        } else { (Vec::new(), None) };
         assert_eq!(self.asset_revision(), generation, "{name}: Game and Editor captured different publication generations");
-        self.steps.push(json!({"checkpoint":name, "game_png":format!("{name}-game.png"), "editor_png":inspector.then(|| format!("{name}-editor.png")),
+        self.steps.push(json!({"checkpoint":name, "game_png":format!("{name}-game.png"), "editor_png":inspector.then(|| format!("{name}-editor.png")), "editor_blake3":editor_hash,
             "asset_index_generation":generation, "scene_history":self.driver.history(), "chunks":chunks,
             "collision_chunks":physics.receipt()["chunks"], "physics":physics.receipt(), "cells":cells, "inspector_labels":labels,
             "uploaded_chunks":stats.uploaded_chunks, "visible_chunks":stats.visible_chunks, "quads":stats.quads,
@@ -111,10 +120,7 @@ impl Replay {
     pub(super) fn physics_frame(&self) -> &PhysicsFrame { self.physics.as_ref().expect("capture a fixed-step observation first") }
 
     pub(super) fn labels(&mut self) -> Vec<(String, String)> {
-        self.driver.editor.tree().iter().filter_map(|(_, node)| match &node.kind {
-            WidgetKind::Label { text, .. } if node.name.starts_with("RuleTileVariant") || node.name.starts_with("SceneCell::") || text.contains("Scene Cell") => Some((node.name.clone(), text.clone())),
-            _ => None,
-        }).collect()
+        view_labels(&self.driver.editor.tree())
     }
 
     pub(super) fn attest_base(&mut self, ids: &[u32], asset_depth: [usize; 2]) -> VerifyResult {
@@ -140,6 +146,13 @@ impl Replay {
     pub(super) fn guid(&self, relative: &str, kind: ImporterKind) -> Result<AssetGuid, Box<dyn std::error::Error>> {
         self.driver.guid(relative, kind)
     }
+}
+
+pub(super) fn view_labels(tree: &UiTree) -> Vec<(String, String)> {
+    tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("RuleTileVariant") || node.name.starts_with("SceneCell::") || text.contains("Scene Cell") => Some((node.name.clone(), text.clone())),
+        _ => None,
+    }).collect()
 }
 
 pub(super) fn center([x, y]: [i32; 2]) -> [u32; 2] { [(160 + 16 * x) as u32, (96 - 16 * y) as u32] }
