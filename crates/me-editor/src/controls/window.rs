@@ -72,6 +72,7 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
+        crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }
         crate::polygon_vertices::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
