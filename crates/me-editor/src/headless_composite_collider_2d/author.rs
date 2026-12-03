@@ -1,5 +1,6 @@
 use super::{Probe, Result, asset, message, require};
 use super::input::CTRL;
+use super::shared::{GROUP_A, GROUP_B, SOURCE_A, SOURCE_B, GROUP_NAME, POINT_A, POINT_B};
 use crate::physics_2d::composite::{ADD, AUTHOR_OUTLINE, CHANGE, CLEAR, LOCATE, LOCATE_MEMBER, MEMBERS};
 use crate::physics_2d::composite_picker::{APPLY, OPTION};
 use me_ecs::LocalTransform;
@@ -9,14 +10,7 @@ use serde_json::json;
 use std::fs;
 use winit::keyboard::{KeyCode, ModifiersState};
 
-const GROUP_A: u64 = 101;
-const GROUP_B: u64 = 102;
-const SOURCE_A: u64 = 103;
-const SOURCE_B: u64 = 104;
 const SENSOR: u64 = 105;
-const GROUP_NAME: &str = "Assembly Group With A Deliberately Long Stable Reference";
-const POINT_A: [f32; 2] = [0.5, 0.0];
-const POINT_B: [f32; 2] = [3.5, 0.0];
 
 pub(super) fn fixture() -> String {
     format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "CO-07 authoring", physics_2d: (gravity: (0.0, 0.0)), entities: [

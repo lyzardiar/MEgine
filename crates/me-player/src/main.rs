@@ -25,6 +25,7 @@ mod platformer_capture;
 mod physics_joints_capture;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
+mod composite_collider_replay;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
 mod tilemap_capture;
@@ -444,6 +445,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = physics_3d_capture::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
+    }
+    if let Some(result) = composite_collider_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("CompositeColliderVerificationFailed", error));
     }
     if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
