@@ -43,7 +43,16 @@ crew-build -- python scripts/verify-canvas-rect-mask-softness.py --editor <Edito
 - Player 首次快检退出 1，`observe.rs` 的投影坐标闭包错误为 E0282。补充 `[f32; 2]` 参数类型后，Player 单包复查、定向 Debug 构建及三段式回放均退出 0。Editor 单包快检退出 0。
 - 修复提交 `ebd3249` 编译的 Debug Player 在 Vulkan 离屏输出 24 帧，报告 RGBA 与 PNG 逐样本精确一致。三段手势的裁剪框保持 `[40,32,104,80]`，柔化 X 从 0 改为 9，松手派发 1 次 `Child` 点击，0 次 Cancel。旧 RON 和 MSCENE44 文件都读回 `[9,0]`；ScrollRect 实测偏移 24、归一化 Y 0.5、1 次滚轮和 0 次点击。
 - 模板边 `(44,56)` 的 GPU stencil／CPU 命中均通过，孔 `(44,60)` 均拒绝。所抓模板帧的两个二值 PNG 逐字节相同。共用夹具的 18 个定向帧记录 13 次点击，点击序列和模板真值零差异。越界样本 `(320,56)` 由 Player 返回退出 1。
-- 该 Debug 版本的生产裁剪链尚未合入柔化接线，`(44,56)` 的实际颜色仍为 `[255,255,255,255]`，期望为 `[188,188,188,255]`。共用夹具定向的 72 项 RGBA 取样中有 42 项渐变差异，交父任务合流后复跑。
-- Player 烟测汇总 `player-smoke-summary.json` 的 SHA-256 为 `5fd8a61d12e210db9faf5d18d0c1623cc16fc4a1f4c2e60e05d5aba811b0241e`。Editor 运行第一次尝试被共享 target 的依赖输出路径缺失拦截，退出 101，日志 `editor-cache-error.log`。
+- `17a103f` 的 Editor Debug 烟测复跑退出 0，输出 28 帧，报告 RGBA 与 PNG 精确一致。两端共有的 24 帧在裁剪、投影、取样、模板及事件上零差异。Editor 透视定向夹具的 `(167,89)` 反投影得到 `u≈3.840004`，三次点击的子按钮命中顺序为命中／穿透／命中。Editor 越界样本和缺帧清单各退出 1。
+- 两次 Debug 构建的生产裁剪链均尚未合入 `9b81e2d` 的柔化接线。`(44,56)` 的实际颜色为 `[255,255,255,255]`，期望 `[188,188,188,255]`。共用夹具定向取样有 Player 42／72、Editor 46／84 项渐变差异。父任务合流后用相同回放复跑，待同提交 Release 候选验证渐变和历史基准。
+- `player-smoke-summary.json` 的 SHA-256 为 `5fd8a61d12e210db9faf5d18d0c1623cc16fc4a1f4c2e60e05d5aba811b0241e`，`editor-smoke-summary.json` 为 `da3ad4865fc32cf6a9630d5ad17fe6f856e6177de016c95628e53f403929f190`。Editor 首轮运行编译遇到共享 target 的依赖输出路径缺失，退出 101，日志 `editor-cache-error.log`。复跑日志为 `editor.log`，负例日志为 `editor-bad-sample.log`、`editor-missing-frame.log`。
 - MS-06 Inspector 作者事务复用 [task_b65fc31b 记录](task_b65fc31b.md) 的 61 条作者观测和报告指纹。候选需补齐完整作者像素回放与双端 Release 矩阵。
-- 本地快速取证目录为 `tmp/docs-artifacts/canvas-rect-mask-softness/subtask_17a6073e/`。
+- 原始产物、定向夹具和复跑助手保留在主工作区 `tmp/docs-artifacts/canvas-rect-mask-softness/subtask_17a6073e/`。下列命令复现三段手势、模板和旧档的快速取证。
+
+```powershell
+$proof = 'tmp/docs-artifacts/canvas-rect-mask-softness/subtask_17a6073e'
+cargo run --locked --offline -q -p me-editor --bin me-editor --message-format=short -- --nographics --verify-canvas-rect-mask-softness "$proof/editor" --manifest "$proof/softness-fixtures/manifest.json"
+cargo run --locked --offline -q -p me-player --bin me-player --message-format=short -- --project "$proof/softness-fixtures/project" --scene assets/scenes/Held.mscene.ron --width 320 --height 180 --headless-capture "$proof/player/held-edit/frame.png" --canvas-event-script "$proof/softness-fixtures/held-edit.ron" --canvas-rect-mask-softness-report "$proof/player/held-edit/frame.json"
+python -B "$proof/run-extra.py" editor <同一次构建的 Editor.exe>
+python -B "$proof/run-extra.py" player <同一次构建的 Player.exe>
+```
