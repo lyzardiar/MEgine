@@ -11,7 +11,18 @@
 - `python -B scripts/check-canvas-rect-mask-softness-fixtures.py` 退出 0。34 个用例、156 帧、458 个 RGBA 取样、47 个 sidecar、两份 MSCENE44 指纹通过。manifest SHA-256 `7a8845899412af413643f95b3af9d5ad4990dea1e5c94992a60cad3cf5e1a913`。
 - `python -B scripts/test-verify-canvas-rect-mask-softness.py -q` 退出 0，14 项通过。子单已通过的生产桥接层 Vulkan／输入探针为 7 项，历史场景加载 1 项，日志指纹见子单记录。
 - 使用实现前冻结候选 `4e0b94ba5498ae9989ae8f7fb844c3d146deb871` 的同角色宿主，各采集 17 帧 MS-01 基准，双端各 65 个硬色取样精确命中。Editor 使用当时的 AspectRatioProbe 生产 Game 离屏与同序输入，Player 使用当时的生产离屏和对应 Canvas 输入前缀。采集命令和文件指纹在 `tmp/docs-artifacts/canvas-rect-mask-softness/softness-baseline/baseline.json`，SHA-256 `f39991d4f806ba2b54694aa34ea6f9e0fe663197632426788fcd5192b5590024`。
-- 当前集成分支 Debug 双端定向构建使用 `cargo build --locked --offline -p me-editor -p me-player --bins --message-format=short`。本轮证据目录为 `tmp/docs-artifacts/canvas-rect-mask-softness/task_933f7cf1/`。
+- 初次 Debug 双端定向构建 `cargo build --locked --offline -p me-editor -p me-player --bins --message-format=short` 退出 101。构建读取到缺少新模块的 `me-ui-bridge` 依赖元数据，以及已不存在的 `me-ui`、`me-anim` 等 rlib 路径。模块声明已在相同源码树中核对。初次日志 `native-build-cache-error.log` SHA-256 `2125a749d39ead8c2dd67d3dda230d87df903f22fb9083bf989630c343be223b`。
+- 集成代码 `976ab169df92eafe0e1102f2ce11bf67cedd1441` 使用 `cargo build --locked --offline --config profile.dev.debug=1 -p me-editor -p me-player --bins --message-format=short` 复跑，退出 0，复用共享 `target/`。日志 `native-build.log` SHA-256 `2af987b9ec96126ed3fb1fce7d4482683c434e31a2dc10773d18908a9af753ae`。
+- 使用该批 Debug 二进制运行下方的正式驱动，退出 0，35 次宿主调用全部退出 0。Editor／Player 各通过 156 帧、458 处 RGBA 取样。同角色 17 个历史帧的最大 RGBA 通道差均为 0，模板前后 GPU stencil 与 CPU 二值图最大差为 0。两端旋转角点值为 137，Overlay 2× 为 183，透视 WorldSpace 为 184。柔化期间捕获释放为一次点击、零次取消。滚轮偏移 24、归一化 Y 为 0.5、零次点击。旧非零 RON／MSCENE44 读得 `[9,0]`，半衰减值均为 188。
+- 原始产物已同步到主工作区 `tmp/docs-artifacts/canvas-rect-mask-softness/task_933f7cf1/`。完整驱动报告为 `softness-hosts/run-29zyfftp/report.json`，SHA-256 `b9e7c835e886c5492be40c7be9ec1b4405a0a85cd3245164fbe9388d0f7a7b31`。报告内含双端二进制、输入文件、采样和命令。复制用于运行 Debug 验收的临时可执行文件已清理。
+- 子单发现的 WorldSpace 正交右边界精度问题已在实现前冻结 Player 和本次 Debug Player 上复现。对 `world-x.mscene.ron` 在 `(104.0,56.0)` 按下并松手，两个进程均退出 0，各派发一次 `Child` 点击。规格内的标准左边界与右侧半像素外检查均通过。输入、日志及离屏帧见 `world-right-baseline/`。
+
+```powershell
+$proof = "tmp/docs-artifacts/canvas-rect-mask-softness/task_933f7cf1"
+$editor = Join-Path $env:CARGO_TARGET_DIR "debug/me-editor.exe"
+$player = Join-Path $env:CARGO_TARGET_DIR "debug/me-player.exe"
+crew-build -- python -B scripts/verify-canvas-rect-mask-softness.py --editor $editor --player $player --candidate 976ab169df92eafe0e1102f2ce11bf67cedd1441 --output $proof
+```
 
 ## 候选交接
 
