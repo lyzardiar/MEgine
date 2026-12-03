@@ -61,12 +61,23 @@ impl TestScene {
 }
 
 struct TestAdapter;
+#[derive(Component)]
+struct RetunePriority { slot: u32, value: i32 }
+
 impl ScriptHostAdapter for TestAdapter {
     fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { Some(world.get::<TestScene>(entity)?.name) }
     fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> { Some(world.get::<TestScene>(entity)?.stable) }
     fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { Some(&world.get::<TestScene>(entity)?.text) }
     fn get_sprite_order(&self, world: &World, entity: Entity) -> Option<i32> { Some(world.get::<TestScene>(entity)?.order) }
     fn set_text(&self, world: &mut World, entity: Entity, value: String) {
+        if let Some(retune) = world.get::<RetunePriority>(entity) {
+            let (id, priority) = (retune.slot, retune.value);
+            if let Some(mut scripts) = world.get_mut::<ScriptComponents>(entity)
+                && let Some(slot) = scripts.slots.iter_mut().find(|slot| slot.slot_id == id)
+            {
+                slot.execution_priority = priority;
+            }
+        }
         if let Some(mut scene) = world.get_mut::<TestScene>(entity) { scene.text = value; }
     }
     fn set_sprite_order(&self, world: &mut World, entity: Entity, value: i32) {
@@ -89,6 +100,39 @@ fn app() -> App {
 fn logs(world: &mut World) -> Vec<ScriptLog> { world.non_send_mut::<ScriptHost>().drain_logs() }
 
 fn trace(world: &mut World) -> Vec<String> { logs(world).into_iter().map(|entry| entry.message).collect() }
+
+#[test]
+fn script_priority_changes_from_a_host_write_take_effect_at_the_next_phase() {
+    let project = Project::new();
+    project.write("assets/order.js", r#"
+        export default {
+            onAwake(ctx) { ctx.log.info("A" + ctx.slotId); },
+            onStart(ctx) { ctx.log.info("S" + ctx.slotId); },
+            onFixedUpdate(ctx) {
+                ctx.log.info("F" + ctx.slotId);
+                if (ctx.slotId === 41) ctx.setText("change slot 25");
+            },
+            onUpdate(ctx) { ctx.log.info("U" + ctx.slotId); },
+        };
+    "#);
+    let mut app = app();
+    let actor = app.world.spawn((HierarchyOrder(0), TestScene::new("priority", 501), LocalTransform::IDENTITY,
+        RetunePriority { slot: 25, value: i32::MIN }, ScriptComponents::from_slots(vec![
+            slot(41, "assets/order.js"), slot(7, "assets/order.js"), slot(25, "assets/order.js"),
+        ], 51))).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    assert_eq!(trace(&mut app.world), ["A41", "A7", "A25"]);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["S41", "F41", "S7", "F7", "S25", "F25", "U25", "U41", "U7"]);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["F25", "F41", "F7", "U25", "U41", "U7"]);
+    let host = app.world.non_send::<ScriptHost>();
+    for id in [41, 7, 25] {
+        let status = host.slot_status(actor, id).unwrap();
+        assert!(status.awake_called && status.start_called && status.currently_enabled && status.fault.is_none());
+        assert_eq!(status.generation, 0);
+    }
+}
 
 #[test]
 fn hierarchy_slot_order_activation_rebind_and_fresh_restart() {

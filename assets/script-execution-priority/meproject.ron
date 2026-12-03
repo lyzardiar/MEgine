@@ -1,0 +1,7 @@
+(
+    name: "Script Execution Priority",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/script-execution-priority/scenes/Main.mscene.ron",
+    script_entry: "assets/script-execution-priority/Scripts/Batch.js",
+)
