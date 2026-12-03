@@ -113,10 +113,12 @@ impl EditorInputController {
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
         if pressed && crate::sprite_importer::normal_map::picker_key(state, code, text, ctrl, alt) { return; }
+        if pressed && let Some(code) = code && crate::rule_tile_variant::picker_key(code, state, app) { return; }
         if pressed && state.rule_tile.create.is_some() && let Some(code) = code {
             if !crate::rule_tile_actions::key(code, ctrl, state, app) && !ctrl && !alt && let Some(text) = text { push_text(state, text); }
             return;
         }
+        if pressed && !alt && let Some(code) = code && crate::rule_tile_variant::key(code, ctrl || modifiers.super_key, shift, state, app) { return; }
         if pressed && !ctrl && !alt && crate::inspector_components::physics_3d::joint_picker_key(code, text, shift, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_components::physics_3d::popup_key(code, shift, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::tile_inspector_actions::input::key(code, ctrl, shift, state, app) { return; }

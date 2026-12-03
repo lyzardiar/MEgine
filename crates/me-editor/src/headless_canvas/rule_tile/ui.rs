@@ -8,9 +8,9 @@ use me_ui::{SplitAxis, UiTree, WidgetKind};
 use winit::event::MouseButton;
 
 impl Replay {
-    fn rect(&mut self, id: &str) -> UiRect { rect(&self.editor.tree(), id) }
+    pub(in crate::headless_canvas) fn rect(&mut self, id: &str) -> UiRect { rect(&self.editor.tree(), id) }
 
-    pub(super) fn has(&mut self, id: &str) -> bool { find_named_rect(&self.editor.tree(), id).is_some() }
+    pub(in crate::headless_canvas) fn has(&mut self, id: &str) -> bool { find_named_rect(&self.editor.tree(), id).is_some() }
 
     pub(super) fn click(&mut self, id: &str) {
         let point = midpoint(self.rect(id));
@@ -32,7 +32,7 @@ impl Replay {
         }
     }
 
-    pub(super) fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+    pub(in crate::headless_canvas) fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
         let _ = self.editor.tree();
         let editor = &mut self.editor;
         editor.controls.modifiers = modifiers;
@@ -44,11 +44,11 @@ impl Replay {
         editor.app.tick_edit_only();
     }
 
-    fn text(&mut self, text: &str) {
+    pub(in crate::headless_canvas) fn text(&mut self, text: &str) {
         self.editor.controls.handle_ime_commit(text, &mut self.editor.state);
     }
 
-    fn panel(&mut self, id: &str) {
+    pub(in crate::headless_canvas) fn panel(&mut self, id: &str) {
         self.click("Menu_Window");
         self.click("MenuSub_win-panels");
         self.click(id);
@@ -63,22 +63,25 @@ impl Replay {
         assert_eq!(self.editor.state.selected_asset.as_deref(), Some(path.as_path()));
     }
 
-    fn project_item(&self, path: &Path) -> String {
+    pub(in crate::headless_canvas) fn project_item(&self, path: &Path) -> String {
         let index = self.editor.state.project_items().iter().position(|entry| entry.path == path).expect("asset displayed in Project");
         format!("ProjItem_{index}")
     }
 
     pub(super) fn cell_point(&mut self, x: i32, y: i32) -> [f32; 2] {
+        self.scene_point(Vec3::new(x as f32 + 0.5, y as f32 + 0.5, 0.0))
+    }
+
+    pub(in crate::headless_canvas) fn scene_point(&mut self, world: Vec3) -> [f32; 2] {
         let slot = self.rect("scene_view");
         let camera = self.editor.state.build_scene_camera(slot.width.round().max(64.0) / slot.height.round().max(64.0));
-        let world = Vec3::new(x as f32 + 0.5, y as f32 + 0.5, 0.0);
         let clip = camera.proj * camera.view * world.extend(1.0);
         let point = [slot.x + (1.0 + clip.x / clip.w) * slot.width * 0.5, slot.y + (1.0 - clip.y / clip.w) * slot.height * 0.5];
-        assert_eq!(hover_name(&self.editor.tree(), point[0], point[1]), "scene_view", "cell ({x},{y}) outside Scene");
+        assert_eq!(hover_name(&self.editor.tree(), point[0], point[1]), "scene_view", "world point {world:?} outside Scene");
         point
     }
 
-    fn palette_target(&mut self) -> me_ecs::Entity {
+    pub(in crate::headless_canvas) fn palette_target(&mut self) -> me_ecs::Entity {
         self.panel("Win_TilePalette");
         let target = self.editor.entity("WallLayer");
         self.click("TilePaletteTarget");
@@ -87,7 +90,7 @@ impl Replay {
         target
     }
 
-    fn guid(&self, path: &str, kind: ImporterKind) -> Result<AssetGuid, Box<dyn std::error::Error>> {
+    pub(in crate::headless_canvas) fn guid(&self, path: &str, kind: ImporterKind) -> Result<AssetGuid, Box<dyn std::error::Error>> {
         Ok(AssetMeta::read(&self.root().join(path), path, kind)?.guid)
     }
 
@@ -387,7 +390,7 @@ impl Replay {
         Ok(())
     }
 
-    fn narrow(&mut self, id: &str) -> Result<UiRect, Box<dyn std::error::Error>> {
+    pub(in crate::headless_canvas) fn narrow(&mut self, id: &str) -> Result<UiRect, Box<dyn std::error::Error>> {
         let pane = self.rect(id);
         let split = self.editor.state.dock_split_rects.borrow().iter().rev().find_map(|(path, axis, bounds)| {
             if *axis != SplitAxis::Horizontal || pane.y < bounds.y || pane.y + pane.height > bounds.y + bounds.height + 1.0 { return None; }

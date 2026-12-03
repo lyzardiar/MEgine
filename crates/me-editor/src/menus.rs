@@ -76,6 +76,9 @@ pub fn attach_active_popover(
         }
         OpenMenu::CanvasPicker if state.canvas_picker.as_deref() == Some(crate::inspector_camera_follow_2d::MENU) =>
             (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
+        OpenMenu::CanvasPicker if crate::rule_tile_variant::picker_open(state) => {
+            (state.canvas_picker.as_deref().unwrap_or(""), crate::rule_tile_variant::visible_entries(state, [win_w, win_h]))
+        }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
             if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
