@@ -4,7 +4,8 @@ use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadInstance, QuadMaterial
 use super::normal::NormalPages;
 use crate::quad_batch::{quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangleInstance;
-use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind, OrderedQuadSource};
+use crate::draw_truncate::OrderedQuadDebugSource;
+use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind};
 use bytemuck::Pod;
 use std::sync::Arc;
 
@@ -184,7 +185,7 @@ fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &m
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-    normals: NormalPages<'_>, vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
+    normals: NormalPages<'_>, vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadDebugSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
     observer: &mut Option<&mut dyn OrderedDrawObserver>,
 ) -> bool {
     let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
@@ -236,7 +237,7 @@ struct QuadContribution {
     start: u32,
     starts_quad: bool,
     kind: OrderedQuadKind,
-    source: Option<OrderedQuadSource>,
+    source: Option<OrderedQuadDebugSource>,
     lightmap_slice: Option<u8>,
 }
 
@@ -244,13 +245,13 @@ impl QuadContribution {
     fn report(&self, draw: &mut OrderedDrawInfo, end: u32) {
         let stats_kind = if self.kind == OrderedQuadKind::Trail { OrderedQuadKind::Solid } else { self.kind };
         draw.quads_by_kind[stats_kind as usize] += 1;
-        if let Some(source) = self.source {
-            if let Some(last) = draw.sources.last_mut()
+        if let Some(OrderedQuadDebugSource { quad: source, particle_2d }) = self.source {
+            if particle_2d.is_none() && let Some(last) = draw.sources.last_mut() && last.particle_2d.is_none()
                 && last.source == source && last.kind == self.kind && last.instances.end == self.start && last.lightmap_slice == self.lightmap_slice
             {
                 last.instances.end = end;
             } else {
-                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source, lightmap_slice: self.lightmap_slice });
+                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source, particle_2d, lightmap_slice: self.lightmap_slice });
             }
         }
     }
