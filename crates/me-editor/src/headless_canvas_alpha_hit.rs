@@ -20,11 +20,12 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
         let job_args = args.to_vec();
         std::thread::Builder::new().name("canvas-alpha-editor".into()).stack_size(8 * 1024 * 1024).spawn(move || {
             replay::run_report("editor", &output, &job_args, |output, report| {
-                let source = replay::parse_project(&job_args, FLAG)?.unwrap_or_else(|| PathBuf::from(replay::EDITOR_PROJECT));
+                let (project, case) = replay::parse_args(&job_args, FLAG)?;
+                let source = project.unwrap_or_else(|| PathBuf::from(replay::EDITOR_PROJECT));
                 let source = source.canonicalize().map_err(|error| format!("open Alpha fixture {}: {error}", source.display()))?;
                 if output.starts_with(&source) { return Err("report directory must be outside the fixture project".into()); }
                 let mut device = None;
-                replay::replay(&source, &source, output, report, |root, scenario| {
+                replay::replay(&source, &source, output, report, case, |root, scenario| {
                     if device.is_none() {
                         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
                         let compositor = EditorCompositor::new(Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb);

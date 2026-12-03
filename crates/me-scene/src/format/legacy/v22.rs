@@ -58,7 +58,7 @@ impl Default for FillV22 {
     fn default() -> Self { Self { method: FillMethodV22::Radial360, origin: 0, amount: 1.0, clockwise: true } }
 }
 
-/// Frozen Canvas Image layout shared by the fill-era archives through MSCENE44.
+/// Frozen Canvas Image layout shared by the fill-era archives through MSCENE46.
 #[derive(Archive, Deserialize, rkyv::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct ImageV22 {
@@ -73,6 +73,12 @@ pub(super) struct ImageV22 {
     raycast_target: bool,
     #[cfg_attr(test, serde(default))]
     fill: FillV22,
+}
+
+#[cfg(test)]
+pub(super) fn alpha_fixture_image() -> ImageV22 {
+    ImageV22 { sprite_guid: None, sprite_path: "assets/old-image.png".into(), sprite_slice_id: 3, draw_mode: DrawModeV22::Sliced,
+        color: [1.0; 4], preserve_aspect: false, corner_radius: 2.0, clip_children: false, raycast_target: true, fill: FillV22::default() }
 }
 
 impl From<ImageV22> for UiImage {

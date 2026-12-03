@@ -53,6 +53,9 @@ pub struct ScriptSlot {
     pub slot_id: u32,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Lower values dispatch first in fixed and frame updates.
+    #[serde(default)]
+    pub execution_priority: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_guid: Option<AssetGuid>,
     #[serde(default)]
@@ -63,7 +66,7 @@ pub struct ScriptSlot {
 
 impl Default for ScriptSlot {
     fn default() -> Self {
-        Self { slot_id: 0, enabled: true, script_guid: None, script_path: String::new(), fields: Vec::new() }
+        Self { slot_id: 0, enabled: true, execution_priority: 0, script_guid: None, script_path: String::new(), fields: Vec::new() }
     }
 }
 

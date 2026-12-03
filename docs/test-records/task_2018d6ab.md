@@ -6,7 +6,7 @@
 
 | 路径 | 行为 |
 | --- | --- |
-| `crates/me-scene/src/canvas.rs`、`crates/me-scene/src/format/`、`crates/me-scene/src/prefab_diff/` | `Option<f32>` 阈值、MSCENE44 冻结迁移、MSCENE45 写入和 Prefab 单键覆盖。旧档缺字段使用矩形。 |
+| `crates/me-scene/src/canvas.rs`、`crates/me-scene/src/format/`、`crates/me-scene/src/prefab_diff/` | `Option<f32>` 阈值、MSCENE44～46 冻结迁移、MSCENE47 写入和 Prefab 单键覆盖。旧档缺字段使用矩形。 |
 | `crates/me-render/src/sprite_assets.rs`、`crates/me-ui/src/image_mask.rs`、`crates/me-ui-bridge/src/canvas_mask.rs` | 共享源 Alpha 快照以源导入滤波求值。优先使用等价 Cook 页，缺页或页布局不兼容时回退源图。 |
 | `crates/me-ui-bridge/src/canvas_image_alpha_hit.rs`、`crates/me-ui-bridge/src/canvas_input.rs`、`crates/me-ui-bridge/src/canvas_nodes.rs` | 复用绘制分区，在裁剪链通过后单独过滤图像贡献。Alpha 等于阈值时命中，纯透明穿透。采样变化刷新按压外观并保留捕获，失靶松手零点击。 |
 | `crates/me-editor/src/inspector_image_fill/`、`crates/me-editor/src/inspector_image_fill_actions/`、`crates/me-editor/src/inspector_prefab.rs` | 200 px Hit Shape 和 Alpha Threshold、缺图提示、锁定与编辑事务。 |
@@ -27,8 +27,6 @@
 
 ## 候选交接
 
-集成增量 `cargo test -q -p me-ui-bridge --lib alpha -- --test-threads=1`、`cargo check -p me-player --message-format=short` 和 `crew-build -- me-cli cook <私有夹具副本>` 已进入共享队列。队列状态以本次候选实际退出码为准。Cook 日志位于 `tmp/docs-artifacts/canvas-image-alpha-hit/task_2018d6ab/cook.log`。共享 Debug 二进制的入口旗标检查未命中新入口，因此使用冻结的同提交二进制读取正式回执。
-
 按同一集成候选运行下列命令。`me-editor`、`me-player`、`me-cli` 均解析到冻结候选，`$cook` 使用新的私有输出目录。Editor 保存重开后产出的场景替换 Cook 输入的 RON，保留该场景的原 `.meta`。
 
 ```powershell
@@ -46,3 +44,11 @@ me-player --nographics --project $cook --canvas-image-alpha-hit-report "$evidenc
 ```
 
 `task_3291335a` 汇总 AH-01～07、两个图集实际页布局、两端报告与二进制／Cook 指纹，继续 Image Mask、Image Fill 和捕获跨包回归。`task_afa97b4f` 消费同一候选做 AH-05／07 的离屏视觉走查。子单的旧 Debug Editor 曾完成 AH-01 的 90 步及 AH-07 恢复场景的 10 步，随后遭遇 wgpu OOM。候选已经复用 Editor Compositor 并在两端场景切换前等待 GPU 工作完成，完整双端仍需以新产物判定。历史复现见 [双端回执](subtask_7f72c5ac.md)，200 px 的实测与焦点修复见 [作者回执](subtask_835bc6c6.md)。
+
+## 返工合入与旧版归档证据
+
+`git merge -X ignore-cr-at-eol rewrite/v2` 合入 QuickJS 执行优先级后出现 17 处冲突。保留主干旧槽及刚体版本转换、RectMask 作者入口、文本溢出与输入跟踪，再接入 Alpha 生产入口。QuickJS 的旧 RON 用例固定使用未写入优先级的 45 版。`MSCENE46` 的 70 个实体字段、5 个场景字段、4 个 Prefab 链接字段、2 个 Prefab 来源字段和跳过归档属性已逐项对照主线 `15ed2ed`，新写入使用 `MSCENE47`。
+
+- `crates/me-scene/src/format/fixtures/image_alpha_hit_v44.{bin,ron}` 是原始 44 版写入产物。`image_alpha_hit_v45.{bin,ron}` 来自旧 Debug Editor 的 `--nographics --verify-canvas-rect-mask-softness-authoring <目录> --authoring-only`。旧程序在保存后因仍断言基准归档头退出 1。保存产物头确认为 `MSCENE45`，BIN SHA-256 为 `e6261e151d71dabbc6e28958850835038424025ad2291211f2d4d6b5719cfdf1`，原始输出位于 `rework-old-writer-v45/`，退出码和 stderr 位于相邻文件。新版读取测试核对 RON／BIN、图像矩形默认及软边值。
+- `crates/me-scene/src/format/legacy/v45.rs` 的冻布局写入测试覆盖旧槽优先级归零、插值、软边和图像。`v46.rs` 的冻布局写入测试覆盖非零正负脚本优先级、插值、软边、带覆盖键的 Prefab 链接和缺字段图像。新 RON、BIN、Prefab 和 Cook 物化测试继续覆盖 `None` 与具体阈值。
+- 两端可附 `--canvas-image-alpha-hit-case AH-02` 单独生成该用例报告，也可替换为 `AH-04`、`AH-06` 或 `AH-07`。完整矩阵使用上节原命令。历史 OOM 报告 SHA-256 `66bb55fd2f43b94b7af440a92bf2b012675b49c278d6ca626cfc2c812c651c15`，旧焦点失败报告 BLAKE3 `1b52e93a2b87385bde42307b5ed577aa2cd89b1ea1e38108d08731c46faa4cd2`，原回执路径保持在对应子单记录。返工证据统一存放于 `tmp/docs-artifacts/canvas-image-alpha-hit/task_2018d6ab/`。

@@ -19,16 +19,21 @@ pub fn path_after(args: &[OsString], index: usize) -> Option<PathBuf> {
     args.get(index + 1).filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with('-')).map(PathBuf::from)
 }
 
-pub fn parse_project(args: &[OsString], flag: &str) -> ReplayResult<Option<PathBuf>> {
+pub fn parse_args<'a>(args: &'a [OsString], flag: &str) -> ReplayResult<(Option<PathBuf>, Option<&'a str>)> {
     let mut nographics = false;
     let mut report = false;
     let mut project = None;
+    let mut case = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].to_str() {
             Some("--nographics") if !nographics => nographics = true,
             Some("--project") if project.is_none() => {
                 project = Some(path_after(args, index).ok_or("missing --project path")?);
+                index += 1;
+            }
+            Some("--canvas-image-alpha-hit-case") if case.is_none() => {
+                case = Some(args.get(index + 1).and_then(|arg| arg.to_str()).ok_or("missing Alpha case ID")?);
                 index += 1;
             }
             Some(value) if value == flag && !report => {
@@ -41,7 +46,7 @@ pub fn parse_project(args: &[OsString], flag: &str) -> ReplayResult<Option<PathB
         index += 1;
     }
     if !nographics { return Err(format!("{flag} requires --nographics").into()); }
-    Ok(project)
+    Ok((project, case))
 }
 
 pub trait Host: Sized {
@@ -99,12 +104,13 @@ pub struct Report {
     pub errors: Vec<String>,
 }
 
-pub fn replay<H: Host>(fixture_root: &Path, project: &Path, output: &Path, report: &mut Report,
+pub fn replay<H: Host>(fixture_root: &Path, project: &Path, output: &Path, report: &mut Report, selected_case: Option<&str>,
     mut open: impl FnMut(&Path, &Scenario) -> ReplayResult<H>) -> ReplayResult
 {
     let (fixture, metadata) = Fixture::load(fixture_root)?;
     report.fixture = metadata;
-    for case in fixture.cases {
+    if let Some(id) = selected_case && !fixture.cases.iter().any(|case| case.id == id) { return Err(format!("unknown Alpha fixture case {id}").into()); }
+    for case in fixture.cases.into_iter().filter(|case| selected_case.is_none_or(|id| case.id == id)) {
         let (events, truth, hashes) = case.load(fixture_root)?;
         let mut scenarios = Vec::new();
         for scenario in case.scenarios {

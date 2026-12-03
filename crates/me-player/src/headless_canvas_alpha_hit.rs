@@ -18,11 +18,12 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
         let job_args = args.to_vec();
         std::thread::Builder::new().name("canvas-alpha-player".into()).stack_size(8 * 1024 * 1024).spawn(move || {
             replay::run_report("player", &output, &job_args, |output, report| {
-                let project = replay::parse_project(&job_args, FLAG)?.ok_or("Player Alpha replay requires --project <shared Cook>")?.canonicalize()?;
+                let (project, case) = replay::parse_args(&job_args, FLAG)?;
+                let project = project.ok_or("Player Alpha replay requires --project <shared Cook>")?.canonicalize()?;
                 if output.starts_with(&project) { return Err("report directory must be outside the shared Cook".into()); }
                 let fixture = if project.join("manifest.json").is_file() { project.clone() } else { PathBuf::from(replay::EDITOR_PROJECT).canonicalize()? };
                 let mut gpu = None;
-                replay::replay(&fixture, &project, output, report, |root, scenario| {
+                replay::replay(&fixture, &project, output, report, case, |root, scenario| {
                     let gpu = match &gpu { Some(gpu) => Arc::clone(gpu), None => {
                         let device = GpuDevice::new_headless(GpuDeviceConfig::default())?;
                         gpu = Some(Arc::clone(&device));

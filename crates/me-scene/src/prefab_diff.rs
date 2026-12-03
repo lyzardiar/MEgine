@@ -45,6 +45,11 @@ impl serde::ser::Error for PrefabDiffError {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PrefabFieldId(String);
 
+/// Distinguishes serialized slot identity metadata from user-facing override keys.
+pub fn is_script_slot_identity_marker(key: &str) -> bool {
+    key.strip_suffix(".@inherited").is_some_and(|key| matches!(slots::script_path(key), Some((_, slots::ScriptField::Slot))))
+}
+
 impl PrefabFieldId {
     pub fn as_str(&self) -> &str { &self.0 }
 
@@ -301,10 +306,14 @@ fn compare_fields(before: &EntityRecord, after: &EntityRecord, root: bool) -> Re
         }
     }
     for id in slots::script_slots(before, after) {
-        let (left, right) = (before.scripts.iter().any(|slot| slot.slot_id == id), after.scripts.iter().any(|slot| slot.slot_id == id));
-        if let Some(kind) = present_diff(left, right) {
+        let left = before.scripts.iter().find(|slot| slot.slot_id == id);
+        let right = after.scripts.iter().find(|slot| slot.slot_id == id);
+        if let Some(kind) = present_diff(left.is_some(), right.is_some()) {
             result.push(field_diff(&format!("scripts.{id}"), kind, root));
-        } else if left {
+        } else if let (Some(left), Some(right)) = (left, right) {
+            if left.execution_priority != right.execution_priority {
+                result.push(field_diff(&format!("scripts.{id}"), PrefabDifferenceKind::Field, root));
+            }
             for key in slots::script_fields(before, after, id) {
                 if read_raw(before, &key)? != read_raw(after, &key)? { result.push(field_diff(&key, PrefabDifferenceKind::Field, root)); }
             }
@@ -365,7 +374,18 @@ pub fn track_prefab_edits(before: &EntityRecord, after: &EntityRecord, source: O
             if matches!(difference.kind, PrefabDifferenceKind::AddedComponent | PrefabDifferenceKind::RemovedComponent) {
                 clear_component_fields(&mut keys, key);
             }
-            if source.is_none() || remaining.contains(&difference.field) { keys.insert(key.into()); } else { keys.remove(key); }
+            if source.is_none() || remaining.contains(&difference.field) {
+                if keys.insert(key.into()) && matches!(difference.kind, PrefabDifferenceKind::Field)
+                    && matches!(slots::script_path(key), Some((_, slots::ScriptField::Slot)))
+                {
+                    keys.insert(slots::inherited_slot_marker(key));
+                }
+            } else {
+                keys.remove(key);
+                if matches!(slots::script_path(key), Some((_, slots::ScriptField::Slot))) {
+                    keys.remove(&slots::inherited_slot_marker(key));
+                }
+            }
         }
     }
     Ok(PrefabEditResult { has_effective_change: !changed.is_empty(), overridden_fields: keys })

@@ -24,15 +24,21 @@ fn row(scene: &SceneAsset, id: u64) -> &EntityRecord {
 fn image(scene: &SceneAsset, id: u64) -> &UiImage { row(scene, id).ui_image.as_ref().unwrap() }
 
 #[test]
-fn image_alpha_reads_frozen_mscene44_and_legacy_prefab_records() {
-    // Original MSCENE44 writer output from task_b65fc31b's RectMask2D authoring replay.
-    assert!(LEGACY_BIN.starts_with(b"MSCENE44"));
-    let scene = decode_scene_bin(LEGACY_BIN).unwrap();
-    assert_eq!(scene, decode_scene_ron(LEGACY_RON).unwrap());
-    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(image(&scene, IMAGE).alpha_hit_threshold, None);
-    assert_eq!(row(&scene, 30).ui_rect_mask_2d.as_ref().unwrap().softness, [9, 0]);
-    assert!(row(&scene, 10).ui_image.is_none());
+fn image_alpha_reads_prior_writer_archives_and_legacy_prefab_records() {
+    // Both witnesses come from their version's production RectMask2D authoring replay.
+    for (bin, ron, magic, softness) in [
+        (LEGACY_BIN, LEGACY_RON, b"MSCENE44", [9, 0]),
+        (include_bytes!("fixtures/image_alpha_hit_v45.bin").as_slice(), include_str!("fixtures/image_alpha_hit_v45.ron"), b"MSCENE45", [15, 9]),
+    ] {
+        assert!(bin.starts_with(magic));
+        let scene = decode_scene_bin(bin).unwrap();
+        assert_eq!(scene, decode_scene_ron(ron).unwrap());
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        assert_eq!(image(&scene, IMAGE).alpha_hit_threshold, None);
+        assert!(image(&scene, IMAGE).raycast_target);
+        assert_eq!(row(&scene, 30).ui_rect_mask_2d.as_ref().unwrap().softness, softness);
+        assert!(row(&scene, 10).ui_image.is_none());
+    }
 
     let prefab = ron::from_str(include_str!("../../../../assets/prefab-instance-overrides/Prefabs/LegacyV4Unit.prefab.ron")).unwrap();
     let prefab = crate::prefab_instance::upgrade_prefab(prefab).unwrap();
