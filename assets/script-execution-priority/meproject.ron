@@ -4,4 +4,7 @@
     template: Some(Canvas2D),
     startup_scene: "assets/script-execution-priority/scenes/Main.mscene.ron",
     script_entry: "assets/script-execution-priority/Scripts/Batch.js",
+    scenes: Some([
+        (guid: ((120, 61, 199, 124, 206, 138, 70, 155, 160, 192, 34, 103, 90, 234, 0, 6)), path: "assets/script-execution-priority/scenes/Legacy.mscene.bin", enabled: true),
+    ]),
 )

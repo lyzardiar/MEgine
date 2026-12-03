@@ -4,7 +4,9 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 from uuid import uuid4
 
@@ -73,6 +75,9 @@ def main():
     parser.add_argument("--skip-benchmark", action="store_true")
     args = parser.parse_args()
     output = args.output.resolve()
+    pack = Path(PACK).parent
+    if output.is_relative_to(pack.resolve()):
+        parser.error("--output must be outside the authored asset pack")
     binary_dir = args.binary_dir.resolve()
     binaries = {host: binary_dir / f"me-{host}.exe" for host in ("cli", "editor", "player")}
     output.mkdir(parents=True, exist_ok=False)
@@ -99,21 +104,28 @@ def main():
     candidate = git("rev-parse", "HEAD")
     clean = not git("status", "--porcelain")
     run("editor", "editor", "--nographics", "--verify-platformer-sample", editor, *([] if args.skip_benchmark else ["--bench-1440p"]))
-    project = editor / "project"
-    if (project / "meproject.ron").is_file():
-        run("cook", "cli", "cook", project)
-        for frame in FRAMES:
-            stem = player / f"player-720p-f{frame}"
-            run(f"player-f{frame}", "player", "--project", project, "--scene", f"{PACK}/BenchmarkRun.mscene.ron", "--frames", frame,
-                "--width", 1280, "--height", 720, "--headless-capture", stem.with_suffix(".png"), "--platformer-state-report", stem.with_suffix(".json"))
-        for device in ("keyboard", "gamepad"):
-            events = player / f"main-{device}.ron"
-            events.write_text(main_events(device), encoding="utf-8")
-            run(f"main-{device}", "player", "--project", project, "--scene", f"{PACK}/Main.mscene.ron", "--frames", 0,
-                "--canvas-event-script", events, "--platformer-state-report", events.with_suffix(".json"))
-        if not args.skip_benchmark:
-            run("player-benchmark", "player", "--project", project, "--scene", f"{PACK}/BenchmarkRun.mscene.ron", "--width", 2560, "--height", 1440,
-                "--warmup-frames", 120, "--bench-frames", 600, "--headless-capture", player / "player-1440p-final.png")
+    # Keep the cooked replay independent of the Editor's scene-save probes.
+    project = player / "project"
+    copy_target = project
+    if os.name == "nt":
+        # Sidecar paths can exceed MAX_PATH inside a managed worktree.
+        path = str(project)
+        copy_target = Path("\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path)
+    shutil.copytree(pack, copy_target / pack, ignore=shutil.ignore_patterns("*.py", "README.md", "meproject.ron"))
+    shutil.copyfile(pack / "meproject.ron", copy_target / "meproject.ron")
+    run("cook", "cli", "cook", project)
+    for frame in FRAMES:
+        stem = player / f"player-720p-f{frame}"
+        run(f"player-f{frame}", "player", "--project", project, "--scene", f"{PACK}/BenchmarkRun.mscene.ron", "--frames", frame,
+            "--width", 1280, "--height", 720, "--headless-capture", stem.with_suffix(".png"), "--platformer-state-report", stem.with_suffix(".json"))
+    for device in ("keyboard", "gamepad"):
+        events = player / f"main-{device}.ron"
+        events.write_text(main_events(device), encoding="utf-8")
+        run(f"main-{device}", "player", "--project", project, "--scene", f"{PACK}/Main.mscene.ron", "--frames", 0,
+            "--canvas-event-script", events, "--platformer-state-report", events.with_suffix(".json"))
+    if not args.skip_benchmark:
+        run("player-benchmark", "player", "--project", project, "--scene", f"{PACK}/BenchmarkRun.mscene.ron", "--width", 2560, "--height", 1440,
+            "--warmup-frames", 120, "--bench-frames", 600, "--headless-capture", player / "player-1440p-final.png")
     parity = []
     for frame in FRAMES:
         try:

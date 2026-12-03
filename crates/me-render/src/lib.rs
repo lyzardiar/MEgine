@@ -70,6 +70,10 @@ pub use sprite_pass::sprite_pixel_grid_issue;
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
+mod sorting_group;
+pub use sorting_group::{SortingGroup, SortingGroups2D, World2dSortStep, World2dStepKind};
+pub mod trail_2d;
+pub use trail_2d::{TrailRenderer2D, TrailRuntime2D};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
 pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskGeometry, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskPreviewSample, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
 pub use primitives::{

@@ -55,7 +55,7 @@ fn verify(args: &[OsString]) -> Result<(), String> {
             report.record(&mut host, &session, "stop", revision);
         }
     } else {
-        replay::shared_cases(&mut report, revision, |scene| Box::new(Player::open(&project, scene).unwrap()));
+        replay::shared_cases(&mut report, revision, false, |scene| Box::new(Player::open(&project, scene).unwrap()));
     }
     report.write(json!({"type": "complete", "status": "passed"}));
     println!("Script execution priority Player PASS {}", output.display());

@@ -19,20 +19,22 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     let run = output.canonicalize().unwrap().join(format!("run-{}", me_project::unique_id().unwrap()));
     fs::create_dir(&run).unwrap();
     let capture = args.iter().any(|arg| arg == "--capture-script-execution-priority");
-    verify(&run, capture);
+    let project = args.iter().position(|arg| arg == "--project").map(|index| {
+        let path = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).expect("Cook project directory");
+        Path::new(path).canonicalize().unwrap()
+    });
+    verify(&run, capture, project.as_deref());
     println!("Script execution priority Editor PASS {}", run.display());
     true
 }
 
-fn verify(run: &Path, capture: bool) {
-    let cooked = run.join("cooked-rev1");
-    stage(&cooked, 1);
+fn verify(run: &Path, capture: bool, project: Option<&Path>) {
+    let staged = run.join("cooked-rev1");
+    if project.is_none() { stage(&staged, 1); }
+    let cooked = project.unwrap_or(&staged);
     stage(&run.join("cooked-rev2"), 2);
-    let mut report = Report::create(run, "editor", &cooked);
-    replay::shared_cases(&mut report, 1, |scene| {
-        let scene = if scene == LEGACY_SCENE { LEGACY_RON } else { scene };
-        Box::new(Editor::open(&cooked, scene))
-    });
+    let mut report = Report::create(run, "editor", cooked);
+    replay::shared_cases(&mut report, 1, project.is_none(), |scene| Box::new(Editor::open(cooked, scene)));
 
     let author = run.join("author");
     stage(&author, 1);
@@ -59,18 +61,10 @@ fn stage(project: &Path, revision: u32) {
     }
     let manifest = fs::read_to_string(Path::new(FIXTURE).join("meproject.ron")).unwrap();
     fs::write(project.join("meproject.ron"), manifest.replace(RON_SCENE, BIN_SCENE)).unwrap();
-    let source = fs::read_to_string(project.join(RON_SCENE)).unwrap();
-    let version = me_scene::format::SCENE_SCHEMA_VERSION;
-    let legacy = source.replacen(&format!("schema_version: {version},"), "schema_version: 45,", 1);
-    assert_ne!(legacy, source, "fixture must use the current scene schema");
-    let legacy = [10, 0, -10, -20].into_iter().fold(legacy, |source, priority| source.replace(&format!("execution_priority: {priority},"), ""));
-    assert!(!legacy.contains("execution_priority:"));
-    fs::write(project.join(LEGACY_RON), legacy).unwrap();
-    for (source, target) in [(RON_SCENE, BIN_SCENE), (LEGACY_RON, LEGACY_SCENE)] {
-        let scene = me_scene::load_scene_ron(&project.join(source)).unwrap();
-        me_scene::save_scene_bin(&project.join(target), &scene).unwrap();
-        assert_eq!(me_scene::load_scene_bin(&project.join(target)).unwrap(), scene);
-    }
+    let scene = me_scene::load_scene_ron(&project.join(RON_SCENE)).unwrap();
+    me_scene::save_scene_bin(&project.join(BIN_SCENE), &scene).unwrap();
+    assert_eq!(me_scene::load_scene_bin(&project.join(BIN_SCENE)).unwrap(), scene);
+    assert_eq!(me_scene::load_scene_bin(&project.join(LEGACY_SCENE)).unwrap(), me_scene::load_scene_ron(&project.join(LEGACY_RON)).unwrap());
     if revision == 2 {
         let path = project.join(SHARED_SOURCE);
         let source = fs::read_to_string(&path).unwrap();

@@ -4,7 +4,7 @@ use super::{Camera, Contract, Editor, Result, Tolerance, inspector_capture, requ
 use crate::{controls::EditorInputController, controls_ctx::hover_name, inspector_particle_2d, keyboard::EditorKeyInput, particle_preview::{self, Playback}};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::{SceneName, TransactionLog, particle_collision_evidence as evidence};
-use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
+use me_vfx::{ParticleCollision2D, ParticleRuntime2D, ParticleSystem2D};
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
@@ -74,6 +74,7 @@ fn capture_radius_scale(editor: &mut Editor) -> Result {
     use inspector_capture::{Capture, SIZE, bounds, field, layout, node, scroll_to_group, visible};
     const GROUP: &str = "Particle2DFoldCollision";
     const FIELD: &str = "Particle2DField_collision.radius_scale";
+    const SLIDER: &str = "Particle2DSlider_collision.radius_scale";
     const DRAFT: &str = "1.25";
     const PNG: &str = "inspector-radius-scale-focused.png";
 
@@ -87,30 +88,59 @@ fn capture_radius_scale(editor: &mut Editor) -> Result {
     let capture = Capture::new(&editor.gpu, &mut editor.state);
     require(inspector_particle_2d::handle(GROUP, &mut editor.state, &mut editor.app), "Collision group did not open")?;
     let (tree, body) = scroll_to_group(&mut editor.app, &mut editor.state, GROUP)?;
-    let input = node(&tree, FIELD)?;
-    visible(&tree, input, body)?;
-    let rect = input.computed_rect;
-    let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
-    require(hover_name(&tree, x, y) == FIELD, "Radius Scale center hit is obstructed")?;
+    let rect = |id: &str| -> Result<me_ui::UiRect> {
+        let node = node(&tree, id)?;
+        visible(&tree, node, body)?;
+        Ok(node.computed_rect)
+    };
+    let label = rect(&format!("{FIELD}::label"))?;
+    let slider = rect(SLIDER)?;
+    let input = rect(FIELD)?;
+    require(input.width >= 168.0 && slider.width == input.width && slider.x == input.x
+        && label.y + label.height <= slider.y && slider.y + slider.height <= input.y, "Radius Scale rows overlap or have insufficient width")?;
+    for (id, rect) in [(SLIDER, slider), (FIELD, input)] {
+        require(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5) == id, format!("{id} center hit is obstructed"))?;
+    }
     let mut controls = EditorInputController::default();
-    controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-    for event in [ElementState::Pressed, ElementState::Released] {
-        controls.handle_mouse_button(MouseButton::Left, event, &tree, &mut editor.state, &mut editor.app, None);
-    }
-    for (code, text) in [(KeyCode::Digit1, "1"), (KeyCode::Period, "."), (KeyCode::Digit2, "2"), (KeyCode::Digit5, "5")] {
-        controls.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: Some(text) }, &mut editor.state, &mut editor.app, None);
-    }
+    let key = |controls: &mut EditorInputController, editor: &mut Editor, code, text| {
+        controls.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text }, &mut editor.state, &mut editor.app, None);
+    };
+    let type_draft = |controls: &mut EditorInputController, editor: &mut Editor, tree: &me_ui::UiTree| {
+        let [x, y] = [input.x + input.width * 0.5, input.y + input.height * 0.5];
+        controls.handle_cursor_moved(x, y, Some(tree), &mut editor.state, &mut editor.app);
+        for event in [ElementState::Pressed, ElementState::Released] {
+            controls.handle_mouse_button(MouseButton::Left, event, tree, &mut editor.state, &mut editor.app, None);
+        }
+        for (code, text) in [(KeyCode::Digit1, "1"), (KeyCode::Period, "."), (KeyCode::Digit2, "2"), (KeyCode::Digit5, "5")] {
+            key(controls, editor, code, Some(text));
+        }
+    };
+    type_draft(&mut controls, editor, &tree);
     require(author(&editor.app)? == committed && editor.history() == history && editor.state.scene_dirty == dirty,
         "Radius Scale draft changed authoring before Enter")?;
 
     let (tree, body) = layout(&mut editor.app, &editor.state)?;
     let paint = editor.compositor.collect_ui_paint(&tree);
     let committed_value = committed.radius_scale.to_string();
-    let field = field(&tree, body, &paint, FIELD, &committed_value, Some(DRAFT))?;
-    require(field.editable, "Radius Scale draft is not editable")?;
+    let focused = field(&tree, body, &paint, FIELD, &committed_value, Some(DRAFT))?;
+    require(focused.editable, "Radius Scale draft is not editable")?;
     capture.save(&mut editor.compositor, &editor.gpu, &editor.app, &editor.state, &paint, &editor.output.join(PNG))?;
+
+    key(&mut controls, editor, KeyCode::Escape, None);
+    require(author(&editor.app)? == committed && editor.history() == history && editor.state.scene_dirty == dirty,
+        "Esc changed Collision authoring")?;
+    let (tree, body) = layout(&mut editor.app, &editor.state)?;
+    field(&tree, body, &editor.compositor.collect_ui_paint(&tree), FIELD, &committed_value, None)?;
+    type_draft(&mut controls, editor, &tree);
+    key(&mut controls, editor, KeyCode::Enter, None);
+    require(author(&editor.app)? == ParticleCollision2D { radius_scale: 1.25, ..committed }
+        && editor.history() == (history.0 + 1, 0) && editor.state.scene_dirty, "Enter did not commit Radius Scale once")?;
+    let (tree, body) = layout(&mut editor.app, &editor.state)?;
+    field(&tree, body, &editor.compositor.collect_ui_paint(&tree), FIELD, DRAFT, None)?;
     fs::write(editor.output.join("inspector-radius-scale-focused.json"), serde_json::to_vec_pretty(&serde_json::json!({
-        "png": PNG, "size": SIZE, "inspector_clip": bounds(body), "emitter": "T1_Emitter", "field": field,
+        "png": PNG, "size": SIZE, "inspector_clip": bounds(body), "emitter": "T1_Emitter", "field": focused,
+        "label_rect": bounds(label), "slider_rect": bounds(slider), "center_hits": [SLIDER, FIELD],
+        "escape_restored": committed.radius_scale, "enter_committed": 1.25, "enter_undo_entries": 1,
     }))?)?;
     Ok(())
 }

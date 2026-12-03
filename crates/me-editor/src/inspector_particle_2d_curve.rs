@@ -7,6 +7,7 @@ use me_vfx::{ParticleColorKey, ParticleSizeKey, ParticleSystem2D, sample_color_g
 
 pub(super) const PLOT: &str = "Particle2DPlot";
 pub(super) const SCROLL: &str = "Particle2DCurveScroll";
+pub(super) const POPUP: &str = "Particle2DCurvePopup";
 const PADDING: f32 = 9.0;
 const PLOT_H: f32 = 116.0;
 
@@ -240,7 +241,7 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
     if state.is_playing { return false; }
     let width = (win_w - 16.0).clamp(180.0, 430.0);
     let height = (win_h - 82.0).clamp(118.0, if curve.color() { 428.0 } else { 368.0 });
-    let pop = tree.spawn("Particle2DCurvePopup", WidgetKind::Panel, UiStyle {
+    let pop = tree.spawn(POPUP, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(height), absolute_pos: Some([(win_w - width) * 0.5, (win_h - height) * 0.5]),
         popup: true, clip_children: true, fill_color: pk::POPOVER, border_color: pk::INPUT_BORDER, border_width: 1.0,
         pad: Some([10.0, 8.0, 10.0, 8.0]), gap: 4.0, ..Default::default()
@@ -253,22 +254,27 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
     tree.add_child(pop, heading);
 
     let scroll = tree.spawn(SCROLL, WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(0.0), clip_children: true, ..Default::default() });
+    let width = width - 22.0;
     let content = tree.spawn("Particle2DCurveContent", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([0.0, -curve.scroll]), width: Some(width - 22.0), gap: 4.0, ..Default::default()
+        absolute_pos: Some([0.0, -curve.scroll]), width: Some(width), gap: 4.0, ..Default::default()
     });
     tree.add_child(pop, scroll);
     tree.add_child(scroll, content);
 
-    let width = width - 22.0;
     if !curve.color() { note(tree, content, "Particle2DCurveContent::yaxis", "Multiplier   0–16", width, pk::MUTED, false); }
     graph(tree, content, curve, width);
     note(tree, content, "Particle2DCurveContent::xaxis", "Normalized Age   0–1", width, pk::MUTED, false);
     let toolbar = kit::row(tree, "Particle2DCurveContent::keys", 24.0, 4.0, [0.0, 0.0]);
     button(tree, state, toolbar, "Particle2DCurvePrevious", "←", curve.selected.is_some_and(|i| i > 0));
     button(tree, state, toolbar, "Particle2DCurveNext", "→", curve.selected.is_some_and(|i| i + 1 < curve.len()));
-    button(tree, state, toolbar, "Particle2DCurveInsert", "+ Key", curve.len() < 32);
-    button(tree, state, toolbar, "Particle2DCurveDelete", "Delete Key", curve.len() > 1);
     tree.add_child(content, toolbar);
+    let actions = if width < 200.0 {
+        let row = kit::row(tree, "Particle2DCurveContent::actions", 24.0, 4.0, [0.0, 0.0]);
+        tree.add_child(content, row);
+        row
+    } else { toolbar };
+    button(tree, state, actions, "Particle2DCurveInsert", "+ Key", curve.len() < 32);
+    button(tree, state, actions, "Particle2DCurveDelete", "Delete Key", curve.len() > 1);
     let status = if curve.insert { "Choose an empty age on the graph".into() }
         else if let Some(i) = curve.selected { format!("Selected key {} of {}", i + 1, curve.len()) }
         else { "No keys".into() };

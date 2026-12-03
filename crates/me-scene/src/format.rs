@@ -153,7 +153,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 48;
+pub const SCENE_SCHEMA_VERSION: u32 = 49;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -408,6 +408,10 @@ pub struct EntityRecord {
     pub composite_collider_2d: Option<CompositeCollider2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composite_member_2d: Option<SerializedCompositeMember2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_renderer_2d: Option<me_render::TrailRenderer2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorting_group: Option<me_render::SortingGroup>,
 }
 
 #[derive(
@@ -536,6 +540,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let joints_3d = JointComponents3D::capture(world, e);
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
     let mut record = EntityRecord {
+        trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
+        sorting_group: world.get::<me_render::SortingGroup>(e).cloned(),
         stable_id: id_of(world, e),
         name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
         tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
