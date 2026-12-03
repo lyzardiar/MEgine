@@ -69,6 +69,10 @@ Cargo 使用受管队列与主工作区共享 `target/`，运行使用 `--nograp
 
 `cargo run -q -p me-editor -- --nographics --verify-sprite-part-swap-inspector tmp/docs-artifacts/task_62a650eb/author-final`（`3d08fed`）退出 101。编译发现 `me-render` 的共享部件分支残留已移除的局部变量 `uv`（E0425），未进入回放。日志 `tmp/docs-artifacts/task_62a650eb/author-final.log`，SHA-256 `4adc426d076e6cad43ee0e3acdb387656e259ebde3ffc93d05517083e12670eb`。补充修复按当前切片分辨率计算共享部件 UV，独立 Rig 继续使用带可选作者 UV 的 `local_uv`。修复后该文件 Rust 语法解析和 `git diff --check` 均退出 0。
 
+`cargo run -q -p me-editor -- --nographics --verify-sprite-part-swap-inspector tmp/docs-artifacts/task_62a650eb/author-fixed`（`57ad980`）退出 101。编译在 `me-scene` 遇到此前的 E0432，`me-asset/src/lib.rs` 已公开导出 `SpritePart2D` 和 `SpritePartsAssetIndex`，此次编译读到的共享产物缺少两个符号。回放未启动，保存重开、Undo/Redo、Stop 恢复及 Inspector 交互仍待实测。日志 `tmp/docs-artifacts/task_62a650eb/author-fixed.log`，SHA-256 `bff33cacceaa22d2ebf35d6981d0dfc8219a1675a2c4f89228517a2dd2451d13`，与此前 E0432 的复跑日志一致。交制作人处理共享构建产物后复跑该入口。
+
+`git merge-tree --write-tree --name-only 86299a4 57ad980` 退出 0，最新主线合入预检无冲突。修复提交门禁架构检查覆盖 25 包，38 条文件行数软限制提示，79 项资产配对、0 错误。
+
 ## 冻结候选交接
 
 `task_3ea5fbda` 在合入 SHA 冻结同一套 Release 三程序，并运行 SW-01～05。`task_b8c3769e` 复用该候选的两档 Inspector 日志和离屏帧。驱动使用 Python 3.11+ 与 Pillow，将命令、退出码、二进制与夹具指纹、适配器与回放结果写到 `tmp/docs-artifacts/sprite-skinning-2d-swap/<runId>/report.json`。
