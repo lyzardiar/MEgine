@@ -6,7 +6,7 @@ mod ui;
 
 use super::{Replay, VerifyResult, DIMS, copy_fixture};
 use me_asset::AssetMeta;
-use me_ecs::{Entity, tilemap::{CellCoord, Grid2D, GridGeometry2D, TileRef}};
+use me_ecs::{Entity, WorldTransform, tilemap::{CellCoord, Grid2D, GridGeometry2D, TileRef}};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 use winit::{event::ElementState::{Pressed, Released}, keyboard::{KeyCode, ModifiersState}};
@@ -60,7 +60,8 @@ fn open(replay: &mut Replay, relative: &str) -> VerifyResult {
 fn geometry(replay: &mut Replay) -> GridGeometry2D {
     let entity = replay.ui.entity("IsoGrid");
     let world = &replay.ui.app.world;
-    world.get::<Grid2D>(entity).unwrap().geometry(me_base::Mat4::IDENTITY).unwrap()
+    let transform = world.get::<WorldTransform>(entity).unwrap().to_mat4();
+    world.get::<Grid2D>(entity).unwrap().geometry(transform).unwrap()
 }
 
 fn cell_point(replay: &mut Replay, x: i32, y: i32) -> [f32; 2] {
@@ -189,8 +190,9 @@ type Cells = Vec<([i32; 2], TileRef)>;
 fn roundtrip(replay: &mut Replay, expected: &[([i32; 2], TileRef)], untouched: &[(&str, Cells)], evidence: &mut Value) -> VerifyResult {
     let binary = "archive/Isometric.mscene.bin";
     let path = replay.root().join(binary);
-    let archived = me_scene::capture_scene_document(&mut replay.ui.app.world, "Isometric");
-    crate::scene_document::save_scene_document(&path, binary, &archived)?;
+    // The document writer dispatches by destination suffix; use the same Save action for both formats.
+    replay.ui.state.active_scene_path = Some(path);
+    save(replay);
     for (format, relative) in [("ron", SCENE), ("binary", binary)] {
         let path = replay.root().join(relative);
         let meta = AssetMeta::sidecar_path(&path);

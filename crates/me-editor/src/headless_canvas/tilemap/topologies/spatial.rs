@@ -46,10 +46,11 @@ pub(super) fn scene(replay: &mut Replay, report: &mut Value) -> VerifyResult {
     replay.ui.state.show_grid = false;
     let edge = Vec3::new(0.5, 0.25, 0.);
     replay.ui.state.cam_target = edge;
-    replay.ui.state.cam_distance = 5.;
+    // Put the edge at the viewport center with an orthographic half-height of 2.
+    replay.ui.state.cam_distance = 2. / 0.45;
     replay.move_to([0., 0.]);
     let baseline = replay.capture("shared-edge-baseline")?;
-    let point = replay.project(edge);
+    let point = super::super::center(replay.scene_slot());
     replay.move_to(point);
     assert_eq!(replay.hover_cell(), Some(CellCoord::new(0, 0)), "shared edge Scene hover");
     let image = replay.capture("shared-edge")?;

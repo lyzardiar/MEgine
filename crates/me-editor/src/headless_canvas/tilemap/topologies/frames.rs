@@ -49,6 +49,9 @@ pub(super) fn capture(replay: &mut Replay, report: &mut Value) -> VerifyResult {
 
 fn frame(replay: &mut Replay, output: &Path, report: &mut Value, name: &str, samples: Samples, camera_only: bool, errors: &mut Vec<String>) -> VerifyResult {
     let ui = &mut replay.ui;
+    let mut pipeline = ui.app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default();
+    pipeline.render_scale = 1.;
+    ui.app.world.insert_resource(pipeline);
     let slot = UiRect { x: 0., y: 0., width: 320., height: 180. };
     let (scene, w, h) = ui.compositor.prepare_game_capture(&mut ui.app, &mut ui.state, slot).ok_or("Editor Game unavailable")?;
     assert_eq!([w, h], [320, 180]);

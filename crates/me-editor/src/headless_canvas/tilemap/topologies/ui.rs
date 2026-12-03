@@ -1,7 +1,7 @@
 use super::{PACK, Replay, SCENE, Value, VerifyResult, cell_point, cells, copy_fixture, json, open, select_red};
 use crate::{controls_ctx::hover_name, state::{EditorLayout, FocusedInput}};
 use me_ecs::{ParentEntity, tilemap::{Grid2D, GridLayout2D}};
-use me_ui::{UiRect, WidgetKind, dock::{DockNode, DockTab, SplitAxis}};
+use me_ui::{UiRect, dock::{DockNode, DockTab, SplitAxis}};
 use std::{fs, io::Write};
 use winit::{event::ElementState::{Pressed, Released}, keyboard::{KeyCode, ModifiersState}};
 
@@ -39,13 +39,7 @@ fn create(replay: &mut Replay) -> VerifyResult {
     let history = replay.history();
     replay.click("Menu_GameObject");
     replay.click("MenuSub_go-2d");
-    if !replay.has("Menu_CreateTilemap_Iso") {
-        let submenu = replay.ui.tree().iter().find_map(|(_, node)| match &node.kind {
-            WidgetKind::Label { text, .. } if node.name.starts_with("MenuNestedSub_") && text.trim() == "Tilemap" => node.name.strip_suffix("::lbl").map(str::to_owned),
-            _ => None,
-        });
-        if let Some(submenu) = submenu { replay.click(&submenu); }
-    }
+    if replay.has("MenuNestedSub_TilemapLayout") { replay.click("MenuNestedSub_TilemapLayout"); }
     replay.click("Menu_CreateTilemap_Iso");
     let check = |replay: &Replay| {
         let layer = replay.ui.state.selected.expect("created Tilemap selection");
@@ -134,7 +128,6 @@ fn narrow_case(replay: &mut Replay) -> VerifyResult {
     let palette = replay.palette_bounds();
     for pane in [inspector, palette] { assert!((pane.width - 200.).abs() <= 1., "expected 200 px dock, got {pane:?}"); }
     assert_geometry(replay, inspector, &["TileGridLayoutPickBtn", "CanvasEdit_TileGridCellX", "CanvasEdit_TileGridCellY", "TileGridApplyPresetBtn"]);
-    assert_geometry(replay, palette, &["TilePaletteTarget", "TilePaletteCreate", "TilePalettePaint", "TilePaletteErase", "TilePalettePick", "TilePaletteBoxFill", "TilePaletteSearch"]);
     replay.click("CanvasEdit_TileGridCellX");
     assert_eq!(replay.ui.state.focused_input, FocusedInput::InspectorCanvas);
     replay.key(KeyCode::Tab, ModifiersState::empty());
@@ -148,7 +141,9 @@ fn narrow_case(replay: &mut Replay) -> VerifyResult {
     replay.key(KeyCode::Escape, ModifiersState::empty());
     assert_grid(replay, grid, GridLayout2D::Isometric, [2., 1.]);
 
-    let layer = replay.select_entity("StrokeLayer");
+    replay.target("StrokeLayer");
+    let layer = replay.ui.entity("StrokeLayer");
+    assert_geometry(replay, palette, &["TilePaletteTarget", "TilePaletteCreate", "TilePalettePaint", "TilePaletteErase", "TilePalettePick", "TilePaletteBoxFill", "TilePaletteSearch"]);
     expand(replay, "Fold_Tilemap", "CanvasEdit_TilemapOrder");
     assert_geometry(replay, inspector, &["TilemapEnabledToggle", "TilemapSortingLayerPickBtn", "CanvasEdit_TilemapOrder"]);
     assert!(!replay.has("TilemapOrderIncBtn"));
@@ -188,7 +183,7 @@ fn narrow_case(replay: &mut Replay) -> VerifyResult {
 fn dock_sidebars(replay: &mut Replay) {
     let tab = |id, title| DockNode::Tabs { tabs: vec![DockTab::new(id, title, false)], active: 0 };
     let split = |first, second| DockNode::Split { axis: SplitAxis::Horizontal, ratio: 0.5, first: Box::new(first), second: Box::new(second) };
-    let views = split(tab("scene", "Scene"), tab("inspector", "Inspector"));
+    let views = split(tab("scene_view", "Scene"), tab("inspector", "Inspector"));
     let left = DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.31, first: Box::new(tab("hierarchy", "Hierarchy")), second: Box::new(tab("tile_palette", "Tile Palette")) };
     replay.ui.state.dock.main = split(left, views);
     replay.ui.state.dock.maximized = None;

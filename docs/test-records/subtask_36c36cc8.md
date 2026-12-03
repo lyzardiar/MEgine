@@ -23,5 +23,7 @@ QA 在冻结共享候选后用同一组参数运行候选 `me-editor`，或通�
 ## 本单与批次验证
 
 - `python scripts/check-arch.py` 退出 0。架构检查列出 36 条既有文件大小警告。
-- 单包类型检查与 Debug 离屏回放已进入受管队列。
+- `cargo check -p me-editor --message-format=short` 退出 0，保留 `polygon_vertices.rs` 的既有未读字段警告。
+- 首轮 Debug 离屏回放退出 1。A1 和表 B 通过，实测绘制 34 格／4 块，擦除后 33 格／3 块。Esc、重复擦空、两个格式逐格重开、二次保存 SHA-256 和 `.meta` 字节检查通过。Scene 在共享斜边得到 `(0,-1)`，期望 `(0,0)`。Editor Game 首帧得到 400×225，期望 320×180。等距创建和 Inspector 控件在本工作树缺失，三档窄栏验证止于 `TileGridLayoutPickBtn`。原始日志与报告位于 `tmp/docs-artifacts/testing-batches/tilemap-topologies/subtask_36c36cc8/f0a00f02e2f1459a8bb7324a3d258f64.log` 与同名目录的 `isometric-report.json`。
+- 补充改动固定证据帧渲染倍率为 1.0，并把边界测试点放在正交视口正中心。复跑沿用上述命令，并加 `--tilemap-topologies-fixture tmp/docs-artifacts/testing-batches/tilemap-topologies/subtask_36c36cc8/assets/tilemap-topologies`。本地输出目录为该任务目录下的 `debug-r2/`。
 - `task_a866d6c9` 使用合入等距编辑 UI 与夹具的冻结候选执行双端 RGBA 对账、Release 验收及历史矩形回归。
