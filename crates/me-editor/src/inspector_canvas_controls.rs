@@ -10,7 +10,7 @@ use me_app::App;
 use me_ecs::{Entity, World};
 use me_scene::{CanvasBindingError as Error, CanvasBindingSlot as Slot, InputContentType, InputLineType, InputTextBinding, RectMask2D, ScrollMovementType, ScrollRect, UiInputField, UiText};
 use me_ui::icons::lucide as ic;
-use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const GREEN: [f32; 4] = [63.0 / 255.0, 185.0 / 255.0, 80.0 / 255.0, 1.0];
 const RED: [f32; 4] = [224.0 / 255.0, 108.0 / 255.0, 117.0 / 255.0, 1.0];
@@ -96,13 +96,15 @@ impl Form<'_> {
     }
 
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
-        let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
         let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
-        let button = field_box(self.tree, id, self.state.hovered == id);
+        let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id);
+        let disabled = disabled.or(soft_read_only.then_some(stored.as_str()));
+        let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
+        let button = field_box(self.tree, id, self.state.hovered == id && !soft_read_only);
         let style = self.tree.get(button).unwrap().style;
-        let flash = self.state.canvas_controls.flash.as_ref().is_some_and(|(e, field, t)| *e == self.e && field == id && t.elapsed().as_millis() < 200);
+        let flash = !soft_read_only && self.state.canvas_controls.flash.as_ref().is_some_and(|(e, field, t)| *e == self.e && field == id && t.elapsed().as_millis() < 200);
         let border = if flash || active && !actions::valid_draft(id, &self.state.numeric_draft) { RED } else if active { pk::PINK } else { style.border_color };
-        self.tree.set_style(button, UiStyle { height: Some(height), pad: Some([4.0, 0.0, 4.0, 0.0]), gap: 3.0, border_color: border, clip_children: true, ..style });
+        self.tree.set_style(button, UiStyle { height: Some(height), pad: Some([4.0, 0.0, 4.0, 0.0]), gap: 3.0, border_color: border, clip_children: true, hit_test_transparent: soft_read_only, ..style });
         if disabled.is_some() { self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel; }
         if !axis.is_empty() {
             let lbl = kit::text(self.tree, format!("{id}::Axis"), axis, 10.0, pk::MUTED, FontKind::Mono, Some(9.0));
@@ -205,9 +207,19 @@ impl Form<'_> {
             if !narrow { self.button(row, "Btn_MaskPadReset", "0", false); }
         }
         if narrow { self.buttons(&[("Btn_MaskPadReset", "Reset Padding (0)")]); }
-        let row = self.row("MaskSoftness", "Softness (X / Y)", 24.0, narrow);
-        for (axis, id) in ["X", "Y"].into_iter().zip(SOFTNESS) { self.field_box(row, id, axis, None, None, 24.0); }
-        self.caption("Lbl_MaskSoftnessReserved", "v1 Hard Clip · Reserved in v1", pk::MUTED);
+        self.caption("Lbl_MaskSoftness", "Softness", pk::TEXT);
+        let fields = self.tree.spawn("MaskSoftnessFields", WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, gap: 4.0, flex_shrink: 0.0, ..Default::default() });
+        self.tree.add_child(self.body, fields);
+        for (axis, id) in ["X", "Y"].into_iter().zip(SOFTNESS) {
+            let row = if narrow {
+                let row = kit::row(self.tree, format!("{id}::row"), 24.0, 0.0, [0.0; 2]);
+                self.tree.add_child(fields, row);
+                row
+            } else { fields };
+            self.field_box(row, id, axis, None, None, 24.0);
+        }
+        self.caption("Lbl_MaskSoftnessUnit", "Logical px · 0 = hard edge per axis · 0–1024", pk::MUTED);
+        if self.state.is_playing { self.caption("Lbl_MaskSoftnessReadOnly", "Read-only in Play Mode.", pk::MUTED); }
         if let Some(frame) = self.state.canvas_controls.frame.borrow().as_ref() {
             let info = crate::canvas_clip_gizmos::effective_clip(frame, &self.app.world, self.e);
             if mask.enabled {
