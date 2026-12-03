@@ -56,6 +56,7 @@ pub trait Host: Sized {
     fn dispatch(&mut self, event: CanvasEvent) -> ReplayResult;
     fn scene_evidence(&self) -> &Value;
     fn authoring(&mut self, _operation: &str, _scenario: &Scenario, _truth: &Truth, _output: &Path) -> ReplayResult<Option<Value>> { Ok(None) }
+    fn capture_step(&mut self, _scenario: &Scenario, _step: usize, _output: &Path) -> ReplayResult<Option<Value>> { Ok(None) }
     fn set_atlas_draw_filter(&mut self, reference: &SpriteReference, filter: me_asset::SpriteFilterMode) -> ReplayResult<me_gpu::QuadFilter>;
 }
 
@@ -166,7 +167,11 @@ pub fn replay<H: Host>(fixture_root: &Path, project: &Path, output: &Path, repor
                             *history.diagnostics.entry(reason.to_owned()).or_insert(0) += 1;
                         }
                         let (observation, errors) = observe(world, &scenario, check, entity, &mut history, clicks, trace)?;
-                        steps.push(json!({"step": event.step, "operation": operation, "edit": edit, "evidence": observation, "errors": errors}));
+                        let mut step = json!({"step": event.step, "operation": operation, "edit": edit, "evidence": observation, "errors": errors});
+                        if case.id == "AH-05" && event.step == 2 && matches!(event.operation.op, fixture::Operation::Release) {
+                            if let Some(capture) = host.capture_step(&scenario, event.step, output)? { step["capture_frame"] = capture; }
+                        }
+                        steps.push(step);
                         for error in errors { report.errors.push(format!("{label}/{}: {error}", event.step)); }
                         Ok(())
                     })();
@@ -211,9 +216,9 @@ fn observe(world: &World, scenario: &Scenario, expected: &Truth, entity: Entity,
     let image = world.get::<UiImage>(entity).ok_or("probe entity has no UiImage")?;
     let window = history.window;
     let point = window.and_then(|p| frame.window_to_local(entity, p));
-    let local = point.zip(frame.node(entity)).map(|(point, node)| if node.legacy {
-        [point.target[0] - node.target_rect.x, point.target[1] - node.target_rect.y]
-    } else { [point.local[0] - node.local_rect.min[0], node.local_rect.max[1] - point.local[1]] });
+    let local = point.zip(frame.node(entity)).map(|(point, node)| {
+        [point.local[0] - node.local_rect.min[0], node.local_rect.max[1] - point.local[1]]
+    });
     let probe = window.and_then(|position| frame.image_alpha_hit_probe(entity, position));
     let failure = probe.as_ref().and_then(|sample| sample.failure);
     let diagnostic = failure.map(|failure| format!("{failure:?}"));
