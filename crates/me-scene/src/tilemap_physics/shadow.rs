@@ -1,8 +1,9 @@
 //! Publish the same cross-chunk boundary for hard shadows and Scene handles.
 
 use super::{SolidCellOutlines2D, refresh_tilemap_geometry};
+use super::outline::Outlines;
 use me_base::{Vec2, Vec3, shadow_2d::ShadowContours2D};
-use me_ecs::{Entity, With, World, tilemap::Tilemap};
+use me_ecs::{Entity, With, World, tilemap::{Grid2D, GridLayout2D, Tilemap, iso_lattice_corner_local}};
 use me_render::{ShadowCaster2D, ShadowShape2D, TilemapShadowOutlines2D};
 use std::collections::BTreeSet;
 
@@ -18,7 +19,7 @@ pub(super) fn refresh_before_extract(world: &mut World) {
     }
 }
 
-pub(super) fn publish(world: &mut World, entity: Entity) {
+pub(super) fn publish(world: &mut World, entity: Entity, grid: Grid2D, lattice: Option<&Outlines>) {
     let has_contours = world.get::<ShadowCaster2D>(entity).is_some_and(casts_solid_cells)
         && world.get::<SolidCellOutlines2D>(entity).is_some();
     let mut entity = world.entity_mut(entity);
@@ -33,15 +34,33 @@ pub(super) fn publish(world: &mut World, entity: Entity) {
     }
     let mut ready = entity.take::<TilemapShadowOutlines2D>().unwrap_or_default();
     let outlines = entity.get::<SolidCellOutlines2D>().expect("validated SolidCell outlines");
-    ready.update(outlines.chunks().iter().map(|(&coord, chunk)| (coord, chunk.revision)), || build_contours(outlines));
+    ready.update(outlines.chunks().iter().map(|(&coord, chunk)| (coord, chunk.revision)), || {
+        build_contours(outlines, grid, lattice.expect("published contours have lattice rings"))
+    });
     entity.insert(ready);
 }
 
-fn build_contours(outlines: &SolidCellOutlines2D) -> ShadowContours2D {
+fn build_contours(outlines: &SolidCellOutlines2D, grid: Grid2D, lattice: &Outlines) -> ShadowContours2D {
     let rings: Vec<_> = outlines.chunks().values().flat_map(|chunk| chunk.rings.iter().map(Vec::as_slice)).collect();
     let contours = rings.iter().map(|ring| outlines.world_ring(ring).into_iter().map(Vec2::from_array).collect()).collect();
-    let point = |[x, y]: [f32; 2]| outlines.world_from_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate();
-    let interior = solid_rectangles(&rings).into_iter().flat_map(|[[left, bottom], [right, top]]| {
+    let lattice_rings;
+    let sweep_rectangles = match grid.layout {
+        GridLayout2D::Rectangular => solid_rectangles(&rings),
+        GridLayout2D::Isometric => {
+            // Sweep in the original integer lattice so diagonal edges and holes remain exact.
+            lattice_rings = outlines.chunks().keys().filter_map(|&chunk| lattice.lattice_rings(chunk)).flatten()
+                .map(|ring| ring.iter().map(|point| point.map(|axis| axis as f32)).collect::<Vec<_>>()).collect::<Vec<_>>();
+            solid_rectangles(&lattice_rings.iter().map(Vec::as_slice).collect::<Vec<_>>())
+        }
+    };
+    let point = |point: [f32; 2]| {
+        let [x, y] = match grid.layout {
+            GridLayout2D::Rectangular => point,
+            GridLayout2D::Isometric => iso_lattice_corner_local(point[0] as i64, point[1] as i64, grid.cell_size),
+        };
+        outlines.world_from_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate()
+    };
+    let interior = sweep_rectangles.into_iter().flat_map(|[[left, bottom], [right, top]]| {
         let [a, b, c, d] = [[left, bottom], [right, bottom], [right, top], [left, top]].map(point);
         [[a, b, c], [a, c, d]]
     }).collect();

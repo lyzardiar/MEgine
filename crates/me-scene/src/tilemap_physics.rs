@@ -12,7 +12,7 @@ use geometry::{cell_in_chunk, merged_rectangles, representable};
 use me_app::{App, Plugin, Stage};
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::bevy_ecs::{lifecycle::Discard, observer::On};
-use me_ecs::tilemap::{CHUNK_CAPACITY, CellCoord, Grid2D, Tilemap};
+use me_ecs::tilemap::{CHUNK_CAPACITY, CellCoord, Grid2D, GridLayout2D, Tilemap};
 use me_ecs::{Component, Entity, LocalTransform, ParentEntity, ResMut, Resource, World, bevy_ecs};
 use me_physics::{ComputedTileColliderChunks2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D, live_physics_transform_2d};
 use outline::Outlines;
@@ -135,7 +135,7 @@ fn candidates(world: &mut World) -> Vec<(Entity, Option<TileColliderGeometryMode
     world.query::<(Entity, &Tilemap, Option<&TilemapCollider2D>, Option<&TrackSolidCellOutlines2D>, Option<&ShadowCaster2D>)>()
         .iter(world).filter_map(|(entity, map, config, tracking, caster)| {
             let mode = config.filter(|config| config.enabled).map(|config| config.geometry_mode);
-            let outlines = tracking.is_some() || caster.is_some_and(shadow::casts_solid_cells) || mode == Some(TileColliderGeometryMode::OutlinePolylines);
+            let outlines = tracking.is_some() || caster.is_some_and(shadow::casts_solid_cells);
             (map.enabled && (mode.is_some() || outlines)).then_some((entity, mode, outlines))
         }).collect()
 }
@@ -151,6 +151,12 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
         let changed_assets = if candidates.is_empty() { HashSet::new() } else { collision_assets.refresh(project.as_deref(), std::mem::take(dirty)) };
         for (entity, mode, outlines) in candidates {
             let Some((grid, grid_world)) = eligible_grid(world, entity) else { continue };
+            let mode = mode.map(|mode| match grid.layout {
+                GridLayout2D::Rectangular => mode,
+                GridLayout2D::Isometric => TileColliderGeometryMode::OutlinePolylines,
+            });
+            let uses_polylines = mode == Some(TileColliderGeometryMode::OutlinePolylines);
+            let outlines = outlines || uses_polylines;
             active.insert(entity);
             let cache = layers.entry(entity).or_insert_with(|| TileCollisionCache {
                 grid, grid_world, mode: None, source_replaced: false, chunks: HashMap::new(), outlines: None,
@@ -160,14 +166,14 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
             cache.mode = mode;
             let map = world.get::<Tilemap>(entity).unwrap();
             let (rectangles, rings) = cache.update(map, grid, grid_world, mode_changed, outlines, collision_assets, &changed_assets);
-            let collider_changes = if mode == Some(TileColliderGeometryMode::OutlinePolylines) {
+            let collider_changes = if uses_polylines {
                 rings.iter().map(|(coords, rings)| (*coords, rings.clone().map(TileChunkCollisionShape2D::Polylines))).collect()
             } else {
                 rectangles
             };
             publish_colliders(world, entity, mode_changed, collider_changes, next_shape_revision);
             publish_outlines(world, entity, grid_world, outlines, transform_changed, rings, next_shape_revision);
-            shadow::publish(world, entity);
+            shadow::publish(world, entity, grid, cache.outlines.as_ref());
         }
         layers.retain(|&entity, _| {
             if active.contains(&entity) { return true; }
@@ -247,11 +253,15 @@ impl TileCollisionCache {
         let geometry = grid.geometry(grid_world).expect("validated live grid");
         let local_geometry = grid.geometry(Mat4::IDENTITY).expect("validated grid size");
         let cell_size_changed = self.grid != grid;
+        let layout_changed = self.grid.layout != grid.layout;
         let grid_changed = cell_size_changed || self.grid_world != grid_world;
         let source_replaced = std::mem::take(&mut self.source_replaced);
         self.grid = grid;
         self.grid_world = grid_world;
         let merged = self.mode == Some(TileColliderGeometryMode::MergedRects);
+        let previous_owners: Vec<_> = if layout_changed {
+            self.outlines.take().map_or_else(Vec::new, |outlines| outlines.owners().collect())
+        } else { Vec::new() };
         let initial_outlines = need_outlines && self.outlines.is_none();
         let mut dirty_rects = BTreeSet::new();
         let mut changed_cells = Vec::new();
@@ -300,13 +310,14 @@ impl TileCollisionCache {
                 }));
             }
             let outlines = self.outlines.get_or_insert_with(Outlines::default);
-            let mut dirty = outlines.update(&changed_cells, |cell: CellCoord| {
+            let mut dirty = outlines.update(&changed_cells, grid.layout, |cell: CellCoord| {
                 cell.split().and_then(|(coords, index)| {
                     chunks.get(&coords).map(|chunk| chunk.representable && chunk.solid[usize::from(index)])
                 }).unwrap_or(false)
             });
+            dirty.extend(previous_owners);
             if cell_size_changed || mode_changed && self.mode == Some(TileColliderGeometryMode::OutlinePolylines) { dirty.extend(outlines.owners()); }
-            ring_changes.extend(dirty.into_iter().map(|owner| (owner, outlines.rings(owner, grid.cell_size))));
+            ring_changes.extend(dirty.into_iter().map(|owner| (owner, outlines.rings(owner, grid))));
         } else {
             self.outlines = None;
         }

@@ -62,7 +62,7 @@ pub fn attach_active_popover(
         OpenMenu::CameraStack2D => return crate::inspector_camera_stack_2d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::ParticleCollisionLayers => return crate::inspector_particle_2d::collision::popup::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
-        OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies | OpenMenu::Composite2DPicker => {
+        OpenMenu::PhysicsLayers | OpenMenu::PhysicsAreaMenu | OpenMenu::PhysicsBodies | OpenMenu::Composite2DPicker => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
         }

@@ -1,5 +1,6 @@
 //! Exact MSCENE44 writer layout before slot execution priority and 2D rigid body interpolation.
 
+use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
 use super::v6::RigidBodyV6;
@@ -39,7 +40,7 @@ struct EntityV44 {
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
     layout_element: Option<UiLayoutElement>,
-    grid_2d: Option<SerializedGrid2D>,
+    grid_2d: Option<GridV9>,
     tilemap: Option<SerializedTilemap>,
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
@@ -100,7 +101,7 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
         name: old.name,
         physics_2d: old.physics_2d,
         physics_3d: old.physics_3d,
-        entities: old.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None,
+        entities: old.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
                 stable_id: row.stable_id, name: row.name, tag: row.tag,
                 active: row.active, layer: row.layer, is_static: row.is_static,
                 parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation,
@@ -111,7 +112,7 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
                 rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
-                grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
+                grid_2d: row.grid_2d.map(Into::into), tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
                 scripts: row.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
                 shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,

@@ -1,5 +1,6 @@
 //! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
 
+use super::v9::GridV9;
 use super::v22::ImageV22;
 use super::v11::SlotV11;
 use super::common::TextV4;
@@ -40,7 +41,7 @@ macro_rules! entity_v27 {
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
             layout_element: Option<UiLayoutElement>,
-            grid_2d: Option<SerializedGrid2D>,
+            grid_2d: Option<GridV9>,
             tilemap: Option<SerializedTilemap>,
             ui_rect_mask_2d: Option<SerializedRectMask2D>,
             ui_scroll_rect: Option<SerializedScrollRect>,
@@ -70,7 +71,7 @@ macro_rules! entity_v27 {
         impl $name {
             fn into_current(self, prefab_link: Option<crate::SerializedPrefabLink>,
                 fixed_joint_3d: Option<SerializedFixedJoint3D>, hinge_joint_3d: Option<SerializedHingeJoint3D>) -> EntityRecord {
-                EntityRecord { trail_renderer_2d: None, sorting_group: None,
+                EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
                     stable_id: self.stable_id,
                     name: self.name,
                     tag: self.tag,
@@ -99,7 +100,7 @@ macro_rules! entity_v27 {
                     animation_player_2d: self.animation_player_2d,
                     layout_group: self.layout_group,
                     layout_element: self.layout_element,
-                    grid_2d: self.grid_2d,
+                    grid_2d: self.grid_2d.map(Into::into),
                     tilemap: self.tilemap,
                     ui_rect_mask_2d: self.ui_rect_mask_2d,
                     ui_scroll_rect: self.ui_scroll_rect,

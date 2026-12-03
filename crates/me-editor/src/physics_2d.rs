@@ -1,5 +1,6 @@
 //! Editor authoring and presentation of scene-owned 2D physics.
 
+pub(crate) mod area_force;
 pub(crate) mod composite;
 mod composite_form;
 pub(crate) mod composite_picker;
@@ -18,7 +19,7 @@ pub(crate) mod joints_gizmo;
 pub(crate) mod popup;
 mod wireframe;
 
-pub(crate) use focus::{navigate as navigate_focus, register as register_focus};
+pub(crate) use focus::{area_focus_active, navigate as navigate_focus, register as register_focus, reveal as reveal_focus};
 pub(crate) use form::{build_inspector, build_settings};
 pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};
 pub(crate) use joints_picker::{connected_search_key, connected_search_text};
@@ -31,7 +32,7 @@ use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
-use me_physics::{BodyKind, Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, effective_collider_2d};
+use me_physics::{AreaDirectionalForce2D, BodyKind, Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, effective_collider_2d};
 use me_physics::polygon2d::DEFAULT_POLYGON_VERTICES;
 use me_render::SpriteRenderer;
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn};
@@ -60,6 +61,8 @@ pub(crate) struct PhysicsUi {
     pub(crate) keyboard_target: Option<String>,
     keyboard_order: RefCell<focus::TabOrder>,
     popup: Option<popup::LayerPopup>,
+    area_menu: Option<(Entity, bool)>,
+    reveal: RefCell<Option<String>>,
     interpolation_owner: Option<Entity>,
     connected_popup: Option<joints_picker::ConnectedBodyPopup>,
     composite_picker: Option<composite_picker::Picker>,
@@ -71,11 +74,12 @@ pub(crate) struct PhysicsUi {
 impl PhysicsUi {
     pub(crate) fn dismiss_composite_picker(&mut self) { self.composite_picker = None; }
     pub(crate) fn clear_composite_error(&mut self) { self.composite_error = None; }
+    pub(crate) fn dismiss_popups(&mut self) { self.popup = None; self.area_menu = None; }
 }
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
-    if state.open_menu != OpenMenu::Composite2DPicker { state.physics_ui.keyboard_target = None; }
-    if composite::is_control(name) || name == interpolation::PICK {
+    if state.open_menu != OpenMenu::Composite2DPicker && !popup::area_popup_open(state) { state.physics_ui.keyboard_target = None; }
+    if composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) {
         state.focus_panel = FocusPanel::Inspector;
         state.physics_ui.keyboard_target = Some(name.into());
     }
@@ -94,14 +98,16 @@ enum Field {
     Gravity, GravityScale, LinearDamping, AngularDamping, Velocity, AngularVelocity,
     Extents, Offset, Radius, HalfLength, Friction, Restitution, Density,
     CompositeFriction, CompositeRestitution,
+    AreaDirection, AreaForce,
     Joint(me_physics::JointKind2D, joints::Number),
 }
 
 impl Field {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 17] = [
         Self::Gravity, Self::GravityScale, Self::LinearDamping, Self::AngularDamping, Self::Velocity, Self::AngularVelocity,
         Self::Extents, Self::Offset, Self::Radius, Self::HalfLength, Self::Friction, Self::Restitution, Self::Density,
         Self::CompositeFriction, Self::CompositeRestitution,
+        Self::AreaDirection, Self::AreaForce,
     ];
 
     fn name(self) -> &'static str {
@@ -111,6 +117,7 @@ impl Field {
             Self::Extents => "Extents", Self::Offset => "Offset", Self::Radius => "Radius", Self::HalfLength => "HalfLength",
             Self::Friction => "Friction", Self::Restitution => "Restitution", Self::Density => "Density",
             Self::CompositeFriction => "CompositeFriction", Self::CompositeRestitution => "CompositeRestitution",
+            Self::AreaDirection => "AreaDirection", Self::AreaForce => "AreaForce",
             Self::Joint(_, number) => number.name(),
         }
     }
@@ -145,6 +152,10 @@ impl Field {
         let scalar = |v: f32, enabled| Some(([v, 0.0], enabled));
         if self == Self::Gravity { return Some((settings(world).gravity, true)); }
         let entity = entity?;
+        if matches!(self, Self::AreaDirection | Self::AreaForce) {
+            let value = world.get::<AreaDirectionalForce2D>(entity)?.normalized();
+            return scalar(if self == Self::AreaDirection { value.direction_degrees } else { value.force_newtons }, true);
+        }
         if let Self::Joint(kind, number) = self { return number.read(world, entity, kind, false); }
         if matches!(self, Self::CompositeFriction | Self::CompositeRestitution) {
             let group = world.get::<me_physics::CompositeCollider2D>(entity)?;
@@ -185,6 +196,13 @@ impl Field {
     }
 
     fn edit(self, world: &World, entity: Entity, v: [f32; 2]) -> Option<Edit> {
+        if matches!(self, Self::AreaDirection | Self::AreaForce) {
+            let original = world.get::<AreaDirectionalForce2D>(entity)?.normalized();
+            let mut value = original;
+            if self == Self::AreaDirection { value.direction_degrees = v[0]; } else { value.force_newtons = v[0]; }
+            let next = value.normalized();
+            return (next != original).then_some(Edit::AreaDirectionalForce2D(Some(next)));
+        }
         if let Self::Joint(kind, number) = self { return number.edit(world, entity, kind, v); }
         if matches!(self, Self::GravityScale | Self::LinearDamping | Self::AngularDamping | Self::Velocity | Self::AngularVelocity) {
             let mut rb = *world.get::<RigidBody2D>(entity)?;
@@ -230,6 +248,7 @@ pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some()
         || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
+        || world.get::<AreaDirectionalForce2D>(entity).is_some()
         || world.get::<me_physics::CompositeCollider2D>(entity).is_some() || world.get::<me_physics::CompositeMember2D>(entity).is_some()
 }
 
@@ -239,6 +258,10 @@ pub(crate) fn layer_label(layer: u8) -> String {
 
 pub(crate) fn same_draft_group(state: &EditorState, button: &str) -> bool {
     button.strip_prefix("CanvasEdit_").and_then(Field::parse_key).zip(state.physics_ui.draft.as_ref()).is_some_and(|((field, _), draft)| draft.field == field)
+}
+
+pub(crate) fn area_draft_active(state: &EditorState) -> bool {
+    state.physics_ui.draft.as_ref().is_some_and(|draft| matches!(draft.field, Field::AreaDirection | Field::AreaForce))
 }
 
 fn remember_axis(state: &mut EditorState) {
@@ -352,7 +375,7 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
             else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
-    }).chain([composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).collect();
+    }).chain([area_force::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).collect();
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
@@ -460,6 +483,7 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
+    if area_force::command(name, state, app) { return true; }
     if interpolation::press(name, state, app) { return true; }
     if composite::command(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
     if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {

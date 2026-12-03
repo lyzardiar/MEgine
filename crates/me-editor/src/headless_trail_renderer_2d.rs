@@ -9,6 +9,7 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_render::{FrozenFrameSession, frame_debugger::PreviewOptions};
 use me_scene::{SceneAsset, trail_evidence::{self, EvidenceCase, SIZE, STEP_SECONDS, TrailEvidenceHost}};
+use me_scene::trail_legacy_evidence;
 use me_ui::UiRect;
 use std::{collections::HashMap, ffi::OsString, path::{Path, PathBuf}, sync::Arc};
 
@@ -21,17 +22,18 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     Some((|| {
         let out = args.get(index + 1).filter(|path| !path.is_empty() && !path.to_string_lossy().starts_with("--"))
             .map(PathBuf::from).ok_or_else(|| format!("{FLAG} requires an output directory"))?;
-        let project = std::env::current_dir().map_err(display)?.join(trail_evidence::PROJECT);
+        let root = std::env::current_dir().map_err(display)?;
+        let baseline = trail_legacy_evidence::baseline_arg(args)?;
         std::thread::Builder::new().name("editor-trail-evidence".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || run(project, &out)).map_err(display)?.join().map_err(|_| "Editor trail evidence thread panicked")?
+            .spawn(move || run(&root, &out, baseline.as_deref())).map_err(display)?.join().map_err(|_| "Editor trail evidence thread panicked")?
     })())
 }
 
 fn display(error: impl std::fmt::Display) -> String { error.to_string() }
 
-fn run(project: PathBuf, out: &Path) -> Result {
+fn run(root: &Path, out: &Path, baseline: Option<&Path>) -> Result {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: true, ..Default::default() }).map_err(display)?;
-    let mut host = Host { project, gpu, session: None };
+    let mut host = Host { project: root.join(trail_evidence::PROJECT), gpu: gpu.clone(), session: None };
     let mut cases = trail_evidence::run(&mut host, out)?;
     let mut editor = EvidenceCase::default();
     if let Err(error) = lifecycle::run(&mut host, out, &cases["TR-01"], &mut editor) {
@@ -42,7 +44,14 @@ fn run(project: PathBuf, out: &Path) -> Result {
         Err(error) => { editor.checks.insert("authoring".into(), serde_json::json!({ "passed": false, "error": error })); }
     }
     cases.insert("TR-08".into(), editor);
-    trail_evidence::write_report(out, &cases)?;
+    drop(host);
+    if let Some(baseline) = baseline {
+        trail_legacy_evidence::write_report(root, out, baseline, trail_legacy_evidence::Host::Editor, &cases, |archive, scene, dir| {
+            crate::headless_frame_debugger::capture_trail_legacy(gpu.clone(), root.join(archive.project), archive, scene, dir)
+        })?;
+    } else {
+        trail_evidence::write_report(out, &cases)?;
+    }
     trail_evidence::ensure_passed(&cases)?;
     println!("me-editor Trail Renderer 2D -> {} ({} cases)", out.display(), cases.len());
     Ok(())
