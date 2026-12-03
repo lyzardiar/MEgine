@@ -3,7 +3,7 @@
 use crate::{args::Options, canvas::PlayerCanvas, headless_capture::begin_offscreen_session, presentation::Presentation};
 use me_app::{App, Time};
 use me_ecs::SceneRecordId;
-use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_physics::{RigidBody2D, RigidBodyInterpolation2D, sample_physics_2d};
 use me_render::ExtractedScene;
 use me_scene::rigidbody_2d_interpolation_probe::{self as probe, MAX_FIXED_STEPS, Mode, ProbeHost, STEP_SECONDS as STEP};
@@ -26,7 +26,7 @@ pub(crate) fn run(app: &mut App, project: &Path, scene: Option<&Path>, script_en
     let report = json!({"case": "RI-07", "host": "player", "frames": rows, "passed": reload.is_ok(), "error": reload.as_ref().err()});
     fs::write(output.join("player-ri07.json"), serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
-    let errors: Vec<_> = [replay, reload].into_iter().filter_map(Result::err).collect();
+    let errors: Vec<_> = [replay, reload, host.retire_presentation().map(|_| ())].into_iter().filter_map(Result::err).collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join(" | ")) }
 }
 
@@ -43,9 +43,20 @@ struct PlayerHost<'a> {
     captured: [bool; 2],
 }
 
+impl PlayerHost<'_> {
+    fn retire_presentation(&mut self) -> Result<bool, String> {
+        if self.session.is_none() { return Ok(false); }
+        // Some samples only prepare a frame. Submit their queued uploads before dropping its resources.
+        self.gpu.queue.submit([]);
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|error| format!("retire Rigidbody2D offscreen session: {error}"))?;
+        self.session = None;
+        Ok(true)
+    }
+}
+
 impl ProbeHost for PlayerHost<'_> {
     fn reset(&mut self, mode: Mode) -> Result<(), String> {
-        if self.session.take().is_some() { crate::end_player_session(self.app); }
+        if self.retire_presentation()? { crate::end_player_session(self.app); }
         *self.app = crate::load_app(self.project, Some(self.scene), true)?;
         let mut time = self.app.world.resource_mut::<Time>();
         time.fixed_dt = STEP;
