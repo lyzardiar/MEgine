@@ -11,6 +11,7 @@
 - `cargo check -p me-editor --tests --message-format=short` 退出码 0。检查借用 Scene 预览子单的接口代码与本地模块声明，复用主工作区共享 `target/`。
 - `cargo test -q -p me-editor particle_3d_inspector -- --test-threads=1` 退出码 0，4 通过、0 失败、332 过滤。通过正式菜单和输入验证全部字段与 Sprite GUID／路径／区域的 RON/BIN 往返、添加／移除和曲线事务、拖动单次撤销／重做、无效或取消无脏标及历史、双组件默认 2D、五档宽度和纹理告警、矮窗口弹层焦点与滚动。
 - `python scripts/check-arch.py` 退出码 0，检查 25 个 crate，39 项软告警。Editor 用例运行后，3D 粒子事务函数迁入独立子模块以满足 1,000 行硬门禁。
+- `cargo check -p me-scene --message-format=short` 在事务模块拆分后执行，退出码 0。
 - `git diff --cached --check` 退出码 0，文档暂存区仅含本任务验证记录。
 
 ## 批次待测
