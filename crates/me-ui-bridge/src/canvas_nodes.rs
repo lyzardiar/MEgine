@@ -106,7 +106,7 @@ impl CanvasFrame {
                 } else { image_clip.then_some(Some(local_rect)) };
                 if let Some(padded) = local_clip {
                     let exact_target = (padded == Some(local_rect)).then_some(target_rect);
-                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask.is_none());
+                    child.push_clip(&mut self.clips, root.projection, padded, paint_to_plane, exact_target, mask);
                 }
                 child.legacy = axis_aligned;
                 let mut node = CanvasNode {
@@ -173,16 +173,18 @@ struct Branch {
 }
 
 impl Branch {
-    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, oriented: bool) {
+    fn push_clip(&mut self, clips: &mut CanvasClip, projection: CanvasProjection, local: Option<CanvasRect>, paint_to_plane: Mat3, exact_target: Option<UiRect>, mask: Option<&RectMask2D>) {
         let plane = local.filter(|rect| rect.size().cmpgt(Vec2::ZERO).all())
             .and_then(|rect| bounds(rect, |point| Some(paint_to_plane.transform_point2(point)).filter(|point| point.is_finite())))
             .filter(|rect| rect.width.is_finite() && rect.height.is_finite() && rect.width > 0.0 && rect.height > 0.0);
         let as_canvas_rect = |rect: UiRect| CanvasRect { min: [rect.x, rect.y], max: [rect.x + rect.width, rect.y + rect.height] };
         let rect = plane.map(as_canvas_rect).unwrap_or(CanvasRect { min: [0.0; 2], max: [0.0; 2] });
         // Preserve the oriented clip of existing UiImages. RectMask2D uses a plane AABB.
-        let (rect, inverse) = if oriented { (local.unwrap_or(rect), paint_to_plane.try_inverse()) }
-            else { (rect, plane.map(|_| Mat3::IDENTITY)) };
-        self.chain = Some(clips.push_rect(self.chain, rect, inverse));
+        self.chain = Some(if let Some(mask) = mask {
+            if plane.is_some() { clips.push_plane_rect(self.chain, rect, mask.softness) } else { clips.push_rect(self.chain, rect, None) }
+        } else {
+            clips.push_rect(self.chain, local.unwrap_or(rect), paint_to_plane.try_inverse())
+        });
         self.plane_clip = plane.and_then(|rect| self.plane_clip.map_or(Some(rect), |parent| intersect_rect(rect, parent)));
         self.clipped_out |= self.plane_clip.is_none();
         if self.legacy {

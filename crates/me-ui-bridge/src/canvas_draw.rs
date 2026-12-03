@@ -20,6 +20,8 @@ use me_ui::{CanvasRichTextItem, CanvasTextLayout, CanvasTextStyle, FontKind, Tex
 mod effects;
 mod scrollbar;
 mod stream;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod softness_tests;
 use effects::{EffectHost, PaintProjection};
 
 #[derive(Clone, Copy, Debug)]

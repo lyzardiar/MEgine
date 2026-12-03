@@ -1,13 +1,14 @@
 //! Native headless capture and fixed-step replay.
 
 mod text_overflow;
+mod rect_mask_softness;
 mod static_mesh_lod;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::args::Options;
 use crate::canvas::PlayerCanvas;
-use crate::canvas_events::{CanvasEvent, ScriptFrame, load_event_script};
+use crate::canvas_events::{CanvasEvent, EventScript, ScriptFrame, load_event_script};
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
@@ -38,14 +39,25 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let report_platformer = options.platformer_state_report.is_some() || (options.capture.is_some()
         && (benchmark_scene || scene.is_some_and(|path| path.ends_with(platformer_capture::MAIN_SCENE))));
     let mut script_exceptions = Vec::new();
-    let frames = if let Some(script) = &options.event_script {
-        load_event_script(script)?
+    let (frames, softness_probe) = if let Some(script) = &options.event_script {
+        match load_event_script(script)? {
+            EventScript::Frames(frames) if options.canvas_rect_mask_softness_report.is_some() => {
+                let scene = scene.ok_or("RectMask2D fixture replay requires a scene")?;
+                let probe = rect_mask_softness::fixture_probe(project, scene, [options.width, options.height], frames)?;
+                (Vec::new(), Some((probe, script.as_path())))
+            }
+            EventScript::Frames(frames) => (frames, None),
+            EventScript::RectMaskSoftness(probe) => (Vec::new(), Some((probe, script.as_path()))),
+        }
     } else {
-        options.clicks.iter().flat_map(|click| {
+        (options.clicks.iter().flat_map(|click| {
             let position = Some(click.to_array());
             [true, false].map(|pressed| ScriptFrame { events: vec![CanvasEvent::left(position, pressed)], ..Default::default() })
-        }).collect()
+        }).collect(), None)
     };
+    if softness_probe.is_some() {
+        rect_mask_softness::validate(options)?;
+    }
     let aspect_probe = frames.first().is_some_and(|frame| frame.aspect.is_some());
     if aspect_probe && options.canvas_aspect_report.is_none() { return Err("AspectRatioProbe requires --canvas-aspect-report".into()); }
     if !aspect_probe && options.canvas_aspect_report.is_some() { return Err("--canvas-aspect-report requires an AspectRatioProbe script".into()); }
@@ -60,6 +72,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok((canvas, presentation))
     };
     let (mut canvas, mut presentation) = setup(app, script_entry.clone())?;
+    if let Some((probe, script)) = softness_probe {
+        let scene = scene.ok_or("RectMaskSoftnessProbe requires a scene")?;
+        return rect_mask_softness::replay(app, &mut canvas, &mut presentation, &gpu, probe, script, scene, options);
+    }
     if overflow_probe {
         let default_report = Path::new(TEXT_OVERFLOW_OUTPUT).join(format!("player-{}x{}/frames.json", options.width, options.height));
         let output = options.canvas_text_overflow_report.as_deref().unwrap_or(&default_report);
