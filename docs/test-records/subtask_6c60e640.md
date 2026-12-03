@@ -14,6 +14,9 @@
 - `cargo check --locked --offline -p me-ui-bridge --message-format=short` 首轮退出 101，`CanvasTextGeometry` 缺少 `Debug` 派生。补齐后，单包定向测试完成编译并启动离屏用例。
 - `cargo test --locked --offline -q -p me-ui-bridge --lib text_overflow_to -- --test-threads=1` 首轮 2 项通过、2 项失败，退出 101。TO-04、TO-05／07 通过，TO-06 的亚像素取样和投影夹具需复跑。修正用例为窄行／窄列扫查，并显式绑定 ScreenSpaceCamera 的相机。
 - `cargo test --locked --offline -q -p me-ui-bridge --lib text_overflow_to06 -- --test-threads=1` 退出 101，旋转 Camera／WorldSpace 和祖先遮罩用例通过。另一用例的 0.75 px 窄列通过，窄行夹具中原字形墨迹未与文本框相交。最终用例用跨过窄行的内联 Sprite 测像素、链接和 alt。
+- 候选 `7478e687ac595a59693d9b11cee401f6081c7b06` 复跑 `cargo test --locked --offline -q -p me-ui-bridge --lib text_overflow_to -- --test-threads=1`，4 项通过，0 项失败，退出 0。`final.log` SHA-256 为 `00e5b04fe7833487134b9b0103ce4c73a5b067550d91f57f7c1aae31cf238203`。
+- TO-04 实测 RTL 片段 `[70,80)`、`[90,100)` 各派发一次，间隔与标记零点击。标记使用正文色和 0.75 组 Alpha，标记和段间下方保持背景。TO-05／07 的 Sprite 透明孔显示背景且命中，收缩派发一次 `ClippedOrMovedOut`，恢复后旧 Release 零链接点击，新手势一次。仅标记可见时读出完整文案及 alt，全裁退回控件名。TO-06 验证多行高度、未省略固有行数、旋转 Camera／WorldSpace 及祖先图像遮罩。0.75 px 宽字形和 0.75 px 高 Sprite 均断言框内出图、邻接外点无像素、半开链接边界和有效标签。
+- 差异检查和提交门禁通过。对 `rewrite/v2` 的 `fbf1f5c06ad1839d602141f8e29d1590070f2e50` 合入预检退出 0。最终日志及诊断已同步至主工作区同名证据目录。
 
 ## 待批次验证
 
