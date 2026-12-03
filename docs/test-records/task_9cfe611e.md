@@ -1,6 +1,6 @@
 # task_9cfe611e · Android Player SwiftShader Vulkan 首次取帧
 
-SwiftShader Vulkan 已越过 `surface_acquire`，可见首帧和同 PID 可见恢复仍未通过。保留 `8008c3a` 的 fence pool 定向修复和纯色帧拒绝规则。交换链复制、最近邻合成及精灵采样试验均已撤回，以下保留候选包和实测证据。
+`8008c3a` 的 fence pool 修复使 SwiftShader Vulkan 越过 `surface_acquire`。`8b090aa` 进一步对 Android gfxstream SwiftShader 启用独立纹理内存。插桩对照恢复了精灵上传、绘制、合成和实际呈现。无插桩的同一 x86_64 APK 四模式均通过可见首帧和同 PID 可见恢复，F0／F1 各一次且有序。保留纯色帧门禁以及初轮 ANR 和恢复超时。正式双 ABI 验收按 §4.3 在 QA 冻结包上执行。
 
 ## 双 ABI APK 实测
 
@@ -134,8 +134,8 @@ $LASTEXITCODE
 
 ## 待批次验证
 
-- 当前失败项为 SwiftShader Vulkan 的场景像素缺失。最近邻合成及单 ABI 精灵采样诊断均复现，根因仍需在纹理上传、精灵绘制与合成之间继续隔离。初轮 SwiftShader Vulkan 与 SwANGLE 各出现一次焦点事件超时，后续同包两模式均收到同 PID `Resumed`，合并验证时保留初轮结果。
-- 进一步修复后，用同一新生产双 ABI 包执行 AND-01 包体校验与安装、AND-02 冷启动、AND-04 Home 后恢复。按 `swiftshader-vulkan`、`host-vulkan`、`swangle`、`host-gles` 依次运行，核对实际适配器、首帧／恢复场景像素、同 PID、音频挂起以及 F0／F1 各一次且有序。候选 `6a1c45f` 上的通过结果仅归于该 APK。交付树与 `1d1beab` 的运行时代码一致，交付提交未重新打包。
+- 前轮失败项为 SwiftShader Vulkan 的场景像素缺失。最近邻合成及单 ABI 精灵采样诊断均复现。初轮 SwiftShader Vulkan 与 SwANGLE 各出现一次焦点事件超时，后续同包两模式均收到同 PID `Resumed`，合并验证保留初轮结果。
+- 用同一新生产双 ABI 包执行 AND-01 包体校验与安装、AND-02 冷启动、AND-04 Home 后恢复。按 `swiftshader-vulkan`、`host-vulkan`、`swangle`、`host-gles` 依次运行，核对实际适配器、首帧／恢复场景像素、同 PID、音频挂起以及 F0／F1 各一次且有序。候选 `6a1c45f` 上的通过结果仅归于该 APK。前轮交付树与 `1d1beab` 的运行时代码一致。
 
 在 QA 集成候选工作目录执行，沿用上面的 `$shared`、`$artifacts` 和 `$out`。本任务候选相对冻结 CLI 的源码核对 `git diff --quiet 1f0ac64 8008c3a -- crates/me-cli` 退出 **0**。集成候选如含 CLI 改动，使用该版本 CLI。
 
@@ -169,3 +169,105 @@ $LASTEXITCODE
 python -B -u scripts/probe-android-first-frame.py "$out/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$out/production-device" --mode swiftshader-vulkan --mode host-vulkan --mode swangle --mode host-gles
 $LASTEXITCODE
 ```
+
+## 按渲染阶段定位场景像素丢失
+
+以 `6a1c45f` 的同一双 ABI APK 与同 AVD 的独立 Vulkan 清屏为对照。基线仍包含 `8008c3a` 的 fence pool 修复，`git merge-base --is-ancestor 8008c3a HEAD` 退出 0。保留上文 SwiftShader 初轮 ANR、恢复焦点超时及 SwANGLE 初轮超时记录。
+
+用 `diagnostic-render-stages/baseline-palette.py` 对原抓帧做精确 RGB 计数，退出 0，日志 SHA-256 为 `c46f07c98a5ad32c694e2d2fa12ee151827eab06c15690064de5d7a5ac60f10c`。素材 `EventStrip.png` 的红、绿、蓝、黄四种颜色各占 64 texel。宿主 Vulkan 首帧有 25,600 个蓝色精灵像素，恢复帧有 20,736 个红色和 25,600 个黄色精灵像素。SwiftShader 初轮首帧和同 PID 补测的首帧、恢复帧均为 921,600 个 `RGB(14,18,26)` 像素，四种素材原色计数均为 0。初轮恢复图为 ANR 对话框。统计复用原抓帧，脚本、退出码和日志保存在 `tmp/docs-artifacts/task_9cfe611e/diagnostic-render-stages/`。
+
+### 同包差分读回
+
+基于 `55085a6aec2cfab5d4836ab44f2a452498fe2ece` 生成单 ABI 诊断 APK，SHA-256 `136c1d112ffcb52607f25403c31c338c9ccc3e5f18373d0f76c8bbd52df31796`。受管构建、签名、ZIP 对齐均退出 0。临时插桩在上传前统计实际素材，在同一命令缓冲依次读回精灵槽 1 的 mip 0、参考纹理清屏、精灵绘制、最终合成。独立 32×32 离屏目标的左半绘制纯洋红 quad，右半用相同管线采样素材。两种 Vulkan 模式均安装相同 APK，使用 API 36 x86_64 无窗口 AVD。原始源码、指纹、命令、日志和逐阶段结果保存在 `diagnostic-render-stages/`。
+
+| 阶段 | Goldfish GFXStream · SwiftShader，首帧 | Goldfish GFXStream · AMD Radeon RX 6800 XT，首帧 |
+| --- | --- | --- |
+| CPU 上传源 | 四色各 64，FNV-1a64 `4641314735852883493` | 相同 |
+| 精灵纹理读回 | 256 个透明黑 texel。第二帧读回为 256 个背景色 texel | 四色各 64，FNV-1a64 与 CPU 输入相同 |
+| 参考纹理清屏 | 57,344 个背景色像素，256 个透明黑像素 | 57,600 个背景色像素 |
+| 精灵绘制 | 55,552 个背景色像素，1,968 个不透明黑像素，80 个透明黑像素 | 1,600 个红色场景像素 |
+| 最终合成 | 919,552 个不透明黑像素，2,048 个透明黑像素 | 25,600 个红色场景像素，对应 4 倍整数放大 |
+| 离屏纯色与采样对照 | 1,024 个透明黑像素 | 512 个洋红像素和四色各 128 像素 |
+
+第一处 CPU／GPU 差分发生在精灵纹理读回，早于精灵绘制。第二帧精灵读回重复参考画面的背景色，参考纹理与无纹理纯色控制也出现无关数据。由此继续检查 Vulkan 可映射缓冲区的共享内存路径，并用实际呈现像素区分读回污染和渲染故障。
+
+- SwiftShader 门禁退出 1，首帧与恢复缺少内容，Ready 在 2.198 秒被观测到，PID 2611 一致且同 PID 恢复事件、F0／F1 顺序通过。回执 SHA-256 `aed8894e474165e966dd2aec31f1a228cca4fd0ddc364de0088571bd22ace583`。
+- 宿主 Vulkan 原轮诊断门禁退出 1，启动采样截止前仅读出前三阶段，未捕获 Ready 和恢复。回执 SHA-256 `827623413d226b85f0207fded67e937e0020248913264fba81db1c328f2da3b6`。同包延长日志观察到 40 秒，保留 5 秒 Ready 门槛，退出 1。完整 GPU 阶段见 `device-host-extended/host-vulkan/cold.log`。Ready 在 16.999 秒被观测到，PID 2570 一致，首帧与恢复可见，F0／F1 各一次且有序。补采回执 SHA-256 `bbf6a868456c2b4f21384a67f02c1d59b0b0a617262ae53a63e83693d253e51d`。
+
+### 可映射缓冲区独立分配对照
+
+同一单 ABI 插桩下，仅对 Android `gfxstream` SwiftShader 的可映射缓冲区改用 `DedicatedBuffer`。受管构建、签名和对齐均退出 0，APK SHA-256 `77a0fb69034d74685b71ceff855d548623da5f377e2f39ff2392bef7a0c48837`。SwiftShader 门禁退出 1，Ready 在 2.160 秒被观测到，PID 2622 一致，F0／F1 各一次且有序。首帧有 210 种颜色但四种素材原色计数均为 0，恢复帧全黑。像素统计退出 0，回执 SHA-256 `508db6b958ab2d8e8f8543808ef987ffc0f3e5646d0d332ddd4f5756fbc7c40d`。第二帧的离屏纯色四边形正确产生 512 个洋红像素，精灵纹理读回仍缺少四种原色。已撤回 `DedicatedBuffer` 实验。源码、构建命令、退出码与设备回执见 `tmp/docs-artifacts/task_9cfe611e/diagnostic-dedicated-mapped/`。
+
+### 显式映射同步对照
+
+同一单 ABI 插桩下，对 Android `gfxstream` SwiftShader 保留原内存分配，让 wgpu 的现有映射路径显式执行 flush／invalidate。受管构建、签名和对齐均退出 0，APK SHA-256 `99e3565b14cb4f47dee0ce8de2e0dbc29f829ff1fdcca8e67ffd75dec38bb799`。门禁退出 1，PID 2351 一致，同 PID 恢复事件和 F0／F1 各一次且有序。首帧五个阶段的读回指纹与原插桩 SwiftShader 轮完全一致，首帧和恢复帧全黑。像素统计退出 0，回执 SHA-256 `d9707dc1a6aa651de1ac85e15d61eaff61855e13c122514cf64c1917697b6cc2`。已撤回显式同步实验。源码、构建命令、退出码与设备回执见 `tmp/docs-artifacts/task_9cfe611e/diagnostic-explicit-map-sync/`。
+
+用保留的诊断 APK 复跑，`$shared` 和 `$out` 沿用上文定义。
+
+```powershell
+$name = 'diagnostic-render-stages' # 可替换为 diagnostic-dedicated-mapped 或 diagnostic-explicit-map-sync
+$diagnostic = "$out/$name"
+python -B -u scripts/probe-android-first-frame.py "$diagnostic/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$diagnostic/device-repro" --mode swiftshader-vulkan
+rg 'Android stage probe (CPU upload|GPU readback)' "$diagnostic/device-repro/swiftshader-vulkan/cold.log"
+python -B "$out/diagnostic-render-stages/baseline-palette.py" "$out/fixture/assets/animation-clip-events/Textures/EventStrip.png" $diagnostic
+```
+
+### 独立 Vulkan 传输对照
+
+独立探针仅用 Vulkan 命令以及二值 fence，按固定顺序运行四组缓冲区传输和三组纹理往返。x86_64 探针 APK SHA-256 `da64f011cd57ae9fe1edb155eb4ab2e09d73a3feb717c54a853632218437207d`，受管构建和签名核验退出 0。每组比较两个结果，各 256 个 32 位字。
+
+| 探针顺序 | SwiftShader 两个结果的匹配字数 | 宿主 Vulkan 两个结果的匹配字数 |
+| --- | --- | --- |
+| 共享缓冲内存，默认 coherent，拷贝／内联写入 | 256／256 | 256／256 |
+| 独立缓冲内存，默认 coherent，拷贝／内联写入 | 0／0 | 256／256 |
+| 共享缓冲内存，显式同步，拷贝／内联写入 | 0／0 | 256／256 |
+| 独立缓冲内存，显式同步，拷贝／内联写入 | 0／0 | 256／256 |
+| 两图像共享内存，各自上传和读回 | 256／256 | 256／256 |
+| 两图像独立内存，各自上传和读回 | 0／0 | 256／256 |
+| 两图像与缓冲区共用一块内存，各自上传和读回 | 0／0 | 256／256 |
+
+两个适配器均跑完探针。该对照可独立复现 SwiftShader 传输或映射读回层的数据差异。固定运行顺序限制了对具体分配方式的归因。脚本整体退出 1，来自同时运行的 `6a1c45f` 原包 SwiftShader 可见性失败，宿主 Vulkan 原包在本轮通过。记录位于 `tmp/docs-artifacts/task_9cfe611e/vulkan-transfer-control/device/`，各模式的 `vulkan-bare-render.log` 包含独立结果。SwiftShader 回执 SHA-256 `2b8727692585ffdd09d1e66678ce2085c14d6d98fca49ea9850d7a9d75377f38`，宿主 Vulkan 回执 SHA-256 `4b719d10ebdd14af76f225e8d67a308658f0265e2b70620590be6a7f48992be5`。
+
+补测将独立缓冲分配放在第一组，逐组更换上传字样，并在二值 fence 返回后与额外调用 `vkDeviceWaitIdle` 后各读取一次。SwiftShader 六组缓冲传输均是拷贝和内联各 `0/256`，六次 `vkDeviceWaitIdle` 均返回 `VK_SUCCESS`。同轮三个纹理往返也各 `0/256`。构建退出 0，设备脚本整体退出 1，旧包仍为纯色。补测探针 APK SHA-256 `1badbe076b903684d5d66c5f54f297a19213c2fbea15bafe1782c11263825208`，回执 SHA-256 `0232b59ed97915f3d724fd41a955f6a0cfa8a1e5a5491e277e06dd6637dc414c`。源码、记录和退出码位于 `tmp/docs-artifacts/task_9cfe611e/vulkan-transfer-idle/`。复现时使用该目录的源码和 APK，设备命令仅保留 `--mode swiftshader-vulkan`。
+
+```powershell
+$transfer = "$out/vulkan-transfer-control"
+$qaReceipt = "$shared/tmp/docs-artifacts/task_b32b04ef/android-production.json"
+$ndk = (Get-Content $qaReceipt -Raw | ConvertFrom-Json).environment.ANDROID_NDK_ROOT
+crew-build -- pwsh -NoProfile -File "$transfer/source/build-vulkan-probe.ps1" -Production $qaReceipt -Ndk $ndk -Out "$transfer/apk-repro"
+python -B -u "$transfer/probe-bare.py" "$out/candidate-6a1c45f/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5678 --display-size 1280x720 --rotation 0 --out "$transfer/device-repro" --mode swiftshader-vulkan --mode host-vulkan --vulkan-control "$transfer/apk-repro/vulkan-probe.apk"
+```
+
+### 纹理独立分配修复
+
+代码候选 `8b090aad646d65009cb3934b093f1d0072e26069` 已推送 `origin/agentcrew/task_9cfe611e`。在 `third_party/wgpu-hal/src/vulkan/adapter.rs` 复用 `8008c3a` 的 Android、`gfxstream`、`SwiftShader` 匹配条件，要求设备 Vulkan 1.1 或更高以使用核心 `VkMemoryDedicatedAllocateInfo`。`third_party/wgpu-hal/src/vulkan/mod.rs` 保存私有能力，`third_party/wgpu-hal/src/vulkan/device.rs` 为命中条件的 Player 纹理使用 `DedicatedImage`。每张纹理获得独立 Vulkan 内存分配，增加的分配数量和开销限于该适配器。精灵上传、绑定、绘制和合成仍使用原有路径。
+
+用同一插桩重新构建，仅将纹理改为独立分配。受管构建、签名与 ZIP 对齐退出 0，诊断 APK SHA-256 `d70cbb8ecd01a036df6b2c8b439d61796964285b2ff994ed726c13984039ade9`。实际适配器为 `Vulkan / Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0))`。精灵读回恢复至原素材四色各 64，FNV-1a64 `4641314735852883493`。参考清屏 57,600 像素全部正确，精灵绘制恢复 1,600 个红像素，合成恢复 25,600 个红像素。独立控制恢复 512 个洋红像素及素材四色各 128 像素。
+
+该诊断包设备门禁退出 0。Ready 在 3.012 秒内被观测到，首帧／恢复平均亮度 23.022／27.234，PID 2527 一致且同 PID `Resumed`，F0／F1 各一次且有序。实际首帧有 25,600 个红色精灵像素，恢复有 20,736 个红色与 25,600 个黄色精灵像素。像素统计退出 0，设备回执 SHA-256 `1fd9def0447d128b8ee0668812f6852cddb32564db256b1b5ff79ed4c9ccf34a`。原始证据位于 `tmp/docs-artifacts/task_9cfe611e/diagnostic-dedicated-images/`。提交前移除四处诊断插桩。`rustfmt --check`、`git diff --check`、`git diff --quiet HEAD -- crates scripts` 均退出 0，日志为 `dedicated-images-static.log`。
+
+### 无插桩 x86_64 APK 定向回执
+
+从 `8b090aad646d65009cb3934b093f1d0072e26069` 用冻结 CLI `57029e4` 和共享 `target/` 构建动画事件夹具。受管 Debug 构建和四模式设备脚本整体退出 0。APK SHA-256 `e3d4758c0861dfd68a4d6f0596e062102edbea711f0cb92b4a1b703de46875fc`。V1／V2 签名、单 ABI x86_64 ELF、ZIP／ELF 16 KiB 对齐及 26 项载荷校验退出 0。审计回执 `audit.json` SHA-256 `4a277b9400a1a02afb891b82dff646d6363a5c61d5d0e8d9d648848e5ed990e9`，生产回执 `android-production.json` SHA-256 `3ddd657ea198fe523e5350ba6ac3e1da8f862fccd5e3a47bdde4ac9e5e042974`。
+
+| 模式与实际适配器 | 安装／设备退出 | Ready | 初始／后台／恢复 PID | 首帧／恢复亮度 | 设备回执 SHA-256 |
+| --- | --- | ---: | --- | ---: | --- |
+| SwiftShader Vulkan · Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) | 0／0 | 2.336 s | 2614／2614／2614 | 21.811／27.234 | `9baf07c2baa092ec4e26a36d60f81e06d70808bc57a0eca1e7cab1553070658b` |
+| 宿主 Vulkan · Goldfish GFXStream (AMD Radeon RX 6800 XT) | 0／0 | 2.596 s | 2575／2575／2575 | 25.521／27.232 | `e0066b2a221f6f25a8cb703f492aef5aacb90f19e8f53c21e72aecaf365d7ee7` |
+| SwANGLE · GLES · Android Emulator OpenGL ES Translator (Google SwiftShader) | 0／0 | 4.500 s | 2370／2370／2370 | 24.630／26.329 | `0719dd433818b64b2a96c4ab4fb50f685e613571253a9c0a0d164b330200eba9` |
+| 宿主 GLES · Android Emulator OpenGL ES Translator (AMD Radeon RX 6800 XT) | 0／0 | 2.271 s | 2322／2322／2322 | 25.499／27.232 | `9af5fb6570d83813f5d72a06b07539318c270db359ac3f1a4fea389328b625b6` |
+
+API 36 x86_64 无窗口 AVD 四轮安装的是同一 APK。各轮均通过首帧、同 PID 恢复和 `F0 onClipStart → F1 onComboWindow` 各一次的门禁，同时收到 `Suspended` 的 `surface_dropped=true`、`audio_paused=true` 及 `Resumed` 的 `frame_restored=true`。SwiftShader 首帧有 25,600 个蓝色精灵像素，另外三种模式首帧各有 25,600 个绿色精灵像素。四种模式恢复帧各有 20,736 个红色及 25,600 个黄色精灵像素。像素统计及回执交叉校验均退出 0，`palette.log` SHA-256 `93402c1ba2588bec0b2111ae8d13a6c00796ec05fd2b6510e3a0613dd549f5fe`。
+
+命令、APK、签名与对齐日志、抓帧和设备原始回执位于主工作区 `tmp/docs-artifacts/task_9cfe611e/candidate-8b090aa/`。`build-inputs.json` 记录实际 CLI 命令与构建输入。以下命令使用保留的同一 APK 复跑。
+
+```powershell
+$candidate = "$out/candidate-8b090aa"
+foreach ($mode in @('swiftshader-vulkan', 'host-vulkan', 'swangle', 'host-gles')) {
+    python -B -u scripts/probe-android-first-frame.py "$candidate/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$candidate/device-repro-$mode" --mode $mode
+}
+python -B "$candidate/audit.py"
+python -B "$out/diagnostic-render-stages/baseline-palette.py" "$out/fixture/assets/animation-clip-events/Textures/EventStrip.png" $candidate
+```
+
+QA 用包含 `8b090aa` 的候选冻结一个生产双 ABI APK，记录候选和 APK 指纹，然后在同包逐项执行 AND-01／02／04 与四模式复验。本轮覆盖 x86_64 动画事件夹具和场景像素真值。正式双 ABI 包体、§4.3 的 Canvas ROI 及恢复点击真值留待该批次。独立纹理分配增加目标适配器的 Vulkan 分配数量，长时运行及高纹理数量场景未覆盖。
