@@ -184,10 +184,14 @@ pub(crate) fn ring(tree: &mut UiTree, parent: UiNodeId, name: &str, point: Vec2,
 }
 
 pub(crate) fn caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4]) {
+    named_caption(tree, parent, view, p, caption, color, "scene_view::skin_joint_label");
+}
+
+pub(crate) fn named_caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4], name: &str) {
     let width = (kit::measure(caption, 11.0, FontKind::Mono) + 8.0).min(view.width);
     let x = p.x.clamp(0.0, (view.width - width).max(0.0));
-    let y = p.y.clamp(0.0, (view.height - 16.0).max(0.0));
-    let label = kit::text(tree, "scene_view::skin_joint_label", caption, 11.0, color, FontKind::Mono, Some(width));
+    let y = p.y.clamp(0.0, (view.height - 17.0).max(0.0));
+    let label = kit::text(tree, name, caption, 11.0, color, FontKind::Mono, Some(width));
     tree.set_style(label, UiStyle { absolute_pos: Some([x, y]), overlay: true, fill_color: pk::EDITOR, ..tree.get(label).unwrap().style });
     tree.add_child(parent, label);
 }
