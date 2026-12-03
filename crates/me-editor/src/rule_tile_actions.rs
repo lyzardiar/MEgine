@@ -4,7 +4,7 @@
 mod picker;
 #[path = "rule_tile_create.rs"]
 mod creation;
-pub(crate) use creation::{cancel, press_dialog};
+pub(crate) use creation::{cancel, press};
 use creation::{CreateDialog, begin, create};
 pub(crate) use picker::{cell, commit_text, output, picker_entries, right_click, symmetry_index, SYMMETRY_NAMES};
 use crate::{control_actions::inspect_asset, state::{ColorTarget, EditorState, FocusPanel, FocusedInput, OpenMenu}};
@@ -26,8 +26,8 @@ pub(crate) struct RuleTileDraft {
     pub applied: RuleTileAsset,
     // Never reuse an ID within this editing session, including after undo and Revert.
     next_id: u32,
-    undo: VecDeque<History>,
-    redo: VecDeque<History>,
+    undo: VecDeque<History<RuleTileAsset>>,
+    redo: VecDeque<History<RuleTileAsset>>,
     pub shadows: Vec<me_asset::RuleTileShadow>,
     pub error: Option<String>,
     pub selected_cell: Option<(u32, usize)>,
@@ -35,6 +35,7 @@ pub(crate) struct RuleTileDraft {
 
 #[derive(Default)]
 pub(crate) struct RuleTileState {
+    pub variant: crate::rule_tile_variant::State,
     drafts: HashMap<AssetGuid, RuleTileDraft>,
     selected: Option<(PathBuf, AssetGuid)>,
     pub load_error: Option<String>,
@@ -53,9 +54,9 @@ impl RuleTileDraft {
     pub(crate) fn dirty(&self) -> bool { self.author != self.applied }
 }
 
-struct History { asset: RuleTileAsset, persisted: bool }
+pub(crate) struct History<T> { pub asset: T, pub persisted: bool }
 
-fn push(history: &mut VecDeque<History>, asset: RuleTileAsset, persisted: bool) {
+pub(crate) fn push<T>(history: &mut VecDeque<History<T>>, asset: T, persisted: bool) {
     if history.len() == HISTORY_LIMIT { history.pop_front(); }
     history.push_back(History { asset, persisted });
 }
@@ -65,6 +66,11 @@ pub(crate) fn is_asset(path: &Path) -> bool { RuleTileAsset::is_asset_path(path)
 pub(crate) fn is_selected(state: &EditorState) -> bool {
     !state.inspector_locked && (state.rule_tile.show_inspector || matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))
         && state.selected_asset.as_deref().is_some_and(is_asset)
+}
+
+pub(crate) fn pointer_focus(state: &EditorState, tree: &me_ui::UiTree, [x, y]: [f32; 2]) -> bool {
+    (is_selected(state) || crate::rule_tile_variant::is_selected(state))
+        && crate::controls_ctx::region_at(tree, x, y, &["RuleTileInspector", crate::rule_tile_variant::ROOT]).is_some()
 }
 
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
@@ -93,6 +99,7 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
 
 pub(crate) fn refresh(state: &mut EditorState) {
     if let Some(path) = state.selected_asset.clone().filter(|path| is_asset(path)) { inspect(state, &path); }
+    crate::rule_tile_variant::refresh(state);
 }
 
 pub(crate) fn selected_id(state: &EditorState) -> Option<AssetGuid> {
@@ -219,17 +226,17 @@ fn add(draft: &mut RuleTileDraft, after: Option<usize>) {
 pub(crate) fn collision(collision: TileCollision) -> &'static str { match collision { TileCollision::None => "None", TileCollision::SolidCell => "Solid Cell" } }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if matches!(name, "AssetCreate_RuleTile" | "AssetCreateRuleTileBtn" | "SpriteSliceCreateRuleTileBtn") {
-        if !state.is_playing { begin(state, name); }
+    if matches!(name, "AssetCreate_RuleTile" | "AssetCreateRuleTileBtn" | "SpriteSliceCreateRuleTileBtn" | "AssetCreate_RuleTileVariant") {
+        if !crate::rule_tile_variant::read_only(state) { begin(state, name); }
         return true;
     }
     if state.rule_tile.create.is_some() && matches!(name, NAME | "RuleTileCreateConfirm" | "RuleTileCreateCancel") {
-        if name == "RuleTileCreateCancel" || state.is_playing { cancel(state); }
+        if name == "RuleTileCreateCancel" || crate::rule_tile_variant::read_only(state) { cancel(state); }
         else if name == NAME { state.focused_input = FocusedInput::RuleTileCreateName; state.rule_tile.replace = false; }
         else { create(state); }
         return true;
     }
-    if picker::command(name, state) { return true; }
+    if crate::rule_tile_variant::command(name, state, app) || picker::command(name, state) { return true; }
     if !is_selected(state) || !matches!(state.focus_panel, FocusPanel::Inspector | FocusPanel::Project | FocusPanel::Assets) { return false; }
     if name == "Fold_RuleTileDefaults" {
         if !state.canvas_fields_folded.remove("Fold_RuleTileDefaults") { state.canvas_fields_folded.insert("Fold_RuleTileDefaults"); }
@@ -288,9 +295,14 @@ fn focus_text(state: &mut EditorState, value: String, focus: FocusedInput) {
 
 pub(crate) fn key(code: KeyCode, ctrl: bool, state: &mut EditorState, app: &mut App) -> bool {
     if state.rule_tile.create.is_some() {
-        if state.is_playing { cancel(state); return true; }
+        if crate::rule_tile_variant::read_only(state) { cancel(state); return true; }
         if state.open_menu != OpenMenu::None {
-            if code == KeyCode::Escape { cancel(state); }
+            if code == KeyCode::Escape {
+                if crate::rule_tile_variant::picker_open(state) {
+                    state.close_menus();
+                    state.focused_input = FocusedInput::RuleTileCreateName;
+                } else { cancel(state); }
+            }
             return true;
         }
         match code {

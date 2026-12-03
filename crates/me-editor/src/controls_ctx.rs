@@ -388,6 +388,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
     };
     if tree.is_some_and(|tree| crate::inspector_camera_stack_2d::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_font_ui::wheel(tree, state, app, cursor_px, lines)) { return; }
+    if tree.is_some_and(|tree| crate::rule_tile_variant::wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_follow_2d::picker::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_panel::prefab::prefab_ops::wheel(tree, state, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_panel::script_input::route_wheel(tree, state, app, cursor_px, lines)) { return; }
@@ -409,7 +410,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             state.project_scroll = (state.tile_palette.take_project_reveal_offset().unwrap_or(state.project_scroll) - step).clamp(0.0, max[2]);
         }
         Some("InspectorBody") => {
-            let scroll = state.prefab_ui.reveal_scroll.take().or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
+            let scroll = state.rule_tile.variant.reveal_scroll.take().or(state.prefab_ui.reveal_scroll.take()).or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
             state.insp_scroll = (scroll - step).clamp(0.0, max[3]);
         }
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),

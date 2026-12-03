@@ -18,7 +18,7 @@ pub(super) struct Catalog {
     pages: HashMap<(AssetGuid, u32), bool>,
     sources: HashMap<(AssetGuid, String), TileDetails>,
     entries: Vec<TileRef>,
-    sprite_details_cache: HashMap<(SpriteKey, String), Option<(SpriteKey, String, String)>>,
+    sprite_details_cache: HashMap<(SpriteKey, String), Result<(SpriteKey, String, String), String>>,
     rule_validation: RuleSpriteValidation,
 }
 
@@ -118,7 +118,7 @@ impl Catalog {
                 let asset = &tile.source.asset;
                 details.rule = Some((asset.rules.iter().filter(|rule| rule.enabled).count(), asset.rules.len(), asset.match_group.clone()));
                 let key = asset.default_sprite_key();
-                details.source = self.read_sprite_details(key, &asset.default_sprite_path);
+                details.source = self.read_sprite_details(key, &asset.default_sprite_path).ok();
                 if details.source.is_none() { details.source_error = Some(format!("⊗ Missing Default Slice #{} · {}", key.slice_id, asset.default_sprite_path)); }
                 return details;
             }
@@ -146,7 +146,7 @@ impl Catalog {
                     for index in 0..animation.frames.len() {
                         let Some(frame) = tile.sprite_reference(Some(index)) else { continue };
                         if frame.sprite == sprite.key && frame.sprite_path == tile.sprite_path { continue; }
-                        if self.read_sprite_details(frame.sprite, frame.sprite_path).is_some() {
+                        if self.read_sprite_details(frame.sprite, frame.sprite_path).is_ok() {
                             if !available_sprites.contains(&frame.sprite) { available_sprites.push(frame.sprite); }
                         } else if missing_frame.is_none() { missing_frame = Some(index); }
                     }
@@ -177,6 +177,10 @@ impl Catalog {
     }
 
     pub(super) fn sprite_details(&mut self, key: SpriteKey, path: &str) -> Option<(SpriteKey, String, String)> {
+        self.sprite_details_result(key, path).ok()
+    }
+
+    fn sprite_details_result(&mut self, key: SpriteKey, path: &str) -> Result<(SpriteKey, String, String), String> {
         let cache_key = (key, path.to_owned());
         if let Some(cached) = self.sprite_details_cache.get(&cache_key) { return cached.clone(); }
         let details = self.read_sprite_details(key, path);
@@ -184,9 +188,9 @@ impl Catalog {
         details
     }
 
-    fn read_sprite_details(&self, key: SpriteKey, path: &str) -> Option<(SpriteKey, String, String)> {
-        let sprite = RuleTileSpriteRef { rule_id: None, rule_index: None, sprite: key, sprite_path: path }.resolve(self.sprites.as_ref()?).ok()?;
-        Some(sprite_details(sprite))
+    fn read_sprite_details(&self, key: SpriteKey, path: &str) -> Result<(SpriteKey, String, String), String> {
+        RuleTileSpriteRef { rule_id: None, rule_index: None, sprite: key, sprite_path: path }
+            .resolve(self.sprites.as_ref().ok_or("Sprite index is unavailable")?).map(sprite_details).map_err(|error| error.to_string())
     }
 
     pub(super) fn atlas_fallback(&mut self, sprite: SpriteKey) -> Option<PathBuf> {
@@ -482,6 +486,28 @@ pub(crate) fn rule_sprite_available(state: &EditorState, key: me_asset::SpriteKe
     let mut catalog = state.tile_palette.catalog.borrow_mut();
     catalog.update(state);
     catalog.sprite_details(key, path).is_some()
+}
+
+pub(crate) struct VariantSpritePreview {
+    pub path: String,
+    pub name: String,
+    pub sampling: &'static str,
+}
+
+pub(crate) fn variant_sprite_preview(state: &EditorState, key: SpriteKey, path: &str) -> Result<VariantSpritePreview, String> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    let (_, path, name) = catalog.sprite_details_result(key, path)?;
+    let sampling = if catalog.atlas_fallback(key).is_some() { "Source Sprite fallback" }
+        else if catalog.atlases.as_ref().is_some_and(|atlas| atlas.lookup(key).is_some()) { "Atlas" }
+        else { "Source Sprite" };
+    Ok(VariantSpritePreview { path, name, sampling })
+}
+
+pub(crate) fn variant_sprite_path(state: &EditorState, key: SpriteKey, path: &str) -> Option<PathBuf> {
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    catalog.sprites.as_ref()?.resolve(Some(key.guid), path).ok().map(|source| source.path.clone())
 }
 
 pub(crate) fn rule_atlas_fallback<'a>(state: &EditorState, outputs: impl IntoIterator<Item = RuleTileSpriteRef<'a>>) -> Option<PathBuf> {

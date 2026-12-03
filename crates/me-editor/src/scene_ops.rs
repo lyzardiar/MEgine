@@ -101,6 +101,7 @@ impl EditorState {
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
+        crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
