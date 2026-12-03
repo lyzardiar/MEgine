@@ -1,7 +1,7 @@
 use super::{BLUE, DIMS, MAIN, PACK, PIXEL, RED, SWATCH, Replay, VerifyResult, center, copy_fixture};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog, SpriteKey, TileAsset, bake_sprite_atlases};
 use me_ecs::{LocalTransform, ParentEntity, tilemap::{Grid2D, Tilemap}};
-use me_ui::{DockNode, SplitAxis};
+use me_ui::{DockNode, SplitAxis, WidgetKind};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -231,12 +231,30 @@ pub(super) fn empty_and_invalid(replay: &mut Replay) -> VerifyResult {
     replay.palette();
     assert!(replay.has_text("No Tilemap in this scene"));
     replay.create_layer_from_palette();
-    assert!(replay.has_text("0 cells"));
+    let layer = replay.ui.state.selected.expect("new rectangular Tilemap selected");
+    let grid = replay.ui.app.world.get::<ParentEntity>(layer).unwrap().0;
+    assert_eq!(replay.ui.app.world.get::<Grid2D>(grid), Some(&Grid2D::default()));
+    if !replay.has("TilemapSortingLayerPickBtn") { replay.click("Fold_Tilemap"); }
+    assert_cell_count(replay, layer, 0, 0)?;
     replay.click_palette_search();
     replay.text("does-not-exist-Tile");
     assert!(replay.has_text("No matching Tiles"));
     replay.clear_filter();
     assert!(replay.has_text("Red"));
+    replay.choose_tile("Red");
+    replay.ui.state.cam_target = me_base::Vec3::ZERO;
+    replay.ui.state.cam_distance = 8.;
+    replay.tool("Paint");
+    replay.click_cell(0, 0);
+    assert_eq!(replay.tile_guid(layer, 0, 0), Some(replay.guid(RED)));
+    assert_cell_count(replay, layer, 1, 1)?;
+    let history = replay.history();
+    replay.tool("Erase");
+    replay.click_cell(0, 0);
+    assert_eq!(replay.tile_guid(layer, 0, 0), None);
+    assert_eq!(replay.history(), (history.0 + 1, 0));
+    assert_cell_count(replay, layer, 0, 0)?;
+    replay.capture("TP-10-erased")?;
 
     replay.open_fixture();
     let base = replay.select_entity("Base");
@@ -266,6 +284,19 @@ pub(super) fn empty_and_invalid(replay: &mut Replay) -> VerifyResult {
     Ok(())
 }
 
+fn assert_cell_count(replay: &mut Replay, layer: me_ecs::Entity, cells: usize, chunks: usize) -> VerifyResult {
+    assert_eq!(replay.dimensions(layer), (cells, chunks));
+    let tree = replay.ui.tree();
+    let palette = format!("{cells} cells");
+    let inspector = format!("{palette} · {chunks} chunks");
+    assert!(tree.iter().any(|(_, node)| node.name == "TilePaletteBody::cellCount0"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text == &palette)));
+    assert!(tree.iter().any(|(_, node)| node.name == "TilemapCells::line"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.starts_with(&inspector))));
+    writeln!(replay.trace, "TP-10\tECS={cells} cells/{chunks} chunks\tPalette={palette}\tInspector={inspector}")?;
+    Ok(())
+}
+
 pub(super) fn narrow(replay: &Replay, fixture: &Path) -> VerifyResult {
     for dimensions in [DIMS, [1024, 720], [880, 640]] {
         for layout in [crate::state::EditorLayout::Default, crate::state::EditorLayout::TwoByThree] {
@@ -288,8 +319,16 @@ pub(super) fn narrow(replay: &Replay, fixture: &Path) -> VerifyResult {
             child.ping_tile();
             assert!(child.ui.state.selected_asset.as_ref().is_some_and(|path| path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".tile.ron"))), "keyboard activation did not select a Tile");
             child.palette();
-            child.scroll_palette_to_top();
+            child.scroll_palette(100.0);
+            let red = format!("TilePaletteTile_{}", child.guid(RED));
+            let tree = child.ui.tree();
+            let red_visible = crate::controls_ctx::find_named_rect(&tree, &red).is_some_and(|rect| {
+                let [x, y] = center(rect);
+                crate::controls_ctx::hover_name(&tree, x, y) == red
+            });
+            if !red_visible { child.scroll_palette(-1.0); }
             child.choose_tile("Red");
+            child.scroll_palette(100.0);
             child.tool("Paint");
             child.click_palette_search();
             let data = child.ui.snapshot();
