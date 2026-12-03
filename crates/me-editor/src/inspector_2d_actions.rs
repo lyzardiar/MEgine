@@ -51,6 +51,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_panel::tile_inspector_actions::picker::entries(state, picker) { return entries; }
     if let Some(entries) = crate::rule_tile_actions::picker_entries(state, picker) { return entries; }
+    if picker == crate::physics_2d::interpolation::PICK { return crate::physics_2d::interpolation::entries(state, &app.world); }
     if let Some(entries) = crate::physics_2d::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
