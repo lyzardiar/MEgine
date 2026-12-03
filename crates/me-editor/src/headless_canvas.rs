@@ -23,11 +23,16 @@ pub(crate) mod anim2d;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
 mod auto_layout;
+pub(crate) use auto_layout::{click as author_click, key as author_key, label as author_label, node as author_node, reveal as author_reveal, select as author_select};
 mod authoring_input;
 mod aspect_ratio_fitter_authoring;
 pub(crate) use aspect_ratio_fitter_authoring::verify as verify_aspect_ratio_fitter_authoring;
 mod canvas_group;
 mod content_fit;
+pub(crate) use content_fit::set_narrow_inspector;
+#[cfg(test)]
+#[path = "headless_rigidbody_2d_interpolation/author.rs"]
+mod rigidbody_2d_interpolation_author;
 mod image_fill;
 mod inline_sprite_game;
 mod inline_sprite_authoring;
@@ -61,6 +66,10 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         let result = (|| -> VerifyResult {
             if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-scrollbar-authoring requires --nographics".into()); }
             let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-canvas-scrollbar-authoring requires an output directory")?;
+            if let Some(index) = args.iter().position(|arg| arg == "--scrollbar-inspector-states") {
+                let fixtures = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--scrollbar-inspector-states requires a fixture directory")?;
+                return scrollbar_authoring::verify_states(Path::new(output), Path::new(fixtures));
+            }
             verify_scrollbar_authoring(Path::new(output))
         })();
         if let Err(error) = result {
@@ -486,9 +495,9 @@ fn pixel_count(image: &image::RgbaImage, rect: UiRect, predicate: impl Fn([u8; 4
     (y0..y1).flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0)).filter(|&pixel| predicate(pixel)).count()
 }
 
-struct Verification {
-    app: App,
-    state: EditorState,
+pub(crate) struct Verification {
+    pub(crate) app: App,
+    pub(crate) state: EditorState,
     controls: EditorInputController,
     compositor: EditorCompositor,
     gpu: Arc<GpuDevice>,
@@ -501,7 +510,7 @@ impl Verification {
         Self::with_dimensions(root, DIMENSIONS)
     }
 
-    fn with_dimensions(root: &Path, dimensions: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) fn with_dimensions(root: &Path, dimensions: [u32; 2]) -> Result<Self, Box<dyn std::error::Error>> {
         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
         Ok(Self::with_gpu(root, dimensions, gpu))
     }
@@ -518,7 +527,7 @@ impl Verification {
         Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions }
     }
 
-    fn tree(&mut self) -> UiTree {
+    pub(crate) fn tree(&mut self) -> UiTree {
         self.refresh_tree_inputs();
         self.build_tree()
     }
@@ -540,7 +549,7 @@ impl Verification {
         self.click_position(position);
     }
 
-    fn click_position(&mut self, position: [f32; 2]) {
+    pub(crate) fn click_position(&mut self, position: [f32; 2]) {
         self.pointer(position, ElementState::Pressed);
         self.pointer(position, ElementState::Released);
     }
@@ -558,7 +567,7 @@ impl Verification {
         self.app.tick_edit_only();
     }
 
-    fn entity(&mut self, name: &str) -> Entity {
+    pub(crate) fn entity(&mut self, name: &str) -> Entity {
         self.app.world.query::<(Entity, &SceneName)>().iter(&self.app.world).find(|(_, n)| n.0 == name).unwrap_or_else(|| panic!("missing entity {name}")).0
     }
 
@@ -608,7 +617,7 @@ impl Verification {
         UiRect { x: game.x + game.width * 0.25, y: game.y + game.height * 0.25, width: game.width * 0.5, height: game.height * 0.5 }
     }
 
-    fn capture(&mut self, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+    pub(crate) fn capture(&mut self, path: &Path) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let tree = self.tree();
         self.capture_tree(&tree, None, path)
     }
@@ -626,6 +635,17 @@ impl Verification {
         image.save(path)?;
         Ok(image)
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "targeted RI-08 offscreen Editor input replay"]
+fn rigidbody_2d_interpolation_author_offscreen() {
+    let output = std::env::var_os("ME_RI08_OUTPUT").map(PathBuf::from).unwrap_or_else(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        root.join("tmp/docs-artifacts/rigidbody-2d-interpolation").join(format!("ri-08-{}", me_project::unique_id().unwrap()))
+    });
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || rigidbody_2d_interpolation_author::run(&output).unwrap()).unwrap().join().unwrap();
 }
 
 fn copy_sample(from: &Path, to: &Path) -> std::io::Result<()> {

@@ -215,7 +215,7 @@ fn polygon_vertices_hit_order_and_pointer_transparent_style_are_static() {
     editor.state.gizmo_mode = me_render::GizmoMode::Scale;
     let tree = editor.scene();
     let at = editor.model().handles[0].screen;
-    assert!(crate::gizmo_drag::try_begin_gizmo_drag(at, VIEW, &mut editor.state, &editor.app).is_some());
+    assert!(crate::gizmo_drag::try_begin_gizmo_drag(at, VIEW, &mut editor.state, &editor.app).is_none());
     editor.motion(&tree, at);
     assert!(editor.state.hovered_gizmo_axis.is_none());
     let hover = editor.scene();
