@@ -328,18 +328,65 @@ fn particle_2d_inspector_narrow_rows_tab_and_play_lock() {
     }
 
     editor.click("Particle2DColorCurve");
-    let mut curve_tree = UiTree::new();
-    let root = curve_tree.spawn("EditorRoot", WidgetKind::Panel, UiStyle { width: Some(202.0), height: Some(280.0), ..Default::default() });
-    assert!(attach(&mut curve_tree, root, &editor.state, [202.0, 280.0]));
-    curve_tree.set_root(root);
-    curve_tree.compute_layout(202.0, 280.0);
-    register_focus(&mut curve_tree, &editor.state);
-    for name in ["Particle2DCurveCancel", "Particle2DCurveApply"] {
-        let rect = find_rect(&curve_tree, name).unwrap();
-        assert_eq!(hover_name(&curve_tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), name);
+    let curve_tree = |state: &EditorState, height| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("EditorRoot", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(height), ..Default::default() });
+        assert!(attach(&mut tree, root, state, [200.0, height]));
+        tree.set_root(root);
+        tree.compute_layout(200.0, height);
+        register_focus(&mut tree, state);
+        tree
+    };
+    let assert_hit = |tree: &UiTree, name| {
+        let rect = find_rect(tree, name).unwrap();
+        assert_eq!(hover_name(tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), name);
+    };
+    let tree = curve_tree(&editor.state, 280.0);
+    let viewport = find_rect(&tree, curve::SCROLL).unwrap();
+    let cancel = find_rect(&tree, "Particle2DCurveCancel").unwrap();
+    let apply = find_rect(&tree, "Particle2DCurveApply").unwrap();
+    let right = |rect: UiRect| rect.x + rect.width;
+    let bottom = |rect: UiRect| rect.y + rect.height;
+    assert!(viewport.height > 0.0 && bottom(viewport) <= cancel.y && right(cancel) <= apply.x);
+    let [next, insert, delete] = ["Particle2DCurveNext", "Particle2DCurveInsert", "Particle2DCurveDelete"].map(|name| find_rect(&tree, name).unwrap());
+    assert!(bottom(next) <= insert.y && right(insert) <= delete.x && right(delete) <= right(viewport));
+    let alpha = "Particle2DField_key.rgba[3]";
+    assert!(find_rect(&tree, alpha).unwrap().y >= bottom(viewport));
+    let wheel = |editor: &mut Editor, tree: &UiTree, lines| {
+        editor.controls.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, lines), Some(tree), &mut editor.state, &mut editor.app);
+    };
+    editor.controls.handle_cursor_moved(viewport.x + 2.0, viewport.y + 2.0, Some(&tree), &mut editor.state, &mut editor.app);
+    let outer_scroll = editor.state.insp_scroll;
+    wheel(&mut editor, &tree, -100.0);
+    assert_eq!(editor.state.insp_scroll, outer_scroll);
+    let scrolled = curve_tree(&editor.state, 280.0);
+    let max_scroll = editor.state.particle_inspector.scroll_max.get();
+    assert!(max_scroll > 0.0);
+    assert_eq!(editor.state.particle_inspector.curve.as_ref().unwrap().scroll, max_scroll);
+    assert_hit(&scrolled, alpha);
+    assert_eq!(find_rect(&scrolled, "Particle2DCurveCancel").unwrap(), cancel);
+    assert_eq!(find_rect(&scrolled, "Particle2DCurveApply").unwrap(), apply);
+    wheel(&mut editor, &scrolled, 100.0);
+    let _ = curve_tree(&editor.state, 280.0);
+    for name in [
+        "Particle2DCurveApply", "Particle2DCurveClose", curve::PLOT, "Particle2DCurveNext", "Particle2DCurveInsert", "Particle2DCurveDelete",
+        "Particle2DField_key.t", GRADIENT, "Particle2DField_key.rgba[0]", "Particle2DField_key.rgba[1]", "Particle2DField_key.rgba[2]", alpha,
+        "Particle2DCurveCancel", "Particle2DCurveApply",
+    ] {
+        editor.key(KeyCode::Tab);
+        assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(name));
+        let tree = curve_tree(&editor.state, 280.0);
+        assert_hit(&tree, name);
+        if let Some(field) = name.strip_prefix(fields::PREFIX) { assert_eq!(fields::current(&editor.state), Some(field)); }
     }
-    for _ in 0..18 { editor.key(KeyCode::Tab); }
     assert!(editor.state.particle_inspector.curve.as_ref().unwrap().scroll > 0.0);
+    editor.controls.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    for name in ["Particle2DCurveCancel", alpha] {
+        editor.key(KeyCode::Tab);
+        assert_eq!(editor.state.particle_inspector.focus.as_deref(), Some(name));
+        assert_hit(&curve_tree(&editor.state, 280.0), name);
+    }
+    editor.controls.modifiers = winit::keyboard::ModifiersState::empty();
     editor.state.select_entity(None, &editor.app);
     assert!(editor.state.particle_inspector.curve.is_none());
 
