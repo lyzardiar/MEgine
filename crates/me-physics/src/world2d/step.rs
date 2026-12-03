@@ -1,4 +1,4 @@
-use super::{PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
+use super::{PhysicsStepEvents2D, PhysicsWorld2D, polygon::{PolygonGeometry, filter_boundary_contacts}};
 use crate::{Collider2D, PhysicsEvents2D, PhysicsSettings2D, RigidBody2D, TileColliderProvider2D, TilemapCollider2D,
     composite2d_geometry::CompositeGeometry2D, events2d::EventCollector, one_way2d::OneWayHooks, transforms2d::{TransformFrame, hierarchy_transform}};
 use me_app::Time;
@@ -112,6 +112,8 @@ pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
 }
 
 /// Register or refresh live bodies, collider bounds, and joints without advancing time or the solver.
+/// Call after startup scripts to seed the initial display poses. Runtime zero-step frames read
+/// those committed poses without this synchronization. Explicit pose resets wait for a fixed step.
 pub fn sync_bodies_and_colliders_2d(world: &mut World) {
     synchronize_physics(world, None);
 }
@@ -136,7 +138,15 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
         } else {
             physics.refresh_queries();
         }
-        world.resource_mut::<PhysicsEvents2D>().append_sorted(events, &physics.orders);
+        physics.record_display_samples(world, dt.is_some());
+        events.sort(&physics.orders);
+        if dt.is_some() {
+            let step = physics.fixed_steps;
+            if let Some(capture) = &mut physics.step_event_capture {
+                capture.push(PhysicsStepEvents2D { step, events: events.clone() });
+            }
+        }
+        world.resource_mut::<PhysicsEvents2D>().append(events);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
     });
 }
@@ -169,9 +179,8 @@ impl PhysicsWorld2D {
                 collector.restore_contacts(&self.narrow_phase, &self.rigid_body_set, self.joints.suppressed_overlaps.drain(..));
             }
             collector.reconcile_composite_contacts(&self.narrow_phase, &self.rigid_body_set, &self.composite_colliders, &self.overlaps);
-            // A sensor moving between a composite and a member's Tilemap chunk sees both at the final pose.
             let tilemap_handles = self.composite_member_tilemap_handles();
-            let triggers = self.final_pose_trigger_pairs(&tilemap_handles);
+            let triggers = self.final_pose_trigger_pairs();
             let final_state = |handle, sensor| self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
                 || (sensor && tilemap_handles.contains(&handle));
             self.overlaps.collect(collector, &self.collider_to_entity, final_state, triggers, &self.orders, events);
