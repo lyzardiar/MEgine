@@ -16,3 +16,8 @@
 
 - 上述四个指纹与 task_9dead32a 的 Debug 原帧一致。旧 `5651798` 的预览与双端回执见 `docs/test-records/task_eeebe6b2.md`，同一 Noise 夹具和锁文件指纹一致；但后续粒子模拟、子发射器、Player 与 Inspector 回放源码存在差异，旧结果仅作为该候选历史证据，不宣称覆盖本候选。未重跑双端，符合本单仅补帧范围。
 - 交 `task_939f11e9`：使用上述共享候选 Editor、共享证据目录原帧及报告进行独立视觉走查；该视觉结论不在本单机器对账中代签。
+
+## 后续主干与候选复核
+
+- 复核时本地 `origin/rewrite/v2` 为 `4cd72c43f99d4d0df11c85ca5133c80fad715800`；`git diff --stat f646f15 origin/rewrite/v2 -- . ':!docs'` 无输出，源码、锁文件及其他非文档输入一致，继续复用原 Windows x86_64 MSVC Release Editor，不重新编译。原候选与报告的 SHA-256 复算一致。
+- 复跑 `python G:/work/github/MEgine/tmp/docs-artifacts/particles-2d-noise/task_eddfd9d0/check.py` 退出 0，四帧尺寸、200 px 裁剪区和状态对账通过；原 Editor 回放退出码文件仍为 0。独立视觉走查仍交 task_939f11e9。
