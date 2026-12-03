@@ -34,8 +34,9 @@ fn image_alpha_reads_frozen_mscene44_and_legacy_prefab_records() {
     assert_eq!(row(&scene, 30).ui_rect_mask_2d.as_ref().unwrap().softness, [9, 0]);
     assert!(row(&scene, 10).ui_image.is_none());
 
-    let prefab: PrefabAsset = ron::from_str(LEGACY_RON).unwrap();
-    assert_eq!(prefab.entities.iter().find(|record| record.stable_id == IMAGE).unwrap().ui_image.as_ref().unwrap().alpha_hit_threshold, None);
+    let prefab = ron::from_str(include_str!("../../../../assets/prefab-instance-overrides/Prefabs/LegacyV4Unit.prefab.ron")).unwrap();
+    let prefab = crate::prefab_instance::upgrade_prefab(prefab).unwrap();
+    assert_eq!(prefab.entities.iter().find(|record| record.stable_id == 43).unwrap().ui_image.as_ref().unwrap().alpha_hit_threshold, None);
 
     let linked = decode_scene_bin(include_bytes!("fixtures/prefab_apply_v27.bin")).unwrap();
     assert!(linked.entities.iter().any(|record| record.prefab_link.is_some() && record.ui_image.is_some()));
