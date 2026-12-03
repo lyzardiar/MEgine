@@ -96,7 +96,7 @@ fn shared_sprite_parts_cook_rejects_unused_bad_parts_and_stages_valid_backup() {
     let output = temp.path().join("staged");
     build_project(&project, &output).unwrap();
     let bin = output.join(SCENE).with_extension("bin");
-    assert!(fs::read(&bin).unwrap().starts_with(b"MSCENE50"));
+    assert!(fs::read(&bin).unwrap().starts_with(b"MSCENE51"));
     assert_eq!(load_scene_bin(&bin).unwrap(), load_scene_ron(&scene_path).unwrap());
     assert_eq!(AssetMeta::read(&output.join(SCENE), SCENE, ImporterKind::Scene).unwrap().guid, scene_meta.guid);
     let index = SpritePartsAssetIndex::scan(&output).unwrap();

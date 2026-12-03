@@ -75,4 +75,4 @@ sprite_skin_2d: Some((
 )),
 ```
 
-当前场景 `schema_version` 为 50，二进制魔数为 `MSCENE50`。旧 RON 缺省两项共享字段，`MSCENE49` 及更早版本通过冻结解码迁移。
+当前场景 `schema_version` 为 51，二进制魔数为 `MSCENE51`。旧 RON 缺省两项共享字段。主线区域定向力的 `MSCENE50` 及更早版本通过冻结解码迁移。

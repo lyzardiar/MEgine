@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -130,6 +130,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod area_force_archive_tests;
+#[cfg(test)]
 mod polygon_collider_tests;
 #[cfg(test)]
 mod physics_3d_tests;
@@ -153,7 +155,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 50;
+pub const SCENE_SCHEMA_VERSION: u32 = 51;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -413,6 +415,8 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sorting_group: Option<me_render::SortingGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_directional_force_2d: Option<AreaDirectionalForce2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
 }
 
@@ -587,6 +591,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
         collider_2d: world.get::<Collider2D>(e).cloned(),
+        area_directional_force_2d: world.get::<AreaDirectionalForce2D>(e).map(|value| value.normalized()),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),

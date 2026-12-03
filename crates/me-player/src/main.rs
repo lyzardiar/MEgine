@@ -24,6 +24,7 @@ mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
+mod area_force_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
@@ -475,6 +476,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = composite_collider_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CompositeColliderVerificationFailed", error));
+    }
+    if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));

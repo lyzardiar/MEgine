@@ -28,6 +28,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --nographics --project DIR --canvas-image-alpha-hit-report DIR
        me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR [--inline-sprite-package]
        me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
+       me-player --nographics --verify-physics-2d-area-force DIR [--area-force-project DIR]
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.

@@ -254,7 +254,7 @@ fn sprite_skin_2d_shared_fields_roundtrip_and_restore_scene_record_ids() {
     let ron = ron::to_string(&scene).unwrap();
     let from_ron = upgrade_scene(ron::from_str(&ron).unwrap()).unwrap();
     let bin = encode_scene_bin(&from_ron).unwrap();
-    assert!(bin.starts_with(b"MSCENE50"));
+    assert!(bin.starts_with(b"MSCENE51"));
     let from_bin = super::binary::decode_scene_bin(&bin).unwrap();
     assert_eq!(from_bin, from_ron);
     let mut reopened = World::new();

@@ -167,7 +167,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             composite_collider_2d: row.composite_collider_2d,
             composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: None,
-            sorting_group: None, shared_sprite_skeleton_2d: None,
+            sorting_group: None, shared_sprite_skeleton_2d: None, area_directional_force_2d: None,
         }).collect(),
     })
 }
