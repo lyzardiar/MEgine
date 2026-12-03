@@ -121,6 +121,8 @@ pub struct ParticleSystem2D {
     pub trigger_only: bool,
     #[serde(skip_serializing_if = "crate::ParticleSubEmitters2D::is_empty")]
     pub sub_emitters: crate::ParticleSubEmitters2D,
+    #[serde(default, skip_serializing_if = "crate::ParticleNoise2D::is_default")]
+    pub noise: crate::ParticleNoise2D,
 }
 
 fn is_false(value: &bool) -> bool { !value }
@@ -161,6 +163,7 @@ impl Default for ParticleSystem2D {
             collision: crate::ParticleCollision2D::default(),
             trigger_only: false,
             sub_emitters: crate::ParticleSubEmitters2D::default(),
+            noise: crate::ParticleNoise2D::default(),
         }
     }
 }
@@ -261,6 +264,8 @@ impl ParticleSystem2D {
         if !(1..=4).contains(&collision.max_bounces_per_step) { return Err(invalid("collision.max_bounces_per_step", OutOfRange("[1, 4]"))); }
         if !(1..=65_536).contains(&collision.max_queries_per_step) { return Err(invalid("collision.max_queries_per_step", OutOfRange("[1, 65536]"))); }
         self.sub_emitters.validate()?;
+        check_number(self.noise.strength, &(0.0..=1000.0), "[0, 1000]", "noise.strength")?;
+        check_number(self.noise.frequency, &(0.001..=64.0), "[0.001, 64]", "noise.frequency")?;
         Ok(())
     }
 

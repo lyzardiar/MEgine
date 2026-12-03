@@ -42,7 +42,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let groups = [
         ("Main", main as fn(&mut Form, &ParticleSystem2D)),
         ("Emission", emission), ("Shape & Motion", motion), ("Appearance & Lifetime", appearance), ("Flipbook", flipbook::build),
-        ("Collision", collision::build), ("Rendering", rendering), ("Sub Emitters", sub_emitters::build),
+        ("Collision", collision::build), ("Rendering", rendering), ("Sub Emitters", sub_emitters::build), ("Noise", noise),
     ];
     for (index, (title, build)) in groups.into_iter().enumerate() {
         let id = format!("Particle2DFold{}", FOLDS[index + 1]);
@@ -62,6 +62,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 else { format!("[On · {}]", mask.count_ones()) };
             let node = kit::text(tree, "Particle2DFoldCollision::badge", &badge, 10.0, if badge.contains('!') || badge.contains("No Match") { pk::WARN } else { pk::MUTED }, FontKind::Sans, None);
             tree.add_child(header, node);
+        } else if title == "Noise" {
+            component_header_checkable(tree, state, parent, &id, "Particle2DNoiseEnabled", value.noise.enabled, None, title, open, "");
+            if !editable { lock(tree, "Particle2DNoiseEnabled"); }
         } else { component_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None); }
         if flipbook && state.particle_inspector.prefab.differs(entity, me_scene::PrefabParticleField::Flipbook, authored) {
             let header = *tree.get(parent).unwrap().children.last().unwrap();
@@ -88,6 +91,7 @@ fn group_of(field: &str) -> usize {
     else if field.starts_with("collision.") { 5 }
     else if field.starts_with("sprite") || field == "order_in_layer" { 6 }
     else if field == "trigger_only" || field.starts_with("sub_emitters.") { 7 }
+    else if field.starts_with("noise.") { 8 }
     else { 0 }
 }
 
@@ -150,6 +154,14 @@ fn main(form: &mut Form, value: &ParticleSystem2D) {
     form.pick("Particle2DSeedMode", "Seed Mode", if fixed { "Fixed" } else { "Random On Play" }, None);
     if let ParticleSeed::Fixed(seed) = value.seed { form.field("Fixed Seed", "seed", seed); }
     else { form.note("seed", "Chosen at session start", pk::MUTED, false); }
+}
+
+fn noise(form: &mut Form, value: &ParticleSystem2D) {
+    form.note("noise-space", "Simulation Space sets the sample coordinates and force direction.", pk::MUTED, false);
+    form.editable &= value.noise.enabled;
+    form.field("Strength", "noise.strength", value.noise.strength);
+    form.field("Frequency", "noise.frequency", value.noise.frequency);
+    form.field("Seed", "noise.seed", value.noise.seed);
 }
 
 fn emission(form: &mut Form, value: &ParticleSystem2D) {
@@ -279,7 +291,7 @@ fn lock(tree: &mut UiTree, name: &str) {
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f32) -> UiNodeId {
     let label_width = if width < 260.0 { 76.0 } else if width < 300.0 { 91.0 } else { 120.0 };
-    let stacked = width < 300.0 && kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width;
+    let stacked = width < 300.0 && (id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width);
     let label = kit::text(tree, format!("{id}::label"), title, 12.0, pk::TEXT, FontKind::Sans, if stacked { None } else { Some(label_width) });
     let row = kit::row(tree, format!("{id}::row"), 24.0, 5.0, [0.0, 0.0]);
     if stacked { tree.add_child(parent, label); } else { tree.add_child(row, label); }

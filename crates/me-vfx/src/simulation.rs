@@ -433,7 +433,16 @@ impl Emitter {
         }
     }
 
-    fn advance_particles(&mut self, fixed_dt: f32, mut events: Option<&mut TriggerCapture<'_>>) -> usize {
+    fn advance_particles(&mut self, fixed_dt: f32, events: Option<&mut TriggerCapture<'_>>) -> usize {
+        let noise = self.config.noise;
+        if noise.active() {
+            self.advance_particles_with(fixed_dt, events, |particle| particle.perturb(noise, fixed_dt))
+        } else {
+            self.advance_particles_with(fixed_dt, events, |_| {})
+        }
+    }
+
+    fn advance_particles_with(&mut self, fixed_dt: f32, mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
         session.particles.retain_mut(|particle| {
@@ -444,6 +453,7 @@ impl Emitter {
                 return false;
             }
             particle.velocity += particle.acceleration * fixed_dt;
+            perturb(particle);
             particle.position += particle.velocity * fixed_dt;
             if particle.is_finite(&self.config, plane) { return true; }
             self.dynamic_diagnostic = Some(ParticleDiagnostic2D::NonFiniteState);
@@ -453,7 +463,17 @@ impl Emitter {
         session.stats.alive
     }
 
-    fn advance_collisions(&mut self, dt: f32, query: &dyn ParticleCollisionQuery2D, budget: &mut QueryBudget, capture: bool, mut events: Option<&mut TriggerCapture<'_>>) -> usize {
+    fn advance_collisions(&mut self, dt: f32, query: &dyn ParticleCollisionQuery2D, budget: &mut QueryBudget, capture: bool, events: Option<&mut TriggerCapture<'_>>) -> usize {
+        let noise = self.config.noise;
+        if noise.active() {
+            self.advance_collisions_with(dt, query, budget, capture, events, |particle| particle.perturb(noise, dt))
+        } else {
+            self.advance_collisions_with(dt, query, budget, capture, events, |_| {})
+        }
+    }
+
+    fn advance_collisions_with(&mut self, dt: f32, query: &dyn ParticleCollisionQuery2D, budget: &mut QueryBudget, capture: bool,
+        mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
         let mut step = CollisionStep { stats: &mut session.stats.collision, budget, trace: capture.then_some(&mut session.trace) };
@@ -465,6 +485,7 @@ impl Emitter {
                 return false;
             }
             particle.velocity += particle.acceleration * dt;
+            perturb(particle);
             let sample = particle.motion_sample(&self.config, plane);
             let mut motion = Motion { ordinal: particle.ordinal, age: particle.age, life: particle.life, center: sample.center.truncate(),
                 velocity: sample.velocity.truncate(), radius: sample.radius, first_hit: None };

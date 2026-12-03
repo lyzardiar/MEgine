@@ -346,6 +346,10 @@ impl ParticlePreview {
 
     pub(crate) fn seed(&self) -> Option<u32> { self.completed.as_ref().map(|frame| frame.seeds.parent) }
 
+    pub(crate) fn motion_samples(&self) -> Vec<me_vfx::ParticleMotionSample2D> {
+        self.completed.as_ref().map_or_else(Vec::new, |frame| frame.simulation.motion_samples(scene::EMITTER))
+    }
+
     pub(crate) fn stats(&self) -> ParticleStats2D {
         self.completed.as_ref().map_or_else(ParticleStats2D::default, |frame| frame.simulation.stats(scene::EMITTER).unwrap_or_default())
     }

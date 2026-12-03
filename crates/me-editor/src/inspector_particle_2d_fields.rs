@@ -72,6 +72,7 @@ fn store_current(state: &mut EditorState) {
 
 pub(super) fn begin(field: &str, state: &mut EditorState, app: &App) {
     if current(state) == Some(field) { return; }
+    if field.starts_with("noise.") && !settings(state, app).is_some_and(|value| value.noise.enabled) { return; }
     let value = if field.starts_with("key.") {
         state.particle_inspector.curve.as_ref().and_then(|curve| curve.read(field))
     } else { settings(state, app).and_then(|value| read(value, field)) };
@@ -157,6 +158,12 @@ fn indexed(field: &str) -> Option<(&str, usize, &str)> {
 }
 
 fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
+    match field {
+        "noise.strength" => return Some(value.noise.strength.to_string()),
+        "noise.frequency" => return Some(value.noise.frequency.to_string()),
+        "noise.seed" => return Some(value.noise.seed.to_string()),
+        _ => {}
+    }
     if let Some(key) = field.strip_prefix("collision.") { return super::collision::read(value.collision, key); }
     if let Some(slot) = super::sub_emitters::count_field(field) { return slot.editable_binding(value).map(|binding| binding.count.to_string()); }
     let format = |v: f32| v.to_string();
@@ -190,6 +197,12 @@ fn read(value: &ParticleSystem2D, field: &str) -> Option<String> {
 }
 
 fn assign(value: &mut ParticleSystem2D, field: &str, raw: &str) -> Result<(), Issue> {
+    match field {
+        "noise.strength" => { value.noise.strength = parse_f32(field, raw)?; return Ok(()); }
+        "noise.frequency" => { value.noise.frequency = parse_f32(field, raw)?; return Ok(()); }
+        "noise.seed" => { value.noise.seed = parse(field, raw, "enter an integer in [0, 4294967295]")?; return Ok(()); }
+        _ => {}
+    }
     if let Some(key) = field.strip_prefix("collision.") { return super::collision::assign(&mut value.collision, field, key, raw); }
     let stale = || Issue::new(field, "the field is no longer available");
     if let Some(slot) = super::sub_emitters::count_field(field) {
