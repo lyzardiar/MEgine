@@ -21,6 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
@@ -90,6 +91,17 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if pressed && state.active_modal == ActiveModal::None {
+            use crate::inspector_panel::trail;
+            if let Some(code) = code && trail::key(code, ctrl || modifiers.super_key, shift, alt, state, app) {
+                if code == KeyCode::Escape && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) { self.active_drag = None; }
+                return;
+            }
+            if !ctrl && !alt && !modifiers.super_key && let Some(text) = text {
+                let clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                if !clean.is_empty() && trail::insert_keyboard_text(state, app, &clean) { return; }
+            }
+        }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && crate::inspector_2d::text_overflow::key(code, shift, state, app) {
@@ -518,6 +530,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
     if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
     if crate::inspector_sprite_mask::cancel_number(state) { return; }
+    if crate::inspector_panel::trail::finish_text(state, app) { return; }
     if crate::inspector_graphic_effects::finish_text(state, app) { return; }
     if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
     crate::state::audio::input::finish_number(state, app, false);

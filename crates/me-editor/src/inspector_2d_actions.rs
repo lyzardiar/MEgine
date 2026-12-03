@@ -64,8 +64,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::inspector_standard_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
+    if matches!(picker, "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn") {
+        return world_sorting_layer_entries(&format!("CanvasPick_{picker}_"), None);
+    }
     let values: &[&str] = if let Some(values) = crate::canvas_layout_actions::picker_entries(picker) { values } else { match picker {
-        "SortingLayerPickBtn" | "TilemapSortingLayerPickBtn" => &SORTING_LAYERS,
         "CamProjPickBtn" => &["Perspective", "Orthographic"],
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
         "SpriteDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
@@ -79,6 +81,12 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         _ => return Vec::new(),
     }};
     values.iter().enumerate().map(|(i, name)| item(format!("CanvasPick_{picker}_{i}"), None, *name, "")).collect()
+}
+
+pub(crate) fn world_sorting_layer_entries(prefix: &str, selected: Option<&str>) -> Vec<MenuEntry> {
+    SORTING_LAYERS.iter().enumerate().map(|(index, layer)| {
+        crate::menu_engine::item_ex(format!("{prefix}{index}"), None, *layer, "", true, selected == Some(*layer))
+    }).collect()
 }
 
 pub(crate) fn sprite_picker_entries(state: &EditorState, picker: &str) -> Vec<MenuEntry> {
@@ -399,9 +407,10 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     use crate::inspector_canvas_control_actions as controls;
     let graphic_effect = crate::inspector_graphic_effects::tab_control(state, &field);
     let scrollbar_control = crate::inspector_standard_control_actions::is_scrollbar_control(&field);
-    if graphic_effect { crate::keyboard::finish_text_focus(state, app); }
+    let trail_control = crate::inspector_panel::trail::tab_control(state, &field);
+    if graphic_effect || trail_control { crate::keyboard::finish_text_focus(state, app); }
     let text_control = text_overflow::tab_control(&field);
-    let direct = field == aspect::PICK || text_control || graphic_effect || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let direct = field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -410,7 +419,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (command == aspect::PICK || text_control || graphic_effect || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }

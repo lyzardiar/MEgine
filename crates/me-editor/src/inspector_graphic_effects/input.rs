@@ -20,8 +20,8 @@ pub(super) enum Mode {
 
 pub(super) struct Pointer { x: f32, moved: bool }
 
-pub(super) struct Text {
-    pub(super) value: String,
+pub(crate) struct Text {
+    pub(crate) value: String,
     cursor: usize,
     replace: bool,
     undo: Vec<String>,
@@ -29,7 +29,7 @@ pub(super) struct Text {
 }
 
 impl Text {
-    fn new(value: f32) -> Self {
+    pub(crate) fn new(value: impl ToString) -> Self {
         let value = value.to_string();
         Self { cursor: value.len(), value, replace: true, undo: Vec::new(), redo: Vec::new() }
     }
@@ -41,14 +41,14 @@ impl Text {
         self.redo.clear();
     }
 
-    fn insert(&mut self, value: &str) {
+    pub(crate) fn insert(&mut self, value: &str) {
         self.remember();
         if std::mem::take(&mut self.replace) { self.value.clear(); self.cursor = 0; }
         self.value.insert_str(self.cursor, value);
         self.cursor += value.len();
     }
 
-    fn key(&mut self, code: KeyCode, ctrl: bool, shift: bool) -> bool {
+    pub(crate) fn key(&mut self, code: KeyCode, ctrl: bool, shift: bool) -> bool {
         if ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let (from, to) = if shift || code == KeyCode::KeyY { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
             if let Some(value) = from.pop() { to.push(std::mem::replace(&mut self.value, value)); self.cursor = self.value.len(); }

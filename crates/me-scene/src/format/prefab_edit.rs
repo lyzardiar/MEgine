@@ -136,6 +136,9 @@ pub(crate) fn apply_record_patch(
     component!(ui_button);
     component!(rigid_body_2d);
     component!(collider_2d);
+    if before.area_directional_force_2d != after.area_directional_force_2d {
+        put(&mut owner, after.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized));
+    }
     component!(tilemap_collider_2d);
     component!(layout_group);
     component!(layout_element);

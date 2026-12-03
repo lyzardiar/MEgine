@@ -121,6 +121,7 @@ const CORE: &[Component] = &[
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(area_directional_force_2d: enabled, direction_degrees, force_newtons, affected_layers;),
     component!(composite_collider_2d: enabled, friction, restitution, collision_mask;),
     component!(composite_member_2d: group;),
     component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),

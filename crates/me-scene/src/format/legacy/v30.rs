@@ -101,7 +101,7 @@ pub(in crate::format) fn decode_bin_v31_particles(payload: &[u8]) -> Result<Scen
 fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<SerializedParticleSystem2D> {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,

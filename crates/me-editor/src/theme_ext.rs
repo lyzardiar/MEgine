@@ -283,6 +283,7 @@ pub enum ColorTarget {
     GraphicEffect(crate::inspector_graphic_effects::Kind),
     Timeline2dRgb,
     ScriptField { slot_id: u32, field_name: String },
+    Trail(crate::inspector_panel::trail::Field),
     ParticleStart,
     ParticleGradient,
     RuleTileTint,
