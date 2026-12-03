@@ -61,7 +61,7 @@ fn stage(project: &Path, revision: u32) {
     fs::write(project.join("meproject.ron"), manifest.replace(RON_SCENE, BIN_SCENE)).unwrap();
     let source = fs::read_to_string(project.join(RON_SCENE)).unwrap();
     let version = me_scene::format::SCENE_SCHEMA_VERSION;
-    let legacy = source.replacen(&format!("schema_version: {version},"), &format!("schema_version: {},", version - 1), 1);
+    let legacy = source.replacen(&format!("schema_version: {version},"), "schema_version: 45,", 1);
     assert_ne!(legacy, source, "fixture must use the current scene schema");
     let legacy = [10, 0, -10, -20].into_iter().fold(legacy, |source, priority| source.replace(&format!("execution_priority: {priority},"), ""));
     assert!(!legacy.contains("execution_priority:"));

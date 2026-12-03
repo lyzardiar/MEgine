@@ -11,6 +11,7 @@ use me_ui::UiRect;
 use std::cell::RefCell;
 
 mod input;
+pub(crate) mod alpha;
 pub(crate) use input::{begin_draft, draft_active, draft_cursor, draft_value, finish_draft, insert_text, key};
 
 pub(crate) const DRAW_MODE: &str = "UiImgDrawModePickBtn";
@@ -35,49 +36,57 @@ pub(crate) fn radial(method: ImageFillMethod) -> bool { method.origin_count() ==
 
 pub(crate) fn is_control(id: &str) -> bool {
     matches!(id, "UiImgSpritePickBtn" | "UiImgPingAssetBtn" | DRAW_MODE | METHOD | ORIGIN | SLIDER | CLOCKWISE
-        | "OpenColor_UiImage" | "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle")
+        | "OpenColor_UiImage" | "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle" | alpha::PICK | alpha::FIELD)
 }
 
-pub(crate) fn is_picker(id: &str) -> bool { matches!(id, DRAW_MODE | METHOD | ORIGIN) }
+pub(crate) fn is_picker(id: &str) -> bool { matches!(id, DRAW_MODE | METHOD | ORIGIN | alpha::PICK) }
 
-fn options(picker: &str, image: &UiImage) -> Option<&'static [&'static str]> {
+fn options(picker: &str, state: &EditorState, image: &UiImage) -> Option<&'static [&'static str]> {
     match picker {
         DRAW_MODE => Some(DRAW_NAMES),
         METHOD if image.draw_mode == SpriteDrawMode::Filled => Some(METHOD_NAMES),
         ORIGIN if image.draw_mode == SpriteDrawMode::Filled => Some(origin_names(image.fill.method)),
+        alpha::PICK if alpha::lock_reason(state, image).is_none() => Some(&alpha::SHAPES),
         _ => None,
     }
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     if !is_picker(picker) { return None; }
-    let values = state.inspected_entity().and_then(|entity| app.world.get::<UiImage>(entity)).and_then(|image| options(picker, image)).unwrap_or_default();
+    let values = state.inspected_entity().and_then(|entity| editable(state, app, entity)).and_then(|image| options(picker, state, image)).unwrap_or_default();
     Some(values.iter().enumerate().map(|(i, label)| item(format!("CanvasPick_{picker}_{i}"), None, *label, "")).collect())
 }
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if id == NUMBER { begin_draft(state, app, entity); return true; }
+    if matches!(id, alpha::FIELD | alpha::NUMBER) { input::begin_field(state, app, entity, alpha::FIELD); return true; }
     let picker = id.strip_prefix("CanvasPick_").and_then(|item| item.rsplit_once('_')).filter(|(picker, _)| is_picker(picker));
     if !is_picker(id) && picker.is_none() && id != CLOCKWISE && id != SLIDER { return false; }
     if id == SLIDER { return true; }
     let Some(mut image) = editable(state, app, entity).cloned() else { return true; };
     if is_picker(id) {
-        if options(id, &image).is_some() {
+        if options(id, state, &image).is_some() {
+            if id == alpha::PICK { alpha::focus(state, app, entity, alpha::PICK); }
             state.canvas_picker = Some(id.to_owned());
-            state.canvas_controls.image_fill.menu_index = None;
+            state.canvas_controls.image_fill.menu_index = (id == alpha::PICK).then_some(usize::from(image.alpha_hit_threshold.is_some()));
             state.canvas_picker_page = 0;
             state.open_menu = OpenMenu::CanvasPicker;
         }
         return true;
     }
     if let Some((picker, value)) = picker {
-        let Some(index) = value.parse::<usize>().ok().filter(|&i| options(picker, &image).is_some_and(|values| i < values.len())) else { return true; };
+        let Some(index) = value.parse::<usize>().ok().filter(|&i| options(picker, state, &image).is_some_and(|values| i < values.len())) else { return true; };
+        state.canvas_controls.focus = Some(picker.to_owned());
         match picker {
             DRAW_MODE => image.draw_mode = MODES[index],
             METHOD => image.fill.method = METHODS[index],
+            alpha::PICK => {
+                alpha::focus(state, app, entity, alpha::PICK);
+                alpha::write(state, app, entity, if index == 0 { None } else { image.alpha_hit_threshold.or(Some(alpha::DEFAULT_THRESHOLD)) });
+                return true;
+            }
             _ => image.fill.origin = index as u8,
         }
-        state.canvas_controls.focus = Some(picker.to_owned());
     } else if image.draw_mode == SpriteDrawMode::Filled && radial(image.fill.method) {
         image.fill.clockwise = !image.fill.clockwise;
     }
@@ -114,6 +123,7 @@ pub(crate) struct FillUi {
     pub(super) cursor: usize,
     pub(super) show_error: bool,
     pub(super) menu_index: Option<usize>,
+    threshold_owner: Option<Entity>,
 }
 
 struct FillDrag {

@@ -24,6 +24,7 @@ use me_render::SpriteRenderer;
 use rkyv::{Archive, Deserialize};
 
 #[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) enum DrawModeV22 { Simple, Sliced, Tiled, Filled }
 
 impl From<DrawModeV22> for SpriteDrawMode {
@@ -35,7 +36,8 @@ impl From<DrawModeV22> for SpriteDrawMode {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum FillMethodV22 { Horizontal, Vertical, Radial90, Radial180, Radial360 }
 
 impl From<FillMethodV22> for ImageFillMethod {
@@ -47,10 +49,18 @@ impl From<FillMethodV22> for ImageFillMethod {
     }
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 struct FillV22 { method: FillMethodV22, origin: u8, amount: f32, clockwise: bool }
 
-#[derive(Archive, Deserialize)]
+#[cfg(test)]
+impl Default for FillV22 {
+    fn default() -> Self { Self { method: FillMethodV22::Radial360, origin: 0, amount: 1.0, clockwise: true } }
+}
+
+/// Frozen Canvas Image layout shared by the fill-era archives through MSCENE46.
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct ImageV22 {
     sprite_guid: Option<AssetGuid>,
     sprite_path: String,
@@ -61,7 +71,14 @@ pub(super) struct ImageV22 {
     corner_radius: f32,
     clip_children: bool,
     raycast_target: bool,
+    #[cfg_attr(test, serde(default))]
     fill: FillV22,
+}
+
+#[cfg(test)]
+pub(super) fn alpha_fixture_image() -> ImageV22 {
+    ImageV22 { sprite_guid: None, sprite_path: "assets/old-image.png".into(), sprite_slice_id: 3, draw_mode: DrawModeV22::Sliced,
+        color: [1.0; 4], preserve_aspect: false, corner_radius: 2.0, clip_children: false, raycast_target: true, fill: FillV22::default() }
 }
 
 impl From<ImageV22> for UiImage {
@@ -71,6 +88,7 @@ impl From<ImageV22> for UiImage {
             color: image.color, preserve_aspect: image.preserve_aspect, corner_radius: image.corner_radius,
             clip_children: image.clip_children, raycast_target: image.raycast_target,
             fill: ImageFillConfig { method: image.fill.method.into(), origin: image.fill.origin, amount: image.fill.amount, clockwise: image.fill.clockwise },
+            alpha_hit_threshold: None,
         }
     }
 }
