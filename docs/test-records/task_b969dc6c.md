@@ -82,3 +82,51 @@ cargo test --locked --offline -p me-editor --bin me-editor -q canvas_clip_gizmos
 - 追加在 Camera Canvas 根节点挂遮罩的候选抓帧。两条宿主命令均退出 0，但直接选择遮罩仍切换为正交。场景加载按 UiCanvas 的组件依赖补齐 RectTransform，进入 2D Rect Tool，另一张基准帧在选择非遮罩实体时保留透视。遮罩本体透视可由定向测试自动验证，冻结 Release 的本体透视原帧仍需可在选中后切回 3D 的离屏抓帧入口。camera-exits.json 保存实际复现命令和退出码。补充夹具 camera-canvas-mask.mscene.ron 的 SHA-256 为 4bd2f4bc231e6f3a91d6f77f77df274d383decc4edce45e08df974dc03848d77。失败形态原帧 camera-RectMask.png 的 SHA-256 为 386352b781f2150e6fa9173b7d9ebb3116a51a6bf4f42b864e0d1815905f0a3a。
 
 下游 task_550ddb1f 的补验交接清单为跟进目录下的 handoff-task_550ddb1f.json，SHA-256 为 9fc80185b54e387f239ce20afc82f22e53f5f2b78d00008719aa8be1a18eb888。
+
+## 返工复验 · 签收 MS-04 Release Editor
+
+开验时集成主干为 `6cff10ae460abb4086e6610f528811e07795083e`，同时包含 `bdc481d` 的投影修复和 [task_d7e1313c](task_d7e1313c.md) 的 `d493b78` 离屏入口。托管构建工作树 `d7a07e8` 与该集成提交只有本记录差异。已有候选缺少新入口，使用主工作区共享 `target/` 通过受管队列增量构建一次 Windows x64 MSVC Release Editor，只编译了 `me-editor`。复验结束时主干推进至 `f646f1545d6960c710b3bdc7170890aed0fbbbfe`，差异集中在粒子噪声 Inspector／离屏抓帧及其记录。本次回执对应实际验证的 `6cff10a`。
+
+共享目录相对于主工作区根目录。下列命令在当前托管工作树运行，`$root` 沿用上文的主工作区原始证据目录。
+
+~~~powershell
+$out = "$root/task_b969dc6c/release-6cff10a"
+$freeze = "G:/work/github/MEgine/tmp/shared-release-candidates/6cff10a"
+cargo build --locked --offline --release -p me-editor --bin me-editor --message-format=short
+python "$out/stage-ms04.py" $root
+python "$out/preflight.py" $root
+& "$out/freeze.ps1" -Out $out
+pwsh -NoProfile -File "$out/replay.ps1" -Editor "$freeze/me-editor.exe" -Root $root
+python -B "$out/scene-audit.py" $root
+python -B "$out/game-audit.py" $root
+python -B "$out/handoff.py" $root
+~~~
+
+| 验收项 | 实测 |
+|---|---|
+| 构建及候选 | Cargo、最终冻结和 Editor `--engine-info` 均退出 0。构建日志保留 `polygon_vertices.rs` 的未读字段警告。首次冻结脚本按 JSON 读取 RON 元数据，退出 1。修正读取后复用同一已构建二进制，指纹一致。 |
+| 输入复核 | 抽取及预检均退出 0。93 项历史矩阵输入、60 项定向输入、73058df 双端及历史交接指纹复核通过。 |
+| 透视选中遮罩本体 | 抓帧和 Scene 审计退出 0。Hierarchy 和 Inspector 确认选中 RectMask，Scene 保持透视。硬边 x=270／511，内偏点线 x=337／477，点距 4 px、两侧跨度 152／120 px。两侧渐变在硬边与内偏线之间向内衰减，带外取样差为 0。图例为 `RectMask · Hard edge · X Left/Right 8.0 px`，沿用 Canvas 逻辑像素。 |
+| 透视选中后代 | 抓帧退出 0。全帧与上轮后代透视 Release 原帧逐字节一致，两张透视原帧人工抽检均确认硬边、点线、渐变带和图例。 |
+| 正交对照 | 抓帧退出 0。遮罩本体对照原帧 880×640，全图最大 RGBA 通道差 0。 |
+| Editor Game | 宿主和像素／命中审计均退出 0。23 例、116 帧、324 个取样通过，逐帧与 73058df Editor 对照最大 RGBA 通道差 0。透视 (167,89)、(159,89)、(179,89) 的 RGB 各通道为 184／0／255，Alpha 均为 255。三次子按钮点击增量 1／0／1。 |
+
+四条实际无头宿主命令和退出码见 `$out/replay-exits.json`。历史失败原帧及复现保留在上一节。本轮业务验收无失败项。
+
+| 证据 | SHA-256 |
+|---|---|
+| `$freeze/candidate.json` | `2ecf9f5db81a75533f5d9f25902d65d29299065dbae9f1667d6871e54a5ba405` |
+| `$freeze/me-editor.exe` | `acb1b4b0bc99202cd5cf9251f3af4bb36912db0db97ed78f3d57c4d7dc3948bd` |
+| `$out/preflight.json` | `f8292726c6f20b35268e130d84b0b032b989a51b01b0f75336828d686df02284` |
+| `$root/ui-walkthrough/task_550ddb1f/perspective-selection.mscene.ron` | `d3c1fd6c23afa7601ef6bdf021a3cef027a0d715186a107d478809c987896ee2` |
+| `$out/ms04-project/manifest.json` | `3391e942aca069670a8a263f90cc72841bf6bf0834d277c155e6c5f0351b920c` |
+| `$out/perspective-RectMask.png` | `e113f7a8fd92e968f4a3d85fcb25f3244b61ec8a7def8afb71cff76de9e1097f` |
+| `$out/perspective-descendant.png` | `b549b57587548d2e1718e98534e905b3074eef8d1b437e8c8c0e87fa50494b5c` |
+| `$out/orthographic-RectMask.png` | `f839176b8da281966a82f1bbd8ca2b1f0b3d271c6953d359d94e18796514c678` |
+| `$out/ms04-game/frames.json` | `43021252f783d176e491d147b62b7d9561483ea3456dd43feda5a24eb65cb62a` |
+| `$out/replay-exits.json` | `8ac3367f9451f0388279df9c5e8742b1606edf3d80769663fac1d66efa698b24` |
+| `$out/scene-audit.json` | `2a9155a21264f4192f4e214a5be31f16e37cb5e0daf8934fbbedd144e8c52fd0` |
+| `$out/game-audit.json` | `6aa6ca78ee3667a4f5361b96c306648188ed8e8e8ce2817e5d53fa6c6c89d550` |
+| `$out/handoff-task_550ddb1f.json` | `56df6bb392a54876e5b467e5bfb9dff5f95237e4b6a83328ee6d1bed5e719cf8` |
+
+`73058df` 至 `6cff10a` 的依赖清单、Cargo.lock、遮罩夹具和 Canvas 校验脚本一致。前置修复覆盖 Editor Scene 图例和选择后的透视抓帧，定向 Rust 测试沿用上轮 4/4 实测。Player、双端全矩阵、作者回放和其余 Canvas 回归沿用 `73058df` 历史回执。期间的 Player 粒子回放和共享渲染代码变更见 `preflight.json`，本轮实测覆盖 Release Editor。交给 `task_550ddb1f` 的新共享清单已写入 `$out/handoff-task_550ddb1f.json`，索引同一 Editor、三张 Scene 原帧、Game 原帧和命令回执。
