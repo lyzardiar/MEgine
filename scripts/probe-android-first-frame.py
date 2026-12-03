@@ -179,7 +179,7 @@ def probe(args, mode, port, production):
             and any(item["pid"] == int(pid) and item["event"] == "Suspended" and item.get("surface_dropped") for item in row["lifecycle"])
             and any(item["pid"] == int(pid) and item["event"] == "Resumed" and item.get("frame_restored") for item in row["lifecycle"]))
         def visible(frame):
-            if ordinary and "vulkan" not in mode:
+            if ordinary:
                 return frame["center_bright_fraction"] >= 0.001
             return 15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4
 
