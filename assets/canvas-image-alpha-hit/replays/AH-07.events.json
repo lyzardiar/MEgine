@@ -1,0 +1,33 @@
+{
+  "InspectorAndArchives": [
+    {"step": 1, "op": "set_inspector_width", "host": "editor", "entity": "Top", "logical_px": 200},
+    {"step": 2, "op": "keyboard_hit_shape", "host": "editor", "entity": "Top", "value": "Sprite Alpha"},
+    {"step": 3, "op": "keyboard_commit_threshold", "host": "editor", "entity": "Top", "text": "0.05"},
+    {"step": 4, "op": "keyboard_escape_threshold", "host": "editor", "entity": "Top", "text": "0.9"},
+    {"step": 5, "op": "keyboard_commit_threshold", "host": "editor", "entity": "Top", "text": "0.5019608"},
+    {"step": 6, "op": "undo", "host": "editor", "entity": "Top"},
+    {"step": 7, "op": "redo", "host": "editor", "entity": "Top"},
+    {"step": 8, "op": "keyboard_commit_threshold", "host": "editor", "entity": "Top", "text": "1.1"},
+    {"step": 9, "op": "set_raycast", "host": "editor", "entity": "Top", "value": false},
+    {"step": 10, "op": "set_raycast", "host": "editor", "entity": "Top", "value": true},
+    {"step": 11, "op": "set_draw_mode", "host": "editor", "entity": "Top", "value": "Filled"},
+    {"step": 12, "op": "set_draw_mode", "host": "editor", "entity": "Top", "value": "Simple"},
+    {"step": 13, "op": "hide_source", "host": "editor", "entity": "Top", "path": "assets/textures/LoosePoint.png"},
+    {"step": 14, "op": "restore_source", "host": "editor", "entity": "Top", "path": "assets/textures/LoosePoint.png"},
+    {"step": 15, "op": "prefab_apply_override", "host": "editor", "entity": "Top", "value": 0.5019607843137255},
+    {"step": 16, "op": "prefab_restore_override", "host": "editor", "entity": "Top"},
+    {"step": 17, "op": "keyboard_commit_threshold", "host": "editor", "entity": "Top", "text": "0.5019608"},
+    {"step": 18, "op": "save_reopen_scene", "host": "editor", "entity": "Top"},
+    {"step": 19, "op": "cook_reopened_scene", "host": "editor", "entity": "Top", "start_player": true},
+    {"step": 20, "op": "press", "window_xy": [45.0, 65.0]},
+    {"step": 21, "op": "release", "window_xy": [45.0, 65.0]},
+    {"step": 22, "op": "press", "window_xy": [55.0, 65.0]},
+    {"step": 23, "op": "release", "window_xy": [55.0, 65.0]},
+    {"step": 24, "op": "press", "window_xy": [65.0, 65.0]},
+    {"step": 25, "op": "release", "window_xy": [65.0, 65.0]},
+    {"step": 26, "op": "press", "window_xy": [75.0, 65.0]},
+    {"step": 27, "op": "release", "window_xy": [75.0, 65.0]},
+    {"step": 28, "op": "press", "window_xy": [85.0, 65.0]},
+    {"step": 29, "op": "release", "window_xy": [85.0, 65.0]}
+  ]
+}
