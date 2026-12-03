@@ -12,3 +12,10 @@ crew-build -- python -B scripts/verify-webgpu-animation-events.py --cli G:/work/
 ```
 
 - 实测：受管队列持续排队，脚本未启动、无退出码及产物；已中止排队。四个正例 `forward`、`clip-invalid-event-tolerated`、`unbound-slot`、`scriptless-target` 与六个失败分支 `missing-clip`、`missing-controller`、`missing-controller-state-clip`、`missing-source-sprite`、`clip-invalid-header`、`clip-invalid-ron` 均未复验；浏览器运行未执行。需重跑以上命令并检查回执和产物指纹，再交 `task_51e958a6`。无业务源码修改。
+
+## 返工复验（2026-12-03）
+
+- 隔离工作树 `79f3e35c77b787e0a8cb16d88cc6ad3346f5f8e5`；主工作区 `rewrite/v2` 当时为 `cc619fe7bd3572fad849e4e63a2417063dedc8d1`。`git diff --quiet 79f3e35 cc619fe -- Cargo.lock crates scripts/verify-webgpu-animation-events.py` 退出 0。相对 `85f2bec` 的 crates 差异仅在 Editor 无头探针和 Player 物理报告，CLI 及其余 crates、锁文件一致。复用上述冻结 CLI，不重复构建。
+- 实际命令与前节相同，但 `--candidate` 改为 `79f3e35c77b787e0a8cb16d88cc6ad3346f5f8e5`，`--out` 改为 `G:/work/github/MEgine/tmp/docs-artifacts/testing-batches/animation-clip-events/task_0cf8b011/retest-79f3e35`。工具版本、CLI 与锁文件 SHA-256 均再次核对，与前节一致。
+- 实际结果：队列提示等待前置编译释放锁，持续约 14 分钟未启动 Python；中止后进程退出 1，无本轮 receipt、导出产物或浏览器运行。四个正例和六个失败分支均未复验，不能判为通过。需在队列可用时重跑上述命令，逐项记录退出码、产物指纹及浏览器覆盖后交 task_51e958a6。
+- 保留旧候选 `c2aff3a` 原始回执 `C:/Users/Administrator/AppData/Local/AgentCrewStudio/worktrees/MEgine-67ece4a582/task_51e958a6/tmp/docs-artifacts/task_51e958a6-c2aff3a/webgpu/receipt.json`，SHA-256 `ec3cdf0214730db8c2cea661f02570edddd7b7ae8f286dad5ae6252e2a31af36`；原驱动退出 1，四项正例退出 4（`WasmBindgenCliMissing: program not found`），六项失败分支通过。旧回执不代表本轮结果。
