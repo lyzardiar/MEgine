@@ -40,12 +40,17 @@ pub(super) fn co_01(run: &mut Replay<'_>) -> Result {
         ensure((0.12..=0.18).contains(&body.position.y) && (0.95..=1.05).contains(&body.linear_velocity.x),
             || format!("CO-01 F{step} ball outside slide envelope: {body:?}"))?;
         ensure(sample.events.triggers.is_empty(), || format!("CO-01 F{step} unexpected trigger"))?;
+        let supports_ball = |a, b, normal: Vec2| {
+            let pair = (a, b);
+            (pair == (group, ball) && normal.y >= 0.99) || (pair == (ball, group) && -normal.y >= 0.99)
+        };
         for event in sample.events.collisions {
-            ensure(event.kind == Enter && event.entity_a == group && event.entity_b == ball, || format!("CO-01 F{step} unexpected collision {event:?}"))?;
+            ensure(event.kind == Enter && supports_ball(event.entity_a, event.entity_b, event.normal_a_to_b),
+                || format!("CO-01 F{step} unexpected collision {event:?}"))?;
             enters += 1;
         }
         for contact in sample.contacts {
-            ensure(contact.entity_a == group && contact.entity_b == ball && contact.normal_a_to_b.dot(Vec2::Y) >= 0.99,
+            ensure(supports_ball(contact.entity_a, contact.entity_b, contact.normal_a_to_b),
                 || format!("CO-01 F{step} invalid support at x={x}: {contact:?}"))?;
             if (x - 2.0).abs() <= 0.15 { seam_support += 1; }
         }

@@ -435,6 +435,7 @@ def project_sample(row, label):
         vec2(probe["point"], label)
         for id_ in probe["hits"]:
             stable_id(id_, label)
+    result["events"] = dict(row["events"])
     for name, keys in (("collisions", ("a", "b")), ("triggers", ("sensor", "other"))):
         for event in row["events"][name]:
             need(event["kind"] in ("Enter", "Exit"), f"{label}: invalid event kind")
@@ -443,13 +444,21 @@ def project_sample(row, label):
             if name == "collisions":
                 vec2(event["point"], label)
                 vec2(event["normal_a_to_b"], label)
+    result["events"]["collisions"] = [stable_contact(event) for event in row["events"]["collisions"]]
     for contact in row["contacts"]:
         stable_id(contact["a"], label)
         stable_id(contact["b"], label)
         vec2(contact["point"], label)
         vec2(contact["normal_a_to_b"], label)
         number(contact["separation"], label)
+    result["contacts"] = [stable_contact(contact) for contact in row["contacts"]]
     return result
+
+
+def stable_contact(row):
+    if row["a"] <= row["b"]:
+        return row
+    return {**row, "a": row["b"], "b": row["a"], "normal_a_to_b": [-value for value in row["normal_a_to_b"]]}
 
 
 def topology(row, area, outer, holes, members=None, id_=100):
@@ -499,6 +508,7 @@ def seam_truth(rows):
         need(row["events"]["triggers"] == [], "CO-01: unexpected trigger")
         for collision in row["events"]["collisions"]:
             same([collision[key] for key in ("kind", "a", "b")], ["Enter", 100, 200], "CO-01 collision")
+            need(collision["normal_a_to_b"][1] >= 0.99, "CO-01: bad Enter normal")
             enters += 1
         for contact in row["contacts"]:
             need(contact["a"] == 100 and contact["b"] == 200 and contact["normal_a_to_b"][1] >= 0.99,
@@ -683,6 +693,12 @@ def runtime_case(case, project, root, artifacts):
     for item in case.get("observations", []):
         name, value = item["label"], item["value"]
         step = value["fixed_step"] if "fixed_step" in value else {"source seam": 0, "slide summary": 210}[name]
+        if name.startswith("handle-transition-f"):
+            need(name == f"handle-transition-f{step}-{value['owner_id']}", f"{label}: invalid transition label {name}")
+            name = "handle-transition"
+        elif name.startswith("handle-counts-f"):
+            need(name == f"handle-counts-f{step}", f"{label}: invalid collider count label {name}")
+            name = "handle-counts"
         checkpoint, = by_step[item["variant"], step]
         destination = checkpoint["observations"]
         if name == "handle-transition":

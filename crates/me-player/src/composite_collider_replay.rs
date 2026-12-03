@@ -1,27 +1,43 @@
-//! Windowless CO-07 verification through the production Player scene and session loaders.
+//! Windowless CO-01 through CO-07 verification through the production Player loaders.
 
 #[path = "../../me-editor/src/headless_composite_collider_2d/shared.rs"]
 mod shared;
+#[path = "../../me-editor/src/headless_composite_collider_2d/runtime.rs"]
+mod runtime;
 mod co_runtime;
 
 use crate::physics_3d_capture::evidence::{Result, output_directory_under, require, write_json};
 use crate::polygon_collider_replay::Player;
-use std::{ffi::OsString, path::PathBuf};
+use me_app::App;
+use runtime::{EVIDENCE, FLAG};
+use std::{ffi::OsString, path::{Path, PathBuf}};
 
-const FLAG: &str = "--verify-composite-collider-2d";
 const SAVED_RON: &str = "--composite-collider-saved-ron";
 const SAVED_BIN: &str = "--composite-collider-saved-bin";
-const EVIDENCE: &str = "tmp/docs-artifacts/composite-collider-2d";
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     if !args.iter().any(|arg| arg == FLAG) { return None; }
     Some((|| {
         let (output, saved_ron, saved_bin) = parse(args)?;
         let output = output_directory_under(&output, EVIDENCE)?;
+        let args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
         std::thread::Builder::new().name("composite-collider-player-proof".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || co_runtime::run(&mut Player::default(), &output, &saved_ron, &saved_bin)).map_err(message)?
+            .spawn(move || {
+                let mut player = Player::default();
+                let archive = co_runtime::run(&mut player, &output, &saved_ron, &saved_bin);
+                let runtime = runtime::run(&mut player, "player", &output, &args);
+                match (archive, runtime) {
+                    (Err(archive), Err(runtime)) => Err(format!("{archive}\n{runtime}")),
+                    (archive, runtime) => archive.and(runtime),
+                }
+            }).map_err(message)?
             .join().map_err(|_| "Player composite proof thread panicked".to_owned())?
     })())
+}
+
+impl runtime::Host for Player {
+    fn load(&mut self, root: &Path, scene: &Path) -> Result { Player::load(self, root, scene) }
+    fn app(&mut self) -> &mut App { Player::app(self) }
 }
 
 fn parse(args: &[OsString]) -> Result<(PathBuf, PathBuf, PathBuf)> {

@@ -287,6 +287,11 @@ class Acceptance(unittest.TestCase):
                 (project / "assets").mkdir(parents=True)
                 cases = deepcopy(self.cases)
                 if host == "player":
+                    if scenario in ("success", "wrong-normal"):
+                        first_enter = cases[0]["steps"][1]["events"]["collisions"][0]
+                        first_enter.update(a=200, b=100, normal_a_to_b=[0.0, -1.0])
+                        contact = cases[0]["steps"][105]["contacts"][0]
+                        contact.update(a=200, b=100, normal_a_to_b=[0.0, -1.0 if scenario == "success" else 1.0])
                     if scenario == "missing-case": cases.pop()
                     if scenario == "missing-f0": cases[0]["steps"].pop(0)
                     if scenario == "short-slide": cases[0]["steps"].pop(17)
@@ -296,6 +301,11 @@ class Acceptance(unittest.TestCase):
                     cases[0]["steps"][15]["bodies"][0]["position"][1] = 0.3
                 if scenario == "retirement-missing":
                     cases[-1]["observations"].pop(0)
+                for observation in cases[-1]["observations"]:
+                    value = observation["value"]
+                    observation["label"] += f"-f{value['fixed_step']}"
+                    if "owner_id" in value:
+                        observation["label"] += f"-{value['owner_id']}"
                 for runtime in cases:
                     inputs = []
                     for variant in sorted({row["variant"] for row in runtime["steps"]}):
@@ -312,7 +322,8 @@ class Acceptance(unittest.TestCase):
                 return exit_code == 0
 
             stdin = [str(SCRIPT), "--editor", str(binaries["editor"]), "--player", str(binaries["player"]), "--output", str(base), "--capture"]
-            with patch.object(DRIVER, "run", fake_run), patch.object(sys, "argv", stdin), redirect_stdout(io.StringIO()):
+            # Synthetic binaries have no Cargo build inputs to freeze.
+            with patch.object(DRIVER, "BUILD_INPUTS", ("Cargo.toml",)), patch.object(DRIVER, "run", fake_run), patch.object(sys, "argv", stdin), redirect_stdout(io.StringIO()):
                 code = DRIVER.main()
             summary, = base.glob("run-*/receipt.json")
             return code, json.loads(summary.read_text(encoding="utf-8"))
@@ -337,7 +348,8 @@ class Acceptance(unittest.TestCase):
 
     def test_rejects_missing_runtime_evidence_and_truth_deviation(self):
         for scenario, error in (("missing-case", "cases missing"), ("missing-f0", "missing F0"), ("short-slide", "fixed steps missing"),
-                                ("missing-evidence", "mass"), ("truth-drift", "outside slide envelope"), ("retirement-missing", "missing transition owners")):
+                                ("missing-evidence", "mass"), ("truth-drift", "outside slide envelope"), ("retirement-missing", "missing transition owners"),
+                                ("wrong-normal", "bad support normal")):
             with self.subTest(scenario=scenario):
                 code, report = self.cli(scenario)
                 self.assertEqual(code, 1)
