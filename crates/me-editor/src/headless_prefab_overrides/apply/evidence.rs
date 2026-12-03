@@ -1,7 +1,7 @@
 use super::{Editor, Result, require};
 use me_scene::SceneAsset;
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 
 #[derive(PartialEq)]
 pub(super) struct Pair {
@@ -81,30 +81,10 @@ impl Observation {
     fn digest(&mut self, bytes: &[u8]) -> Result<String> {
         let key = blake3::hash(bytes);
         if let Some(known) = self.hashes.get(&key) { return Ok(known.clone()); }
-        let digest = sha256(bytes)?;
+        let digest = crate::headless_physics_3d::evidence::sha256(bytes)?;
         self.hashes.insert(key, digest.clone());
         Ok(digest)
     }
 
     pub fn finish(self) -> Value { json!({"id": self.id, "steps": self.entries}) }
-}
-
-fn sha256(bytes: &[u8]) -> Result<String> {
-    #[cfg(windows)]
-    let mut command = {
-        use std::os::windows::process::CommandExt;
-        let mut process = Command::new("powershell.exe");
-        process.creation_flags(0x0800_0000).args(["-NoProfile", "-NonInteractive", "-Command",
-            "$sha=[Security.Cryptography.SHA256]::Create(); try { [BitConverter]::ToString($sha.ComputeHash([Console]::OpenStandardInput())).Replace('-','') } finally { $sha.Dispose() }"]);
-        process
-    };
-    #[cfg(not(windows))]
-    let mut command = Command::new("sha256sum");
-    let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    process.stdin.take().ok_or("SHA-256 utility stdin missing")?.write_all(bytes)?;
-    let output = process.wait_with_output()?;
-    require(output.status.success(), format!("SHA-256 utility error: {}", String::from_utf8_lossy(&output.stderr)))?;
-    let digest = std::str::from_utf8(&output.stdout)?.split_ascii_whitespace().next().ok_or("SHA-256 utility returned no digest")?;
-    require(digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()), "invalid SHA-256 output")?;
-    Ok(digest.to_ascii_lowercase())
 }

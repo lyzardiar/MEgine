@@ -699,7 +699,7 @@ impl EditorInputController {
         state.canvas_pick_modifiers = [self.modifiers.shift_key(), self.modifiers.alt_key()];
         if crate::inspector_camera_follow_2d::input::press(state, app, tree, &name, self.cursor_px) { return; }
         state.canvas_controls.focus = (crate::inspector_2d::text_overflow::tab_control(&name) || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_image_fill_actions::is_control(&name) || crate::inspector_graphic_effects::tab_control(state, &name)).then(|| name.clone());
-        state.physics_ui.keyboard_target = None;
+        crate::physics_2d::pointer_focus(&name, state);
         if state.open_menu != OpenMenu::Physics3dLayers { state.physics_3d_ui.keyboard_target = None; }
         if crate::inspector_components::physics_3d::popup_press(&name, state, app) { return; }
         if crate::inspector_components::physics_3d::pointer_focus(&name, state) { state.focus_panel = FocusPanel::Inspector; }
@@ -921,7 +921,7 @@ impl EditorInputController {
         if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
-        let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon");
+        let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD);
         if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);

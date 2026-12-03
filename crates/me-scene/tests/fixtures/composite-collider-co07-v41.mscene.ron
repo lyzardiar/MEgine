@@ -1,0 +1,23 @@
+(
+    schema_version: 41,
+    name: "CO-07 legacy physics",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (stable_id: 11, name: "Box", tag: "", sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.5, 0.5)), friction: 0.125, collision_mask: 1))),
+        (stable_id: 12, name: "Circle", tag: "", sibling_index: 1, translation: (4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Ball(radius: 0.5), friction: 0.25, collision_mask: 5))),
+        (stable_id: 13, name: "Capsule", tag: "", sibling_index: 2, translation: (8.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: CapsuleX(half_height: 0.5, radius: 0.5), friction: 0.375))),
+        (stable_id: 14, name: "Polygon", tag: "", sibling_index: 3, translation: (12.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Polygon(vertices: [(-1.0, -0.5), (1.0, -0.5), (1.0, 1.0), (-1.0, 1.0)]), density: 0.75))),
+        (stable_id: 15, name: "Grid", tag: "", sibling_index: 4, translation: (16.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), grid_2d: Some((cell_size: (1.0, 1.0)))),
+        (stable_id: 16, name: "Tilemap with independent Box", tag: "", parent_id: Some(15), translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.5, 0.5)), offset: (3.5, 0.5))), tilemap_collider_2d: Some(()),
+            tilemap: Some((tiles: [(tile_guid: ((140, 33, 212, 160, 91, 17, 78, 114, 154, 16, 63, 141, 113, 192, 2, 2)), tile_path: "assets/probe-solid.tile.ron")],
+                chunks: [(coord: (0, 0), cells: [(index: 0, tile_index: 0)]), (coord: (1, 0), cells: [(index: 0, tile_index: 0)])]))),
+        (stable_id: 17, name: "Sensor", tag: "", sibling_index: 5, translation: (-2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: KinematicPosition)), collider_2d: Some((shape: Ball(radius: 0.15), is_sensor: true))),
+        (stable_id: 18, name: "Tile Group", tag: "", sibling_index: 6, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+    ],
+)

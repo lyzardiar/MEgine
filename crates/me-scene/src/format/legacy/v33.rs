@@ -335,7 +335,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
-            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None,
+            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,

@@ -240,6 +240,27 @@ pub(crate) fn write_json(path: &Path, value: &Value) -> Result {
     fs::write(path, data).map_err(|error| format!("write {}: {error}", path.display()))
 }
 
+pub(crate) fn sha256(mut input: impl std::io::Read) -> Result<String> {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut process = Command::new("powershell.exe");
+        process.creation_flags(0x0800_0000).args(["-NoProfile", "-NonInteractive", "-Command",
+            "$sha=[Security.Cryptography.SHA256]::Create(); try { [BitConverter]::ToString($sha.ComputeHash([Console]::OpenStandardInput())).Replace('-','') } finally { $sha.Dispose() }"]);
+        process
+    };
+    #[cfg(not(windows))]
+    let mut command = Command::new("sha256sum");
+    let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    std::io::copy(&mut input, &mut process.stdin.take().ok_or("SHA-256 utility stdin missing")?).map_err(|e| e.to_string())?;
+    let output = process.wait_with_output().map_err(|e| e.to_string())?;
+    require(output.status.success(), || format!("SHA-256 utility error: {}", String::from_utf8_lossy(&output.stderr)))?;
+    let digest = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?.split_ascii_whitespace().next().ok_or("SHA-256 utility returned no digest")?;
+    require(digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()), || "invalid SHA-256 output".into())?;
+    Ok(digest.to_ascii_lowercase())
+}
+
 pub(crate) fn output_directory(path: &Path) -> Result<PathBuf> {
     output_directory_under(path, PROOF)
 }

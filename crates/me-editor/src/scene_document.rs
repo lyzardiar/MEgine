@@ -28,6 +28,7 @@ impl EditorState {
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
             self.clear_lod_scene_preview();
+            self.composite_scene.clear_authored_source();
             crate::inspector_sprite_mask::cancel_authoring(self);
             crate::inspector_camera_stack_2d::cancel(self);
             crate::polygon_vertices::close(self);
@@ -43,7 +44,7 @@ impl EditorState {
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -53,6 +54,7 @@ impl EditorState {
             crate::inspector_components::physics_3d::cancel_field(self);
             self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
+            self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
                 self.focused_input = crate::state::FocusedInput::None;
@@ -189,6 +191,7 @@ impl EditorState {
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
+        self.composite_scene = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();

@@ -81,6 +81,7 @@ pub struct EditorState {
     pub(crate) physics_3d_ui: crate::inspector_components::physics_3d::Physics3dUi,
     pub(crate) tile_preview_clock: crate::tile_anim_scene_preview::EditorTilePreviewClock,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
+    pub(crate) composite_scene: crate::composite_scene::CompositeScene,
     pub(crate) polygon_vertices: crate::polygon_vertices::PolygonVertexTool,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
@@ -335,6 +336,7 @@ impl EditorState {
             physics_3d_ui: Default::default(),
             tile_preview_clock: Default::default(),
             physics_ui: Default::default(),
+            composite_scene: Default::default(),
             polygon_vertices: Default::default(),
             scene_mask_clip: true,
             particle_preview: Default::default(),
@@ -648,6 +650,7 @@ impl EditorState {
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
+        self.physics_ui.dismiss_composite_picker();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;

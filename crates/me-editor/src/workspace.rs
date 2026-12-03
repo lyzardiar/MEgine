@@ -51,6 +51,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     *state.canvas_controls.frame.borrow_mut() = control_frame;
     crate::sprite_authoring_ui::begin_frame(state);
     crate::inspector_panel::prefab::clear_frame(state);
+    crate::composite_scene::refresh_edit_snapshot(app, state);
     let mut tree = UiTree::new();
     let root = tree.spawn(
         "EditorRoot",

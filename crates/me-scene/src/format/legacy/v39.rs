@@ -112,7 +112,7 @@ pub(in crate::format) fn decode_bin_v39(payload: &[u8]) -> Result<SceneAsset, Sc
                 audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link,
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links,
                 camera_stack_2d: row.camera_stack_2d,
-                ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None,
+                ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
         }).collect(),
     })
 }

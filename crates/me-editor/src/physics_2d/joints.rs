@@ -239,6 +239,7 @@ fn add_id(kind: JointKind2D) -> String { format!("P2Add_{}Joint2D", prefix(kind)
 pub(super) fn menu_entries(state: &EditorState, app: &App, owner: Option<Entity>) -> impl Iterator<Item = MenuEntry> {
     KINDS.into_iter().map(move |kind| {
         let hint = if state.is_playing { "Read-only while playing" } else if owner.is_none() { "Select an object" }
+            else if owner.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { super::composite::GROUP_CONFLICT }
             else if owner.and_then(|e| Joint::read(&app.world, e, kind)).is_some() { "Already added" } else { "" };
         item_ex(add_id(kind), Some(ic::PACKAGE), title(kind), hint, hint.is_empty(), false)
     })
@@ -267,6 +268,10 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         let owner = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
         state.close_menus();
         if !state.is_playing && let Some(owner) = owner && Joint::read(&app.world, owner, kind).is_none() {
+            if app.world.get::<me_physics::CompositeCollider2D>(owner).is_some() {
+                super::composite::reject(state, owner, super::composite::GROUP_CONFLICT);
+                return true;
+            }
             let body = app.world.get::<RigidBody2D>(owner).is_none().then(|| Edit::RigidBody2D(Some(RigidBody2D::default())));
             let add = match kind { JointKind2D::Fixed => Edit::FixedJoint2D(Some(FixedJoint2D::default())), JointKind2D::Hinge => Edit::HingeJoint2D(Some(HingeJoint2D::default())) };
             edit_components(state, app, owner, &format!("Add {}", title(kind)), body.into_iter().chain([add]));

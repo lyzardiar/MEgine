@@ -4,7 +4,7 @@ use super::super::*;
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Default, rkyv::Serialize))]
+#[cfg_attr(test, derive(Default, serde::Deserialize, rkyv::Serialize))]
 struct EntityV42 {
     stable_id: u64,
     name: String,
@@ -43,6 +43,7 @@ struct EntityV42 {
     ui_scrollbar: Option<crate::SerializedUiScrollbar>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
+    #[cfg_attr(test, serde(default))]
     scripts: Vec<ScriptSlot>,
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
@@ -77,7 +78,7 @@ struct EntityV42 {
 }
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[cfg_attr(test, derive(serde::Deserialize, rkyv::Serialize))]
 struct SceneV42 {
     schema_version: u32,
     name: String,
@@ -119,7 +120,7 @@ pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, Sc
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
-                lod_group: row.lod_group, ui_text_overflow: None,
+                lod_group: row.lod_group, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
         }).collect(),
     })
 }
@@ -143,4 +144,24 @@ fn text_overflow_mscene42_preserves_lod_and_authored_text() {
     assert_eq!(loaded.entities[0].ui_text, Some(text));
     assert!(loaded.entities.iter().all(|record| record.ui_text_overflow.is_none()));
     assert_eq!(decode_scene_bin(&encode_scene_bin(&loaded).unwrap()).unwrap(), loaded);
+}
+
+#[cfg(test)]
+#[test]
+fn composite_archive_reads_the_frozen_v42_writer_with_lod_and_independent_collider() {
+    use me_physics::ColliderShape2D;
+
+    let mut expected = decode_scene_ron(r#"(schema_version:42,name:"MSCENE42",entities:[
+        (stable_id:1,name:"Old LOD",tag:"",translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
+    ])"#).unwrap();
+    expected.entities[0].lod_group = Some(SerializedLodGroup { local_center: [0.0; 3], local_diameter: 2.0, levels: vec![
+        SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Missing(200)] },
+    ] });
+    expected.entities[0].collider_2d = Some(Collider2D { shape: ColliderShape2D::Ball { radius: 0.5 }, ..Default::default() });
+    let mut disk = expected.clone();
+    disk.schema_version = 42;
+    let frozen: SceneV42 = ron::from_str(&ron::to_string(&disk).unwrap()).unwrap();
+    let mut bytes = b"MSCENE42".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&frozen).unwrap());
+    assert_eq!(decode_scene_bin(&bytes).unwrap(), expected);
 }

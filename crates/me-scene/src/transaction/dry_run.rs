@@ -16,6 +16,8 @@ impl TransactionLog {
         let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
+        let mut composite_groups = HashMap::new();
+        let mut despawned = std::collections::HashSet::new();
         let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
         let mut camera_stack = batch.ops.iter().any(|op| matches!(op, SceneOp::SetCameraStack2D { .. }))
             .then(camera_stack_transaction::CameraStackDryRun::default);
@@ -61,6 +63,29 @@ impl TransactionLog {
                         tilemap_transaction::validate_style(entity, style)
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
+                }
+                SceneOp::SetCompositeCollider2D { entity_bits, value } => {
+                    match composite_2d_transaction::validate_group(world, *entity_bits, *value) {
+                        Ok(entity) if !despawned.contains(&entity) => {
+                            let before = composite_groups.insert(entity, *value).unwrap_or_else(|| world.get::<CompositeCollider2D>(entity).copied());
+                            mutations += usize::from(before != *value);
+                        }
+                        Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
+                SceneOp::SetCompositeMembers2D { group_bits, members } => {
+                    let is_group = |entity| composite_groups.get(&entity).map_or_else(|| world.get::<CompositeCollider2D>(entity).is_some(), Option::is_some);
+                    match composite_2d_transaction::validate_members(world, *group_bits, members, is_group) {
+                        Ok((group, owners)) => {
+                            if let Some(entity) = group.into_iter().chain(owners.iter().copied()).find(|entity| despawned.contains(entity)) {
+                                errors.push(TxError::UnknownEntity(entity.to_bits()).to_string());
+                            } else {
+                                mutations += owners.len();
+                            }
+                        }
+                        Err(error) => errors.push(error.to_string()),
+                    }
                 }
                 SceneOp::EditJoint3D { entity_bits, edit } => {
                     mutations += 1;
@@ -146,6 +171,7 @@ impl TransactionLog {
                     despawns += prefab_transaction::despawn_count(world, *entity_bits, &unpacked);
                     lighting.despawn(Entity::from_bits(*entity_bits));
                     physics_3d.despawn(Entity::from_bits(*entity_bits));
+                    if let Some(entity) = Entity::try_from_bits(*entity_bits) { despawned.insert(entity); }
                     if world.get_entity(Entity::from_bits(*entity_bits)).is_err() {
                         errors.push(format!("unknown entity {entity_bits}"));
                     }

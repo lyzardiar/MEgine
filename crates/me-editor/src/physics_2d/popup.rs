@@ -1,6 +1,6 @@
 //! Scrollable 32-layer picker and atomic collision-mask draft.
 
-use super::{has_physics, joints_picker, layer_label};
+use super::{composite, composite_picker, has_physics, joints_picker, layer_label};
 use crate::canvas_ops::edit_components;
 use crate::kit;
 use crate::state::{ActiveModal, EditorState, OpenMenu, SettingsCategory};
@@ -8,7 +8,7 @@ use crate::theme_ext::pk;
 use crate::workspace::find_rect;
 use me_app::App;
 use me_ecs::Entity;
-use me_physics::Collider2D;
+use me_physics::{Collider2D, CompositeCollider2D};
 use me_scene::SceneLayer;
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
@@ -25,9 +25,20 @@ pub(super) struct LayerPopup {
     mask: Option<u32>,
     scroll: f32,
     focus: u8,
+    composite: bool,
+}
+
+pub(super) fn mask_label(mask: u32) -> String {
+    match mask {
+        0 => "Nothing".into(),
+        u32::MAX => "Everything".into(),
+        mask if mask.is_power_of_two() => layer_label(mask.trailing_zeros() as u8),
+        mask => format!("{} layers", mask.count_ones()),
+    }
 }
 
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if composite_picker::press(name, state, app) { return true; }
     if joints_picker::press(name, state, app) { return true; }
     if state.open_menu == OpenMenu::PhysicsLayers && (name.starts_with("P2Popup") || name == "P2LayerPopup") {
         if state.is_playing { state.close_menus(); return true; }
@@ -50,10 +61,14 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                 NOTHING => { if let Some(mask) = popup.mask.as_mut() { *mask = 0; } popup.focus = 33; }
                 CANCEL => state.close_menus(),
                 APPLY => {
-                    let (entity, mask) = (popup.entity, popup.mask);
+                    let (entity, mask, composite) = (popup.entity, popup.mask, popup.composite);
                     state.close_menus();
-                    if let (Some(mask), Some(mut collider)) = (mask, app.world.get::<Collider2D>(entity).cloned())
-                        && collider.enabled && collider.collision_mask != mask {
+                    if composite {
+                        if let (Some(mask), Some(mut group)) = (mask, app.world.get::<CompositeCollider2D>(entity).copied()) && group.collision_mask != mask {
+                            group.collision_mask = mask;
+                            composite::set_group(state, app, entity, Some(group), "Edit Composite Collision Mask");
+                        }
+                    } else if let (Some(mask), Some(mut collider)) = (mask, app.world.get::<Collider2D>(entity).cloned()) && collider.enabled && collider.collision_mask != mask {
                         collider.collision_mask = mask;
                         edit_components(state, app, entity, "Edit Collision Mask", [Edit::Collider2D(Some(collider))]);
                     }
@@ -63,20 +78,24 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         }
         return true;
     }
-    if !matches!(name, "InspLayerPick" | "P2Mask") { return false; }
-    let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name == "P2Mask"; };
+    if !matches!(name, "InspLayerPick" | "P2Mask" | composite::MASK) { return false; }
+    let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
     let mask = if name == "P2Mask" {
         let Some(collider) = app.world.get::<Collider2D>(entity).filter(|c| c.enabled) else { return true; };
         Some(collider.collision_mask)
+    } else if name == composite::MASK {
+        let Some(group) = app.world.get::<CompositeCollider2D>(entity) else { return true; };
+        Some(group.collision_mask)
     } else { None };
     if state.is_playing || state.open_menu == OpenMenu::PhysicsLayers { state.close_menus(); return true; }
     let focus = app.world.get::<SceneLayer>(entity).map_or(0, |l| l.0.min(31));
-    state.physics_ui.popup = Some(LayerPopup { entity, mask, scroll: f32::from(focus.saturating_sub(4)) * ROW, focus });
+    state.physics_ui.popup = Some(LayerPopup { entity, mask, scroll: f32::from(focus.saturating_sub(4)) * ROW, focus, composite: name == composite::MASK });
     state.open_menu = OpenMenu::PhysicsLayers;
     true
 }
 
 pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState, app: &mut App) -> bool {
+    if composite_picker::key(code, backwards, state, app) { return true; }
     if state.open_menu != OpenMenu::PhysicsLayers { return false; }
     let Some(popup) = state.physics_ui.popup.as_mut() else { return false; };
     match code {
@@ -104,6 +123,7 @@ pub(crate) fn popup_key(code: KeyCode, backwards: bool, state: &mut EditorState,
 }
 
 pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: [f32; 2], lines: f32) -> bool {
+    if composite_picker::scroll(state, tree, at, lines) { return true; }
     if joints_picker::scroll(state, app, tree, at, lines) { return true; }
     let inside = |id| find_rect(tree, id).filter(|r| r.contains(at[0], at[1]));
     if state.open_menu == OpenMenu::PhysicsLayers && inside("P2LayerPopup").is_some() {
@@ -121,11 +141,12 @@ pub(crate) fn scroll(state: &mut EditorState, app: &mut App, tree: &UiTree, at: 
 }
 
 pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, window: [f32; 2]) {
+    if state.open_menu == OpenMenu::Composite2DPicker { return composite_picker::attach(tree, root, state, window); }
     if state.open_menu == OpenMenu::PhysicsBodies { return joints_picker::attach(tree, root, state, app, window); }
     let Some(popup) = state.physics_ui.popup.as_ref() else { return; };
     if state.inspected_entity() != Some(popup.entity) || state.is_playing { return; }
     let mask_popup = popup.mask.is_some();
-    let anchor = find_rect(tree, if mask_popup { "P2Mask" } else { "InspLayerPick" }).unwrap_or_default();
+    let anchor = find_rect(tree, if popup.composite { composite::MASK } else if mask_popup { "P2Mask" } else { "InspLayerPick" }).unwrap_or_default();
     let width = 242.0_f32.min(window[0]);
     let list_height = (window[1] - 118.0).clamp(88.0, 242.0);
     let height = list_height + if mask_popup { 93.0 } else { 31.0 };
