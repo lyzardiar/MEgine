@@ -505,6 +505,7 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
         tree.add_child(button, marker);
         UiStyle { width: Some(78.0), flex_shrink: 0.0, gap: 3.0, ..style }
     } else { style };
+    let style = if state.script_ui.flashing(&id) { UiStyle { border_color: pk::ERR, ..style } } else { style };
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
         let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)

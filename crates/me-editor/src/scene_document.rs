@@ -42,7 +42,7 @@ impl EditorState {
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
-            if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
+            if crate::inspector_2d::text_overflow::picked(self) || crate::inspector_tilemap::picked(self) { self.close_menus(); }
             if crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
             if crate::physics_2d::popup::area_popup_panel(self).is_some() { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
