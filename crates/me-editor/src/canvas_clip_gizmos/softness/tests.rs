@@ -85,9 +85,46 @@ fn perspective_band_edges_converge_and_host_yields_where_they_coincide() {
     let [a, b, c, d] = [project(0.0, -1.0), project(0.0, 1.0), project(1.0, -1.0), project(1.0, 1.0)];
     assert!(a.distance(b) > c.distance(d));
     let mut strips = Vec::new();
-    append_band(&mut strips, rect, 0, 0.0, 1.0, projection);
+    append_band(&mut strips, rect, 0, 0.0, 1.0, projection, None);
     assert_eq!(strips.len(), BAND_STEPS as usize);
     assert_eq!(uncovered([a, b], [Some([b, a]), None, None, None]), [None; 2]);
     assert_eq!(uncovered([Vec2::ZERO, Vec2::new(4.0, 0.0)], [Some([Vec2::X, Vec2::new(3.0, 0.0)]), None, None, None]),
         [Some([Vec2::ZERO, Vec2::X]), Some([Vec2::new(3.0, 0.0), Vec2::new(4.0, 0.0)])]);
+}
+
+#[test]
+fn perspective_scene_draws_guides_for_mask_and_descendant_without_rect() {
+    let mut app = crate::build_editor_app(true);
+    let canvas = app.world.spawn((UiCanvas { render_mode: me_scene::CanvasRenderMode::WorldSpace, world_pixels_per_unit: 1.0, ..Default::default() },
+        RectTransform { size_delta: [4.0, 2.0], ..Default::default() }, me_ecs::WorldTransform { matrix: Mat4::from_rotation_y(0.7).to_cols_array() })).id();
+    let mask = app.world.spawn((ParentEntity(canvas), SceneName("Mask".into()), RectTransform { size_delta: [4.0, 2.0], ..Default::default() },
+        RectMask2D { softness: [1, 0], ..Default::default() })).id();
+    let child = app.world.spawn(ParentEntity(mask)).id();
+    let mut state = EditorState::default();
+    state.scene_is_2d = false;
+    state.scene_is_iso = false;
+    state.rect_tool = false;
+    state.show_gizmos = true;
+    state.cam_target = Vec3::ZERO;
+    state.cam_distance = 8.0;
+    state.cam_yaw = 0.0;
+    state.cam_pitch = 0.0;
+    for entity in [mask, child] {
+        state.selected = Some(entity);
+        let frame = crate::rect_tool::viewport_frame(&mut app, VIEWPORT, &state);
+        assert!(frame.node(child).is_none());
+        let mut bands = Vec::new();
+        append_bands(&frame, &app.world, &state, &mut bands);
+        assert_eq!(bands.len(), (2 * BAND_STEPS) as usize);
+
+        let mut tree = UiTree::new();
+        let parent = tree.spawn("scene_view", WidgetKind::Panel, UiStyle { width: Some(VIEWPORT.width), height: Some(VIEWPORT.height), ..Default::default() });
+        tree.set_root(parent);
+        crate::rect_tool::draw(&mut tree, parent, &mut app, &state, [VIEWPORT.width, VIEWPORT.height]);
+        for stroke in ["scene_view::mask_clip::hard", "scene_view::mask_clip::end"] {
+            assert!(tree.iter().any(|(_, node)| node.name == stroke), "{stroke} missing for {entity:?}");
+        }
+        assert!(tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Mask · Hard edge · X Left/Right 1.0 px")));
+        assert!(tree.iter().all(|(_, node)| !node.name.starts_with("scene_view::MaskPad")));
+    }
 }

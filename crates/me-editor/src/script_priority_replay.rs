@@ -104,7 +104,15 @@ impl Report {
         let mut report = Self { file: File::create(output.join(format!("{side}.jsonl"))).unwrap(), sequence: 0 };
         let mut inputs: Vec<_> = [BIN_SCENE, LEGACY_SCENE, SHARED_SOURCE, "assets/script-execution-priority/Scripts/Other.js",
             "assets/script-execution-priority/Scripts/NoFixed.js", "assets/script-execution-priority/Scripts/Batch.js"]
-            .into_iter().map(|path| json!({ "path": path, "blake3": blake3::hash(&fs::read(project.join(path)).unwrap()).to_hex().as_str() })).collect();
+            .into_iter().map(|path| {
+                let bytes = fs::read(project.join(path)).unwrap();
+                let mut input = json!({"path": path, "blake3": blake3::hash(&bytes).to_hex().as_str()});
+                if path == LEGACY_SCENE {
+                    assert!(bytes.starts_with(b"MSCENE45"), "{path} must use the historical writer's MSCENE45 format");
+                    input["magic"] = json!("MSCENE45");
+                }
+                input
+            }).collect();
         for path in [RON_SCENE, LEGACY_RON] {
             if let Ok(bytes) = fs::read(project.join(path)) {
                 inputs.push(json!({"path": path, "blake3": blake3::hash(&bytes).to_hex().as_str()}));
@@ -192,16 +200,23 @@ fn first(order: &str, hook: &str) -> String {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Case { UpdateFirst, FixedFirst, MissingFixed, Equal, SlotSwap, PrioritySwap, EntityTie, Boundaries, LegacyRon, Toggle }
+enum Case { UpdateFirst, FixedFirst, MissingFixed, Equal, SlotSwap, PrioritySwap, EntityTie, Boundaries, LegacyRon, LegacyBin, Toggle }
 
-pub(super) fn shared_cases(report: &mut Report, rev: u32, mut open: impl FnMut(&str) -> Box<dyn Host>) {
+pub(super) fn shared_cases(report: &mut Report, rev: u32, include_legacy_ron: bool, mut open: impl FnMut(&str) -> Box<dyn Host>) {
     for case in [Case::UpdateFirst, Case::FixedFirst, Case::MissingFixed, Case::Equal, Case::SlotSwap,
-        Case::PrioritySwap, Case::EntityTie, Case::Boundaries, Case::LegacyRon, Case::Toggle] {
+        Case::PrioritySwap, Case::EntityTie, Case::Boundaries, Case::LegacyRon, Case::LegacyBin, Case::Toggle] {
         if rev != 1 && matches!(case, Case::MissingFixed) { continue; }
+        let scene = match case {
+            Case::LegacyRon if !include_legacy_ron => continue,
+            Case::LegacyRon => LEGACY_RON,
+            Case::LegacyBin => LEGACY_SCENE,
+            _ => BIN_SCENE,
+        };
         let mut previous = None;
         for run in 1..=2 {
             let name = format!("{case:?}-{run}");
-            let mut host = open(if matches!(case, Case::LegacyRon) { LEGACY_SCENE } else { BIN_SCENE });
+            report.write(json!({"type": "scene", "session": name, "path": scene}));
+            let mut host = open(scene);
             let events = shared_case(report, host.as_mut(), case, &name, rev);
             if let Some(previous) = &previous { assert_eq!(previous, &events, "independent session {name}"); }
             previous = Some(events);
@@ -228,7 +243,7 @@ fn shared_case(report: &mut Report, host: &mut dyn Host, case: Case, name: &str,
             slot(&mut host.app().world, 'C', |slot| slot.execution_priority = i32::MAX);
             order = "ABDC".into();
         }
-        Case::LegacyRon => {
+        Case::LegacyRon | Case::LegacyBin => {
             for (label, _, _) in SLOTS { slot(&mut host.app().world, label, |slot| assert_eq!(slot.execution_priority, 0)); }
             order = "ABCD".into();
         }

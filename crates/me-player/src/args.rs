@@ -1,6 +1,6 @@
 use crate::physics_3d_joints_replay::ReplayCase;
 use me_base::Vec2;
-use me_scene::particle_subemitter_evidence::{Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET};
+use me_scene::particle_subemitter_evidence::{ACTIONS, Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -10,6 +10,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particle-2d-subemitters-report JSON --scene PATH]
+                 [--particle-2d-subemitter-actions JSON]
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
@@ -71,6 +72,7 @@ pub struct Options {
     pub camera_follow_report: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
     pub particle_2d_subemitters_report: Option<PathBuf>,
+    pub particle_2d_subemitter_actions: Option<PathBuf>,
     pub particle_2d_budgets: Budgets,
     pub audio_report: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
@@ -123,6 +125,7 @@ impl Options {
             camera_follow_report: None,
             particle_2d_collision_report: None,
             particle_2d_subemitters_report: None,
+            particle_2d_subemitter_actions: None,
             particle_2d_budgets: Budgets::default(),
             audio_report,
             camera_follow_lifecycle_check: false,
@@ -173,6 +176,10 @@ impl Options {
                 "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
+                ACTIONS => {
+                    if options.particle_2d_subemitter_actions.is_some() { return Err(format!("duplicate {ACTIONS}")); }
+                    options.particle_2d_subemitter_actions = Some(value()?.into());
+                }
                 STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--rigidbody-2d-interpolation-report" => {
@@ -417,8 +424,9 @@ impl Options {
                 &options.sprite_skin_report, &options.particle_2d_collision_report].into_iter().any(|path| path.as_ref() == Some(report)) {
                 return Err("--particle-2d-subemitters-report requires a distinct output path".into());
             }
-        } else if !options.particle_2d_budgets.is_default() {
-            return Err("particle budget flags require --particle-2d-subemitters-report".into());
+        } else {
+            if !options.particle_2d_budgets.is_default() { return Err("particle budget flags require --particle-2d-subemitters-report".into()); }
+            if options.particle_2d_subemitter_actions.is_some() { return Err(format!("{ACTIONS} requires --particle-2d-subemitters-report")); }
         }
         if options.static_mesh_lod_plan.is_some() {
             if options.capture.is_none() && options.frame_debug_capture.is_none() {

@@ -106,6 +106,16 @@ pub struct ParticleSubEmitterBirth2D {
     pub target_id: u64,
     pub target_ordinal: u64,
     pub world_xyz: Vec3,
+    /// Position read from the live pool for a Local-space birth.
+    pub local_xyz: Option<Vec3>,
     pub actual_seed: u32,
     pub age_ticks: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParticleSubEmitterWarning2D {
+    pub parent_id: Option<u64>,
+    pub slot: ParticleSubEmitterTrigger2D,
+    pub target_id: u64,
+    pub reason: ParticleSubEmitterRejection2D,
 }

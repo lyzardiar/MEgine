@@ -3,7 +3,7 @@
 use super::{change, editable, fields, settings, ui::{self, Form}};
 use crate::{kit, state::EditorState, theme_ext::pk, workspace::find_rect};
 use me_app::App;
-use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
+use me_ui::{FontKind, UiRect, UiStyle, UiTree, WidgetKind};
 use me_vfx::{ParticleCollision2D, ParticleSystem2D};
 
 #[path = "inspector_particle_2d_collision_popup.rs"]
@@ -75,20 +75,8 @@ pub(super) fn build(form: &mut Form, value: &ParticleSystem2D) {
         (c.collides_with == 0).then_some((me_ui::icons::lucide::TRIANGLE_ALERT, pk::WARN)));
     for (i, (key, title, max)) in FLOAT_FIELDS.into_iter().enumerate() {
         let value = *floats(&mut c)[i];
-        form.field(title, &format!("collision.{key}"), value);
-        let id = format!("{SLIDER}{key}");
-        let slider = kit::text_btn(form.tree, form.state, &id, None, "", false, 22.0, true, false, pk::TEXT);
-        let style = form.tree.get(slider).unwrap().style;
-        form.tree.set_style(slider, UiStyle { width: Some(form.inner.max(0.0)), flex_shrink: 0.0, ..style });
-        if !form.editable { form.tree.get_mut(slider).unwrap().kind = WidgetKind::Panel; }
-        let fraction = (value / max).clamp(0.0, 1.0);
-        let width = if fraction.is_finite() { form.inner * fraction } else { 0.0 };
-        let bar = form.tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([0.0, 9.0]), width: Some(width.max(0.0)), height: Some(4.0),
-            fill_color: if c.lifetime_loss == 1.0 && matches!(i, 1 | 2) { pk::MUTED } else { pk::PINK }, corner_radius: 0.0, ..Default::default()
-        });
-        form.tree.add_child(slider, bar);
-        form.tree.add_child(form.body, slider);
+        let color = if c.lifetime_loss == 1.0 && matches!(i, 1 | 2) { pk::MUTED } else { pk::PINK };
+        slider_field(form, key, title, value, max, color);
         match i {
             0 => form.note("radius", if value == 0.0 { "Zero-radius raycast (intersect_ray)" }
                 else { "Disc sweep radius = 0.5 × min(size.x, size.y) × scale" }, pk::MUTED, false),
@@ -111,6 +99,45 @@ pub(super) fn build(form: &mut Form, value: &ParticleSystem2D) {
     budget(form, c);
     if c.enabled { status(form, c); }
     form.editable = enabled;
+}
+
+fn slider_field(form: &mut Form, key: &str, title: &str, value: f32, max: f32, color: [f32; 4]) {
+    const GAP: f32 = 5.0;
+    const LABEL_WIDTH: f32 = 120.0;
+    const INPUT_WIDTH: f32 = 58.0;
+    let narrow = form.width < 260.0;
+    let wide = form.width >= 300.0;
+    let field = format!("collision.{key}");
+    let field_id = format!("{}{field}", fields::PREFIX);
+    let label = kit::text(form.tree, format!("{field_id}::label"), title, 12.0, pk::TEXT, FontKind::Sans, wide.then_some(LABEL_WIDTH));
+    let row = kit::row(form.tree, format!("{field_id}::row"), 24.0, GAP, [0.0; 2]);
+    form.tree.add_child(if wide { row } else { form.body }, label);
+
+    let id = format!("{SLIDER}{key}");
+    let width = if narrow { form.inner } else { form.inner - INPUT_WIDTH - GAP - if wide { LABEL_WIDTH + GAP } else { 0.0 } }.max(0.0);
+    let kind = if form.editable { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel };
+    let slider = form.tree.spawn(&id, kind, UiStyle { width: Some(width), height: Some(22.0), flex_shrink: 0.0, ..Default::default() });
+    let track = form.tree.spawn(format!("{id}::track"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([0.0, 2.0]), width: Some(width), height: Some(18.0), corner_radius: 5.0, border_width: 1.0,
+        border_color: pk::INPUT_BORDER, fill_color: if form.state.hovered == id { pk::HOVER } else { pk::CLEAR },
+        hit_test_transparent: true, ..Default::default()
+    });
+    let fraction = if value.is_finite() { (value / max).clamp(0.0, 1.0) } else { 0.0 };
+    let bar = form.tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([0.0, 7.0]), width: Some(width * fraction), height: Some(4.0), fill_color: color, corner_radius: 0.0, ..Default::default()
+    });
+    form.tree.add_child(track, bar);
+    form.tree.add_child(slider, track);
+    form.tree.add_child(if narrow { form.body } else { row }, slider);
+
+    let input = ui::numeric_input(form.tree, form.state, &field, "", &value.to_string(), form.editable);
+    if !narrow {
+        let style = form.tree.get(input).unwrap().style;
+        form.tree.set_style(input, UiStyle { width: Some(INPUT_WIDTH), flex_grow: 0.0, ..style });
+    }
+    form.tree.add_child(row, input);
+    form.tree.add_child(form.body, row);
+    form.field_issue(&field);
 }
 
 fn budget(form: &mut Form, c: ParticleCollision2D) {

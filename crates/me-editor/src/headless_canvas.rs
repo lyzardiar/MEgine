@@ -96,7 +96,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         let result = (|| -> VerifyResult {
             if !args.iter().any(|arg| arg == "--nographics") { return Err("Image Alpha authoring requires --nographics".into()); }
             let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("Image Alpha authoring requires an output directory")?;
-            verify_canvas_image_alpha_hit_authoring(Path::new(output))
+            verify_canvas_image_alpha_hit_authoring(Path::new(output), args.iter().any(|arg| arg == "--canvas-image-alpha-hit-capture"))
         })();
         if let Err(error) = result { eprintln!("Canvas Image Alpha authoring: {error}"); std::process::exit(1); }
         return true;
