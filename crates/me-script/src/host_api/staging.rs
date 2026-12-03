@@ -1,7 +1,7 @@
 //! Engine-side snapshot and write transaction used by both JavaScript backends.
 use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
-use crate::runtime_api::{ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
+use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
 use crate::{ScriptFixedJoint3D, ScriptHingeJoint3D};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::physics_3d::RaycastScope;
@@ -116,29 +116,37 @@ impl StagedOp {
         }
     }
 
-    pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>) -> bool {
+    pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::ImageFill(entity, patch) => {
-                if adapter.apply_image_fill(world, entity, patch) == Some(true) && let Some(snapshot) = snapshot {
-                    snapshot.image_fill = adapter.get_image_fill(world, entity);
+                if adapter.apply_image_fill(world, entity, patch) == Some(true) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.image_fill = adapter.get_image_fill(world, entity); }
                 }
             }
             Self::Position(entity, position) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
+                    if let Some(changed) = layout_changed { *changed |= transform.translation != position; }
                     transform.translation = position;
                     if let Some(snapshot) = snapshot { snapshot.transform = Some(*transform); }
                 }
             }
             Self::Transform(entity, value) => {
                 if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
+                    if let Some(changed) = layout_changed { *changed |= *transform != value; }
                     *transform = value;
                     if let Some(snapshot) = snapshot { snapshot.transform = Some(value); }
                 }
             }
             Self::Text(entity, value) => {
+                let before = layout_changed.as_ref().and_then(|_| adapter.get_text(world, entity)).map(str::to_owned);
                 adapter.set_text(world, entity, value);
-                if let Some(snapshot) = snapshot { snapshot.text = adapter.get_text(world, entity).map(str::to_owned); }
+                if snapshot.is_some() || layout_changed.is_some() {
+                    let text = adapter.get_text(world, entity);
+                    if let Some(changed) = layout_changed { *changed |= before.as_deref() != text; }
+                    if let Some(snapshot) = snapshot { snapshot.text = text.map(str::to_owned); }
+                }
             }
             Self::SpriteOrder(entity, value) => {
                 adapter.set_sprite_order(world, entity, value);
@@ -165,6 +173,10 @@ impl StagedOp {
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
                     let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
+                    // The adapter has no change query for these commands. Refresh conservatively.
+                    if let Some(changed) = layout_changed {
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                    }
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
                         if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
@@ -307,9 +319,12 @@ impl HostBridge {
         let mut cached = self.snapshot.as_mut().and_then(Rc::get_mut);
         let mut invalidate_snapshot = cached.is_none();
         let mut canvas_group_changed = false;
+        let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
             if let StagedOp::Canvas(entity, command, notify) = op {
+                let replaces_options = matches!(command, CanvasControlCommand::SetDropdownOptions(_));
                 let changes = adapter.apply_canvas_control(world, entity, command);
+                if let Some(changed) = &mut layout_changed { *changed |= replaces_options || !changes.is_empty(); }
                 // A group write can change controls other than the command's target.
                 cached = None;
                 invalidate_snapshot = true;
@@ -335,10 +350,13 @@ impl HostBridge {
                 }
             } else {
                 let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
-                outcome.active_changed |= op.commit(world, adapter, entity);
+                outcome.active_changed |= op.commit(world, adapter, entity, layout_changed.as_mut().filter(|changed| !**changed));
             }
         }
         if canvas_group_changed { world.get_resource_or_init::<CanvasGroupLayoutChanged>().0 = true; }
+        if let Some(changed) = layout_changed {
+            world.resource_mut::<CanvasLinkLayoutChanged>().0 = changed || canvas_group_changed || outcome.active_changed;
+        }
         if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
         outcome
     }

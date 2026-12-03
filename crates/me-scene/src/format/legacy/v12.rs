@@ -48,7 +48,7 @@ impl From<SpriteV12> for SpriteRenderer {
         Self {
             enabled: sprite.enabled, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path, sprite_slice_id: sprite.sprite_slice_id,
             draw_mode: sprite.draw_mode.into(), size: sprite.size, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y,
-            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0,
+            sorting_layer: sprite.sorting_layer, order_in_layer: sprite.order_in_layer, light_mode: sprite.light_mode.into(), normal_scale: 1.0, mask_interaction: Default::default(),
         }
     }
 }
@@ -220,7 +220,7 @@ impl From<EntityV12> for EntityRecord {
             collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
             animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
             grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
-            ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_input_field: entity.ui_input_field.map(Into::into),
+            ui_rect_mask_2d: entity.ui_rect_mask_2d.map(Into::into), ui_scroll_rect: entity.ui_scroll_rect.map(Into::into), ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None, ui_input_field: entity.ui_input_field.map(Into::into),
             scripts: entity.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: entity.scripts_next_slot_id,
             light_2d: entity.light_2d.map(Into::into), shadow_caster_2d: entity.shadow_caster_2d.map(Into::into),
             ui_navigation: None, particle_system_2d: None, content_size_fitter: None,
@@ -229,6 +229,9 @@ impl From<EntityV12> for EntityRecord {
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+            sprite_mask_2d: None,
+            ui_text_links: None,
+            camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

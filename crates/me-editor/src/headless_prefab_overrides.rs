@@ -5,6 +5,7 @@ mod canvas;
 mod editor;
 mod inspector;
 mod pixels;
+mod variants;
 mod walkthrough;
 
 use self::editor::Editor;
@@ -29,6 +30,7 @@ const IDS: &[&str] = &[
 ];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if args.iter().any(|arg| arg == "--verify-prefab-variants") { return Some(variants::run(args)); }
     let index = args.iter().position(|arg| arg == "--verify-prefab-overrides")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "requires --nographics")?;

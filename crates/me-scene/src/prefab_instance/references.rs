@@ -34,6 +34,10 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         canvas("ui_scroll_rect.viewport", &mut value.viewport);
         canvas("ui_scroll_rect.content", &mut value.content);
     }
+    if let Some(value) = &mut record.ui_scrollbar {
+        canvas("ui_scrollbar.handle_rect", &mut value.handle_rect);
+        canvas("ui_scrollbar.scroll_rect", &mut value.scroll_rect);
+    }
     if let Some(value) = &mut record.ui_input_field {
         canvas("ui_input_field.text_entity", &mut value.text_entity);
         canvas("ui_input_field.placeholder_entity", &mut value.placeholder_entity);
@@ -67,6 +71,23 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(stack) = &mut record.camera_stack_2d {
+        for row in &mut stack.overlays {
+            let (id, missing) = match row.camera {
+                SceneEntityBinding::Entity(id) => (id, false),
+                SceneEntityBinding::Missing(id) => (id, true),
+                SceneEntityBinding::Unassigned => continue,
+            };
+            row.camera = match map("camera_stack_2d.overlays", id, missing) {
+                Some((id, false)) => SceneEntityBinding::Entity(id),
+                Some((id, true)) => SceneEntityBinding::Missing(id),
+                None => SceneEntityBinding::Missing(id),
+            };
+        }
+    }
+    if let Some(group) = &mut record.lod_group {
+        group.map_members(&mut map);
+    }
     if let Some(animation) = &mut record.animation_player_2d {
         animation.bindings.retain_mut(|binding| {
             let (id, missing) = match binding.target {
@@ -94,6 +115,15 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         }
     }
     if let Some(particle) = &mut record.particle_system_2d { crate::particle_references::map_slots(particle, &mut map); }
+    if let Some(member) = &mut record.composite_member_2d {
+        if let SerializedBodyBinding::Entity(id) | SerializedBodyBinding::Missing(id) = member.group {
+            member.group = match map(crate::format::composite_2d::GROUP_FIELD, id, matches!(member.group, SerializedBodyBinding::Missing(_))) {
+                Some((id, false)) => SerializedBodyBinding::Entity(id),
+                Some((id, true)) => SerializedBodyBinding::Missing(id),
+                None => SerializedBodyBinding::Missing(id),
+            };
+        }
+    }
     let mut body = |key, binding: &mut SerializedBodyBinding| {
         let (id, missing) = match *binding {
             SerializedBodyBinding::Entity(id) => (id, false),

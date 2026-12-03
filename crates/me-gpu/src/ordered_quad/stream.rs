@@ -39,11 +39,12 @@ impl OrderedQuadBuffer {
 }
 
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
-    create_ordered_pipeline_with_stencil(gpu, shader, layout, format, projected, blend, None)
+    create_ordered_pipeline_with_stencil(gpu, shader, layout, format, projected, blend, None, false)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat,
-    projected: bool, blend: QuadBlend, stencil: Option<super::CanvasStencilState>,
+    projected: bool, blend: QuadBlend, stencil: Option<super::CanvasStencilState>, soft: bool,
 ) -> wgpu::RenderPipeline {
     const ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
@@ -55,7 +56,18 @@ pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgp
         3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4,
         12 => Float32x4, 13 => Float32x4, 14 => Uint32x4
     ];
-    let (entry_point, array_stride, attributes, primitive) = if projected {
+    const SOFT_ATTRS: [wgpu::VertexAttribute; 16] = {
+        let mut attrs = [wgpu::VertexAttribute { format: wgpu::VertexFormat::Uint32x3, offset: std::mem::size_of::<ProjectedTriangleInstance>() as u64, shader_location: 15 }; 16];
+        let mut i = 0;
+        while i < PROJECTED_ATTRS.len() {
+            attrs[i] = PROJECTED_ATTRS[i];
+            i += 1;
+        }
+        attrs
+    };
+    let (entry_point, array_stride, attributes, primitive) = if soft {
+        ("vs_projected_soft", std::mem::size_of::<super::soft_clip::SoftTriangle>() as u64, SOFT_ATTRS.as_slice(), wgpu::PrimitiveState::default())
+    } else if projected {
         ("vs_projected", std::mem::size_of::<ProjectedTriangleInstance>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
     } else {
         ("vs_main", std::mem::size_of::<QuadInstance>() as u64, ATTRS.as_slice(), quad_primitive())
@@ -69,6 +81,12 @@ pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgp
         }),
     };
     let label = stencil.map_or(label, super::CanvasStencilState::pipeline_label);
+    let fragment = match (stencil.is_some_and(super::CanvasStencilState::writes), soft) {
+        (false, false) => "fs_main",
+        (false, true) => "fs_main_soft",
+        (true, false) => "fs_mask",
+        (true, true) => "fs_mask_soft",
+    };
     let constants = [("encode_srgb", f64::from(needs_srgb_encoding(format)))];
     gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label), layout: Some(layout),
@@ -78,7 +96,7 @@ pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgp
         },
         primitive, depth_stencil: stencil.map(super::CanvasStencilState::depth_stencil), multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: shader, entry_point: Some(if stencil.is_some_and(super::CanvasStencilState::writes) { "fs_mask" } else { "fs_main" }),
+            module: shader, entry_point: Some(fragment),
             compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
             targets: &[Some(wgpu::ColorTargetState { format, blend: Some(blend),
                 write_mask: if stencil.is_some_and(|state| !state.writes_color()) { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL } })],
@@ -156,7 +174,7 @@ fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &m
         let mut instance = quad.instance;
         let material = &mut instance.material;
         let index = instances.len() as u32;
-        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source });
+        contributions.push(QuadContribution { start: index, starts_quad: true, kind: material.kind(), source: quad.source, lightmap_slice: material.lightmap_slice() });
         push_pages(&mut runs, material, textures, true, index);
         instances.push(instance);
     }
@@ -180,7 +198,7 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
         for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
             if observer.is_some() && (starts_quad || instances.is_empty()) {
-                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source });
+                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source, lightmap_slice: material.lightmap_slice() });
             }
             push_pages(&mut runs, material, textures, normals.directional, instances.len() as u32);
             instances.push(instance);
@@ -219,6 +237,7 @@ struct QuadContribution {
     starts_quad: bool,
     kind: OrderedQuadKind,
     source: Option<OrderedQuadSource>,
+    lightmap_slice: Option<u8>,
 }
 
 impl QuadContribution {
@@ -226,11 +245,11 @@ impl QuadContribution {
         draw.quads_by_kind[self.kind as usize] += 1;
         if let Some(source) = self.source {
             if let Some(last) = draw.sources.last_mut()
-                && last.source == source && last.kind == self.kind && last.instances.end == self.start
+                && last.source == source && last.kind == self.kind && last.instances.end == self.start && last.lightmap_slice == self.lightmap_slice
             {
                 last.instances.end = end;
             } else {
-                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source });
+                draw.sources.push(OrderedDrawSource { instances: self.start..end, kind: self.kind, source, lightmap_slice: self.lightmap_slice });
             }
         }
     }

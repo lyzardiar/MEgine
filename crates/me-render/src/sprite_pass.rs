@@ -31,6 +31,8 @@ pub struct SpriteRenderer {
     pub light_mode: LightMode2D,
     #[serde(default = "default_normal_scale", skip_serializing_if = "is_default_normal_scale")]
     pub normal_scale: f32,
+    #[serde(default, skip_serializing_if = "crate::SpriteMaskInteraction::is_none")]
+    pub mask_interaction: crate::SpriteMaskInteraction,
 }
 
 fn default_normal_scale() -> f32 { 1.0 }
@@ -39,7 +41,8 @@ fn is_default_normal_scale(value: &f32) -> bool { *value == default_normal_scale
 impl Default for SpriteRenderer {
     fn default() -> Self {
         Self { enabled: true, sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: SpriteDrawMode::Simple, size: None, color: [1.0; 4],
-            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit, normal_scale: default_normal_scale() }
+            flip_x: false, flip_y: false, sorting_layer: "Default".into(), order_in_layer: 0, light_mode: LightMode2D::Lit, normal_scale: default_normal_scale(),
+            mask_interaction: Default::default() }
     }
 }
 
@@ -102,8 +105,11 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
 
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>)>;
 
-pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQuery, hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>) {
+pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
+    hierarchy: &SceneHierarchy, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
+) {
     out.clear();
+    receivers.clear();
     for (entity, sprite, transform, order, skin, pose) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
         let model = transform.to_mat4();
@@ -117,6 +123,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, sprites: &SpriteQu
         let color = visuals.map_or(sprite.color, |visuals| visuals.tint(entity, QuadChannel2D::Sprite, sprite.color));
         let skin = skin.filter(|binding| binding.enabled).and_then(|binding| rigs?.resolve(binding).ok())
             .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default() });
+        if !sprite.mask_interaction.is_none() { receivers.insert(entity, sprite.mask_interaction); }
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
             draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
@@ -283,7 +290,7 @@ pub fn sprite_pixel_grid_issue([right, up]: [Vec3; 2], pixels_per_unit: f32, nea
     None
 }
 
-fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteTexture>, pixel_grid: Option<PixelGrid2D>) -> (Vec3, Vec3, Vec3) {
+pub(crate) fn sprite_axes(model: Mat4, mut origin: Vec3, texture: Option<SpriteTexture>, pixel_grid: Option<PixelGrid2D>) -> (Vec3, Vec3, Vec3) {
     let x_axis = model.transform_vector3(Vec3::X);
     let down_axis = model.transform_vector3(Vec3::NEG_Y);
     if let (Some(grid), Some(tex)) = (pixel_grid, texture)

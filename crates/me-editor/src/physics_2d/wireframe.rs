@@ -9,7 +9,7 @@ use me_physics::{Collider2D, ColliderShape2D, effective_collider_2d};
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2]) {
+pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2], suppressed: &std::collections::HashSet<Entity>) {
     if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
     let viewport = Vec2::new(w, h);
     let [rw, rh] = crate::viewport_dimensions(&app.world, [w, h]);
@@ -19,7 +19,9 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
     let mut outlines = Vec::new();
     for (entity, collider, local, world) in query.iter(&app.world) {
+        if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
+        if matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity) { continue; }
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
         let Some(effective) = effective_collider_2d(collider, local, world) else { continue; };
@@ -42,10 +44,11 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     }
 }
 
-fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
+pub(crate) fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
     match shape {
         ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
         ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
+        ColliderShape2D::Polygon { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
         ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
             let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
             let mut points = Vec::with_capacity(66);
@@ -122,7 +125,7 @@ impl Outline {
     }
 }
 
-pub(super) fn clip_segment(start: Vec2, delta: Vec2, viewport: Vec2) -> Option<[f32; 2]> {
+pub(crate) fn clip_segment(start: Vec2, delta: Vec2, viewport: Vec2) -> Option<[f32; 2]> {
     let (mut entry, mut exit) = (0.0_f32, 1.0_f32);
     for i in 0..2 {
         if delta[i].abs() < 1e-6 {

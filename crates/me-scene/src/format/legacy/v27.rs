@@ -1,6 +1,7 @@
 //! Frozen binary layouts used by the Prefab Apply and 3D joints candidates.
 
 use super::common::TextV4;
+use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -24,7 +25,7 @@ macro_rules! entity_v27 {
             camera: Option<SerializedCamera3D>,
             dir_light: Option<SerializedDirLight>,
             point_light: Option<SerializedPointLight>,
-            sprite: Option<SerializedSpriteRenderer>,
+            sprite: Option<super::v25::SpriteV25>,
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
             canvas_scaler: Option<CanvasScaler>,
@@ -32,7 +33,7 @@ macro_rules! entity_v27 {
             ui_text: Option<TextV4>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
-            collider_2d: Option<Collider2D>,
+            collider_2d: Option<ColliderV6>,
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -83,7 +84,7 @@ macro_rules! entity_v27 {
                     camera: self.camera,
                     dir_light: self.dir_light,
                     point_light: self.point_light,
-                    sprite: self.sprite,
+                    sprite: self.sprite.map(Into::into),
                     rect_transform: self.rect_transform,
                     ui_canvas: self.ui_canvas,
                     canvas_scaler: self.canvas_scaler,
@@ -91,7 +92,7 @@ macro_rules! entity_v27 {
                     ui_text: self.ui_text.map(Into::into),
                     ui_button: self.ui_button,
                     rigid_body_2d: self.rigid_body_2d,
-                    collider_2d: self.collider_2d,
+                    collider_2d: self.collider_2d.map(Into::into),
                     tilemap_collider_2d: self.tilemap_collider_2d,
                     animation_player_2d: self.animation_player_2d,
                     layout_group: self.layout_group,
@@ -100,6 +101,7 @@ macro_rules! entity_v27 {
                     tilemap: self.tilemap,
                     ui_rect_mask_2d: self.ui_rect_mask_2d,
                     ui_scroll_rect: self.ui_scroll_rect,
+                    ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
                     ui_input_field: self.ui_input_field,
                     ui_navigation: self.ui_navigation,
                     scripts: self.scripts,
@@ -116,6 +118,9 @@ macro_rules! entity_v27 {
                     ui_shadow: None,
                     ui_outline: None,
                     ui_mask: None,
+                    sprite_mask_2d: None,
+                    ui_text_links: None,
+            camera_stack_2d: None,
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,

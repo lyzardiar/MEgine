@@ -2,6 +2,7 @@
 
 mod camera_follow;
 mod camera_follow_data;
+mod camera_stack_2d;
 pub mod extract;
 mod extract_lighting_2d;
 mod lighting_frame_2d;
@@ -9,6 +10,7 @@ mod lighting_frame_debug;
 mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
+pub mod lod_group;
 pub mod frame_debugger;
 mod frame_debug_preview;
 pub mod gizmo;
@@ -32,11 +34,13 @@ pub mod tilemap;
 pub mod tile_assets;
 pub mod skinning_3d;
 mod sprite_pass;
+mod sprite_mask;
 pub mod sprite_skin;
 pub mod textures;
 
 pub use camera_follow::{CameraFollowRuntimeState2D, CameraFollowViewport2D};
 pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, RuntimeEntityBinding, SceneEntityBinding, SerializedCameraFollow2D};
+pub use camera_stack_2d::*;
 pub use extract::{
     extract_scene_system, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
@@ -44,6 +48,7 @@ pub use extract::{
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, World2dDraw};
 pub use frame_camera::FrameCamera;
+pub use lod_group::{LodDrawSource, LodGroup, LodLevel, LodLevelAvailability, LodMemberIssue, LodMemberIssueKind, LodMemberRef, LodMeshIdentity, LodScenePreviewOverride, LodSelection, LodSelectionIssue, LodSelectionStatus, LodViewDiagnostics, LodViewPlan, LodWorldSphere};
 pub use extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D, TilemapShadowOutlines2D};
 pub use lighting_frame_2d::{Lighting2DPreview, Lighting2DStats};
 pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};
@@ -52,7 +57,7 @@ pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
 };
-pub use overlay::{EditorOverlayRenderer, OverlayDrawDesc};
+pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{
@@ -65,6 +70,7 @@ pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
 pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 pub use sprite_pass::{ExtractedSprite, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
+pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskGeometry, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskPreviewSample, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
 pub use primitives::{
     builtin_mesh_aabb, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,

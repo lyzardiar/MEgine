@@ -22,9 +22,14 @@ mod canvas_font_vfs;
 mod canvas_content_fit;
 mod canvas_draw;
 mod canvas_image_fill;
+mod canvas_inline_sprites;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_inline_sprite_replay;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
+mod canvas_text_links;
+mod canvas_text_links_verify;
 pub mod canvas_toggle;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
@@ -34,12 +39,15 @@ pub mod canvas_replay;
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;
+mod canvas_scrollbar_input;
 mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
 mod canvas_nav_input;
 mod canvas_projection;
+mod canvas_screen;
 mod canvas_scroll;
+mod canvas_scrollbar;
 #[cfg(test)]
 mod canvas_controls_tests;
 #[cfg(test)]
@@ -57,22 +65,34 @@ mod canvas_modes_tests;
 #[cfg(test)]
 mod canvas_tests;
 
-pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
+pub mod canvas_stack_probe;
+pub mod canvas_aspect_ratio_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_text_overflow_report;
+#[cfg(test)]
+mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;
 pub use canvas_a11y::{CanvasA11y, CanvasA11yDispatch, CanvasA11yGate, CanvasA11yHostState, CanvasA11yPrepareError, CanvasA11yRequest, CanvasA11ySnapshot};
 pub use canvas_actions::CanvasClick;
-pub use canvas_content_fit::{CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
+pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
+pub use canvas_text_links_verify::verify_canvas_text_links;
+pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite};
 pub use canvas_mask::{CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
+pub use canvas_inline_sprites::{CanvasInlineSpriteAssets, CanvasInlineSpriteBox, CanvasInlineSpriteProbe};
 pub use canvas_font_vfs::{CanvasFontVfsError, CanvasTextFrameMetrics, CanvasTextLineMetrics};
 pub use canvas_font::{CanvasFontAssets, CanvasFontScope, MissingFontAssetDiagnostic};
 pub use canvas_focus::{CanvasFocusDiagnostic, CanvasFocusIssue, CanvasFocusState};
 pub use canvas_nav_input::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput};
-pub use canvas_input::{CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use canvas_input::{CanvasAspectFitDiagnostic, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasReceiver, CanvasRuntime, MOUSE_POINTER_ID};
+pub use canvas_scrollbar_input::{CanvasScrollbarChange, CanvasScrollbarChangeSource};
 pub use canvas_layout::{LayoutDiagnostic, LayoutDriver, LayoutElementFallback, LayoutGroupInfo};
 pub use canvas_input_field::{CanvasImeEvent, CanvasInputHistory, CanvasInputState, CanvasKeySample, CanvasTextResult};
 pub use canvas_scroll::{CanvasScrollStatus, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample};
+pub use canvas_scrollbar::{CanvasScrollbarIssue, CanvasScrollbarStatus};
 pub use me_ui::canvas_clip::{CanvasClip, ClipChainId, ClipRect};
 pub use me_ui::pointer::{ButtonState, PointerAction, SelectableVisualState};
 pub use me_ui::rect_layout::CanvasViewport;
@@ -97,6 +117,7 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::RectTransform>();
         app.world.register_component::<me_scene::UiImage>();
         app.world.register_component::<me_scene::UiText>();
+        app.world.register_component::<me_scene::UiTextLinks>();
         app.world.register_component::<me_scene::UiButton>();
         app.world.register_component::<me_scene::UiNavigation>();
         app.world.register_component::<me_scene::UiLayoutGroup>();

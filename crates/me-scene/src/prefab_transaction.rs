@@ -28,7 +28,7 @@ pub(super) struct PrefabInstanceBefore {
 #[derive(Clone, Debug)]
 pub(super) enum PrefabReplay {
     Skip,
-    Overrides(Entity, BTreeSet<String>),
+    Overrides(Vec<(Entity, BTreeSet<String>)>),
     Node(Box<PrefabNodeSnapshot>),
     Instance(Box<PrefabInstancePlan>),
 }
@@ -36,7 +36,7 @@ pub(super) enum PrefabReplay {
 impl PrefabReplay {
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
         match self {
-            Self::Overrides(entity, _) => super::rebind_entity(entities, entity),
+            Self::Overrides(updates) => for (entity, _) in updates { super::rebind_entity(entities, entity); },
             Self::Node(snapshot) => super::rebind_entity(entities, &mut snapshot.entity),
             Self::Skip | Self::Instance(_) => {}
         }
@@ -433,7 +433,8 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
-        | SceneOp::RemoveCamera3D { entity_bits, .. } => *entity_bits,
+        | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
+        | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }
             if matches!(component.as_ref(), CanvasComponentEdit::LightMode2D(_))
@@ -445,7 +446,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
-    assign_document_ids(world);
+    if !matches!(op, SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     Ok(Some(PrefabEdit { entity, before }))
@@ -456,10 +457,11 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
     match op {
         SceneOp::SetTransform { translation, rotation, scale, .. } => finite(&(*translation, *rotation, *scale)),
         SceneOp::SetMeshColor { base_color, metallic, roughness, .. } => finite(&(*base_color, *metallic, *roughness)),
-        SceneOp::SetCanvasComponent { component, .. } => match component.as_ref() {
+        SceneOp::SetCanvasComponent { component, .. } => match component.canonical_author_value().as_ref() {
             CanvasComponentEdit::Image(value) => finite(value),
             CanvasComponentEdit::Rect(value) => finite(value),
             CanvasComponentEdit::Slider(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
+            CanvasComponentEdit::Scrollbar(value) => finite(&value.map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
             CanvasComponentEdit::Dropdown(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),
             _ => Ok(()),
         },
@@ -517,6 +519,29 @@ fn set_overrides(world: &mut World, entity: Entity, fields: BTreeSet<String>) ->
 pub(super) fn apply_tracked(
     world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
 ) -> Result<Option<PrefabReplay>, TxError> {
+    if let SceneOp::SetCompositeMembers2D { members, .. } = op {
+        let mut seen = HashSet::new();
+        let mut edits = Vec::new();
+        for entity in members.iter().filter_map(|&bits| Entity::try_from_bits(bits)) {
+            if seen.insert(entity) && world.get::<PrefabInstanceNode>(entity).is_some()
+                && let Some(before) = capture_document_record(world, entity)
+            {
+                edits.push(PrefabEdit { entity, before });
+            }
+        }
+        let applied = apply_native(world, op, spawned, effects)?;
+        let noop = matches!(applied, InverseOp::Noop);
+        inverse.push(applied);
+        if noop { return Ok(Some(PrefabReplay::Skip)); }
+        let mut updates = Vec::new();
+        for edit in edits {
+            if let Some((entity, fields)) = edit.finish(world)? {
+                inverse.push(set_overrides(world, entity, fields.clone())?);
+                updates.push((entity, fields));
+            }
+        }
+        return Ok((!updates.is_empty()).then_some(PrefabReplay::Overrides(updates)));
+    }
     let edit = capture_edit(world, op, spawned)?;
     let mut applied = apply_native(world, op, spawned, effects)?;
     let replay = match &mut applied {
@@ -529,7 +554,7 @@ pub(super) fn apply_tracked(
     if let Some(edit) = edit {
         if let Some((entity, fields)) = edit.finish(world)? {
             inverse.push(set_overrides(world, entity, fields.clone())?);
-            return Ok(Some(PrefabReplay::Overrides(entity, fields)));
+            return Ok(Some(PrefabReplay::Overrides(vec![(entity, fields)])));
         }
         super::apply_inverse_op(world, inverse.pop().expect("ordinary edit inverse"), true);
         inverse.push(InverseOp::Noop);
@@ -552,10 +577,12 @@ pub(super) fn replay(
             inverse.push(InverseOp::RestorePrefabNode(node.clone()));
         }
         Some(PrefabReplay::Instance(plan)) => inverse.push(InverseOp::RestorePrefabInstance(Box::new(apply_instance(world, plan, spawned)?))),
-        Some(PrefabReplay::Overrides(entity, fields)) => {
-            if world.get::<PrefabInstanceNode>(*entity).is_none() { return Err(TxError::InvalidPrefabRoot(entity.to_bits())); }
+        Some(PrefabReplay::Overrides(updates)) => {
+            if let Some((entity, _)) = updates.iter().find(|(entity, _)| world.get::<PrefabInstanceNode>(*entity).is_none()) {
+                return Err(TxError::InvalidPrefabRoot(entity.to_bits()));
+            }
             inverse.push(apply_native(world, op, spawned, effects)?);
-            inverse.push(set_overrides(world, *entity, fields.clone())?);
+            for (entity, fields) in updates { inverse.push(set_overrides(world, *entity, fields.clone())?); }
         }
         None => inverse.push(apply_native(world, op, spawned, effects)?),
     }

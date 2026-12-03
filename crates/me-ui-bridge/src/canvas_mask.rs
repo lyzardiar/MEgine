@@ -227,45 +227,83 @@ impl CanvasFrame {
     }
 
     fn mask_has_pixel(&self, node: &CanvasNode, rect: UiRect) -> Option<bool> {
-        let (_, [left, top, right, bottom]) = self.mask_pixel_region(node, rect)?;
-        if left < right && top < bottom && self.mask_pixel_passes(node, left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
-        Some((top..bottom).any(|y| (left..right).any(|x| self.mask_pixel_passes(node, x, y))))
+        self.mask_has_pixel_matching(node, rect, |_| true)
     }
 
-    /// Bounds of the effective sampled mask coverage, including nested masks and rect clips.
+    pub(crate) fn mask_has_paint_pixel(&self, node: &CanvasNode, window: UiRect, paint: UiRect) -> bool {
+        if node.hit_mask.is_none() { return true; }
+        self.mask_has_pixel_matching(node, window, |point| {
+            let position = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
+            me_ui::rect_layout::contains_pixel(paint, position)
+        }).unwrap_or(false)
+    }
+
+    fn mask_has_pixel_matching(&self, node: &CanvasNode, rect: UiRect, accepts: impl Fn(crate::CanvasLocalPoint) -> bool) -> Option<bool> {
+        let [left, top, right, bottom] = self.mask_pixel_region(node, rect)?;
+        let covered = |x, y| self.mask_sample_point(node, [x as f32 + 0.5, y as f32 + 0.5]).is_some_and(&accepts);
+        if left < right && top < bottom && covered(left + (right - left) / 2, top + (bottom - top) / 2) { return Some(true); }
+        Some((top..bottom).any(|y| (left..right).any(|x| covered(x, y))))
+    }
+
+    /// Bounds of the effective mask coverage on the window's physical pixel grid.
     pub(crate) fn mask_screen_bounds(&self, node: &CanvasNode, rect: UiRect) -> Option<UiRect> {
         if node.hit_mask.is_none() { return Some(rect); }
         if !self.mask_visible(node, rect) { return None; }
-        let (rect, [left, top, right, bottom]) = self.mask_pixel_region(node, rect)?;
-        let rows = |y| (left..right).any(|x| self.mask_pixel_passes(node, x, y));
-        let first_y = (top..bottom).find(|&y| rows(y))?;
-        let last_y = (first_y..bottom).rfind(|&y| rows(y))?;
-        let cols = |x| (first_y..=last_y).any(|y| self.mask_pixel_passes(node, x, y));
-        let first_x = (left..right).find(|&x| cols(x))?;
-        let last_x = (first_x..right).rfind(|&x| cols(x))?;
+        let rect = self.mask_window_rect(node, rect)?;
         let viewport = self.view()?.viewport;
-        let [x, y] = viewport.target_to_window([first_x as f32, first_y as f32])?;
-        let [right, bottom] = viewport.target_to_window([last_x as f32 + 1.0, last_y as f32 + 1.0])?;
+        let region = [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height].map(pixel_index);
+        if let Some([left, top, right, bottom]) = sampled_bounds(region, |x, y| {
+            viewport.window_to_target_unbounded([x as f32 + 0.5, y as f32 + 0.5])
+                .is_some_and(|point| self.mask_sample_passes(node, point))
+        }) {
+            return intersect_rect(rect, UiRect { x: left, y: top, width: right - left, height: bottom - top });
+        }
+        // Supersampling can leave a visible subpixel sliver between client pixel centers.
+        let [left, top, right, bottom] = sampled_bounds(self.mask_pixel_region(node, rect)?, |x, y| self.mask_pixel_passes(node, x, y))?;
+        let [x, y] = viewport.target_to_window([left, top])?;
+        let [right, bottom] = viewport.target_to_window([right, bottom])?;
         intersect_rect(rect, UiRect { x, y, width: right - x, height: bottom - y })
     }
 
-    fn mask_pixel_region(&self, node: &CanvasNode, rect: UiRect) -> Option<(UiRect, [u32; 4])> {
-        let rect = self.masks.chain(node.hit_mask).try_fold(rect, |rect, mask| {
+    fn mask_window_rect(&self, node: &CanvasNode, rect: UiRect) -> Option<UiRect> {
+        self.masks.chain(node.hit_mask).try_fold(rect, |rect, mask| {
             mask.has_alpha.then(|| intersect_rect(rect, mask.window_bounds)).flatten()
-        })?;
+        })
+    }
+
+    fn mask_pixel_region(&self, node: &CanvasNode, rect: UiRect) -> Option<[i32; 4]> {
+        let rect = self.mask_window_rect(node, rect)?;
         let viewport = self.view()?.viewport;
         let min = viewport.window_to_target_unbounded([rect.x, rect.y])?;
         let max = viewport.window_to_target_unbounded([rect.x + rect.width, rect.y + rect.height])?;
-        let pixel = |v: f32| (v - 0.5).ceil().max(0.0) as u32;
-        Some((rect, [pixel(min[0]), pixel(min[1]), pixel(max[0]), pixel(max[1])]))
+        Some([min[0], min[1], max[0], max[1]].map(|value| pixel_index(value).max(0)))
     }
 
-    fn mask_pixel_passes(&self, node: &CanvasNode, x: u32, y: u32) -> bool {
-        let projection = self.roots[node.root_index].projection;
-        let pixel = [x as f32 + 0.5, y as f32 + 0.5];
-        projection.unproject(pixel.into()).and_then(|sample| self.local_at(node, pixel, Some(pixel), sample))
-            .is_some_and(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
+    fn mask_pixel_passes(&self, node: &CanvasNode, x: i32, y: i32) -> bool {
+        self.mask_sample_passes(node, [x as f32 + 0.5, y as f32 + 0.5])
     }
+
+    fn mask_sample_passes(&self, node: &CanvasNode, pixel: [f32; 2]) -> bool {
+        self.mask_sample_point(node, pixel).is_some()
+    }
+
+    fn mask_sample_point(&self, node: &CanvasNode, pixel: [f32; 2]) -> Option<crate::CanvasLocalPoint> {
+        let projection = self.roots[node.root_index].projection;
+        projection.unproject(pixel.into()).and_then(|sample| self.local_at(node, pixel, Some(pixel), sample))
+            .filter(|point| point.in_view && point.in_frustum && point.in_rect && point.in_clip)
+    }
+}
+
+fn pixel_index(value: f32) -> i32 { (value - 0.5).ceil() as i32 }
+
+fn sampled_bounds([left, top, right, bottom]: [i32; 4], covered: impl Fn(i32, i32) -> bool) -> Option<[f32; 4]> {
+    let rows = |y| (left..right).any(|x| covered(x, y));
+    let first_y = (top..bottom).find(|&y| rows(y))?;
+    let last_y = (first_y..bottom).rfind(|&y| rows(y))?;
+    let cols = |x| (first_y..=last_y).any(|y| covered(x, y));
+    let first_x = (left..right).find(|&x| cols(x))?;
+    let last_x = (first_x..right).rfind(|&x| cols(x))?;
+    Some([first_x as f32, first_y as f32, last_x as f32 + 1.0, last_y as f32 + 1.0])
 }
 
 #[cfg(test)]

@@ -3,11 +3,22 @@ use crate::canvas_input::{CanvasInput, GameInputState};
 use me_ui_bridge::canvas_replay_trace::CanvasTrace;
 use me_app::App;
 use me_base::Vec2;
-use me_ecs::{Mut, World};
+use me_ecs::{Mut, World, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
-use me_render::ExtractedScene;
+use me_render::{CameraStackTarget2D, ExtractedScene};
 use me_scene::{UiDropdown, UiSlider, UiToggle};
-use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use me_ui_bridge::{CanvasA11yHostState, CanvasCancelReason, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasScreenPresentation, CanvasView, CanvasViewport, CanvasWheelDelta, CanvasWheelResult, CanvasWheelSample, MOUSE_POINTER_ID, PointerAction};
+use std::sync::Arc;
+
+#[derive(Default, me_ecs::Resource)]
+pub(crate) struct PlayerScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
+
+pub(crate) fn layout_canvas(world: &mut World, canvas: &mut CanvasRuntime, view: CanvasView) {
+    if let Some(screen) = world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_ref()) {
+        let plan = screen.canvas_plan();
+        canvas.layout_screen(world, view.id, view.viewport, plan);
+    } else { canvas.layout_frame(world, view); }
+}
 
 pub fn screen_reader_state(runtime: &CanvasRuntime, view_available: bool, focused: bool) -> CanvasA11yHostState {
     if !view_available || runtime.frame().view().is_none_or(|view| !view.viewport.is_valid()) { CanvasA11yHostState::Withdrawn }
@@ -25,12 +36,18 @@ pub struct PlayerCanvas {
     replay_input: ([f32; 2], bool, bool),
     replay_standard: bool,
     trace_input_callbacks: bool,
+    inline_link_trace: Option<std::cell::RefCell<Vec<String>>>,
+}
+
+pub(crate) enum RoutedCanvasInput<'a> {
+    Pointer(&'a CanvasPointerEvent),
+    Wheel(CanvasWheelSample, CanvasWheelResult),
 }
 
 impl PlayerCanvas {
     pub fn new(app: &mut App, width: u32, height: u32, dpi: f32, max_texture_side: u32) -> Result<Self, String> {
         let mut canvas = Self { viewport: CanvasViewport::from_target(0, 0, dpi), view_id: 1, max_texture_side, sample_time: 0,
-            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true };
+            input: CanvasInput::default(), trace: CanvasTrace::default(), replay_input: Default::default(), replay_standard: false, trace_input_callbacks: true, inline_link_trace: None };
         canvas.set_size(app, width, height)?;
         app.world.init_resource::<GameInputState>();
         Ok(canvas)
@@ -41,6 +58,12 @@ impl PlayerCanvas {
     pub fn invalidate_view(&mut self) { self.view_id = self.view_id.checked_add(1).expect("Player Canvas view ID exhausted"); }
 
     pub fn redact_input_trace(&mut self) { self.trace_input_callbacks = false; }
+
+    pub(crate) fn trace_inline_links(&mut self) { self.inline_link_trace = Some(Default::default()); }
+
+    pub(crate) fn take_inline_links(&mut self) -> Vec<String> {
+        self.inline_link_trace.as_mut().map(|trace| std::mem::take(trace.get_mut())).unwrap_or_default()
+    }
 
     pub fn set_replay_viewport(&mut self, app: &mut App, size: [u32; 2], dpi: f32, content_origin: [f32; 2]) -> Result<(), String> {
         if !dpi.is_finite() || dpi <= 0.0 || !content_origin.into_iter().all(f32::is_finite) {
@@ -72,8 +95,18 @@ impl PlayerCanvas {
         self.apply_frame_with_a11y(app, events, dt, pads, clipboard, |_, _| {})
     }
 
-    pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+    pub fn apply_frame_with_a11y(&mut self, app: &mut App, events: Vec<CanvasEvent>, dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<Option<String>, String>
+    {
+        self.route_frame(app, events, dt, pads, clipboard, (dispatch, |_, _| {}))
+    }
+
+    pub(crate) fn apply_observed_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, observe: impl FnMut(&World, RoutedCanvasInput<'_>)) -> Result<(), String> {
+        self.route_frame(app, events, 0.0, &[], None, (|_, _| {}, observe)).map(|_| ())
+    }
+
+    fn route_frame(&mut self, app: &mut App, events: Vec<CanvasEvent>, mut dt: f32, pads: &[(GamepadId, GamepadState)], clipboard: Option<String>,
+        (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
         let time = self.sample_time;
@@ -93,6 +126,9 @@ impl PlayerCanvas {
                 CanvasEvent::Pointer(action, position) => {
                     let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                    observe(&app.world, RoutedCanvasInput::Pointer(&result));
+                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &result, false);
+                    me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &result, false);
                     self.input.pointer(position, result.consumed);
                     match action {
                         PointerAction::Press(button) => self.input.mouse_button(button, true, result.consumed),
@@ -100,7 +136,10 @@ impl PlayerCanvas {
                         _ => {}
                     }
                     self.report_cancels(app);
-                    self.report_cancel(result);
+                    self.report_cancel(&app.world, &result);
+                    if let (Some(trace), Some(click)) = (&mut self.inline_link_trace, &result.link_click) {
+                        trace.get_mut().push(CanvasTrace::link_click_line(&app.world, click));
+                    }
                     report_standard_logs(app);
                     if let Some(click) = result.click { self.trace.click(&app.world, click); }
                     if result.click.is_some() { self.refresh(app); }
@@ -110,6 +149,8 @@ impl PlayerCanvas {
                 CanvasEvent::Wheel { position, delta, shift } => {
                     let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                    observe(&app.world, RoutedCanvasInput::Wheel(sample, result));
+                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(&mut app.world, sample, result);
                     if !result.consumed {
                         let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
                         self.input.wheel(Vec2::from_array(axes));
@@ -240,8 +281,12 @@ impl PlayerCanvas {
 
     fn sync_layout(&self, app: &mut App) {
         let view = CanvasView::from_extracted(self.view_id, self.viewport, app.world.resource::<ExtractedScene>(), self.max_texture_side);
+        let target = CameraStackTarget2D { size: self.target_size(), max_texture_side: self.max_texture_side, has_depth: false };
+        let plan = app.world.resource_scope(|world, scene: Mut<ExtractedScene>| CanvasScreenPresentation::build(world, &scene, target));
+        if self.viewport.is_valid() { CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref()); }
+        app.world.insert_resource(PlayerScreenPlan(plan));
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
-            canvas.layout_frame(world, view);
+            layout_canvas(world, &mut canvas, view);
             canvas.take_content_fit_diagnostics();
             canvas.take_diagnostics();
         });
@@ -249,13 +294,21 @@ impl PlayerCanvas {
         report_standard_logs(app);
     }
 
-    fn report_cancels(&self, app: &mut App) {
+    pub(crate) fn report_cancels(&self, app: &mut App) {
         for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
-            self.report_cancel(event);
+            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
+            me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
+            self.report_cancel(&app.world, &event);
         }
     }
 
-    fn report_cancel(&self, event: CanvasPointerEvent) {
+    fn report_cancel(&self, world: &World, event: &CanvasPointerEvent) {
+        if let Some(cancel) = &event.link_cancel {
+            let line = CanvasTrace::link_cancel_line(world, cancel);
+            if let Some(trace) = &self.inline_link_trace { trace.borrow_mut().push(line.clone()); }
+            println!("{line}");
+            return;
+        }
         match event.cancel_reason {
             Some(CanvasCancelReason::ViewUnavailable) if self.target_size().contains(&0) => println!("Canvas cancel: reason=ZeroViewport"),
             Some(reason) => println!("Canvas cancel: reason={reason:?}"),

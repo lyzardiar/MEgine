@@ -1,18 +1,23 @@
 //! Run shared Canvas accessibility replay on the offscreen Player host.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use accesskit::{Node, NodeId, TreeUpdate};
 use me_app::App;
 use me_gpu::GpuDevice;
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
-use me_ui_bridge::{CanvasA11y, CanvasRuntime};
-use me_ui_bridge::canvas_a11y::replay::CanvasA11yReplayReport;
+use me_ui_bridge::{CanvasA11y, CanvasRuntime, CanvasViewport};
+use me_ui_bridge::canvas_a11y::replay::{CanvasA11yCallback, CanvasA11yCallbackTrace, CanvasA11yReplayReport};
+use me_ui_bridge::canvas_a11y::replay::scrollbar::{ScrollbarReplayEdit, ScrollbarReplaySample, ScrollbarReplayTrace};
 use me_ui_bridge::canvas_replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame, CanvasEvent, parse_a11y_event_script};
 use serde::{Deserialize, Serialize};
 
 use crate::{begin_player_session, canvas::{PlayerCanvas, screen_reader_state}, create_output_parent, end_player_session, read_player_scene, restore_player_scene};
+use crate::args::ScreenReaderReplay;
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
+use crate::screen_reader_tree::window_tree;
 
 #[derive(Deserialize)]
 struct PlayerReplay {
@@ -36,6 +41,7 @@ enum HostEvent {
     RefreshViewport,
     OpenScene(PathBuf),
     DestroyWindow,
+    ScrollbarEdit(ScrollbarReplayEdit),
 }
 
 struct Frame {
@@ -88,7 +94,57 @@ mod tests {
 #[derive(Serialize)]
 struct Report {
     version: u32,
-    frames: Vec<CanvasA11yReplayReport>,
+    frames: Vec<FrameReport>,
+}
+
+#[derive(Serialize)]
+struct FrameReport {
+    #[serde(flatten)]
+    semantics: CanvasA11yReplayReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<FrameEvidence>,
+}
+
+#[derive(Serialize)]
+struct FrameEvidence {
+    tree_update: TreeUpdate,
+    tree_diff: Option<TreeDiff>,
+    callbacks: Vec<CanvasA11yCallback>,
+    viewport: Option<ViewportEvidence>,
+    client_origin_px: [f64; 2],
+    scrollbar: Option<ScrollbarReplaySample>,
+}
+
+#[derive(Serialize)]
+struct ViewportEvidence {
+    slot_px: [f32; 4],
+    target_size: [u32; 2],
+    dpi: f32,
+}
+
+impl From<CanvasViewport> for ViewportEvidence {
+    fn from(viewport: CanvasViewport) -> Self {
+        let slot = viewport.window_slot;
+        Self { slot_px: [slot.x, slot.y, slot.width, slot.height], target_size: viewport.target_size, dpi: viewport.dpi_scale }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeDiff {
+    changed: Vec<(NodeId, Node)>,
+    removed: Vec<NodeId>,
+    focus_before: NodeId,
+    focus_after: NodeId,
+}
+
+impl TreeDiff {
+    fn between(previous: &TreeUpdate, current: &TreeUpdate) -> Self {
+        let before: HashMap<_, _> = previous.nodes.iter().map(|(id, node)| (*id, node)).collect();
+        let after: HashSet<_> = current.nodes.iter().map(|(id, _)| *id).collect();
+        let changed = current.nodes.iter().filter(|(id, node)| before.get(id).copied() != Some(node)).cloned().collect();
+        let removed = previous.nodes.iter().filter_map(|(id, _)| (!after.contains(id)).then_some(*id)).collect();
+        Self { changed, removed, focus_before: previous.focus, focus_after: current.focus }
+    }
 }
 
 struct PlayerHost<'a> {
@@ -101,6 +157,7 @@ struct PlayerHost<'a> {
     open: bool,
     focused: bool,
     client_origin: [f64; 2],
+    previous_tree: Option<TreeUpdate>,
 }
 
 impl PlayerHost<'_> {
@@ -146,11 +203,15 @@ impl PlayerHost<'_> {
                 self.canvas.invalidate_view();
                 self.canvas.refresh(self.app);
             }
+            HostEvent::ScrollbarEdit(edit) => {
+                edit.apply(&mut self.app.world)?;
+                self.canvas.refresh(self.app);
+            }
         }
         Ok(())
     }
 
-    fn sample(&self, reader: &mut CanvasA11y, replay: &mut CanvasA11yReplay) -> CanvasA11yReplayReport {
+    fn sample(&mut self, reader: &mut CanvasA11y, replay: &mut CanvasA11yReplay) -> FrameReport {
         let runtime = self.app.world.resource::<CanvasRuntime>();
         let snapshot = reader.sync(runtime, &self.app.world, screen_reader_state(runtime, self.open, self.focused));
         let mut report = replay.finish_frame(snapshot, runtime);
@@ -158,16 +219,28 @@ impl PlayerHost<'_> {
             node.bounds[0] += self.client_origin[0];
             node.bounds[1] += self.client_origin[1];
         }
-        report
+        let evidence = if self.app.world.contains_resource::<CanvasA11yCallbackTrace>() {
+            let viewport = runtime.frame().view().map(|view| view.viewport.into());
+            let tree = window_tree(Some(snapshot));
+            let tree_diff = self.previous_tree.replace(tree.clone()).map(|previous| TreeDiff::between(&previous, &tree));
+            let callbacks = self.app.world.resource_mut::<CanvasA11yCallbackTrace>().take();
+            Some(FrameEvidence { tree_update: tree, tree_diff, callbacks, viewport, client_origin_px: self.client_origin,
+                scrollbar: ScrollbarReplayTrace::sample(&mut self.app.world) })
+        } else { None };
+        FrameReport { semantics: report, evidence }
     }
 }
 
 pub fn run(app: &mut App, mut canvas: PlayerCanvas, presentation: Presentation, gpu: Arc<GpuDevice>, project: &Path, script_entry: Option<String>,
-    warmup: u32, script: &Path, output: &Path) -> Result<(), String>
+    warmup: u32, options: &ScreenReaderReplay) -> Result<(), String>
 {
-    let frames = load_frames(script)?;
+    let frames = load_frames(&options.script)?;
     canvas.redact_input_trace();
-    let mut host = PlayerHost { app, canvas, presentation, gpu, project, script_entry, open: true, focused: true, client_origin: [0.0; 2] };
+    if options.evidence {
+        app.world.init_resource::<CanvasA11yCallbackTrace>();
+        app.world.init_resource::<ScrollbarReplayTrace>();
+    }
+    let mut host = PlayerHost { app, canvas, presentation, gpu, project, script_entry, open: true, focused: true, client_origin: [0.0; 2], previous_tree: None };
     let mut reader = CanvasA11y::default();
     let mut replay = CanvasA11yReplay::default();
     let mut report = Report { version: 1, frames: Vec::with_capacity(frames.len() + 1) };
@@ -192,6 +265,7 @@ pub fn run(app: &mut App, mut canvas: PlayerCanvas, presentation: Presentation, 
         host.step();
         report.frames.push(host.sample(&mut reader, &mut replay));
     }
+    let output = &options.report;
     create_output_parent(output)?;
     let file = std::fs::File::create(output).map_err(|err| format!("create Canvas screen reader report {}: {err}", output.display()))?;
     serde_json::to_writer_pretty(file, &report).map_err(|err| format!("write Canvas screen reader report {}: {err}", output.display()))

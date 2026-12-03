@@ -1,5 +1,8 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
+#[cfg(test)]
+mod tests;
+
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -24,13 +27,25 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            self.clear_lod_scene_preview();
+            self.composite_scene.clear_authored_source();
+            crate::inspector_sprite_mask::cancel_authoring(self);
+            crate::inspector_camera_stack_2d::cancel(self);
+            crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
+            self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            crate::canvas_layout_actions::aspect::cancel_ratio(self);
+            crate::inspector_canvas_control_actions::cancel_softness_draft(self);
+            if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
+            if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
+            if self.open_menu == crate::state::OpenMenu::CanvasPicker
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -40,6 +55,7 @@ impl EditorState {
             crate::inspector_components::physics_3d::cancel_field(self);
             self.physics_3d_ui.keyboard_target = None;
             crate::physics_2d::cancel_draft(self);
+            self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
             if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
                 self.focused_input = crate::state::FocusedInput::None;
@@ -123,6 +139,7 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
+        self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), scene.name.clone()));
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
             self.select_by_name(app, &record.name);
@@ -157,7 +174,12 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.lod_views = Default::default();
+        crate::inspector_sprite_mask::cancel_authoring(self);
+        crate::inspector_camera_stack_2d::cancel(self);
+        crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
+        self.lod_inspector.cancel();
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_panel::prefab::apply::reset_scene(self);
@@ -170,6 +192,7 @@ impl EditorState {
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
+        self.composite_scene = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
@@ -250,12 +273,15 @@ impl EditorState {
             return;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = self.active_scene_path.clone().unwrap_or_else(|| available_scene_path(&self.assets_root.join("scenes"), stem));
+        let title = self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
+            .map_or(stem, |(_, title)| title.as_str());
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
-        let mut snapshot = capture_scene_document(&mut app.world, stem);
+        let mut snapshot = capture_scene_document(&mut app.world, title);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
@@ -266,6 +292,7 @@ impl EditorState {
         match save_scene_document(&path, &relative, &snapshot) {
             Ok(()) => {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.active_scene_path = Some(path);
                 self.scene_dirty = false;
                 self.refresh_assets();
@@ -315,9 +342,9 @@ fn available_scene_path(folder: &Path, stem: &str) -> PathBuf {
 
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
     let bytes = if is_binary_scene(path) {
-        me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?
+        Some(me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?)
     } else {
-        ron::ser::to_string_pretty(scene, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?.into_bytes()
+        me_scene::format::prepare_scene_ron_save(path, scene).map_err(io::Error::other)?.map(String::into_bytes)
     };
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
@@ -327,7 +354,8 @@ pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsse
         let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
         atomic_write(&meta, text.as_bytes())?;
     }
-    atomic_write(path, &bytes)
+    if let Some(bytes) = bytes { atomic_write(path, &bytes)?; }
+    Ok(())
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {

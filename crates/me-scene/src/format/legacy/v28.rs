@@ -1,6 +1,7 @@
 //! Frozen MSCENE28 layout from 923aa66.
 
 use super::common::TextV4;
+use super::v6::ColliderV6;
 use crate::format::*;
 use super::v14::particle_v23::ParticleV23;
 use rkyv::{Archive, Deserialize, Serialize, rancor::Error};
@@ -22,7 +23,7 @@ struct EntityV28 {
     camera: Option<SerializedCamera3D>,
     dir_light: Option<SerializedDirLight>,
     point_light: Option<SerializedPointLight>,
-    sprite: Option<SerializedSpriteRenderer>,
+    sprite: Option<super::v25::SpriteV25>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
@@ -31,7 +32,7 @@ struct EntityV28 {
     ui_text: Option<TextV4>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
-    collider_2d: Option<Collider2D>,
+    collider_2d: Option<ColliderV6>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
@@ -100,7 +101,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             camera: row.camera,
             dir_light: row.dir_light,
             point_light: row.point_light,
-            sprite: row.sprite,
+            sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
@@ -108,7 +109,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
-            collider_2d: row.collider_2d,
+            collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
@@ -117,6 +118,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
+            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,
@@ -133,6 +135,9 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+            sprite_mask_2d: None,
+            ui_text_links: None,
+            camera_stack_2d: None,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,

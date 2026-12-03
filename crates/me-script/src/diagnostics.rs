@@ -164,8 +164,10 @@ pub(crate) fn js_fault(ctx: &Ctx<'_>, error: Error, path: &str, phase: ScriptFau
         ("SyntaxError", _, _) if parsing => ScriptFaultKind::SyntaxError,
         _ => phase,
     };
+    // QuickJS labels the engine's evaluated host API wrappers "eval_script".
+    // Keep those frames in the stack while selecting the first author frame for navigation.
     let location = stack_trace.lines().filter_map(|line| stack_frame(line).map(|(_, location, _)| location))
-        .find(|location| !location.script_path.starts_with('<') && !location.script_path.starts_with("mengine:"));
+        .find(|location| location.script_path != "eval_script" && !location.script_path.starts_with('<') && !location.script_path.starts_with("mengine:"));
     ScriptFault { kind, script_path: path.into(), message, location, stack_trace }
 }
 

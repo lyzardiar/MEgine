@@ -1,6 +1,7 @@
 //! View-local Canvas input. ECS receiver handles carry their generation.
 
 use crate::canvas::{CanvasDiagnostic, CanvasFrame, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasView};
+use crate::{CanvasScreenPlan, CanvasViewport};
 use crate::canvas_actions::{ButtonHistory, CanvasClick, sync_demo_counters};
 use crate::canvas_layout::LayoutDiagnostic;
 use crate::canvas_focus::CanvasFocus;
@@ -9,7 +10,9 @@ use crate::canvas_input_field::{CanvasImeEvent, CanvasInputFields, CanvasInputHi
 use crate::canvas_scroll::{self, CanvasScrollStatus, CanvasWheelResult, CanvasWheelSample, ScrollGesture, ScrollLayout, ScrollTarget};
 use crate::CanvasControlDiagnostic;
 use crate::canvas_slider::SliderPointer;
+use crate::canvas_scrollbar_input::{self, CanvasScrollbarChange, CanvasScrollbarChangeSource, ScrollbarPointer};
 use crate::canvas_standard_controls::{self, StandardControls};
+use crate::canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, LinkPointer};
 use me_scene::UiSlider;
 
 #[path = "canvas_pointer.rs"]
@@ -46,13 +49,14 @@ pub enum CanvasCancelReason {
     Host,
     ViewChanged,
     ViewUnavailable,
+    CameraOwnerChanged,
     ReceiverInvalid,
     CanvasInvalid(CanvasIssue),
     ScrollCapture,
     Wheel,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CanvasPointerEvent {
     pub view_id: u64,
     pub sample: CanvasPointerSample,
@@ -63,6 +67,8 @@ pub struct CanvasPointerEvent {
     pub point: Option<CanvasLocalPoint>,
     pub previous_point: Option<CanvasLocalPoint>,
     pub click: Option<CanvasClick>,
+    pub link_click: Option<CanvasLinkClick>,
+    pub link_cancel: Option<CanvasLinkCancel>,
     pub scroll: Option<CanvasScrollStatus>,
     pub consumed: bool,
     /// A click or scroll changed layout. Refresh extraction before presentation.
@@ -85,11 +91,15 @@ struct RoutedPointer {
     scroll: ScrollGesture,
     left_down: bool,
     slider: SliderPointer,
+    scrollbar: ScrollbarPointer,
     standard_press: Option<(CanvasReceiver, [f32; 2])>,
+    link: LinkPointer,
 }
 
 impl RoutedPointer {
-    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.slider.captured_receiver()).or(self.standard_press.map(|press| press.0)).or(self.input_press).or_else(|| self.button.captured()) }
+    fn capture(&self) -> Option<CanvasReceiver> { self.scroll.receiver().or(self.scrollbar.captured_receiver()).or(self.link.capture().map(|target| target.receiver)).or(self.slider.captured_receiver()).or(self.standard_press.map(|press| press.0)).or(self.input_press).or_else(|| self.button.captured()) }
+
+    fn active_receiver(&self) -> Option<CanvasReceiver> { self.capture().or_else(|| self.scrollbar.pressed_receiver()) }
 
     fn cancel_child(&mut self, view_id: u64, sample: CanvasPointerSample, reason: CanvasCancelReason) -> Option<CanvasPointerEvent> {
         let capture = self.input_press.take().or_else(|| self.standard_press.take().map(|press| press.0)).or_else(|| self.slider.cancel()).or_else(|| self.button.captured())?;
@@ -100,9 +110,16 @@ impl RoutedPointer {
     }
 
     fn cancel(&mut self, view_id: u64, sample: CanvasPointerSample, reason: CanvasCancelReason) -> CanvasPointerEvent {
-        let event = self.cancel_event(view_id, sample, self.capture(), reason);
+        let mut event = self.cancel_event(view_id, sample, self.active_receiver(), reason);
+        event.link_cancel = self.link.cancel(CanvasLinkCancelReason::Host);
         *self = Self::default();
         event
+    }
+
+    fn link_cancel_event(&self, view_id: u64, sample: CanvasPointerSample, cancel: CanvasLinkCancel) -> CanvasPointerEvent {
+        let receiver = CanvasReceiver { entity: cancel.entity, canvas: cancel.canvas };
+        let reason = if cancel.reason == CanvasLinkCancelReason::ScrollCapture { CanvasCancelReason::ScrollCapture } else { CanvasCancelReason::ReceiverInvalid };
+        CanvasPointerEvent { link_cancel: Some(cancel), ..self.cancel_event(view_id, sample, Some(receiver), reason) }
     }
 
     fn suppressed_event(view_id: u64, sample: CanvasPointerSample) -> CanvasPointerEvent {
@@ -116,7 +133,7 @@ impl RoutedPointer {
     fn cancel_event(&self, view_id: u64, sample: CanvasPointerSample, capture: Option<CanvasReceiver>, reason: CanvasCancelReason) -> CanvasPointerEvent {
         CanvasPointerEvent {
             view_id, sample: CanvasPointerSample { action: PointerAction::Cancel, ..sample }, hit: None, capture, receiver: capture,
-            previous_position: self.position, point: None, previous_point: self.local, click: None, scroll: None, consumed: capture.is_some(),
+            previous_position: self.position, point: None, previous_point: self.local, click: None, link_click: None, link_cancel: None, scroll: None, consumed: capture.is_some(),
             layout_changed: false, cancel_reason: capture.map(|_| reason),
         }
     }
@@ -143,13 +160,31 @@ pub struct CanvasRuntime {
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
     previous_content_fit_issues: HashMap<u64, HashSet<(Entity, Entity, crate::ContentFitIssueKind, usize)>>,
     new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
+    previous_aspect_fit_issues: HashMap<u64, HashSet<AspectFitIssueKey>>,
+    new_aspect_fit_issues: Vec<CanvasAspectFitDiagnostic>,
     pub(crate) visual_subpass: bool,
     pub(crate) standard: StandardControls,
+    pub(crate) scrollbar_changes: Vec<CanvasScrollbarChange>,
     pub(crate) a11y_session: u64,
     pub(crate) a11y_input_epoch: u64,
     pub(crate) confirmed_this_tick: HashSet<Entity>,
     pub(crate) semantic_confirmed_this_tick: HashSet<Entity>,
     pub(crate) semantic_clicks: Vec<CanvasClick>,
+    link_counts: HashMap<(Entity, u32, String), u32>,
+    link_diagnostics: HashSet<(Entity, u64)>,
+}
+
+type AspectFitIssueKey = (u64, u64, u8, crate::CanvasAspectFitIssue);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasAspectFitDiagnostic {
+    pub view_id: u64,
+    pub canvas: Entity,
+    pub entity: Entity,
+    pub canvas_id: u64,
+    pub entity_id: u64,
+    pub mode: me_scene::AspectRatioFitMode,
+    pub issue: crate::CanvasAspectFitIssue,
 }
 
 impl CanvasRuntime {
@@ -178,17 +213,36 @@ impl CanvasRuntime {
 
     /// Compatibility entry point. Canvas shaping is owned by the frame's font publication.
     pub fn layout_frame_with_text<'a>(&mut self, world: &mut World, view: impl Into<CanvasView>, _text: impl Into<Option<&'a mut me_ui::TextEngine>>) -> &CanvasFrame {
-        let view = view.into();
+        let was_screen = self.frame.screen.take().is_some();
+        self.relayout_tracking_owners(world, view.into(), was_screen)
+    }
+
+    /// Rebuild the single interactive screen from the plan shared with rendering.
+    pub fn layout_screen(&mut self, world: &mut World, id: u64, viewport: CanvasViewport, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
+        let view = plan.view(id, viewport);
+        self.frame.screen = Some(plan);
+        self.relayout(world, view)
+    }
+
+    pub(crate) fn relayout(&mut self, world: &mut World, view: CanvasView) -> &CanvasFrame {
+        self.relayout_tracking_owners(world, view, self.frame.screen.is_some())
+    }
+
+    fn relayout_tracking_owners(&mut self, world: &mut World, view: CanvasView, track_owners: bool) -> &CanvasFrame {
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
         if old_id != view.id {
             self.a11y_input_epoch += 1;
-            self.cancel_all(CanvasCancelReason::ViewChanged);
+            self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable });
             self.reset_dropdown(world);
             self.clear_focus();
             self.nav.clear_holds();
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
         }
+        let old_owners: Vec<_> = if track_owners && old_id == view.id {
+            self.frame.roots.iter().map(|root| (root.entity, root.owner)).collect()
+        } else { Vec::new() };
+        let old_focus = self.focused_entity().and_then(|entity| self.frame.node(entity).map(|node| (entity, node.canvas)));
         self.dispatch_pending_script_values(world);
         let fonts_changed = self.frame.fonts.begin(world);
         self.frame.rebuild(world, view, Some(&self.inputs));
@@ -204,10 +258,24 @@ impl CanvasRuntime {
                 self.frame.rebuild(world, view, Some(&self.inputs));
             }
             for &entity in self.initialized_scrolls.keys() {
-                if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, status); }
+                if let Some(status) = self.scroll_status(world, entity) { canvas_scroll::store_position(world, &mut self.frame.fitted_scrolls, status); }
             }
         }
-        self.refresh_pointers(world, view.id);
+        let changed_owners: HashSet<_> = old_owners.iter().filter_map(|&(canvas, old)| {
+            self.frame.owner(canvas).filter(|&current| current != old).map(|_| canvas)
+        }).collect();
+        self.refresh_pointers_after_layout(world, view.id, &changed_owners);
+        if self.open_dropdown().is_some_and(|popup| changed_owners.contains(&popup.host.canvas)) {
+            let result = self.standard.dropdown.close(false, Default::default());
+            self.apply_dropdown(world, result);
+        }
+        if track_owners && old_focus.is_some_and(|(entity, canvas)| changed_owners.contains(&canvas)
+            || self.frame.node(entity).is_none_or(|node| node.canvas != canvas) || self.frame.clipped_screen_rect(entity).is_none())
+        {
+            self.pointer_ended_edit |= self.focused_input().is_some();
+            self.clear_focus();
+        }
+        self.record_link_diagnostics(world);
         if self.nav.submit.is_some_and(|latch| !crate::canvas_focus::focusable(&self.frame, world, latch.entity)) {
             self.nav.submit = None;
         }
@@ -218,31 +286,77 @@ impl CanvasRuntime {
             self.inputs.blur();
         }
         self.refresh_standard_controls(world);
+        if let Some(entity) = self.focused_entity() && world.get::<me_scene::UiScrollbar>(entity).is_some()
+            && !self.frame.focusable(world, entity)
+        { self.clear_focus(); }
         self.sync_focus(world, view);
         self.inputs.refresh(&self.frame, world);
         if view.viewport.is_valid() {
-            self.record_diagnostics(view.id);
+            self.record_diagnostics(world, view.id);
         }
         &self.frame
     }
 
     pub(crate) fn refresh_pointers(&mut self, world: &World, view_id: u64) {
+        self.refresh_pointers_after_layout(world, view_id, &HashSet::new());
+    }
+
+    fn refresh_pointers_after_layout(&mut self, world: &World, view_id: u64, changed_owners: &HashSet<Entity>) {
         let frame = &self.frame;
-        for (id, receiver) in self.standard.dropdown.take_invalid_group_presses(frame) {
+        for (id, receiver) in self.standard.dropdown.take_invalid_presses(frame, changed_owners) {
             let pointer = self.pointers.entry(id).or_default();
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), invalidation_reason(frame, receiver)));
+            let reason = if changed_owners.contains(&receiver.canvas) { CanvasCancelReason::CameraOwnerChanged } else { invalidation_reason(frame, receiver) };
+            self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
             pointer.suppress();
         }
         for (&id, pointer) in &mut self.pointers {
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+            let moved = pointer.active_receiver().or_else(|| pointer.slider.pressed_receiver()).filter(|receiver| changed_owners.contains(&receiver.canvas));
+            if let Some(receiver) = moved {
+                let mut event = pointer.cancel_event(view_id, sample, Some(receiver), CanvasCancelReason::CameraOwnerChanged);
+                event.link_cancel = pointer.link.cancel(CanvasLinkCancelReason::ClippedOrMovedOut);
+                self.cancels.push(event);
+                if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
+            } else {
+                if let Some(cancel) = pointer.link.refresh(frame, world, pointer.position, self.standard.dropdown.opened().is_some()) {
+                    self.cancels.push(pointer.link_cancel_event(view_id, sample, cancel));
+                }
+                self.cancels.extend(validate_pointer(frame, world, pointer, view_id, sample));
+            }
             let hit = pointer.position.and_then(|point| frame.hit_test_detail(point));
-            pointer.button.update((!pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
+            let over_link = hit.is_some_and(|hit| frame.raycast_text_link(hit.entity, hit.point).is_some());
+            let over_bar = pointer.position.zip(hit).is_some_and(|(position, hit)| canvas_scrollbar_input::hit_owner(frame, world, hit.entity, position).is_some());
+            pointer.button.update((!over_link && !over_bar && pointer.scrollbar.pressed_receiver().is_none()
+                && pointer.link.capture().is_none() && !pointer.scroll.consumes_pointer()).then(|| enabled_button(frame, world, hit)).flatten(), PointerAction::Move);
         }
     }
 
-    fn record_diagnostics(&mut self, view_id: u64) {
+    fn record_link_diagnostics(&mut self, world: &World) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        self.link_diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
+        self.link_counts.retain(|(entity, _, _), _| world.get_entity(*entity).is_ok());
+        for node in &self.frame.nodes {
+            let Some(layout) = self.frame.text_links.get(&node.entity) else { continue; };
+            let diagnostics = layout.parsed.diagnostics();
+            if diagnostics.is_empty() { continue; }
+            let mut hasher = DefaultHasher::new();
+            layout.source.hash(&mut hasher);
+            if self.link_diagnostics.insert((node.entity, hasher.finish())) {
+                let name = world.get::<me_scene::SceneName>(node.entity).map_or("", |name| name.0.as_str());
+                tracing::warn!(entity = ?node.entity, name, count = diagnostics.len(), first = ?diagnostics[0], "Canvas rich text literal fallback");
+            }
+        }
+    }
+
+    pub(crate) fn text_link_visual(&self, entity: Entity) -> (Option<u32>, Option<u32>) {
+        let span = |target: crate::canvas_text_links::LinkTarget| (target.receiver.entity == entity).then_some(target.span_index);
+        let hover = self.pointers.values().filter_map(|pointer| pointer.link.hover.and_then(&span)).min();
+        let press = self.pointers.values().filter_map(|pointer| pointer.link.capture().and_then(&span)).min();
+        (hover, press)
+    }
+
+    fn record_diagnostics(&mut self, world: &World, view_id: u64) {
         if !self.visual_subpass {
             let previous = self.previous_content_fit_issues.entry(view_id).or_default();
             let mut current = HashSet::new();
@@ -255,6 +369,7 @@ impl CanvasRuntime {
                 }
             }
             *previous = current;
+            self.record_aspect_fit_diagnostics(world, view_id);
         }
         for now in &self.frame.diagnostics {
             if self.previous_diagnostics.iter().any(|old| {
@@ -285,7 +400,26 @@ impl CanvasRuntime {
         self.previous_control_diagnostics.clone_from(&self.frame.control_diagnostics);
     }
 
+    fn record_aspect_fit_diagnostics(&mut self, world: &World, view_id: u64) {
+        let previous = self.previous_aspect_fit_issues.entry(view_id).or_default();
+        let mut current = HashSet::new();
+        let stable_id = |entity: Entity| me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits());
+        for status in self.frame.aspect_fit_statuses() {
+            let Some(issue) = status.issue else { continue; };
+            let (canvas_id, entity_id) = (stable_id(status.canvas), stable_id(status.entity));
+            let key = (canvas_id, entity_id, status.mode as u8, issue);
+            if current.insert(key) && !previous.contains(&key) {
+                tracing::warn!(view_id, canvas_id, node_id = entity_id, mode = ?status.mode, ?issue, "Canvas aspect fit diagnostic");
+                self.new_aspect_fit_issues.push(CanvasAspectFitDiagnostic { view_id, canvas: status.canvas, entity: status.entity,
+                    canvas_id, entity_id, mode: status.mode, issue });
+            }
+        }
+        *previous = current;
+    }
+
     pub fn take_content_fit_diagnostics(&mut self) -> Vec<(u64, crate::ContentFitIssue)> { std::mem::take(&mut self.new_content_fit_issues) }
+    /// Read newly observed problems. A problem can be emitted again after it clears in that view.
+    pub fn take_aspect_fit_diagnostics(&mut self) -> Vec<CanvasAspectFitDiagnostic> { std::mem::take(&mut self.new_aspect_fit_issues) }
 
     pub fn take_diagnostics(&mut self) -> Vec<CanvasDiagnostic> { std::mem::take(&mut self.new_diagnostics) }
     pub fn take_control_diagnostics(&mut self) -> Vec<CanvasControlDiagnostic> { std::mem::take(&mut self.new_control_diagnostics) }
@@ -304,12 +438,19 @@ impl CanvasRuntime {
             let consumed = result.consumed;
             let layout_changed = self.apply_dropdown(world, result);
             if consumed { return CanvasWheelResult { consumed, layout_changed, scroll: None }; }
-            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.slider.pressed_receiver().is_some()) {
+            if self.pointers.get(&sample.pointer_id).is_some_and(|pointer| pointer.slider.pressed_receiver().is_some() || pointer.scrollbar.pressed_receiver().is_some()) {
                 return CanvasWheelResult { consumed: true, ..Default::default() };
             }
         }
         let Some(hit) = self.frame.hit_test_detail(sample.position) else { return CanvasWheelResult::default(); };
-        if self.frame.hit_shields(hit.entity) { return CanvasWheelResult { consumed: true, ..Default::default() }; }
+        let bar = self.standard.playing.then(|| canvas_scrollbar_input::hit_owner(&self.frame, world, hit.entity, sample.position)).flatten();
+        if let Some(owner) = bar && let Some((target, progress)) = canvas_scrollbar_input::wheel_progress(&self.frame, world, owner, sample) {
+            let layout_changed = self.set_scrollbar_progress(world, owner, progress, CanvasScrollbarChangeSource::TrackWheel);
+            return CanvasWheelResult { consumed: true, layout_changed, scroll: self.scroll_status(world, target) };
+        }
+        if bar.is_none_or(|owner| !self.frame.group_interactable(owner)) && self.frame.hit_shields(hit.entity) {
+            return CanvasWheelResult { consumed: true, ..Default::default() };
+        }
         let Some((geometry, lines)) = canvas_scroll::wheel_target(&self.frame, world, hit.entity, sample) else { return CanvasWheelResult::default(); };
         let view = self.frame.view().unwrap();
         if let Some(pointer) = self.pointers.get_mut(&sample.pointer_id) && pointer.left_down && !pointer.scroll.consumes_pointer() {
@@ -317,9 +458,11 @@ impl CanvasRuntime {
             self.cancels.extend(pointer.cancel_child(view.id, cancel, CanvasCancelReason::Wheel));
             pointer.scroll = ScrollGesture::Suppressed;
         }
+        let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
         let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
-        if layout_changed { self.layout_frame(world, view); }
+        if layout_changed { self.relayout(world, view); }
         let scroll = self.store_scroll_position(world, geometry.target.receiver.entity);
+        if layout_changed { self.finish_viewport_scrollbar_sample(world, before, CanvasScrollbarChangeSource::ViewportWheel); }
         CanvasWheelResult { consumed: true, scroll, layout_changed }
     }
 
@@ -331,9 +474,13 @@ impl CanvasRuntime {
         self.pointers.get(&pointer_id)?.scroll.receiver()
     }
 
-    fn store_scroll_position(&self, world: &mut World, entity: Entity) -> Option<CanvasScrollStatus> {
+    pub fn active_scrollbar_drag(&self, pointer_id: u64) -> Option<CanvasReceiver> {
+        self.pointers.get(&pointer_id)?.scrollbar.captured_receiver()
+    }
+
+    pub(crate) fn store_scroll_position(&mut self, world: &mut World, entity: Entity) -> Option<CanvasScrollStatus> {
         let status = self.scroll_status(world, entity)?;
-        canvas_scroll::store_position(world, status);
+        canvas_scroll::store_position(world, &mut self.frame.fitted_scrolls, status);
         Some(status)
     }
 
@@ -405,7 +552,8 @@ impl CanvasRuntime {
 
     pub fn release_pointer_capture(&mut self, pointer_id: u64) -> Option<CanvasReceiver> {
         let pointer = self.pointers.get_mut(&pointer_id)?;
-        let capture = pointer.capture()?;
+        let capture = pointer.active_receiver()?;
+        if pointer.scrollbar.pressed_receiver().is_some() { pointer.suppress(); return Some(capture); }
         if !matches!(pointer.scroll, ScrollGesture::Idle) { pointer.scroll = ScrollGesture::Suppressed; }
         pointer.slider.cancel();
         pointer.standard_press = None;
@@ -418,7 +566,7 @@ impl CanvasRuntime {
 
     pub fn cancel_pointer_id(&mut self, pointer_id: u64) -> Option<CanvasPointerEvent> {
         let mut pointer = self.pointers.remove(&pointer_id)?;
-        pointer.capture()?;
+        pointer.active_receiver()?;
         let sample = CanvasPointerSample { pointer_id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
         Some(pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, CanvasCancelReason::Host))
     }
@@ -428,10 +576,19 @@ impl CanvasRuntime {
     }
 
     fn cancel_all(&mut self, reason: CanvasCancelReason) {
+        let view_id = self.frame.view().map_or(0, |view| view.id);
+        if self.frame.screen.is_some() {
+            for (id, receiver) in self.standard.dropdown.take_capture_presses() {
+                let pointer = self.pointers.entry(id).or_default();
+                let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+                self.cancels.push(pointer.cancel_event(view_id, sample, Some(receiver), reason));
+                pointer.suppress();
+            }
+        }
         for (id, mut pointer) in self.pointers.drain() {
-            if pointer.capture().is_none() { continue; }
+            if pointer.active_receiver().is_none() { continue; }
             let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
-            self.cancels.push(pointer.cancel(self.frame.view().map_or(0, |view| view.id), sample, reason));
+            self.cancels.push(pointer.cancel(view_id, sample, reason));
         }
     }
 
@@ -442,8 +599,11 @@ impl CanvasRuntime {
         self.semantic_confirmed_this_tick.clear();
         self.semantic_clicks.clear();
         self.standard = StandardControls::default();
+        self.scrollbar_changes.clear();
         self.cancel_pointer();
         self.history.clear();
+        self.link_counts.clear();
+        self.link_diagnostics.clear();
         self.pointer_clicked = false;
         self.pointer_ended_edit = false;
         self.focus = CanvasFocus::default();
@@ -456,6 +616,8 @@ impl CanvasRuntime {
         self.previous_layout_diagnostics.clear();
         self.previous_content_fit_issues.clear();
         self.new_content_fit_issues.clear();
+        self.previous_aspect_fit_issues.clear();
+        self.new_aspect_fit_issues.clear();
         self.new_diagnostics.clear();
         self.previous_control_diagnostics.clear();
         self.new_control_diagnostics.clear();
@@ -464,8 +626,9 @@ impl CanvasRuntime {
     /// Compatibility adapter for the single mouse pointer.
     pub fn handle_pointer(&mut self, world: &mut World, position: Option<[f32; 2]>, action: PointerAction) -> Option<CanvasClick> {
         let event = self.route_pointer(world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time: 0 });
+        let click = event.click;
         if action.cancels_capture() && event.capture.is_some() { self.cancels.push(event); }
-        event.click
+        click
     }
 
     pub(crate) fn dispatch_button_click(&mut self, world: &mut World, entity: Entity) -> (CanvasClick, bool) {
@@ -490,6 +653,12 @@ impl CanvasRuntime {
         let focused = self.focused_entity() == Some(entity) || self.focused_input() == Some(entity);
         let latched = self.nav.submit.is_some_and(|latch| latch.entity == entity);
         if !self.frame.group_interactable(entity) { return SelectableVisualState::Disabled; }
+        if let Some(status) = self.frame.scrollbar_status(entity).filter(|status| status.issue != Some(crate::canvas_scrollbar::CanvasScrollbarIssue::ConflictingControl)) {
+            let pressed = self.pointers.values().any(|pointer| pointer.scrollbar.pressed_receiver().is_some_and(|receiver| receiver.entity == entity));
+            let hovered = self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| !pointer.scroll.consumes_pointer()
+                && pointer.position.is_some_and(|position| self.frame.hit_test_detail(position).is_some_and(|hit| canvas_scrollbar_input::hit_owner(&self.frame, world, hit.entity, position) == Some(entity))));
+            return SelectableVisualState::resolve(status.adjustable, pressed, focused, hovered);
+        }
         if let Some(field) = world.get::<me_scene::UiInputField>(entity) {
             let hovered = hovered_input == Some(entity);
             let pressed = hovered && self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.input_press.is_some_and(|receiver| receiver.entity == entity));

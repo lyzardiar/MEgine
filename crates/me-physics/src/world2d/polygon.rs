@@ -1,0 +1,312 @@
+use crate::components2d::same_dimension;
+use crate::composite2d_geometry::CompositeGeometry2D;
+use crate::events2d::{ColliderPair, pair_key};
+use crate::polygon2d::{PolygonEdge, PolygonError, PolygonMapping, ValidatedPolygon, validate_polygon};
+use me_base::Vec2;
+use rapier2d::glamx::glam::DVec2;
+use rapier2d::prelude::{Collider, ColliderHandle, ContactModificationContext, Pose, QueryFilter, RigidBodyType, SharedShape};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
+
+use super::PhysicsWorld2D;
+use me_ecs::Entity;
+
+impl PhysicsWorld2D {
+    /// World-space internal edges of the registered polygon, once per incident piece.
+    pub fn polygon_internal_edges(&self, entity: Entity) -> Vec<[[f32; 2]; 2]> {
+        self.collider_handles(entity).filter_map(|handle| {
+            Some((self.polygon_colliders.get(&handle)?, self.collider_set.get(handle)?.position()))
+        }).flat_map(|(polygon, pose)| polygon.pieces.iter().flat_map(|piece| &piece.edges)
+            .filter(|(_, boundary)| !boundary).map(move |(edge, _)| {
+                [edge.start, edge.end].map(|point| (*pose * point.as_vec2()).to_array())
+            })).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolygonColliderIssue2D {
+    InvalidShape(PolygonError),
+    DegenerateTransform,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PolygonColliderDiagnostic2D {
+    pub issue: PolygonColliderIssue2D,
+    pub occurrences: u64,
+}
+
+pub(super) struct CachedPolygon {
+    vertices: Vec<[f32; 2]>,
+    scale: Option<Vec2>,
+    pub result: Result<Arc<PolygonGeometry>, PolygonColliderIssue2D>,
+}
+
+impl CachedPolygon {
+    pub fn build(vertices: &[[f32; 2]], mapping: Option<PolygonMapping>) -> Self {
+        let result = (|| {
+            let author = validate_polygon(vertices).map_err(PolygonColliderIssue2D::InvalidShape)?;
+            let mapping = mapping.ok_or(PolygonColliderIssue2D::DegenerateTransform)?;
+            let solver = mapping.solver_polygon(&author).map_err(|_| PolygonColliderIssue2D::DegenerateTransform)?;
+            PolygonGeometry::build(solver).map(Arc::new).ok_or(PolygonColliderIssue2D::DegenerateTransform)
+        })();
+        Self { vertices: vertices.to_vec(), scale: mapping.map(PolygonMapping::signed_scale), result }
+    }
+
+    pub fn matches(&self, vertices: &[[f32; 2]], mapping: Option<PolygonMapping>) -> bool {
+        self.same_vertices(vertices) && (matches!(self.result, Err(PolygonColliderIssue2D::InvalidShape(_))) || match (self.scale, mapping.map(PolygonMapping::signed_scale)) {
+            (Some(a), Some(b)) => a.y.is_sign_negative() == b.y.is_sign_negative() && same_dimension(a.x, b.x) && same_dimension(a.y, b.y),
+            (None, None) => true,
+            _ => false,
+        })
+    }
+
+    pub fn same_vertices(&self, vertices: &[[f32; 2]]) -> bool {
+        self.vertices.len() == vertices.len() && self.vertices.iter().zip(vertices).all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    start: DVec2,
+    end: DVec2,
+    normal: DVec2,
+}
+
+impl Edge {
+    fn new(start: DVec2, end: DVec2) -> Self {
+        Self { start, end, normal: -(end - start).perp().normalize() }
+    }
+
+    fn project(self, point: DVec2) -> DVec2 {
+        let delta = self.end - self.start;
+        let t = (point - self.start).dot(delta) / delta.length_squared();
+        self.start + delta * t.clamp(0.0, 1.0)
+    }
+
+    fn distance_squared(self, point: DVec2) -> f64 {
+        point.distance_squared(self.project(point))
+    }
+}
+
+struct Piece {
+    edges: Vec<(Edge, bool)>,
+}
+
+pub(crate) struct PolygonGeometry {
+    pub shape: SharedShape,
+    outline: Vec<Edge>,
+    pieces: Vec<Piece>,
+}
+
+impl PolygonGeometry {
+    fn build(solver: ValidatedPolygon) -> Option<Self> {
+        let vertices: Vec<_> = solver.vertices().iter().copied().map(Vec2::from_array).collect();
+        let outline = vertices.iter().zip(vertices.iter().cycle().skip(1))
+            .map(|(a, b)| Edge::new(a.as_dvec2(), b.as_dvec2())).collect();
+        let mut pieces = Vec::new();
+        let mut shapes = Vec::new();
+        for piece in solver.pieces() {
+            let points: Vec<_> = piece.vertex_indices.iter().map(|&index| vertices[index]).collect();
+            let edges = points.iter().zip(points.iter().cycle().skip(1)).zip(&piece.edges)
+                .map(|((a, b), edge)| (Edge::new(a.as_dvec2(), b.as_dvec2()), matches!(edge, PolygonEdge::Boundary(_)))).collect();
+            // Keep the authored subdivisions of concave pieces so the edge map stays aligned.
+            let shape = SharedShape::convex_polyline_unmodified(points)?;
+            pieces.push(Piece { edges });
+            shapes.push((Pose::IDENTITY, shape));
+        }
+        let shape = if shapes.len() == 1 { shapes.pop()?.1 } else { SharedShape::compound(shapes) };
+        let mass = shape.mass_properties(1.0);
+        (mass.mass().is_finite() && mass.mass() > 0.0 && mass.local_com.is_finite() && mass.principal_inertia().is_finite())
+            .then_some(Self { shape, outline, pieces })
+    }
+
+    pub fn contains_point(&self, pose: Pose, point: Vec2) -> bool {
+        let world_x = (pose.rotation * Vec2::X).as_dvec2().normalize();
+        let origin = pose.translation.as_dvec2();
+        let delta = point.as_dvec2() - origin;
+        let local = DVec2::new(delta.dot(world_x), world_x.perp_dot(delta));
+        self.contains(local) || self.outline.iter().any(|edge| {
+            // Preserve points on edges rounded to world f32, without widening narrow gaps.
+            let edge_point = edge.project(local);
+            (origin + world_x * edge_point.x + world_x.perp() * edge_point.y).as_vec2() == point
+        })
+    }
+
+    pub fn needs_contact_filter(&self) -> bool { self.pieces.len() > 1 }
+
+    pub(super) fn outline_vertices(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.outline.iter().map(|edge| edge.start.as_vec2().to_array())
+    }
+
+    fn contains(&self, point: DVec2) -> bool {
+        let mut inside = false;
+        for edge in &self.outline {
+            let delta = edge.end - edge.start;
+            let tolerance = 16.0 * f64::EPSILON * edge.start.abs().max(edge.end.abs()).max_element();
+            if edge.distance_squared(point) <= tolerance * tolerance { return true; }
+            if (edge.start.y > point.y) != (edge.end.y > point.y)
+                && point.x < edge.start.x + (point.y - edge.start.y) * delta.x / delta.y
+            {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    pub fn cast_ray(&self, pose: Pose, origin: Vec2, direction: Vec2, max_toi: f32, solid: bool) -> Option<(f32, Vec2)> {
+        let inside = self.contains_point(pose, origin);
+        let origin = local_point(pose, origin);
+        let dir = local_vector(pose, direction.as_dvec2());
+        if inside && solid { return Some((0.0, -direction)); }
+        let mut intersections = Vec::new();
+        for edge in &self.outline {
+            let delta = edge.end - edge.start;
+            let start = edge.start - origin;
+            let denominator = dir.perp_dot(delta);
+            if denominator == 0.0 {
+                if start.perp_dot(dir) == 0.0 {
+                    for point in [edge.start, edge.end] {
+                        let toi = (point - origin).dot(dir) / dir.length_squared();
+                        if toi >= 0.0 { intersections.push((toi, edge.normal)); }
+                    }
+                }
+                continue;
+            }
+            let toi = start.perp_dot(delta) / denominator;
+            let u = start.perp_dot(dir) / denominator;
+            if toi >= 0.0 && (0.0..=1.0).contains(&u) { intersections.push((toi, edge.normal)); }
+        }
+        intersections.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut remaining = intersections.as_slice();
+        while let Some(&(toi, _)) = remaining.first() {
+            if toi > f64::from(max_toi) { break; }
+            let t_epsilon = 32.0 * f64::EPSILON * toi.abs();
+            let end = remaining.partition_point(|hit| (hit.0 - toi).abs() <= t_epsilon);
+            let (group, next) = remaining.split_at(end);
+            if !inside || next.first().is_none_or(|hit| !self.contains(origin + dir * (toi + (hit.0 - toi) * 0.5))) {
+                let score = |normal: DVec2| normal.dot(dir) * if inside { 1.0 } else { -1.0 };
+                let &(_, normal) = group.iter().max_by(|a, b| score(a.1).total_cmp(&score(b.1)))?;
+                return Some((toi as f32, pose.rotation * normal.as_vec2()));
+            }
+            remaining = next;
+        }
+        None
+    }
+
+    fn contact_normal(&self, piece: u32, point: DVec2, direction: DVec2) -> Option<DVec2> {
+        let piece = self.pieces.get(piece as usize)?;
+        let distance = piece.edges.iter().map(|(edge, _)| edge.distance_squared(point)).min_by(f64::total_cmp)?.sqrt();
+        let tolerance = 8.0 * f64::from(f32::EPSILON) * point.abs().max_element().max(1.0);
+        let supports = |edge: Edge| edge.distance_squared(point).sqrt() <= distance + tolerance && edge.normal.dot(direction) >= 0.9999;
+        let face = piece.edges.iter().find_map(|&(edge, boundary)| (boundary && supports(edge)
+            && point.distance_squared(edge.start) > tolerance * tolerance && point.distance_squared(edge.end) > tolerance * tolerance).then_some(edge));
+        if let Some(edge) = face {
+            return Some(edge.normal);
+        }
+        for (i, following) in self.outline.iter().enumerate() {
+            if point.distance_squared(following.start) > tolerance * tolerance { continue; }
+            let previous = self.outline[(i + self.outline.len() - 1) % self.outline.len()];
+            let turn = previous.normal.perp_dot(following.normal);
+            if turn.abs() < 1e-6 && previous.normal.dot(following.normal) > 0.9999 {
+                // An author midpoint shared by neighboring pieces is one flat face.
+                return (following.normal.dot(direction) > 0.0).then_some(following.normal);
+            }
+            if turn > 0.0 && previous.normal.perp_dot(direction) >= -1e-6 && direction.perp_dot(following.normal) >= -1e-6 {
+                return Some(direction);
+            }
+        }
+        piece.edges.iter().any(|&(edge, boundary)| boundary && supports(edge)).then_some(direction)
+    }
+}
+
+fn local_vector(pose: Pose, vector: DVec2) -> DVec2 {
+    let x = (pose.rotation * Vec2::X).as_dvec2().normalize();
+    DVec2::new(vector.dot(x), x.perp_dot(vector))
+}
+
+fn local_point(pose: Pose, point: Vec2) -> DVec2 {
+    local_vector(pose, point.as_dvec2() - pose.translation.as_dvec2())
+}
+
+pub(crate) fn filter_boundary_contacts(polygons: &HashMap<ColliderHandle, Arc<PolygonGeometry>>, composites: &HashMap<ColliderHandle, CompositeGeometry2D>,
+    context: &mut ContactModificationContext,
+) {
+    let handles = [context.collider1, context.collider2];
+    let polygons = handles.map(|handle| polygons.get(&handle).filter(|polygon| polygon.needs_contact_filter()));
+    let composites = handles.map(|handle| composites.get(&handle).filter(|geometry| geometry.needs_contact_filter()));
+    if (0..2).all(|side| polygons[side].is_none() && composites[side].is_none()) { return; }
+    let poses = handles.map(|handle| *context.colliders[handle].position());
+    let skin = handles.iter().map(|&handle| context.colliders[handle].contact_skin()).sum::<f32>();
+    let Some(manifold) = context.rigid_mut() else { return; };
+    let pieces = [manifold.manifold.subshape1, manifold.manifold.subshape2];
+    let original = *manifold.normal;
+    let mut chosen: Option<Vec2> = None;
+    manifold.solver_contacts.retain(|contact| {
+        let anchors = [contact.anchor1, contact.anchor2];
+        let mut normal = original;
+        for side in 0..2 {
+            let sign = if side == 0 { 1.0 } else { -1.0 };
+            if let Some(polygon) = polygons[side] {
+                let local = local_vector(poses[side], (normal * sign).as_dvec2());
+                let Some(corrected) = polygon.contact_normal(pieces[side], local_point(poses[side], anchors[side]), local) else { return false };
+                if corrected != local { normal = poses[side].rotation * corrected.as_vec2() * sign; }
+            } else if let Some(composite) = composites[side] {
+                let Some(corrected) = composite.contact_normal(pieces[side], anchors[side], normal * sign) else { return false };
+                normal = corrected * sign;
+            }
+        }
+        if let Some(chosen) = chosen {
+            chosen.dot(normal) >= 0.9999
+        } else {
+            chosen = Some(normal);
+            true
+        }
+    });
+    if let Some(normal) = chosen.filter(|normal| *normal != original) {
+        *manifold.normal = normal;
+        for contact in &mut *manifold.solver_contacts {
+            contact.dist = (contact.anchor2 - contact.anchor1).dot(normal) - skin;
+        }
+    }
+}
+
+impl PhysicsWorld2D {
+    pub(crate) fn has_boundary(&self, handle: ColliderHandle) -> bool {
+        self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
+    }
+
+    pub(super) fn final_pose_trigger_pairs(&self, tilemap_handles: &HashSet<ColliderHandle>) -> HashSet<ColliderPair> {
+        let mut pairs = HashSet::new();
+        if (self.polygon_colliders.is_empty() && self.composite_colliders.is_empty()) || !self.collider_to_entity.values().any(|owner| owner.is_sensor) { return pairs; }
+        let dispatcher = self.narrow_phase.query_dispatcher();
+        let query = self.broad_phase.as_query_pipeline(dispatcher, &self.rigid_body_set, &self.collider_set, QueryFilter::default());
+        let body_type = |collider: &Collider| collider.parent().and_then(|handle| self.rigid_body_set.get(handle))
+            .map_or(RigidBodyType::Fixed, |body| body.body_type());
+        for &handle in self.polygon_colliders.keys().chain(self.composite_colliders.keys()).chain(tilemap_handles) {
+            let collider = &self.collider_set[handle];
+            if !collider.is_enabled() { continue; }
+            let bounds = collider.compute_aabb();
+            if !bounds.mins.is_finite() || !bounds.maxs.is_finite() { continue; }
+            let collider_type = body_type(collider);
+            for (other_handle, other) in query.intersect_aabb_conservative(bounds) {
+                if handle == other_handle || !other.is_enabled() || !(collider.is_sensor() || other.is_sensor())
+                    || (collider.parent().is_some() && collider.parent() == other.parent())
+                    || !collider.collision_groups().test(other.collision_groups()) { continue; }
+                if self.collider_entity(handle) == self.collider_entity(other_handle) { continue; }
+                let other_type = body_type(other);
+                if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
+                let pair = pair_key(handle, other_handle);
+                // Both owners can visit the same pair. Always test it in the same orientation.
+                if pair.0 != handle && (self.has_boundary(other_handle) || tilemap_handles.contains(&other_handle)) { continue; }
+                if dispatcher.intersection_test(&collider.position().inv_mul(other.position()), collider.shape(), other.shape())
+                    .is_ok_and(|hit| hit.intersecting)
+                {
+                    pairs.insert(pair);
+                }
+            }
+        }
+        pairs
+    }
+}
+
+#[cfg(test)]
+mod tests;

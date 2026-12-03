@@ -1,8 +1,8 @@
-use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, CachedRun, LayoutKey, LayoutMode, RasterCache, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics, MAX_LAYOUT_CACHE_ENTRIES};
+use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, CachedRun, LayoutKey, LayoutMode, RasterCache, RichShape, RichTextGlyph, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics, MAX_LAYOUT_CACHE_ENTRIES};
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontQuery, CanvasFontRegistry, MissingGlyphDiagnostic, ResolvedStack};
 use crate::font_fallback;
 use crate::text_edit::TextEditLayout;
-use cosmic_text::{fontdb, Hinting, LayoutRun, LineIter, Wrap};
+use cosmic_text::{fontdb, Hinting, LayoutRun, LineIter};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -29,6 +29,25 @@ impl CachedLayout {
     pub fn lines(&self) -> impl ExactSizeIterator<Item = (Range<usize>, f32, f32)> + '_ {
         self.runs.iter().map(|line| (line.source_bytes.clone(), line.line_w, line.line_y))
     }
+
+    /// Scalar geometry in the same aligned coordinate space as the Canvas draw.
+    /// Available on rich and editable layouts.
+    pub fn canvas_geometry(&self, run: TextRun<'_>, canvas: CanvasTextLayout) -> TextEditLayout {
+        let y = block_y(run, self, Some(canvas));
+        let lines = self.runs.iter().filter_map(|line| {
+            let x = line_x(run, line.line_w, true);
+            let mut edit = line.edit_line.clone()?;
+            edit.x += x;
+            edit.top += y;
+            edit.baseline += y;
+            for span in &mut edit.spans {
+                span.leading += x;
+                span.trailing += x;
+            }
+            Some(edit)
+        }).collect();
+        TextEditLayout { lines }
+    }
 }
 
 impl TextEngine {
@@ -42,6 +61,7 @@ impl TextEngine {
         self.registry_epoch += 1;
         self.canvas_registry = registry;
         self.layout_cache.retain(|key, _| key.canvas_stack.is_none());
+        self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();
         atlas.reset(gpu);
@@ -79,39 +99,61 @@ impl TextEngine {
     }
 
     pub(super) fn shape_canvas_cached<'a>(&mut self, text: &str, font_size: f32, font: FontKind, style: impl Into<CanvasTextStyle<'a>>, max_width: Option<f32>, edit: bool) -> Arc<CachedLayout> {
+        self.shape_canvas_impl(text, font_size, font, style.into(), max_width, edit, None, None)
+    }
+
+    pub(super) fn shape_canvas_impl(&mut self, text: &str, font_size: f32, font: FontKind, style: CanvasTextStyle<'_>, max_width: Option<f32>,
+        edit: bool, rich: Option<RichShape<'_>>, inline: Option<&crate::ParsedRichText>,
+    ) -> Arc<CachedLayout> {
         if (!edit && text.is_empty()) || !font_size.is_finite() || font_size <= 0.0 {
             return EMPTY_LAYOUT.get_or_init(|| Arc::new(CachedLayout {
-                metrics: ShapedTextMetrics::default(), runs: Vec::new(), missing: Vec::new(), registered_fonts: false,
+                metrics: ShapedTextMetrics::default(), preferred_width: None, runs: Vec::new(), missing: Vec::new(), registered_fonts: false,
             })).clone();
         }
-        let CanvasTextStyle { layout: canvas, fonts } = style.into();
+        let CanvasTextStyle { layout: canvas, fonts } = style;
         let max_width = max_width.filter(|width| canvas.wrap && width.is_finite()).map(|width| width.max(1.0));
         let mode = canvas_mode(font_size, canvas, max_width.is_some(), edit);
         let stack = self.canvas_registry.resolve(fonts.stack);
-        if self.uses_legacy_canvas_fonts(&stack) {
+        let legacy = self.uses_legacy_canvas_fonts(&stack);
+        if legacy && rich.is_none() {
             return self.shape_cached(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode);
         }
 
         let key = LayoutKey {
             text: text.to_owned(), font_size_q: font_size.to_bits(),
             max_width_q: max_width.unwrap_or_default().to_bits(), max_height_q: 0,
-            font: FontKind::Sans, mode, canvas_stack: Some((stack.id, self.registry_epoch)),
+            font: if legacy { font } else { FontKind::Sans }, mode, canvas_stack: Some((stack.id, self.registry_epoch)),
+            rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.explicit_visible, rich.key())),
+            inline: inline.map_or_else(Vec::new, |parsed| parsed.inline_sprites().iter()
+                .map(|sprite| (sprite.logical_index, sprite.width_em.to_bits(), sprite.height_em.to_bits())).collect()),
         };
         if let Some(cached) = self.layout_cache.get(&key) {
             let cached = cached.clone();
-            self.canvas_registry.report(&stack, fonts, &cached.missing);
+            if !legacy { self.canvas_registry.report(&stack, fonts, &cached.missing); }
             return cached;
         }
         self.make_layout_cache_room(true);
-        let LayoutMode::Canvas { line_height_bits, .. } = mode else { unreachable!() };
-        let layout = Arc::new(shape_registered(&mut self.canvas_registry, self.editor_font_system.db(), &stack, text, font_size, f32::from_bits(line_height_bits), max_width, edit));
-        self.canvas_registry.report(&stack, fonts, &layout.missing);
+        let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
+        if !legacy { self.canvas_registry.report(&stack, fonts, &layout.missing); }
         self.layout_cache.insert(key, layout.clone());
         layout
     }
 
-    fn uses_legacy_canvas_fonts(&self, stack: &ResolvedStack) -> bool {
+    pub(super) fn uses_legacy_canvas_fonts(&self, stack: &ResolvedStack) -> bool {
         stack.indices.is_empty() && self.canvas_registry.has_system_fonts()
+    }
+
+    pub(super) fn shape_resolved_canvas(&mut self, text: &str, font_size: f32, font: FontKind, stack: &ResolvedStack, legacy: bool, mode: LayoutMode,
+        max_width: Option<f32>, rich: Option<RichShape<'_>>, inline: Option<&crate::ParsedRichText>,
+    ) -> CachedLayout {
+        let LayoutMode::Canvas { line_height_bits, edit, .. } = mode else { unreachable!() };
+        if let Some(parsed) = inline {
+            self.shape_canvas_inline(parsed, font_size, font, stack, legacy, f32::from_bits(line_height_bits), max_width, rich.unwrap())
+        } else if legacy {
+            self.shape_raw_with_styles(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode, rich)
+        } else {
+            shape_registered(&mut self.canvas_registry, self.editor_font_system.db(), stack, text, font_size, f32::from_bits(line_height_bits), max_width, edit, rich)
+        }
     }
 
     pub(super) fn make_layout_cache_room(&mut self, canvas: bool) {
@@ -133,20 +175,7 @@ impl TextEngine {
             return TextEditLayout::default();
         }
         let layout = self.shape_canvas_cached(run.text, run.font_size, run.font, style, Some(line_width(run)), true);
-        let y = block_y(run, &layout, Some(style.layout));
-        let lines = layout.runs.iter().filter_map(|line| {
-            let x = line_x(run, line.line_w, true);
-            let mut edit = line.edit_line.clone()?;
-            edit.x += x;
-            edit.top += y;
-            edit.baseline += y;
-            for span in &mut edit.spans {
-                span.leading += x;
-                span.trailing += x;
-            }
-            Some(edit)
-        }).collect();
-        TextEditLayout { lines }
+        layout.canvas_geometry(run, style.layout)
     }
 
     pub fn supports_canvas_password_bullet(&mut self, font: FontKind, fonts: CanvasFontQuery<'_>) -> bool {
@@ -166,7 +195,9 @@ pub(super) fn source_bytes(run: &LayoutRun<'_>, offset: usize) -> Range<usize> {
     (offset + start)..(offset + end)
 }
 
-fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, stack: &ResolvedStack, text: &str, font_size: f32, line_height: f32, width: Option<f32>, edit: bool) -> CachedLayout {
+fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, stack: &ResolvedStack, text: &str, font_size: f32, line_height: f32, width: Option<f32>,
+    edit: bool, rich: Option<RichShape<'_>>,
+) -> CachedLayout {
     let primary = &registry.faces[stack.indices.first().copied().unwrap_or(registry.builtin)];
     let baseline_offset = (line_height - (primary.ascender + primary.descender) * font_size) * 0.5 + primary.ascender * font_size;
     let mut runs = Vec::new();
@@ -186,24 +217,30 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
                 byte_offset += text[byte_offset..].chars().next().map_or(0, char::len_utf8);
                 scalar_offset += 1;
             }
-            let shaped = font_fallback::shape_line(registry, host, stack, part, &mut missing);
-            let wrap = if width.is_some() { Wrap::WordOrGlyph } else { Wrap::None };
-            let maps = edit.then(|| (scalar_offset, part.char_indices().map(|(i, _)| i).chain([part.len()]).collect()));
+            let shaped = font_fallback::shape_line(registry, host, stack, part, &mut missing, rich.map(|rich| (rich, byte_offset)));
+            let wrap = super::rich::canvas_wrap(width.is_some(), rich);
+            let maps = (edit || rich.is_some()).then(|| (scalar_offset, part.char_indices().map(|(i, _)| i).chain([part.len()]).collect()));
             for line in shaped.layout(font_size, width, wrap, None, None, Hinting::Disabled) {
-                let line_top = runs.len() as f32 * line_height;
+                let line_top = if rich.is_some() { metrics.height } else { runs.len() as f32 * line_height };
+                let height = line.line_height_opt.unwrap_or(line_height).max(line_height);
+                let baseline = if line.line_height_opt.is_some() { (height - line.max_ascent - line.max_descent) * 0.5 + line.max_ascent } else { baseline_offset };
                 let run = LayoutRun {
                     line_i: part_index, text: part, rtl: shaped.rtl, glyphs: &line.glyphs, decorations: &line.decorations,
-                    line_y: line_top + baseline_offset, line_top, line_height, line_w: line.w,
+                    line_y: line_top + baseline, line_top, line_height: height, line_w: line.w,
                 };
-                let glyphs: Vec<_> = line.glyphs.iter().filter(|g| part[g.start..g.end].chars().any(font_fallback::is_visible)).map(|g| {
-                    let p = g.physical((0.0, 0.0), 1.0);
-                    (p.cache_key, p.x as f32, p.y as f32)
-                }).collect();
+                let mut glyphs = Vec::new();
+                let mut rich_glyphs = Vec::new();
+                for glyph in line.glyphs.iter().filter(|g| part[g.start..g.end].chars().any(font_fallback::is_visible)) {
+                    let p = glyph.physical((0.0, 0.0), 1.0);
+                    glyphs.push((p.cache_key, p.x as f32, p.y as f32));
+                    if let (Some(_), Some(maps)) = (rich, &maps) { rich_glyphs.push(RichTextGlyph::from_glyph(glyph, maps)); }
+                }
+                metrics.height = line_top + height;
                 metrics.width = metrics.width.max(line.w);
                 metrics.glyph_count += glyphs.len();
                 runs.push(CachedRun {
                     line_y: run.line_y, line_w: line.w, source_bytes: source_bytes(&run, byte_offset),
-                    glyphs, edit_line: maps.as_ref().map(|maps| edit_line(&run, maps)),
+                    rtl: run.rtl, glyphs, edit_line: maps.as_ref().map(|maps| edit_line(&run, maps)), rich_glyphs, inline: Vec::new(),
                 });
             }
             byte_offset += part.len();
@@ -212,8 +249,7 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
         scalar_offset += ending_len;
     }
     metrics.line_count = runs.len();
-    metrics.height = metrics.line_count as f32 * line_height;
     let mut seen = HashSet::new();
     missing.retain(|ch| seen.insert(*ch));
-    CachedLayout { metrics, runs, missing, registered_fonts: true }
+    CachedLayout { metrics, preferred_width: None, runs, missing, registered_fonts: true }
 }

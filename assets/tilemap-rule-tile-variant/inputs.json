@@ -1,0 +1,322 @@
+{
+  "schema": 1,
+  "main": [
+    [
+      -1,
+      0,
+      "A"
+    ],
+    [
+      0,
+      0,
+      "V"
+    ],
+    [
+      -1,
+      4,
+      "V"
+    ],
+    [
+      0,
+      4,
+      "V2"
+    ],
+    [
+      4,
+      0,
+      "V"
+    ]
+  ],
+  "seam": [
+    [
+      -1,
+      0,
+      "A"
+    ],
+    [
+      0,
+      0,
+      "V"
+    ],
+    [
+      -1,
+      4,
+      "V"
+    ],
+    [
+      0,
+      4,
+      "V2"
+    ],
+    [
+      4,
+      0,
+      "V"
+    ],
+    [
+      32,
+      0,
+      "A"
+    ]
+  ],
+  "steps": [
+    "initial",
+    "erase_0_0",
+    "undo",
+    "reorder_20_10",
+    "delete_10",
+    "create_31",
+    "undo_create",
+    "undo_delete",
+    "undo_reorder",
+    "disable_output_symmetry",
+    "move_base_same_guid"
+  ],
+  "predicate_matrix": [
+    "This:A/V/V2 same family",
+    "MatchGroup:OtherGroup same group",
+    "NotThis:StaticOther",
+    "Specific:V only",
+    "Empty",
+    "AnyNonEmpty",
+    "DontCare"
+  ],
+  "cases": {
+    "RV-01": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "capture"
+        },
+        {
+          "op": "sample",
+          "points": [
+            [
+              144,
+              96
+            ],
+            [
+              160,
+              96
+            ],
+            [
+              144,
+              32
+            ],
+            [
+              160,
+              32
+            ],
+            [
+              224,
+              96
+            ],
+            [
+              150,
+              96
+            ],
+            [
+              154,
+              96
+            ]
+          ]
+        }
+      ],
+      "expected_state": "initial"
+    },
+    "RV-02": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "reorder_rules",
+          "asset": "A",
+          "rule_ids": [
+            20,
+            10
+          ],
+          "expected_state": "reorder_20_10"
+        },
+        {
+          "op": "remove_rule",
+          "asset": "A",
+          "rule_id": 10,
+          "expected_state": "delete_10"
+        },
+        {
+          "op": "add_rule_copy",
+          "asset": "A",
+          "source_rule_id": 10,
+          "new_rule_id": 31,
+          "position": "last",
+          "expected_state": "new_31"
+        },
+        {
+          "op": "undo",
+          "expected_state": "undo_new"
+        },
+        {
+          "op": "undo",
+          "expected_state": "undo_delete"
+        },
+        {
+          "op": "undo",
+          "expected_state": "undo_reorder"
+        }
+      ]
+    },
+    "RV-03": {
+      "scene": "assets/scenes/Seam.mscene.ron",
+      "actions": [
+        {
+          "op": "capture_chunk_revisions",
+          "chunks": [
+            [
+              -1,
+              0
+            ],
+            [
+              0,
+              0
+            ],
+            [
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "erase",
+          "cell": [
+            0,
+            0
+          ],
+          "expected_state": "erase_0_0"
+        },
+        {
+          "op": "undo",
+          "expected_state": "undo_erase"
+        },
+        {
+          "op": "set_rule_field",
+          "asset": "A",
+          "rule_id": 10,
+          "field": "apply_symmetry_to_output",
+          "value": false,
+          "expected_state": "symmetry_output_false",
+          "sample_points": [
+            [
+              144,
+              90
+            ],
+            [
+              160,
+              90
+            ]
+          ]
+        },
+        {
+          "op": "move_asset",
+          "asset": "A",
+          "to": "assets/Tiles/Moved/A.ruletile.ron",
+          "preserve_guid": true
+        }
+      ]
+    },
+    "RV-04": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "cook",
+          "case": "atlas-repage"
+        },
+        {
+          "op": "compare_pixels_identity_collision_revision"
+        },
+        {
+          "op": "delete_published_page",
+          "case": "atlas-missing-page"
+        },
+        {
+          "op": "capture_source_fallback",
+          "expected_exit": 0
+        }
+      ]
+    },
+    "RV-05": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "isolated_case",
+          "case": "missing-orange",
+          "expected": "editor blue and SolidCell; Player/Cook nonzero"
+        },
+        {
+          "op": "isolated_case",
+          "case": "missing-base",
+          "expected": "magenta and None"
+        },
+        {
+          "op": "isolated_case",
+          "case": "wrong-base-guid",
+          "expected": "no bind"
+        },
+        {
+          "op": "isolated_case",
+          "case": "missing-blue",
+          "expected": "magenta and None despite override"
+        }
+      ]
+    },
+    "RV-06": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "inspector_set_override",
+          "asset": "V",
+          "rule_id": 10,
+          "slice_id": 6
+        },
+        {
+          "op": "apply"
+        },
+        {
+          "op": "undo"
+        },
+        {
+          "op": "redo"
+        },
+        {
+          "op": "save_reopen_compare_stable_ids"
+        },
+        {
+          "op": "play_stop_restore"
+        }
+      ]
+    },
+    "RV-07": {
+      "scene": "assets/scenes/Main.mscene.ron",
+      "actions": [
+        {
+          "op": "cook_build"
+        },
+        {
+          "op": "isolated_launch"
+        },
+        {
+          "op": "verify_dependency_closure",
+          "include": "all active, even unselected",
+          "exclude": "invalid dormant"
+        },
+        {
+          "op": "compare_base_only",
+          "scene": "assets/tilemap-rule-tile/scenes/Main.mscene.ron"
+        }
+      ]
+    },
+    "predicates": {
+      "scene": "assets/scenes/Predicates.mscene.ron",
+      "expected": "truth.json predicate_matrix",
+      "camera": "move camera to each row before sampling"
+    }
+  }
+}

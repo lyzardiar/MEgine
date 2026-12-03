@@ -1,0 +1,55 @@
+(
+    schema_version: 12,
+    name: "RuleTile Variant",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 11.25,
+                clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0),
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+                pixel_perfect_2d: Some((reference_resolution: (320, 180), assets_pixels_per_unit: 8)),
+            )),
+        ),
+        (
+            stable_id: 2, name: "Grid", tag: "", parent_id: None, sibling_index: 1,
+            translation: (-1.0, -1.75, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            grid_2d: Some((layout: Rectangular, cell_size: (2.0, 2.0))),
+        ),
+        (
+            stable_id: 3, name: "WallLayer", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            tilemap: Some((
+                enabled: true, sorting_layer: "Default", order_in_layer: -1,
+                color: (1.0, 1.0, 1.0, 1.0), light_mode: Unlit,
+                tiles: [
+                    (tile_guid: ((46, 143, 179, 36, 3, 200, 90, 101, 153, 242, 150, 20, 130, 130, 26, 189)), tile_path: "assets/Tiles/A.ruletile.ron"),
+                    (tile_guid: ((254, 228, 214, 250, 121, 247, 83, 185, 170, 125, 163, 155, 233, 253, 163, 7)), tile_path: "assets/Tiles/V.ruletilevariant.ron"),
+                    (tile_guid: ((124, 91, 249, 71, 213, 86, 89, 139, 177, 15, 74, 155, 178, 49, 66, 155)), tile_path: "assets/Tiles/V2.ruletilevariant.ron"),
+                    (tile_guid: ((99, 212, 225, 54, 143, 248, 82, 63, 184, 91, 196, 11, 208, 225, 170, 223)), tile_path: "assets/Tiles/OtherGroup.ruletile.ron"),
+                    (tile_guid: ((86, 92, 221, 184, 59, 233, 88, 211, 168, 128, 103, 187, 250, 84, 169, 129)), tile_path: "assets/Tiles/StaticOther.tile.ron"),
+                    (tile_guid: ((189, 151, 138, 86, 56, 178, 84, 94, 140, 233, 148, 18, 21, 242, 215, 209)), tile_path: "assets/Tiles/PredicateThis.ruletile.ron"),
+                    (tile_guid: ((140, 217, 53, 206, 58, 27, 85, 206, 135, 195, 79, 61, 30, 77, 49, 116)), tile_path: "assets/Tiles/PredicateNotThis.ruletile.ron"),
+                    (tile_guid: ((223, 146, 20, 252, 118, 198, 87, 49, 180, 194, 117, 25, 182, 217, 171, 94)), tile_path: "assets/Tiles/PredicateMatchGroup.ruletile.ron"),
+                    (tile_guid: ((238, 154, 241, 246, 196, 168, 94, 204, 185, 248, 72, 50, 64, 10, 205, 244)), tile_path: "assets/Tiles/PredicateSpecificV.ruletile.ron"),
+                    (tile_guid: ((141, 242, 60, 170, 183, 22, 94, 126, 190, 144, 4, 161, 56, 181, 49, 203)), tile_path: "assets/Tiles/PredicateEmpty.ruletile.ron"),
+                    (tile_guid: ((176, 230, 227, 142, 149, 190, 90, 247, 175, 132, 75, 180, 45, 131, 152, 204)), tile_path: "assets/Tiles/PredicateAnyNonEmpty.ruletile.ron"),
+                    (tile_guid: ((151, 139, 2, 171, 68, 48, 92, 231, 149, 9, 220, 114, 56, 243, 110, 17)), tile_path: "assets/Tiles/PredicateDontCare.ruletile.ron"),
+                ],
+                chunks: [
+                    (coord: (0, 0), cells: [(index: 0, tile_index: 5), (index: 1, tile_index: 5), (index: 48, tile_index: 5), (index: 49, tile_index: 1), (index: 96, tile_index: 6), (index: 97, tile_index: 4), (index: 144, tile_index: 6), (index: 145, tile_index: 6), (index: 192, tile_index: 7), (index: 193, tile_index: 3), (index: 240, tile_index: 7), (index: 241, tile_index: 4)]),
+                    (coord: (0, 1), cells: [(index: 32, tile_index: 8), (index: 33, tile_index: 1), (index: 80, tile_index: 8), (index: 81, tile_index: 2), (index: 128, tile_index: 9), (index: 176, tile_index: 9), (index: 177, tile_index: 4), (index: 224, tile_index: 10), (index: 225, tile_index: 4)]),
+                    (coord: (0, 2), cells: [(index: 16, tile_index: 10), (index: 64, tile_index: 11), (index: 112, tile_index: 11), (index: 113, tile_index: 4)]),
+                ],
+            )),
+            tilemap_collider_2d: Some((enabled: true, geometry_mode: MergedRects)),
+        ),
+    ],
+)

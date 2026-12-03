@@ -55,16 +55,24 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let first = record.ui_canvas.map(|canvas| canvas.first_selected);
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
         let slider = record.ui_slider.as_ref().map(|slider| slider.bindings());
+        let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
         for binding in scroll.into_iter().chain(text).chain(first).chain(navigation.into_iter().flatten())
-            .chain(slider.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
+            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten())
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);
                 external_binding_ids.insert(id, record_id(world, target));
             }
+        }
+        if let Some(member) = record.composite_member_2d
+            && let SerializedBodyBinding::Entity(id) = member.group && !ids.contains(&id)
+        {
+            let target = Entity::from_bits(id);
+            external_targets.insert(id, target);
+            external_binding_ids.insert(id, record_id(world, target));
         }
         let joints = record.fixed_joint_2d.as_ref().map(|joint| joint.connected_body)
             .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body));
@@ -81,6 +89,20 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             let target = Entity::from_bits(id);
             external_targets.insert(id, target);
             external_binding_ids.insert(id, record_id(world, target));
+        }
+        for row in record.camera_stack_2d.iter().flat_map(|stack| &stack.overlays) {
+            if let SceneEntityBinding::Entity(id) = row.camera && !ids.contains(&id) {
+                let target = Entity::from_bits(id);
+                external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
+            }
+        }
+        for member in record.lod_group.iter().flat_map(|group| &group.levels).flat_map(|level| &level.members) {
+            if let crate::SerializedLodMemberRef::Entity(id) = *member && !ids.contains(&id) {
+                let target = Entity::from_bits(id);
+                external_targets.insert(id, target);
+                external_binding_ids.insert(id, record_id(world, target));
+            }
         }
         for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
             if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
@@ -142,8 +164,8 @@ impl SceneSubtree {
         let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
         let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
+        if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
         if particle_bindings {
-            assign_document_ids(world);
             let ids = self.records.iter().map(|record| (record.snapshot_record_id.unwrap_or(record.stable_id), record_id(world, entities[&record.stable_id]))).collect();
             crate::particle_references::remap_live(world, entities.values().copied(), &ids);
         }

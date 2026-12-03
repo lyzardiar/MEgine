@@ -1,5 +1,5 @@
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value};
-use crate::{AnimationDriver2D, EntityRecord, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
+use crate::{AnimationDriver2D, EntityRecord, UiTextOverflow, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
 use me_base::AssetGuid;
 
 type Read = fn(&EntityRecord) -> Result<Option<Value>, Error>;
@@ -82,6 +82,15 @@ pub(super) const HEADER: &[Field] = &[
     entity_field!("name" => name), entity_field!("tag" => tag), entity_field!("active" => active),
     entity_field!("layer" => layer), entity_field!("is_static" => is_static),
     entity_field!("parent_id" => parent_id), entity_field!("sibling_index" => sibling_index),
+    // A default-valued text field stored in a separate scene component.
+    Field {
+        key: "ui_text.overflow",
+        read: |record| Value::read(&record.ui_text_overflow.unwrap_or_default()),
+        write: |record, value| {
+            record.ui_text_overflow = UiTextOverflow::canonical(value.map(Value::decode).transpose()?);
+            Ok(())
+        },
+    },
 ];
 
 const CORE: &[Component] = &[
@@ -100,11 +109,18 @@ const CORE: &[Component] = &[
     component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max;),
+    component!(camera_stack_2d: enabled, base_layer_mask, overlays;),
+    component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
-    component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode; sprite!(sprite)),
+    component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),
+    component!(sprite_mask_2d: enabled, sprite_guid, sprite_path, sprite_slice_id, alpha_cutoff, flip_x, flip_y, range_enabled;
+        field!(sprite_mask_2d, "sprite_mask_2d.lower.sorting_layer" => lower.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.lower.order_in_layer" => lower.order_in_layer),
+        field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(composite_collider_2d: enabled, friction, restitution, collision_mask;),
+    component!(composite_member_2d: group;),
     component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
     component!(particle_system_2d: enabled, play_on_awake, duration, looping, rate_per_second, bursts, max_particles, shape, direction_degrees,
@@ -128,19 +144,22 @@ const CANVAS: &[Component] = &[
         sprite!(ui_image),
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)),
-    component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target;),
+    component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings;),
+    component!(ui_text_links: interactable, underline, underline_thickness, normal_color, hovered_color, pressed_color, disabled_color, on_link_click;),
     super::graphic_effects::SHADOW,
     super::graphic_effects::OUTLINE,
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
     component!(layout_group: enabled, padding, child_alignment, kind;),
     component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
     component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),
+    super::aspect_ratio::FITTER,
     component!(ui_slider: interactable, direction, min_value, max_value, whole_numbers, value, step_size, fill_rect, handle_rect,
         target_graphic, normal_color, hovered_color, pressed_color, focused_color, disabled_color, on_value_changed;),
     component!(ui_toggle: interactable, is_on, group, graphic, target_graphic, normal_color, hovered_color, pressed_color, focused_color,

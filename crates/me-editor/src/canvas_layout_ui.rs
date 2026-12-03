@@ -15,6 +15,7 @@ use me_ui_bridge::CanvasLayoutAxisSource as Source;
 
 #[path = "canvas_content_fit_ui.rs"]
 pub(crate) mod content_fit;
+pub(crate) mod aspect;
 mod driven_rect;
 pub(crate) use driven_rect::build_driven_rect;
 
@@ -42,6 +43,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(&fitter) = app.world.get::<me_scene::ContentSizeFitter>(entity) {
         content_fit::build(tree, app, state, parent, entity, fitter);
     }
+    if let Some(&fitter) = app.world.get::<me_scene::AspectRatioFitter>(entity) { aspect::build(tree, app, state, parent, entity, fitter); }
 }
 
 fn group_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, title: &str, open: bool, enabled: bool) {
@@ -102,7 +104,7 @@ fn display_field(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, dri
 
 fn display_field_source(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, source: Source) {
     let (color, fill_color, border_color) = match source {
-        Source::SelfFitter => (pk::IC_CANVAS, content_fit::FIT_BG, pk::IC_CANVAS),
+        Source::SelfFitter | Source::AspectRatioFitter => (pk::IC_CANVAS, content_fit::FIT_BG, pk::IC_CANVAS),
         Source::ParentGroup => (pk::WARN, DRIVEN_BG, pk::WARN),
         _ => (pk::MUTED, pk::INPUT, pk::INPUT_BORDER),
     };

@@ -6,6 +6,10 @@ use me_gpu::{BindlessTextureTable, GpuDeviceConfig, OffscreenCaptureTarget, Orde
 
 #[path = "frame_debugger/canvas_mask_tests.rs"]
 mod canvas_mask_tests;
+#[path = "frame_debugger/lod_tests.rs"]
+mod lod_tests;
+#[path = "sprite_mask/tests.rs"]
+mod sprite_mask_tests;
 
 const SIZE: [u32; 2] = [64, 48];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -59,6 +63,16 @@ fn ortho_scene(world: &mut me_ecs::World) -> ExtractedScene {
     scene.camera.view = Mat4::from_translation(-Vec3::Z * 10.0);
     scene.camera.position = Vec3::Z * 10.0;
     scene
+}
+
+#[test]
+fn frame_debug_source_span_lightmap_slice_ron_is_backward_compatible() {
+    let mut span: QuadSourceSpan = ron::from_str(r#"(instances:(0,1),kind:"Sprite",entity_bits:42,sprite_guid:None,sprite_slice_id:5,sprite_sort_key:Some((100,3,0,0)))"#).unwrap();
+    assert_eq!(span.lightmap_slice, None);
+    assert_eq!(span.sprite_sort_key, Some((100, 3, 0, 0)));
+    assert!(!ron::to_string(&span).unwrap().contains("lightmap_slice"));
+    span.lightmap_slice = Some(0);
+    assert_eq!(span, ron::from_str(&ron::to_string(&span).unwrap()).unwrap());
 }
 
 #[test]
@@ -205,8 +219,7 @@ fn frame_debug_2d_legacy_overlay_preserves_mixed_depth_and_stops_at_submit_bound
         let mut collector = None;
         let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
         let mut graphs = Vec::new();
-        let mut debug = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
-            cursor: DrawTruncateCursor::through(limit), pass_started: None, projection: scene.camera.proj };
+        let mut debug = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::through(limit), scene.camera.proj);
         let stats = renderer.render_composed_frame_with_debug(&scene, FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format },
             CanvasPaint::Overlay(CanvasOverlay { quads: &hud, glyph_atlas: None }), Some(&mut debug));
         assert_contiguous(&report);
@@ -462,8 +475,7 @@ fn frame_debug_core_timestamp_limit_retains_tail_passes() {
     let mut collector = None;
     let mut timing = PassTiming::begin(&gpu, &mut collector).unwrap();
     let mut graphs = Vec::new();
-    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
-        cursor: DrawTruncateCursor::default(), pass_started: None, projection: Mat4::IDENTITY };
+    let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::default(), Mat4::IDENTITY);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     trace.begin_submit("test-overflow");
     let info = crate::frame_2d::color_pass("test-pass", "test-target", &target.view, wgpu::LoadOp::Clear(wgpu::Color::BLACK));

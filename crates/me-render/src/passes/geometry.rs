@@ -17,7 +17,7 @@ fn draw_mesh(
         vertex_offset_bytes: pkt.mesh.vertex_offset_bytes, index_offset_bytes: indices.index_offset_bytes,
         skin_stream_offset_bytes: pkt.skin_mesh.map(|stream| stream.vertex_offset_bytes), skin_info: pkt.skin_info,
         double_sided: pkt.double_sided || (stage == "shadow_caster" && pkt.cast_shadows == 2),
-        transparent: pkt.transparent, texture_layers: pkt.texture_layers,
+        transparent: pkt.transparent, texture_layers: pkt.texture_layers, lod_source: pkt.lod_source,
     });
     let kind = DebugEventKind::DrawIndexed { indices: (0, indices.index_count), base_vertex: 0, instances: (pkt.obj_idx, pkt.obj_idx + 1) };
     encode_draw(debug, pass, kind, stage, stage, Some(pipeline), group, mesh)
@@ -235,7 +235,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
                 let mut current = None;
                 for pkt in self.draws.iter() {
-                    if pkt.cast_shadows == 3 || pkt.transparent {
+                    if !pkt.color_visible || pkt.cast_shadows == 3 || pkt.transparent {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
@@ -256,7 +256,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 // 2. Transparent glass & decals second (alpha-blended, depth test on, depth write off)
                 let mut current = None;
                 for pkt in self.draws.iter() {
-                    if pkt.cast_shadows == 3 || !pkt.transparent {
+                    if !pkt.color_visible || pkt.cast_shadows == 3 || !pkt.transparent {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
@@ -277,7 +277,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             if self.debug_mode == 4 || self.debug_mode == 6 {
                 let mut current = None;
                 for pkt in self.draws.iter() {
-                    if pkt.cast_shadows == 3 || pkt.wire.index_count == 0 {
+                    if !pkt.color_visible || pkt.cast_shadows == 3 || pkt.wire.index_count == 0 {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();

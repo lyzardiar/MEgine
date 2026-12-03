@@ -7,7 +7,7 @@ mod shadow;
 #[cfg(test)]
 mod tests;
 
-use assets::{AssetChanges, CollisionAssets};
+use assets::CollisionAssets;
 use geometry::{cell_in_chunk, merged_rectangles, representable};
 use me_app::{App, Plugin, Stage};
 use me_base::{AssetGuid, Mat4, Vec3};
@@ -112,8 +112,8 @@ pub fn sync_edit_tilemap_physics(world: &mut World) {
 
 struct SourceChunk {
     revision: u64,
-    tile_guids: HashSet<AssetGuid>,
-    neighbor_guids: HashSet<AssetGuid>,
+    // Actual GUIDs of cells and the occupied neighbors read by their rules.
+    asset_guids: HashSet<AssetGuid>,
     solid: SolidMask,
     representable: bool,
 }
@@ -148,7 +148,7 @@ pub fn refresh_tilemap_geometry(world: &mut World) {
     let mut active = HashSet::new();
     world.resource_scope(|world, mut assets: me_ecs::Mut<TilePhysicsAssets>| {
         let TilePhysicsAssets { project, dirty, collision_assets, next_shape_revision, layers, .. } = &mut *assets;
-        let changed_assets = if candidates.is_empty() { AssetChanges::default() } else { collision_assets.refresh(project.as_deref(), std::mem::take(dirty)) };
+        let changed_assets = if candidates.is_empty() { HashSet::new() } else { collision_assets.refresh(project.as_deref(), std::mem::take(dirty)) };
         for (entity, mode, outlines) in candidates {
             let Some((grid, grid_world)) = eligible_grid(world, entity) else { continue };
             active.insert(entity);
@@ -242,7 +242,7 @@ fn eligible_grid(world: &World, entity: Entity) -> Option<(Grid2D, Mat4)> {
 impl TileCollisionCache {
     fn update(
         &mut self, map: &Tilemap, grid: Grid2D, grid_world: Mat4, mode_changed: bool, need_outlines: bool, assets: &CollisionAssets,
-        changed_assets: &AssetChanges,
+        changed_assets: &HashSet<AssetGuid>,
     ) -> (Vec<ChunkChange>, Vec<RingChange>) {
         let geometry = grid.geometry(grid_world).expect("validated live grid");
         let local_geometry = grid.geometry(Mat4::IDENTITY).expect("validated grid size");
@@ -269,23 +269,21 @@ impl TileCollisionCache {
         });
         for (coords, chunk) in map.chunks() {
             let cached = self.chunks.entry(coords).or_insert_with(|| SourceChunk {
-                revision: 0, tile_guids: HashSet::new(), neighbor_guids: HashSet::new(), solid: EMPTY, representable: true,
+                revision: 0, asset_guids: HashSet::new(), solid: EMPTY, representable: true,
             });
-            let resolve = source_replaced || cached.revision != chunk.revision() || !cached.tile_guids.is_disjoint(&changed_assets.tiles)
-                || !cached.neighbor_guids.is_disjoint(&changed_assets.groups);
+            let resolve = source_replaced || cached.revision != chunk.revision() || !cached.asset_guids.is_disjoint(changed_assets);
             if !resolve && !grid_changed { continue; }
             let before = cached.effective();
             if resolve {
                 cached.revision = chunk.revision();
-                cached.tile_guids.clear();
-                cached.neighbor_guids.clear();
+                cached.asset_guids.clear();
                 cached.solid = EMPTY;
                 for (index, tile) in chunk.cells() {
-                    cached.tile_guids.insert(tile.tile_guid);
+                    cached.asset_guids.insert(tile.tile_guid);
                     let cell = cell_in_chunk(coords, usize::from(index));
                     cached.solid[usize::from(index)] = assets.solid_at(tile, cell, |neighbor| {
                         let guid = map.tile_at(neighbor)?.tile_guid;
-                        cached.neighbor_guids.insert(guid);
+                        cached.asset_guids.insert(guid);
                         Some(guid)
                     });
                 }

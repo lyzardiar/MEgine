@@ -2,9 +2,29 @@
 
 use super::{AUDIO_SCHEMA_VERSION, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_error, tilemap};
 use super::tilemap::SerializedTilemap;
-use crate::{AnimationTarget2D, RectTransform, UiImage};
+use crate::{AnimationTarget2D, RectTransform, UiImage, UiTextOverflow};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+const TEXT_LINKS_SCHEMA_VERSION: u32 = 34;
+
+/// Preserve the exact bytes of an unchanged legacy document when saving back to it.
+pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Header { schema_version: u32 }
+    let Ok(existing) = std::fs::read_to_string(path) else { return false };
+    if existing == canonical { return true; }
+    let Ok(header) = ron::from_str::<Header>(&existing) else { return false };
+    if !(2..TEXT_LINKS_SCHEMA_VERSION).contains(&header.schema_version) { return false; }
+    let Ok(scene) = super::decode_scene_ron(&existing) else { return false };
+    // Earlier versions still get their usual save-time migration unless they contain literal markup.
+    if header.schema_version < TEXT_LINKS_SCHEMA_VERSION - 1
+        && !scene.entities.iter().filter_map(|record| record.ui_text.as_ref()).any(|text| text.text.contains('<') && text.text.contains('>'))
+    { return false; }
+    let Ok(scene) = scene_for_save(&scene) else { return false };
+    ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical)
+}
 
 pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent_id: Option<u64>) -> u32 {
     let next = siblings.entry(parent_id).or_default();
@@ -14,6 +34,8 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
 }
 
 pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
+    let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
+    let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
     let legacy_audio = scene.schema_version < AUDIO_SCHEMA_VERSION;
     match scene.schema_version {
@@ -54,7 +76,14 @@ pub(super) fn upgrade_scene(mut scene: SceneAsset) -> Result<SceneAsset, SceneFo
             record.audio_source = None;
             record.audio_listener = None;
         }
+        // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
+        let transitional_inline_text = shared_inline_fixture_version && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
+        if legacy_text && !transitional_inline_text {
+            if let Some(text) = &mut record.ui_text { text.rich_text = false; }
+            record.ui_text_links = None;
+        }
         record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
+        record.ui_text_overflow = UiTextOverflow::canonical(record.ui_text_overflow);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
     }
@@ -73,6 +102,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
+        || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
         || record.ui_image.as_ref().is_some_and(|image| {
             let fill = image.fill.normalized();
             fill.origin != image.fill.origin || fill.amount.to_bits() != image.fill.amount.to_bits()

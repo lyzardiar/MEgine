@@ -10,6 +10,7 @@ use me_ecs::SceneActive;
 use me_render::SpriteRenderer;
 use me_scene::{BoolValueBinding, FloatValueBinding, IntValueBinding, SceneName, UiDropdown, UiImage, UiSlider, UiText, UiToggle};
 use me_script::{CanvasControlValue, CanvasValueEvent};
+use crate::canvas_a11y::replay::{CanvasA11yCallbackPayload, CanvasA11yCallbackTrace};
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Default)]
@@ -35,6 +36,10 @@ impl CanvasRuntime {
     pub fn open_dropdown(&self) -> Option<&OpenDropdownState> { self.standard.dropdown.opened() }
 
     pub fn take_standard_control_logs(&mut self) -> Vec<String> { std::mem::take(&mut self.standard.logs) }
+
+    pub(crate) fn record_link_click(&mut self, world: &World, click: &crate::CanvasLinkClick) {
+        self.standard.logs.push(crate::canvas_replay_trace::CanvasTrace::link_click_line(world, click));
+    }
 
     pub(crate) fn start_standard_controls(&mut self, world: &mut World) {
         self.standard.playing = true;
@@ -143,6 +148,11 @@ impl StandardControls {
         let changed = !events.is_empty();
         while let Some(event) = events.pop_front() {
             self.log_value(world, &event);
+            match event.value() {
+                CanvasControlValue::Slider(value) => CanvasA11yCallbackTrace::record(world, event.entity(), || CanvasA11yCallbackPayload::SliderValueChanged { value: *value }),
+                CanvasControlValue::Toggle(value) => CanvasA11yCallbackTrace::record(world, event.entity(), || CanvasA11yCallbackPayload::ToggleValueChanged { value: *value }),
+                CanvasControlValue::Dropdown { .. } => {}
+            }
             apply_binding(world, &event);
             me_script::call_canvas_entity_value(world, &event);
             events.extend(me_script::drain_canvas_value_events(world));

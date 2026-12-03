@@ -1,5 +1,8 @@
 //! Editor authoring and presentation of scene-owned 2D physics.
 
+pub(crate) mod composite;
+mod composite_form;
+pub(crate) mod composite_picker;
 mod focus;
 mod form;
 mod joints;
@@ -8,6 +11,8 @@ mod joints_form;
 mod joints_picker;
 #[cfg(test)]
 mod joints_tests;
+#[cfg(test)]
+mod polygon_tests;
 pub(crate) mod joints_gizmo;
 pub(crate) mod popup;
 mod wireframe;
@@ -18,6 +23,7 @@ pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};
 pub(crate) use joints_picker::{connected_search_key, connected_search_text};
 pub(crate) use joints::{drop_entity as drop_joint_body, is_joint_control};
 pub(crate) use wireframe::draw;
+pub(crate) use wireframe::{boundary as collider_boundary, clip_segment as clip_outline_segment};
 
 use crate::canvas_ops::{edit_components, next_sibling};
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
@@ -25,6 +31,7 @@ use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
 use me_physics::{BodyKind, Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, effective_collider_2d};
+use me_physics::polygon2d::DEFAULT_POLYGON_VERTICES;
 use me_render::SpriteRenderer;
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn};
 use me_scene::{SceneName, SceneOp, TransactionBatch};
@@ -53,8 +60,23 @@ pub(crate) struct PhysicsUi {
     keyboard_order: RefCell<focus::TabOrder>,
     popup: Option<popup::LayerPopup>,
     connected_popup: Option<joints_picker::ConnectedBodyPopup>,
+    composite_picker: Option<composite_picker::Picker>,
+    composite_error: Option<(Entity, String)>,
     pub(crate) joint_drag: Option<joints_gizmo::Drag>,
     diagnosed: HashSet<(Entity, &'static str)>,
+}
+
+impl PhysicsUi {
+    pub(crate) fn dismiss_composite_picker(&mut self) { self.composite_picker = None; }
+    pub(crate) fn clear_composite_error(&mut self) { self.composite_error = None; }
+}
+
+pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
+    if state.open_menu != OpenMenu::Composite2DPicker { state.physics_ui.keyboard_target = None; }
+    if composite::is_control(name) {
+        state.focus_panel = FocusPanel::Inspector;
+        state.physics_ui.keyboard_target = Some(name.into());
+    }
 }
 
 struct Draft {
@@ -69,13 +91,15 @@ struct Draft {
 enum Field {
     Gravity, GravityScale, LinearDamping, AngularDamping, Velocity, AngularVelocity,
     Extents, Offset, Radius, HalfLength, Friction, Restitution, Density,
+    CompositeFriction, CompositeRestitution,
     Joint(me_physics::JointKind2D, joints::Number),
 }
 
 impl Field {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Gravity, Self::GravityScale, Self::LinearDamping, Self::AngularDamping, Self::Velocity, Self::AngularVelocity,
         Self::Extents, Self::Offset, Self::Radius, Self::HalfLength, Self::Friction, Self::Restitution, Self::Density,
+        Self::CompositeFriction, Self::CompositeRestitution,
     ];
 
     fn name(self) -> &'static str {
@@ -84,6 +108,7 @@ impl Field {
             Self::AngularDamping => "AngularDamping", Self::Velocity => "Velocity", Self::AngularVelocity => "AngularVelocity",
             Self::Extents => "Extents", Self::Offset => "Offset", Self::Radius => "Radius", Self::HalfLength => "HalfLength",
             Self::Friction => "Friction", Self::Restitution => "Restitution", Self::Density => "Density",
+            Self::CompositeFriction => "CompositeFriction", Self::CompositeRestitution => "CompositeRestitution",
             Self::Joint(_, number) => number.name(),
         }
     }
@@ -108,8 +133,8 @@ impl Field {
         let value = text.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or("Enter a finite number")?;
         match self {
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
-            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
-            Self::Restitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
+            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
+            Self::Restitution | Self::CompositeRestitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
             _ => Ok(value),
         }
     }
@@ -119,6 +144,10 @@ impl Field {
         if self == Self::Gravity { return Some((settings(world).gravity, true)); }
         let entity = entity?;
         if let Self::Joint(kind, number) = self { return number.read(world, entity, kind, false); }
+        if matches!(self, Self::CompositeFriction | Self::CompositeRestitution) {
+            let group = world.get::<me_physics::CompositeCollider2D>(entity)?;
+            return scalar(if self == Self::CompositeFriction { group.friction } else { group.restitution }, true);
+        }
         let body = world.get::<RigidBody2D>(entity);
         if matches!(self, Self::GravityScale | Self::LinearDamping | Self::AngularDamping | Self::Velocity | Self::AngularVelocity) {
             let rb = body?;
@@ -167,7 +196,7 @@ impl Field {
             }
             return Some(Edit::RigidBody2D(Some(rb)));
         }
-        let mut co = *world.get::<Collider2D>(entity)?;
+        let mut co = world.get::<Collider2D>(entity)?.clone();
         match self {
             Self::Offset => co.offset = v,
             Self::Extents => co.shape = ColliderShape2D::Cuboid { half_extents: v },
@@ -199,6 +228,7 @@ pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some()
         || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
+        || world.get::<me_physics::CompositeCollider2D>(entity).is_some() || world.get::<me_physics::CompositeMember2D>(entity).is_some()
 }
 
 pub(crate) fn layer_label(layer: u8) -> String {
@@ -277,8 +307,15 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     }
     if next.map(f32::to_bits) != old.map(f32::to_bits) {
         if draft.field == Field::Gravity { set_gravity(state, app, next); }
-        else if let Some(entity) = draft.entity && let Some(edit) = draft.field.edit(&app.world, entity, next) {
-            edit_components(state, app, entity, "Edit Physics 2D", [edit]);
+        else if let Some(entity) = draft.entity {
+            if matches!(draft.field, Field::CompositeFriction | Field::CompositeRestitution) {
+                if let Some(mut group) = app.world.get::<me_physics::CompositeCollider2D>(entity).copied() {
+                    if draft.field == Field::CompositeFriction { group.friction = next[0]; } else { group.restitution = next[0]; }
+                    composite::set_group(state, app, entity, Some(group), "Edit Composite Surface");
+                }
+            } else if let Some(edit) = draft.field.edit(&app.world, entity, next) {
+                edit_components(state, app, entity, "Edit Physics 2D", [edit]);
+            }
         }
     }
     true
@@ -304,14 +341,16 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     let entries = [
         ("P2AddBody", "Rigidbody 2D"), ("P2AddBox", "Box Collider 2D"),
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
+        ("P2AddPolygon", "Polygon Collider 2D"),
     ].into_iter().map(|(id, name)| {
-        let entity = state.inspected_entity();
+        let entity = if id == "P2AddPolygon" { entity } else { state.inspected_entity() };
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
         let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+            else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
-    }).chain(joints::menu_entries(state, app, entity)).collect();
+    }).chain([composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).collect();
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
@@ -319,10 +358,11 @@ pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
     if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
-        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule")],
+        "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon")],
         "P2Direction" => &[("P2DirectionX", "X"), ("P2DirectionY", "Y")],
         "P2BodyMenu" => &[("P2RemoveBody", "Remove Component")],
         "P2ColliderMenu" => &[("P2RemoveCollider", "Remove Component")],
+        composite::MENU => &[(composite::REMOVE, "Remove Component")],
         _ => return None,
     };
     Some(options.iter().map(|(id, label)| {
@@ -386,26 +426,28 @@ fn shape_for(name: &str) -> Option<ColliderShape2D> {
         "P2AddBox" | "P2ShapeBox" => ColliderShape2D::default(),
         "P2AddCircle" | "P2ShapeCircle" => ColliderShape2D::Ball { radius: 0.5 },
         "P2AddCapsule" | "P2ShapeCapsule" => ColliderShape2D::CapsuleY { half_height: 0.5, radius: 0.5 },
+        "P2AddPolygon" | "P2ShapePolygon" => ColliderShape2D::Polygon { vertices: DEFAULT_POLYGON_VERTICES.to_vec() },
         _ => return None,
     })
 }
 
-fn collider_edit(name: &str, current: Option<Collider2D>) -> Option<Edit> {
+fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
     if name == "P2RemoveCollider" { return current.map(|_| Edit::Collider2D(None)); }
-    let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current? };
+    let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current?.clone() };
     if name == "P2ColliderEnabled" { co.enabled ^= true; }
     else if co.enabled {
         if let Some(shape) = shape_for(name) {
-            let same = matches!((co.shape, shape),
+            let same = matches!((&co.shape, &shape),
                 (ColliderShape2D::Cuboid { .. }, ColliderShape2D::Cuboid { .. }) | (ColliderShape2D::Ball { .. }, ColliderShape2D::Ball { .. })
-                    | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. }));
+                    | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. })
+                    | (ColliderShape2D::Polygon { .. }, ColliderShape2D::Polygon { .. }));
             if same && current.is_some() { return None; }
             co.shape = shape;
         } else {
-            match (name, co.shape) {
+            match (name, &co.shape) {
                 ("P2Trigger", _) => co.is_sensor ^= true,
-                ("P2DirectionX", ColliderShape2D::CapsuleY { half_height, radius }) => co.shape = ColliderShape2D::CapsuleX { half_height, radius },
-                ("P2DirectionY", ColliderShape2D::CapsuleX { half_height, radius }) => co.shape = ColliderShape2D::CapsuleY { half_height, radius },
+                ("P2DirectionX", ColliderShape2D::CapsuleY { half_height, radius }) => co.shape = ColliderShape2D::CapsuleX { half_height: *half_height, radius: *radius },
+                ("P2DirectionY", ColliderShape2D::CapsuleX { half_height, radius }) => co.shape = ColliderShape2D::CapsuleY { half_height: *half_height, radius: *radius },
                 _ => return None,
             }
         }
@@ -416,7 +458,7 @@ fn collider_edit(name: &str, current: Option<Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
-    if joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
+    if composite::command(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
     if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
@@ -428,9 +470,21 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         spawn_preset(state, app, title, kind, color);
         return true;
     }
-    let Some(e) = state.inspected_entity() else { return true; };
+    let target = if name == "P2AddPolygon" && state.open_menu == OpenMenu::Component {
+        state.close_menus();
+        state.selected
+    } else { state.inspected_entity() };
+    let Some(e) = target else { return true; };
+    if name.starts_with("P2Add") && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() {
+        state.status_message = composite::GROUP_CONFLICT.into();
+        return true;
+    }
+    if name == "P2EditVertices" {
+        crate::polygon_vertices::toggle(state, app, e);
+        return true;
+    }
     let body = app.world.get::<RigidBody2D>(e).copied();
-    let collider = app.world.get::<Collider2D>(e).copied();
+    let collider = app.world.get::<Collider2D>(e);
     let pickable = match name {
         "P2BodyMenu" => body.is_some(),
         "P2ColliderMenu" => collider.is_some(),

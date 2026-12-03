@@ -14,7 +14,7 @@ fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, ti
 
 pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, rect: RectTransform) -> bool {
     let sources = [0, 1].map(|axis| actions::content_fit::source(app, entity, axis));
-    let fitted = sources.map(|source| source == Source::SelfFitter);
+    let fitted = sources.map(|source| matches!(source, Source::SelfFitter | Source::AspectRatioFitter));
     let parent = actions::driven_parent(app, entity);
     if !fitted.contains(&true) && parent.is_none() { return false; }
     let world = &app.world;
@@ -27,6 +27,7 @@ pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorStat
             let mode = world.get::<me_scene::ContentSizeFitter>(entity).map_or("Fit", |fitter| actions::content_fit::caption(actions::content_fit::mode(*fitter, axis)));
             format!("📐 Driven by ContentSizeFitter ({mode})")
         }
+        Source::AspectRatioFitter => format!("Driven by {}", aspect::TITLE),
         source => content_fit::source_label(source).into(),
     });
     compact(tree, body);
@@ -49,11 +50,20 @@ pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorStat
     crate::canvas_binding_ui::wrapped_label(tree, banner, "RectDrivenBanner", &message, banner_color, banner_width);
     let Some((parent, group)) = parent else {
         let root = world.get::<me_scene::UiCanvas>(entity).is_some();
+        let aspect = frame.and_then(|frame| frame.aspect_fit_status(entity));
+        let position = aspect.map_or([Source::AuthoredRect; 2], |status| status.position_sources);
+        let effective = aspect.zip(frame.and_then(|frame| frame.node(entity))).map(|(status, node)| actions::rect_for_slot(rect, status.unscrolled_rect, node.parent_local_rect));
         if !root { crate::inspector_2d::anchor_preset_button(tree, state, body, &rect); }
         for axis in 0..2 {
             if fitted[axis] {
-                if !root { number(tree, state, body, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], rect.anchored_position[axis]); }
-                fitted_number(tree, body, axis, live[axis]);
+                let id = ["RectPosX", "RectPosY"][axis];
+                let title = ["Pos X", "Pos Y"][axis];
+                if position[axis] == Source::AspectRatioFitter {
+                    let row = property(tree, body, &format!("{id}Row"), title);
+                    let value = effective.map_or_else(|| "—".into(), |r| fmt_num(r.anchored_position[axis]));
+                    display_field_source(tree, row, &format!("CanvasEdit_{id}"), &value, position[axis]);
+                } else if !root { number(tree, state, body, id, title, rect.anchored_position[axis]); }
+                fitted_number(tree, body, axis, live[axis], sources[axis]);
             } else if root {
                 number(tree, state, body, ["RectWidth", "RectHeight"][axis], ["Width", "Height"][axis], rect.size_delta[axis]);
             } else {
@@ -95,7 +105,7 @@ pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorStat
         let pos = runtime.map(|r| r.anchored_position[axis]);
         driven_number(tree, body, ["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], pos);
         if fitted[axis] {
-            fitted_number(tree, body, axis, live[axis]);
+            fitted_number(tree, body, axis, live[axis], sources[axis]);
             continue;
         }
         if rect.anchor_min[axis] < rect.anchor_max[axis] {
@@ -151,11 +161,11 @@ fn authored_summary(tree: &mut UiTree, body: UiNodeId, rect: RectTransform, fit:
     }
 }
 
-fn fitted_number(tree: &mut UiTree, body: UiNodeId, axis: usize, size: Option<f32>) {
+fn fitted_number(tree: &mut UiTree, body: UiNodeId, axis: usize, size: Option<f32>, source: Source) {
     let id = ["RectWidth", "RectHeight"][axis];
     let row = property(tree, body, &format!("{id}Row"), ["Fitted Width", "Fitted Height"][axis]);
     let size = size.map_or_else(|| "—".to_owned(), fmt_num);
-    display_field_source(tree, row, &format!("CanvasEdit_{id}"), &format!("📐 {size} px"), Source::SelfFitter);
+    display_field_source(tree, row, &format!("CanvasEdit_{id}"), &format!("📐 {size} px"), source);
 }
 
 fn driven_number(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: Option<f32>) {

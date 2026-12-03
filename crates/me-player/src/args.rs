@@ -12,19 +12,25 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--canvas-aspect-report JSON]
+                 [--canvas-text-overflow-report JSON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --nographics --verify-canvas-text-links REPORT.ron
+       me-player --nographics --verify-inline-sprite-player TRUTH.json INPUT_DIR OUTPUT_DIR [--inline-sprite-package]
+       me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
        me-player --project DIR --scene PATH --physics-3d-joints-replay CASE --physics-3d-joints-report JSON
                  [--frames N] [--headless-capture PNG] [--width PIXELS] [--height PIXELS]
 3D joint replay cases: main, broken-ref, invalidate-f30, upper-limit. The replay is always headless.
+Sprite Mask proof: me-player --nographics --verify-sprite-mask-evidence DIR [--no-gpu-timestamps]
 Omit --frames to replay all checkpoints. An optional PNG captures the final checkpoint.
        me-player --project DIR --nographics --animated-tiles-report DIR [--width PIXELS] [--height PIXELS]
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
-                 --canvas-screen-reader-script RON --canvas-screen-reader-report JSON
+                 --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
@@ -62,7 +68,15 @@ pub struct Options {
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
-    pub screen_reader_replay: Option<(PathBuf, PathBuf)>,
+    pub canvas_aspect_report: Option<PathBuf>,
+    pub canvas_text_overflow_report: Option<PathBuf>,
+    pub screen_reader_replay: Option<ScreenReaderReplay>,
+}
+
+pub struct ScreenReaderReplay {
+    pub script: PathBuf,
+    pub report: PathBuf,
+    pub evidence: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +117,8 @@ impl Options {
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
+            canvas_aspect_report: None,
+            canvas_text_overflow_report: None,
             screen_reader_replay: None,
         };
         let mut frames = None;
@@ -114,6 +130,7 @@ impl Options {
         let mut joint_report = None;
         let mut screen_reader_script = None;
         let mut screen_reader_report = None;
+        let mut screen_reader_evidence = false;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
             let mut value = || {
@@ -165,8 +182,11 @@ impl Options {
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
+                "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
+                "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
+                "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
                 _ => return Err(format!("unknown option {flag}")),
             }
         }
@@ -188,9 +208,10 @@ impl Options {
                 {
                     return Err("Canvas screen reader replay requires its own input and output".into());
                 }
-                options.screen_reader_replay = Some((script, report));
+                options.screen_reader_replay = Some(ScreenReaderReplay { script, report, evidence: screen_reader_evidence });
                 frames = Some(frames.unwrap_or(0));
             }
+            (None, None) if screen_reader_evidence => return Err("--canvas-screen-reader-evidence requires a screen reader replay".into()),
             (None, None) => {}
             _ => return Err("--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together".into()),
         }
@@ -241,6 +262,30 @@ impl Options {
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {
             return Err("--canvas-event-script conflicts with --simulate-click".into());
+        }
+        if let Some(report) = &options.canvas_aspect_report {
+            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                return Err("--canvas-aspect-report requires a JSON file, --headless-capture and --canvas-event-script".into());
+            }
+            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state]
+                .into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--canvas-aspect-report requires a distinct output path".into());
+            }
+            frames = Some(frames.unwrap_or(0));
+        }
+        if let Some(report) = &options.canvas_text_overflow_report {
+            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                return Err("--canvas-text-overflow-report requires a JSON file, --headless-capture and --canvas-event-script".into());
+            }
+            if options.canvas_aspect_report.is_some() || frames.is_some_and(|frames| frames != 0) {
+                return Err("Canvas text overflow replay uses --frames 0 and a single Canvas report".into());
+            }
+            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report,
+                &options.sprite_skin_report, &options.physics_2d_joints_state, &options.particle_2d_collision_report,
+                &options.particle_2d_subemitters_report, &options.audio_report].into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--canvas-text-overflow-report requires a distinct output path".into());
+            }
+            frames = Some(0);
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
@@ -362,16 +407,31 @@ mod tests {
     }
 
     #[test]
+    fn aspect_probe_report_requires_capture_script_and_json_path() {
+        let probe = ["--headless-capture", "player.png", "--canvas-event-script", "probe.ron", "--canvas-aspect-report"];
+        let options = parse(&[&probe[..], &["frame.json"]].concat()).unwrap().unwrap();
+        assert_eq!(options.canvas_aspect_report, Some("frame.json".into()));
+        assert_eq!(options.frames, 0);
+        assert!(parse(&[&probe[..], &["frame.png"]].concat()).is_err());
+        assert!(parse(&["--canvas-aspect-report", "frame.json", "--canvas-event-script", "probe.ron"]).is_err());
+        assert!(parse(&["--canvas-aspect-report", "frame.json", "--headless-capture", "player.png"]).is_err());
+    }
+
+    #[test]
     fn screen_reader_replay_is_headless_and_requires_both_paths() {
         let flags = ["--canvas-screen-reader-script", "replay.ron", "--canvas-screen-reader-report", "report.json"];
         for graphics in [&[][..], &["--nographics"][..]] {
             let options = parse(&[&flags[..], graphics].concat()).unwrap().unwrap();
             assert!(options.is_headless());
             assert_eq!(options.frames, 0);
-            assert_eq!(options.screen_reader_replay, Some(("replay.ron".into(), "report.json".into())));
+            let replay = options.screen_reader_replay.unwrap();
+            assert_eq!(replay.script, PathBuf::from("replay.ron"));
+            assert_eq!(replay.report, PathBuf::from("report.json"));
+            assert!(!replay.evidence);
         }
         assert!(parse(&flags[..2]).is_err());
         assert!(parse(&flags[2..]).is_err());
+        assert!(parse(&["--canvas-screen-reader-evidence"]).is_err());
         assert!(parse(&[&flags[..], &["--canvas-event-script", "input.ron"]].concat()).is_err());
     }
 

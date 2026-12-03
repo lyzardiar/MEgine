@@ -59,9 +59,10 @@ pub fn attach_active_popover(
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
+        OpenMenu::CameraStack2D => return crate::inspector_camera_stack_2d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::ParticleCollisionLayers => return crate::inspector_particle_2d::collision::popup::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
-        OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies => {
+        OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies | OpenMenu::Composite2DPicker => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
         }
@@ -75,8 +76,13 @@ pub fn attach_active_popover(
         }
         OpenMenu::CanvasPicker if state.canvas_picker.as_deref() == Some(crate::inspector_camera_follow_2d::MENU) =>
             (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
+        OpenMenu::CanvasPicker if crate::rule_tile_variant::picker_open(state) => {
+            (state.canvas_picker.as_deref().unwrap_or(""), crate::rule_tile_variant::visible_entries(state, [win_w, win_h]))
+        }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
+            if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
+            if picker == crate::inspector_2d::text_overflow::PICK && !crate::inspector_2d::text_overflow::in_view(state) { return; }
             let anchor = if let Some(anchor) = crate::inspector_2d::inspector_ui_mask_actions::picker_anchor(state, picker) { anchor }
                 else if picker == "RuleSpecificPicker" { state.rule_tile.condition_target.as_ref().map_or(picker, |(_, _, anchor)| anchor) }
                 else if picker.starts_with("RigSourceMore_") { "Slot_RigSourceSprite" }
@@ -443,6 +449,7 @@ pub fn attach_active_popover(
         ),
     };
 
+    if anchor == crate::inspector_2d::text_overflow::PICK && entries.is_empty() { return; }
     let r = if anchor == "__CONTEXT__" {
         UiRect { x: state.context_pos[0], y: state.context_pos[1], width: 0.0, height: 0.0 }
     } else if anchor == "__ANCHOR__" {
@@ -483,6 +490,9 @@ fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> V
             "Rendering",
             vec![
                 item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
+                item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
+                    !state.is_playing && !state.is_paused && target.is_some_and(|entity| !state.locked_entities.contains(&entity.to_bits())
+                        && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
                 item("AddComp_DirLight", Some(ic::SUN), "Directional Light", ""),
                 item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),

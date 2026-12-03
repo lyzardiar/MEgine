@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CanvasBindingSlot, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneOp,
+use crate::{CanvasBindingSlot, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, RuntimeCanvasEntityBinding, SceneOp,
     TransactionBatch, TransactionLog, capture_prefab_subtree, capture_scene_subtree, instantiate_linked_prefab,
     save_prefab_subtree, scene_record_id};
 use crate::animation_2d::{AnimationPlayer2D, RuntimeAnimationTarget2D};
@@ -36,26 +36,34 @@ fn template() -> PrefabAsset {
         ui_scroll_rect: Some((viewport: Entity(200), content: Entity(200))),
         ui_input_field: Some((text_entity: Entity(200), placeholder_entity: Entity(200))),
         ui_slider: Some((fill_rect: Entity(200), handle_rect: Entity(200), target_graphic: Entity(200))),
+        ui_scrollbar: Some((handle_rect: Entity(200), scroll_rect: Entity(300))),
         ui_toggle: Some((group: Entity(200), graphic: Entity(200), target_graphic: Entity(200))),
         ui_dropdown: Some((caption_text: Entity(200), caption_image: Entity(200), target_graphic: Entity(200))),
         animation_player_2d: Some((bindings: [(slot: 3, target: Entity(200)), (slot: 5, target: Missing(1))])),
         scripts: [(slot_id: 3, script_path: "assets/test.js", fields: [(name: "target", value: EntityRef(Entity(200)))])],
     "#);
-    let child = record(200, "Child", "Some(100)", "rect_transform: Some(())");
-    PrefabAsset { schema_version: 2, name: "Template".into(), entities: vec![root, child] }
+    let child = record(200, "Child", "Some(100)", "rect_transform: Some(()), ui_image: Some(())");
+    let scroll = record(300, "Scroll Target", "Some(100)", "rect_transform: Some(()), ui_scroll_rect: Some((content: Entity(400)))");
+    let content = record(400, "Content", "Some(300)", "rect_transform: Some(())");
+    PrefabAsset { schema_version: 2, name: "Template".into(), entities: vec![root, child, scroll, content] }
 }
 
 fn source() -> PrefabSourceRef { PrefabSourceRef { guid: None, path: "assets/Template.prefab.ron".into() } }
 
-fn assert_bindings(world: &World, root: Entity, child: Entity) {
+fn assert_bindings(world: &World, entities: &[Entity]) {
+    let &[root, child, scroll, content] = entities else { panic!("unexpected template entities: {entities:?}") };
     let child_id = scene_record_id(world, child).unwrap();
     assert_eq!(world.get::<me_ecs::ParentEntity>(child).unwrap().0, root);
     assert_eq!(world.get::<crate::UiCanvas>(root).unwrap().camera_binding.target(), Some(child));
     for slot in CanvasBindingSlot::ALL {
+        let target = if slot == CanvasBindingSlot::ScrollbarScrollRect { scroll } else { child };
+        let stable_id = scene_record_id(world, target).unwrap();
         let binding = slot.binding(world, root).unwrap();
-        assert_eq!(binding.target(), Some(child), "{slot:?}");
-        assert_eq!(binding.status(world), crate::CanvasEntityBinding::Entity(child_id), "{slot:?}");
+        assert_eq!(binding, RuntimeCanvasEntityBinding::Entity { entity: target, stable_id }, "{slot:?}");
+        assert_eq!(binding.status(world), crate::CanvasEntityBinding::Entity(stable_id), "{slot:?}");
     }
+    assert_eq!(CanvasBindingSlot::ScrollbarHandle.resolve(world, root), Ok(child));
+    assert_eq!(CanvasBindingSlot::ScrollbarScrollRect.resolve(world, root), Ok(scroll));
     let follow = world.get::<me_render::CameraFollow2D>(root).unwrap();
     assert_eq!(follow.target, me_render::RuntimeEntityBinding::Entity { entity: child, stable_id: child_id });
     let animation = world.get::<AnimationPlayer2D>(root).unwrap();
@@ -64,7 +72,7 @@ fn assert_bindings(world: &World, root: Entity, child: Entity) {
     assert_eq!(world.get::<ScriptComponents>(root).unwrap().slots[0].fields[0].value,
         ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(child, child_id)));
     let root_id = scene_record_id(world, root).unwrap();
-    for (entity, source_id) in [(root, 100), (child, 200)] {
+    for (entity, source_id) in [(root, 100), (child, 200), (scroll, 300), (content, 400)] {
         let link = world.get::<PrefabInstanceNode>(entity).unwrap();
         assert_eq!((link.instance_root, link.instance_root_id, link.source_entity_id), (root, root_id, source_id));
     }
@@ -84,16 +92,17 @@ fn prefab_links_roundtrip_copy_and_restore_without_sources() {
     }] }).unwrap();
     let saved_ids: Vec<_> = a.iter().chain(&b).chain(&c).map(|&entity| scene_record_id(&world, entity).unwrap()).collect();
     let unique: std::collections::HashSet<_> = saved_ids.iter().copied().collect();
-    assert_eq!(unique.len(), 6);
+    assert_eq!(unique.len(), saved_ids.len());
     assert!(!unique.contains(&1));
-    for pair in [&a, &b, &c] { assert_bindings(&world, pair[0], pair[1]); }
+    for entities in [&a, &b, &c] { assert_bindings(&world, entities); }
     log.undo(&mut world).unwrap();
     log.redo(&mut world).unwrap();
 
     world.get_mut::<PrefabInstanceNode>(a[0]).unwrap().overridden_fields.extend(["name".into(), "active".into(), "name".into()]);
     let snapshot = capture_scene_snapshot(&mut world, "Linked");
     let restored = restore_scene_snapshot(&mut world, &snapshot);
-    assert_bindings(&world, restored[&a[0].to_bits()], restored[&a[1].to_bits()]);
+    let restored_instance: Vec<_> = a.iter().map(|entity| restored[&entity.to_bits()]).collect();
+    assert_bindings(&world, &restored_instance);
     let document = capture_scene_document(&mut world, "Linked");
     assert!(document.entities.iter().find(|r| r.name == "Ordinary").unwrap().prefab_link.is_none());
     assert!(world.get_entity(unrelated).is_err());
@@ -106,19 +115,22 @@ fn prefab_links_roundtrip_copy_and_restore_without_sources() {
     let materialized = load_scene_bin(&bin).unwrap();
     assert_eq!(authored, materialized);
     assert_eq!(authored, document);
-    assert_eq!(String::from_utf8_lossy(&before).matches("prefab_link:").count(), 6);
+    assert_eq!(String::from_utf8_lossy(&before).matches("prefab_link:").count(), saved_ids.len());
     assert_eq!(String::from_utf8_lossy(&before).matches("overridden_fields:").count(), 1);
     save_scene_ron(&ron, &authored).unwrap();
     assert_eq!(fs::read(&ron).unwrap(), before);
 
     let mut player_world = World::new();
     let ids = try_restore_scene_snapshot(&mut player_world, &materialized).unwrap();
-    for pair in saved_ids.chunks_exact(2) { assert_bindings(&player_world, ids[&pair[0]], ids[&pair[1]]); }
+    for instance in saved_ids.chunks_exact(a.len()) {
+        let entities: Vec<_> = instance.iter().map(|id| ids[id]).collect();
+        assert_bindings(&player_world, &entities);
+    }
     let root = player_world.get::<PrefabInstanceNode>(ids[&saved_ids[0]]).unwrap();
     assert_eq!(root.source_state, PrefabSourceState::MissingAsset);
     assert_eq!(root.overridden_fields.iter().map(String::as_str).collect::<Vec<_>>(), ["active", "name"]);
     assert_eq!(player_world.get::<LocalTransform>(ids[&saved_ids[0]]).unwrap().translation, [-1.0, 0.0, 0.0]);
-    assert_eq!(player_world.get::<LocalTransform>(ids[&saved_ids[2]]).unwrap().translation, [1.0, 0.0, 0.0]);
+    assert_eq!(player_world.get::<LocalTransform>(ids[&saved_ids[a.len()]]).unwrap().translation, [1.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -141,7 +153,7 @@ fn prefab_registry_tracks_four_states_and_rename_read_only() {
     assert_eq!(fs::read(&moved_meta).unwrap(), initial_meta);
 
     let mut world = World::new();
-    let pair = instantiate_linked_prefab(&mut world, &template(), requested.clone(), Vec3::Y).unwrap();
+    let entities = instantiate_linked_prefab(&mut world, &template(), requested.clone(), Vec3::Y).unwrap();
     let mut snapshot = capture_scene_document(&mut world, "Rename");
     registry.refresh_document_links(&mut snapshot);
     assert_eq!(snapshot.entities[0].prefab_link.as_ref().unwrap().source.path, "assets/Moved.prefab.ron");
@@ -149,9 +161,9 @@ fn prefab_registry_tracks_four_states_and_rename_read_only() {
         registry.reload(&dir.0).unwrap();
         registry.refresh_live_nodes(&mut world);
         assert_eq!(registry.get(&requested).unwrap().state, expected);
-        assert_eq!(world.get::<PrefabInstanceNode>(pair[0]).unwrap().source_state, expected);
-        assert_eq!(world.get::<PrefabInstanceNode>(pair[0]).unwrap().source, requested);
-        assert_bindings(&world, pair[0], pair[1]);
+        assert_eq!(world.get::<PrefabInstanceNode>(entities[0]).unwrap().source_state, expected);
+        assert_eq!(world.get::<PrefabInstanceNode>(entities[0]).unwrap().source, requested);
+        assert_bindings(&world, &entities);
     };
 
     fs::remove_file(&moved).unwrap();

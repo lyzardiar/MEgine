@@ -71,6 +71,9 @@ pub(crate) struct Report {
 pub(crate) trait FrozenCapture {
     fn report(&self) -> &Report;
     fn shared_report(&self) -> Option<&FrameCaptureReport> { None }
+    fn lod_plan(&self) -> Option<&me_render::LodViewPlan> { None }
+    fn lod_hud(&self) -> Option<crate::lod_viewport::LodHudContext> { None }
+    fn retains_sprite_bindings(&self) -> bool { false }
     fn resources_valid(&self, renderer: &SceneRenderer) -> bool;
     fn replay(&mut self, gpu: &GpuDevice, renderer: &mut SceneRenderer, overlay: &mut EditorOverlayRenderer, step: usize, options: PreviewOptions) -> Result<wgpu::TextureView, String>;
 }

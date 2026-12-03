@@ -99,7 +99,7 @@ impl Default for UiTextLinks {
 
 ### 1.3 场景持久化、本地化协作与旧文本兼容契约
 
-1. **归档字段与升版**：`EntityRecord` 末尾新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_text_links: Option<UiTextLinks>`。合入时将当前主线 `SCENE_SCHEMA_VERSION = N`（当前 `19` / `MSCENE19`）冻结至 `legacy/v{N}.rs` 并升至 `N + 1`；历史 `v2..=N` 场景无损升级为 `ui_text_links: None` 且 `rich_text: false`。
+1. **归档字段与升版**：`EntityRecord` 末尾新增 `#[serde(default, skip_serializing_if = "Option::is_none")] pub ui_text_links: Option<UiTextLinks>`。合流写入 `MSCENE36`，保留主线多边形 `MSCENE35` 与两种历史 `MSCENE34` 布局的读取能力。未写入链接字段的旧档升级为 `ui_text_links: None`、`rich_text: false`，已写入链接字段的历史文本链接档保持原值。
 2. **`UiInputField` 强制隔离**：绑定为 `UiInputField.text_entity` 或 `placeholder_entity` 的 `UiText` 节点，无论其 `rich_text` 字段为何值，运行时一律按纯字面量渲染与光标定位，**严禁**在输入框内触发链接捕获或吞吃选区拖拽。
 3. **本地化参数安全拼接顺序**：启用 [canvas-localization.md](file:///G:/work/github/MEgine/docs/designs/canvas-localization.md) 时，先完成 `{param}` 占位符替换得到完整字符串，再在 `rich_text == true` 下解析 `<link=...>`；动态玩家昵称拼入富文本前通过 `escapeRichText` 转义 `<`、`>`、`\`，防止伪造恶意链接标签。
 
@@ -238,7 +238,7 @@ stateDiagram-v2
 
 ## 4. 原创可测夹具、双分辨率真值与双端可失败断言
 
-### 4.1 确定性几何测试字体与场景夹具（`assets/canvas-text-links/`）
+### 4.1 确定性几何测试字体与场景夹具（`assets/canvas-text-inline-sprites/`）
 
 复用 [canvas-font-assets.md](file:///G:/work/github/MEgine/docs/designs/canvas-font-assets.md) 程序化实心矩形测试字体构造规程（配对 `.meta` 并通过 `npm run check:asset-meta`）：
 - **测试字体度量**：`units_per_em = 1000`，`ascender = 800`，`descender = -200`，`line_gap = 0`；ASCII 可见字符与空格推进宽固定 `0.50 em`（`font_size = 20.0` 时精确 `10.0 px`），CJK 表意文字与全角标点推进宽固定 `1.00 em`（`font_size = 20.0` 时精确 `20.0 px`）。
@@ -251,7 +251,7 @@ stateDiagram-v2
    - 第 1 行（`y ∈ [70, 100)`）：`lore_north` 折行尾分片 `(span=0, line=1)` `"警"`（**`rect = [40, 70, 20, 30]`**）+ 紧邻 `act_join` `(span=1, line=1)` `"参战"`（**`rect = [60, 70, 40, 30]`**）+ 紧邻 `act_skip` `(span=2, line=1)` `"略过"`（**`rect = [100, 70, 40, 30]`**）+ 行尾留白 `x ∈ [140, 240)`；底部留白 `y ∈ [100, 160)`。
 2. **`Txt_Rotated`**（中心锚点位于屏幕逻辑 `(480, 120)` 即根平面 `(-160, +240)`，`pivot = (0.5, 0.5)`，`size_delta = (200, 60)`，**`rotation_degrees = 30.0`**，`h_align = Center, v_align = Middle, rich_text = true`）：
    文案：`"<link=\"rot_portal\">星门跃迁</link>"`（局部顶向下链接盒精确为 **`x ∈ [-40, +40), y ∈ [-15, +15)`**）。
-3. **`Clip_Viewport` -> `Txt_Clipped`**（`RectMask2D` 逻辑裁剪窗 `[720, 40, 220, 60]` 即 `y ∈ [40, 100)`；子文本上移使第 0 行在 `[720, 55, 120, 30]`，第 1 行 `<link="clip_half">半裁边链</link>` 位于 **`y ∈ [85, 115)`**［上半 `15 px` `85..100` 可见、下半 `15 px` `100..115` 被裁］，第 2 行 `<link="clip_out">全裁外链</link>` 位于 `y ∈ [115, 145)` 全裁）。
+3. **`Clip_Viewport` -> `Txt_Clipped`**（`RectMask2D` 逻辑裁剪窗 `[720, 40, 220, 60]`，即 `y ∈ [40, 100)`）。子文本从 `y=48` 开始，第 0 行为 `[720, 48, 120, 30]`。第 1 行 `<link="clip_half">半裁边链</link>` 为 `[720, 78, 80, 30]`，`[78, 100)` 内有固定字形可见，`[100, 108)` 被裁。第 2 行 `<link="clip_out">全裁外链</link>` 为 `[720, 108, 80, 30]`，整行被裁。
 4. **`Txt_Volatile`**（逻辑框 `[40, 240, 240, 60]`，`rich_text = true`）：文案 `"<link=\"claim_once\">领取首通奖励</link>"`（`rect = [40, 240, 120, 30]`），用于验证按下后禁用、改词与失焦失效。
 5. **`Txt_LegacyLiteral` & `Txt_EscapedBroken`**：
    - `Txt_LegacyLiteral`（逻辑框 `[40, 340, 360, 60]`，省略 `rich_text` 字段验证默认 `false`，`raycast_target = true`）：`"<link=\"legacy_id\">旧版字面量</link>"`。
@@ -269,12 +269,14 @@ stateDiagram-v2
 | **LK-02 同行紧邻双链与半开边界** | 1) 点击 `(80, 85)` / `(60, 63.75)`<br/>2) 点击精确分界 `(100, 85)` / `(75, 63.75)`<br/>3) 在 `(80, 85)` 按下 -> 移至 `(120, 85)` 释放 | 1) `act_join` `[60, 100)`<br/>2) 半开边界 `x=100` 归属 `act_skip` `[100, 140)`<br/>3) `span 1 -> span 2` 跨链释放 | 1) `act_join (span=1, count=1)`<br/>2) `act_skip (span=2, count=1)`<br/>3) **`0` 次事件** | 若采用闭区间 `[60, 100]` 将导致双触发或错中 `act_join` 而失败 |
 | **LK-03 四类空白与纯文本点击** | 依次点击：行首纯文本 `(70, 55)`、第 1 行右侧空白 `(180, 85)`、末行下方空白 `(120, 130)` | 若误将 `lore_north` 两行合并为 `[40..240, 40..100]` 外包框，`(70, 55)` 与 `(180, 85)` 将误触发！ | **全部 `0` 次事件** | **外包框反证陷阱**：任何外包框合并实现必在 `(70, 55)` 与 `(180, 85)` 处失败 |
 | **LK-04 `+30°` 旋转命中与 AABB 陷阱** | 1) 点击旋转中心 `(480, 120)` / `(360, 90)`<br/>2) 点击旋转右翼 `(505.98, 105.00)` / `(379.49, 78.75)`<br/>3) 点击陷阱点 `(510.00, 132.00)` / `(382.50, 99.00)`<br/>4) 点击框内留白 `(490.65, 88.45)` / `(367.99, 66.34)` | 1) `local=(0, 0)` 命中<br/>2) `local=(+30, 0)` 命中<br/>3) `local=(+19.98, +25.39)`（越出 `[-15,+15)` 行高）<br/>4) `local=(+25, -22)` 框内留白 | 1) `rot_portal (count=1)`<br/>2) `rot_portal (count=2)`<br/>3) **`0` 次事件**<br/>4) **`0` 次事件** | **旋转反证陷阱**：未旋转 `[440..520, 105..135]` 屏幕框实现会在 `(510, 132)` 产生伪命中而失败 |
-| **LK-05 `RectMask2D` 半行可见与裁出拦截** | 1) 点击半裁行可见上半部 `(760, 92)` / `(570, 69)`<br/>2) 点击同字下半被裁处 `(760, 108)` / `(570, 81)`<br/>3) 点击全裁行 `(760, 125)` / `(570, 93.75)` | 1) `y=92 < 100`（`in_clip=true`）<br/>2) `y=108 >= 100`（`in_clip=false`）<br/>3) `y=125 >= 100`（`in_clip=false`） | 1) `clip_half (count=1)`<br/>2) **`0` 次事件**<br/>3) **`0` 次事件** | 验证半行不被提前整行剔除，且越过 `y=100` 裁剪线 `1 px` 后绝不响应点击 |
+| **LK-05 `RectMask2D` 半行可见与裁出拦截** | 1) 点击半裁行可见部 `(760, 96)` / `(570, 72)`<br/>2) 点击同一行裁出部 `(760, 101)` / `(570, 75.75)`<br/>3) 点击全裁行 `(760, 125)` / `(570, 93.75)` | 1) `y=96 < 100`（`in_clip=true`）<br/>2) `y=101 >= 100`（`in_clip=false`）<br/>3) `y=125 >= 100`（`in_clip=false`） | 1) `clip_half (count=1)`<br/>2) **`0` 次事件**<br/>3) **`0` 次事件** | `(750,96)` 取常态色，`(750,100)` 取底色。扫描裁剪线下方两个链接覆盖区域，验证无像素泄漏。 |
 | **LK-06 按下后禁用与“禁用再恢复”取消** | 在 `Txt_Volatile` `(100, 255)` `Press(Left)` -> 置 `interactable = false` -> 再置回 `interactable = true` -> 同点 `Release(Left)` | 按下期间触发 `I-4` 单向失效 | **`0` 次事件** | 精确记录 `1` 条 `CanvasLinkCancel { reason: Disabled }`，验证单向不可复活铁律 |
 | **LK-07 按下后文本改写防串号** | 在 `(100, 255)` `Press(Left)`（原 `claim_once`） -> 保持按住将文本改为 `"<link=\"wipe_all\">清空存档</link>"` -> 同点 `Release(Left)` | `link_id` 由 `"claim_once"` 变为 `"wipe_all"`，触发 `I-5` | **`0` 次事件**（严禁误触 `wipe_all`） | 精确记录 `1` 条 `CanvasLinkCancel { reason: LinkMutated }` |
 | **LK-08 按下后失焦与 `ScrollRect` 抢占** | 1) 按下后注入 `FocusLost` 再释放<br/>2) 在可滚容器内链接按下后垂直拖拽 `24 px` 触发滚动再释放 | 1) 触发 `I-8`<br/>2) 触发 `ScrollCapture` | **全部 `0` 次事件** | 分别记录 `Host` 与 `ScrollCapture` 取消事件 |
 | **LK-09 旧字面量 `rich_text: false` 兼容** | 点击 `Txt_LegacyLiteral` 内 `<link=` 标签字形处与 `"旧版字面量"` 中心 `(180, 355)` | `rich_text == false` 零链接区段 | **`0` 次事件** | 画面可见完整 `<link="legacy_id">` 字形，`0` 条诊断，重存 RON 零差异 |
 | **LK-10 转义与损坏标签隔离** | 在 `Txt_EscapedBroken` 依次点击转义区、空 ID 区与尾部 `"有效"` 链接区 | 仅尾部 `<link="ok">有效</link>` 生成唯一 `span=0` | 前两处 `0` 次，第 3 处触发 `ok (span=0, count=1)` | 精确产出 `1` 条 `EmptyLinkId` 诊断（转义区 `0` 诊断），局部坏标签不波及后续好链接 |
+
+LK-09 的保存门禁走 Editor `Save Scene` 命令。打开包含字面量标记、原有 `.meta`、注释及 CRLF 的旧场景后直接保存，逐字节对比两份原文件。通过 Editor 事务编辑文本，再保存、重开并核对值与场景标题。第二次直接保存核对场景与现有侧车再次保持字节一致。命令为 `cargo test --locked --offline -q -p me-editor --bin me-editor lk09_editor_save_preserves_legacy_ron_and_existing_sidecar -- --nocapture`。
 
 ---
 
@@ -286,14 +288,15 @@ stateDiagram-v2
    ```powershell
    python scripts/check-arch.py
    npm run check:asset-meta
-   cargo test --offline -p me-ui -p me-scene -p me-ui-bridge
+   cargo test --locked --offline -q -p me-ui-bridge --lib -- canvas_text_links_
    ```
-2. **批次合并双端无窗口验收命令（`--nographics`，覆盖 `1280×720` 与 `960×540`）**：
+2. **固定候选的双端无窗口共享回放**（`$editor`、`$player` 为同源候选程序）。每个入口运行 LK-01～10，覆盖 `1280×720` 与 `960×540`，输出 RON 事件与几何断言。固定字体场景的抓帧与像素采样另由批次按 §4.1 执行。
    ```powershell
    $outDir = "tmp/docs-artifacts/canvas-text-links"
    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-   cargo run --offline -p me-editor -- --nographics --verify-canvas-text-links "$outDir/editor-report.ron"
-   cargo run --offline -p me-player -- --project assets/canvas-text-links --scene scenes/LinkMatrix.mscene.ron --width 1280 --height 720 --event-script repros/links-720p.ron --headless-capture "$outDir/player-720p.png" > "$outDir/player-720p.log"
-   cargo run --offline -p me-player -- --project assets/canvas-text-links --scene scenes/LinkMatrix.mscene.ron --width 960 --height 540 --event-script repros/links-540p.ron --headless-capture "$outDir/player-540p.png" > "$outDir/player-540p.log"
+   & $editor --nographics --verify-canvas-text-links "$outDir/editor-report.ron"
+   & $player --nographics --verify-canvas-text-links "$outDir/player-report.ron"
    ```
    验收通过判据：Editor 与 Player 双端退出码均为 `0`，`LK-01..LK-10` 的 `Canvas link-click` 与 `Canvas link-cancel` 行序列双端逐行一致，祖先 `UiButton` 误触发计数为 `0`，双分辨率离屏 PNG 在链接常态／悬停／按压／裁剪采样点处与真值误差 `<= 2` LSB。
+
+3. **固定字体 Editor Game 定向探针**复用 Game 指针回放，采集 LK-01 的跨行状态色和 LK-05 的裁剪像素与点击。复跑命令见 [共用夹具](../../assets/canvas-text-inline-sprites/README.md)。

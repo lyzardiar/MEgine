@@ -5,14 +5,14 @@ use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
 #[cfg(test)]
 use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
-use crate::{UiMask, UiOutline, UiShadow};
+use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
 #[cfg(test)]
 use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
-use crate::{ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
+use crate::{AspectRatioFitter, ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
 pub use crate::{SerializedUiDropdown, SerializedUiNavigation, SerializedUiSlider, SerializedUiToggle, UiToggleGroup};
 use bevy_ecs::prelude::*;
@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{Collider2D, Collider3D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -38,6 +38,18 @@ pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 mod audio_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
+pub(crate) mod camera_stack;
+pub(crate) mod lod_group;
+pub(crate) mod composite_2d;
+pub use composite_2d::SerializedCompositeMember2D;
+#[cfg(test)]
+mod composite_archive_tests;
+pub use lod_group::{SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
+#[cfg(test)]
+mod lod_archive_tests;
+pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
+#[cfg(test)]
+mod camera_stack_tests;
 mod canvas_bindings;
 pub(crate) mod font;
 #[cfg(test)]
@@ -64,6 +76,8 @@ mod prefab_edit;
 pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
 mod sprite_skin_2d;
 #[cfg(test)]
+mod sprite_mask_tests;
+#[cfg(test)]
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
@@ -78,6 +92,10 @@ mod canvas_effects_tests;
 #[cfg(test)]
 mod canvas_mask_tests;
 #[cfg(test)]
+mod canvas_text_links_tests;
+#[cfg(test)]
+mod canvas_inline_sprites_tests;
+#[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::decode_scene_bin;
 pub use binary::{encode_scene_bin, load_scene_bin, save_scene_bin};
@@ -87,6 +105,10 @@ use binary::SCENE_BIN_MAGIC;
 mod control_tests;
 #[cfg(test)]
 mod standard_control_tests;
+#[cfg(test)]
+mod scrollbar_archive_tests;
+#[cfg(test)]
+mod aspect_ratio_archive_tests;
 mod scripts;
 mod lighting_2d;
 #[cfg(test)]
@@ -106,6 +128,8 @@ mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
 #[cfg(test)]
+mod polygon_collider_tests;
+#[cfg(test)]
 mod physics_3d_tests;
 #[cfg(test)]
 mod script_tests;
@@ -115,7 +139,7 @@ mod tests;
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
 use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
 pub use me_vfx::SerializedParticleSystem2D;
-pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteRenderer as SerializedSpriteRenderer};
+pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteMask2D as SerializedSpriteMask2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
 pub(crate) use tilemap::validate_tile_ref;
 use me_ecs::tilemap::{Grid2D, Tilemap};
@@ -127,7 +151,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 34;
+pub const SCENE_SCHEMA_VERSION: u32 = 44;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -307,6 +331,8 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_scroll_rect: Option<SerializedScrollRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_scrollbar: Option<crate::SerializedUiScrollbar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_input_field: Option<SerializedUiInputField>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_navigation: Option<SerializedUiNavigation>,
@@ -364,6 +390,22 @@ pub struct EntityRecord {
     pub prefab_link: Option<crate::SerializedPrefabLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_mask: Option<SerializedUiMask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_mask_2d: Option<SerializedSpriteMask2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text_links: Option<UiTextLinks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_stack_2d: Option<SerializedCameraStack2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aspect_ratio_fitter: Option<AspectRatioFitter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod_group: Option<SerializedLodGroup>,
+    #[serde(default, skip_serializing_if = "UiTextOverflow::omit", deserialize_with = "UiTextOverflow::deserialize_optional")]
+    pub ui_text_overflow: Option<UiTextOverflow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite_collider_2d: Option<CompositeCollider2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite_member_2d: Option<SerializedCompositeMember2D>,
 }
 
 #[derive(
@@ -437,11 +479,13 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
     if has_id_bindings || snapshot.physics_3d != PhysicsSettings3D::default()
-        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some())
+        || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
+            || record.sprite_mask_2d.is_some() || record.sprite.as_ref().is_some_and(|sprite| sprite.mask_interaction != me_render::SpriteMaskInteraction::None))
     {
         for record in &mut snapshot.entities {
             let entity = Entity::from_bits(record.stable_id);
@@ -459,7 +503,8 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
 
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, With<LocalTransform>>();
-    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of)).collect();
+    let live_parent = |parent| world.get::<LocalTransform>(parent).map(|_| id_of(world, parent));
+    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
@@ -473,10 +518,12 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
 pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query::<SceneRecordData>();
     let row = query.get(world, entity).ok()?;
-    Some(snapshot_record(world, row, &|_, entity| entity.to_bits()).1)
+    // Delete transactions retain the raw parent handle so Undo can rebind a removed hierarchy.
+    Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
 }
 
-fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64) -> ((u32, usize, u32), EntityRecord) {
+fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
+    parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
     let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;
     let key = sibling_sort_key(e, sibling, ordinal);
@@ -493,7 +540,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         active: sact.map(|a| a.0).unwrap_or(true),
         layer: slay.map(|l| l.0).unwrap_or(0),
         is_static: sstat.map(|s| s.0).unwrap_or(false),
-        parent_id: parent.map(|p| id_of(world, p.0)),
+        parent_id: parent.and_then(|p| parent_id_of(p.0)),
         sibling_index: key.0,
         translation: local.translation,
         rotation: local.rotation,
@@ -523,22 +570,25 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_text: text.cloned().map(font::normalize_ui_text_fonts),
+        ui_text_overflow: UiTextOverflow::canonical(world.get::<UiTextOverflow>(e).copied()),
         ui_shadow: world.get::<UiShadow>(e).copied(),
         ui_outline: world.get::<UiOutline>(e).copied(),
         ui_button: button.cloned(),
         rigid_body_2d: world.get::<RigidBody2D>(e).copied(),
-        collider_2d: world.get::<Collider2D>(e).copied(),
+        collider_2d: world.get::<Collider2D>(e).cloned(),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
         content_size_fitter: world.get::<ContentSizeFitter>(e).copied(),
+        aspect_ratio_fitter: world.get::<AspectRatioFitter>(e).copied(),
         grid_2d: world.get::<Grid2D>(e).copied().map(Into::into),
         tilemap: world.get::<Tilemap>(e).map(|map| SerializedTilemap {
             light_mode: world.get::<me_render::LightMode2D>(e).copied().unwrap_or_default(), ..map.into()
         }),
         ui_rect_mask_2d: mask.copied(),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
+        ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
         ui_navigation: world.get::<UiNavigation>(e).map(|nav| nav.map_bindings(control_binding)),
         scripts: Vec::new(),
@@ -562,6 +612,12 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         ui_mask: world.get::<UiMask>(e).copied(),
+        sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
+        ui_text_links: world.get::<UiTextLinks>(e).cloned(),
+        lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
+        composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
+        composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
+        camera_stack_2d: world.get::<me_render::CameraStack2D>(e).map(|stack| camera_stack::capture(world, stack, target_id)),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
@@ -635,7 +691,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);
@@ -662,8 +718,16 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
     map
 }
 
+/// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
+pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
+    let scene = scene_for_save(scene)?;
+    let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
+    let preserve_bytes = scene.entities.iter().any(|record| record.ui_text.is_some()) && upgrade::matches_existing_scene_ron(path, &text);
+    Ok((!preserve_bytes).then_some(text))
+}
+
 pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let text = ron::ser::to_string_pretty(scene_for_save(scene)?.as_ref(), ron::ser::PrettyConfig::default())?;
+    let Some(text) = prepare_scene_ron_save(path, scene)? else { return Ok(()) };
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }

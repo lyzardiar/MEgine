@@ -81,6 +81,8 @@ pub struct EditorState {
     pub(crate) physics_3d_ui: crate::inspector_components::physics_3d::Physics3dUi,
     pub(crate) tile_preview_clock: crate::tile_anim_scene_preview::EditorTilePreviewClock,
     pub(crate) physics_ui: crate::physics_2d::PhysicsUi,
+    pub(crate) composite_scene: crate::composite_scene::CompositeScene,
+    pub(crate) polygon_vertices: crate::polygon_vertices::PolygonVertexTool,
     pub(crate) scene_mask_clip: bool,
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
@@ -92,6 +94,7 @@ pub struct EditorState {
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
+    pub(crate) lod_views: crate::lod_viewport::LodViewportState,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
     pub handle_pivot: HandlePivot,
@@ -130,6 +133,8 @@ pub struct EditorState {
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
     pub(crate) canvas_picker_page: usize,
+    pub(crate) text_overflow_picker_owner: Option<Entity>,
+    pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
     pub(crate) standard_dropdown_page: Option<(Entity, usize)>,
     pub(crate) canvas_nav: crate::canvas_nav_actions::CanvasNavView,
     pub(crate) canvas_pick_modifiers: [bool; 2],
@@ -151,8 +156,11 @@ pub struct EditorState {
     pub(crate) rect_tool: bool,
     pub(crate) scene_lighting_2d: bool,
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
+    pub(crate) camera_stack: crate::inspector_camera_stack_2d::State,
+    pub(crate) lod_inspector: crate::inspector_lod_group::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
     pub(crate) lighting_gizmo: crate::lighting_2d_gizmos::State,
+    pub(crate) sprite_mask_samples: crate::canvas_preview::SpriteMaskAuthoringSamples,
     pub(crate) lighting_slider: Option<crate::lighting_2d_actions::SliderBefore2D>,
     pub(crate) lighting_number: Option<crate::lighting_2d_actions::NumberDrag>,
     pub(crate) lighting_poly_scroll: f32,
@@ -212,6 +220,7 @@ pub struct EditorState {
     pub numeric_draft: String,
     pub active_scene_name: String,
     pub active_scene_path: Option<std::path::PathBuf>,
+    pub(crate) opened_scene_title: Option<(std::path::PathBuf, String)>,
 
     pub hovered: String,
     pub hier_scroll: f32,
@@ -327,6 +336,8 @@ impl EditorState {
             physics_3d_ui: Default::default(),
             tile_preview_clock: Default::default(),
             physics_ui: Default::default(),
+            composite_scene: Default::default(),
+            polygon_vertices: Default::default(),
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
@@ -337,6 +348,7 @@ impl EditorState {
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
             selected: None,
+            lod_views: Default::default(),
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,
             handle_pivot: HandlePivot::Pivot,
@@ -374,6 +386,8 @@ impl EditorState {
             nested_submenu_id: None,
             canvas_picker: None,
             canvas_picker_page: 0,
+            text_overflow_picker_owner: None,
+            inline_sprite_inspector: Default::default(),
             standard_dropdown_page: None,
             canvas_nav: Default::default(),
             canvas_pick_modifiers: [false; 2],
@@ -396,7 +410,10 @@ impl EditorState {
             rect_tool: false,
             scene_lighting_2d: true,
             camera_follow: Default::default(),
+            camera_stack: Default::default(),
+            lod_inspector: Default::default(),
             camera_follow_gizmo: Default::default(),
+            sprite_mask_samples: Default::default(),
             lighting_gizmo: Default::default(),
             lighting_slider: None,
             lighting_number: None,
@@ -454,6 +471,7 @@ impl EditorState {
             numeric_draft: String::new(),
             active_scene_name: "Main.mscene.ron".into(),
             active_scene_path: None,
+            opened_scene_title: None,
             hovered: String::new(),
             hier_scroll: 0.0,
             assets_scroll: 0.0,
@@ -618,6 +636,9 @@ impl EditorState {
 
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        crate::inspector_standard_control_actions::close_scrollbar_picker(self);
+        crate::canvas_layout_actions::aspect::close_picker(self);
+        crate::inspector_2d::text_overflow::close_picker(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
@@ -626,11 +647,14 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         self.open_menu = OpenMenu::None;
+        self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
+        self.physics_ui.dismiss_composite_picker();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
         self.camera_follow.picker = None;
+        crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }

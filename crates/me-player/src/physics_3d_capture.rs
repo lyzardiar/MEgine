@@ -1,7 +1,7 @@
 //! Player proof capture routed before normal option parsing by the application entry point.
 
 #[path = "../../me-editor/src/headless_physics_3d/evidence.rs"]
-mod evidence;
+pub(crate) mod evidence;
 
 use crate::{canvas::PlayerCanvas, presentation::{HEADLESS_FORMAT, Presentation}};
 use evidence::{BASELINE_FRAMES, DIMENSIONS, FixedStepHost, MUTATED_FRAMES, Result, SCENE, checkpoint_name, output_directory, require, write_json};

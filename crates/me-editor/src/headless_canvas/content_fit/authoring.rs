@@ -336,8 +336,7 @@ fn item_activation(editor: &mut Verification) -> [bool; 4] {
     })
 }
 
-pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult {
-    attach_conflict(editor);
+pub(in crate::headless_canvas) fn set_narrow_inspector(editor: &mut Verification) {
     editor.dimensions = [880, 640];
     editor.state.apply_layout(EditorLayout::Default);
     let body = node(&editor.tree(), "InspectorBody").computed_rect;
@@ -351,6 +350,13 @@ pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult
     let tree = editor.tree();
     let body = node(&tree, "InspectorBody").computed_rect;
     assert!((200. ..= 201.).contains(&body.width), "Inspector width {}", body.width);
+}
+
+pub(super) fn narrow_reopen(editor: &mut Verification, _: &Path) -> VerifyResult {
+    attach_conflict(editor);
+    set_narrow_inspector(editor);
+    let tree = editor.tree();
+    let body = node(&tree, "InspectorBody").computed_rect;
     println!("F11 Inspector width {}px at 880x640", body.width);
     for id in ["FitterHorizPickBtn", "FitterVertPickBtn"] {
         let caption = node(&tree, &format!("{id}::caption")).computed_rect;

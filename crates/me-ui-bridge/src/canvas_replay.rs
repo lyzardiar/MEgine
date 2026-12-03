@@ -41,6 +41,7 @@ pub enum ImeEvent {
 #[derive(Deserialize)]
 enum ScriptEvent {
     Resize(u32, u32),
+    Dpi(f32),
     Move(f32, f32),
     Press(f32, f32),
     Release(f32, f32),
@@ -101,6 +102,8 @@ impl ScriptEvent {
     fn append_to(self, frame: &mut CanvasA11yReplayFrame, a11y: bool) -> Result<(), &'static str> {
         let event = match self {
             Self::Resize(width, height) => CanvasEvent::Resize(width, height),
+            Self::Dpi(scale) if scale.is_finite() && scale > 0.0 => CanvasEvent::Dpi(scale),
+            Self::Dpi(_) => return Err("requires a finite positive DPI scale"),
             Self::Move(x, y) => CanvasEvent::Pointer(PointerAction::Move, Some(finite_pair(x, y)?)),
             Self::Press(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), true),
             Self::Release(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), false),

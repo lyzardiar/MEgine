@@ -1,6 +1,6 @@
 use super::{conflict, recovery_error};
 use crate::catalog::Store;
-use me_project::{DirectoryFileId, ProjectError, Result, directory_file_id, open_plain_file, pin_plain_directory, same_absolute_path};
+use me_project::{DirectoryFileId, ProjectError, Result, directory_file_id, open_plain_file, pin_plain_directory, rename_exclusive, same_absolute_path};
 use me_project::cache_paths::{is_reparse_or_symlink, to_verbatim_fs_path, valid_tx_id};
 use std::{fs::{self, File, Metadata}, io::{self, Read}, path::{Path, PathBuf}};
 
@@ -134,8 +134,33 @@ pub(super) fn checked_remove(path: &Path, id: DirectoryFileId) -> Result<()> {
             if meta.is_dir() { pending.push(path); }
         }
     }
-    if optional_id(path)? != Some(id) { return Err(recovery_error(path, "directory identity changed before cleanup")); }
-    fs::remove_dir_all(path).map_err(|err| recovery_error(path, err))
+    mutate_owned_directory(path, id, |path| fs::remove_dir_all(path)).map_err(|err| recovery_error(path, err))
+}
+
+pub(super) fn publish_directory(stage: &Path, target: &Path, id: DirectoryFileId) -> Result<()> {
+    mutate_owned_directory(stage, id, |stage| rename_exclusive(stage, target))
+        .map_err(|err| ProjectError::at("EngineInstallPublishFailed", target, err))
+}
+
+fn mutate_owned_directory(path: &Path, id: DirectoryFileId, mut operation: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut attempt = || {
+        if directory_file_id(path)? != id { return Err(io::Error::other("transaction directory identity changed")); }
+        operation(path)
+    };
+    #[cfg(windows)]
+    {
+        use std::{thread, time::Duration};
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+        // Windows may briefly retain an executable image or a scanner handle after the probe exits.
+        // Keep the operation lock and recheck ownership before every retry.
+        for _ in 0..10 {
+            match attempt() {
+                Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)) => thread::sleep(Duration::from_millis(25)),
+                result => return result,
+            }
+        }
+    }
+    attempt()
 }
 
 pub(super) fn assert_under_managed_root_is_registered(store: &Store, root: &Path, registered: bool) -> Result<()> {

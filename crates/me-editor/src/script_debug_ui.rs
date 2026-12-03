@@ -9,15 +9,16 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use console::{build_stack_rows, detail_actions, jump_command, paused_wheel, stack_count};
+pub(crate) use console::{build_stack_rows, detail_actions, jump_command, jump_command_with, paused_wheel, stack_count};
+pub(crate) use dap::BridgeTiming;
 pub(crate) use native::{keep_alive, with_pause_callback};
 pub(crate) use native::{NativePauseFrame, route_window_event};
-pub(crate) use navigation::open_source;
+pub(crate) use navigation::{open_source, open_source_with};
 pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, inspector_lock, paused_height, play_badge, status_hover};
 
 use crate::{state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};
 use me_script::{ScriptReloadGate, ScriptReloadWatch, ScriptSessionOptions, SourceLocation};
-use std::{cell::Cell, io, path::Path, rc::Rc};
+use std::{cell::Cell, io, path::Path, rc::Rc, sync::mpsc};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
@@ -60,6 +61,7 @@ pub(crate) trait DebugService {
     fn detach(&self) {}
     fn take_disconnect(&self) -> Option<Disconnect> { None }
     fn last_hit(&self) -> Option<dap::HitClock> { None }
+    fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> { None }
 }
 
 pub(crate) enum Disconnect { Requested, Lost }
@@ -119,6 +121,7 @@ impl ScriptDebugUiState {
     pub(crate) fn port(&self) -> Option<u16> { self.service.as_ref().map(|service| service.port()) }
 
     pub(crate) fn last_hit(&self) -> Option<dap::HitClock> { self.service.as_ref()?.last_hit() }
+    pub(crate) fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> { self.service.as_ref()?.measure_bridge_latency() }
 
     pub(crate) fn enable_native_controls(&mut self) { self.native = cfg!(windows); }
 

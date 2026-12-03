@@ -70,6 +70,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         camera_pos: cam_pos,
         clip_pixels: None,
         physics_outlines: crate::inspector_components::physics_3d::scene_outlines(app, state),
+        lod_reference: None,
     }
 }
 
@@ -124,6 +125,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
             }
         }
         scene.camera = state.build_scene_camera(aspect);
+        scene.active_camera = None;
         if state.scene_is_2d {
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
             scene.camera.clear_color = [0.15, 0.16, 0.18, 1.0];
@@ -190,7 +192,9 @@ pub(crate) fn collect_active_views(
     }
 
     let s0 = vp0.map(|s| {
-        let [w, h] = viewport_dimensions(&app.world, [s.rect.width, s.rect.height]);
+        let size = [s.rect.width, s.rect.height];
+        let target = viewport_dimensions(&app.world, size);
+        let [w, h] = [0, 1].map(|axis| if size[axis].is_finite() && size[axis] >= 1.0 { target[axis] } else { 0 });
         (build_viewport_scene(app, state, true, s.rect.width / s.rect.height.max(1.0)), w, h)
     });
     let s1 = vp1.map(|s| {

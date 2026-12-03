@@ -4,6 +4,8 @@ mod colliders2d;
 mod colliders3d;
 mod components2d;
 mod components3d;
+mod composite2d;
+mod composite2d_geometry;
 mod events2d;
 mod events3d;
 pub mod joint_binding;
@@ -13,6 +15,7 @@ pub mod joints3d;
 pub mod joints3d_math;
 mod joints3d_sync;
 pub mod one_way2d;
+pub mod polygon2d;
 mod queries2d;
 mod queries2d_sweep;
 mod queries3d;
@@ -34,6 +37,7 @@ mod physics_3d_tests;
 
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, SceneLayer};
 pub use components3d::{BodyKind, Collider3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
+pub use composite2d::{CompositeCollider2D, CompositeMember2D};
 pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
 pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
@@ -53,6 +57,9 @@ pub use tilemap_contract::{
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
 pub use transforms3d::{EffectiveCollider3D, effective_collider_3d};
 pub use world2d::{ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
+pub use world2d::{PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};
+pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
+pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
 pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};

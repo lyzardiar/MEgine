@@ -17,7 +17,75 @@ pub struct CaptureStats {
     pub frame_2d: Frame2dStats,
 }
 
+impl crate::CameraStackMember2D {
+    pub fn extracted_camera(&self) -> crate::ExtractedCamera { self.camera }
+}
+
+impl crate::CameraStackFrameStats2D {
+    /// Aggregate submission counters for callers that expose a single Game frame total.
+    pub fn frame_2d(&self) -> Frame2dStats {
+        let mut total = Frame2dStats::default();
+        let add_quads = |total: &mut me_gpu::OrderedQuadStats, stats: me_gpu::OrderedQuadStats| {
+            total.quads += stats.quads;
+            total.batches += stats.batches;
+        };
+        let add_effects = |total: &mut me_gpu::CanvasEffectStats, stats: me_gpu::CanvasEffectStats| {
+            total.coverage_samples += stats.coverage_samples;
+            total.temporary_bytes = total.temporary_bytes.max(stats.temporary_bytes);
+            total.coverage_hosts += stats.coverage_hosts;
+            total.empty_hosts += stats.empty_hosts;
+            total.budget_bypassed_hosts += stats.budget_bypassed_hosts;
+            total.color_layers += stats.color_layers;
+            total.passes += stats.passes;
+        };
+        for member in &self.members {
+            let frame = member.world;
+            add_quads(&mut total.world, frame.world);
+            total.tilemap.visible_chunks += frame.tilemap.visible_chunks;
+            total.tilemap.culled_chunks += frame.tilemap.culled_chunks;
+            total.tilemap.uploaded_chunks += frame.tilemap.uploaded_chunks;
+            total.tilemap.quads += frame.tilemap.quads;
+            total.tilemap.batches += frame.tilemap.batches;
+            total.tilemap.sampling.source += frame.tilemap.sampling.source;
+            total.tilemap.sampling.atlas += frame.tilemap.sampling.atlas;
+            total.tilemap.sampling.source_fallback += frame.tilemap.sampling.source_fallback;
+            total.tilemap.sampling.missing += frame.tilemap.sampling.missing;
+            total.lighting.active_lights += frame.lighting.active_lights;
+            total.lighting.lightmap_slices += frame.lighting.lightmap_slices;
+            total.lighting.lightmap_stride = total.lighting.lightmap_stride.max(frame.lighting.lightmap_stride);
+            total.lighting.matched_layers |= frame.lighting.matched_layers;
+            total.lighting.preview = frame.lighting.preview;
+            add_quads(&mut total.overlay, frame.overlay);
+            add_effects(&mut total.canvas_effects, frame.canvas_effects);
+            for canvas in [member.world_canvas, member.camera_canvas] {
+                add_quads(&mut total.overlay, canvas.draws);
+                add_effects(&mut total.canvas_effects, canvas.effects);
+            }
+        }
+        add_quads(&mut total.overlay, self.overlay.draws);
+        add_effects(&mut total.canvas_effects, self.overlay.effects);
+        total
+    }
+}
+
 impl SceneRenderer {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_headless_camera_stack_2d(&mut self, input: crate::CameraStackDrawInput2D<'_>) -> Result<(Vec<u8>, CaptureStats), String> {
+        let plan_target = input.plan.target();
+        let [width, height] = plan_target.size;
+        let target = OffscreenCaptureTarget::try_new(&self.gpu, width, height).map_err(|error| error.to_string())?;
+        let depth = plan_target.has_depth.then(|| self.gpu.device.create_texture(&me_gpu::wgpu::TextureDescriptor {
+            label: Some("camera stack capture depth"), size: me_gpu::wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: me_gpu::wgpu::TextureDimension::D2,
+            format: me_gpu::wgpu::TextureFormat::Depth32Float, usage: me_gpu::wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
+        }).create_view(&Default::default()));
+        let stats = self.render_camera_stack_2d(input, FrameTarget { color: &target.view, depth: depth.as_ref(), size: plan_target.size, format: target.format })
+            .map_err(|error| error.to_string())?;
+        let rgba = target.readback_rgba8(&self.gpu).map_err(|error| error.to_string())?;
+        let stats = summarize(&rgba, plan_target.size, input.scene.draws.len(), stats.frame_2d());
+        Ok((rgba, stats))
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn render_headless_capture(&mut self, scene: &ExtractedScene, width: u32, height: u32) -> Result<(Vec<u8>, CaptureStats), GpuError> {
         self.render_headless_capture_with_canvas(scene, width, height, CanvasOverlay::default())

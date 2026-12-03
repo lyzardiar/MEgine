@@ -64,6 +64,7 @@ fn actual_v8_archives_keep_sprite_and_layout_and_only_upgrade_on_explicit_save()
         enabled: false, sprite_guid: Some(AssetGuid::from_bytes([23; 16])), sprite_path: "assets/Frozen/Sprite.png".into(),
         sprite_slice_id: 37, draw_mode: SpriteDrawMode::Tiled, size: Some([4.0, 6.0]), color: [0.25, 0.5, 0.75, 0.875],
         flip_x: true, flip_y: true, sorting_layer: "Foreground".into(), order_in_layer: -23, light_mode: LightMode2D::Lit, normal_scale: 1.0,
+        mask_interaction: Default::default(),
     };
     assert_eq!(child.sprite.as_ref(), Some(&expected));
     let mut world = World::new();

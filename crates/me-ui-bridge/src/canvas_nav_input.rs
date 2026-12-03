@@ -3,6 +3,7 @@
 use crate::canvas_focus::{self, FocusMove};
 use crate::canvas_dropdown::DropdownNav;
 use crate::canvas_slider::{SliderNavInput, slider_nav};
+use crate::canvas_scrollbar_input::{CanvasScrollbarChangeSource, actionable_status, direction_step};
 use crate::canvas_toggle::ToggleActivation;
 use crate::{CanvasClick, CanvasFocusDiagnostic, CanvasFocusState, CanvasImeEvent, CanvasKeySample, CanvasRuntime, CanvasTextResult};
 use bevy_ecs::prelude::*;
@@ -238,7 +239,9 @@ impl CanvasRuntime {
     fn route_nav_frame(&mut self, world: &mut World, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], pointer_clicked: bool, output: &mut CanvasNavOutput) {
         let cancel = input.cancel_source(pads);
         let script_canvas = if self.standard.playing {
-            self.frame().roots.iter().rev().find_map(|root| {
+            let stacked = self.frame().screen.as_ref().is_some_and(|plan| plan.stacked);
+            let focused_root = self.focused_entity().and_then(|entity| self.frame().node(entity)).map(|node| node.canvas);
+            self.frame().roots.iter().rev().filter(|root| !stacked || focused_root == Some(root.entity)).find_map(|root| {
                 world.get::<ScriptCanvasState>(root.entity).filter(|state| state.input_enabled).map(|state| (root.entity, state.modal.is_some()))
             })
         } else { None };
@@ -328,6 +331,25 @@ impl CanvasRuntime {
             self.refresh_after_nav_callback(world, false);
             self.inputs.refresh(&self.frame, world);
             return;
+        }
+        if !editing && self.standard.playing && let Some(entity) = self.focused_entity()
+            && canvas_focus::focusable(self.frame(), world, entity)
+            && let Some(status) = actionable_status(self.frame(), world, entity)
+        {
+            let adjustment = match movement {
+                Some(FocusMove::Direction(direction)) => direction_step(status.axis, direction).map(|step| {
+                    let keyboard = DIRECTIONS.iter().any(|&(key, _, nav)| nav == NavMove::from(direction) && input.key_active(key));
+                    let source = if keyboard { CanvasScrollbarChangeSource::Keyboard } else { CanvasScrollbarChangeSource::Gamepad };
+                    (status.progress + step, source)
+                }),
+                Some(FocusMove::Tab { .. }) => None,
+                None => consume_home_end(input, &mut output.consumption)
+                    .map(|home| (if home { 0.0 } else { 1.0 }, CanvasScrollbarChangeSource::Keyboard)),
+            };
+            if let Some((progress, source)) = adjustment {
+                output.layout_changed |= self.set_scrollbar_progress(world, entity, progress, source);
+                return;
+            }
         }
         if !editing && self.standard.playing && let Some(entity) = self.focused_entity()
             && world.get::<UiSlider>(entity).is_some() && canvas_focus::focusable(self.frame(), world, entity)
@@ -473,7 +495,7 @@ impl CanvasRuntime {
 
     pub(crate) fn refresh_after_nav_callback(&mut self, world: &mut World, changed: bool) {
         let Some(view) = self.frame().view() else { return; };
-        if changed { self.layout_frame(world, view); } else { self.sync_focus(world, view); }
+        if changed { self.relayout(world, view); } else { self.sync_focus(world, view); }
     }
 
     fn consume_composing(&mut self, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], consumed: &mut CanvasNavConsumption) {

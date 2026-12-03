@@ -203,11 +203,10 @@ fn frame_debug_graph_sg05_maps_real_passes_and_preserves_snapshot_on_truncation(
         adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
         gpu_timing_mode: timing.mode(), total_gpu_time_ms: None, total_cpu_encode_us: 0.0,
         culled_graph_passes: 0, timestamp_pool_exhausted: false, submits: Vec::new(), passes: Vec::new(), events: Vec::new(),
-        render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new(),
+        lod_view: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new(),
     };
     let mut graphs = Vec::new();
-    let mut trace = FrameTrace { run: CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs },
-        cursor: DrawTruncateCursor::default(), pass_started: None, projection: Mat4::IDENTITY };
+    let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::default(), Mat4::IDENTITY);
     encode_sg05(&gpu, &view, &pipeline, Some(&mut trace), &probe);
     assert_eq!(probe.load(Ordering::Relaxed), 1);
     let durations = timing.finish(&gpu).unwrap();
@@ -237,8 +236,7 @@ fn frame_debug_graph_sg05_maps_real_passes_and_preserves_snapshot_on_truncation(
     let frozen = report.render_graph.clone();
     let mut preview = FrameDebugPreview::new(&gpu, SIZE);
     for step in [0, 2] {
-        let mut replay = FrameTrace { run: CaptureRun::Replay { step, options: Default::default(), preview: &mut preview },
-            cursor: DrawTruncateCursor::through(step), pass_started: None, projection: Mat4::IDENTITY };
+        let mut replay = FrameTrace::new(CaptureRun::Replay { step, options: Default::default(), preview: &mut preview }, DrawTruncateCursor::through(step), Mat4::IDENTITY);
         encode_sg05(&gpu, &view, &pipeline, Some(&mut replay), &probe);
         assert_eq!(replay.cursor.next_event(), step + 1);
         assert_eq!(preview.attachment(), Some(InspectAttachmentKind::Color0));

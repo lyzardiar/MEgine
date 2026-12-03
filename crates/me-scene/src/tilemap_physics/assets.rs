@@ -1,4 +1,4 @@
-use me_asset::{AssetMeta, RuleTileAsset, SpriteAssetIndex, TileAssetIndex, TileCollision};
+use me_asset::{AssetMeta, NeighborCondition, ResolvedTileAsset, RuleTileAsset, RuleSymmetry, SpriteAssetIndex, TileAssetIndex, TileCollision};
 use me_base::AssetGuid;
 use me_ecs::tilemap::{CellCoord, TileRef};
 use me_render::tile_assets::{RuleSpriteValidation, RuleTileGroups, match_rule_tile};
@@ -12,8 +12,34 @@ use web_time::Instant;
 
 #[derive(PartialEq)]
 struct RuleCollision {
-    asset: RuleTileAsset,
+    default_collision: TileCollision,
+    rules: Vec<CollisionRule>,
     valid_outputs: HashSet<Option<u32>>,
+}
+
+#[derive(PartialEq)]
+struct CollisionRule {
+    id: u32,
+    neighbors: [NeighborCondition; 8],
+    symmetry: RuleSymmetry,
+    collision: TileCollision,
+}
+
+impl RuleCollision {
+    fn new(asset: &RuleTileAsset, valid_outputs: HashSet<Option<u32>>) -> Self {
+        // The matcher still uses the original rules. This projection only decides when to rerun it.
+        let rules = asset.rules.iter().filter(|rule| rule.enabled).map(|rule| CollisionRule {
+            id: rule.id,
+            neighbors: std::array::from_fn(|index| match &rule.neighbors[index] {
+                NeighborCondition::Specific { guid, .. } => NeighborCondition::Specific { guid: *guid, path: String::new() },
+                NeighborCondition::MatchGroup(group) => NeighborCondition::MatchGroup(group.trim().to_owned()),
+                condition => condition.clone(),
+            }),
+            symmetry: rule.symmetry,
+            collision: rule.collision_override.unwrap_or(asset.default_collision),
+        }).collect();
+        Self { default_collision: asset.default_collision, rules, valid_outputs }
+    }
 }
 
 #[derive(Default)]
@@ -26,22 +52,16 @@ pub(super) struct CollisionAssets {
     last_poll: Option<Instant>,
 }
 
-#[derive(Default)]
-pub(super) struct AssetChanges {
-    pub(super) tiles: HashSet<AssetGuid>,
-    pub(super) groups: HashSet<AssetGuid>,
-}
-
 impl CollisionAssets {
-    pub(super) fn refresh(&mut self, project: Option<&Path>, dirty: bool) -> AssetChanges {
-        let Some(project) = project else { return AssetChanges::default() };
+    pub(super) fn refresh(&mut self, project: Option<&Path>, dirty: bool) -> HashSet<AssetGuid> {
+        let Some(project) = project else { return HashSet::new() };
         let now = Instant::now();
         if !dirty && self.last_poll.is_some_and(|last| now - last < Duration::from_millis(250)) {
-            return AssetChanges::default();
+            return HashSet::new();
         }
         self.last_poll = Some(now);
         if !dirty && !self.watched.iter().any(|(path, previous)| stamp(path) != *previous) {
-            return AssetChanges::default();
+            return HashSet::new();
         }
         let index = match TileAssetIndex::scan(project) {
             Ok(index) => Some(index),
@@ -52,8 +72,7 @@ impl CollisionAssets {
         };
         let solids: HashSet<_> = index.iter().flat_map(TileAssetIndex::iter)
             .filter(|source| source.asset.collision == TileCollision::SolidCell).map(|source| source.meta.guid).collect();
-        let mut changed = AssetChanges { tiles: self.solids.symmetric_difference(&solids).copied().collect(), ..Default::default() };
-        let mut groups = RuleTileGroups::new();
+        let groups = index.as_ref().map_or_else(RuleTileGroups::new, RuleTileGroups::from_index);
         let mut rules = HashMap::new();
         let mut watched = HashSet::new();
         let mut sources = index.iter().flat_map(TileAssetIndex::iter_rule_tiles).peekable();
@@ -62,8 +81,6 @@ impl CollisionAssets {
         for source in sources {
             let guid = source.meta.guid;
             watched.insert(source.path.clone());
-            let group = source.asset.match_group();
-            if !group.is_empty() { groups.insert(guid, group.to_owned()); }
             let valid_outputs = source.asset.sprite_dependencies().filter_map(|output| {
                 if !output.sprite_path.is_empty() { watched.insert(project.join(output.sprite_path)); }
                 let sprites = sprites.as_ref()?;
@@ -72,11 +89,22 @@ impl CollisionAssets {
                 }
                 validation.validate(output, sprites).ok().map(|_| output.rule_id)
             }).collect();
-            rules.insert(guid, RuleCollision { asset: source.asset.clone(), valid_outputs });
+            rules.insert(guid, RuleCollision::new(&source.asset, valid_outputs));
         }
-        changed.tiles.extend(self.rules.keys().chain(rules.keys()).filter(|guid| self.rules.get(guid) != rules.get(guid)).copied());
-        changed.groups.extend(self.groups.keys().chain(groups.keys()).filter(|guid| self.groups.get(guid) != groups.get(guid)).copied());
-        // Keep watching a temporarily missing rule or moved Sprite until it reappears.
+        let changed_rules: HashSet<_> = self.rules.keys().chain(rules.keys()).filter(|guid| self.rules.get(guid) != rules.get(guid)).copied().collect();
+        let mut changed: HashSet<_> = self.solids.symmetric_difference(&solids).copied().collect();
+        if let Some(index) = &index {
+            for source in index.iter_rule_tile_variants() {
+                watched.insert(source.path.clone());
+                if !source.asset.base.path.is_empty() { watched.insert(project.join(&source.asset.base.path)); }
+                let guid = source.meta.guid;
+                let family = groups.family(guid);
+                if changed_rules.contains(&family) { changed.insert(guid); }
+            }
+        }
+        changed.extend(changed_rules);
+        changed.extend(self.groups.changed_guids(&groups));
+        // Keep watching temporarily missing assets and old paths until their references recover.
         self.watched.retain(|path, _| path.starts_with(project));
         for path in watched.into_iter().flat_map(|path| [AssetMeta::sidecar_path(&path), path]) {
             self.watched.entry(path).or_default();
@@ -90,14 +118,14 @@ impl CollisionAssets {
     }
 
     pub(super) fn solid_at(&self, tile: &TileRef, cell: CellCoord, neighbors: impl FnMut(CellCoord) -> Option<AssetGuid>) -> bool {
-        if let Some(rule) = self.rules.get(&tile.tile_guid)
-            && self.index.as_ref().is_some_and(|index| index.resolve_rule_tile(tile.tile_guid, &tile.tile_path).is_ok())
-        {
-            let matched = match_rule_tile(&rule.asset, tile.tile_guid, cell, neighbors, &self.groups);
-            return matched.collision == TileCollision::SolidCell && rule.valid_outputs.contains(&matched.rule_id);
-        }
-        self.solids.contains(&tile.tile_guid)
-            && self.index.as_ref().is_some_and(|index| index.resolve(tile.tile_guid, &tile.tile_path).is_ok())
+        let Some(resolved) = self.index.as_ref().and_then(|index| index.resolve_tile(tile.tile_guid, &tile.tile_path).ok()) else { return false };
+        let base = match resolved {
+            ResolvedTileAsset::Static(tile) => return tile.source.asset.collision == TileCollision::SolidCell,
+            ResolvedTileAsset::Rule(tile) => tile.source,
+            ResolvedTileAsset::Variant(tile) => tile.base.source,
+        };
+        let matched = match_rule_tile(&base.asset, tile.tile_guid, cell, neighbors, &self.groups);
+        matched.collision == TileCollision::SolidCell && self.rules[&base.meta.guid].valid_outputs.contains(&matched.rule_id)
     }
 }
 

@@ -1,14 +1,14 @@
 use bevy_ecs::prelude::*;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
-use me_render::SpriteRenderer;
+use me_render::{CameraStack2D, SpriteMask2D, SpriteRenderer};
 use me_vfx::ParticleSystem2D;
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool);
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>);
-type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool);
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>);
+type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Added<CameraStack2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
@@ -38,8 +38,8 @@ pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, particle, body, collider, collider_2d, tilemap_collider, listener): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || particle || body || collider || collider_2d || tilemap_collider || listener)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
@@ -90,6 +90,27 @@ mod tests {
     use me_app::{App, PhysicsFixedUpdate, Stage};
     use me_ecs::WorldTransform;
     use me_vfx::{ParticleRuntime2D, initialize_particle_simulation_2d};
+
+    #[test]
+    fn camera_stack_bases_get_scene_preorder_on_add_and_reorder() {
+        let mut app = App::new();
+        app.add_plugin(crate::ScenePlugin);
+        let root = app.world.spawn((LocalTransform::IDENTITY, SiblingIndex(0))).id();
+        let other = app.world.spawn((LocalTransform::IDENTITY, SiblingIndex(1), CameraStack2D::default())).id();
+        let child = app.world.spawn((LocalTransform::IDENTITY, ParentEntity(root), SiblingIndex(99))).id();
+        app.tick_edit_only();
+        assert_eq!(app.world.get::<HierarchyOrder>(other), Some(&HierarchyOrder(2)));
+        assert!(app.world.get::<HierarchyOrder>(child).is_none());
+
+        app.world.entity_mut(child).insert(CameraStack2D::default());
+        app.tick_edit_only();
+        assert_eq!(app.world.get::<HierarchyOrder>(child), Some(&HierarchyOrder(1)));
+
+        app.world.get_mut::<SiblingIndex>(root).unwrap().0 = 2;
+        app.tick_edit_only();
+        assert_eq!(app.world.get::<HierarchyOrder>(other), Some(&HierarchyOrder(0)));
+        assert_eq!(app.world.get::<HierarchyOrder>(child), Some(&HierarchyOrder(2)));
+    }
 
     #[test]
     fn physics_3d_preorder_uses_authored_sibling_order() {

@@ -97,8 +97,9 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
     crate::inspector_panel::tile_inspector_actions::inspect(state, &path);
-    state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path);
+    state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path) || crate::rule_tile_variant::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
+    crate::rule_tile_variant::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
     crate::inspector_skin2d::inspect(state, &path);
@@ -249,13 +250,14 @@ pub fn handle_unity_command(
         "Scene2DBtn" => {
             state.canvas_nav.pick = None;
             state.scene_is_2d = !state.scene_is_2d;
-            if !state.scene_is_2d { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
+            if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
                 state.tile_brush.deactivate("Scene 2D closed");
+                crate::polygon_vertices::close(state);
                 state.scene_is_2d = false;
             } else {
                 state.scene_is_iso = !state.scene_is_iso;
@@ -409,6 +411,11 @@ pub fn handle_unity_command(
 
         // Component menu & Add Component
         "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
+        crate::inspector_lod_group::HEADER => {
+            let fold = crate::inspector_lod_group::HEADER;
+            if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+        }
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),

@@ -16,6 +16,7 @@ pub(super) struct EffectHost {
     shadow: Option<UiShadow>,
     outline: Option<UiOutline>,
     source: Vec<CanvasEffectSource>,
+    clip_to_text: bool,
 }
 
 impl EffectHost {
@@ -32,11 +33,11 @@ impl EffectHost {
             let mask = frame.masks.source(node);
             // A mask orders its two graphic channels at distinct depths.
             if mask.is_none() && image == text { continue; }
-            if image && mask.is_none_or(|shape| shape.show_graphic) {
-                hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new() });
+            if image && mask.is_none_or(|shape| shape.show_graphic) && !super::scrollbar::replaces_image(frame, node.entity) {
+                hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new(), clip_to_text: false });
             }
             if text {
-                hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new() });
+                hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new(), clip_to_text: frame.text_overflow(node.entity).is_some() });
             }
         }
         hosts
@@ -54,14 +55,7 @@ impl EffectHost {
                 source: self.source, shadow: None, outline: None }));
         }
         let node = projection.node;
-        let local = node.local_rect.top_down();
-        let grid_to_paint = if node.legacy {
-            let paint = node.target_rect;
-            let scale = Vec2::new(paint.width / local.width, paint.height / local.height);
-            let translation = Vec2::new(paint.x, paint.y) - scale * Vec2::new(local.x, local.y);
-            if !scale.is_finite() || !scale.cmpgt(Vec2::ZERO).all() || !translation.is_finite() { return None; }
-            Mat4::from_translation(translation.extend(0.0)) * Mat4::from_scale(scale.extend(1.0))
-        } else { Mat4::IDENTITY };
+        let grid_to_paint = projection.local_to_paint()?;
         let paint_to_grid = grid_to_paint.inverse();
         let to_grid = |x, y| paint_to_grid.transform_point3(Vec3::new(x, y, 0.0)).truncate();
         let mut min = Vec2::splat(f32::INFINITY);
@@ -83,7 +77,7 @@ impl EffectHost {
             let top_left = min - halo;
             let span = max + halo - top_left;
             let probe = OrderedQuad::solid([top_left.x, top_left.y, span.x, span.y], [1.0; 4], 0.0, None);
-            let [lower, upper] = projection.effect_quad(probe, grid_to_paint)?.unit_bounds();
+            let [lower, upper] = projection.transformed_quad(probe, grid_to_paint)?.unit_bounds();
             min = min.max(top_left + lower * span - halo);
             max = max.min(top_left + upper * span + halo);
         }
@@ -94,12 +88,18 @@ impl EffectHost {
         let dimensions = end - origin;
         let layer = |shift: Vec2, fringe: f32, color| {
             let xy = origin + shift;
-            let lo = (min + shift - Vec2::splat(fringe)).max(xy);
-            let hi = (max + shift + Vec2::splat(fringe)).min(end + shift);
+            let mut lo = (min + shift - Vec2::splat(fringe)).max(xy);
+            let mut hi = (max + shift + Vec2::splat(fringe)).min(end + shift);
+            if self.clip_to_text {
+                let text = node.local_rect.top_down();
+                lo = lo.max(Vec2::new(text.x, text.y));
+                hi = hi.min(Vec2::new(text.x + text.width, text.y + text.height));
+                if !hi.cmpgt(lo).all() { return None; }
+            }
             let rect = [xy.x, xy.y, dimensions.x, dimensions.y];
             let clip = [lo.x, lo.y, hi.x - lo.x, hi.y - lo.y];
             let quad = OrderedQuad::solid(rect, with_alpha(color, node.effective_group.effective_alpha), 0.0, Some(clip));
-            projection.effect_quad(quad, grid_to_paint)
+            projection.transformed_quad(quad, grid_to_paint)
         };
         let shadow = self.shadow.and_then(|shadow| layer(offset, 1.0, shadow.color));
         let outline = self.outline.and_then(|outline| layer(Vec2::ZERO, radius + 1.0, outline.color).map(|quad| (quad, outline.width)));
@@ -152,9 +152,20 @@ impl<'a> PaintProjection<'a> {
         }
     }
 
-    pub(super) fn mask_quad(&self, quad: OrderedQuad) -> Option<ProjectedQuad> { self.effect_quad(quad, Mat4::IDENTITY) }
+    pub(super) fn mask_quad(&self, quad: OrderedQuad) -> Option<ProjectedQuad> { self.transformed_quad(quad, Mat4::IDENTITY) }
 
-    fn effect_quad(&self, quad: OrderedQuad, grid_to_paint: Mat4) -> Option<ProjectedQuad> {
+    /// Map logical top-down coordinates into the coordinates expected by this paint path.
+    pub(super) fn local_to_paint(&self) -> Option<Mat4> {
+        if !self.node.legacy { return Some(Mat4::IDENTITY); }
+        let local = self.node.local_rect.top_down();
+        let paint = self.node.target_rect;
+        let scale = Vec2::new(paint.width / local.width, paint.height / local.height);
+        let translation = Vec2::new(paint.x, paint.y) - scale * Vec2::new(local.x, local.y);
+        if !scale.is_finite() || !scale.cmpgt(Vec2::ZERO).all() || !translation.is_finite() { return None; }
+        Some(Mat4::from_translation(translation.extend(0.0)) * Mat4::from_scale(scale.extend(1.0)))
+    }
+
+    pub(super) fn transformed_quad(&self, quad: OrderedQuad, grid_to_paint: Mat4) -> Option<ProjectedQuad> {
         if self.empty { return None; }
         let local_to_plane = self.local_to_plane * grid_to_paint;
         if self.node.legacy {

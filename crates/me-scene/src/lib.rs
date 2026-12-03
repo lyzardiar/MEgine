@@ -14,6 +14,8 @@ mod canvas_layout;
 mod canvas_controls;
 mod canvas_navigation;
 mod control_bindings;
+#[cfg(test)]
+mod scrollbar_tests;
 pub mod format;
 pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
@@ -40,35 +42,41 @@ pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 
-pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
+mod canvas_text_links;
+pub use canvas_text_links::{TextLinkClickBinding, UiTextLinks};
+mod canvas_inline_sprites;
+pub use canvas_inline_sprites::{InlineSpriteBinding, InlineSpriteBindingError, InlineSpriteRef, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, is_valid_inline_sprite_key};
 pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
-pub use canvas_layout::{ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
+pub use canvas_layout::{AspectRatioFitMode, AspectRatioFitter, ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
-    ScrollMovementType, ScrollRect, SerializedScrollRect, SerializedUiInputField, UiInputField};
+    ScrollMovementType, ScrollRect, ScrollbarAxis, SerializedScrollRect, SerializedUiInputField, SerializedUiScrollbar, UiInputField, UiScrollbar};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
     normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
-pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, apply_canvas_group_overrides, resolve_canvas_group_target};
+pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
 pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedFixedJoint3D, SerializedHingeJoint3D,
-    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedRectTransform, SerializedSpriteRenderer, SerializedUiButton,
+    SerializedCompositeMember2D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
+    SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
+    SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use record_keys::scene_record_id;
 pub use transaction::CanvasComponentEdit;
 pub use transaction::Joint3DEdit;
+pub use transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
 pub use transaction::CanvasComponentEdit as CanvasEdit;
 pub use transaction::{
-    CommittedTransaction, DryRunReport, Physics3DPreset, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, reciprocate_collision_mask_3d, is_camera_follow_target_allowed,
+    CommittedTransaction, DryRunReport, Physics3DPreset, SceneOp, SceneSubtree, TransactionBatch, TransactionLog, TxError, capture_scene_subtree, reciprocate_collision_mask_3d, is_camera_follow_target_allowed, camera_stack_overlay_binding,
 };
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};

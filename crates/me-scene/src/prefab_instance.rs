@@ -105,6 +105,10 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
                 return Some((id, missing));
             }
             if !missing && ids.contains(&id) { return Some((id, false)); }
+            if matches!(key, "ui_scrollbar.handle_rect" | "ui_scrollbar.scroll_rect" | crate::format::lod_group::LEVELS | crate::format::composite_2d::GROUP_FIELD) {
+                if !missing { overrides.insert(key.to_owned()); }
+                return Some((id, true));
+            }
             overrides.insert(key.to_owned());
             None
         });
@@ -173,7 +177,9 @@ pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source
     let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&source));
     if let Some(issue) = registered.and_then(|entry| entry.variant_issue.as_ref()) { return Err(invalid(issue.to_string())); }
     let variant = registered.filter(|entry| entry.variant.is_some());
-    let state = variant.map_or_else(|| resolved_state(&source, prefab.schema_version), |entry| entry.state.clone());
+    // The registered state retains the source version after the editor has upgraded the template.
+    let state = registered.filter(|entry| entry.template.is_some())
+        .map_or_else(|| resolved_state(&source, prefab.schema_version), |entry| entry.state.clone());
     let prefab = match variant.and_then(|entry| entry.template.as_ref()) {
         Some(template) => template.clone(),
         None => upgrade_prefab(prefab.clone())?,

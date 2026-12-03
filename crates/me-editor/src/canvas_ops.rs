@@ -10,6 +10,7 @@ use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpaw
 use me_scene::{RectTransform, SceneOp, SiblingIndex, SiblingOrdinal, TransactionBatch, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, sibling_sort_key};
 use std::path::Path;
 
+pub(crate) mod scrollbar;
 pub(crate) mod standard_controls;
 
 pub(crate) const SORTING_LAYERS: [&str; 5] = ["Background", "Default", "Gameplay", "Foreground", "Overlay2D"];
@@ -134,9 +135,10 @@ impl EditorState {
         let mut records = Vec::new();
         let selected_index = match kind {
             "Canvas" => { records.push(root_canvas(&app.world)); 0 }
-            "Sprite" | "Camera2D" | "MainCamera2D" => {
+            "Sprite" | "Sprite Mask" | "Camera2D" | "MainCamera2D" => {
+                if kind == "Sprite Mask" && self.is_playing { return; }
                 let mut record = CanvasSpawn { sibling_index: next_sibling(&app.world, dropped_parent), parent: dropped_parent.map(Parent::Existing), ..Default::default() };
-                let at = if kind != "Sprite" { Vec3::new(0.0, 0.0, 10.0) } else {
+                let at = if matches!(kind, "Camera2D" | "MainCamera2D") { Vec3::new(0.0, 0.0, 10.0) } else {
                     let point = position.unwrap_or(self.cam_target);
                     if dropped_parent.is_some() { Vec3::ZERO } else { Vec3::new(self.snap_val(point.x, false), self.snap_val(point.y, false), 0.0) }
                 };
@@ -147,6 +149,9 @@ impl EditorState {
                         Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned()
                     };
                     record.components.push(Edit::Sprite(Some(SpriteRenderer { sprite_guid: guid, sprite_path: path, sprite_slice_id: slice_id, ..Default::default() })));
+                } else if kind == "Sprite Mask" {
+                    record.name = kind.into();
+                    record.components.push(Edit::SpriteMask2D(Some(me_render::SpriteMask2D::default())));
                 } else {
                     record.name = if kind == "MainCamera2D" { "Main Camera 2D" } else { "Camera 2D" }.into();
                     record.components.push(Edit::Camera(Some(orthographic_camera())));
@@ -246,6 +251,7 @@ impl EditorState {
     }
 
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
+        if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
             "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {

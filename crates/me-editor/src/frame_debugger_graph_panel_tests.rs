@@ -52,7 +52,7 @@ pub(super) fn captured() -> FrameCaptureReport {
     }).collect();
     let events = passes.iter().map(|p| FrameDebugEvent { event_id: p.pass_index, pass_index: p.pass_index, submit_index: p.submit_index,
         kind: FrameEventKind::ClearPass, pipeline_label: "test".into(), stage_tag: "test".into(),
-        source: EventSourceSummary::FullscreenOrClear { label: p.pass_label.clone() }, quad_sources: vec![],
+        source: EventSourceSummary::FullscreenOrClear { label: p.pass_label.clone() }, lod_source: None, quad_sources: vec![],
         state: Default::default(), inspectable_attachments: vec![], cpu_encode_us: 0.0,
     }).collect();
     FrameCaptureReport {
@@ -60,7 +60,7 @@ pub(super) fn captured() -> FrameCaptureReport {
         adapter_name: "CPU layout fixture".into(), backend: "test".into(), bindless_slots_per_page: 1,
         gpu_timing_mode: GpuTimingMode::Hardware { timestamp_period_ns: 1.0 },
         total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 1, timestamp_pool_exhausted: false,
-        submits: vec!["urp".into(), "2d".into()], passes, events,
+        submits: vec!["urp".into(), "2d".into()], passes, events, lod_view: None,
         render_graph: RenderGraphCaptureState::Captured { graphs: vec![graph] }, unmapped_pass_indices: vec![2],
     }
 }

@@ -1,4 +1,4 @@
-use crate::world2d::ColliderOwner;
+use crate::{composite2d_geometry::CompositeGeometry2D, world2d::ColliderOwner};
 use me_base::Vec2;
 use me_ecs::{Entity, Resource, World, bevy_ecs};
 use rapier2d::prelude::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair, EventHandler, NarrowPhase, RigidBodySet, SoftBodySet, SoftBodyTearEvent};
@@ -27,7 +27,7 @@ pub struct TriggerEvent2D {
     pub other: Entity,
 }
 
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Clone, Default, Debug)]
 pub struct PhysicsEvents2D {
     pub collisions: Vec<CollisionEvent2D>,
     pub triggers: Vec<TriggerEvent2D>,
@@ -78,7 +78,7 @@ impl EventHandler for EventCollector {
 }
 
 fn contact_data(pair: &ContactPair, first: ColliderHandle, bodies: &RigidBodySet) -> Contact {
-    pair.manifolds().iter().find_map(|manifold| {
+    pair.solver_manifolds().iter().find_map(|manifold| {
         let normal = manifold.data.normal.try_normalize()?;
         let normal = if pair.collider1 == first { normal } else { -normal };
         manifold.data.solver_contacts.iter().find_map(|contact| {
@@ -97,11 +97,32 @@ pub(crate) fn solid_entity_pair(a: Entity, b: Entity) -> SolidEntityPair {
 
 pub(crate) type ColliderPair = (ColliderHandle, ColliderHandle);
 
-fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
+pub(crate) fn pair_key(a: ColliderHandle, b: ColliderHandle) -> ColliderPair {
     if a.into_raw_parts() < b.into_raw_parts() { (a, b) } else { (b, a) }
 }
 
 impl EventCollector {
+    pub fn reconcile_composite_contacts(&self, narrow: &NarrowPhase, bodies: &RigidBodySet, groups: &HashMap<ColliderHandle, CompositeGeometry2D>, overlaps: &Overlaps) {
+        if groups.is_empty() { return; }
+        let composite = |a, b| groups.contains_key(&a) || groups.contains_key(&b);
+        let mut incoming = self.0.lock().unwrap();
+        incoming.retain(|raw| raw.event.sensor() || !composite(raw.event.collider1(), raw.event.collider2()));
+        let mut active = HashSet::new();
+        for &handle in groups.keys() {
+            for pair in narrow.contact_pairs_with(handle).filter(|pair| pair.has_any_active_contact()) {
+                let (a, b) = pair_key(pair.collider1, pair.collider2);
+                if active.insert((a, b)) && !overlaps.pairs.contains_key(&(a, b)) {
+                    incoming.push(RawEvent { event: CollisionEvent::Started(a, b, CollisionEventFlags::empty()), contact: contact_data(pair, a, bodies) });
+                }
+            }
+        }
+        for (&(a, b), pair) in &overlaps.pairs {
+            if pair.kind == PairKind::Solid && composite(a, b) && !active.contains(&(a, b)) {
+                incoming.push(RawEvent { event: CollisionEvent::Stopped(a, b, CollisionEventFlags::empty()), contact: Contact::default() });
+            }
+        }
+    }
+
     pub fn restore_contacts(&self, narrow_phase: &NarrowPhase, bodies: &RigidBodySet, pairs: impl Iterator<Item = ColliderPair>) {
         // F0 can close and reopen contact between solves. Rapier then retains the same
         // active manifold and emits no start, though our overlap was already closed.
@@ -195,6 +216,10 @@ impl Overlaps {
         self.neighbors.contains_key(&handle)
     }
 
+    pub fn has_neighbor(&self, handle: ColliderHandle, matches: impl FnMut(ColliderHandle) -> bool) -> bool {
+        self.neighbors.get(&handle).into_iter().flatten().copied().any(matches)
+    }
+
     pub fn reclassify_sensors(
         &mut self, changed: &HashSet<ColliderHandle>, owners: &HashMap<ColliderHandle, ColliderOwner>,
         orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
@@ -221,8 +246,23 @@ impl Overlaps {
         intersections
     }
 
-    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D) {
+    pub fn collect(&mut self, incoming: EventCollector, owners: &HashMap<ColliderHandle, ColliderOwner>, final_state: impl Fn(ColliderHandle, bool) -> bool,
+        final_pose_triggers: HashSet<ColliderPair>,
+        orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
+    ) {
         let mut incoming = incoming.0.into_inner().unwrap();
+        let final_state_pair = |(a, b), sensor| final_state(a, sensor) || final_state(b, sensor);
+        // The backend may leave sensor intersections at the pre-integration pose
+        // or report a transient CCD crossing. Use final positions for reconciled triggers.
+        incoming.retain(|raw| !raw.event.sensor() || !final_state_pair((raw.event.collider1(), raw.event.collider2()), true));
+        let flags = CollisionEventFlags::SENSOR;
+        incoming.extend(final_pose_triggers.iter().filter(|pair| !self.pairs.contains_key(pair)).map(|&(a, b)| {
+            RawEvent { event: CollisionEvent::Started(a, b, flags), contact: Contact::default() }
+        }));
+        incoming.extend(self.pairs.iter().filter_map(|(&(a, b), pair)| {
+            (pair.kind == PairKind::Trigger && final_state_pair((a, b), true) && !final_pose_triggers.contains(&(a, b))).then_some(
+                RawEvent { event: CollisionEvent::Stopped(a, b, flags), contact: Contact::default() })
+        }));
         incoming.sort_by_key(|raw| {
             let (a, b) = pair_key(raw.event.collider1(), raw.event.collider2());
             (a.into_raw_parts(), b.into_raw_parts())
@@ -233,8 +273,10 @@ impl Overlaps {
         }) {
             let last = group.last().unwrap().event;
             let handles = pair_key(last.collider1(), last.collider2());
+            let final_state = final_state_pair(handles, last.sensor());
             if !self.pairs.contains_key(&handles)
-                && let Some(raw) = group.iter().find(|raw| raw.event.started())
+                && (!final_state || last.started())
+                && let Some(raw) = if final_state { group.last() } else { group.iter().find(|raw| raw.event.started()) }
                 && let (Some(&a), Some(&b)) = (owners.get(&raw.event.collider1()), owners.get(&raw.event.collider2()))
                 && a.entity != b.entity
             {

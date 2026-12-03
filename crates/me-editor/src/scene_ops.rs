@@ -78,6 +78,8 @@ impl EditorState {
     }
 
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::canvas_layout_actions::aspect::cancel_ratio(self);
+        if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
         crate::prefab_input::finish(app, self, false);
@@ -86,6 +88,9 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        self.lod_inspector.cancel();
+        crate::inspector_camera_stack_2d::cancel(self);
+        crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
         audio::importer::invalidate_preview(self, app);
@@ -97,6 +102,7 @@ impl EditorState {
         self.rule_tile.play_inspector = self.rule_tile.show_inspector;
         self.rule_tile.play_brush = crate::tile_palette::rule_play_brush(self);
         if self.rule_tile.create.is_some() { crate::rule_tile_actions::cancel(self); }
+        crate::rule_tile_variant::clear_input(self);
         crate::rule_tile_actions::commit_text(self);
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
@@ -152,6 +158,7 @@ impl EditorState {
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
+        self.lod_views = Default::default();
         self.is_playing = true;
         self.is_paused = false;
         self.script_debug.play_changed(true);
@@ -224,6 +231,8 @@ impl EditorState {
     }
 
     pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+        crate::canvas_layout_actions::aspect::cancel_ratio(self);
+        if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
         self.script_reload.stop();
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
@@ -270,6 +279,7 @@ impl EditorState {
             .take()
             .and_then(|b| b.restore(app, &id_map));
         self.sync_skinning_3d(app, None);
+        self.lod_views = Default::default();
         self.is_playing = false;
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
@@ -332,6 +342,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }
@@ -360,6 +371,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
         if crate::inspector_canvas_control_actions::cancel_range_previews(self, app) { return None; }

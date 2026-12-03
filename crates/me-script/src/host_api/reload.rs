@@ -171,7 +171,7 @@ impl PreparedReloadHostBatch<'_> {
     /// between. Invalidate any live VM snapshot caches in `replace_slots`.
     #[allow(dead_code, reason = "consumed by the companion hot-reload slot swap")]
     pub(crate) fn publish(self, diagnostics: &mut ScriptDiagnostics, replace_slots: impl FnOnce(&mut World)) {
-        for write in self.writes { write.commit(self.world, self.adapter, None); }
+        for write in self.writes { write.commit(self.world, self.adapter, None, None); }
         replace_slots(self.world);
         for (origin, logs) in self.logs { diagnostics.publish_callback_logs(&origin, logs); }
     }

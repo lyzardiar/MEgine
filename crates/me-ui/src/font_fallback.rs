@@ -1,6 +1,7 @@
 //! Choose an exact face for each extended grapheme before applying OpenType shaping.
 
 use crate::canvas_font::{CanvasFontRegistry, RegisteredFace, ResolvedStack};
+use crate::text::RichShape;
 use cosmic_text::{AttrsList, CacheKeyFlags, ShapeGlyph, ShapeLine, Shaping, fontdb};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -17,7 +18,9 @@ struct FallbackSpan {
     binding: Binding,
 }
 
-pub(crate) fn shape_line(registry: &mut CanvasFontRegistry, host: &fontdb::Database, stack: &ResolvedStack, line: &str, missing: &mut Vec<char>) -> ShapeLine {
+pub(crate) fn shape_line(registry: &mut CanvasFontRegistry, host: &fontdb::Database, stack: &ResolvedStack, line: &str, missing: &mut Vec<char>,
+    rich: Option<(RichShape<'_>, usize)>,
+) -> ShapeLine {
     let primary = stack.indices.first().copied().unwrap_or(registry.builtin);
     let spans = segment_fallback_spans(registry, host, stack, line, primary, missing);
     let mut attrs = AttrsList::new(&registry.faces[primary].attrs());
@@ -27,7 +30,9 @@ pub(crate) fn shape_line(registry: &mut CanvasFontRegistry, host: &fontdb::Datab
             Binding::Blank(_) => registry.builtin,
             Binding::Missing => registry.sentinel,
         };
-        if index != primary { attrs.add_span(span.range.clone(), &registry.faces[index].attrs()); }
+        let face = registry.faces[index].attrs();
+        if index != primary { attrs.add_span(span.range.clone(), &face); }
+        if let Some((rich, offset)) = rich { rich.apply(&mut attrs, span.range.clone(), offset, &face); }
     }
     // Shape the original Unicode so BiDi levels and word-break opportunities
     // still refer to author text. Apply synthetic advances before cosmic layout.
@@ -132,13 +137,13 @@ fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[Fallback
                             let tab = 8.0 * face.tab_advance.unwrap_or(advance);
                             advance = ((pen / tab).floor() + 1.0) * tab - pen;
                         }
-                        word.glyphs.push(synthetic_glyph(range, &registry.faces[registry.builtin], advance));
+                        word.glyphs.push(synthetic_glyph(range, &registry.faces[registry.builtin], advance, glyph));
                     }
                     Binding::Missing => {
                         let advance = notdef.notdef_advance.expect("positive missing-glyph advance");
                         for (offset, ch) in part.char_indices().filter(|&(_, ch)| is_visible(ch)) {
                             let byte = range.start + offset;
-                            word.glyphs.push(synthetic_glyph(byte..byte + ch.len_utf8(), notdef, advance));
+                            word.glyphs.push(synthetic_glyph(byte..byte + ch.len_utf8(), notdef, advance, glyph));
                         }
                         if span.level.is_rtl() { word.glyphs[start..].reverse(); }
                     }
@@ -150,13 +155,13 @@ fn normalize_glyphs(registry: &CanvasFontRegistry, text: &str, spans: &[Fallback
     }
 }
 
-fn synthetic_glyph(range: Range<usize>, face: &RegisteredFace, advance: f32) -> ShapeGlyph {
+fn synthetic_glyph(range: Range<usize>, face: &RegisteredFace, advance: f32, source: &ShapeGlyph) -> ShapeGlyph {
     ShapeGlyph {
         start: range.start, end: range.end,
         x_advance: advance, y_advance: 0.0, x_offset: 0.0, y_offset: 0.0,
         ascent: face.ascender, descent: face.descender, font_monospace_em_width: None,
-        font_id: face.id, font_weight: face.weight, glyph_id: 0, color_opt: None, metadata: 0,
-        cache_key_flags: CacheKeyFlags::empty(), metrics_opt: None,
+        font_id: face.id, font_weight: face.weight, glyph_id: 0, color_opt: source.color_opt, metadata: 0,
+        cache_key_flags: CacheKeyFlags::empty(), metrics_opt: source.metrics_opt,
     }
 }
 
@@ -164,7 +169,7 @@ pub(crate) fn is_visible(ch: char) -> bool { !ch.is_whitespace() && !is_format_c
 
 fn is_variation_selector(ch: char) -> bool { matches!(ch, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' | '\u{180b}'..='\u{180d}' | '\u{180f}') }
 
-fn is_format_control(ch: char) -> bool {
+pub(crate) fn is_format_control(ch: char) -> bool {
     (ch.is_control() && ch != '\t') || is_variation_selector(ch)
         || matches!(ch, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }

@@ -67,6 +67,18 @@ pub(super) use v25_font::decode_bin_v25_font;
 pub(super) use v29::decode_bin_v29;
 pub(super) use v30::{decode_bin_v30, decode_bin_v31_particles};
 pub(super) use v31::{decode_bin_v31_canvas, decode_bin_v32, decode_bin_v33};
+mod v33;
+pub(super) use v33::{decode_bin_v34, decode_bin_v35, decode_bin_v36, decode_bin_v37, decode_bin_v38};
+mod v39;
+pub(super) use v39::decode_bin_v39;
+mod v40;
+pub(super) use v40::decode_bin_v40;
+mod v41;
+pub(super) use v41::decode_bin_v41;
+mod v42;
+pub(super) use v42::decode_bin_v42;
+mod v43;
+pub(super) use v43::decode_bin_v43;
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {
@@ -149,7 +161,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             layout_element: None,
             grid_2d: None,
             tilemap: None,
-            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_input_field: None,
+            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None, ui_input_field: None,
             scripts: Vec::new(), scripts_next_slot_id: None,
             ui_navigation: None, particle_system_2d: None, content_size_fitter: None, light_2d: None, shadow_caster_2d: None,
             ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
@@ -157,6 +169,9 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_shadow: None,
             ui_outline: None,
             ui_mask: None,
+            sprite_mask_2d: None,
+            ui_text_links: None,
+            camera_stack_2d: None,
             fixed_joint_2d: None,
             hinge_joint_2d: None,
             skinned_mesh_3d: None,

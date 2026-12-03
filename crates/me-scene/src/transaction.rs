@@ -15,6 +15,9 @@ pub use particle_2d_transaction::ParticleEdit;
 mod physics_3d_transaction;
 pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
 use physics_3d_transaction::Physics3DBefore;
+#[path = "composite_2d_transaction.rs"]
+mod composite_2d_transaction;
+use composite_2d_transaction::CompositeBefore;
 #[path = "joint_3d_transaction.rs"]
 mod joint_3d_transaction;
 pub use joint_3d_transaction::Joint3DEdit;
@@ -46,16 +49,23 @@ mod sprite_skin_2d_transaction;
 mod canvas_binding_tests;
 #[path = "camera_follow_transaction.rs"]
 mod camera_follow_transaction;
+#[path = "camera_stack_transaction.rs"]
+mod camera_stack_transaction;
+#[path = "lod_group_transaction.rs"]
+mod lod_group_transaction;
+pub use lod_group_transaction::{lod_member_binding, lod_member_issue, recalculate_lod_bounds, valid_lod_thresholds};
 #[cfg(test)]
 #[path = "camera_follow_transaction_tests.rs"]
 mod camera_follow_transaction_tests;
 pub use camera_follow_transaction::is_camera_follow_target_allowed;
+pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
 pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
 use camera_follow_transaction::CameraFollowBefore;
 use crate::format::camera_follow;
+use crate::format::camera_stack;
 use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canvas_spawn};
 use lighting_transaction::{LightingComponentBefore, LightingOp};
 use removed_entity::RemovedEntity;
@@ -67,8 +77,8 @@ use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
-use me_physics::{Collider3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
-use me_render::{Camera3D, CameraFollow2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
+use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
+use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -101,6 +111,8 @@ pub enum TxError {
     InvalidPhysics3DField(&'static str),
     #[error("a 3D joint cannot connect to its own entity")]
     InvalidJointSelfConnection,
+    #[error("invalid Composite Collider 2D edit for entity {entity}: {reason}")]
+    InvalidCompositeCollider2D { entity: u64, reason: &'static str },
     #[error("scene layer {0} is outside 0..=31")]
     InvalidSceneLayer(u8),
     #[error("entity {0} has no Collider 3D")]
@@ -113,6 +125,10 @@ pub enum TxError {
     InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
     #[error("invalid Canvas {0} settings")]
     InvalidCanvasGraphicEffect(&'static str),
+    #[error("Canvas aspect ratio must be finite and greater than zero")]
+    InvalidAspectRatio,
+    #[error(transparent)]
+    InvalidInlineSpriteBinding(#[from] crate::InlineSpriteBindingError),
     #[error("script slots must have unique nonzero IDs")]
     InvalidScriptSlotIds,
     #[error("entity {0} already has Particle System 2D")]
@@ -145,6 +161,12 @@ pub enum TxError {
     InvalidCameraFollowPosition,
     #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
     CameraFollowBlocksCameraRemoval,
+    #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
+    CameraStackRequiresOrthographic(u64),
+    #[error("{0}")]
+    InvalidLodGroup(&'static str),
+    #[error("Camera Stack 2D on entity {owner} has an ineligible overlay at index {index}")]
+    InvalidCameraStackOverlay { owner: u64, index: usize },
     #[error("transaction stack is empty")]
     NothingToUndo,
     #[error("redo stack is empty")]
@@ -230,6 +252,10 @@ pub enum SceneOp {
     #[serde(skip)]
     SpawnCameraFollow2D { parent: Option<Entity>, position: [f32; 2], sibling_index: u32 },
     RemoveCamera3D { entity_bits: u64 },
+    #[serde(skip)]
+    SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
+    #[serde(skip)]
+    SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
     AddLight2D { entity_bits: u64, light: Light2D },
     UpdateLight2D { entity_bits: u64, light: Light2D },
     RemoveLight2D { entity_bits: u64 },
@@ -246,6 +272,9 @@ pub enum SceneOp {
     /// Replace a fixed or hinge joint. Attaching supplies a missing host rigid body in the same edit.
     #[serde(skip)]
     EditJoint3D { entity_bits: u64, edit: Joint3DEdit },
+    SetCompositeCollider2D { entity_bits: u64, value: Option<CompositeCollider2D> },
+    /// Set a group for every listed source. A missing group clears those sources.
+    SetCompositeMembers2D { group_bits: Option<u64>, members: Vec<u64> },
     /// Replace or remove the entity's authored 3D rigid body.
     SetRigidBody3D { entity_bits: u64, body: Option<RigidBody3D> },
     /// Replace or remove the entity's authored 3D collider.
@@ -288,6 +317,8 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreCameraFollow(Entity, CameraFollowBefore),
+    RestoreCameraStack(Entity, Option<CameraStack2D>),
+    RestoreLodGroup(Entity, Option<me_render::LodGroup>),
     RestoreCamera3D(Entity, Camera3D),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
@@ -313,6 +344,7 @@ enum InverseOp {
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestorePhysics3D(Physics3DBefore),
     RestoreJoint3D(Joint3DBefore),
+    RestoreComposite2D(CompositeBefore),
     RestoreGrid2D(Entity, Grid2D),
     RestoreTilemapStyle(Entity, TilemapStyle),
     PatchTileCells(Entity, Vec<TileCellEdit>),
@@ -410,8 +442,11 @@ impl TransactionLog {
         for op in &mut batch.ops {
             if let SceneOp::PatchTileCells { edits, .. } = op { edits.retain(|edit| edit.before != edit.after); }
         }
+        camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned_entities);
+        lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
+        composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
         let (forward_ops, prefab_replay) = batch.ops.into_iter().zip(prefab_replay).filter(|(op, replay)| {
             !matches!(replay, Some(prefab_transaction::PrefabReplay::Skip)) && !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty())
@@ -501,7 +536,7 @@ impl TransactionLog {
         camera_follow_transaction::preflight(world, &tx.forward_ops)?;
         let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
         let label = tx.label.clone();
-        let batch = TransactionBatch {
+        let mut batch = TransactionBatch {
             label: tx.label,
             ops: tx.forward_ops,
         };
@@ -526,10 +561,16 @@ impl TransactionLog {
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
+            camera_stack::rebind_world(world, &remapped);
+            crate::format::lod_group::rebind_world(world, &remapped);
+            crate::format::composite_2d::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
         }
+        camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
+        lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
         if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
+        composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
             label: batch.label,
@@ -616,6 +657,8 @@ fn apply_single_op(
         SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
+        SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
+        SceneOp::SetLodGroup { entity_bits, group } => lod_group_transaction::apply(world, *entity_bits, group),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),
@@ -638,6 +681,8 @@ fn apply_single_op(
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
         SceneOp::SpawnPhysics3D { preset, local, sibling_index } => Ok(physics_3d_transaction::spawn(world, *preset, *local, *sibling_index, spawned)),
         SceneOp::EditJoint3D { entity_bits, edit } => joint_3d_transaction::apply(world, Entity::from_bits(*entity_bits), *edit),
+        SceneOp::SetCompositeCollider2D { entity_bits, value } => composite_2d_transaction::set_group(world, *entity_bits, *value),
+        SceneOp::SetCompositeMembers2D { group_bits, members } => composite_2d_transaction::set_members(world, *group_bits, members),
         SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
@@ -816,6 +861,9 @@ fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, 
     joint_bindings::rebind_world(world, &remapped, &stable_ids);
     script_transaction::rebind_world_scripts(world, &remapped);
     camera_follow::rebind_world(world, &remapped);
+    camera_stack::rebind_world(world, &remapped);
+    crate::format::lod_group::rebind_world(world, &remapped);
+    crate::format::composite_2d::rebind_world(world, &remapped);
     remapped
 }
 
@@ -853,11 +901,14 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::DespawnCanvas(entities) => {
             let sync = joint_bindings::mark_targets_removed(world, &entities);
             for entity in entities.into_iter().rev() {
+                crate::format::composite_2d::DetachedMembers::detach(world, entity);
                 world.despawn(entity);
             }
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
+        InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => {
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }
@@ -873,6 +924,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestorePhysics3D(before) => before.restore(world),
         InverseOp::RestoreJoint3D(before) => before.restore(world),
+        InverseOp::RestoreComposite2D(before) => before.restore(world),
         InverseOp::RestoreControlBinding(entity, slot, binding) => slot.set(world, entity, binding),
         InverseOp::RestoreScripts(entity, scripts) => script_transaction::restore(world, entity, scripts, rollback),
         InverseOp::RestoreSkinBinding(entity, binding) => {
@@ -881,6 +933,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
         InverseOp::DespawnSpawned(e) => {
             let sync = joint_bindings::mark_targets_removed(world, &[e]);
+            crate::format::composite_2d::DetachedMembers::detach(world, e);
             let _ = world.despawn(e);
             if sync { joint_bindings::sync_runtime_3d(world); }
         }

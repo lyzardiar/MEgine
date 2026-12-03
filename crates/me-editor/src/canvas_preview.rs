@@ -1,7 +1,7 @@
 //! Per-viewport Canvas paint packets and Sprite asset resolution for the editor compositor.
 
 use crate::controls::tile_brush;
-use crate::game_input::game_view;
+use crate::game_input::{GameScreenPlan, game_view, layout_game_canvas};
 use crate::inspector_particle_2d::flipbook_actions::sync_frame_assets;
 use crate::inspector_panel::tile_inspector_actions::preview as tile_preview;
 use crate::state::{EditorState, ViewportTab};
@@ -12,15 +12,16 @@ use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
-use me_render::SceneRenderer;
+use me_render::{SceneRenderer, SpriteMask2D, SpriteMaskPreviewSample};
 use me_render::tile_assets::TileAssets;
-use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
+use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteMaskAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
 use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
-use me_ui_bridge::{CanvasMaskAssets, CanvasRuntime};
+use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod geometry;
@@ -35,10 +36,14 @@ pub(crate) struct CanvasPreview {
     scene_without_camera_runtime: CanvasRuntime,
     overlay_scene_runtime: CanvasRuntime,
     canvas_primitives: HashMap<u32, Vec<OrderedPrimitive>>,
+    pub(crate) game_screen: Option<Arc<CanvasScreenPresentation>>,
+    pub(crate) game_spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
+    sprite_masks: SpriteMaskAssets,
     pub(crate) tiles: TileAssets,
     pub(crate) tile_brush_active: bool,
     asset_index_revision: u64,
+    sprite_assets_epoch: u64,
     catalog_stamp: Option<SystemTime>,
     refresh_check: Option<Instant>,
     preview_cache: Option<CookCache>,
@@ -65,6 +70,38 @@ struct SpriteCacheEntry {
 pub(crate) enum SpriteAssetProblem {
     Missing(String),
     SourceFallback(String),
+}
+
+/// The native resolver's last published result for the exact authored reference.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum SpriteMaskSamplingFeedback {
+    #[default]
+    Unresolved,
+    Resolved { sampling: SpriteSampling, generation: u64 },
+    Missing(String),
+}
+
+#[derive(Default)]
+pub(crate) struct SpriteMaskAuthoringSamples(Vec<(SpriteReference, SpriteMaskSamplingFeedback, Option<SpriteMaskPreviewSample>)>);
+
+impl SpriteMaskAuthoringSamples {
+    pub(crate) fn references(app: &App, state: &EditorState) -> Vec<SpriteReference> {
+        let mut references = Vec::new();
+        for entity in [state.selected, state.inspected_entity()].into_iter().flatten() {
+            let Some(mask) = app.world.get::<SpriteMask2D>(entity) else { continue; };
+            let reference = mask.reference();
+            if !reference.is_empty() && !references.contains(&reference) { references.push(reference); }
+        }
+        references
+    }
+
+    pub(crate) fn feedback(&self, reference: &SpriteReference) -> &SpriteMaskSamplingFeedback {
+        self.0.iter().find(|(key, ..)| key == reference).map_or(&SpriteMaskSamplingFeedback::Unresolved, |(_, status, _)| status)
+    }
+
+    pub(crate) fn sample(&self, reference: &SpriteReference) -> Option<&SpriteMaskPreviewSample> {
+        self.0.iter().find(|(key, ..)| key == reference)?.2.as_ref()
+    }
 }
 
 struct SourcePreview {
@@ -98,14 +135,17 @@ impl CanvasPreview {
 
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         self.refresh_assets_if_changed(state, renderer);
+        CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
     }
 
-    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>) {
+    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>) {
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
         for primitives in self.canvas_primitives.values_mut() { primitives.clear(); }
+        self.game_screen = None;
+        self.game_spans.clear();
         self.normal_preview.begin_frame();
         self.prepare_asset_previews(state, paint, resources.renderer);
         let inspected = crate::inspector_particle_2d::inspected_sprite(state, app);
@@ -144,7 +184,11 @@ impl CanvasPreview {
             state.tile_brush.cancel("Scene view closed");
             state.tile_brush.pointer_left();
         }
-        if !scenes.iter().flatten().any(|scene| scene.is_some()) { return; }
+        tile_brush::sync_scene_cell(state, app, &self.tiles);
+        if !scenes.iter().flatten().any(|scene| scene.is_some()) {
+            self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
+            return;
+        }
         let brush_animation = if self.tile_brush_active && !state.is_playing && state.scene_is_2d && !state.tools.frame_dbg.frozen(0) {
             state.tile_brush.tile().and_then(|tile| BrushAnimation::for_tile(state, tile))
         } else { None };
@@ -172,6 +216,7 @@ impl CanvasPreview {
                     .expect("Editor particle assets use the missing Sprite fallback"));
             }
         }
+        self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
         for warning in resources.renderer.take_particle_sprite_warnings() { state.log("WARN", warning); }
         if let Some(Ok(assets)) = &mut self.assets {
             for warning in assets.take_warnings() { state.log("WARN", warning); }
@@ -250,11 +295,15 @@ impl CanvasPreview {
                     resolve(frame.guid, &frame.path, frame.slice_id)
                 };
                 tile_brush::overlay::append(app, state, view.rect, target, scene, &self.tiles, brush_texture, primitives);
+                crate::canvas_clip_gizmos::append_bands(self.scene_runtime.frame(), &app.world, state, primitives);
             } else {
                 let view = game_view(&app.world, view.rect, target, scene);
+                self.game_screen = app.world.get_resource::<GameScreenPlan>().and_then(|plan| plan.0.clone());
                 app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| {
-                    runtime.layout_frame_with_text(world, view, &mut *resources.text);
-                    runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                    layout_game_canvas(world, &mut runtime, view);
+                    if self.game_screen.is_some() {
+                        runtime.append_screen_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives, &mut self.game_spans);
+                    } else { runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives); }
                 });
                 state.log_canvas_diagnostics(app);
             }
@@ -262,8 +311,26 @@ impl CanvasPreview {
         if let Some(restore) = restore_effect { restore.restore(&mut app.world); }
     }
 
+    fn sync_world_sprite_masks(&mut self, app: &App, state: &mut EditorState, renderer: &mut SceneRenderer, authoring: Vec<SpriteReference>) {
+        let references = app.world.resource::<me_render::ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
+        let mut warnings = Vec::new();
+        self.sprite_masks.sync(&state.project_root, renderer, &mut self.assets, references.chain(authoring.iter().cloned()),
+            SceneRenderer::bind_sprite_mask_sample, |warning| warnings.push(warning));
+        for warning in warnings { state.log("WARN", warning); }
+        state.sprite_mask_samples.0 = authoring.into_iter().map(|reference| {
+            let preview = renderer.sprite_mask_preview_sample(&reference);
+            let status = if let Some(sample) = self.sprite_masks.get(&reference) && let Some(generation) = renderer.sprite_mask_sample_generation(&reference) {
+                SpriteMaskSamplingFeedback::Resolved { sampling: sample.sampling.clone(), generation }
+            } else if let Some(reason) = self.sprite_masks.missing(&reference) {
+                SpriteMaskSamplingFeedback::Missing(reason.into())
+            } else { SpriteMaskSamplingFeedback::Unresolved };
+            (reference, status, preview)
+        }).collect();
+    }
+
     fn refresh_assets_if_changed(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer) {
         if self.project_root != state.project_root {
+            self.sprite_assets_epoch += 1;
             if !self.project_root.as_os_str().is_empty() {
                 if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Project assets changed")); }
                 renderer.reset_sprite_assets();
@@ -292,7 +359,10 @@ impl CanvasPreview {
         let sprite_assets_changed = self.assets.as_ref().and_then(|assets| assets.as_ref().ok())
             .is_some_and(|assets| assets.atlas_pages_changed() || assets.flipbook_sources_changed() || assets.normal_files_changed());
         if revision_changed || catalog_stamp != self.catalog_stamp || source_changed || sprite_assets_changed || atlas_inputs_changed || self.tiles.files_changed() {
-            if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Render assets reloaded")); }
+            self.sprite_assets_epoch += 1;
+            if state.tools.frame_dbg.session.as_ref().is_some_and(|session| !session.retains_sprite_bindings()) {
+                state.close_frame_debugger(Some("Render assets reloaded"));
+            }
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();

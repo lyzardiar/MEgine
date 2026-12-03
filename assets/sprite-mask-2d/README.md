@@ -28,4 +28,4 @@ python -B scripts/generate-sprite-mask-2d-fixture.py mutate $replica restore --p
 
 repros/sm-truth.json 定义 SM-01～07 的用例、检查点、实体 ID、动作和预期。每个用例从自己的场景开始，同一用例按顺序执行；open 表示清空本用例的场景修改并重新加载。siblings 将给定实体调整为由前至后的相对层级顺序。两个分辨率分别采集。same_full_frame_as 与 frozen_replay_same_as 对同尺寸全帧 RGBA 比较。Mixed 的 Lit 控制从同一冻结 tick 切换重合位置的同材质接收者，维持灯光、法线与硬阴影输入。Legacy 保留无新字段的 schema 33 RON。
 
-场景的 sprite_mask_2d、mask_interaction 及范围字段依据当前设计表达。候选合入时需核对正式序列化名并接入动作回放器。SM-04 蒙皮探针引用现有 assets/sprite-skinning-2d/scenes/Bend.mscene.ron，由候选驱动加装遮罩并对照模板事件。SM-07 的原 IM-01～14 和 CGE-UE-06 走既有回归驱动，Mixed 提供世界与 Canvas 遮罩同帧检查点。
+场景用 `sprite_mask_2d.lower` 和 `sprite_mask_2d.upper` 保存排序边界，接收模式保存在 `sprite.mask_interaction`。候选驱动按真值文件接入动作回放。SM-04 蒙皮探针引用现有 assets/sprite-skinning-2d/scenes/Bend.mscene.ron，由候选驱动加装遮罩并对照模板事件。SM-07 的原 IM-01～14 和 CGE-UE-06 走既有回归驱动，Mixed 提供世界与 Canvas 遮罩同帧检查点。
