@@ -162,7 +162,7 @@ impl CameraStackPlan2D {
             let mut legacy = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::Screen && candidate.stack.is_none()
                 && !reserved.contains(&candidate.entity) && candidate.hierarchy_active && candidate.camera.is_some_and(|camera| camera.active) && candidate.transform.is_some()
                 && (bases.is_empty() || FrameCamera::from_extracted(candidate.extract(scene.aspect), Some(candidate.entity), target.size,
-                    target.max_texture_side, !scene.draws.is_empty()).is_some()));
+                    target.max_texture_side, scene.has_3d_draws()).is_some()));
             let chosen = scene.active_camera.and_then(|entity| legacy.clone().find(|candidate| candidate.entity == entity)).or_else(|| legacy.next());
             let (camera, identity) = if let Some(candidate) = chosen {
                 let camera = if scene.active_camera == Some(candidate.entity) { scene.camera } else { candidate.extract(scene.aspect) };
@@ -176,7 +176,7 @@ impl CameraStackPlan2D {
 
         let base = by_entity[&winner.entity];
         let pause = if member.camera.pixel_perfect_2d.is_some() { Some(CameraStackIssue2D::PixelPerfect) }
-            else if !scene.draws.is_empty() { Some(CameraStackIssue2D::ThreeDimensionalContent) } else { None };
+            else if scene.has_3d_draws() { Some(CameraStackIssue2D::ThreeDimensionalContent) } else { None };
         if let Some(issue) = pause {
             plan.issue(base, None, RuntimeEntityBinding::Unassigned, issue);
             plan.single(scene, member.camera, Some(winner));
@@ -204,9 +204,9 @@ impl CameraStackPlan2D {
     }
 
     fn single(&mut self, scene: &ExtractedScene, camera: ExtractedCamera, identity: Option<ScreenCameraIdentity2D>) {
-        let frame = FrameCamera::from_extracted(camera, identity.map(|id| id.entity), self.target.size, self.target.max_texture_side, !scene.draws.is_empty());
+        let frame = FrameCamera::from_extracted(camera, identity.map(|id| id.entity), self.target.size, self.target.max_texture_side, scene.has_3d_draws());
         let pure_2d = camera.projection == CameraProjection::Orthographic && camera.clear_flags == crate::CameraClearFlags::SolidColor
-            && camera.pixel_perfect_2d.is_none() && scene.draws.is_empty();
+            && camera.pixel_perfect_2d.is_none() && !scene.has_3d_draws();
         self.mode = CameraStackMode2D::Single;
         self.members.push(CameraStackMember2D { identity, role: CameraStackRole2D::Single, layer_mask: u32::MAX, frame, camera,
             color: if pure_2d { CameraStackColor2D::Clear(camera.clear_color) } else { CameraStackColor2D::Legacy },
