@@ -102,6 +102,18 @@ impl TextEngine {
             glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
         });
     }
+
+    /// Paint the frame's explicit overflow snapshot, including fractional text boxes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_canvas_visible_items<'a>(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, parsed: &'a ParsedRichText, run: TextRun<'_>,
+        style: CanvasTextStyle<'_>, visible: &super::CanvasVisibleText, emit: impl FnMut(CanvasRichTextItem<'a>), mut paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
+    ) {
+        let run = TextRun { rect: visible.text_rect(), ..run };
+        if !crate::focus_nav::is_focus_rect(run.rect) { return; }
+        self.emit_layout_items(gpu, atlas, run, Some(style.layout), visible.layout(), Some(parsed), emit, |glyph| {
+            glyph.map_or(run.color, |glyph| paint(glyph, glyph.authored_color(run.color)))
+        });
+    }
 }
 
 #[cfg(test)]

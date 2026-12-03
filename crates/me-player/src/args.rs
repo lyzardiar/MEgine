@@ -13,6 +13,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
                  [--canvas-aspect-report JSON]
+                 [--canvas-text-overflow-report JSON]
                  [--physics-2d-joints-state JSON]
                  [--sprite-skin-report JSON]
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
@@ -68,6 +69,7 @@ pub struct Options {
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
     pub canvas_aspect_report: Option<PathBuf>,
+    pub canvas_text_overflow_report: Option<PathBuf>,
     pub screen_reader_replay: Option<ScreenReaderReplay>,
 }
 
@@ -116,6 +118,7 @@ impl Options {
             clicks: Vec::new(),
             event_script: None,
             canvas_aspect_report: None,
+            canvas_text_overflow_report: None,
             screen_reader_replay: None,
         };
         let mut frames = None;
@@ -180,6 +183,7 @@ impl Options {
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
+                "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
                 "--canvas-screen-reader-script" => screen_reader_script = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-report" => screen_reader_report = Some(PathBuf::from(value()?)),
                 "--canvas-screen-reader-evidence" => screen_reader_evidence = true,
@@ -268,6 +272,20 @@ impl Options {
                 return Err("--canvas-aspect-report requires a distinct output path".into());
             }
             frames = Some(frames.unwrap_or(0));
+        }
+        if let Some(report) = &options.canvas_text_overflow_report {
+            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+                return Err("--canvas-text-overflow-report requires a JSON file, --headless-capture and --canvas-event-script".into());
+            }
+            if options.canvas_aspect_report.is_some() || frames.is_some_and(|frames| frames != 0) {
+                return Err("Canvas text overflow replay uses --frames 0 and a single Canvas report".into());
+            }
+            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report,
+                &options.sprite_skin_report, &options.physics_2d_joints_state, &options.particle_2d_collision_report,
+                &options.particle_2d_subemitters_report, &options.audio_report].into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--canvas-text-overflow-report requires a distinct output path".into());
+            }
+            frames = Some(0);
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {

@@ -10,6 +10,7 @@ use me_ecs::{Entity, World};
 use me_gpu::GpuDevice;
 use me_scene::{CanvasBindingSlot, SceneName, UiInputField};
 use me_ui_bridge::{CanvasRuntime, canvas_replay::parse_event_script, canvas_stack_probe::{CameraStackProbe, ProbeEdit}};
+use me_ui_bridge::canvas_text_overflow_report::{CanvasTextOverflowReplay, ReplayFrame};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
@@ -20,6 +21,7 @@ pub struct ScriptFrame {
     pub before: Vec<ProbeEdit>,
     pub observe_stack: bool,
     pub aspect: Option<aspect::AspectFrame>,
+    pub text_overflow: Option<ReplayFrame>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +40,10 @@ pub fn load_event_script(path: &Path) -> Result<Vec<ScriptFrame>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     let source = source.trim_start_matches('\u{feff}').trim_start();
     if source.starts_with("AspectRatioProbe(") { return aspect::parse(source, path); }
+    if CanvasTextOverflowReplay::recognizes(source) {
+        let replay = CanvasTextOverflowReplay::parse(source, path)?;
+        return Ok(replay.frames.into_iter().map(|step| ScriptFrame { text_overflow: Some(step), ..Default::default() }).collect());
+    }
     if source.starts_with("CameraStackProbe(") {
         let probe: CameraStackProbe = ron::from_str(source).map_err(|err| format!("parse camera stack probe {}: {err}", path.display()))?;
         return probe.frames.into_iter().map(|frame| {

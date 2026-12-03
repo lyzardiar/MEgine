@@ -441,7 +441,7 @@ impl CanvasFrame {
         }
         self.fitted_scrolls.end_frame();
         self.validate_control_bindings(world, view.id);
-        self.rebuild_text_links(world, text_inputs.markup);
+        self.rebuild_text_links(world, text_inputs.markup, &text_inputs.overflow);
         scrolls.legacy_owners
     }
 

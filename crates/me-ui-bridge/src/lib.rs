@@ -69,6 +69,8 @@ pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, Canv
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 pub mod canvas_stack_probe;
 pub mod canvas_aspect_ratio_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_text_overflow_report;
 #[cfg(test)]
 mod canvas_screen_tests;
 pub use canvas_projection::overlay_plane;

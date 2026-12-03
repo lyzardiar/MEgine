@@ -3,6 +3,7 @@
 mod mixed_mask;
 mod aspect_ratio;
 mod text_links;
+mod text_overflow;
 
 use super::{Editor, Result, require, write_ron};
 use crate::{game_input::{GameViewportMetrics, GameWheelTrace, game_viewport_metrics}, keyboard::EditorKeyInput};
@@ -18,6 +19,7 @@ use winit::{dpi::PhysicalPosition, event::MouseScrollDelta, keyboard::KeyCode as
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = aspect_ratio::run_if_requested(args) { return Some(result); }
     if let Some(result) = text_links::run_if_requested(args) { return Some(result); }
+    if let Some(result) = text_overflow::run_if_requested(args) { return Some(result); }
     let index = args.iter().position(|arg| arg == "--canvas-stack-probe")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), "--canvas-stack-probe requires --nographics")?;

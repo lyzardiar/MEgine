@@ -253,7 +253,7 @@ fn resolve_stack<'a>(index: &FontAssetIndex, refs: impl Iterator<Item = &'a Font
 
 /// Custom fonts shape in logical units even when an axis-aligned Overlay
 /// paints into a scaled and pixel-snapped target rectangle.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct CanvasTextGeometry {
     pub shape: UiRect,
     paint_origin: [f32; 2],
@@ -293,6 +293,7 @@ impl CanvasTextGeometry {
 pub(crate) struct LayoutTextInputs<'a> {
     pub overrides: HashMap<Entity, LayoutTextOverride<'a>>,
     pub markup: HashMap<Entity, ParsedRichText>,
+    pub overflow: HashMap<Entity, me_ui::CanvasVisibleOverflow>,
 }
 
 pub(crate) struct LayoutTextOverride<'a> {
@@ -307,6 +308,7 @@ impl LayoutTextOverride<'_> {
 
 pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inputs: Option<&CanvasInputFields>, fonts: &CanvasFrameFonts) -> LayoutTextInputs<'a> {
     let mut overrides = HashMap::new();
+    let mut input_placeholders = HashSet::new();
     for &owner in entities {
         if let Some(control) = world.get::<UiDropdown>(owner) && let Some(entity) = caption_text_entity(world, owner)
             && let Some(text) = world.get::<UiText>(entity)
@@ -323,10 +325,11 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
             }) };
             overrides.insert(entity, LayoutTextOverride { display: display.into(), layout: input_text_layout(text, field, false), edit: true });
         }
-        if world.get::<UiInputField>(owner).is_some() && let Ok(entity) = CanvasBindingSlot::InputPlaceholder.resolve(world, owner)
-            && let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text || text.inline_sprites_enabled)
-        {
-            overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: text.text.as_str().into(), layout: canvas_text_layout(text, false), edit: false });
+        if world.get::<UiInputField>(owner).is_some() && let Ok(entity) = CanvasBindingSlot::InputPlaceholder.resolve(world, owner) {
+            input_placeholders.insert(entity);
+            if let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text || text.inline_sprites_enabled) {
+                overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: text.text.as_str().into(), layout: canvas_text_layout(text, false), edit: false });
+            }
         }
     }
     let mut input_mirrors = HashSet::new();
@@ -337,13 +340,21 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
             }
         }
     }
-    let markup = entities.iter().filter_map(|&entity| {
-        if overrides.contains_key(&entity) || world.get::<SceneName>(entity).is_some_and(|name| input_mirrors.contains(name.0.as_str())) { return None; }
-        let text = world.get::<UiText>(entity)?;
-        if text.text.is_empty() { return None; }
-        Some((entity, parse_canvas_text(text)?))
-    }).collect();
-    LayoutTextInputs { overrides, markup }
+    let mut markup = HashMap::new();
+    let mut overflow = HashMap::new();
+    for &entity in entities {
+        if overrides.contains_key(&entity) || world.get::<SceneName>(entity).is_some_and(|name| input_mirrors.contains(name.0.as_str())) { continue; }
+        let Some(text) = world.get::<UiText>(entity) else { continue; };
+        if !text.text.is_empty() && let Some(parsed) = parse_canvas_text(text) { markup.insert(entity, parsed); }
+        if input_placeholders.contains(&entity) { continue; }
+        let mode = match world.get::<me_scene::UiTextOverflow>(entity) {
+            Some(me_scene::UiTextOverflow::Clip) => me_ui::CanvasVisibleOverflow::Clip,
+            Some(me_scene::UiTextOverflow::Ellipsis) => me_ui::CanvasVisibleOverflow::Ellipsis,
+            _ => continue,
+        };
+        overflow.insert(entity, mode);
+    }
+    LayoutTextInputs { overrides, markup, overflow }
 }
 
 pub(crate) fn parse_canvas_text(text: &UiText) -> Option<ParsedRichText> {
