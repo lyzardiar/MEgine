@@ -1,5 +1,6 @@
 //! Editor Play and authored preview evidence for fixed-step particle noise.
 
+mod inspector_frames;
 mod shared;
 
 use crate::{compositor::EditorCompositor, inspector_particle_2d as inspector, keyboard::EditorKeyInput,
@@ -75,9 +76,14 @@ fn narrow(state: &EditorState, app: &App, emitter: me_ecs::Entity, enabled: bool
 }
 
 fn field(state: &mut EditorState, app: &mut App, name: &str, value: &str, key: KeyCode) -> Result {
+    draft(state, app, name, value)?;
+    require(inspector::key(key, false, false, false, state, app), format!("Noise {name} did not consume {key:?}"))
+}
+
+fn draft(state: &mut EditorState, app: &mut App, name: &str, value: &str) -> Result {
     require(inspector::handle(&format!("Particle2DField_noise.{name}"), state, app), format!("unknown Noise {name} field"))?;
     crate::keyboard::push_text(state, value);
-    require(inspector::key(key, false, false, false, state, app), format!("Noise {name} did not consume {key:?}"))
+    Ok(())
 }
 
 fn control(state: &mut EditorState, app: &mut App, id: &str) -> Result {
@@ -116,22 +122,35 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     let noise = |app: &App, emitter| -> ParticleNoise2D { app.world.get::<ParticleSystem2D>(emitter).unwrap().noise };
     let baseline = noise(&app, emitter);
     let initial_depth = depth(&app);
+    let mut viewport = PreviewCapture::new()?;
+    let mut capture = inspector_frames::Capture::new(&viewport.gpu, output, &mut state);
     field(&mut state, &mut app, "seed", "4294967295", KeyCode::Enter)?;
-    field(&mut state, &mut app, "frequency", "2.0", KeyCode::Enter)?;
+    draft(&mut state, &mut app, "frequency", "2.5")?;
+    require(noise(&app, emitter).frequency == baseline.frequency && depth(&app) == initial_depth + 1, "Noise frequency draft published before Enter")?;
+    capture.frame(&mut viewport, &mut state, &mut app, "inspector-frequency-focused", Some("2.5"))?;
+    require(inspector::key(KeyCode::Enter, false, false, false, &mut state, &mut app), "Noise frequency did not consume Enter")?;
     let edited = noise(&app, emitter);
-    require(edited.seed == u32::MAX && edited.frequency == 2.0 && depth(&app) == initial_depth + 2, "Noise keyboard edits were not atomic")?;
-    field(&mut state, &mut app, "frequency", "2", KeyCode::Enter)?;
+    require(edited.seed == u32::MAX && edited.frequency == 2.5 && depth(&app) == initial_depth + 2, "Noise keyboard edits were not atomic")?;
+    capture.frame(&mut viewport, &mut state, &mut app, "inspector-authored-values", None)?;
+    field(&mut state, &mut app, "frequency", "2.5", KeyCode::Enter)?;
     field(&mut state, &mut app, "seed", "10", KeyCode::Escape)?;
     field(&mut state, &mut app, "frequency", "65", KeyCode::Enter)?;
     require(noise(&app, emitter) == edited && depth(&app) == initial_depth + 2, "same value, Esc or invalid input published")?;
     require(state.status_message.contains("noise.frequency"), "range rejection did not identify Noise Frequency")?;
+    capture.frame(&mut viewport, &mut state, &mut app, "inspector-frequency-error", Some("65"))?;
     inspector::key(KeyCode::Escape, false, false, false, &mut state, &mut app);
     require(state.undo(&mut app).is_some() && noise(&app, emitter).frequency == baseline.frequency, "Noise frequency Undo failed")?;
     require(state.redo(&mut app).is_some() && noise(&app, emitter) == edited, "Noise frequency Redo failed")?;
     inspector::handle("Particle2DNoiseEnabled", &mut state, &mut app);
     let locked = narrow(&state, &app, emitter, false)?;
+    require(noise(&app, emitter) == ParticleNoise2D { enabled: false, ..edited }, "disabling Noise discarded author values")?;
+    capture.frame(&mut viewport, &mut state, &mut app, "inspector-disabled", None)?;
     inspector::handle("Particle2DNoiseEnabled", &mut state, &mut app);
     require(noise(&app, emitter) == edited, "Noise enable toggle discarded author values")?;
+    // Keep the established seed-max/frequency-2 fixed-step truth for the saved preview replay.
+    field(&mut state, &mut app, "frequency", "2", KeyCode::Enter)?;
+    let edited = noise(&app, emitter);
+    require(edited.frequency == 2.0, "Noise frequency 2 did not commit before saving")?;
     state.save_current_scene(&mut app);
     let saved = me_scene::load_scene_ron(&project.join(author))?;
     let cooked = output.join("Authoring.mscene.bin");
@@ -142,7 +161,7 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     app = reopened;
     let emitter = entity(&mut app, "Seed3")?;
     require(noise(&app, emitter) == edited, "author settings did not reopen")?;
-    *receipt = json!({"narrow":before,"locked":locked,"edited":edited,"cooked":cooked});
+    *receipt = json!({"narrow":before,"locked":locked,"edited":edited,"cooked":cooked,"inspector_frames":capture.frames});
     state.select_entity(Some(emitter), &app);
     state.dock.main = DockNode::Tabs { tabs:vec![DockTab::new("scene_view", "Scene", false)], active:0 };
     state.dock.maximized = None;
@@ -177,7 +196,6 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     close(&shared::pose(p), &[0.627411,0.532334,3.182521,2.795778], "preview F3")?;
     particle_preview::sync(&mut state, &mut app, now + Duration::from_secs(2));
     require(state.particle_preview.motion_samples() == preview, "paused preview moved")?;
-    let mut viewport = PreviewCapture::new()?;
     let paused_pixels = viewport.frame(&mut state, &mut app)?;
     control(&mut state, &mut app, "ParticlePreviewStep")?;
     require(state.particle_preview.frame() == 4, "preview step did not reach F4")?;
