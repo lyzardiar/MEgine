@@ -31,6 +31,8 @@ pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Opt
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
+    let mut subemitter_actions = options.particle_2d_subemitter_actions.as_deref()
+        .map(|path| particle_subemitter_evidence::ReplayActions::load(path, u64::from(options.frames))).transpose()?;
     let subemitter_path = options.particle_2d_subemitters_report.as_deref().map(|path| particle_subemitter_evidence::prepare_output(path, "json")).transpose()?;
     let benchmark_scene = scene.is_some_and(|path| path.ends_with(platformer_capture::BENCHMARK_SCENE));
     if options.benchmark.is_some() && !benchmark_scene {
@@ -117,7 +119,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     sample_particles(app, fixed_steps)?;
     let mut subemitters = if subemitter_path.is_some() {
         let mut report = particle_subemitter_evidence::Report::begin(&mut app.world, options.particle_2d_budgets)?;
-        report.sample(&app.world, 0)?;
+        report.sample_with_actions(&mut app.world, 0, subemitter_actions.as_mut())?;
         Some(report)
     } else { None };
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
@@ -128,7 +130,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         sample_particles(app, fixed_steps)?;
         if let Some(report) = &mut subemitters {
             if fixed_steps != u64::from(step) { return Err(format!("Player did not reach fixed step {step}")); }
-            report.sample(&app.world, fixed_steps)?;
+            report.sample_with_actions(&mut app.world, fixed_steps, subemitter_actions.as_mut())?;
         }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
