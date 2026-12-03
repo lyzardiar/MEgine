@@ -5,6 +5,7 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
+pub mod sprite_parts_2d;
 mod audio;
 pub use audio::{SerializedAudioListener, SerializedAudioSource};
 mod canvas;

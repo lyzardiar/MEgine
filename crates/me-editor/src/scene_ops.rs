@@ -312,6 +312,7 @@ impl EditorState {
         self.insp_scroll = self.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
+        crate::timeline_2d_actions::refresh_shared_parts(self, app);
         app.tick_edit_only();
         crate::particle_preview::sync(self, app, std::time::Instant::now());
         self.particle_preview.reset_clock();
