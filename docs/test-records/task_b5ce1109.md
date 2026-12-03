@@ -24,7 +24,7 @@ Path(sys.argv[1]).write_text(json.dumps({'schema_version': 1, 'presentation': Tr
 '@ | python -X utf8 -B - "$proof/plan.json"
 cargo build --offline -q -p me-editor --bin me-editor --message-format=short
 $editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
-& $editor --nographics --verify-static-mesh-lod "$proof/editor" --static-mesh-lod-plan "$proof/plan.json" --no-gpu-timestamps
+& $editor --nographics --verify-static-mesh-lod "$proof/editor-final" --static-mesh-lod-plan "$proof/plan.json" --no-gpu-timestamps
 python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 ```
 
@@ -35,4 +35,7 @@ python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 - `377c584` 单包 Debug 构建退出 `0`。首次离屏回放生成 14 个计划样本，全部有效目标的末步冻结回放与原目标纹理相同，最大通道差 `0`。LD-01 双顺序保持 Scene `12`、Game `48` 三角。LD-04 Forward `48 → 0 → 48 → 0`、CSM `48 → 48 → 48 → 0`。LD-05 Forward `48 → 12 → 120 → 0 → 48 → 0`。
 - 首次原生回放退出 `1`。LD-07 的 5 组作者回放中 4 组通过，强制缺失级的原目标纹理可辨识球线和十字，较高的 HUD 覆盖了合成帧的球心。已补正 HUD 的收窄和垂直避让，按同一计划复跑。首次原始证据在 `first-pass/`，`editor-frames.json` SHA-256 为 `520cc71d91cc9074e579ff79e3606f371ac588ec3fa284d64233864668295c7b`，`ld-07-editor-report.json` SHA-256 为 `883eb778a1a734fd0f3925a595058af27e23e9f8b29a525803591efc59f26950`。
 - `ada3e4e` 单包 Debug 构建退出 `0`。强制缺失回退和手动 Cull 均实测 41 个工作区球线像素，十字两臂各 6 个可见像素，HUD 叠区各保留 5 个可辨识球线像素，四个滚轮探针均路由到 `scene_view`。边缘取样测得 8 个裁剪边缘像素、界外 0，HUD 叠区为 0。该步原同时要求叠区与边缘相交，导致进程退出 `1`。已按两类取样分别判定叠区与裁剪，复跑仍使用同一计划。原始证据在 `retest/`，`ld-07-editor-report.json` SHA-256 为 `7c8a43eabde7c6aa52f8e138e7fe6fb54453486a7a8ac7ea86325abc7a1b90fd`。
-- 本次原生 Debug 定向运行的证据归档到主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/`。正式同提交 Release 双端矩阵和视觉复核继续沿用上游批次安排。
+- 最终候选 `9112626d983870ba57b807d7ae817f3aeb30759f` 单包 Debug 构建、原生离屏回放和独立对账均退出 `0`。14 个目标样本、5 组 LD-07 作者回放通过，13 个有效目标的原纹理与末步冻结回放最大通道差均为 `0`。LD-01 正序和逆序各自共享同一组的仿真帧与工作区图像，两个视图的 Draw 一致。LD-04 与 LD-05 的实际索引三角数与首次 Draw 对账一致，窄目标 HUD 标注 `Outside frustum`。
+- `880×640` 工作区中的 Inspector 正文宽 `200 px`，阈值轨道宽 `184 px` 且完整可见。默认分界偏移实测 `92 / 138 / 173 px`，首级改为 `60%` 后是 `74 / 138 / 173 px`。强制回退和手动 Cull 的工作区各检出 41 个未遮挡球线像素及 5 个 HUD 叠区球线像素，十字两臂各 6 个像素。额外边缘样本检出 8 个裁剪边缘像素，界外 0，十字两臂仍可辨。两态的 HUD 和十字共四个滚轮取样均命中 `scene_view`，相机距离从 `17.7778` 变为 `15.6444`。
+- 原始证据在主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/editor-final/`，包括 `editor-frames.json`、`ld-07-editor-report.json`、`editor-captures/`、阈值条 PNG 及 `presentation-receipt.json`。本次进程参数与退出码保存在任务根目录的 `editor-final-native.json`，可用 `python -X utf8 -B $proof/reconcile.py $proof/editor-final` 对账。最终回执 SHA-256 为 `347eec6fd1b6a553cb32b77205130d02102648367425ce2f8333d864c65da902`，Editor 二进制 SHA-256 为 `750a56321d6dedc59b9d11b59f8f0334ebbd9cea78228ade3095953df43b408f`。
+- 正式同提交 Release 双端矩阵和视觉复核继续沿用上游批次安排。
