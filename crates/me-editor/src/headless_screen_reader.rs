@@ -83,6 +83,9 @@ enum HostEvent {
     GameVisible(bool),
     Capture(bool),
     CtrlPanel(u8),
+    SceneClick([f32; 2]),
+    AppendSceneName(String),
+    CtrlSave,
     Modal(bool),
     ScrollbarEdit(ScrollbarReplayEdit),
 }
@@ -116,7 +119,7 @@ pub(crate) fn run(app: &mut App, state: &mut EditorState, options: &Options) -> 
     }
     let mut replay = Replay {
         app, state, reader: EditorScreenReader::default(), playback: CanvasA11yReplay::default(), size: options.size,
-        origin: [0.0; 2], client_origin: [0.0; 2], dpi: 1.0, foreground: true, pads: GamepadState::default(), assets: None, tree: UiTree::new(), previous_tree: None,
+        origin: [0.0; 2], client_origin: [0.0; 2], dpi: 1.0, foreground: true, pads: GamepadState::default(), assets: None, tree: UiTree::new(), previous_tree: None, shell_actions: Vec::new(),
     };
     replay.start();
     let mut frames = Vec::with_capacity(commands.len() + 1);
@@ -160,6 +163,7 @@ struct Replay<'a> {
     assets: Option<MaskAssets>,
     tree: UiTree,
     previous_tree: Option<accesskit::TreeUpdate>,
+    shell_actions: Vec<Value>,
 }
 
 impl Replay<'_> {
@@ -218,7 +222,9 @@ impl Replay<'_> {
             "game_attached": attached, "game_focus": me_ui_bridge::CanvasA11ySnapshot::owns_id(tree.focus),
             "shell_nodes": tree.nodes.iter().filter(|(id, _)| !me_ui_bridge::CanvasA11ySnapshot::owns_id(*id)).count(),
             "panel": format!("{:?}", self.state.focus_panel), "shell_focus": shell_focus,
+            "game_captured": self.state.game_captured(),
         });
+        if !self.shell_actions.is_empty() { value["editor"]["shell_actions"] = json!(std::mem::take(&mut self.shell_actions)); }
         if self.app.world.contains_resource::<CanvasA11yCallbackTrace>() {
             let viewport = canvas.frame().view().map(|view| {
                 let slot = view.viewport.window_slot;
@@ -316,6 +322,58 @@ impl Replay<'_> {
         Ok(())
     }
 
+    fn selection(&self) -> Option<u64> {
+        self.state.selected.and_then(|entity| me_scene::scene_record_id(&self.app.world, entity))
+    }
+
+    fn scene_click(&mut self, [x, y]: [f32; 2]) -> Result<(), String> {
+        use winit::event::{ElementState, MouseButton};
+        if !self.foreground || ![x, y].into_iter().all(|axis| (0.0..1.0).contains(&axis)) { return Err("SceneClick requires foreground and normalized Scene coordinates".into()); }
+        let rect = crate::controls_ctx::find_named_rect(&self.tree, "scene_view").filter(|rect| rect.width > 0.0 && rect.height > 0.0).ok_or("Scene viewport unavailable")?;
+        let position = [rect.x + rect.width * x, rect.y + rect.height * y];
+        let before = self.selection();
+        let mut controls = EditorInputController::default();
+        controls.handle_cursor_moved(position[0], position[1], Some(&self.tree), self.state, self.app);
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            controls.handle_mouse_button(MouseButton::Left, phase, &self.tree, self.state, self.app, None);
+        }
+        self.shell_actions.push(json!({ "kind": "scene_click", "position_px": position, "selection_before": before, "selection_after": self.selection() }));
+        Ok(())
+    }
+
+    fn ctrl_key(&mut self, key: winit::keyboard::KeyCode) {
+        let mut controls = EditorInputController::default();
+        controls.modifiers = winit::keyboard::ModifiersState::CONTROL;
+        for pressed in [true, false] {
+            controls.route_key(crate::keyboard::EditorKeyInput { code: Some(key), pressed, repeat: false, text: None }, self.state, self.app, None);
+        }
+    }
+
+    fn append_scene_name(&mut self, suffix: &str) -> Result<(), String> {
+        use winit::keyboard::KeyCode;
+        if !self.foreground || self.state.is_playing || self.state.focus_panel != FocusPanel::Scene || self.state.selected.is_none() {
+            return Err("AppendSceneName requires a Scene selection in Edit Mode".into());
+        }
+        let mut controls = EditorInputController::default();
+        for (code, text) in [(Some(KeyCode::F2), None), (None, Some(suffix)), (Some(KeyCode::Enter), None)] {
+            controls.route_key(crate::keyboard::EditorKeyInput { code, pressed: true, repeat: false, text }, self.state, self.app, None);
+            if code.is_some() { controls.route_key(crate::keyboard::EditorKeyInput { code, pressed: false, repeat: false, text: None }, self.state, self.app, None); }
+        }
+        Ok(())
+    }
+
+    fn ctrl_save(&mut self) -> Result<(), String> {
+        if !self.foreground { return Err("CtrlSave requires foreground".into()); }
+        let path = self.state.active_scene_path.clone().ok_or("CtrlSave requires an open scene")?;
+        let hash = || std::fs::read(&path).map(|bytes| blake3::hash(&bytes).to_hex().to_string()).map_err(|error| format!("read {}: {error}", path.display()));
+        let before = hash()?;
+        let dirty_before = self.state.scene_dirty;
+        self.ctrl_key(winit::keyboard::KeyCode::KeyS);
+        self.shell_actions.push(json!({ "kind": "ctrl_save", "scene": self.state.rel_path(&path), "hash_before": before, "hash_after": hash()?,
+            "dirty_before": dirty_before, "dirty_after": self.state.scene_dirty, "selection_after": self.selection() }));
+        Ok(())
+    }
+
     fn host_event(&mut self, event: HostEvent) -> Result<(), String> {
         use crate::tool_state::frame_debugger_actions::{Status, Target};
         match event {
@@ -346,17 +404,16 @@ impl Replay<'_> {
                 }
             }
             HostEvent::CtrlPanel(digit) => {
-                use winit::keyboard::{KeyCode, ModifiersState};
+                use winit::keyboard::KeyCode;
                 let key = match digit {
                     1 => KeyCode::Digit1, 2 => KeyCode::Digit2, 3 => KeyCode::Digit3, 4 => KeyCode::Digit4, 5 => KeyCode::Digit5,
                     8 => KeyCode::Digit8, _ => return Err("expected a panel shortcut digit 1..5 or 8".into()),
                 };
-                let mut controls = crate::controls::EditorInputController::default();
-                controls.modifiers = ModifiersState::CONTROL;
-                for pressed in [true, false] {
-                    controls.route_key(crate::keyboard::EditorKeyInput { code: Some(key), pressed, repeat: false, text: None }, self.state, self.app, None);
-                }
+                self.ctrl_key(key);
             }
+            HostEvent::SceneClick(position) => self.scene_click(position)?,
+            HostEvent::AppendSceneName(suffix) => self.append_scene_name(&suffix)?,
+            HostEvent::CtrlSave => self.ctrl_save()?,
             HostEvent::Modal(open) => self.state.active_modal = if open { ActiveModal::ProjectSettings } else { ActiveModal::None },
             HostEvent::SetViewport { size, dpi, content_origin_px, client_origin_px } => {
                 if size.into_iter().any(|side| side > 16384) || !content_origin_px.into_iter().all(f32::is_finite) || !client_origin_px.into_iter().all(f64::is_finite) {
