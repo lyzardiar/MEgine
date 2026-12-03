@@ -1,0 +1,15 @@
+(
+    schema_version: 2,
+    guid: ((1, 65, 162, 158, 55, 135, 90, 220, 132, 52, 209, 101, 121, 179, 148, 35)),
+    importer: Sprite,
+    sprite: (pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 9, slices: [
+            (id: 1, name: "IsoRed", rect_px: (0, 0, 32, 16)),
+            (id: 2, name: "IsoBlue", rect_px: (32, 0, 32, 16)),
+            (id: 3, name: "IsoGreen", rect_px: (64, 0, 32, 16)),
+            (id: 4, name: "IsoYellow", rect_px: (96, 0, 32, 16)),
+            (id: 5, name: "IsoCyan", rect_px: (128, 0, 32, 16)),
+            (id: 6, name: "IsoSolidGreen", rect_px: (160, 0, 32, 16)),
+            (id: 7, name: "IsoTallCyan", rect_px: (192, 0, 32, 32)),
+            (id: 8, name: "IsoTallAmber", rect_px: (224, 0, 32, 32))
+        ]),
+)
