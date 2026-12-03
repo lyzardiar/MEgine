@@ -14,7 +14,7 @@
 - `cargo check -p me-editor --message-format=short` 退出码 `0`，使用共享 `target/`。在上游接口尚缺的工作树中以临时签名核验编译；临时签名不进入提交，实机功能须使用上游生产实现。已有 `polygon_vertices.rs` 死代码告警 1 条。
 - `cargo check -p me-player --message-format=short` 退出码 `0`，同样使用共享 `target/` 和临时访问器签名做类型核验。
 - `cargo test -p me-ui-bridge -q canvas_text_overflow_report_rejects_ambiguous_frame_ids_and_resize_input` 退出码 `0`，1 通过、0 失败。覆盖五帧 RON、重复 ID、窗口 Resize 与文本文框编辑区分。以临时访问器签名编译，测试只执行解析。已有 `canvas_scrollbar_runtime.rs` 未使用变量告警 1 条。
-- `git grep -n 'fn text_overflow(' HEAD -- crates/me-ui-bridge/src` 对起点 `6596a1a` 退出码 `1`。上游分支 `agentcrew/task_30360593` 在本次检查时仍位于同一起点。单独复跑生产接口门禁使用 `cargo check -p me-ui-bridge --message-format=short`，输出路径为 `tmp/docs-artifacts/canvas-text-overflow/bridge-production-check.log`。
+- 无临时签名的生产接口门禁 `cargo check -p me-ui-bridge --message-format=short` 退出码 `101`，唯一错误为 `canvas_text_overflow_report.rs:138` 的 `E0599`，缺少 `CanvasFrame::text_overflow`。上游分支 `agentcrew/task_30360593` 在本次检查时仍位于起点 `6596a1a`，须先合入生产访问器再复跑。原始日志为 `tmp/docs-artifacts/canvas-text-overflow/bridge-production-check.log`，SHA-256 为 `33AD594036E3B24DC59B7834D2E92F50F7268385C91DE6D1ABD557312211BFD4`。
 
 ## 待批次验证
 
