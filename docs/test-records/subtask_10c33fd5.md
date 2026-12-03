@@ -18,4 +18,5 @@
 - 在纳入 Scene 播控接口的组合源码上运行 `cargo check -p me-editor --message-format=short`，退出码 `0`。诊断为 `polygon_vertices.rs` 既有未读字段告警。
 - `git diff --cached --check` 退出码 `0`。暂存的 `docs/` 路径仅包含本任务记录。
 - 定向离屏用例命令为 `cargo test -q -p me-editor --bin me-editor compositor::particles_3d_tests::game_particle_3d_capture_and_debugger_share_the_play_frame -- --exact --nocapture`。首次执行退出码 `101`，`nu-ansi-term` 写入共享缓存中的 `.d` 文件时遇到 Windows 路径不存在错误（os error 3），用例未执行。
-- 用 `subtask_b9e3b7a8` 的 `dfe35cc` 重试，越过依赖编译并运行 1 个用例，结果 0 通过、1 失败，退出码 `101`。Game 相机栈进入 3D HDR 回退时，`me-render-ssao-bg` 拒绝绑定缺少 `TEXTURE_BINDING` 用途的离屏深度。已补齐纹理用途并启动同一命令复测。
+- 用 `subtask_b9e3b7a8` 的 `dfe35cc` 重试，越过依赖编译并运行 1 个用例，结果 0 通过、1 失败，退出码 `101`。Game 相机栈进入 3D HDR 回退时，`me-render-ssao-bg` 拒绝绑定缺少 `TEXTURE_BINDING` 用途的离屏深度。
+- 修复提交 `90efb9c` 与 `dfe35cc` 组合后，同一命令复测退出码 `0`，1 通过、0 失败、332 已筛除，测试用时 1.52 秒。Edit 与 Play F0 的图像一致且提交数为 0，F1 提交 1 个四边形并改变中心像素，Frame Debugger 记录 1 个粒子事件。Stop 清除运行池、恢复作者场景和原相机栈，离屏图像与 Edit 逐像素一致。图像在内存中比对，无磁盘产物。
