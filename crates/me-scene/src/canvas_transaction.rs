@@ -406,6 +406,11 @@ impl CommittedTransaction {
                 }
                 SceneOp::InstantiatePrefab { .. } => {}
                 SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
+                SceneOp::SetCompositeCollider2D { entity_bits, .. } => rebind_bits(entity_bits),
+                SceneOp::SetCompositeMembers2D { group_bits, members } => {
+                    if let Some(bits) = group_bits { rebind_bits(bits); }
+                    members.iter_mut().for_each(rebind_bits);
+                }
                 SceneOp::EditJoint3D { entity_bits, edit } => { rebind_bits(entity_bits); edit.rebind(entities, stable_ids); }
                 SceneOp::SetPrefabLinks(links) => {
                     for (owner, node) in links { rebind_entity(entities, owner); rebind_entity(entities, &mut node.instance_root); }
@@ -494,6 +499,7 @@ impl InverseOp {
             Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
             Self::RestorePhysics3D(before) => before.rebind(entities),
             Self::RestoreJoint3D(before) => before.rebind(entities, stable_ids),
+            Self::RestoreComposite2D(before) => before.rebind(entities),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }

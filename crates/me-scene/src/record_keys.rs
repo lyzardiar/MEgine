@@ -20,6 +20,7 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     crate::format::camera_follow::reserve_missing_ids(world, &mut occupied);
     crate::format::camera_stack::reserve_missing_ids(world, &mut occupied);
     crate::format::lod_group::reserve_missing_ids(world, &mut occupied);
+    crate::format::composite_2d::reserve_missing_ids(world, &mut occupied);
     let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
         CanvasEntityBinding::Missing(id) => Some(id),
         _ => None,
@@ -83,6 +84,7 @@ pub(crate) fn assign_document_ids(world: &mut World) -> HashMap<Entity, (u64, u6
     let stack_ids = reassigned.iter().map(|(&entity, &id)| (entity, (entity.to_bits(), id))).collect();
     crate::format::camera_stack::reassign_world(world, &stack_ids);
     crate::format::lod_group::reassign_world(world, &stack_ids);
+    crate::format::composite_2d::reassign_world(world, &stack_ids);
     for (entity, id) in reassigned {
         for slot in CanvasBindingSlot::ALL {
             for (owner, _) in slot.matching(world, entity) {
@@ -117,6 +119,7 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
     crate::format::camera_follow::sync_document_ids(world);
     crate::format::camera_stack::reassign_world(world, &stack_ids);
     crate::format::lod_group::reassign_world(world, &stack_ids);
+    crate::format::composite_2d::reassign_world(world, &stack_ids);
     if !restored.is_empty() {
         for mut scrollbar in world.query::<&mut UiScrollbar>().iter_mut(world) {
             let updated = scrollbar.map_bindings(|binding| {
