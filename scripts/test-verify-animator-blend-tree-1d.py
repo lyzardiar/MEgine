@@ -1,10 +1,16 @@
 import copy
 import importlib.util
 import unittest
+import json
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location('reconcile',Path(__file__).with_name('verify-animator-blend-tree-1d.py'))
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+IDENTITIES={'clips':dict(A='a',B='b',C='c',D='d',C_missing='m'), 'frame_guid':'atlas', 'events':{name:dict(slot=1,parameter=None) for name in ('A0','A2','A8','B0','B2','B4','C0','C4','C6','D0','D1')}}
 
 def fixture():
     result={}
@@ -17,10 +23,10 @@ def fixture():
             tree_tick=i if case=='interrupt' else 0 if case=='sample' or (case=='transition' and i==12) else step
             tree_dominant=('B','C','A')[i-8] if case=='transition' and 8<=i<=10 else dominant
             for j,w in enumerate(weights or []):
-                children.append(dict(role=role,index=j,clip_guid='abc'[j],raw_tick=tree_tick,local_tick=tree_tick%(8,4,6)[j],weight=w,dominant=j=='ABC'.index(tree_dominant)))
+                children.append(dict(role=role,index=j,clip_guid='m' if case=='missing' and j==2 else 'abc'[j],raw_tick=tree_tick,local_tick=tree_tick%(8,4,6)[j],weight=w,dominant=j=='ABC'.index(tree_dominant)))
             channels={s:dict(x=x,opacity=.75 if case=='missing' and s=='canvas' else opacity,slice=4 if case=='missing' and s=='canvas' else frame,frame_guid='atlas') for s in ('sprite','canvas')}
             state_tick=(i-8 if case=='transition' and 8<=i<=11 else 0 if case=='transition' and i==12 else i if case=='interrupt' else 0 if case=='sample' else step)
-            row=dict(step=step,state='StopClip' if dominant=='D' else 'Move',state_time=state_tick/60,normalized_time=state_tick/(24 if dominant=='D' else 8),parameter_input=p,parameter_effective=0 if p=='NaN' else p,children=children,transition={'weight':outer[0]} if outer else {},channels=channels,events=[dict(state='StopClip' if e[0]=='D' else 'Move',clip_guid='clip',tick=int(e[1:]),function=e,slot=1,parameter=None) for e in events])
+            row=dict(step=step,state='StopClip' if dominant=='D' else 'Move',state_time=state_tick/60,normalized_time=state_tick/(24 if dominant=='D' else 8),parameter_input=p,parameter_effective=0 if p=='NaN' else p,children=children,transition=dict(edge='Move->StopClip' if case=='transition' and 8<=i<=11 else 'StopClip->Move' if (case=='transition' and i==12) or case=='interrupt' else None,started=(case=='transition' and i in (8,12)) or (case=='interrupt' and i==0),completed=case=='transition' and i in (11,12),weight=outer[0] if outer else None,frozen_source=dict(x=77.6,opacity=33/40,slice=4,frame_guid='atlas') if case=='interrupt' else None),channels=channels,events=[dict(state='StopClip' if e[0]=='D' else 'Move',clip_guid='m' if case=='missing' and e[0]=='C' else e[0].lower(),tick=int(e[1:]),function=e,slot=1,parameter=None) for e in events])
             rows.append(row)
         result[case]=rows
     return result
@@ -29,7 +35,7 @@ class Tests(unittest.TestCase):
     def test_truth(self):
         data=fixture()
         for case,rows in data.items():
-            for i,row in enumerate(rows): m.validate_row(row,case,i,m.CASES[case][i])
+            for i,row in enumerate(rows): m.validate_row(row,case,i,m.CASES[case][i],IDENTITIES)
         m.compare(data,copy.deepcopy(data))
     def test_mutations(self):
         data=fixture()
@@ -40,8 +46,31 @@ class Tests(unittest.TestCase):
             if mutation=='missing_event': row['events']=[]
             if mutation=='extra_event': row['events'].append(copy.deepcopy(row['events'][0]))
             if mutation=='frame': row['channels']['sprite']['slice']=1
-            if mutation=='error': row['channels']['sprite']['x']+=2e-5
-            with self.subTest(mutation=mutation), self.assertRaises(m.Difference): m.validate_row(row,'weights',2,m.BASE[2])
+            if mutation=='error': row['channels']['canvas']['x']+=2e-5
+            with self.subTest(mutation=mutation), self.assertRaises(m.Difference): m.validate_row(row,'weights',2,m.BASE[2],IDENTITIES)
+    def test_independent_metadata_and_boundaries(self):
+        data=fixture()
+        for case,i,field,value in (('weights',0,'clip_guid','wrong'),('weights',0,'slot',2),('weights',0,'parameter','wrong')):
+            row=copy.deepcopy(data[case][i]); row['events'][0][field]=value
+            with self.subTest(field=field), self.assertRaises(m.Difference): m.validate_row(row,case,i,m.CASES[case][i],IDENTITIES)
+        for case,i,field,value in (('interrupt',0,'slice',3),('interrupt',1,'x',0)):
+            row=copy.deepcopy(data[case][i]); row['transition']['frozen_source'][field]=value
+            with self.subTest(field=field), self.assertRaises(m.Difference): m.validate_row(row,case,i,m.CASES[case][i],IDENTITIES)
+        for case,i,field,value in (('transition',8,'started',False),('transition',11,'completed',False),('transition',12,'edge','wrong')):
+            row=copy.deepcopy(data[case][i]); row['transition'][field]=value
+            with self.subTest(field=field), self.assertRaises(m.Difference): m.validate_row(row,case,i,m.CASES[case][i],IDENTITIES)
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); ref=root/'identities.json'; editor=root/'editor.json'; player=root/'player.json'
+            ref.write_text(json.dumps(IDENTITIES),encoding='utf-8')
+            data=fixture(); editor.write_text(json.dumps(data),encoding='utf-8'); player.write_text(json.dumps(data),encoding='utf-8')
+            command=[sys.executable,str(Path(__file__).with_name('verify-animator-blend-tree-1d.py')),str(editor),str(player),'--identities',str(ref)]
+            passed=subprocess.run(command,capture_output=True,text=True)
+            self.assertEqual(passed.returncode,0,passed.stderr)
+            data['weights'][0]['events'][0]['slot']=2
+            editor.write_text(json.dumps(data),encoding='utf-8'); player.write_text(json.dumps(data),encoding='utf-8')
+            failed=subprocess.run(command,capture_output=True,text=True)
+            self.assertNotEqual(failed.returncode,0); self.assertIn('weights.F0.events.slot',failed.stderr)
     def test_pair_difference(self):
         a=fixture(); b=copy.deepcopy(a); b['weights'][0]['events'][0]['slot']=2
         with self.assertRaises(m.Difference): m.compare(a,b)

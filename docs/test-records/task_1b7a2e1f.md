@@ -1,8 +1,9 @@
 # task_1b7a2e1f 验证记录
 
-- 变更：`scripts/verify-animator-blend-tree-1d.py`、`scripts/test-verify-animator-blend-tree-1d.py`、`docs/designs/animator-blend-tree-1d-reconciliation.md`。
-- 范围：规格 9cafe494 的主表 23 行及 4 个补充取样；每端独立核对后递归对比两端。
-- 命令：`python scripts/test-verify-animator-blend-tree-1d.py`；退出码 0，3 个测试通过，含模拟数据与缺步、重复步、事件增减、帧和超差变异。
-- 待完成：上游确定真实 trace 格式与夹具 GUID、事件槽／参数后适配并逐端核对；补全冻结源及转移边界独立真值，使用同一 Release 候选实测。当前模拟用例不足以证明完整 BT1-06。
-- 风险：两端同样错误的 GUID、槽或参数目前可能通过；上游格式未定，不可将规范化模拟日志视为真实运行证据。
-- 原始产物：无；仅内存模拟。
+- 变更：`scripts/verify-animator-blend-tree-1d.py`、`scripts/test-verify-animator-blend-tree-1d.py`、`scripts/animator-blend-tree-1d-identities.json`、`docs/designs/animator-blend-tree-1d-reconciliation.md`。
+- 范围：规格 9cafe494 主表 23 行及 4 个补充取样；每端独立核对参数、权重、时钟、通道、事件、GUID、槽及参数、打断冻结源、转移边界，随后对比两端。
+- 真值来源：规格及固定资产提交 `1aa901a`（上游 task_09a8fe8b 的合入提交 `533ef23`），包含缺轨 C 的独立 GUID；片段事件槽 0、参数 None。
+- 命令：`python scripts/test-verify-animator-blend-tree-1d.py`；退出码 0，5 项通过；包含 CLI 模拟和两端同时出现同一错误槽位的负例。
+- 失败／未执行：当前上游尚无混合树运行时及双端取证入口，本工作树无该功能 Release 候选；尚不能执行真实日志适配及候选双端验收。已有其他候选与该功能无关。模拟通过不代表运行验收通过。
+- 风险：规范化字段和转移边界标识须与真实采证实现对齐；实际候选及其资产需核对本身份清单。
+- 原始产物：无；模拟文件使用系统临时目录并自动清理。
