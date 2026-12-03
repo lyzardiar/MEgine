@@ -86,10 +86,16 @@ mod v45;
 pub(super) use v45::decode_bin_v45;
 mod v46;
 #[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(default))]
 struct SpriteSkinV49 {
     enabled: bool,
     rig_guid: Option<me_base::AssetGuid>,
     rig_path: String,
+}
+
+#[cfg(test)]
+impl Default for SpriteSkinV49 {
+    fn default() -> Self { Self { enabled: true, rig_guid: None, rig_path: String::new() } }
 }
 
 impl From<SpriteSkinV49> for super::SerializedSpriteSkin2D {
