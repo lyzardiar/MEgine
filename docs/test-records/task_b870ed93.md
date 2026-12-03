@@ -21,10 +21,12 @@
 | `npm run check:asset-meta`、夹具场景与 sidecar 对照 | 退出码 0，两份场景分别配对 `.meta`，GUID 唯一，稳定 ID 均为 1–4 |
 | v49 冻结布局与基线字段、类型、顺序和 `rkyv` 跳过属性对照 | 实体 73 项、场景 5 项一致，退出码 0 |
 | `cargo check -p me-player --message-format=short` | 退出码 0，3 条既有未使用项警告 |
-| `cargo test -q -p me-scene --lib area_force --message-format=short` | 首轮 2 通过、1 失败，退出码 1。共享固定步夹具与 v49 迁移回放已通过。修正测试将 Play 快照句柄误作存档稳定 ID 的问题，复跑待回执 |
+| `cargo test -q -p me-scene --lib area_force --message-format=short` | 最终 3 通过、0 失败，退出码 0。覆盖 v49 和旧 RON 回放、v50 与 RON 往返、Play 快照、事务撤销重做、Prefab 复制和共享固定步夹具 |
 | `cargo test -q -p me-physics --lib area_force --message-format=short` | 3 通过、0 失败，退出码 0。覆盖当步偏移及重建、31 层钳制、形状去重、镜像方向 |
 | `cargo run -q -p me-player --message-format=short -- --nographics --verify-physics-2d-area-force tmp/docs-artifacts/task_b870ed93/player` | 退出码 0。23 条轨道、127 个采样点、目标稳定 ID 3 和 5，逐步真值校验通过 |
 
 Player 原始报告为 `tmp/docs-artifacts/task_b870ed93/player/trace.json`。主工作区同一相对路径保留副本，SHA-256 核对为 `34f972141feba7d07494b6d7ad33ed591bfc0c5a12198de4adc113b91991fa7a`。
+
+场景测试首轮退出码 1，原因为测试将 Play 快照句柄误作存档稳定 ID；已分别断言两种 ID。修正后一次复跑因共享编译产物缺少当前分支的物理接口退出 1。随后在受管队列内刷新本任务修改的 `me-physics` 与 `me-scene` 源文件写入时间戳，再执行表中场景命令，退出码 0。
 
 AF-04 Editor 作者链路、旧文件前后指纹及冻结候选双端对账进入后续集成批次。用当前夹具可以独立复跑 AF-01–03，旧档定向测试使用仓库现有 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 和与基线字段布局一致的 v49 归档。独立基线可执行程序的对账需在冻结候选验证中完成。
