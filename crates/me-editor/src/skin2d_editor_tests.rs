@@ -306,3 +306,193 @@ fn skin2d_editor_compact_geometry_and_fault_actions() {
     scene_skin2d_overlay::draw(&mut game, root, &e.app, &e.state, [800.0, 500.0]);
     assert_eq!(game.iter().count(), 1);
 }
+
+fn weight_brush_fixture() -> (Editor, UiTree, UiRect) {
+    let mut editor = Editor::new();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/sprite-skinning-2d");
+    let sprite_path = editor.root.join("assets/TwoJointArm.png");
+    let png = source.join("Sprites/TwoJointArm.png");
+    std::fs::copy(&png, &sprite_path).unwrap();
+    std::fs::copy(AssetMeta::sidecar_path(&png), AssetMeta::sidecar_path(&sprite_path)).unwrap();
+    std::fs::copy(source.join("Rigs/TwoJointArm.spriterig.ron"), &editor.rig).unwrap();
+    let sprite = AssetMeta::read(&sprite_path, "assets/TwoJointArm.png", me_asset::ImporterKind::Sprite).unwrap();
+    editor.bind();
+    editor.app.world.entity_mut(editor.target).insert((
+        me_ecs::WorldTransform::IDENTITY,
+        SpriteRenderer { sprite_guid: Some(sprite.guid), sprite_path: "assets/TwoJointArm.png".into(), sprite_slice_id: 5, ..Default::default() },
+    ));
+    editor.state.cam_distance = 10.0;
+    editor.state.cam_target = Vec3::new(0.0, 0.0, 0.0);
+    editor.command("Btn_Skin2dPaintWeights");
+    editor.command("Pick_Skin2dBrushJoint");
+    editor.command("Skin2dBrushJoint_2");
+    let mut tree = UiTree::new();
+    let root = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        UiStyle { width: Some(320.0), height: Some(180.0), ..Default::default() });
+    tree.set_root(root);
+    tree.compute_layout(320.0, 180.0);
+    let view = rect(&tree, "scene_view");
+    (editor, tree, view)
+}
+
+fn brush_point(probe: &serde_json::Value, x: f32, y: f32) -> [f32; 2] {
+    let transform = &probe["source_to_device"];
+    [0, 1].map(|axis| transform["origin"][axis].as_f64().unwrap() as f32 +
+        x * transform["x_axis"][axis].as_f64().unwrap() as f32 + y * transform["y_axis"][axis].as_f64().unwrap() as f32)
+}
+
+fn brush_key(input: &mut EditorInputController, editor: &mut Editor, code: KeyCode, ctrl: bool) {
+    input.modifiers = if ctrl { winit::keyboard::ModifiersState::CONTROL } else { winit::keyboard::ModifiersState::empty() };
+    for pressed in [true, false] {
+        input.route_key(crate::keyboard::EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut editor.state, &mut editor.app, None);
+    }
+}
+
+fn brush_move(input: &mut EditorInputController, editor: &mut Editor, tree: &UiTree, [x, y]: [f32; 2]) {
+    input.handle_cursor_moved(x, y, Some(tree), &mut editor.state, &mut editor.app);
+}
+
+fn brush_click(input: &mut EditorInputController, editor: &mut Editor, tree: &UiTree, event: ElementState) {
+    input.handle_mouse_button(MouseButton::Left, event, tree, &mut editor.state, &mut editor.app, None);
+}
+
+fn brush_probe(editor: &Editor, view: UiRect) -> serde_json::Value {
+    scene_skin2d_overlay::weight_brush_probe(&editor.state, &editor.app, view)
+}
+
+#[test]
+fn weight_brush_scene_prediction_cancel_history_and_conflict() {
+    let (mut editor, tree, view) = weight_brush_fixture();
+    let mut input = EditorInputController::default();
+    let initial = brush_probe(&editor, view);
+    assert_eq!(initial["source_to_device"]["x_axis"], serde_json::json!([2.5, 0.0]));
+    assert_eq!(initial["source_to_device"]["y_axis"], serde_json::json!([0.0, 2.5]));
+    let origin = brush_point(&initial, 0.0, 0.0);
+    let end = brush_point(&initial, 8.0, 0.0);
+    brush_move(&mut input, &mut editor, &tree, origin);
+    let changed = |probe: &serde_json::Value| probe["vertices"].as_array().unwrap().iter()
+        .filter(|v| v["changed"] == true).map(|v| v["index"].as_u64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(changed(&brush_probe(&editor, view)), [0]);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Pressed);
+    brush_move(&mut input, &mut editor, &tree, end);
+    let predicted = brush_probe(&editor, view);
+    assert_eq!(predicted["captured"], true);
+    assert_eq!(predicted["dirty"], false);
+    assert_eq!(changed(&predicted), [0, 1]);
+    let mut guides = UiTree::new();
+    let scene = guides.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() }, UiStyle::default());
+    let game = guides.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() }, UiStyle::default());
+    scene_skin2d_overlay::draw(&mut guides, scene, &editor.app, &editor.state, [view.width, view.height]);
+    scene_skin2d_overlay::draw(&mut guides, game, &editor.app, &editor.state, [view.width, view.height]);
+    let marks = |name: &str| guides.iter().filter(|(_, node)| node.name == name).count();
+    assert_eq!(marks("scene_view::weight_brush_changed_outline"), 2);
+    assert!(marks("scene_view::weight_brush_boundary") > 2);
+    assert!(guides.get(game).unwrap().children.is_empty());
+    assert_eq!(predicted["vertices"][1]["after"], serde_json::json!([[1, 0.25], [2, 0.75], [0, 0.0], [0, 0.0]]));
+    brush_key(&mut input, &mut editor, KeyCode::Escape, false);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Released);
+    assert_eq!(brush_probe(&editor, view)["undo_len"], 0);
+
+    brush_move(&mut input, &mut editor, &tree, origin);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Pressed);
+    brush_move(&mut input, &mut editor, &tree, end);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Released);
+    assert_eq!(brush_probe(&editor, view)["undo_len"], 1);
+    let skin = editor.app.world.get::<SpriteSkin2D>(editor.target).unwrap().clone();
+    let sprite = editor.app.world.get::<SpriteRenderer>(editor.target).unwrap().clone();
+    let second = editor.app.world.spawn((LocalTransform::IDENTITY, me_ecs::WorldTransform::default(), skin, sprite)).id();
+    editor.state.select_entity(Some(second), &editor.app);
+    brush_key(&mut input, &mut editor, KeyCode::KeyZ, true);
+    assert_eq!(brush_probe(&editor, view)["dirty"], false);
+    assert_eq!(brush_probe(&editor, view)["redo_len"], 1);
+    brush_move(&mut input, &mut editor, &tree, [32.0, 32.0]);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Pressed);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Released);
+    assert_eq!(brush_probe(&editor, view)["redo_len"], 1);
+    assert_eq!(brush_probe(&editor, view)["dirty"], false);
+    brush_key(&mut input, &mut editor, KeyCode::KeyY, true);
+    assert_eq!(brush_probe(&editor, view)["dirty"], true);
+
+    let sidecar_path = AssetMeta::sidecar_path(&editor.rig);
+    let sidecar = std::fs::read(&sidecar_path).unwrap();
+    let before_save = SpriteRig2DAsset::read_draft(&editor.rig).unwrap();
+    brush_key(&mut input, &mut editor, KeyCode::KeyS, true);
+    let mut saved = SpriteRig2DAsset::read_draft(&editor.rig).unwrap();
+    assert_eq!(saved.mesh.vertices[1].influences[1].weight, 0.75);
+    for (vertex, before) in saved.mesh.vertices.iter_mut().zip(&before_save.mesh.vertices) { vertex.influences = before.influences; }
+    assert_eq!(saved, before_save);
+    assert_eq!(std::fs::read(sidecar_path).unwrap(), sidecar);
+
+    brush_move(&mut input, &mut editor, &tree, origin);
+    brush_click(&mut input, &mut editor, &tree, ElementState::Pressed);
+    let mut external = std::fs::read_to_string(&editor.rig).unwrap();
+    external.push_str("\n// External authoring change\n");
+    std::fs::write(&editor.rig, &external).unwrap();
+    brush_click(&mut input, &mut editor, &tree, ElementState::Released);
+    assert_eq!(brush_probe(&editor, view)["undo_len"], 1);
+    assert!(brush_probe(&editor, view)["diagnostic"].as_str().unwrap().contains("changed on disk"));
+    brush_key(&mut input, &mut editor, KeyCode::KeyZ, true);
+    brush_key(&mut input, &mut editor, KeyCode::KeyS, true);
+    assert!(brush_probe(&editor, view)["dirty"].as_bool().unwrap());
+    assert_eq!(std::fs::read_to_string(&editor.rig).unwrap(), external);
+}
+
+#[test]
+fn weight_brush_projection_and_cancellation_guards() {
+    use me_ecs::bevy_ecs::system::RunSystemOnce;
+    let (mut editor, tree, view) = weight_brush_fixture();
+    let mut input = EditorInputController::default();
+    let parent = editor.app.world.spawn((LocalTransform {
+        translation: Vec3::new(1.0, -0.5, 0.0), scale: Vec3::new(2.0, 0.5, 1.0),
+        ..LocalTransform::IDENTITY
+    }, me_ecs::WorldTransform::IDENTITY)).id();
+    editor.app.world.entity_mut(editor.target).insert(me_ecs::ParentEntity(parent));
+    editor.app.world.get_mut::<SpriteRenderer>(editor.target).unwrap().flip_x = true;
+    editor.app.world.run_system_once(me_ecs::propagate_transforms_system).unwrap();
+    let projection = brush_probe(&editor, view);
+    assert_eq!(brush_point(&projection, 0.0, 0.0), [180.0, 95.0]);
+    assert_eq!(brush_point(&projection, 8.0, 0.0), [140.0, 95.0]);
+    assert_eq!(brush_point(&projection, 0.0, 8.0), [180.0, 105.0]);
+    let origin = brush_point(&projection, 0.0, 0.0);
+
+    for cancel in 0..7 {
+        brush_move(&mut input, &mut editor, &tree, origin);
+        brush_click(&mut input, &mut editor, &tree, ElementState::Pressed);
+        assert_eq!(brush_probe(&editor, view)["captured"], true);
+        match cancel {
+            0 => input.handle_window_focus_lost(&mut editor.state, &mut editor.app),
+            1 => brush_move(&mut input, &mut editor, &tree, [-1.0, -1.0]),
+            2 => {
+                editor.state.select_entity(Some(parent), &editor.app);
+                editor.state.select_entity(Some(editor.target), &editor.app);
+            }
+            3 => {
+                editor.command("Skin2dBrushJoint_1");
+                editor.command("Skin2dBrushJoint_2");
+            }
+            4 => {
+                editor.command("GizmoViewBtn");
+                editor.command("Btn_Skin2dPaintWeights");
+                editor.command("Skin2dBrushJoint_2");
+            }
+            5 => input.handle_window_cursor_left(&mut editor.state, &mut editor.app),
+            _ => {
+                editor.state.is_playing = true;
+                brush_move(&mut input, &mut editor, &tree, origin);
+                assert_eq!(brush_probe(&editor, view)["status"], "disabled");
+                editor.state.is_playing = false;
+            }
+        }
+        assert_eq!(brush_probe(&editor, view)["captured"], false);
+        brush_click(&mut input, &mut editor, &tree, ElementState::Released);
+        assert_eq!(brush_probe(&editor, view)["undo_len"], 0);
+    }
+    let original = std::fs::read(&editor.rig).unwrap();
+    editor.command("Btn_Skin2dInspectRig");
+    editor.field("Input_VtxWeight_0_0", "NaN");
+    let invalid = brush_probe(&editor, view);
+    assert_eq!(invalid["status"], "disabled");
+    assert!(invalid["diagnostic"].as_str().unwrap().contains("InvalidWeights at vertex 0"));
+    editor.command("Btn_RigSave");
+    assert_eq!(std::fs::read(&editor.rig).unwrap(), original);
+}

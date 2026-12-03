@@ -221,7 +221,7 @@ pub fn handle_unity_command(
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
         // Scene View Tools & Context actions
-        "GizmoViewBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
+        "GizmoViewBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
         "GizmoRectBtn" => state.set_rect_tool(true),
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
@@ -249,6 +249,7 @@ pub fn handle_unity_command(
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
             state.canvas_nav.pick = None;
+            state.skin2d.brush.exit();
             state.scene_is_2d = !state.scene_is_2d;
             if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
@@ -256,6 +257,7 @@ pub fn handle_unity_command(
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
+                state.skin2d.brush.exit();
                 state.tile_brush.deactivate("Scene 2D closed");
                 crate::polygon_vertices::close(state);
                 state.scene_is_2d = false;
