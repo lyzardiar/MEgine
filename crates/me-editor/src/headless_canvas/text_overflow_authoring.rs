@@ -1,5 +1,6 @@
 //! TO-08 through the production Inspector, input router, scene document and Play snapshot.
 
+use super::authoring_input::{bounds, fully_visible, game_frame, inspector_clip, position_field, rect};
 use super::auto_layout::{center, click, history, key, label, node, redo, select, undo};
 use super::content_fit::set_narrow_inspector;
 use super::{Verification, VerifyResult, copy_fixture};
@@ -13,8 +14,8 @@ use me_render::RenderPipelineAsset;
 use me_scene::{InlineSpriteBinding, RectTransform, TextLinkClickBinding, UiText, UiTextLinks, UiTextOverflow as Mode, load_scene_ron};
 use me_ui::{UiRect, UiTree, WidgetKind, icons::lucide, rect_layout::{contains_pixel, intersect_rect}};
 use serde_json::{Value, json};
-use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path, time::Instant};
-use winit::{event::MouseScrollDelta, keyboard::{KeyCode, ModifiersState}};
+use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path};
+use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) const FLAG: &str = "--verify-canvas-text-overflow-authoring";
 const WINDOW: [u32; 2] = [880, 640];
@@ -116,14 +117,14 @@ fn replay(output: &Path, fixture: &Path, checks: &mut Vec<Value>) -> VerifyResul
     assert_eq!(saved_text.ui_text_overflow, Some(Mode::Ellipsis));
     assert_eq!(saved_text.ui_text.as_ref(), Some(&author));
     assert_eq!(saved_text.ui_text_links.as_ref(), Some(&links));
-    let saved_frame = game_frame(&mut editor, &output.join("to-08-saved-game.png"))?;
+    let saved_frame = blake3::hash(game_frame(&mut editor, &output.join("to-08-saved-game.png"))?.as_raw());
     editor.state.open_scene_document(&path, &mut editor.app)?;
     select(&mut editor, TARGET);
     assert_mode(&mut editor, checks, "save and reopen", Mode::Ellipsis, "Ellipsis", 0);
     check_author(&mut editor, &author, &links, authored_rect);
     checks.push(json!({ "step": "reopened author data", "source": author.text, "font": author.font,
         "inline_bindings": author.inline_sprite_bindings, "link_binding": links.on_link_click, "rect": authored_rect }));
-    let reopened_frame = game_frame(&mut editor, &output.join("to-08-reopened-game.png"))?;
+    let reopened_frame = blake3::hash(game_frame(&mut editor, &output.join("to-08-reopened-game.png"))?.as_raw());
     assert_eq!(saved_frame, reopened_frame, "Game frame fingerprint after reopen");
     checks.push(json!({ "step": "saved and reopened Game frame", "rgba_blake3": reopened_frame.to_hex().as_str(), "size": [320, 180] }));
     reveal(&mut editor);
@@ -161,41 +162,10 @@ fn replay(output: &Path, fixture: &Path, checks: &mut Vec<Value>) -> VerifyResul
     Ok(())
 }
 
-fn rect(tree: &UiTree, id: &str) -> UiRect { node(tree, id).computed_rect }
-fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
 fn tap(editor: &mut Verification, code: KeyCode) { key(editor, code, ModifiersState::empty()); }
 
-fn game_frame(editor: &mut Verification, path: &Path) -> Result<blake3::Hash, Box<dyn std::error::Error>> {
-    crate::font_watcher::frame_start(&mut editor.state, &mut editor.app, &mut editor.compositor, Instant::now());
-    let slot = UiRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 };
-    let frame = editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
-    assert_eq!(frame.dimensions(), (320, 180));
-    frame.save(path)?;
-    Ok(blake3::hash(frame.as_raw()))
-}
-
-fn clip(tree: &UiTree) -> Option<UiRect> {
-    let mut clip = rect(tree, "InspectorBody");
-    let mut parent = node(tree, PICK).parent;
-    while let Some(ancestor) = parent.and_then(|id| tree.get(id)) {
-        if ancestor.style.clip_children { clip = intersect_rect(clip, ancestor.computed_rect)?; }
-        parent = ancestor.parent;
-    }
-    Some(clip)
-}
-
-fn scroll(editor: &mut Verification, distance: f32) {
-    let tree = editor.tree();
-    let [x, y] = center(rect(&tree, "InspectorBody"));
-    editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-    // The native Inspector wheel route applies 66 logical pixels per line.
-    editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -distance / 66.0), Some(&tree), &mut editor.state, &mut editor.app);
-}
-
-fn visible(tree: &UiTree) -> bool {
-    let field = rect(tree, PICK);
-    clip(tree).and_then(|clip| intersect_rect(field, clip)).is_some_and(|hit| (hit.width - field.width).abs() < 0.01 && (hit.height - field.height).abs() < 0.01)
-}
+fn clip(tree: &UiTree) -> Option<UiRect> { inspector_clip(tree, PICK) }
+fn visible(tree: &UiTree) -> bool { fully_visible(tree, PICK) }
 
 fn reveal(editor: &mut Verification) {
     let tree = editor.tree();
@@ -203,32 +173,14 @@ fn reveal(editor: &mut Verification) {
     let body = clip(&tree).unwrap();
     let above = field.y - body.y;
     let below = body.y + body.height - field.y - field.height;
-    if above < 26.0 { position_value(editor, 26.0); }
-    else if below < 8.0 { position_value(editor, body.height - field.height - 8.0); }
+    if above < 26.0 { position_field(editor, PICK, 26.0); }
+    else if below < 8.0 { position_field(editor, PICK, body.height - field.height - 8.0); }
     assert!(visible(&editor.tree()), "wheel reveals the entire Overflow value");
 }
 
 fn clip_value_top(editor: &mut Verification) {
     let tree = editor.tree();
-    position_value(editor, 6.0 - rect(&tree, PICK).height);
-}
-
-fn position_value(editor: &mut Verification, at: f32) {
-    let (mut low, mut high) = (None, None);
-    for _ in 0..12 {
-        let tree = editor.tree();
-        let field = rect(&tree, PICK);
-        let remaining = field.y - clip(&tree).unwrap().y - at;
-        if remaining.abs() < 0.5 { break; }
-        let scroll_before = editor.state.insp_scroll;
-        if remaining > 0.0 { low = Some(scroll_before); } else { high = Some(scroll_before); }
-        let distance = match (low, high) {
-            (Some(low), Some(high)) => (low + high) * 0.5 - scroll_before,
-            _ => remaining * 0.5,
-        };
-        scroll(editor, distance);
-        if editor.state.insp_scroll == scroll_before { break; }
-    }
+    position_field(editor, PICK, 6.0 - rect(&tree, PICK).height);
 }
 
 fn point(editor: &mut Verification, checks: &mut Vec<Value>, step: &str, position: [f32; 2], expected: Option<&str>) {
