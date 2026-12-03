@@ -45,7 +45,7 @@ impl TransactionLog {
                     Ok((_, before)) => mutations += usize::from(before != Some(group)),
                     Err(error) => errors.push(error.to_string()),
                 },
-                SceneOp::SpawnTilemap { grid } => {
+                SceneOp::SpawnTilemap { grid, .. } => {
                     spawns += if grid.is_some() { 1 } else { 2 };
                     if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
                 }

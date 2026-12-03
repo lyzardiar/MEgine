@@ -8,14 +8,18 @@ use inspector_create::{cancel_create, confirm_create};
 pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name, set_tile_create_name, tile_sprite_details};
 #[path = "tile_palette_ui.rs"]
 mod ui;
+#[path = "tile_palette_topology.rs"]
+mod topology;
+use topology::{CREATE, ISO, RECT, create_layer, invalid_grid_parent, parent_grid, selected_grid};
+pub(crate) use topology::{INVALID_SIZE, choose_creation_in_palette, creation_entries, picker_entries, target_caption, topology_badge};
 #[cfg(test)]
 #[path = "tile_palette_tests.rs"]
 mod tests;
 
-use crate::{menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab}};
+use crate::{menu_engine::MenuEntry, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform, tilemap::{Grid2D, TileRef, Tilemap}};
-use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, World, WorldTransform, tilemap::{Grid2D, GridLayout2D, TileRef, Tilemap}};
+use me_ui::{UiNodeId, UiTree};
 use std::cell::{Cell, RefCell};
 use winit::keyboard::KeyCode;
 
@@ -27,16 +31,17 @@ pub(crate) const TITLE: &str = "Tile Palette";
 pub(crate) const EDIT_ONLY: &str = "Tile editing is available in Edit Mode";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum TileTool { #[default] Paint, Erase, Pick }
+pub(crate) enum TileTool { #[default] Paint, Erase, Pick, BoxFill }
 
 impl TileTool {
-    const ALL: [Self; 3] = [Self::Paint, Self::Erase, Self::Pick];
+    const ALL: [Self; 4] = [Self::Paint, Self::Erase, Self::Pick, Self::BoxFill];
     pub(crate) fn brush_mode(self) -> crate::controls::tile_brush::Mode {
         use crate::controls::tile_brush::Mode;
-        match self { Self::Paint => Mode::Paint, Self::Erase => Mode::Erase, Self::Pick => Mode::Pick }
+        match self { Self::Paint => Mode::Paint, Self::Erase => Mode::Erase, Self::Pick => Mode::Pick, Self::BoxFill => Mode::BoxFill }
     }
-    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick" } }
-    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick" } }
+    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill" } }
+    fn paints(self) -> bool { self.brush_mode().paints() }
+    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick", Self::BoxFill => "TilePaletteBoxFill" } }
 }
 
 #[derive(Default)]
@@ -157,14 +162,21 @@ pub(crate) fn choose_created_rule(state: &mut EditorState, reference: TileRef) {
 pub(crate) use assets::{cancel_create_for_play, ping as ping_path, reveal as reveal_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
 pub(crate) use assets::{VariantSpritePreview, variant_sprite_path, variant_sprite_preview};
 
-pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
+pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) -> bool {
     let from_scene = state.focus_panel == FocusPanel::Scene;
     let reference = reference.map(|reference| assets::published_reference(state, &reference));
     set_selected(state, reference);
-    if diagnose(state) && from_scene {
+    let invalid = diagnose(state);
+    if invalid && from_scene {
         open(state);
         state.focus_panel = FocusPanel::Scene;
     }
+    invalid
+}
+
+pub(crate) fn focus_diagnostic(state: &mut EditorState) {
+    open(state);
+    state.tile_palette.scroll.set(0.0);
 }
 
 pub(crate) fn refresh_selected(state: &mut EditorState) {
@@ -321,20 +333,6 @@ fn select_layer(state: &mut EditorState, app: &App, layer: Entity) {
     state.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
 }
 
-fn create_layer(state: &mut EditorState, app: &mut App, grid: Option<Entity>) {
-    if state.is_playing { return; }
-    let grid = grid.filter(|&entity| usable_grid(&app.world, entity));
-    let Some(layer) = crate::inspector_tilemap::spawn(state, app, grid) else { return };
-    state.tile_palette.deactivate();
-    select_layer(state, app, layer);
-    state.scene_is_2d = true;
-    state.set_rect_tool(false);
-    state.viewport_tab = ViewportTab::Scene;
-    state.open_dock_panel("scene_view", "Scene", &["game_view"]);
-    open(state);
-    state.focus_panel = FocusPanel::Scene;
-}
-
 pub(crate) fn deactivate_tool(state: &mut EditorState, reason: &str) {
     state.tile_palette.deactivate();
     state.tile_brush.deactivate(reason);
@@ -343,7 +341,7 @@ pub(crate) fn deactivate_tool(state: &mut EditorState, reason: &str) {
 pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) -> bool {
     sync(state, app);
     if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d || !state.dock.is_tab_present(ID) { return false; }
-    if tool == TileTool::Paint && state.tile_palette.selected_tile(state).is_none() {
+    if tool.paints() && state.tile_palette.selected_tile(state).is_none() {
         state.status_message = "Select a Tile to paint".into();
         if state.tile_palette.chosen.is_some() { return false; }
     }
@@ -353,28 +351,6 @@ pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) 
     state.tile_palette.tool = tool;
     state.tile_palette.active.set(true);
     true
-}
-
-pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
-    if picker == "TileCreateFolderPick" { return Some(assets::folders(state)); }
-    if picker != "TilePaletteTarget" { return None; }
-    let layers = layers(&app.world);
-    let page = state.tile_palette.layer_page.min(layers.len().saturating_sub(1) / 10);
-    let mut entries = Vec::new();
-    let mut previous_grid = None;
-    for &layer in layers.iter().skip(page * 10).take(10) {
-        let grid = app.world.get::<ParentEntity>(layer).map(|parent| parent.0);
-        if !entries.is_empty() && previous_grid != grid { entries.push(MenuEntry::Separator); }
-        previous_grid = grid;
-        let path = hierarchy_path(&app.world, layer);
-        let problem = layer_problem(&app.world, layer);
-        let hint = problem.map_or("", LayerProblem::message);
-        entries.push(item_ex(format!("TilePaletteLayer_{}", layer.to_bits()), Some(ic::LAYERS), path, hint, !state.is_playing, state.tile_palette.target.get() == Some(layer)));
-    }
-    if page > 0 { entries.push(item("TileTargetPrevious", None, "Previous", "")); }
-    if layers.len() > (page + 1) * 10 { entries.push(item("TileTargetNext", None, "Next", "")); }
-    if entries.is_empty() { entries.push(item_ex("TileTargetEmpty", None, "No Tilemap in this scene", "", false, false)); }
-    Some(entries)
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -394,8 +370,29 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if assets::folder_command(state, name) { return true; }
     match name {
         "Win_TilePalette" => open(state),
-        "CreateTilemapBtn" => create_layer(state, app, state.selected),
-        "TilePaletteCreate" => create_layer(state, app, state.tile_palette.group.get()),
+        "CreateTilemapBtn" | RECT | ISO => {
+            let grid = if state.canvas_picker.as_deref() == Some(CREATE) { state.tile_palette.group.get() } else { selected_grid(state, &app.world) };
+            state.close_menus();
+            let layout = if name == ISO { GridLayout2D::Isometric } else { GridLayout2D::Rectangular };
+            create_layer(state, app, grid, layout);
+        }
+        CREATE => {
+            if state.is_playing { return true; }
+            if let Some(grid) = state.tile_palette.group.get().filter(|&grid| usable_grid(&app.world, grid)) {
+                create_layer(state, app, Some(grid), GridLayout2D::Rectangular);
+            } else {
+                state.tile_palette.picker_focus = None;
+                state.canvas_picker = Some(CREATE.into());
+                state.open_menu = OpenMenu::CanvasPicker;
+            }
+        }
+        "TilePaletteSelectGrid" => {
+            if !state.is_playing && let Some(grid) = state.tile_palette.inactive_target.get().and_then(|layer| invalid_grid_parent(&app.world, layer)) {
+                state.focus_panel = FocusPanel::Hierarchy;
+                select_layer(state, app, grid);
+                state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]);
+            }
+        }
         "TilePaletteTarget" | "TileTargetNext" | "TileTargetPrevious" => {
             if state.is_playing { return true; }
             state.tile_palette.layer_page = match name {
@@ -505,13 +502,13 @@ pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
 }
 
 pub(crate) fn picker_focused(state: &EditorState, id: &str) -> bool {
-    state.open_menu == OpenMenu::CanvasPicker && matches!(state.canvas_picker.as_deref(), Some("TilePaletteTarget" | "TileCreateFolderPick"))
+    state.open_menu == OpenMenu::CanvasPicker && matches!(state.canvas_picker.as_deref(), Some(CREATE | "TilePaletteTarget" | "TileCreateFolderPick"))
         && state.tile_palette.picker_focus.as_deref() == Some(id)
 }
 
 fn picker_key(state: &mut EditorState, app: &mut App, code: KeyCode, reverse: bool) -> bool {
     if state.open_menu != OpenMenu::CanvasPicker { return false; }
-    let Some(picker @ ("TilePaletteTarget" | "TileCreateFolderPick")) = state.canvas_picker.as_deref() else { return false; };
+    let Some(picker @ (CREATE | "TilePaletteTarget" | "TileCreateFolderPick")) = state.canvas_picker.as_deref() else { return false; };
     let ids: Vec<_> = picker_entries(state, app, picker).unwrap_or_default().into_iter().filter_map(|entry| match entry {
         MenuEntry::Item { id, enabled: true, .. } => Some(id), _ => None,
     }).collect();
@@ -520,7 +517,7 @@ fn picker_key(state: &mut EditorState, app: &mut App, code: KeyCode, reverse: bo
     match code {
         KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
             let i = focus.unwrap_or(0);
-            state.close_menus();
+            if picker != CREATE { state.close_menus(); }
             state.tile_palette.picker_focus = None;
             if !command(&ids[i], state, app) { crate::inspector_2d_actions::handle_command(&ids[i], state, app); }
         }

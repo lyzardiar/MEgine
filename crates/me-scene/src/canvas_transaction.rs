@@ -403,7 +403,7 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     crate::format::lod_group::rebind(group, entities);
                 }
-                SceneOp::SpawnTilemap { grid } => {
+                SceneOp::SpawnTilemap { grid, .. } => {
                     if let Some(grid) = grid { rebind_entity(entities, grid); }
                 }
                 SceneOp::SpawnCanvas(records) => {

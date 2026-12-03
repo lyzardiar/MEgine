@@ -2,7 +2,7 @@
 
 use crate::{canvas_ops::SORTING_LAYERS, inspector_2d::{action, field, label, picker, section, swatch}, insp_widgets::checkbox_row, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, Tilemap}};
+use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, GridLayout2D, Tilemap}};
 use me_render::LightMode2D;
 use me_scene::{SceneOp, TransactionBatch, transaction::{CanvasComponentEdit, TilemapStyle}};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
@@ -10,9 +10,9 @@ use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 const GRID_FOLD: &str = "Fold_Grid2D";
 const TILEMAP_FOLD: &str = "Fold_Tilemap";
 
-pub(crate) fn spawn(state: &mut EditorState, app: &mut App, grid: Option<Entity>) -> Option<Entity> {
+pub(crate) fn spawn_with_layout(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) -> Option<Entity> {
     let label = if grid.is_some() { "Add Tilemap Layer" } else { "Create Grid and Tilemap" };
-    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SpawnTilemap { grid }] }).and_then(|entities| entities.last().copied())
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SpawnTilemap { grid, layout }] }).and_then(|entities| entities.last().copied())
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
