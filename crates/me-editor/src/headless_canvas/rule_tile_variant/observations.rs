@@ -4,7 +4,7 @@ use super::*;
 use me_asset::{AssetMeta, ImporterKind, RuleTileAsset, RuleTileVariantAsset, TileCollision};
 use me_base::AssetGuid;
 use me_ecs::tilemap::CellCoord;
-use me_ui::WidgetKind;
+use me_ui::{UiTree, WidgetKind};
 use me_render::sprite_assets::SpriteSampling;
 
 pub(super) const WHITE: [u8; 4] = [255, 255, 255, 255];
@@ -21,14 +21,21 @@ pub(super) type Expect = ([i32; 2], Option<u32>, [u8; 4], TileCollision);
 
 impl Replay {
     pub(super) fn frame(&mut self, name: &str, expected: &[Expect], inspector: bool) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.frame_with_editor(name, expected, inspector, |_, _, _| {})
+    }
+
+    pub(super) fn frame_with_editor(&mut self, name: &str, expected: &[Expect], inspector: bool,
+        inspect: impl FnOnce(&mut Self, &UiTree, &image::RgbaImage)) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
         let generation = self.asset_revision();
         let (image, stats) = self.driver.capture(2, &format!("{name}-game"))?;
         let cells = [[-1, 0], [0, 0], [-1, 4], [0, 4], [4, 0], [32, 0]].map(|cell| self.cell(cell));
         let chunks = self.chunks();
         let collision_chunks = self.collision_chunks();
         let labels = if inspector {
-            self.driver.editor.capture(&self.driver.output.join(format!("{name}-editor.png")))?;
-            self.labels()
+            let tree = self.driver.editor.tree();
+            let image = self.driver.editor.capture_tree(&tree, None, &self.driver.output.join(format!("{name}-editor.png")))?;
+            inspect(self, &tree, &image);
+            view_labels(&tree)
         } else { Vec::new() };
         assert_eq!(self.asset_revision(), generation, "{name}: Game and Editor captured different publication generations");
         self.steps.push(json!({"checkpoint":name, "game_png":format!("{name}-game.png"), "editor_png":inspector.then(|| format!("{name}-editor.png")),
@@ -88,10 +95,7 @@ impl Replay {
     }
 
     pub(super) fn labels(&mut self) -> Vec<(String, String)> {
-        self.driver.editor.tree().iter().filter_map(|(_, node)| match &node.kind {
-            WidgetKind::Label { text, .. } if node.name.starts_with("RuleTileVariant") || node.name.starts_with("SceneCell::") || text.contains("Scene Cell") => Some((node.name.clone(), text.clone())),
-            _ => None,
-        }).collect()
+        view_labels(&self.driver.editor.tree())
     }
 
     pub(super) fn attest_base(&mut self, ids: &[u32], asset_depth: [usize; 2]) -> VerifyResult {
@@ -117,6 +121,13 @@ impl Replay {
     pub(super) fn guid(&self, relative: &str, kind: ImporterKind) -> Result<AssetGuid, Box<dyn std::error::Error>> {
         self.driver.guid(relative, kind)
     }
+}
+
+fn view_labels(tree: &UiTree) -> Vec<(String, String)> {
+    tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("RuleTileVariant") || node.name.starts_with("SceneCell::") || text.contains("Scene Cell") => Some((node.name.clone(), text.clone())),
+        _ => None,
+    }).collect()
 }
 
 pub(super) fn center([x, y]: [i32; 2]) -> [u32; 2] { [(160 + 16 * x) as u32, (96 - 16 * y) as u32] }

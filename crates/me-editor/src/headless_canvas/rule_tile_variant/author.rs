@@ -12,6 +12,7 @@ const CONFIRM: &str = "RuleTileVariantConfirmBaseBtn";
 const CHOOSE10: &str = "RuleTileVariantChooseSprite_10";
 const CHOOSE_DEFAULT: &str = "RuleTileVariantChooseSprite_Default";
 const CLEAR10: &str = "RuleTileVariantClearOverride_10";
+const PREVIEW10: &str = "RuleTileVariantPreview_10";
 const CLEAR_DEFAULT: &str = "RuleTileVariantClearOverride_Default";
 const LOCATE10: &str = "RuleTileVariantLocateSprite_10";
 const LOCATE_DEFAULT: &str = "RuleTileVariantLocateSprite_Default";
@@ -125,7 +126,27 @@ impl Replay {
         let brush = self.driver.editor.state.tile_brush.tile().expect("selected Palette brush");
         assert_eq!((brush.tile_guid, brush.tile_path.as_str()), (v2, V2));
         self.click("TilePalettePaint");
-        self.frame("palette-ready", &INITIAL, false)?;
+        let sheet = self.guid(SHEET, ImporterKind::Sprite)?;
+        self.frame_with_editor("palette-ready", &INITIAL, true, |replay, tree, image| {
+            let id = format!("TilePaletteTile_{v2}");
+            let thumb_id = format!("{id}::thumbnail");
+            let (thumb, clip, _) = super::input::geometry(tree, &thumb_id);
+            let point = [(thumb.x + thumb.width * 0.375).floor() as u32, (thumb.y + thumb.height * 0.375).floor() as u32];
+            assert!(clip.contains(point[0] as f32, point[1] as f32), "V2 default icon sample is clipped");
+            let actual_view = tree.iter().find_map(|(_, node)| match node.kind {
+                me_ui::WidgetKind::ViewportSlot { view_id, .. } if node.name == thumb_id => Some(view_id),
+                _ => None,
+            });
+            let expected_view = crate::timeline_2d_panel::thumbnail_id(&replay.driver.editor.state, sheet, 7);
+            let selected = replay.driver.editor.state.tile_brush.tile().map(|tile| tile.tile_guid);
+            let rgba = pixel(image, point);
+            replay.steps.push(json!({"checkpoint":"palette-default-icon", "editor_png":"palette-ready-editor.png", "selected_guid":selected.map(|guid| guid.to_string()),
+                "control":id, "sprite_guid":sheet.to_string(), "slice_id":7, "point":point, "rgba":rgba, "thumbnail":super::input::bounds(thumb),
+                "clip":super::input::bounds(clip), "asset_index_generation":replay.asset_revision()}));
+            assert_eq!(selected, Some(v2));
+            assert!(actual_view.is_some() && actual_view == expected_view, "V2 thumbnail did not use its default slice");
+            assert_eq!(rgba, RED, "V2 default icon is not red");
+        })?;
         let history = self.driver.history();
         self.scene_click([1, 1]);
         assert_eq!(self.driver.history(), (history.0 + 1, 0));
@@ -224,8 +245,8 @@ impl Replay {
         self.publish(APPLY);
         self.attest_variant(&cyan, &meta, [1, 0])?;
         let cyan_sample = [([0, 0], Some(10), CYAN, SolidCell)];
-        self.reveal("RuleTileVariant::preview_title");
-        let cyan_frame = self.frame("cyan-applied", &cyan_sample, true)?;
+        self.inspector_click(PREVIEW10);
+        let cyan_frame = self.frame_with_editor("cyan-applied", &cyan_sample, true, |replay, tree, _| replay.preview_geometry(tree, false))?;
         assert_eq!(self.cell([0, 0])["sprite"]["slice_id"], 6);
         assert_eq!(self.chunks(), logical_chunks, "appearance changed logical revisions");
         assert_eq!(self.collision_chunks(), collision_chunks, "appearance changed collision revisions");
@@ -310,6 +331,8 @@ impl Replay {
         self.attest_variant(&cyan, &meta, [0, 0])?;
         self.reveal("RuleTileVariant::slot_10::title");
         self.frame("reopened-dormant", &[DELETED[1], DELETED[3]], true)?;
+        self.inspector_click(PREVIEW10);
+        self.frame_with_editor("reopened-dormant-preview", &[DELETED[1], DELETED[3]], true, |replay, tree, _| replay.preview_geometry(tree, true))?;
         assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
         Ok(())
     }

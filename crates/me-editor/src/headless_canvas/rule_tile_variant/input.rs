@@ -68,6 +68,37 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn preview_geometry(&mut self, tree: &UiTree, dormant: bool) {
+        let pane = geometry(tree, "InspectorBody").0;
+        assert!((pane.width - 200.0).abs() < 0.1, "expected 200 px Inspector: {pane:?}");
+        let mut fields = vec!["RuleTileVariant::preview_title", "RuleTileVariant::preview_base", "RuleTileVariant::preview_rule",
+            "RuleTileVariant::preview::base_label", "RuleTileVariant::preview::override_label", "RuleTileVariant::preview::override::thumbnail",
+            "RuleTileVariant::preview::override::name", "RuleTileVariant::preview::final_label"];
+        if dormant {
+            fields.extend(["RuleTileVariant::preview::status_0", "RuleTileVariant::preview::final_value"]);
+        } else {
+            fields.extend(["RuleTileVariant::preview::base::thumbnail", "RuleTileVariant::preview::base::name", "RuleTileVariant::preview::final::thumbnail",
+                "RuleTileVariant::preview::final::name", "RuleTileVariant::preview::final_source", "RuleTileVariant::preview::sampling"]);
+        }
+        let mut rows = Vec::new();
+        for id in fields {
+            let (rect, clip, button) = geometry(tree, id);
+            assert!(!button && rect.width > 0.0 && rect.height > 0.0 && rect.x >= clip.x - 0.1 && rect.y >= clip.y - 0.1
+                && rect.x + rect.width <= clip.x + clip.width + 0.1 && rect.y + rect.height <= clip.y + clip.height + 0.1, "{id} is clipped: {rect:?} in {clip:?}");
+            rows.push(json!({"id":id, "rect":bounds(rect), "clip":bounds(clip)}));
+        }
+        let has_label = |id: &str, value: &str| tree.iter().any(|(_, node)| node.name.starts_with(id)
+            && matches!(&node.kind, WidgetKind::Label { text, .. } if text == value));
+        assert!(has_label("RuleTileVariant::preview_rule", "Rule ID 10"));
+        if dormant {
+            assert!(has_label("RuleTileVariant::preview::final_value", "—"));
+            assert!(!tree.iter().any(|(_, node)| node.name == "RuleTileVariant::preview::final::thumbnail"), "dormant slot produced a final sprite");
+        } else {
+            assert!(has_label("RuleTileVariant::preview::final_source", "From override"));
+        }
+        self.steps.push(json!({"checkpoint":"slot-preview-geometry", "slot_id":10, "dormant":dormant, "inspector":bounds(pane), "fields":rows}));
+    }
+
     pub(super) fn disabled_pointer(&mut self, id: &str, press: bool) {
         let disabled = format!("{id}::disabled");
         self.reveal(&disabled);
@@ -143,7 +174,7 @@ pub(super) fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, re
 
 fn midpoint(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
-fn geometry(tree: &UiTree, id: &str) -> (UiRect, UiRect, bool) {
+pub(super) fn geometry(tree: &UiTree, id: &str) -> (UiRect, UiRect, bool) {
     let node = tree.iter().find_map(|(_, node)| (node.name == id).then_some(node)).unwrap_or_else(|| panic!("missing control {id}"));
     let rect = node.computed_rect;
     let mut clip = UiRect { x: 0.0, y: 0.0, width: WINDOW[0] as f32, height: WINDOW[1] as f32 };
