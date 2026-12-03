@@ -162,7 +162,9 @@ impl Probe<'_> {
 
     pub(super) fn bar(&mut self, name: &str, thresholds: &[f32]) -> Result<Bar> {
         let tree = self.editor.tree();
-        let track = node(&tree, BAR)?.computed_rect;
+        let track_node = node(&tree, BAR)?;
+        let track = track_node.computed_rect;
+        let visible = clip(&tree, track_node).and_then(|clip| intersect_rect(track, clip));
         let mut edges = Vec::new();
         let rects: Vec<_> = (0..thresholds.len()).map(|index| node(&tree, &format!("LodGroup_Bar::edge{index}")).map(|node| node.computed_rect)).collect::<Result<_>>()?;
         let edge_count = tree.iter().filter(|(_, node)| node.name.starts_with("LodGroup_Bar::edge")).count();
@@ -173,7 +175,8 @@ impl Probe<'_> {
             edges.push(offset);
         }
         let bar = Bar { width: track.width, edges };
-        self.steps.push(json!({"step": name, "threshold_bar": bar, "track": bounds(track), "edge_rects": rects.into_iter().map(bounds).collect::<Vec<_>>() }));
+        self.steps.push(json!({"step": name, "threshold_bar": bar, "track": bounds(track), "visible_track": visible.map(bounds),
+            "inspector_body": bounds(node(&tree, "InspectorBody")?.computed_rect), "edge_rects": rects.into_iter().map(bounds).collect::<Vec<_>>() }));
         require(edge_count == thresholds.len(), format!("{name}: bar has {edge_count} boundaries for {} levels", thresholds.len()))?;
         Ok(bar)
     }

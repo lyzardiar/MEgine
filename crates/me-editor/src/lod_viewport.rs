@@ -104,6 +104,15 @@ pub(crate) struct LodHudContext {
     pub(crate) read_only: bool,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct LodHudPaint {
+    pub(crate) view_id: u32,
+    pub(crate) rect: [f32; 4],
+    pub(crate) reference_center_target: Option<[f32; 2]>,
+    pub(crate) reference_center_workspace: Option<[f32; 2]>,
+    pub(crate) rows: Vec<String>,
+}
+
 pub(crate) fn status_lines(selection: &LodSelection, read_only: bool) -> Vec<String> {
     use LodSelectionStatus::*;
     let coverage = selection.coverage.map_or_else(|| "—".into(), |coverage| {
@@ -181,9 +190,9 @@ fn member_issue(kind: LodMemberIssueKind) -> &'static str {
     }
 }
 
-pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], gpu: &me_gpu::GpuDevice, atlas: &mut me_gpu::GlyphAtlas,
+pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], reference_center: Option<[f32; 2]>, gpu: &me_gpu::GpuDevice, atlas: &mut me_gpu::GlyphAtlas,
     engine: &mut me_ui::TextEngine, rects: &mut Vec<me_gpu::SdfRectInstance>, text: &mut Vec<me_gpu::TextQuadInstance>,
-) {
+) -> Option<([f32; 4], usize)> {
     use crate::theme_ext::pk;
     use me_ui::{FontKind, TextAlign, TextRun, UiRect};
     let margin = 8.0;
@@ -194,15 +203,20 @@ pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], 
     let row_height = 16.0;
     let count = rows.len().min(((bottom - top - margin) / row_height).floor() as usize);
     let width = (right - left).min(320.0);
-    if count == 0 || width < 24.0 { return; }
+    if count == 0 || width < 24.0 { return None; }
     let height = count as f32 * row_height + margin;
-    let y = bottom - height;
-    let clip = [left, y, width, height];
-    rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, 0.90],
+    let corners = [[left, bottom - height], [right - width, bottom - height], [left, top], [right - width, top]];
+    let [x, y] = corners.into_iter().find(|&[x, y]| reference_center.is_none_or(|[cx, cy]| {
+        cx < x - 9.0 || cx > x + width + 9.0 || cy < y - 9.0 || cy > y + height + 9.0
+    })).unwrap_or(corners[0]);
+    let clip = [x, y, width, height];
+    let alpha = if reference_center.is_some() { 0.86 } else { 0.90 };
+    rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, alpha],
         border_color: pk::FLOAT_BORDER, border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 });
     for (index, row) in rows[..count].iter().enumerate() {
-        let rect = UiRect { x: left + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
+        let rect = UiRect { x: x + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
         engine.emit_text(gpu, atlas, TextRun { text: row, font_size: 11.0, font: FontKind::Sans, color: pk::HI, rect, clip,
             align: TextAlign::Left, ellipsis: true }, text);
     }
+    Some((clip, count))
 }
