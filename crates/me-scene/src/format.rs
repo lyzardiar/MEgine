@@ -143,7 +143,7 @@ mod script_tests;
 mod tests;
 
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
-use me_vfx::{ParticleValidationError, reset_particle_simulation_2d};
+use me_vfx::{ParticleValidationError, reset_particle_simulation_2d, reset_particle_simulation_3d};
 pub use me_vfx::{ParticleSystem3D as SerializedParticleSystem3D, SerializedParticleSystem2D};
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteMask2D as SerializedSpriteMask2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
@@ -669,6 +669,7 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     me_audio::stop_all_scene_voices(world);
     AnimationRuntime2D::stop(world);
     reset_particle_simulation_2d(world);
+    reset_particle_simulation_3d(world);
     let existing: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalTransform>>()
         .iter(world)

@@ -163,7 +163,7 @@ fn a_running_particle_session_does_not_change_saved_or_snapshot_data() {
     assert_eq!(encode_scene_bin(&after_save).unwrap(), encode_scene_bin(&before_save).unwrap());
     let path = Path::new("unused.mscene.ron");
     assert_eq!(prepare_scene_ron_save(path, &after_save).unwrap(), prepare_scene_ron_save(path, &before_save).unwrap());
-    let mut reopened = World::new();
-    try_restore_scene_snapshot(&mut reopened, &before).unwrap();
-    assert!(!reopened.contains_resource::<ParticleRuntime3D>());
+    let restored = try_restore_scene_snapshot(&mut world, &before).unwrap()[&emitter.to_bits()];
+    assert_eq!(world.get::<SerializedParticleSystem3D>(restored), Some(&authored));
+    assert!(!world.contains_resource::<ParticleRuntime3D>());
 }

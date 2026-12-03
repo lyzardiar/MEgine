@@ -102,7 +102,6 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
     audio_session::release_scene(&mut app.world);
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
-    me_vfx::reset_particle_simulation_3d(&mut app.world);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
