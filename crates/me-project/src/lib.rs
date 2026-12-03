@@ -1,6 +1,7 @@
 //! Shared on-disk project and engine launch contracts.
 
 pub mod active_lock;
+pub mod audio_mixer;
 pub mod cache_inspect;
 pub mod cache_journal;
 pub mod cache_paths;
