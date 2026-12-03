@@ -41,25 +41,35 @@ SwANGLE 和 GLES 对照将 `--mode` 分别设为 `swangle`、`host-gles`，并�
 - 沿用基线生产回执中的 NDK r27c、`LIBCLANG_PATH` 和 `BINDGEN_EXTRA_CLANG_ARGS`，将目标 C/C++ 编译器设为 NDK `clang`／`clang++`、归档器设为 `llvm-ar`、C/C++ 目标参数设为 `--target=x86_64-linux-android26` 后复跑同一命令，退出 0。日志确认编译使用本地 `third_party/wgpu-hal`。原始输出为 `tmp/docs-artifacts/task_05ec0ba6/me-android-player-x86_64-ndk-check.log`，SHA-256 `213f6cbc165c16d9ec2ce084a3efb62041318977116aad3cb8214a14207c25fb`。
 - `Get-FileHash -Algorithm SHA256` 复核证据索引中的 12 个文件，全部匹配，包括基线 APK、生产回执和五组设备回执及关键日志。另核对 17 张原始抓帧，SHA-256 均与各自回执匹配。基线双 ABI ELF 指纹与页对齐也已核实。`apksigner verify --verbose --min-sdk-version 23 <原 APK>` 退出 0，V1、V2 均为 `true`，原始输出 `tmp/docs-artifacts/task_05ec0ba6/baseline-apksigner-v1-v2.log`。
 
-## 待生产批次验证
+## 修复候选生产 APK 定向验收
 
-- 本单未生成修复后生产双 ABI APK，尚无修复候选的可见首帧、F0／F1 和同 PID 恢复回执。由 QA 用本提交、已有生产 CLI 及同一 `ForwardOnce` 测试夹具构建。沿用原设备夹具 `onComboWindow` T15 至 T1 的变更，夹具变更后 SHA-256 `bb503850da4f26a3fbbc4059c308f2de45e2da3a9f7213c23bd84721424d3500`。先在新目录准备夹具和安装产物，保存生产命令、退出码、V1/V2 验签、16 KiB 对齐、两份 ELF 和 APK SHA-256，再生成探针要求的 `android-production.json`。不要复用原构建脚本硬编码的 c2aff3a 输出目录。
-- 在 QA 受管构建环境中将 `ME_ENGINE_ROOT` 设为修复候选工作树、`MENGINE_BUILD_ID` 设为候选提交。基线工具链及构建参数见 `tmp/docs-artifacts/task_51e958a6-c2aff3a/android/android-production.json`。构建示例中的 `$qaCli` 是冻结 CLI，`$isolatedFixture` 是隔离的设备夹具。设备验证中的 `$production` 指向新包的生产回执，四种模式均从同一回执读取并校验 APK。
+- `task_47bfc1f7` 首次等待受管构建队列后中断，退出 1。后续受管构建退出 0，以固定源码 `1f0ac64`、冻结 CLI 及相同 `ForwardOnce` 夹具构建生产 Release 双 ABI APK。应用 Ready 回执中的 `build_id` 确认为该源码提交。当前任务分支已包含 `1f0ac64`，`git merge-base --is-ancestor 1f0ac64 HEAD` 及 `git diff --exit-code 1f0ac64 HEAD -- Cargo.toml third_party/wgpu-hal` 均退出 0。设备结果归属固定修复候选；当前合并树未重打包。受管构建复现命令、工具链、夹具指纹及原始 `build-retry.log` 见 [task_47bfc1f7](task_47bfc1f7.md)。
+- 下列产物位于主工作区 `G:/work/github/MEgine/tmp/docs-artifacts/`。生产 APK `task_47bfc1f7/apk/animation-clip-events-debug.apk` SHA-256 `c20b9a7bc61a9e73b6caf64bed008401c9d8bc75724827806957f1ea46629fec`；`task_47bfc1f7/android-production.json` SHA-256 `3ceb88508f4f47e08df7f790fed8c90ff9ed23d9c0eb077814866d0620e99b50`。包体审计退出 0，V1/V2 验签、16 KiB ZIP 对齐、arm64-v8a 与 x86_64 各 4 个 ELF `PT_LOAD` 段 16 KiB 对齐、26 项资产索引校验均通过。APK、四组 QA 回执和其中 11 张抓帧的 SHA-256 已复核，四组回执均记录同一 APK 指纹。
+
+### §2.1–2.4、§4.3 定向判定
+
+API 36 x86_64 无窗口模拟器，1280×720，使用 `ForwardOnce` 生产夹具执行 AND-01 包体校验与安装、AND-02 冷启动、AND-04 Home 挂起与恢复。三条通过路径均为应用窗口内可见帧，F0 `onClipStart` 后接 F1 `onComboWindow`，各一次。QA 原始回执位于 `task_47bfc1f7/device-<mode>/<mode>/`。
+
+| 实测模式与后端 | 门禁退出码 | 首帧／恢复帧平均亮度、事件及进程 |
+| --- | --- | --- |
+| 宿主 Vulkan，Goldfish GFXStream / AMD RX 6800 XT | 0 | 21.808／27.232，F0／F1 各一次，PID 2525 全程一致。 |
+| SwANGLE，Gl / Google SwiftShader | 0 | 24.630／26.329，F0／F1 各一次，PID 2397 全程一致。 |
+| 宿主 GLES，Gl / AMD RX 6800 XT | 0 | 25.521／27.232，F0／F1 各一次，PID 2493 全程一致。 |
+| SwiftShader Vulkan，Goldfish GFXStream / SwiftShader Device (LLVM 10.0.0)，`ranchu` | 1 | 停在 `surface_acquire`，应用焦点下全黑，未到 `frame_submit` 或 Ready。仅 F0，PID 2448 冷启动和后台采样存活，无恢复帧。 |
+
+本单用同一生产 APK 复跑宿主 Vulkan，命令与模拟器均退出 0。初始化日志和 Ready 均确认 Vulkan / Goldfish GFXStream (AMD Radeon RX 6800 XT)。起动后 2.284 秒内观察到唯一 Ready，`rendered_frames=1`，音频回执为 `Mock`。应用焦点下首帧／恢复帧平均亮度 25.499／27.232，F0／F1 各一次且有序。PID 2505 冷启动、后台和恢复一致，`surface_dropped=true`、`audio_paused=true`、`frame_restored=true`，帧计数 57 → 58。冷启动及恢复日志检索 `fatal signal|fatal exception|ANR in com\.mengine|tombstone` 退出 1，无命中。
+
+本单原始回执 `task_05ec0ba6/qa-apk-host-vulkan-recheck/host-vulkan/receipt.json` SHA-256 `d2d8b7007639beaa87d42e4bd54f9f3ab3a387e520fd88487109c0e7ff3de2fd`。同目录保留 `cold.log`、`resumed.log`、焦点和抓帧，上一级 `probe.exit` 记录退出 0。复现时选择空闲偶数端口与新输出目录；脚本安装前核对 APK SHA-256。四模式复验可分别替换 `--mode`，每次使用独立输出目录。
 
 ```powershell
-crew-build -- $qaCli build $isolatedFixture --target android-apk --release --abi arm64-v8a,x86_64 --out "$out/apk" *> "$out/build.log"
-$buildExit = $LASTEXITCODE
-Set-Content "$out/build.exit" $buildExit
-if ($buildExit -ne 0) { throw "Android production build exited $buildExit" }
+$shared = 'G:/work/github/MEgine'
+$production = "$shared/tmp/docs-artifacts/task_47bfc1f7/android-production.json"
+$out = "$shared/tmp/docs-artifacts/task_05ec0ba6/qa-apk-host-vulkan-recheck"
+python -B -u scripts/probe-android-first-frame.py $production --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5672 --display-size 1280x720 --rotation 0 --out $out --mode host-vulkan
+$LASTEXITCODE
 ```
 
-生成新包的 `android-production.json` 后执行设备检查。
+## 待批次验证
 
-```powershell
-foreach ($mode in 'host-vulkan','swiftshader-vulkan','swangle','host-gles') {
-    python -B -u scripts/probe-android-first-frame.py $production --avd-home $avdHome --avd $avd --port $port --display-size 1280x720 --rotation 0 --out "$out/device-$mode" --mode $mode
-    Set-Content "$out/device-$mode.exit" $LASTEXITCODE
-}
-```
-
-- 宿主 Vulkan 的关闭条件是报告及初始化日志均确认 Vulkan 和具体适配器，应用焦点下取得首帧和恢复帧，F0 `onClipStart` 与 F1 `onComboWindow` 各一次且顺序正确，Home 前后为同一 PID，`surface_dropped` 和 `frame_restored` 为真，并核对日志无新的 tombstone 或 ANR。该定向范围覆盖规格 §4.3 的生产包完整性、首帧及 Home 恢复。其余触摸、旋转、故障注入与跨端项目留在批次队列。
+- SwiftShader Vulkan 在修复包上仍失败，复现时使用上述命令与 `--mode swiftshader-vulkan`。失败回执 SHA-256 `eb84c10b6d61c621e5ff4fdf3faa6739e0c27f25a8a89b0b3cbaffc130ffb1dd`，同目录保留 `native-threads.log` 和 `late-log.log`，继续定位首次交换链取帧。历史索引中的 12 份证据已再次核对，保留旧包 ranchu 首次提交崩溃、SwiftShader 停滞和宿主 GLES 首轮 ANR。
+- arm64 仅有包内静态证据。集成候选 APK 及 arm64 设备运行、Canvas 专用夹具 ROI 对照、触摸、旋转、故障注入和桌面／WebGPU 回归留给 QA 批次。
