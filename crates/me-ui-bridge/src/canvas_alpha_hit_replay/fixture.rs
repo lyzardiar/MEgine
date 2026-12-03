@@ -1,5 +1,5 @@
 use super::{Host, ReplayResult};
-use crate::canvas_replay::CanvasEvent;
+use crate::{CanvasRuntime, canvas_replay::CanvasEvent};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpriteAtlasCatalog};
 use me_ecs::{Entity, World};
 use me_platform::MouseButton;
@@ -198,16 +198,25 @@ impl Edit {
             }
             HideAtlasPage => {
                 let atlas = self.atlas.as_deref().ok_or("missing atlas name")?;
-                if !matches!(atlas, "Point" | "Bilinear") { return Err("unknown fixture atlas".into()); }
-                let src = format!("assets/atlases/{atlas}.spriteatlas.ron");
-                let meta = AssetMeta::read(&root.join(&src), &src, ImporterKind::SpriteAtlas)?;
+                let filter = match atlas {
+                    "Point" => me_asset::SpriteFilterMode::Nearest,
+                    "Bilinear" => me_asset::SpriteFilterMode::Linear,
+                    _ => return Err("unknown fixture atlas".into()),
+                };
+                let image = scenario.entity(world, "Top")?;
+                let sample = world.resource::<CanvasRuntime>().frame().image_alpha_source(image)
+                    .ok_or("fixture did not publish source Alpha before hiding its page")?.map_err(|error| format!("invalid Alpha source: {error:?}"))?;
+                let me_render::sprite_assets::SpriteSampling::Atlas(page) = &sample.sampling else {
+                    return Err("fixture did not use a Cook page before hiding it".into());
+                };
+                if sample.source.filter_mode != filter { return Err("sampled atlas has the wrong source import filter".into()); }
                 let catalog = SpriteAtlasCatalog::open(root, &SpriteAssetIndex::scan(root)?)?;
-                let manifest = catalog.manifest(meta.guid).ok_or("fixture atlas was not cooked")?;
-                let page = catalog.page_path(manifest, 0).ok_or("fixture atlas page 0 was not published")?;
-                let relative = page.strip_prefix(root)?.to_path_buf();
+                let manifest = catalog.manifest(page.guid).ok_or("sampled atlas is absent from the Cook catalog")?;
+                let path = catalog.page_path(manifest, page.page).ok_or("sampled Cook page was not published")?;
+                let relative = path.strip_prefix(root)?.to_path_buf();
                 sandbox.hold(&relative)?;
                 files_changed = true;
-                evidence = json!({"held_page": relative});
+                evidence = json!({"held_page": relative, "sampling_before": page});
             }
             HideSource => { sandbox.hold(self.path.as_deref().ok_or("missing source path")?)?; files_changed = true; }
             RestoreSource => { sandbox.restore(self.path.as_deref().ok_or("missing source path")?)?; files_changed = true; }
