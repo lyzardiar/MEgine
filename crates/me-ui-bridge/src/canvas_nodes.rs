@@ -85,8 +85,10 @@ impl CanvasFrame {
                 let local_from_plane = paint_to_plane.try_inverse().filter(Mat3::is_finite);
                 let clip = if branch.clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
-                let raycast_target = !scrollbars.handles.contains_key(&entity) && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
-                    || image.is_some_and(|image| image.raycast_target) || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
+                let is_handle = scrollbars.handles.contains_key(&entity);
+                let independent_raycast_target = !is_handle && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some()
+                    || world.get::<UiText>(entity).is_some_and(|text| text.raycast_target));
+                let image_raycast_target = !is_handle && image.is_some_and(|image| image.raycast_target);
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);
@@ -116,7 +118,7 @@ impl CanvasFrame {
                     clipped_out: branch.clipped_out, hit_mask: branch.hit_mask, stencil_depth: branch.depth,
                     local_rect, plane_from_parent: branch.plane_from_parent, plane_from_local,
                     local_from_plane, paint_to_plane, root_index, legacy, pixel_perfect: legacy && authored.pixel_perfect,
-                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, raycast_target, scrollbar_ancestor: branch.scrollbar,
+                    target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, independent_raycast_target, image_raycast_target, scrollbar_ancestor: branch.scrollbar,
                     effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),
                 };
@@ -138,6 +140,9 @@ impl CanvasFrame {
                             node.children_clipped_out = true;
                         }
                     }
+                }
+                if !self.scene_ghost_layout && let Some(image) = image {
+                    self.build_image_alpha_hit(world, view.id, &node, image);
                 }
                 self.node_indices.insert(entity, self.nodes.len());
                 self.nodes.push(node);
