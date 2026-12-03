@@ -114,6 +114,55 @@ impl super::CommandEncoder {
             }
         })
     }
+
+    // Vulkan limits each vkCmdUpdateBuffer command to 64 KiB.
+    unsafe fn update_buffer_inline(&self, buffer: vk::Buffer, offset: u64, bytes: &[u8]) {
+        const MAX_UPDATE_BYTES: usize = 65536;
+        for (i, chunk) in bytes.chunks(MAX_UPDATE_BYTES).enumerate() {
+            unsafe {
+                self.device.raw.cmd_update_buffer(
+                    self.active,
+                    buffer,
+                    offset + (i * MAX_UPDATE_BYTES) as u64,
+                    chunk,
+                )
+            };
+        }
+    }
+
+    unsafe fn update_inline_copy_source(&self, src: &super::Buffer, size: usize) {
+        let barrier = vk::BufferMemoryBarrier::default()
+            .buffer(src.raw)
+            .size(size as u64)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+        let transfer = vk::PipelineStageFlags::TRANSFER;
+        let read = vk::AccessFlags::TRANSFER_READ;
+        let write = vk::AccessFlags::TRANSFER_WRITE;
+        unsafe {
+            self.device.raw.cmd_pipeline_barrier(
+                self.active,
+                transfer,
+                transfer,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[barrier.src_access_mask(read).dst_access_mask(write)],
+                &[],
+            );
+            src.with_inline_staging_bytes(size, |bytes| {
+                self.update_buffer_inline(src.raw, 0, bytes)
+            });
+            self.device.raw.cmd_pipeline_barrier(
+                self.active,
+                transfer,
+                transfer,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[barrier.src_access_mask(write).dst_access_mask(read)],
+                &[],
+            );
+        }
+    }
 }
 
 impl crate::CommandEncoder for super::CommandEncoder {
@@ -329,19 +378,40 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferCopy>,
     {
-        let vk_regions_iter = regions.map(|r| vk::BufferCopy {
-            src_offset: r.src_offset,
-            dst_offset: r.dst_offset,
-            size: r.size.get(),
-        });
-
+        let regions =
+            smallvec::SmallVec::<[vk::BufferCopy; 32]>::from_iter(regions.map(|region| {
+                vk::BufferCopy {
+                    src_offset: region.src_offset,
+                    dst_offset: region.dst_offset,
+                    size: region.size.get(),
+                }
+            }));
+        if let Some(size) = src.inline_size {
+            if regions.iter().all(|region| {
+                region.src_offset % 4 == 0 && region.dst_offset % 4 == 0 && region.size % 4 == 0
+            }) {
+                unsafe {
+                    src.with_inline_staging_bytes(size, |bytes| {
+                        for region in &regions {
+                            let start = region.src_offset as usize;
+                            let end = start + region.size as usize;
+                            self.update_buffer_inline(
+                                dst.raw,
+                                region.dst_offset,
+                                &bytes[start..end],
+                            );
+                        }
+                    })
+                };
+                return;
+            }
+            // Preserve byte-granular HAL copies using the original copy command.
+            unsafe { self.update_inline_copy_source(src, size) };
+        }
         unsafe {
-            self.device.raw.cmd_copy_buffer(
-                self.active,
-                src.raw,
-                dst.raw,
-                &smallvec::SmallVec::<[vk::BufferCopy; 32]>::from_iter(vk_regions_iter),
-            )
+            self.device
+                .raw
+                .cmd_copy_buffer(self.active, src.raw, dst.raw, &regions)
         };
     }
 
@@ -392,6 +462,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
     ) where
         T: Iterator<Item = crate::BufferTextureCopy>,
     {
+        if let Some(size) = src.inline_size {
+            unsafe { self.update_inline_copy_source(src, size) };
+        }
         let vk_regions_iter = dst.map_buffer_copies(regions);
 
         unsafe {

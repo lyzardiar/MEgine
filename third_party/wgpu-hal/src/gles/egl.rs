@@ -118,7 +118,7 @@ fn choose_config(
         ),
     ];
 
-    let mut attributes = Vec::with_capacity(9);
+    let mut attributes = Vec::with_capacity(if cfg!(target_os = "android") { 15 } else { 11 });
     for tier_max in (0..tiers.len()).rev() {
         let name = tiers[tier_max].0;
         log::debug!("\tTrying {name}");
@@ -127,13 +127,20 @@ fn choose_config(
         for &(_, tier_attr) in tiers[..=tier_max].iter() {
             attributes.extend_from_slice(tier_attr);
         }
-        // make sure the Alpha is enough to support sRGB
-        match srgb_kind {
-            SrgbFrameBufferKind::None => {}
-            _ => {
-                attributes.push(khronos_egl::ALPHA_SIZE);
-                attributes.push(8);
-            }
+        // The Android swapchain advertises RGBA8 even when EGL lacks an sRGB
+        // window surface. Require matching channel precision for the window
+        // buffer too, since ANativeWindow uses the chosen EGL native visual.
+        #[cfg(target_os = "android")]
+        attributes.extend_from_slice(&[
+            khronos_egl::RED_SIZE,
+            8,
+            khronos_egl::GREEN_SIZE,
+            8,
+            khronos_egl::BLUE_SIZE,
+            8,
+        ]);
+        if cfg!(target_os = "android") || !matches!(srgb_kind, SrgbFrameBufferKind::None) {
+            attributes.extend_from_slice(&[khronos_egl::ALPHA_SIZE, 8]);
         }
         attributes.push(khronos_egl::NONE);
 
