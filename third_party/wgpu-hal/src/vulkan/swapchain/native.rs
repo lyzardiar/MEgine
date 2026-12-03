@@ -457,12 +457,12 @@ impl Swapchain for NativeSwapchain {
         // thus waited for `locked_swapchain_semaphores.acquire`, wait for all
         // of them to finish, thus ensuring that it's okay to pass `acquire` to
         // `vkAcquireNextImageKHR` again.
-        let completed = self.device.wait_for_fence(
-            fence,
-            acquire_semaphore_guard.previously_used_submission_index,
-            timeout_ns,
-        )?;
-        if !completed {
+        // A fresh semaphore has no submission to wait for. Waiting on the initial
+        // timeline value of zero can time out on Android gfxstream with SwiftShader.
+        let previous_submission = acquire_semaphore_guard.previously_used_submission_index;
+        if previous_submission != 0
+            && !self.device.wait_for_fence(fence, previous_submission, timeout_ns)?
+        {
             return Err(crate::SurfaceError::Timeout);
         }
 

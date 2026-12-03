@@ -4,4 +4,6 @@ The source is the crates.io release `wgpu-hal-30.0.2.crate`, SHA-256 `a57452fe45
 
 `src/vulkan/semaphore_list.rs` backports the source change from [gfx-rs/wgpu#10677](https://github.com/gfx-rs/wgpu/pull/10677), commit `f718d4420925da62945c7fdd16459fc0db87e490`. Vulkan ignores the value slots for binary semaphores. Filling those slots when either list uses timeline values prevents affected drivers, including Android 16 gfxstream, from reading past the provided arrays. A binary-only submission still omits the timeline submit structure.
 
-Remove the Cargo override and this source copy when updating to a released wgpu version that contains the fix.
+`src/vulkan/swapchain/native.rs` skips the initial fence wait for unused swapchain acquire semaphores. Android gfxstream with SwiftShader can time out waiting on the initial timeline value of zero before entering `vkAcquireNextImageKHR`. Reused semaphores still wait for their last GPU submission.
+
+Remove the Cargo override and this source copy when updating to a released wgpu version that contains both fixes.
