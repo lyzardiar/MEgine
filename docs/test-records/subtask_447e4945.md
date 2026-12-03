@@ -20,7 +20,8 @@
 - `cargo check -q -p me-editor --message-format=short`，复检通过，退出码 `0`。保留原有多边形顶点未读字段提示。
 - `cargo test -q -p me-scene --lib sprite_parts_2d::tests --message-format=short`，4 通过，0 失败，退出码 `0`。覆盖 F14/F15、固定步回调延迟、共享矩阵、网格和 UV、无效成员静态回退及轨道过滤。
 - 前两轮定向测试因共享缓存返回旧 `me-asset` 而未能编译。触发当前源码的增量失效后，场景和 Player 定向用例均进入执行阶段。
-- `cargo test -q -p me-player shared_sprite_player_startup_rejects_missing_root_before_presentation --message-format=short` 首次执行为 0 通过，1 失败，退出码 `1`。已收到缺失组根诊断，测试夹具以运行快照代替正式文档，导致成员 ID 断言不符。已改用正式文档保存夹具，复验排队。
+- `cargo test -q -p me-player shared_sprite_player_startup_rejects_missing_root_before_presentation --message-format=short`，复验 1 通过，0 失败，退出码 `0`。缺失组根在渲染初始化前返回 `GroupMissing`，成员稳定 ID 为 `12`。首轮夹具使用运行快照，已调为正式场景文档。
+- `git merge-tree --write-tree HEAD 23b7db7`，退出码 `0`，验收驱动分支合并预检无冲突。
 
 ## 待批次验证
 
