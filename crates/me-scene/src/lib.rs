@@ -42,7 +42,7 @@ pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 
-pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
@@ -64,7 +64,7 @@ pub use format::{
     restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
     PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedFixedJoint3D, SerializedHingeJoint3D,
+    SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
     SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,

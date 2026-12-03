@@ -1,6 +1,6 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
-use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, snapshot_record, spawn::materialize_mesh};
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, lod_group, snapshot_record, spawn::materialize_mesh};
 use crate::{CanvasScaler, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
@@ -100,6 +100,9 @@ pub(crate) fn apply_record_patch(
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
     }
+    if before.lod_group != after.lod_group {
+        put(&mut owner, after.lod_group.as_ref().map(|group| lod_group::resolve(group, stable, |id| id)));
+    }
     if before.dir_light != after.dir_light {
         put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));
     }
@@ -120,6 +123,7 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_image);
     component!(ui_text);
+    component!(ui_text_overflow);
     component!(ui_text_links);
     component!(ui_shadow);
     component!(ui_outline);

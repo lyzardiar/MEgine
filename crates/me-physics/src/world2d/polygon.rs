@@ -1,4 +1,5 @@
 use crate::components2d::same_dimension;
+use crate::composite2d_geometry::CompositeGeometry2D;
 use crate::events2d::{ColliderPair, pair_key};
 use crate::polygon2d::{PolygonEdge, PolygonError, PolygonMapping, ValidatedPolygon, validate_polygon};
 use me_base::Vec2;
@@ -132,6 +133,10 @@ impl PolygonGeometry {
 
     pub fn needs_contact_filter(&self) -> bool { self.pieces.len() > 1 }
 
+    pub(super) fn outline_vertices(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.outline.iter().map(|edge| edge.start.as_vec2().to_array())
+    }
+
     fn contains(&self, point: DVec2) -> bool {
         let mut inside = false;
         for edge in &self.outline {
@@ -222,10 +227,13 @@ fn local_point(pose: Pose, point: Vec2) -> DVec2 {
     local_vector(pose, point.as_dvec2() - pose.translation.as_dvec2())
 }
 
-pub(crate) fn filter_polygon_contacts(polygons: &HashMap<ColliderHandle, Arc<PolygonGeometry>>, context: &mut ContactModificationContext) {
+pub(crate) fn filter_boundary_contacts(polygons: &HashMap<ColliderHandle, Arc<PolygonGeometry>>, composites: &HashMap<ColliderHandle, CompositeGeometry2D>,
+    context: &mut ContactModificationContext,
+) {
     let handles = [context.collider1, context.collider2];
     let polygons = handles.map(|handle| polygons.get(&handle).filter(|polygon| polygon.needs_contact_filter()));
-    if polygons.iter().all(|polygon| polygon.is_none()) { return; }
+    let composites = handles.map(|handle| composites.get(&handle).filter(|geometry| geometry.needs_contact_filter()));
+    if (0..2).all(|side| polygons[side].is_none() && composites[side].is_none()) { return; }
     let poses = handles.map(|handle| *context.colliders[handle].position());
     let skin = handles.iter().map(|&handle| context.colliders[handle].contact_skin()).sum::<f32>();
     let Some(manifold) = context.rigid_mut() else { return; };
@@ -236,11 +244,15 @@ pub(crate) fn filter_polygon_contacts(polygons: &HashMap<ColliderHandle, Arc<Pol
         let anchors = [contact.anchor1, contact.anchor2];
         let mut normal = original;
         for side in 0..2 {
-            let Some(polygon) = polygons[side] else { continue };
             let sign = if side == 0 { 1.0 } else { -1.0 };
-            let local = local_vector(poses[side], (normal * sign).as_dvec2());
-            let Some(corrected) = polygon.contact_normal(pieces[side], local_point(poses[side], anchors[side]), local) else { return false };
-            if corrected != local { normal = poses[side].rotation * corrected.as_vec2() * sign; }
+            if let Some(polygon) = polygons[side] {
+                let local = local_vector(poses[side], (normal * sign).as_dvec2());
+                let Some(corrected) = polygon.contact_normal(pieces[side], local_point(poses[side], anchors[side]), local) else { return false };
+                if corrected != local { normal = poses[side].rotation * corrected.as_vec2() * sign; }
+            } else if let Some(composite) = composites[side] {
+                let Some(corrected) = composite.contact_normal(pieces[side], anchors[side], normal * sign) else { return false };
+                normal = corrected * sign;
+            }
         }
         if let Some(chosen) = chosen {
             chosen.dot(normal) >= 0.9999
@@ -258,30 +270,34 @@ pub(crate) fn filter_polygon_contacts(polygons: &HashMap<ColliderHandle, Arc<Pol
 }
 
 impl PhysicsWorld2D {
-    pub(super) fn polygon_trigger_pairs(&self) -> HashSet<ColliderPair> {
+    pub(crate) fn has_boundary(&self, handle: ColliderHandle) -> bool {
+        self.polygon_colliders.contains_key(&handle) || self.composite_colliders.contains_key(&handle)
+    }
+
+    pub(super) fn final_pose_trigger_pairs(&self, tilemap_handles: &HashSet<ColliderHandle>) -> HashSet<ColliderPair> {
         let mut pairs = HashSet::new();
-        if self.polygon_colliders.is_empty() || !self.collider_to_entity.values().any(|owner| owner.is_sensor) { return pairs; }
+        if (self.polygon_colliders.is_empty() && self.composite_colliders.is_empty()) || !self.collider_to_entity.values().any(|owner| owner.is_sensor) { return pairs; }
         let dispatcher = self.narrow_phase.query_dispatcher();
         let query = self.broad_phase.as_query_pipeline(dispatcher, &self.rigid_body_set, &self.collider_set, QueryFilter::default());
         let body_type = |collider: &Collider| collider.parent().and_then(|handle| self.rigid_body_set.get(handle))
             .map_or(RigidBodyType::Fixed, |body| body.body_type());
-        for &handle in self.polygon_colliders.keys() {
-            let polygon = &self.collider_set[handle];
-            if !polygon.is_enabled() { continue; }
-            let bounds = polygon.compute_aabb();
+        for &handle in self.polygon_colliders.keys().chain(self.composite_colliders.keys()).chain(tilemap_handles) {
+            let collider = &self.collider_set[handle];
+            if !collider.is_enabled() { continue; }
+            let bounds = collider.compute_aabb();
             if !bounds.mins.is_finite() || !bounds.maxs.is_finite() { continue; }
-            let polygon_type = body_type(polygon);
+            let collider_type = body_type(collider);
             for (other_handle, other) in query.intersect_aabb_conservative(bounds) {
-                if handle == other_handle || !other.is_enabled() || !(polygon.is_sensor() || other.is_sensor())
-                    || (polygon.parent().is_some() && polygon.parent() == other.parent())
-                    || !polygon.collision_groups().test(other.collision_groups()) { continue; }
+                if handle == other_handle || !other.is_enabled() || !(collider.is_sensor() || other.is_sensor())
+                    || (collider.parent().is_some() && collider.parent() == other.parent())
+                    || !collider.collision_groups().test(other.collision_groups()) { continue; }
                 if self.collider_entity(handle) == self.collider_entity(other_handle) { continue; }
                 let other_type = body_type(other);
-                if !polygon.active_collision_types().test(polygon_type, other_type) && !other.active_collision_types().test(polygon_type, other_type) { continue; }
+                if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
                 let pair = pair_key(handle, other_handle);
-                // Two polygon owners visit the same pair. Always test it in the same orientation.
-                if pair.0 != handle && self.polygon_colliders.contains_key(&other_handle) { continue; }
-                if dispatcher.intersection_test(&polygon.position().inv_mul(other.position()), polygon.shape(), other.shape())
+                // Both owners can visit the same pair. Always test it in the same orientation.
+                if pair.0 != handle && (self.has_boundary(other_handle) || tilemap_handles.contains(&other_handle)) { continue; }
+                if dispatcher.intersection_test(&collider.position().inv_mul(other.position()), collider.shape(), other.shape())
                     .is_ok_and(|hit| hit.intersecting)
                 {
                     pairs.insert(pair);

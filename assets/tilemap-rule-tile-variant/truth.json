@@ -1,0 +1,1894 @@
+{
+  "schema": 1,
+  "screen": [
+    320,
+    180
+  ],
+  "tile_px": 16,
+  "texture": {
+    "path": "assets/Textures/VariantSwatches.png",
+    "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+    "atlas": "assets/Atlases/VariantSwatches.spriteatlas.ron",
+    "slices": {
+      "white": 1,
+      "blue": 2,
+      "green": 3,
+      "purple": 4,
+      "orange": 5,
+      "cyan": 6,
+      "red": 7,
+      "yellow": 8
+    }
+  },
+  "identities": {
+    "A": "2e8fb324-03c8-5a65-99f2-961482821abd",
+    "V": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+    "V2": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+    "OtherGroup": "63d4e136-8ff8-523f-b85b-c40bd0e1aadf",
+    "StaticOther": "565cddb8-3be9-58d3-a880-67bbfa54a981",
+    "Main": "e6d876d1-164f-5b9c-9088-ea03737542c9",
+    "Seam": "f34d5a17-c1dd-5b26-9ffa-2ba632a19961",
+    "BaseOnly": "3bb8a240-0805-5d7d-a9c0-97454964fa60",
+    "Predicates": "9eb6f29c-aa95-5ccc-8702-32fae64b79a2"
+  },
+  "sample_points": {
+    "centers": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ]
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ]
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ]
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ]
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ]
+      }
+    ],
+    "side_markers": [
+      [
+        150,
+        96
+      ],
+      [
+        154,
+        96
+      ]
+    ],
+    "top_markers_no_symmetry": [
+      [
+        144,
+        90
+      ],
+      [
+        160,
+        90
+      ]
+    ]
+  },
+  "rv02": {
+    "reorder": {
+      "left_rules": [
+        20,
+        20
+      ],
+      "left_slices": [
+        3,
+        6
+      ],
+      "left_collision": "None",
+      "right_rules": [
+        10,
+        10
+      ]
+    },
+    "delete_10": {
+      "right_rules": [
+        null,
+        null
+      ],
+      "right_slices": [
+        4,
+        7
+      ],
+      "v_override_10": "dormant"
+    },
+    "new_31": {
+      "right_rules": [
+        31,
+        31
+      ],
+      "right_slices": [
+        2,
+        2
+      ],
+      "collision": "SolidCell"
+    },
+    "undo": "restore original ID 10 and order"
+  },
+  "rv03": {
+    "erase": [
+      0,
+      0
+    ],
+    "left_after": {
+      "rule": null,
+      "slice": 1,
+      "collision": "None"
+    },
+    "dirty_chunks_required": [
+      [
+        -1,
+        0
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "far_chunk": [
+      2,
+      0
+    ],
+    "far_revision": "unchanged",
+    "undo": "restore initial"
+  },
+  "rv04": {
+    "page_absent": "source fallback, exit 0",
+    "collision_revision": "unchanged"
+  },
+  "rv05": {
+    "missing_override": "base blue, SolidCell; player and cook nonzero",
+    "missing_base": "magenta, None; stable cell identity",
+    "same_path_wrong_guid": "do not bind",
+    "missing_base_blue": "magenta, None despite override"
+  },
+  "rv06": "apply/undo/redo with rule ID stable; save/reopen",
+  "rv07": "standalone payload includes active dependencies; dormant invalid reference excluded",
+  "revision_contract": "record actual before/after values; dirty occupied chunks change, far chunk unchanged; do not assume absolute revision numbers",
+  "predicate_assets": {
+    "This": {
+      "path": "assets/Tiles/PredicateThis.ruletile.ron",
+      "guid": "bd978a56-38b2-545e-8ce9-941215f2d7d1",
+      "condition": "This",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "NotThis": {
+      "path": "assets/Tiles/PredicateNotThis.ruletile.ron",
+      "guid": "8cd935ce-3a1b-55ce-87c3-4f3d1e4d3174",
+      "condition": "NotThis",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "MatchGroup": {
+      "path": "assets/Tiles/PredicateMatchGroup.ruletile.ron",
+      "guid": "df9214fc-76c6-5731-b4c2-7519b6d9ab5e",
+      "condition": "MatchGroup(\"VariantFamily\")",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "SpecificV": {
+      "path": "assets/Tiles/PredicateSpecificV.ruletile.ron",
+      "guid": "ee9af1f6-c4a8-5ecc-b9f8-4832400acdf4",
+      "condition": "Specific(guid: ((254, 228, 214, 250, 121, 247, 83, 185, 170, 125, 163, 155, 233, 253, 163, 7)), path: \"assets/Tiles/V.ruletilevariant.ron\")",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "Empty": {
+      "path": "assets/Tiles/PredicateEmpty.ruletile.ron",
+      "guid": "8df23caa-b716-5e7e-be90-04a138b531cb",
+      "condition": "Empty",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "AnyNonEmpty": {
+      "path": "assets/Tiles/PredicateAnyNonEmpty.ruletile.ron",
+      "guid": "b0e6e38e-95be-5af7-af84-4bb42d8398cc",
+      "condition": "AnyNonEmpty",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    },
+    "DontCare": {
+      "path": "assets/Tiles/PredicateDontCare.ruletile.ron",
+      "guid": "978b02ab-4430-5ce7-9509-dc7238f36e11",
+      "condition": "DontCare",
+      "neighbor_offset": [
+        1,
+        0
+      ]
+    }
+  },
+  "predicate_matrix": [
+    {
+      "anchor": [
+        0,
+        0
+      ],
+      "asset": "PredicateThis",
+      "east": "PredicateThis",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        3
+      ],
+      "asset": "PredicateThis",
+      "east": "V",
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        6
+      ],
+      "asset": "PredicateNotThis",
+      "east": "StaticOther",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        9
+      ],
+      "asset": "PredicateNotThis",
+      "east": "PredicateNotThis",
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        12
+      ],
+      "asset": "PredicateMatchGroup",
+      "east": "OtherGroup",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        15
+      ],
+      "asset": "PredicateMatchGroup",
+      "east": "StaticOther",
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        18
+      ],
+      "asset": "PredicateSpecificV",
+      "east": "V",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        21
+      ],
+      "asset": "PredicateSpecificV",
+      "east": "V2",
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        24
+      ],
+      "asset": "PredicateEmpty",
+      "east": null,
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        27
+      ],
+      "asset": "PredicateEmpty",
+      "east": "StaticOther",
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        30
+      ],
+      "asset": "PredicateAnyNonEmpty",
+      "east": "StaticOther",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        33
+      ],
+      "asset": "PredicateAnyNonEmpty",
+      "east": null,
+      "rule_id": null,
+      "sprite_slice": 1,
+      "collision": "None"
+    },
+    {
+      "anchor": [
+        0,
+        36
+      ],
+      "asset": "PredicateDontCare",
+      "east": null,
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "anchor": [
+        0,
+        39
+      ],
+      "asset": "PredicateDontCare",
+      "east": "StaticOther",
+      "rule_id": 10,
+      "sprite_slice": 2,
+      "collision": "SolidCell"
+    },
+    {
+      "case": "main_same_family",
+      "cells": [
+        [
+          -1,
+          0,
+          "A"
+        ],
+        [
+          0,
+          0,
+          "V"
+        ],
+        [
+          -1,
+          4,
+          "V"
+        ],
+        [
+          0,
+          4,
+          "V2"
+        ]
+      ],
+      "expected": "all rule 10"
+    }
+  ],
+  "states": {
+    "initial": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "reorder_20_10": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 3,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 3
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 6,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 6
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "delete_10": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 3,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 3
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 6,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 6
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 7,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 7
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "new_31": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 3,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 3
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 31,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 6,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 6
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 31,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "undo_new": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 3,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 3
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 6,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 6
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 7,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 7
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "undo_delete": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 3,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 3
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 20,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 6,
+        "color": "#FF8000",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 6
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "undo_reorder": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "erase_0_0": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 1,
+        "color": "#0000FF",
+        "collision": "None",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 1
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "logical_guid": null,
+        "state": "empty",
+        "chunk": [
+          0,
+          0
+        ]
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "undo_erase": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 90,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 270,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ],
+    "symmetry_output_false": [
+      {
+        "cell": [
+          -1,
+          0
+        ],
+        "pixel": [
+          144,
+          96
+        ],
+        "asset": "A",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 0,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "2e8fb324-03c8-5a65-99f2-961482821abd",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          0
+        ],
+        "pixel": [
+          160,
+          96
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 0,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          -1,
+          4
+        ],
+        "pixel": [
+          144,
+          32
+        ],
+        "asset": "V",
+        "rule": 10,
+        "match_pose": 90,
+        "output_pose": 0,
+        "sprite_slice": 5,
+        "color": "#FF8000",
+        "collision": "SolidCell",
+        "chunk": [
+          -1,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 5
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          0,
+          4
+        ],
+        "pixel": [
+          160,
+          32
+        ],
+        "asset": "V2",
+        "rule": 10,
+        "match_pose": 270,
+        "output_pose": 0,
+        "sprite_slice": 2,
+        "color": "#0000FF",
+        "collision": "SolidCell",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 2
+        },
+        "logical_guid": "7c5bf947-d556-598b-b10f-4a9bb231429b",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      },
+      {
+        "cell": [
+          4,
+          0
+        ],
+        "pixel": [
+          224,
+          96
+        ],
+        "asset": "V",
+        "rule": null,
+        "match_pose": 0,
+        "output_pose": 0,
+        "sprite_slice": 4,
+        "color": "#8000FF",
+        "collision": "None",
+        "chunk": [
+          0,
+          0
+        ],
+        "sprite_key": {
+          "guid": "4d8e4a35-4323-52b0-ae64-742038bf3b01",
+          "slice_id": 4
+        },
+        "logical_guid": "fee4d6fa-79f7-53b9-aa7d-a39be9fda307",
+        "family_guid": "2e8fb324-03c8-5a65-99f2-961482821abd"
+      }
+    ]
+  },
+  "revisions": {
+    "initial": "capture actual revision per occupied chunk including far sentinel",
+    "erase_0_0": {
+      "must_change": [
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "must_equal_initial": [
+        [
+          2,
+          0
+        ]
+      ]
+    },
+    "undo_erase": {
+      "must_change_again": [
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "must_equal_initial": [
+        [
+          2,
+          0
+        ]
+      ]
+    },
+    "asset_visual_only": {
+      "render_revision": "only chunks using modified variant",
+      "collision_revision": "unchanged"
+    },
+    "atlas_repage": {
+      "logic_revision": "unchanged",
+      "collision_revision": "unchanged"
+    }
+  }
+}

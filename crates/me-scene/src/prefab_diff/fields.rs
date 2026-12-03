@@ -1,5 +1,5 @@
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value};
-use crate::{AnimationDriver2D, EntityRecord, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
+use crate::{AnimationDriver2D, EntityRecord, UiTextOverflow, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
 use me_base::AssetGuid;
 
 type Read = fn(&EntityRecord) -> Result<Option<Value>, Error>;
@@ -82,6 +82,15 @@ pub(super) const HEADER: &[Field] = &[
     entity_field!("name" => name), entity_field!("tag" => tag), entity_field!("active" => active),
     entity_field!("layer" => layer), entity_field!("is_static" => is_static),
     entity_field!("parent_id" => parent_id), entity_field!("sibling_index" => sibling_index),
+    // A default-valued text field stored in a separate scene component.
+    Field {
+        key: "ui_text.overflow",
+        read: |record| Value::read(&record.ui_text_overflow.unwrap_or_default()),
+        write: |record, value| {
+            record.ui_text_overflow = UiTextOverflow::canonical(value.map(Value::decode).transpose()?);
+            Ok(())
+        },
+    },
 ];
 
 const CORE: &[Component] = &[
@@ -101,6 +110,7 @@ const CORE: &[Component] = &[
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max;),
     component!(camera_stack_2d: enabled, base_layer_mask, overlays;),
+    component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
     component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),

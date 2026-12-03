@@ -9,11 +9,11 @@ use crate::frame_2d::{World2dDraw, sprite_normals};
 use crate::lighting_frame_2d::{LightingPlan2D, LitQuadRange, rank_bit};
 use crate::sprite_assets::SpriteSampling;
 use crate::frame_camera::FrameProjection;
-use crate::tile_assets::{ReadyTile, ReadyTileAnimation, RuleTileGroups, RuleTileState, TileAssetState, rule_output_diagnostic, tile_tint};
-use me_asset::{QuadTransform2D, SpriteKey};
+use crate::tile_assets::{ReadyTile, ReadyTileAnimation, RuleTileGroups, RuleTileState, TileAssetState, TileCellStatus, tile_tint};
+use me_asset::QuadTransform2D;
 use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::Entity;
-use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef};
+use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileRef, rule_neighbors_with};
 use me_gpu::{BindlessTextureTable, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadSource, QuadBlend};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
@@ -118,20 +118,22 @@ impl CellSample {
 
 #[derive(Default)]
 struct RuleIssues {
-    reported: HashSet<(AssetGuid, Option<u32>, SpriteKey)>,
+    reported: HashSet<(AssetGuid, Option<u32>, bool, u64, String)>,
     pending: Vec<String>,
 }
 
 impl RuleIssues {
     fn prune(&mut self, rules: &AssetsByGuid<RuleTileState>) {
-        self.reported.retain(|(guid, rule, key)| rules.get(guid).is_some_and(|paths| paths.values().any(|state| {
-            matches!(state.outputs.get(rule), Some(TileAssetState::Missing { sprite: Some(sprite), .. }) if sprite == key)
+        self.reported.retain(|(guid, id, is_override, generation, message)| rules.get(guid).is_some_and(|paths| paths.values().any(|state| {
+            state.fault_generations.get(&(*id, *is_override)) == Some(generation)
+                && state.output_failure(*guid, *id, *is_override).as_ref() == Some(message)
         })));
     }
 
-    fn report(&mut self, tile: &TileRef, id: Option<u32>, sprite: SpriteKey, reason: &str) {
-        if self.reported.insert((tile.tile_guid, id, sprite)) {
-            let message = rule_output_diagnostic(&(tile.tile_guid, tile.tile_path.clone()), id, sprite, reason);
+    fn report(&mut self, tile: &TileRef, state: &RuleTileState, id: Option<u32>, is_override: bool) {
+        let Some(&generation) = state.fault_generations.get(&(id, is_override)) else { return; };
+        let Some(message) = state.output_failure(tile.tile_guid, id, is_override) else { return; };
+        if self.reported.insert((tile.tile_guid, id, is_override, generation, message.clone())) {
             tracing::warn!("{message}");
             self.pending.push(message);
         }
@@ -145,7 +147,6 @@ pub(crate) struct TilemapCache {
     samples: TileSamples,
     rule_issues: RuleIssues,
     animation_issues: AnimationIssues,
-    sample_revision: u64,
     issues: HashSet<(Entity, Option<[i32; 2]>, String)>,
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
@@ -164,7 +165,9 @@ struct CachedBlock {
     animated: Vec<AnimatedCell>,
     has_multi_frame: bool,
     clock: Option<TileAnimationClock>,
-    sample_revision: u64,
+    own_assets: HashSet<AssetGuid>,
+    neighbor_assets: HashSet<AssetGuid>,
+    samples_dirty: bool,
     buffer: Option<OrderedQuadBuffer>,
     lit_buffer: Option<(u8, OrderedQuadBuffer)>,
     sampling: TileSamplingStats,
@@ -206,20 +209,36 @@ impl TilemapCache {
     }
     pub(crate) fn set_sample(&mut self, (guid, path): &TileAssetRef, sample: Option<Arc<ReadyTile>>) {
         if set_asset(&mut self.samples.static_tiles, *guid, path, sample) {
-            self.sample_revision = self.sample_revision.wrapping_add(1);
+            self.invalidate_samples(*guid, false);
         }
     }
 
     pub(crate) fn set_rule(&mut self, (guid, path): &TileAssetRef, rule: Option<Arc<RuleTileState>>) {
+        let previous = self.samples.rules.get(guid).and_then(|paths| paths.get(path));
+        let neighborhood = match (previous, &rule) {
+            (Some(old), Some(new)) => old.base.0 != new.base.0 || old.asset != new.asset,
+            (None, None) => false,
+            _ => true,
+        };
         if set_asset(&mut self.samples.rules, *guid, path, rule) {
-            self.sample_revision = self.sample_revision.wrapping_add(1);
+            self.invalidate_samples(*guid, neighborhood);
+            self.rule_issues.prune(&self.samples.rules);
         }
     }
 
     pub(crate) fn set_groups(&mut self, groups: &RuleTileGroups) {
         if &self.samples.groups != groups {
+            let changed: HashSet<_> = self.samples.groups.changed_guids(groups).collect();
+            for block in self.blocks.values_mut() {
+                block.samples_dirty |= !block.own_assets.is_disjoint(&changed) || !block.neighbor_assets.is_disjoint(&changed);
+            }
             self.samples.groups.clone_from(groups);
-            self.sample_revision = self.sample_revision.wrapping_add(1);
+        }
+    }
+
+    fn invalidate_samples(&mut self, guid: AssetGuid, neighborhood: bool) {
+        for block in self.blocks.values_mut() {
+            block.samples_dirty |= block.own_assets.contains(&guid) || neighborhood && block.neighbor_assets.contains(&guid);
         }
     }
 
@@ -270,7 +289,6 @@ impl TilemapCache {
         self.batches.clear();
         self.primitives.clear();
         self.lit_normal_layers = 0;
-        self.rule_issues.prune(&self.samples.rules);
         quads.clear();
         let mut stats = TilemapStats::default();
         let mut sprites = stream.sprites;
@@ -322,7 +340,7 @@ impl TilemapCache {
                 }
                 let chunk_stats = &mut self.chunk_stats[stats_index];
                 chunk_stats.visible = true;
-                let mut samples = ChunkSamples { assets: &self.samples, clock: stream.layers.animation_clock, revision: self.sample_revision,
+                let mut samples = ChunkSamples { assets: &self.samples, clock: stream.layers.animation_clock,
                     rules: &mut self.rule_issues, animations: &mut self.animation_issues, stats: chunk_stats };
                 if let Some((entity, mask)) = &stream.layers.preview_mask
                     && *entity == layer.entity && let Some(hidden) = mask.get(&key.coord)
@@ -349,7 +367,8 @@ impl TilemapCache {
                 }
                 let block = self.blocks.entry(key).or_insert_with(|| CachedBlock {
                     source: Arc::clone(chunk), grid, grid_entity: layer.grid_entity, color: layer.color, samples: Vec::new(),
-                    animated: Vec::new(), has_multi_frame: false, clock: None, sample_revision: self.sample_revision,
+                    animated: Vec::new(), has_multi_frame: false, clock: None,
+                    own_assets: HashSet::new(), neighbor_assets: HashSet::new(), samples_dirty: true,
                     buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false,
                 });
                 block.refresh_samples(key, layer, &mut samples);
@@ -521,16 +540,13 @@ impl TileSamples {
     fn select<'a>(&'a self, layer: &ExtractedTilemap, cell: CellCoord, tile: &TileRef, issues: Option<&mut RuleIssues>) -> (Option<&'a Arc<ReadyTile>>, QuadTransform2D) {
         if let Some(rule) = self.rules.get(&tile.tile_guid).and_then(|paths| paths.get(&tile.tile_path)) {
             let selected = rule.resolve(tile, cell, |cell| layer.tile_at(cell).map(|tile| tile.tile_guid), &self.groups);
-            match selected.state {
-                Some(TileAssetState::Ready(sample)) => return (Some(sample), selected.transform()),
-                Some(TileAssetState::Missing { sprite: Some(sprite), reason }) => {
-                    if let Some(issues) = issues {
-                        issues.report(tile, selected.matched.and_then(|matched| matched.rule_id), *sprite, reason);
-                    }
-                }
-                _ => {}
+            if let Some(issues) = issues && matches!(selected.status, TileCellStatus::InvalidBaseSprite | TileCellStatus::OverrideFallback) {
+                issues.report(tile, rule, selected.matched.and_then(|matched| matched.rule_id), selected.status == TileCellStatus::OverrideFallback);
             }
-            return (None, QuadTransform2D::Identity);
+            return match selected.state {
+                Some(TileAssetState::Ready(sample)) => (Some(sample), selected.transform()),
+                _ => (None, QuadTransform2D::Identity),
+            };
         }
         (self.static_tiles.get(&tile.tile_guid).and_then(|paths| paths.get(&tile.tile_path)), QuadTransform2D::Identity)
     }
