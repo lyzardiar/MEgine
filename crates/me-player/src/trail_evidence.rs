@@ -6,6 +6,7 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_render::FrozenFrameSession;
 use me_scene::{SceneAsset, trail_evidence::{self, SIZE, STEP_SECONDS, TrailEvidenceHost}};
+use me_scene::trail_legacy_evidence;
 
 use crate::{canvas::PlayerCanvas, presentation::{HEADLESS_FORMAT, Presentation}};
 
@@ -17,33 +18,57 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
         let out = args.get(i + 1).filter(|path| !path.to_string_lossy().starts_with("--"))
             .map(PathBuf::from).ok_or("--verify-trail-renderer-2d requires an output directory")?;
         let root = std::env::current_dir().map_err(display)?;
+        let baseline = trail_legacy_evidence::baseline_arg(args)?;
         std::thread::Builder::new().name("player-trail-evidence".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || run(&root, &out)).map_err(display)?.join().map_err(|_| "Player trail evidence thread panicked")?
+            .spawn(move || run(&root, &out, baseline.as_deref())).map_err(display)?.join().map_err(|_| "Player trail evidence thread panicked")?
     })())
 }
 
 fn display(error: impl std::fmt::Display) -> String { error.to_string() }
 
-fn run(root: &Path, out: &Path) -> Result {
+fn run(root: &Path, out: &Path, baseline: Option<&Path>) -> Result {
     let project = root.join(trail_evidence::PROJECT);
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: true, ..Default::default() }).map_err(display)?;
-    let mut host = Host { project, gpu, session: None };
+    let mut host = Host { project, gpu: gpu.clone(), session: None };
     let mut cases = trail_evidence::run(&mut host, out)?;
-    let mut archive = trail_evidence::EvidenceCase::default();
-    for (name, path, binary) in [
-        ("legacy_ron_none", "assets/sprite-mask-2d/assets/scenes/Legacy.mscene.ron", false),
-        ("legacy_binary_none", "assets/canvas-aspect-ratio-fitter-history/scenes/Legacy40.mscene.bin", true),
-    ] {
-        let source = root.join(path);
-        let scene = if binary { me_scene::load_scene_bin(&source) } else { me_scene::load_scene_ron(&source) }.map_err(display)?;
-        if scene.entities.is_empty() || scene.entities.iter().any(|row| row.trail_renderer_2d.is_some()) { return Err(format!("TR-08 {name}: invalid old archive")); }
-        archive.checks.insert(name.into(), serde_json::json!({ "passed": true, "path": path, "entity_count": scene.entities.len(), "baseline_sha": "1939b8fce482201b5e0133b40009b2a0379d5306" }));
+    cases.insert("TR-08".into(), trail_evidence::EvidenceCase::default());
+    drop(host);
+    if let Some(baseline) = baseline {
+        trail_legacy_evidence::write_report(root, out, baseline, trail_legacy_evidence::Host::Player, &cases, |archive, scene, dir| {
+            capture_legacy(root, archive, scene, dir, &gpu)
+        })?;
+    } else {
+        trail_evidence::write_report(out, &cases)?;
     }
-    cases.insert("TR-08".into(), archive);
-    trail_evidence::write_report(out, &cases)?;
     trail_evidence::ensure_passed(&cases)?;
     println!("me-player Trail Renderer 2D -> {} ({} cases)", out.display(), cases.len());
     Ok(())
+}
+
+fn capture_legacy(root: &Path, archive: &trail_legacy_evidence::Archive, scene: &SceneAsset, out: &Path, gpu: &Arc<GpuDevice>) -> Result<HashMap<u64, u64>> {
+    let project = root.join(archive.project);
+    let mut app = crate::load_app(&project, Some(Path::new(archive.relative_scene)), true)?;
+    trail_legacy_evidence::instantiated_ids(&mut app.world, scene)?;
+    let result = (|| {
+        let png = out.join("game.png");
+        let options = crate::args::Options::parse([
+            "--width".into(), SIZE[0].to_string().into(), "--height".into(), SIZE[1].to_string().into(),
+            "--frames".into(), "0".into(), "--headless-capture".into(), png.as_os_str().to_owned(),
+        ])?.ok_or("missing Player capture options")?;
+        let script_entry = if project.join(me_project::PROJECT_FILE).is_file() {
+            Some(me_project::Project::open(&project).map_err(display)?.manifest.script_entry)
+        } else {
+            me_project::conventional_script_entry(&project)
+        };
+        let (canvas, mut presentation) = crate::headless_capture::begin_offscreen_session(&mut app, &project, None, script_entry, &options, gpu)?;
+        canvas.refresh(&mut app);
+        presentation.capture_frame_debug(&mut app, gpu, SIZE, None, out)?;
+        let (rgba, _) = presentation.capture(&mut app, gpu, SIZE[0], SIZE[1])?;
+        crate::write_png(&png, &rgba, SIZE[0], SIZE[1])?;
+        trail_legacy_evidence::instantiated_ids(&mut app.world, scene)
+    })();
+    crate::end_player_session(&mut app);
+    result
 }
 
 struct Host {
@@ -108,5 +133,5 @@ impl TrailEvidenceHost for Host {
 fn trail_renderer_2d_player_offscreen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = root.join("tmp/docs-artifacts/trail-renderer-2d/player");
-    run(&root, &out).unwrap();
+    run(&root, &out, None).unwrap();
 }
