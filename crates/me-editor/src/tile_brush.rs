@@ -5,10 +5,10 @@ use crate::state::{ActiveModal, EditorState, FocusedInput, OpenMenu};
 use crate::tile_brush_rule_preview::{self as rules, SceneCellDiagnostic};
 use me_app::App;
 use me_base::Mat4;
-use me_ecs::tilemap::{CellCoord, GridGeometry2D, TileCellEdit, TileRef, Tilemap, layer_grid_geometry};
+use me_ecs::tilemap::{CellCoord, GridGeometry2D, GridLayout2D, TileCellEdit, TileRef, Tilemap, layer_grid_geometry};
 use me_ecs::{Entity, ParentEntity, WorldTransform};
 use me_render::tile_assets::{ReadyTile, TileAssetState, TileAssets};
-use me_scene::{SceneName, SceneOp, TransactionBatch};
+use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -51,10 +51,13 @@ struct StrokeLock {
     rule_revision: Option<u64>,
 }
 
+// Keep live box previews and the resulting transaction bounded at extreme zoom levels.
+const MAX_BOX_CELLS: i64 = 16_384;
+
 struct Stroke {
     lock: StrokeLock,
     last: Option<CellCoord>,
-    anchor: Option<CellCoord>,
+    box_anchor: Option<CellCoord>,
     box_too_large: bool,
     cells: HashMap<CellCoord, TileCellEdit>,
     chunks: HashSet<[i32; 2]>,
@@ -63,57 +66,57 @@ struct Stroke {
 
 impl Stroke {
     fn new(lock: StrokeLock) -> Self {
-        Self { lock, last: None, anchor: None, box_too_large: false, cells: HashMap::new(), chunks: HashSet::new(), changed: 0 }
+        Self { lock, last: None, box_anchor: None, box_too_large: false, cells: HashMap::new(), chunks: HashSet::new(), changed: 0 }
     }
 
     fn extend(&mut self, cell: Option<CellCoord>, tilemap: &Tilemap) {
         let Some(cell) = cell else { self.last = None; return; };
         let previous = self.last.replace(cell);
-        if previous == Some(cell) { return; }
-        let from = previous.unwrap_or(cell);
         if self.lock.mode == Mode::BoxFill {
-            self.resize_box(cell, tilemap);
+            let anchor = *self.box_anchor.get_or_insert(cell);
+            if previous == Some(cell) { return; }
+            let (min_x, max_x) = (anchor.x.min(cell.x), anchor.x.max(cell.x));
+            let (min_y, max_y) = (anchor.y.min(cell.y), anchor.y.max(cell.y));
+            self.box_too_large = i64::from(max_x - min_x + 1) * i64::from(max_y - min_y + 1) > MAX_BOX_CELLS;
+            if self.box_too_large { return; }
+            let mut previous = std::mem::take(&mut self.cells);
+            self.chunks.clear();
+            self.changed = 0;
+            for y in min_y..=max_y {
+                for x in min_x..=max_x {
+                    let coord = CellCoord::new(x, y);
+                    let edit = previous.remove(&coord).unwrap_or_else(|| self.edit(coord, tilemap));
+                    self.record(edit);
+                }
+            }
         } else {
-            walk_line(from, cell, |coord| {
-                if !self.cells.contains_key(&coord) { self.add_cell(coord, tilemap.tile_at(coord).cloned()); }
+            walk_line(previous.unwrap_or(cell), cell, |coord| {
+                if !self.cells.contains_key(&coord) {
+                    self.record(self.edit(coord, tilemap));
+                }
             });
         }
     }
 
-    fn add_cell(&mut self, coord: CellCoord, before: Option<TileRef>) {
+    fn edit(&self, coord: CellCoord, tilemap: &Tilemap) -> TileCellEdit {
         let after = if self.lock.mode.paints() { self.lock.tile.clone() } else { None };
-        if before != after {
-            self.changed += 1;
-            self.chunks.insert(coord.split().expect("valid stroke coordinate").0);
-        }
-        self.cells.insert(coord, TileCellEdit { coord, before, after });
+        TileCellEdit { coord, before: tilemap.tile_at(coord).cloned(), after }
     }
 
-    fn resize_box(&mut self, cell: CellCoord, tilemap: &Tilemap) {
-        const MAX_BOX_CELLS: i64 = 16_384;
-        let anchor = *self.anchor.get_or_insert(cell);
-        let (left, right) = (anchor.x.min(cell.x), anchor.x.max(cell.x));
-        let (bottom, top) = (anchor.y.min(cell.y), anchor.y.max(cell.y));
-        let mut previous = std::mem::take(&mut self.cells);
-        self.changed = 0;
-        self.chunks.clear();
-        self.box_too_large = (i64::from(right) - i64::from(left) + 1) * (i64::from(top) - i64::from(bottom) + 1) > MAX_BOX_CELLS;
-        if self.box_too_large { return; }
-        for y in bottom..=top {
-            for x in left..=right {
-                let coord = CellCoord::new(x, y);
-                let before = previous.remove(&coord).map_or_else(|| tilemap.tile_at(coord).cloned(), |edit| edit.before);
-                self.add_cell(coord, before);
-            }
+    fn record(&mut self, edit: TileCellEdit) {
+        if edit.before != edit.after {
+            self.changed += 1;
+            self.chunks.insert(edit.coord.split().expect("valid stroke coordinate").0);
         }
+        self.cells.insert(edit.coord, edit);
     }
 
     fn changes(&self) -> impl Iterator<Item = &TileCellEdit> {
-        self.cells.values().filter(|edit| edit.before != edit.after)
+        self.cells.values().filter(|edit| !self.box_too_large && edit.before != edit.after)
     }
 
     fn status(&self) -> String {
-        if self.box_too_large { return "Box Fill exceeds 16,384 cells".into(); }
+        if self.box_too_large { return format!("Box Fill exceeds {MAX_BOX_CELLS} cells"); }
         format!("{} in progress · {} changed cells · {} chunks · Esc cancels", self.lock.mode.label(), self.changed, self.chunks.len())
     }
 }
@@ -252,27 +255,14 @@ impl TileBrush {
         Ok(Target { layer, grid, grid_entity, matrix, color: tilemap.color })
     }
 
-    pub(super) fn layer_name(&self, app: &App) -> Option<String> {
-        let layer = self.target?;
-        app.world.get::<Tilemap>(layer)?;
-        let mut names = Vec::new();
-        let mut current = Some(layer);
-        for _ in 0..app.world.entities().len() {
-            let Some(entity) = current else { break; };
-            names.push(app.world.get::<SceneName>(entity).map_or_else(|| format!("Entity#{}", entity.index()), |name| name.0.clone()));
-            current = app.world.get::<ParentEntity>(entity).map(|parent| parent.0);
-        }
-        names.reverse();
-        Some(names.join(" / "))
-    }
-
     pub(crate) fn status(&self, app: &App, state: &EditorState) -> Option<String> {
         let inspecting = state.is_playing && state.scene_is_2d && self.target.is_some();
         if !inspecting && let Some(message) = &self.feedback { return Some(message.clone()); }
         let mode = if inspecting { Mode::Pick } else { self.mode? };
         if inspecting && self.hover.is_none() { return Some("Tile editing is available in Edit Mode".into()); }
-        if let Err(reason) = self.target_for(app, state) { return Some(reason); }
-        let mut text = format!("{} · {}", self.layer_name(app).unwrap_or_default(), if inspecting { "Inspect" } else { mode.label() });
+        let target = match self.target_for(app, state) { Ok(target) => target, Err(reason) => return Some(reason) };
+        let mut text = format!("{} · {}", crate::tile_palette::hierarchy_path(&app.world, target.layer), if inspecting { "Inspect" } else { mode.label() });
+        if target.grid.layout() == GridLayout2D::Isometric { text.push_str(" · Iso"); }
         if let Some(cell) = self.hover {
             let ([x, y], _) = cell.split()?;
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
@@ -297,7 +287,7 @@ impl TileBrush {
     }
 
     fn lock(&self, target: Target, mode: Mode) -> StrokeLock {
-        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: (mode.paints()).then(|| self.sample.clone()).flatten(), rule_revision: (mode.paints()).then_some(self.rule_revision).flatten() }
+        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: mode.paints().then(|| self.sample.clone()).flatten(), rule_revision: mode.paints().then_some(self.rule_revision).flatten() }
     }
 }
 
@@ -416,7 +406,10 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
 pub(crate) fn release(state: &mut EditorState, app: &mut App) {
     validate(state, app);
     let Some(stroke) = state.tile_brush.stroke.take() else { return; };
-    if stroke.box_too_large { state.tile_brush.feedback = Some(stroke.status()); return; }
+    if stroke.box_too_large {
+        state.tile_brush.feedback = Some(stroke.status());
+        return;
+    }
     let entity = stroke.lock.target.layer;
     let mut edits: Vec<_> = stroke.cells.into_values().collect();
     edits.sort_unstable_by_key(|edit| (edit.coord.y, edit.coord.x));

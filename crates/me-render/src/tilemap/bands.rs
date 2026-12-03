@@ -3,7 +3,7 @@ use me_ecs::tilemap::CHUNK_SIZE;
 
 const BAND_COUNT: usize = (2 * CHUNK_SIZE - 1) as usize;
 
-pub(super) fn isometric_order(cell: CellCoord) -> (i64, i32) { (-(i64::from(cell.x) + i64::from(cell.y)), cell.x) }
+pub(in crate::tilemap) fn isometric_order(cell: CellCoord) -> (i64, i32) { (-(i64::from(cell.x) + i64::from(cell.y)), cell.x) }
 
 #[derive(Default)]
 pub(super) struct Bands {
@@ -111,8 +111,14 @@ impl TilemapCache {
         bands.sort_unstable_by_key(|(slice, ..)| slice[0].key());
         let start = quads.len();
         let mut page = None;
+        let mut ghosts = stream.layers.isometric_preview(layer.entity).iter().peekable();
         for (slice, samples, hidden) in bands {
             for cell in slice.iter().filter(|cell| hidden.is_none_or(|hidden| !hidden.contains(&cell.index))) {
+                while ghosts.peek().is_some_and(|(coord, _)| isometric_order(*coord) < cell.key()) {
+                    quads.push(ghosts.next().unwrap().1);
+                    stats.batches += 1;
+                    page = None;
+                }
                 let sample = samples[cell.sample_index].sample.as_deref();
                 let sample_page = sample.map(|sample| sample.gpu.binding_page);
                 if quads.len() == start || page.zip(sample_page).is_some_and(|(a, b)| a != b) { stats.batches += 1; }
@@ -126,6 +132,10 @@ impl TilemapCache {
                 }
                 quads.push(cell.quad);
             }
+        }
+        for (_, quad) in ghosts {
+            quads.push(*quad);
+            stats.batches += 1;
         }
         if start < quads.len() {
             stats.quads += quads.len() - start;

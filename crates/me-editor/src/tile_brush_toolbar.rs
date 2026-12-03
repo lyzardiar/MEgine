@@ -1,6 +1,6 @@
 //! Compact Scene tool row shared with the active Tile Palette tool.
 
-use super::{Mode};
+use super::Mode;
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -30,7 +30,7 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
     let narrow = compact(app, w);
     if narrow {
         let color = if enabled { pk::TEXT } else { pk::DIM };
-        let button = kit::text_btn(tree, state, MENU_ID, None, "Tile Brush", true, 22.0, true, state.tile_brush.menu_open, color);
+        let button = kit::text_btn(tree, state, MENU_ID, None, "Tile Brush ▾", true, 22.0, true, state.tile_brush.menu_open, color);
         if !enabled { tree.get_mut(button).unwrap().kind = WidgetKind::Panel; }
         tree.add_child(row, button);
     } else {
@@ -55,7 +55,7 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
 pub(crate) fn popup(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, w: f32, y: f32) {
     if !state.tile_brush.menu_open || !compact(app, w) || state.tile_brush.target_for(app, state).is_err() || state.is_playing { return; }
     let menu = tree.spawn("SceneTileBrushPopup", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(100.0),
+        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(22.0 * Mode::ALL.len() as f32 + 12.0),
         direction: FlexDir::Column, pad: Some([3.0; 4]), gap: 2.0,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 4.0, fill_color: pk::FLOAT_BG, popup: true,
         ..Default::default()
