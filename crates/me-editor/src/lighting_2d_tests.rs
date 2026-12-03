@@ -335,8 +335,7 @@ fn lighting_2d_compositor_preview_isolates_game_pixels() {
         let mut capture = |app: &mut App, state: &mut EditorState| {
             let tree = ui(app, state, size.map(|n| n as f32));
             let paint = compositor.collect_ui_paint(&tree);
-            let (mut scene, mesh, mut game) = crate::collect_active_views(app, state, &paint);
-            compositor.prepare_canvas(app, state, &paint, &mut scene, &mut game);
+            let (scene, mesh, game) = compositor.prepare_viewports(app, state, &paint);
             let views: Vec<_> = [scene.as_ref(), mesh.as_ref(), game.as_ref()].into_iter().enumerate()
                 .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
             let stats = compositor.render_frame(&views, crate::overlay_cfg(app, state), false, &paint, &target.view, size).unwrap();

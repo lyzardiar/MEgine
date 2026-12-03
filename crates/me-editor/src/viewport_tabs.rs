@@ -7,7 +7,7 @@
 mod game_stats;
 
 use crate::controls::tile_brush::toolbar as tile_brush;
-use crate::game_input::{GamePixelStatus, game_pixel_status, game_viewport_metrics};
+use crate::game_input::{GamePixelStatus, game_pixel_status_for_slot};
 use crate::kit;
 use crate::state::{EditorState, HandlePivot, HandleSpace, OpenMenu};
 use crate::theme_ext::pk;
@@ -137,7 +137,7 @@ pub fn build_game_pane(
     let [gw, gh] = game_content_size([w, area_h], state.game_aspect.ratio());
     let slot = me_ui::UiRect { width: gw, height: gh, ..Default::default() };
     let display = crate::game_input::physical_game_slot(slot).map_or([0; 2], |slot| [slot.width as u32, slot.height as u32]);
-    let pixel = game_pixel_status(app.world.resource::<ExtractedScene>(), slot, game_viewport_metrics(&app.world).texture_limit);
+    let pixel = game_pixel_status_for_slot(&app.world, slot);
     let hidden = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame().diagnostics().iter().filter(|d| d.canvas == d.entity).count();
     let lit = app.world.resource::<ExtractedScene>().lighting_2d.active_lights() > 0;
     let bar = build_game_toolbar(tree, state, pixel, w, hidden, lit);
