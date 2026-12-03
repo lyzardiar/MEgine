@@ -14,9 +14,9 @@
 ## 本次定向验证
 
 - `git diff --cached --check` 退出码 0。逐文件运行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>`，15 个改动的 Rust 文件均解析成功，退出码 0。
-- `cargo test -q -p me-vfx particle_3d` 首次退出码 1，编译器报告 E0616。共享发射时序移出后，2D 会话仍需读取发射结束步。已补齐 crate 内可见性，定向重跑待回执。
-- `cargo test -q -p me-scene --lib particle_3d_samples_after_script_physics_and_events` 已提交受管队列，验证固定阶段顺序、父级禁用及 Stop 清池。
-- 以上检查使用共享 `G:/work/github/MEgine/target/`。交付内核测试位于 `crates/me-vfx/src/simulation_3d/tests.rs`，场景接线测试位于 `crates/me-scene/src/hierarchy.rs`。
+- `cargo test -q -p me-vfx particle_3d` 重跑退出码 0，10 通过、0 失败。覆盖 F0–F7、出生序号 0／1／4、跨轮余数 F4、PCG 槽 3／4／5、父级位姿改变、生命周期曲线、诊断与恢复、2D／3D 预算隔离、全局死亡先回收及正式池上限。首次运行因共享发射结束步的 crate 内可见性报 E0616，退出码 1，由 `f61765e` 修复。
+- `cargo test -q -p me-scene --lib particle_3d_samples_after_script_physics_and_events` 退出码 0，1 通过、0 失败。验证固定阶段顺序、父级禁用及 Stop 清池。
+- 两条测试使用代码候选 `f61765e` 和共享 `G:/work/github/MEgine/target/`，输出为终端回执。内核测试位于 `crates/me-vfx/src/simulation_3d/tests.rs`，场景接线测试位于 `crates/me-scene/src/hierarchy.rs`。
 
 ## 待批次验证
 
