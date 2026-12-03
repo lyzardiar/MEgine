@@ -2,6 +2,7 @@
 
 mod assets;
 mod binding;
+pub mod blend_tree_evidence;
 mod events;
 mod pose;
 mod property;
