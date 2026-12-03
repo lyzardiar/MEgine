@@ -13,6 +13,7 @@ use std::path::{Component, Path};
 pub enum SerializedGridLayout2D {
     #[default]
     Rectangular,
+    Isometric,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -29,14 +30,20 @@ impl Default for SerializedGrid2D {
 
 impl From<Grid2D> for SerializedGrid2D {
     fn from(grid: Grid2D) -> Self {
-        let layout = match grid.layout { GridLayout2D::Rectangular => SerializedGridLayout2D::Rectangular };
+        let layout = match grid.layout {
+            GridLayout2D::Rectangular => SerializedGridLayout2D::Rectangular,
+            GridLayout2D::Isometric => SerializedGridLayout2D::Isometric,
+        };
         Self { layout, cell_size: grid.cell_size }
     }
 }
 
 impl From<SerializedGrid2D> for Grid2D {
     fn from(grid: SerializedGrid2D) -> Self {
-        let layout = match grid.layout { SerializedGridLayout2D::Rectangular => GridLayout2D::Rectangular };
+        let layout = match grid.layout {
+            SerializedGridLayout2D::Rectangular => GridLayout2D::Rectangular,
+            SerializedGridLayout2D::Isometric => GridLayout2D::Isometric,
+        };
         Self { layout, cell_size: grid.cell_size }
     }
 }
@@ -197,15 +204,20 @@ pub(crate) fn validate_tile_ref(guid: AssetGuid, path: &str) -> Result<(), Strin
 
 pub(super) fn validate_records(records: &[EntityRecord]) -> Result<(), SceneFormatError> {
     for record in records {
-        if let Some(grid) = record.grid_2d { Grid2D::from(grid).validate().map_err(|err| invalid(record, err))?; }
         if let Some(map) = &record.tilemap { map.validate().map_err(|err| invalid(record, err))?; }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_grid_sizes_for_save(records: &[EntityRecord]) -> Result<(), SceneFormatError> {
+    for record in records {
+        if let Some(grid) = record.grid_2d { Grid2D::from(grid).validate().map_err(|err| invalid(record, err))?; }
     }
     Ok(())
 }
 
 pub(super) fn prepare_records(records: &[EntityRecord]) -> Result<Vec<Option<Tilemap>>, SceneFormatError> {
     records.iter().map(|record| {
-        if let Some(grid) = record.grid_2d { Grid2D::from(grid).validate().map_err(|err| invalid(record, err))?; }
         record.tilemap.as_ref().map(SerializedTilemap::to_component).transpose().map_err(|err| invalid(record, err))
     }).collect()
 }
