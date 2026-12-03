@@ -18,6 +18,7 @@ fn draw_mesh(
         skin_stream_offset_bytes: pkt.skin_mesh.map(|stream| stream.vertex_offset_bytes), skin_info: pkt.skin_info,
         double_sided: pkt.double_sided || (stage == "shadow_caster" && pkt.cast_shadows == 2),
         transparent: pkt.transparent, texture_layers: pkt.texture_layers, lod_source: pkt.lod_source,
+        geometry_source: pkt.geometry_source.filter(|_| stage != "wireframe"),
     });
     let kind = DebugEventKind::DrawIndexed { indices: (0, indices.index_count), base_vertex: 0, instances: (pkt.obj_idx, pkt.obj_idx + 1) };
     encode_draw(debug, pass, kind, stage, stage, Some(pipeline), group, mesh)

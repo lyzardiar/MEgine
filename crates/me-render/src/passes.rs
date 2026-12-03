@@ -22,9 +22,8 @@ pub(crate) struct DrawPacket {
     pub double_sided: bool,
     pub transparent: bool,
     pub color_visible: bool,
-    // Source retained for actual Forward and shadow Draw evidence.
-    #[allow(dead_code)]
     pub lod_source: Option<crate::LodDrawSource>,
+    pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
 
 type PassContext<'a, 'debug> = RenderPassContext<'a, Option<&'debug mut dyn FrameDebug3d>>;
