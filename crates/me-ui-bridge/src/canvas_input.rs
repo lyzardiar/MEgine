@@ -94,6 +94,14 @@ struct RoutedPointer {
     scrollbar: ScrollbarPointer,
     standard_press: Option<(CanvasReceiver, [f32; 2])>,
     link: LinkPointer,
+    capture_scope: Option<PointerCaptureScope>,
+}
+
+#[derive(Clone, Copy)]
+struct PointerCaptureScope {
+    receiver: CanvasReceiver,
+    visible: bool,
+    modal: Option<Entity>,
 }
 
 impl RoutedPointer {

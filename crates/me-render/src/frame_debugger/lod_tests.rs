@@ -1,6 +1,7 @@
 use super::*;
 use crate::extract::{ExtractedDirLight, ExtractedPointLight};
-use crate::{Camera3D, DebugViewMode, LodGroup, LodLevel, LodMemberRef, MeshRenderer, ShadowCastingMode};
+use crate::lod_draw_evidence::{GeometryColorDecision, GeometryPassKind, LodFrameDrawEvidence};
+use crate::{Camera3D, DebugViewMode, Lighting2DPreview, LodGroup, LodLevel, LodMemberRef, MeshRenderer, ShadowCastingMode};
 use me_ecs::{Entity, LocalTransform, ParentEntity, SceneRecordId, WorldTransform};
 
 const GROUP_ID: u64 = 1000;
@@ -28,9 +29,10 @@ impl Fixture {
             fov_y_degrees: 90.0, near: 0.1, far: 100.0, ..Default::default()
         })).id();
         let meshes = std::array::from_fn(|level| {
-            let mut mesh = crate::primitives::create_cube_mesh(0.4 - 0.1 * level as f32);
-            mesh.indices = mesh.indices.repeat(TRIANGLES[level] as usize / 12);
-            renderer.upload_named_mesh(format!("LOD {level}"), Some(format!("assets/lod-{level}.mesh")), &mesh).unwrap()
+            let relative = format!("assets/meshes/CubeLOD{level}.glb");
+            let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/static-mesh-lod-group").join(&relative);
+            let cooked = me_asset::gltf_skin::cook_gltf_model(&source, 0).unwrap();
+            renderer.upload_named_mesh(format!("CubeLOD{level}"), Some(relative), &cooked.mesh).unwrap()
         });
         let members = std::array::from_fn(|level| {
             let mut base_color = [0.05, 0.05, 0.05, 1.0];
@@ -58,6 +60,13 @@ impl Fixture {
 
     fn capture(&mut self, scene: &ExtractedScene, target: FrameDebugTarget, size: [u32; 2]) -> FrozenFrameSession {
         self.renderer.capture_frame_debug(FrameDebugCaptureInput { scene, target, size, ..capture_input(scene, CanvasDraw::default()) }, None).unwrap()
+    }
+
+    fn ordinary(&mut self, scene: &ExtractedScene, viewport: FrameDebugTarget, size: [u32; 2]) -> (me_gpu::OffscreenCaptureTarget, LodFrameDrawEvidence) {
+        let target = me_gpu::OffscreenCaptureTarget::try_new(&self.gpu, size[0], size[1]).unwrap();
+        let frame = FrameTarget { color: &target.view, depth: None, size, format: target.format };
+        let (_, evidence) = self.renderer.render_frame_with_draw_evidence(scene, frame, CanvasDraw::default(), viewport, viewport.lighting_preview(), None);
+        (target, evidence)
     }
 
     fn assert_pass(&self, report: &FrameCaptureReport, label: &str, level: Option<usize>) -> Option<u32> {
@@ -117,8 +126,12 @@ fn frame_debug_lod_ld01_same_frame_target_isolation() {
         [(&game, FrameDebugTarget::GameView, 1), (&scene, FrameDebugTarget::SceneView, 2)],
         [(&scene, FrameDebugTarget::SceneView, 2), (&game, FrameDebugTarget::GameView, 1)],
     ] {
+        let (_, ordinary) = f.ordinary(view, target, SIZE);
+        let (_, other_ordinary) = f.ordinary(other_view, other_target, SIZE);
         let frozen = f.capture(view, target, SIZE);
         let other = f.capture(other_view, other_target, SIZE);
+        assert_eq!(ordinary, LodFrameDrawEvidence::from_frozen(frozen.report()));
+        assert_eq!(other_ordinary, LodFrameDrawEvidence::from_frozen(other.report()));
         assert_eq!(frozen.report().target_viewport, target);
         assert_eq!(other.report().target_viewport, other_target);
         f.assert_counts(frozen.report(), Some(level), Some(level));
@@ -142,8 +155,12 @@ fn frame_debug_lod_ld01_same_frame_target_isolation() {
     let plan = f.renderer.plan_camera_stack_2d(&game, &[candidate], SIZE, false);
     assert_eq!(plan.mode(), CameraStackMode2D::Single);
     let input = CameraStackDrawInput2D { scene: &game, plan: &plan, entity_layers: &HashMap::new(), canvas: CameraStackCanvas2D::default() };
+    let target = me_gpu::OffscreenCaptureTarget::try_new(&f.gpu, SIZE[0], SIZE[1]).unwrap();
+    let (_, ordinary) = f.renderer.render_camera_stack_2d_with_draw_evidence(input,
+        FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format }, None).unwrap();
     let frozen = f.renderer.capture_camera_stack_2d(input, FORMAT).unwrap();
     let report = frozen.report();
+    assert_eq!(ordinary, LodFrameDrawEvidence::from_frozen(report));
     assert_eq!(report.lod_view.as_ref().unwrap().camera_entity_bits, Some(screen_entity.to_bits()));
     assert_selection(report, Some(0), Some(0), 0.5, "Selected", Some(true));
     f.assert_counts(report, Some(0), Some(0));
@@ -185,13 +202,34 @@ fn frame_debug_lod_ld03_orthographic_and_mirrored_transform() {
 fn frame_debug_lod_ld04_resized_color_frustum_keeps_shadow() {
     let mut f = Fixture::new();
     f.app.world.entity_mut(f.group).insert(LocalTransform::from_translation(Vec3::new(6.0, 0.0, 0.0)));
+    let receiver = LocalTransform { scale: [2.0, 0.1, 2.0], ..LocalTransform::from_translation(Vec3::new(4.0, -2.0, 0.0)) };
+    f.app.world.spawn((SceneRecordId(20), receiver, WorldTransform::IDENTITY, MeshRenderer {
+        mesh_id: 0, cast_shadows: ShadowCastingMode::Off, receive_shadows: true, ..Default::default()
+    }));
     for (size, aspect, forward) in [([800, 400], 2.0, Some(1)), ([400, 400], 1.0, None), ([800, 400], 2.0, Some(1))] {
         let scene = f.game(4.0, aspect);
+        let (_, ordinary) = f.ordinary(&scene, FrameDebugTarget::GameView, size);
         let frozen = f.capture(&scene, FrameDebugTarget::GameView, size);
+        assert_eq!(ordinary, LodFrameDrawEvidence::from_frozen(frozen.report()));
         f.assert_counts(frozen.report(), forward, Some(1));
         assert_selection(frozen.report(), Some(1), Some(1), 0.25, "Selected", Some(forward.is_some()));
+        let forward_pass = ordinary.passes.iter().find(|pass| pass.kind == GeometryPassKind::Forward).unwrap();
+        let shadow_pass = ordinary.passes.iter().find(|pass| pass.kind == (GeometryPassKind::DirectionalShadow { cascade: 0 })).unwrap();
+        assert_eq!(forward_pass.lod_triangles_for(GROUP_ID), if forward.is_some() { 48 } else { 0 });
+        assert_eq!(shadow_pass.lod_triangles_for(GROUP_ID), 48);
+        let independent = forward_pass.draws.iter().find(|draw| draw.lod.is_none()).unwrap();
+        let source = independent.source.unwrap();
+        assert_eq!((source.renderer_stable_id, independent.indices, independent.triangles()), (Some(20), (0, 36), 12));
+        let caster = shadow_pass.draws.iter().find(|draw| draw.lod.is_some()).unwrap();
+        let expected = if forward.is_some() { GeometryColorDecision::Eligible } else { GeometryColorDecision::OutsideFrustum };
+        assert_eq!(caster.source.unwrap().color_decision, expected);
     }
     let scene = f.game(4.0, 1.0);
+    let target = me_gpu::OffscreenCaptureTarget::try_new(&f.gpu, 1, 1).unwrap();
+    let (_, suspended) = f.renderer.render_frame_with_draw_evidence(&scene,
+        FrameTarget { color: &target.view, depth: None, size: [0, 400], format: target.format }, CanvasDraw::default(),
+        FrameDebugTarget::GameView, Lighting2DPreview::Enabled, None);
+    assert!(suspended.passes.is_empty() && suspended.camera.is_none());
     let input = FrameDebugCaptureInput { size: [0, 400], ..capture_input(&scene, CanvasDraw::default()) };
     assert!(matches!(f.renderer.capture_frame_debug(input, None), Err(FrameDebugError::TargetViewportUnavailable([0, 400]))));
 }
@@ -228,11 +266,26 @@ fn frame_debug_lod_ld06_pass_modes_and_frozen_replay() {
         let mut scene = f.game(3.0, 4.0 / 3.0);
         scene.pipeline.additional_light_shadows = true;
         scene.point_lights = vec![ExtractedPointLight { position: Vec3::new(0.0, 3.0, 0.0), range: 16.0, color: Vec3::ONE, intensity: 8.0 }];
+        let (_, ordinary) = f.ordinary(&scene, FrameDebugTarget::GameView, SIZE);
         let frozen = f.capture(&scene, FrameDebugTarget::GameView, SIZE);
         let report = frozen.report();
+        assert_eq!(ordinary, LodFrameDrawEvidence::from_frozen(report));
         f.assert_counts(report, forward, shadow);
         let local = f.assert_pass(report, "shadow_local_pass[0]", shadow);
+        let local_pass = ordinary.passes.iter().find(|pass| pass.kind == (GeometryPassKind::LocalShadow { slot: 0 })).unwrap();
+        assert_eq!(local_pass.lod_triangles_for(GROUP_ID), if shadow.is_some() { 48 } else { 0 });
+        if mode == ShadowCastingMode::ShadowsOnly {
+            assert_eq!(local_pass.draws[0].source.unwrap().color_decision, GeometryColorDecision::ShadowsOnly);
+        }
         if mode == ShadowCastingMode::TwoSided {
+            let [draw] = local_pass.draws.as_slice() else { panic!("expected one local shadow Draw"); };
+            let source = draw.source.unwrap();
+            assert_eq!((draw.indices, draw.base_vertex, draw.triangles()), ((0, 144), 0, 48));
+            assert_eq!((draw.pipeline.as_str(), draw.cull_mode.as_deref()), ("me-render-shadow-2s-pipe", None));
+            assert_eq!((source.renderer_stable_id, source.cast_shadows), (Some(MEMBER_IDS[1]), 2));
+            assert_eq!(source.mesh_identity, draw.lod.unwrap().mesh_identity);
+            let index_hash: String = source.index_sha256.iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(index_hash, "a1d5762fb818bc296b7e2c5eac684fc5e50e7d62e7d2db0de21a31dfad94e9e5");
             let sun = f.assert_pass(report, "shadow_csm_pass", shadow).unwrap();
             for step in [sun, local.unwrap()] {
                 let event = &report.events[step as usize];
@@ -244,6 +297,8 @@ fn frame_debug_lod_ld06_pass_modes_and_frozen_replay() {
     f.app.world.get_mut::<MeshRenderer>(f.members[1]).unwrap().cast_shadows = ShadowCastingMode::On;
     let scene = f.game(3.0, 4.0 / 3.0);
     let (live, _) = f.renderer.render_headless_capture_with_draws(&scene, SIZE[0], SIZE[1], CanvasDraw::default()).unwrap();
+    let (traced, ordinary) = f.ordinary(&scene, FrameDebugTarget::GameView, SIZE);
+    assert_eq!(max_diff(&live, &traced.readback_rgba8(&f.gpu).unwrap()), 0);
     let mut frozen = f.capture(&scene, FrameDebugTarget::GameView, SIZE);
     let shadow = f.assert_pass(frozen.report(), "shadow_csm_pass", Some(1)).unwrap();
     let forward = f.assert_pass(frozen.report(), "forward_pbr_pass", Some(1)).unwrap();
@@ -253,6 +308,16 @@ fn frame_debug_lod_ld06_pass_modes_and_frozen_replay() {
     let decoded: FrameCaptureReport = ron::from_str(&ron::to_string(frozen.report()).unwrap()).unwrap();
     assert_eq!(decoded.lod_view, frozen.report().lod_view);
     assert_eq!(decoded.events[forward as usize].lod_source, Some(sources[0]));
+    assert_eq!(ordinary, LodFrameDrawEvidence::from_frozen(&decoded));
+    let encoded = ron::to_string(&ordinary).unwrap();
+    assert_eq!(ron::from_str::<LodFrameDrawEvidence>(&encoded).unwrap(), ordinary);
+    let mut legacy_report = decoded.clone();
+    legacy_report.geometry_camera = None;
+    for event in &mut legacy_report.events { event.geometry_source = None; }
+    let legacy_report: FrameCaptureReport = ron::from_str(&ron::to_string(&legacy_report).unwrap()).unwrap();
+    let legacy = LodFrameDrawEvidence::from_frozen(&legacy_report);
+    assert!(legacy.camera.is_none());
+    assert!(legacy.passes.iter().flat_map(|pass| &pass.draws).all(|draw| draw.source.is_none() && draw.lod.is_some()));
     let mut ranged = decoded.events[forward as usize].clone();
     ranged.kind = FrameEventKind::DrawIndexed { indices: (17, 24), base_vertex: 9, instances: (4, 7) };
     assert_eq!(ranged.lod_triangles(), 6);
@@ -280,6 +345,8 @@ fn frame_debug_lod_ld06_pass_modes_and_frozen_replay() {
     let wire = f.capture(&wire, FrameDebugTarget::GameView, SIZE);
     f.assert_counts(wire.report(), None, Some(1));
     assert!(wire.report().events.iter().any(|event| event.stage_tag == "wireframe" && event.lod_source.is_some() && event.lod_triangles() == 0));
+    let wire_evidence = LodFrameDrawEvidence::from_frozen(wire.report());
+    assert!(wire_evidence.passes.iter().find(|pass| pass.kind == GeometryPassKind::Forward).unwrap().draws.is_empty());
 
     let scene = orthographic(f.game(3.0, 4.0 / 3.0), 8.0);
     let forced = crate::LodScenePreviewOverride::Level { group: f.group, level: 0 };

@@ -1,6 +1,7 @@
 //! Single-viewport capture and inclusive replay shared by Editor and Player.
 
 use crate::frame_2d::{CanvasPaint, bypasses_3d_graph};
+use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometrySourceEvidence, indexed_triangles};
 pub use crate::frame_debug_preview::FrameDebugPreview;
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugEvent, DebugEventKind, DebugPass, FrameDebug3d, FrameDebugFeatures};
 use crate::{CameraProjection, CameraStackCanvas2D, CameraStackDebugScope2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackRenderError2D, CanvasDraw, EditorOverlayRenderer, ExtractedScene, FrameTarget, LodDrawSource, LodScenePreviewOverride, LodViewPlan, OverlayDrawDesc, SceneRenderer};
@@ -272,7 +273,7 @@ pub struct LodPassEvidence {
 }
 
 impl LodViewEvidence {
-    fn from_plan(plan: &LodViewPlan, scene: &ExtractedScene) -> Self {
+    pub(crate) fn from_plan(plan: &LodViewPlan, scene: &ExtractedScene) -> Self {
         let camera = plan.frame_camera();
         Self { camera_entity_bits: camera.map_or(scene.active_camera, |camera| camera.entity).map(|entity| entity.to_bits()), projection: plan.camera.projection,
             projection_rect: camera.map(|camera| camera.projection_rect), selections: plan.selections().iter().map(|selection| LodSelectionEvidence {
@@ -304,6 +305,8 @@ pub struct FrameDebugEvent {
     pub source: EventSourceSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lod_source: Option<LodDrawEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_source: Option<GeometrySourceEvidence>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quad_sources: Vec<QuadSourceSpan>,
     pub state: PipelineStateSummary,
@@ -318,9 +321,9 @@ impl FrameDebugEvent {
 
     /// Submitted LOD triangles, using the exact ranges encoded by this triangle-list draw.
     pub fn lod_triangles(&self) -> u64 {
-        let FrameEventKind::DrawIndexed { indices: (i0, i1), instances: (s0, s1), .. } = self.kind else { return 0; };
+        let FrameEventKind::DrawIndexed { indices, instances, .. } = self.kind else { return 0; };
         if self.lod_source.is_none() || self.state.topology.as_deref() != Some("TriangleList") { return 0; }
-        u64::from(i1.saturating_sub(i0) / 3) * u64::from(s1.saturating_sub(s0))
+        indexed_triangles(indices, instances)
     }
 }
 
@@ -343,6 +346,8 @@ pub struct FrameCaptureReport {
     pub events: Vec<FrameDebugEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lod_view: Option<LodViewEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_camera: Option<GeometryCameraEvidence>,
     #[serde(default)]
     pub render_graph: RenderGraphCaptureState,
     #[serde(default)]
@@ -606,7 +611,7 @@ impl SceneRenderer {
             adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
             submits: Vec::new(), passes: Vec::new(), events: Vec::new(), lod_view: lod_plan.as_ref().map(|plan| LodViewEvidence::from_plan(plan, &frozen_scene)),
-            render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
+            geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
         let target_view = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
@@ -701,7 +706,7 @@ impl<'a, 'gpu> FrameTrace<'a, 'gpu> {
         let mut state = state();
         state.target_size = pass.color_target.as_ref().or(pass.depth_target.as_ref()).map_or(report.target_size, |target| target.size);
         report.events.push(FrameDebugEvent { event_id, pass_index: pass.pass_index, submit_index: pass.submit_index, kind,
-            pipeline_label: pipeline_label.into(), stage_tag: stage.into(), source: source(), lod_source: None, quad_sources: Vec::new(), state, inspectable_attachments, cpu_encode_us });
+            pipeline_label: pipeline_label.into(), stage_tag: stage.into(), source: source(), lod_source: None, geometry_source: None, quad_sources: Vec::new(), state, inspectable_attachments, cpu_encode_us });
         report.events.last_mut()
     }
 }
@@ -715,6 +720,10 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
     }
     fn features(&self) -> FrameDebugFeatures {
         match self.run { CaptureRun::Capture { .. } => FrameDebugFeatures::GRAPH_INSPECTION, CaptureRun::Replay { .. } => FrameDebugFeatures::default() }
+    }
+    fn wants_geometry_evidence(&self) -> bool { matches!(self.run, CaptureRun::Capture { .. }) }
+    fn geometry_view(&mut self, camera: Option<GeometryCameraEvidence>, _: &ExtractedScene, _: Option<&LodViewPlan>) {
+        if let CaptureRun::Capture { report, .. } = &mut self.run { report.geometry_camera = camera; }
     }
     fn graph_compiled(&mut self, culled_passes: usize) {
         if let CaptureRun::Capture { report, .. } = &mut self.run { report.culled_graph_passes += culled_passes; }
@@ -783,7 +792,10 @@ impl FrameDebug3d for FrameTrace<'_, '_> {
             }
             state
         }, event.cpu_encode_us);
-        if let Some(recorded) = recorded { recorded.lod_source = event.mesh.and_then(|mesh| mesh.lod_source).map(LodDrawEvidence::from); }
+        if let Some(recorded) = recorded && let Some(mesh) = event.mesh {
+            recorded.lod_source = mesh.lod_source.map(LodDrawEvidence::from);
+            recorded.geometry_source = mesh.geometry_source;
+        }
     }
     fn ordered_draw(&mut self, stage: &'static str, draw: OrderedDrawInfo) {
         self.record_ordered_draw(stage, draw);

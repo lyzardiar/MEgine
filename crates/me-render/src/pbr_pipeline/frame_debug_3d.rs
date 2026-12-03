@@ -133,6 +133,7 @@ pub struct DebugMeshDraw {
     /// Albedo, normal, ORM and emissive layers of the bound material texture arrays.
     pub texture_layers: [u32; 4],
     pub lod_source: Option<crate::LodDrawSource>,
+    pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +154,7 @@ pub struct FrameDebugFeatures(u8);
 
 impl FrameDebugFeatures {
     pub const GRAPH_INSPECTION: Self = Self(1);
+    pub(crate) const GEOMETRY_ONLY: Self = Self(2);
 
     pub fn contains(self, flags: Self) -> bool { self.0 & flags.0 == flags.0 }
 }
@@ -164,6 +166,9 @@ pub trait FrameDebug3d {
     fn frozen_lod_plan(&self) -> Option<std::sync::Arc<crate::LodViewPlan>> { None }
     fn camera_stack_scope(&mut self, _scope: crate::CameraStackDebugScope2D, _projection: me_base::Mat4) {}
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
+    fn wants_geometry_evidence(&self) -> bool { false }
+    /// Observe the exact camera and immutable selection used by this 3D graph.
+    fn geometry_view(&mut self, _camera: Option<crate::lod_draw_evidence::GeometryCameraEvidence>, _scene: &crate::ExtractedScene, _plan: Option<&crate::LodViewPlan>) {}
     fn graph_compiled(&mut self, culled_passes: usize);
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}
     fn begin_submit(&mut self, label: &'static str);
