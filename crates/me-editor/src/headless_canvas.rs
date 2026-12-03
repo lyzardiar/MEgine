@@ -43,6 +43,7 @@ mod modes;
 mod physics;
 mod physics_joints;
 mod rule_tile;
+mod rule_tile_variant;
 mod tilemap;
 mod tilemap_verification;
 
