@@ -8,6 +8,7 @@ mod canonical;
 mod fields;
 mod aspect_ratio;
 mod graphic_effects;
+mod image_alpha;
 mod merge;
 mod placement;
 mod reconcile;
