@@ -1,0 +1,6 @@
+(
+    schema_version: 1,
+    name: "Canvas RectMask2D Softness",
+    engine_version: "2.0.0-alpha.0",
+    startup_scene: "assets/scenes/zero.mscene.ron",
+)
