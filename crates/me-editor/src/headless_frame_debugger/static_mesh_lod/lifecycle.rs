@@ -7,8 +7,8 @@ use me_scene::format::SerializedLodMemberRef;
 use serde_json::{Value, json};
 use winit::keyboard::{KeyCode, ModifiersState};
 
-const LEVEL_TRIANGLES: [u64; 3] = [120, 48, 12];
-type Expected = (Option<usize>, Option<usize>, LodSelectionStatus);
+pub(super) const LEVEL_TRIANGLES: [u64; 3] = [120, 48, 12];
+pub(super) type Expected = (Option<usize>, Option<usize>, LodSelectionStatus);
 
 impl Probe<'_> {
     fn hierarchy_click(&mut self, id: u64) -> Result {
@@ -17,12 +17,19 @@ impl Probe<'_> {
     }
 
     fn preview(&mut self, id: &str) -> Result {
+        let before = self.editor.presented_frames;
         self.click(PREVIEW)?;
-        self.click(id)
+        self.click(id)?;
+        require(self.editor.presented_frames == before, "preview input presented an unrecorded frame")
     }
 
     fn views(&mut self, step: &str, scene_expected: Expected, game_level: usize, freeze: bool) -> Result {
-        self.editor.frame()?;
+        match step {
+            "ld-ue-01-auto" | "ld-ue-01-auto-restored" => self.capture_presentation(step, None, false, scene_expected, game_level)?,
+            "ld-ue-01-forced-missing" => self.capture_presentation(step, Some("ld-ue-01-03-forced-missing.png"), false, scene_expected, game_level)?,
+            "ld-ue-01-cull" => self.capture_presentation(step, Some("ld-ue-01-04-preview-cull.png"), false, scene_expected, game_level)?,
+            _ => self.editor.frame()?,
+        }
         let group = self.entity(fixture::GROUP)?;
         let state = &self.editor.state;
         let read_only = state.is_playing || state.is_paused;
@@ -105,11 +112,10 @@ impl Probe<'_> {
         self.preview("LodGroup_PreviewLevel_0")?;
         self.views("ld-ue-01-forced-missing", (Some(0), Some(1), Fallback), 1, true)?;
         self.expect_label("LodGroup_PreviewOnly", "Scene preview only")?;
-        self.capture("ld-ue-01-03-forced-missing.png")?;
         require(self.record("forced-missing-zero-transactions")? == missing, "forcing a missing level wrote an author transaction")?;
         self.preview("LodGroup_PreviewCull")?;
         self.views("ld-ue-01-cull", (None, None, CulledByPreview), 1, true)?;
-        self.capture("ld-ue-01-04-preview-cull.png")?;
+        self.capture_clipped_presentation()?;
         require(self.record("cull-zero-transactions")? == missing, "preview Cull wrote an author transaction")?;
         self.preview("LodGroup_PreviewAuto")?;
         self.views("ld-ue-01-auto-restored", (Some(2), Some(2), Selected), 1, true)?;
