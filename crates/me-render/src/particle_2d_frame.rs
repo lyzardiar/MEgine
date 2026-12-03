@@ -5,7 +5,7 @@ pub use sprites::preflight_particle_sprites;
 pub(crate) use sprites::ParticleSpriteWarnings;
 
 use self::sprites::{ParticleSprites, SpriteFrameResolver};
-use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, append_particle_quads, ordered_quad, particle_quad_blend};
+use crate::particle_2d_assets::{ParticleSpriteError, ParticleSpritePolicy, ParticleSpriteState, ordered_quad, particle_quad_blend};
 use crate::sprite_assets::{SpriteAssets, SpriteReference};
 use crate::{LightMode2D, SceneRenderer, World2dDraw, World2dDrawKind, World2dOrder, world_sort_key};
 use me_ecs::{Entity, HierarchyOrder, Resource, Res, ResMut};
@@ -100,18 +100,19 @@ impl ParticleDrawData2D {
         let ParticleDrawInput { order, blend, light_mode, samples, sprites } = input;
         let entity = Entity::from_bits(order.entity_bits());
         let start = self.quads.len();
-        let debug_source = |guid, slice_id| OrderedQuadSource {
-            entity_bits: entity.to_bits(), sprite_guid: guid, sprite_slice_id: slice_id, sprite_sort_key: Some(order.key),
+        let with_debug_source = |quad: OrderedQuad, sample: &ParticleQuad2D, guid, slice_id| {
+            let source = OrderedQuadSource { entity_bits: order.entity_bits(), sprite_guid: guid, sprite_slice_id: slice_id, sprite_sort_key: Some(order.key) };
+            quad.with_particle_2d_debug_source(source, sample.ordinal, sample.frame_index)
         };
         match sprites {
             ParticleSprites::Single { reference, empty_table } => {
                 if *empty_table { resolver.warn_empty_table(entity); }
                 if !samples.is_empty() {
                     let sprite = resolver.resolve(entity, reference, None)?;
-                    if let Some(batch) = append_particle_quads(&mut self.quads, samples, blend, &sprite) {
-                        let source = debug_source(sprite.sprite_key().map(|key| key.guid), reference.slice_id);
-                        for quad in &mut self.quads[batch.quad_range] { *quad = quad.with_debug_source(source); }
-                    }
+                    let guid = sprite.sprite_key().map(|key| key.guid);
+                    self.quads.extend(samples.iter().filter_map(|sample| {
+                        ordered_quad(sample, &sprite).map(|quad| with_debug_source(quad, sample, guid, reference.slice_id))
+                    }));
                 }
             }
             ParticleSprites::Flipbook(frames) => {
@@ -124,12 +125,12 @@ impl ParticleDrawData2D {
                         if slot.is_none() { *slot = Some(resolver.resolve(entity, &frames[usize::from(index)], Some(index))?); }
                         let sprite = slot.as_ref().unwrap();
                         if let Some(quad) = ordered_quad(sample, sprite) {
-                            let source = match sprite {
-                                ParticleSpriteState::Solid => debug_source(None, 0),
-                                ParticleSpriteState::Sampled { key, .. } => debug_source(Some(key.guid), key.slice_id),
-                                ParticleSpriteState::Missing(err) => debug_source(err.reference.guid, err.reference.slice_id),
+                            let (guid, slice_id) = match sprite {
+                                ParticleSpriteState::Solid => (None, 0),
+                                ParticleSpriteState::Sampled { key, .. } => (Some(key.guid), key.slice_id),
+                                ParticleSpriteState::Missing(err) => (err.reference.guid, err.reference.slice_id),
                             };
-                            self.quads.push(quad.with_debug_source(source));
+                            self.quads.push(with_debug_source(quad, sample, guid, slice_id));
                             if indices.len() < MAX_REPORTED_PARTICLE_FRAMES { indices.push(index); }
                         }
                     }

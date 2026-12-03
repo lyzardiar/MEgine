@@ -29,6 +29,18 @@ pub struct OrderedQuadSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OrderedParticleQuad2D {
+    pub ordinal: u64,
+    pub frame_index: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct OrderedQuadDebugSource {
+    pub quad: OrderedQuadSource,
+    pub particle_2d: Option<OrderedParticleQuad2D>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
 pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing, Trail }
 
@@ -38,6 +50,7 @@ pub struct OrderedDrawSource {
     pub instances: std::ops::Range<u32>,
     pub kind: OrderedQuadKind,
     pub source: OrderedQuadSource,
+    pub particle_2d: Option<OrderedParticleQuad2D>,
     /// Lightmap slice encoded in the submitted instances, when lighting is enabled.
     pub lightmap_slice: Option<u8>,
 }

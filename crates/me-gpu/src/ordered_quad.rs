@@ -1,9 +1,10 @@
 //! Painter-ordered instancing for transient quads, persistent blocks and projected primitives.
 
+use crate::draw_truncate::OrderedQuadDebugSource;
 use crate::lightmap_2d::{DIRECTIONAL_BASIS_WGSL, white_lightmap};
 use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle};
-use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDrawObserver, OrderedQuadKind, OrderedQuadSource};
+use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDrawObserver, OrderedParticleQuad2D, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
 use me_base::Mat4;
 
@@ -37,7 +38,7 @@ pub enum QuadFilter {
 #[derive(Clone, Copy, Debug)]
 pub struct OrderedQuad {
     pub(super) instance: QuadInstance,
-    pub(super) source: Option<OrderedQuadSource>,
+    pub(super) source: Option<OrderedQuadDebugSource>,
 }
 
 #[repr(C)]
@@ -153,7 +154,12 @@ impl OrderedQuad {
     }
 
     pub fn with_debug_source(mut self, source: OrderedQuadSource) -> Self {
-        self.source = Some(source);
+        self.source = Some(OrderedQuadDebugSource { quad: source, particle_2d: None });
+        self
+    }
+
+    pub fn with_particle_2d_debug_source(mut self, source: OrderedQuadSource, ordinal: u64, frame_index: Option<u8>) -> Self {
+        self.source = Some(OrderedQuadDebugSource { quad: source, particle_2d: Some(OrderedParticleQuad2D { ordinal, frame_index }) });
         self
     }
 
