@@ -1,0 +1,72 @@
+(
+    schema_version: 51,
+    name: "MixerVerify",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "", parent_id: None, sibling_index: 0, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 5.625, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true)),
+            audio_listener: Some(()),
+        ),
+        (
+            stable_id: 2, name: "Weapons", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((241, 56, 75, 168, 175, 77, 73, 175, 156, 214, 89, 78, 117, 4, 141, 84)), path: "clips/dc_step_poshalf.wav"),
+                bus: Sfx, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                output_group: Some((id: ((43, 183, 182, 149, 176, 151, 93, 88, 133, 98, 7, 33, 123, 203, 146, 90)), name_hint: "Weapons")),
+                priority: 128, play_on_awake: true, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 3, name: "Music", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((38, 215, 4, 120, 53, 70, 69, 44, 145, 220, 76, 170, 228, 24, 72, 216)), path: "clips/dc_right_pos040.wav"),
+                bus: Music, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                output_group: Some((id: ((73, 174, 87, 247, 85, 55, 81, 95, 171, 71, 140, 140, 81, 176, 103, 214)), name_hint: "Music")),
+                priority: 128, play_on_awake: true, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 4, name: "SfxStack", tag: "", parent_id: None, sibling_index: 3, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((241, 56, 75, 168, 175, 77, 73, 175, 156, 214, 89, 78, 117, 4, 141, 84)), path: "clips/dc_step_poshalf.wav"),
+                bus: Sfx, volume: 0.75, pitch: 1.0, looping: true, loop_region: None,
+                output_group: Some((id: ((23, 141, 83, 53, 8, 126, 93, 165, 166, 31, 88, 124, 129, 164, 81, 133)), name_hint: "Sfx")),
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 5, name: "LegacySfx", tag: "", parent_id: None, sibling_index: 4, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((241, 56, 75, 168, 175, 77, 73, 175, 156, 214, 89, 78, 117, 4, 141, 84)), path: "clips/dc_step_poshalf.wav"),
+                bus: Sfx, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 6, name: "MissingGroup", tag: "", parent_id: None, sibling_index: 5, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((38, 215, 4, 120, 53, 70, 69, 44, 145, 220, 76, 170, 228, 24, 72, 216)), path: "clips/dc_right_pos040.wav"),
+                bus: Sfx, volume: 1.0, pitch: 1.0, looping: true, loop_region: None,
+                output_group: Some((id: ((140, 35, 84, 11, 191, 40, 90, 137, 153, 79, 200, 63, 88, 71, 94, 60)), name_hint: "MissingGroupId")),
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+        (
+            stable_id: 7, name: "StreamingMusic", tag: "", parent_id: None, sibling_index: 6, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            audio_source: Some((
+                clip: Asset(guid: ((253, 74, 182, 167, 179, 238, 73, 13, 153, 6, 176, 7, 56, 201, 220, 12)), path: "clips/bgm_pad_48k.ogg"),
+                bus: Music, volume: 1.0, pitch: 1.0, looping: false, loop_region: None,
+                output_group: Some((id: ((73, 174, 87, 247, 85, 55, 81, 95, 171, 71, 140, 140, 81, 176, 103, 214)), name_hint: "Music")),
+                priority: 128, play_on_awake: false, spatial: false, min_distance: 1.0, max_distance: 40.0,
+            )),
+        ),
+    ],
+)
