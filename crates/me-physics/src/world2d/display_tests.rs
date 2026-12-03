@@ -273,6 +273,16 @@ fn hierarchy_activity_binding_and_type_changes_drop_old_history() {
     let reparented = sample(&app, actor);
     assert_ne!(reparented.revision, first.revision);
     assert_eq!(reparented.previous, first.current);
+    app.tick(0.0);
+    assert_eq!(sample(&app, actor), reparented);
+    app.tick(H);
+    let reparented_commit = sample(&app, actor);
+    assert_eq!(reparented_commit.previous, reparented_commit.current);
+    assert_ne!(reparented_commit.current, reparented.current);
+    app.tick(H);
+    let continuous = sample(&app, actor);
+    assert_eq!(continuous.previous, reparented_commit.current);
+    assert_eq!(continuous.revision, reparented_commit.revision);
     app.world.get_mut::<SceneActive>(grandparent_b).unwrap().0 = false;
     app.tick(0.0);
     assert!(physics(&app).display_sample(actor).is_none());

@@ -185,8 +185,8 @@ pub fn refresh_display_bindings(world: &mut World) {
             let config_changed = binding.track_display_config(*config);
             if (parents_changed || config_changed) && let Some(sample) = binding.display.sample
             {
+                // Collapse the zero-step display now and carry the break into the next solver commit.
                 binding.display.collapse(sample.current, &mut physics.display_revision);
-                binding.display.break_on_commit = false;
             }
         }
     });
