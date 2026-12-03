@@ -180,7 +180,7 @@ pub(crate) fn member(tree: &mut UiTree, state: &EditorState, app: &App, frame: U
 
 fn fault(app: &App, entity: Entity, binding: SpritePartMember2D, library: Option<&assets::Library>, cat: Option<&SpritePartCategory2D>) -> Option<String> {
     let Some(root) = group_root(app, binding.group_root_id) else { return Some(format!("Missing group root #{}", binding.group_root_id)); };
-    if !crate::inspector_ui_mask_diag::parents(app, entity).any(|p| p == root) { return Some("Member must be a descendant of its group root".into()); }
+    if !parents(app, entity).any(|p| p == root) { return Some("Member must be a descendant of its group root".into()); }
     if let Some(other) = occupants(app, root, binding.category_id).find(|&other| other != entity) { return Some(format!("Category already occupied by {}", name(app, other))); }
     if let Some(error) = renderer_fault(app, entity) { return Some(error.into()); }
     if app.world.get::<SpriteSkin2D>(entity).is_some_and(|skin| skin.rig_guid.is_some() || !skin.rig_path.is_empty()) { return Some("Independent Rig and Shared bindings are both set".into()); }

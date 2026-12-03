@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{FocusPanel, OpenMenu};
+use crate::{inspector_2d::inspector_ui_mask_diag::parents, state::FocusPanel};
 use me_asset::{SpritePartCategory2D, SpriteParts2DAsset};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D};
 use me_scene::{SceneOp, TransactionBatch};
@@ -189,7 +189,7 @@ fn choices(state: &EditorState, app: &App, id: &str, entity: Entity) -> Vec<pick
             options.sort_by(|a, b| a.label.cmp(&b.label));
             options
         }
-        ROOT if !state.is_playing => crate::inspector_ui_mask_diag::parents(app, entity)
+        ROOT if !state.is_playing => parents(app, entity)
             .filter(|&root| app.world.get::<SharedSpriteSkeleton2D>(root).is_some())
             .map(|root| {
                 let reason = group_library(state, app, root).map_or(Some("Part library could not be resolved"), assets::Library::error);
@@ -206,7 +206,7 @@ fn choices(state: &EditorState, app: &App, id: &str, entity: Entity) -> Vec<pick
             let Some(library) = group_library(state, app, root) else { return Vec::new(); };
             let Some(category) = library.valid().and_then(|lib| category(lib, cat)) else { return Vec::new(); };
             let selected = author.filter(|a| a.group_root_id == stable_id(app, root) && a.category_id == cat).map(|a| a.part_id);
-            let binding_fault = renderer_fault(app, entity).or_else(|| (!crate::inspector_ui_mask_diag::parents(app, entity).any(|parent| parent == root)).then_some("Member must be a descendant of the group root"))
+            let binding_fault = renderer_fault(app, entity).or_else(|| (!parents(app, entity).any(|parent| parent == root)).then_some("Member must be a descendant of the group root"))
                 .or_else(|| occupants(app, root, cat).any(|other| other != entity).then_some("Category is already occupied"));
             category.parts.iter().map(|part| {
                 let value = if id == REQUEST { Value::Request(part.id) } else { Value::Author(part.id) };
