@@ -88,7 +88,7 @@ pub(in crate::format) fn decode_bin_v28(payload: &[u8]) -> Result<SceneAsset, Sc
     if scene.schema_version != 28 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
-        entities: scene.entities.into_iter().map(|row| EntityRecord {
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, sorting_group: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,

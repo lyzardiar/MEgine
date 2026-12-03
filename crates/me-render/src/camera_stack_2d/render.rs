@@ -126,6 +126,8 @@ impl SceneRenderer {
                 sprites: scene.sprites.iter().filter(|sprite| include(sprite.entity)).cloned().collect(),
                 sprite_masks: scene.sprite_masks.iter().filter(|mask| include(mask.entity)).cloned().collect(),
                 sprite_mask_receivers: scene.sprite_mask_receivers.iter().filter(|(entity, _)| include(**entity)).map(|(&entity, &mode)| (entity, mode)).collect(),
+                sorting_groups_2d: scene.sorting_groups_2d.clone(),
+                trails_2d: scene.trails_2d.iter().filter(|trail| include(trail.entity())).cloned().collect(),
                 lighting_2d: scene.lighting_2d.clone(), ..Default::default() };
             filtered.tilemaps.layers.retain(|layer| include(layer.entity));
             filtered.lighting_2d.lights.retain(|light| include(light.entity));

@@ -85,6 +85,8 @@ pub(super) use v44::decode_bin_v44;
 mod v45;
 pub(super) use v45::decode_bin_v45;
 mod v46;
+mod v48;
+pub(super) use v48::decode_bin_v48;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]
@@ -143,7 +145,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(),
-        entities: scene.entities.into_iter().map(|entity| EntityRecord {
+        entities: scene.entities.into_iter().map(|entity| EntityRecord { trail_renderer_2d: None, sorting_group: None,
             stable_id: entity.stable_id,
             name: entity.name,
             tag: entity.tag,

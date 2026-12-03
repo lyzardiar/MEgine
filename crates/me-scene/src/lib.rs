@@ -93,6 +93,13 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.world.register_component::<me_render::CameraFollow2D>();
+        app.world.register_component::<me_render::TrailRenderer2D>();
+        app.world.register_component::<me_render::SortingGroup>();
+        use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
+        app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)
+            .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)
+            .run_if(resource_exists::<TrailRuntime2D>));
+        app.add_systems(Stage::PostUpdate, prune_trail_history.after(me_ecs::propagate_transforms_system).run_if(resource_exists::<TrailRuntime2D>));
         app.insert_resource(TransactionLog::default()).add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order.before(me_audio::sync_audio_sources_system));
     }
 }
@@ -110,6 +117,7 @@ impl Plugin for SceneParticlePlugin2D {
     }
 }
 
+pub mod trail_evidence;
 pub mod particle_collision_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

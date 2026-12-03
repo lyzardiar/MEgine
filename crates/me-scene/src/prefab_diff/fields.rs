@@ -114,6 +114,8 @@ const CORE: &[Component] = &[
     component!(dir_light: color, intensity, cast_shadows;),
     component!(point_light: color, intensity, range;),
     component!(sprite: enabled, draw_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction; sprite!(sprite)),
+    component!(trail_renderer_2d: enabled, min_sample_distance, lifetime_seconds, teleport_distance, head_width, tail_width, head_color, tail_color, max_samples, sorting_layer, order_in_layer;),
+    component!(sorting_group: enabled, sorting_layer, order_in_layer, sort_at_root;),
     component!(sprite_mask_2d: enabled, sprite_guid, sprite_path, sprite_slice_id, alpha_cutoff, flip_x, flip_y, range_enabled;
         field!(sprite_mask_2d, "sprite_mask_2d.lower.sorting_layer" => lower.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.lower.order_in_layer" => lower.order_in_layer),
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
