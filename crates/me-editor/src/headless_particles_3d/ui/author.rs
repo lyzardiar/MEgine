@@ -1,0 +1,249 @@
+use super::{Driver, Editor, Result, Value, center, hit, rect, require};
+use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSystem3D};
+use serde_json::json;
+use std::{fs, path::Path};
+use winit::{event::{ElementState, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
+
+pub(super) const PREVIEW: &str = "Particle3DPreviewKind";
+pub(super) const PREVIEW_2D: &str = "CanvasPick_Particle3DPreviewKind_0";
+pub(super) const PREVIEW_3D: &str = "CanvasPick_Particle3DPreviewKind_1";
+pub(super) const LAYOUT_FIELDS: [&str; 5] = [
+    "Particle3DField_duration", "Particle3DField_seed", "Particle3DField_direction[0]", "Particle3DField_direction[1]", "Particle3DField_direction[2]",
+];
+const ENTITY: &str = "GameCamera";
+const SCENE: &str = "EditorAuthoring";
+const TEXTURE: &str = "assets/textures/Quadrants.png";
+
+pub(in crate::headless_particles_3d) fn verify_cooked_authoring(output: &Path, package: &Path) -> Result {
+    let result = (|| -> Result<Value> {
+        let report: Value = serde_json::from_slice(&fs::read(output.join("p3d-04.json"))?)?;
+        require(report["groups"]["authoring"]["passed"] == true, "run the successful authoring check before verifying its Cook archive")?;
+        let source = output.join(format!("project/assets/scenes/{SCENE}.mscene.ron"));
+        let archive = package.join(format!("assets/scenes/{SCENE}.mscene.bin"));
+        let saved = me_scene::load_scene_ron(&source)?;
+        let cooked = me_scene::load_scene_bin(&archive)?;
+        require(saved == cooked, "production Cook changed the authored scene archive")?;
+        let settings = cooked.entities.iter().find(|record| record.name == ENTITY).and_then(|record| record.particle_system_3d.as_ref()).ok_or("archive omitted authoring settings")?;
+        let sprites = SpriteAssetIndex::scan(package)?;
+        let sprite = sprites.resolve(settings.sprite_guid, &settings.sprite_path)?;
+        let region = sprite.meta.sprite.region(sprite.dimensions()?, settings.sprite_slice_id)?;
+        let authored_sprite = output.join("project").join(&settings.sprite_path);
+        require(fs::read(&sprite.path)? == fs::read(&authored_sprite)?, "packaged Sprite differs from the authored source")?;
+        Ok(json!({"archive": archive, "archive_blake3": blake3::hash(&fs::read(&archive)?).to_hex().to_string(), "settings": settings, "sprite_region": region.rect_px}))
+    })();
+    super::super::write_json(&output.join("p3d-04-cook.json"), &json!({"passed": result.is_ok(), "exit_code": u8::from(result.is_err()),
+        "error": result.as_ref().err().map(ToString::to_string), "observations": result.as_ref().ok()}))?;
+    println!("P3D-04 Editor Cook {}", if result.is_ok() { "passed" } else { "failed" });
+    result.map(|_| ())
+}
+
+pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
+    let mut d = Driver::new(editor);
+    d.dock(680.0, 1050.0, true);
+    let source = d.editor.open("FixedStep")?;
+    let author = source.with_file_name(format!("{SCENE}.mscene.ron"));
+    fs::copy(source, &author)?;
+    d.editor.open(SCENE)?;
+    d.editor.select(ENTITY)?;
+    let baseline = d.editor.history();
+    d.click("OpenAddCompBtn")?;
+    let menu = d.tree();
+    if rect(&menu, "InspAddParticle3D").is_err() { d.click("MenuSub_comp-effects")?; }
+    d.click("InspAddParticle3D")?;
+    require(d.config()? == Some(ParticleSystem3D::default()), "Add Component did not create defaults")?;
+    d.one_edit("add component", baseline, rows)?;
+    d.undo();
+    require(d.config()?.is_none(), "Undo Add Component did not remove the component")?;
+    d.redo();
+    require(d.config()? == Some(ParticleSystem3D::default()), "Redo Add Component did not restore defaults")?;
+
+    let mut expected = ParticleSystem3D::default();
+    for (id, update) in [
+        ("Particle3DEnabled", (|p: &mut ParticleSystem3D| p.enabled = false) as fn(&mut ParticleSystem3D)),
+        ("Particle3DAwake", |p| p.play_on_awake = false), ("Particle3DLoop", |p| p.looping = false),
+    ] {
+        let before = d.editor.history();
+        d.click_inspector(id)?;
+        update(&mut expected);
+        require(d.config()? == Some(expected.clone()), format!("{id} did not apply"))?;
+        d.one_edit(id, before, rows)?;
+    }
+    for (fields, update) in [
+        (&[("duration", "2")][..], (|p: &mut ParticleSystem3D| p.duration = 2.0) as fn(&mut ParticleSystem3D)),
+        (&[("seed", "37")], |p| p.seed = 37),
+        (&[("direction[0]", "1"), ("direction[1]", "0"), ("direction[2]", "2")], |p| p.direction = [1.0, 0.0, 2.0]),
+        (&[("start_speed[0]", "2"), ("start_speed[1]", "4")], |p| p.start_speed = [2.0, 4.0]),
+        (&[("lifetime[0]", "0.25"), ("lifetime[1]", "0.75")], |p| p.lifetime = [0.25, 0.75]),
+        (&[("start_size[0]", "0.5"), ("start_size[1]", "0.75")], |p| p.start_size = [0.5, 0.75]),
+        (&[("rate_per_second", "30")], |p| p.rate_per_second = 30.0),
+    ] {
+        let before = d.editor.history();
+        d.edit(fields, KeyCode::Enter)?;
+        update(&mut expected);
+        require(d.config()? == Some(expected.clone()), format!("{fields:?} did not commit the expected values"))?;
+        d.one_edit(fields[0].0, before, rows)?;
+    }
+    for (fields, key) in [
+        (&[("direction[0]", "0"), ("direction[2]", "0")][..], KeyCode::Enter),
+        (&[("lifetime[0]", "1")], KeyCode::Enter), (&[("seed", "91")], KeyCode::Escape),
+    ] {
+        let before = d.editor.history();
+        d.edit(fields, key)?;
+        require(d.config()? == Some(expected.clone()) && d.editor.history() == before, format!("invalid or cancelled {fields:?} changed author state"))?;
+        d.press(KeyCode::Escape);
+        rows.push(json!({"rejected_or_cancelled": fields, "history": before}));
+    }
+    let before = d.editor.history();
+    let id = "Particle3DField_rate_per_second";
+    d.reveal(id)?;
+    let tree = d.tree();
+    let (_, at) = hit(&tree, id)?;
+    d.move_to(&tree, at);
+    d.button(&tree, ElementState::Pressed);
+    for dx in [12.0, 24.0, 36.0] { d.move_to(&tree, [at[0] + dx, at[1]]); }
+    d.button(&tree, ElementState::Released);
+    d.one_edit("continuous numeric drag", before, rows)?;
+    let dragged = d.config()?.ok_or("missing dragged settings")?;
+    require(dragged.rate_per_second > expected.rate_per_second, "continuous drag did not change Rate")?;
+    d.undo();
+    require(d.config()? == Some(expected.clone()), "one Undo did not restore the entire drag")?;
+    d.redo();
+    expected.rate_per_second = dragged.rate_per_second;
+    require(d.config()? == Some(expected.clone()), "one Redo did not restore drag")?;
+
+    for action in ["Particle3DAddBurst", "Particle3DAddBurst", "Particle3DDeleteBurst_1"] {
+        let before = d.editor.history();
+        d.click_inspector(action)?;
+        if action == "Particle3DAddBurst" { expected.bursts.push(ParticleBurst { time_seconds: 0.0, count: 1 }); }
+        else { expected.bursts.pop(); }
+        require(d.config()? == Some(expected.clone()), format!("{action} did not update the burst table"))?;
+        d.one_edit(action, before, rows)?;
+    }
+    let before = d.editor.history();
+    d.edit(&[("bursts[0].time_seconds", "0.25"), ("bursts[0].count", "3")], KeyCode::Enter)?;
+    expected.bursts[0] = ParticleBurst { time_seconds: 0.25, count: 3 };
+    require(d.config()? == Some(expected.clone()), "burst row edit did not apply")?;
+    d.one_edit("edit burst row", before, rows)?;
+
+    d.open_group("Particle3DFoldOverLifetime", "Particle3DColorCurve")?;
+    for (open, field, value) in [("Particle3DColorCurve", "key.rgba[0]", "0.5"), ("Particle3DSizeCurve", "key.multiplier", "2")] {
+        let before = d.editor.history();
+        d.click_inspector(open)?;
+        d.edit(&[(field, value)], KeyCode::Enter)?;
+        d.click("Particle3DCurveCancel")?;
+        require(d.config()? == Some(expected.clone()) && d.editor.history() == before, format!("{open} Cancel authored data"))?;
+        d.click_inspector(open)?;
+        d.edit(&[(field, value)], KeyCode::Enter)?;
+        d.click("Particle3DCurveApply")?;
+        d.one_edit(open, before, rows)?;
+        let previous = expected.clone();
+        if open == "Particle3DColorCurve" { expected.color_gradient[0].value[0] = 0.5; }
+        else { expected.size_curve[0].value = 2.0; }
+        require(d.config()? == Some(expected.clone()), format!("{open} did not apply the selected key"))?;
+        d.undo();
+        require(d.config()? == Some(previous), format!("{open} Undo did not restore keys"))?;
+        d.redo();
+        require(d.config()? == Some(expected.clone()), format!("{open} Redo did not restore applied keys"))?;
+    }
+    d.open_group("Particle3DFoldRenderer", "Particle3DBlend")?;
+    let before = d.editor.history();
+    d.click_inspector("Particle3DBlend")?;
+    d.click("CanvasPick_Particle3DBlend_1")?;
+    expected.blend_mode = ParticleBlendMode::Additive;
+    d.one_edit("blend", before, rows)?;
+    let before = d.editor.history();
+    d.edit(&[("max_particles", "17")], KeyCode::Enter)?;
+    expected.max_particles = 17;
+    d.one_edit("max alive", before, rows)?;
+    let before = d.editor.history();
+    d.click_inspector("Particle3DTexture")?;
+    let abs = d.editor.state.project_root.join(TEXTURE);
+    let asset = d.editor.state.asset_index.iter().position(|asset| asset.path == abs).ok_or("sprite missing from asset index")?;
+    d.click(&format!("CanvasPick_Particle3DTexture_{asset}-1"))?;
+    expected.sprite_guid = Some(AssetMeta::read(&abs, TEXTURE, ImporterKind::Sprite)?.guid);
+    expected.sprite_path = TEXTURE.into();
+    expected.sprite_slice_id = 1;
+    require(d.config()? == Some(expected.clone()), "Renderer edits did not store blend, budget and Sprite region")?;
+    d.one_edit("sprite region", before, rows)?;
+
+    let before = d.editor.history();
+    d.click_inspector("Particle3DComponentMenu")?;
+    d.click("Particle3DRemove")?;
+    require(d.config()?.is_none(), "Remove Component did not clear the component")?;
+    d.one_edit("remove component", before, rows)?;
+    d.undo();
+    require(d.config()? == Some(expected.clone()), "Undo Remove Component did not restore all fields")?;
+    d.redo();
+    require(d.config()?.is_none(), "Redo Remove Component did not clear the component")?;
+    d.undo();
+    d.key(KeyCode::KeyS, ModifiersState::CONTROL, None);
+    require(!d.editor.state.scene_dirty, "production scene save left the document dirty")?;
+    let saved = me_scene::load_scene_ron(&author)?;
+    let config = saved.entities.iter().find(|entity| entity.name == ENTITY).and_then(|entity| entity.particle_system_3d.as_ref());
+    require(config == Some(&expected), "saved scene lost Particle System 3D author fields")?;
+    let binary = d.editor.output.join("EditorAuthoring.mscene.bin");
+    me_scene::save_scene_bin(&binary, &saved)?;
+    require(me_scene::load_scene_bin(&binary)? == saved, "binary scene roundtrip changed the authored scene")?;
+    d.editor.open(SCENE)?;
+    require(d.config()? == Some(expected.clone()), "production reopen lost fields")?;
+    d.editor.select(ENTITY)?;
+    d.click("PlayButton")?;
+    require(d.editor.state.is_playing, "global Play did not start")?;
+    let entity = d.editor.entity(ENTITY)?;
+    d.editor.app.world.get_mut::<ParticleSystem3D>(entity).ok_or("Play author settings missing")?.seed = 40;
+    d.click("StepButton")?;
+    d.click("PlayButton")?;
+    require(!d.editor.state.is_playing, "global Stop did not end Play")?;
+    require(d.config()? == Some(expected), "global Stop failed to restore the pre-Play fields and region")?;
+    rows.push(json!({"author_roundtrip": "saved RON, binary archive, reopened and restored Play snapshot", "scene": format!("project/assets/scenes/{SCENE}.mscene.ron"), "binary": "EditorAuthoring.mscene.bin", "settings": d.config()?}));
+    Ok(())
+}
+
+impl Driver<'_> {
+    fn config(&mut self) -> Result<Option<ParticleSystem3D>> {
+        let entity = self.editor.entity(ENTITY)?;
+        Ok(self.editor.app.world.get::<ParticleSystem3D>(entity).cloned())
+    }
+
+    fn one_edit(&self, action: &str, before: (usize, usize, bool), rows: &mut Vec<Value>) -> Result {
+        let after = self.editor.history();
+        rows.push(json!({"transaction": action, "before": before, "after": after}));
+        require(after == (before.0 + 1, 0, true), format!("{action}: expected one transaction, {before:?} -> {after:?}"))
+    }
+
+    fn open_group(&mut self, header: &str, marker: &str) -> Result {
+        if rect(&self.tree(), marker).is_err() { self.click_inspector(header)?; }
+        Ok(())
+    }
+
+    pub(super) fn undo(&mut self) { self.key(KeyCode::KeyZ, ModifiersState::CONTROL, None); }
+    fn redo(&mut self) { self.key(KeyCode::KeyY, ModifiersState::CONTROL, None); }
+
+    pub(super) fn reveal(&mut self, id: &str) -> Result {
+        let tree = self.tree();
+        let [x, y] = center(rect(&tree, id)?);
+        let body = rect(&tree, "InspectorBody")?;
+        if !body.contains(x, y) {
+            self.move_to(&tree, center(body));
+            self.input.handle_wheel(MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, f64::from(center(body)[1] - y))),
+                Some(&tree), &mut self.editor.state, &mut self.editor.app);
+        }
+        Ok(())
+    }
+
+    pub(super) fn click_inspector(&mut self, id: &str) -> Result {
+        self.reveal(id)?;
+        self.click(id)
+    }
+
+    pub(super) fn edit(&mut self, fields: &[(&str, &str)], finish: KeyCode) -> Result {
+        for (field, value) in fields {
+            let id = format!("Particle3DField_{field}");
+            if field.starts_with("key.") { self.click(&id)?; } else { self.click_inspector(&id)?; }
+            self.input.handle_ime_commit(value, &mut self.editor.state);
+        }
+        self.press(finish);
+        Ok(())
+    }
+}

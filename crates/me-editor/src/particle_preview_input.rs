@@ -14,24 +14,45 @@ pub(crate) const ROOT: &str = "ParticlePreview";
 pub(super) const TITLE: &str = "ParticlePreviewTitle";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Control { Play, Step, Restart, Timeline, Frame, Details, Contacts }
+pub(super) enum Control { Play, Step, Restart, Stop, Timeline, Frame, Details, Contacts, LocateIssue, LocateBudget, LocateTexture }
 
 impl Control {
     pub(super) const ALL: [Self; 7] = [Self::Play, Self::Step, Self::Restart, Self::Contacts, Self::Timeline, Self::Frame, Self::Details];
+    const THREE_D: [Self; 10] = [Self::Play, Self::Step, Self::Restart, Self::Stop, Self::Timeline, Self::Frame, Self::Details,
+        Self::LocateIssue, Self::LocateBudget, Self::LocateTexture];
+    pub(super) const LOCATORS: [Self; 3] = [Self::LocateIssue, Self::LocateBudget, Self::LocateTexture];
+
+    pub(super) fn order(preview: &ParticlePreview) -> &'static [Self] {
+        if preview.is_3d() { &Self::THREE_D } else { &Self::ALL }
+    }
 
     pub(super) fn id(self) -> &'static str {
         match self {
             Self::Play => "ParticlePreviewPlay", Self::Step => "ParticlePreviewStep", Self::Restart => "ParticlePreviewRestart",
             Self::Contacts => "ParticlePreviewContacts",
+            Self::Stop => "ParticlePreviewStop",
+            Self::LocateIssue => "ParticlePreviewLocateIssue",
+            Self::LocateBudget => "ParticlePreviewLocateBudget",
+            Self::LocateTexture => "ParticlePreviewLocateTexture",
             Self::Timeline => "ParticlePreviewTimeline", Self::Frame => "ParticlePreviewFrame", Self::Details => "ParticlePreviewDetails",
         }
     }
 
     pub(super) fn enabled(self, preview: &ParticlePreview) -> bool {
+        if self == Self::Details && preview.is_3d() && !preview.suspended { return true; }
+        if Self::LOCATORS.contains(&self) {
+            return preview.is_3d() && !preview.suspended && match self {
+                Self::LocateIssue => preview.target.as_ref().is_some_and(|target| target.error.is_some()),
+                Self::LocateBudget => preview.stats_3d().dropped_capacity > 0,
+                Self::LocateTexture => preview.sprite_warning,
+                _ => unreachable!(),
+            };
+        }
         if !preview.enabled() { return false; }
         match self {
             Self::Timeline | Self::Frame => true,
-            Self::Contacts => preview.target.as_ref().is_some_and(|target| target.config.collision.enabled),
+            Self::Contacts => preview.target.as_ref().and_then(|target| target.config.two_d()).is_some_and(|config| config.collision.enabled),
+            Self::Stop => preview.is_3d() && (preview.completed.is_some() || preview.replay.is_some()),
             _ if preview.replay.is_some() => false,
             Self::Step => preview.mode != Playback::Playing,
             Self::Restart => preview.completed.is_some(),
@@ -45,6 +66,10 @@ impl Control {
             Self::Play => "Play",
             Self::Step => "Step",
             Self::Restart => "Restart",
+            Self::Stop => "Stop",
+            Self::LocateIssue => "Locate Settings",
+            Self::LocateBudget => "Locate Max Alive",
+            Self::LocateTexture => "Locate Texture",
             Self::Timeline => "Timeline",
             Self::Frame => "Go to Step",
             Self::Details => "Details",
@@ -67,17 +92,21 @@ pub(super) struct State {
     drag: Option<Drag>,
     pub(super) details_open: bool,
     pub(super) contacts: bool,
+    pub(super) scroll: f32,
+    pub(super) reveal_focus: Option<Control>,
+    pub(super) locate: Option<Control>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { focus: None, draft: String::new(), selected_text: false, drag: None, details_open: false, contacts: true }
+        Self { focus: None, draft: String::new(), selected_text: false, drag: None, details_open: false, contacts: true, scroll: 0.0, reveal_focus: None, locate: None }
     }
 }
 
 impl State {
     pub(super) fn hide(&mut self) {
         self.focus = None;
+        self.reveal_focus = None;
         self.drag = None;
         self.draft.clear();
         self.selected_text = false;
@@ -100,9 +129,11 @@ fn activate(preview: &mut ParticlePreview, control: Control, random_seed: impl F
         Control::Play => preview.toggle(random_seed),
         Control::Step => preview.step(random_seed),
         Control::Restart => preview.restart(),
+        Control::Stop => preview.stop(),
         Control::Frame => submit(preview, random_seed),
         Control::Details => preview.input.details_open = !preview.input.details_open,
         Control::Contacts => preview.input.contacts = !preview.input.contacts,
+        Control::LocateIssue | Control::LocateBudget | Control::LocateTexture => preview.input.locate = Some(control),
         Control::Timeline => {}
     }
 }
@@ -170,7 +201,23 @@ pub(crate) fn blocks_wheel(preview: &ParticlePreview, tree: Option<&UiTree>, [x,
     preview.input.drag.is_some() || tree.is_some_and(|tree| crate::controls_ctx::region_at(tree, x, y, &[ROOT]).is_some())
 }
 
+pub(crate) fn scroll(preview: &mut ParticlePreview, tree: Option<&UiTree>, point: [f32; 2], lines: f32) -> bool {
+    if !blocks_wheel(preview, tree, point) { return false; }
+    if preview.is_3d() && preview.input.drag.is_none() && let Some(tree) = tree
+        && let Some(root) = crate::controls_ctx::find_named_rect(tree, ROOT)
+        && let Some(content) = crate::controls_ctx::find_named_rect(tree, "ParticlePreview::Content")
+    {
+        preview.input.reveal_focus = None;
+        preview.input.scroll = (root.y - content.y - lines * 24.0).clamp(0.0, (content.height - root.height).max(0.0));
+    }
+    true
+}
+
 pub(crate) fn pointer(state: &mut EditorState, app: &mut App, tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, edge: ElementState) -> bool {
+    pointer_with_navigation(state, app, tree, [x, y], button, edge, button != MouseButton::Left)
+}
+
+pub(crate) fn pointer_with_navigation(state: &mut EditorState, app: &mut App, tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, edge: ElementState, navigation: bool) -> bool {
     if state.particle_preview.input.drag.is_some() {
         if button == MouseButton::Left && edge == ElementState::Released {
             drag_to(&mut state.particle_preview, x, seed);
@@ -178,23 +225,33 @@ pub(crate) fn pointer(state: &mut EditorState, app: &mut App, tree: &UiTree, [x,
         }
         return true;
     }
-    if edge != ElementState::Pressed { return false; }
     let hit = tree.hit_test(x, y).and_then(|id| crate::controls_ctx::resolve_hit(tree, id));
+    if edge != ElementState::Pressed {
+        return state.particle_preview.is_3d() && hit.is_some_and(|(name, _)| name.starts_with(ROOT));
+    }
     let Some((name, rect)) = hit else { blur(&mut state.particle_preview); return false };
     if !name.starts_with(ROOT) {
         // A scene tab switch parks its preview. The global toolbar snapshots before local focus is cleared.
-        if !matches!(name.as_str(), "PlayButton" | "StepButton" | "PauseButton" | "StopButton") && !name.starts_with("DockTab_") {
+        if state.particle_preview.is_3d() && navigation && crate::controls_ctx::region_at(tree, x, y, &["scene_view"]).is_some() {
+            state.particle_preview.input.hide();
+        } else if !matches!(name.as_str(), "PlayButton" | "StepButton" | "PauseButton" | "StopButton") && !name.starts_with("DockTab_") {
             blur(&mut state.particle_preview);
         }
         return false;
     }
     if state.active_modal != ActiveModal::None { return false; }
-    if button != MouseButton::Left { return true; }
+    if button != MouseButton::Left || name == ROOT { return true; }
     crate::keyboard::finish_text_focus(state, app);
     state.close_menus();
     state.focus_panel = FocusPanel::Scene;
     let preview = &mut state.particle_preview;
-    let Some(control) = Control::ALL.into_iter().find(|c| c.id() == name && c.enabled(preview)) else { return true };
+    let Some(control) = Control::order(preview).iter().copied().find(|c| c.id() == name && c.enabled(preview)) else { return true };
+    if let Some(root) = crate::controls_ctx::find_named_rect(tree, ROOT)
+        && let Some(content) = crate::controls_ctx::find_named_rect(tree, "ParticlePreview::Content")
+    {
+        preview.input.scroll = (root.y - content.y).max(0.0);
+    }
+    preview.input.reveal_focus = None;
     set_focus(preview, control);
     if control == Control::Timeline {
         let track = UiRect { x: rect.x + 4.0, width: (rect.width - 8.0).max(1.0), ..rect };
@@ -223,11 +280,13 @@ pub(super) fn route_key(preview: &mut ParticlePreview, code: KeyCode, [ctrl, shi
     if alt || shift && code == KeyCode::Space || ctrl && (focus != Control::Frame || code != KeyCode::KeyA) { return false; }
     if preview.input.drag.is_some() { return true; }
     if code == KeyCode::Tab {
-        let index = Control::ALL.iter().position(|&control| control == focus).unwrap() as i32;
+        let order = Control::order(preview);
+        let index = order.iter().position(|&control| control == focus).unwrap() as i32;
         let delta = if shift { -1 } else { 1 };
-        let count = Control::ALL.len() as i32;
-        if let Some(next) = (1..=count).map(|i| Control::ALL[(index + i * delta).rem_euclid(count) as usize]).find(|c| c.enabled(preview)) {
+        let count = order.len() as i32;
+        if let Some(next) = (1..=count).map(|i| order[(index + i * delta).rem_euclid(count) as usize]).find(|c| c.enabled(preview)) {
             set_focus(preview, next);
+            preview.input.reveal_focus = Some(next);
         }
         return true;
     }

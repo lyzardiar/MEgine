@@ -157,6 +157,7 @@ pub(crate) fn apply_record_patch(
     component!(light_2d);
     component!(shadow_caster_2d);
     component!(particle_system_2d);
+    component!(particle_system_3d);
     canvas.apply_changes(&mut owner, before, after);
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }

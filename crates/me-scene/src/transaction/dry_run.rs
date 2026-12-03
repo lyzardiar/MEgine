@@ -13,6 +13,7 @@ impl TransactionLog {
         let mut mutations = 0;
         let mut despawns = 0;
         let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
+        let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
             .then(|| PatchPreview::forward(world, &batch.ops, false));
@@ -118,6 +119,16 @@ impl TransactionLog {
                         let next = edit.next(entity, previous.is_some())?;
                         mutations += usize::from(previous != next.as_ref());
                         staged_trails.insert(entity, next);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetParticle3D { entity_bits, settings } => {
+                    let result = super::particle_3d::validate(world, *entity_bits, settings.as_deref()).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let next = settings.as_deref();
+                        let previous = staged_particles_3d.insert(entity, next).unwrap_or_else(|| world.get::<me_vfx::ParticleSystem3D>(entity));
+                        mutations += usize::from(previous != next);
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

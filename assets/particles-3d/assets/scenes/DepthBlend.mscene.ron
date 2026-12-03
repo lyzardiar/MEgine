@@ -210,7 +210,7 @@
         (
             stable_id: 4110, name: "NearTransparentMesh", tag: "", parent_id: None, sibling_index: 23,
             translation: (1.5, -2.5, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (3.0, 1.75, 0.25),
-            mesh: Some((mesh_id: 0, base_color: (0.0, 0.0, 0.75, 0.5), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
+            mesh: Some((mesh_id: 5, base_color: (0.0, 0.0, 0.75, 0.5), metallic: 0.0, roughness: 1.0, emissive: (0.0, 0.0, 0.0),
                 shading_model: 2, cast_shadows: 0, receive_shadows: false, transparent: true)),
         ),
         (

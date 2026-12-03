@@ -219,6 +219,9 @@ fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &
     if before.particle_system_2d != after.particle_system_2d && let Some(particle) = &after.particle_system_2d {
         particle.validate().map_err(|source| TxError::InvalidParticleSettings { entity: entity.to_bits(), source })?;
     }
+    if before.particle_system_3d != after.particle_system_3d && let Some(particle) = &after.particle_system_3d {
+        particle.validate().map_err(|source| TxError::InvalidParticle3DSettings { entity: entity.to_bits(), source })?;
+    }
     if before.grid_2d != after.grid_2d && let Some(grid) = after.grid_2d {
         me_ecs::tilemap::Grid2D::from(grid).validate().map_err(|error| super::tilemap_transaction::invalid(entity, error))?;
     }
@@ -427,6 +430,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     let bits = match op {
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
+        | SceneOp::SetParticle3D { entity_bits, .. }
         | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
         | SceneOp::PatchTileCells { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
         | SceneOp::RemoveLight2D { entity_bits, .. } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
