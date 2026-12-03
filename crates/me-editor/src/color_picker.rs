@@ -31,6 +31,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::GraphicEffect(kind)) => crate::inspector_graphic_effects::color(state, app, *kind),
+        Some(ColorTarget::Trail(field)) => crate::inspector_panel::trail::color(state, app, *field),
         Some(ColorTarget::RuleTileTint) => crate::rule_tile_actions::draft(state).map_or([1.0; 4], |draft| draft.author.tint),
         Some(ColorTarget::TileTint) => crate::inspector_panel::tile_inspector_actions::draft(state).map_or([1.0; 4], |draft| draft.asset.tint),
         Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
@@ -70,6 +71,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba); return; }
     if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
     if state.color_target == Some(ColorTarget::TileTint) { crate::inspector_panel::tile_inspector_actions::input::tint(state, rgba); return; }
@@ -221,9 +223,11 @@ pub fn attach_color_picker(
     let rgba = current_color(app, state);
     let particle = crate::inspector_particle_2d::color_target(state);
     let graphic_effect = matches!(state.color_target, Some(ColorTarget::GraphicEffect(_)));
-    let w = if particle { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
+    let trail = matches!(state.color_target, Some(ColorTarget::Trail(_)));
+    let numeric_channels = graphic_effect || trail;
+    let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
-    let h = if graphic_effect { 296.0 } else if particle { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
+    let h = if numeric_channels { 296.0 } else if particle { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -261,7 +265,7 @@ pub fn attach_color_picker(
         Some(ColorTarget::RuleTileTint) => "Rule Tile Tint · Linear RGBA",
         Some(ColorTarget::TileTint) => "Tile Tint · Linear RGBA",
         Some(ColorTarget::ScriptField { .. }) => "Color · Script Field",
-        Some(ColorTarget::ParticleStart | ColorTarget::ParticleGradient) => "Linear RGBA",
+        Some(ColorTarget::Trail(_) | ColorTarget::ParticleStart | ColorTarget::ParticleGradient) => "Linear RGBA",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
     let hex_str = format!(
@@ -272,7 +276,7 @@ pub fn attach_color_picker(
     );
     let hdr = kit::row(tree, "ColorPicker::hdr", 20.0, 6.0, [0.0, 0.0]);
     let tl = kit::text_grow(tree, "ColorPicker::title", title, 12.0, pk::HI, FontKind::SansSemibold);
-    let hex_str = if graphic_effect { crate::inspector_graphic_effects::hex(rgba) } else { hex_str };
+    let hex_str = if numeric_channels { crate::inspector_graphic_effects::hex(rgba) } else { hex_str };
     let hx = kit::text(tree, "ColorPicker::hex", &hex_str, 11.5, pk::MUTED, FontKind::Mono, None);
     tree.add_child(hdr, tl);
     tree.add_child(hdr, hx);
@@ -302,10 +306,10 @@ pub fn attach_color_picker(
         ("Slider_ColorA", "A", pk::MUTED, rgba[3]),
     ].into_iter().enumerate() {
         if rgb_only && id == "Slider_ColorA" { continue; }
-        let row = kit::row(tree, format!("{id}_Row"), if graphic_effect { 24.0 } else { 20.0 }, 6.0, [0.0, 0.0]);
+        let row = kit::row(tree, format!("{id}_Row"), if numeric_channels { 24.0 } else { 20.0 }, 6.0, [0.0, 0.0]);
         let l = kit::text(tree, format!("{id}::l"), ch_lbl, 11.0, col, FontKind::SansSemibold, Some(14.0));
         tree.add_child(row, l);
-        let track_w = if graphic_effect { w - 134.0 } else { 160.0_f32.min(w - 80.0) };
+        let track_w = if numeric_channels { w - 134.0 } else { 160.0_f32.min(w - 80.0) };
         let hit = tree.spawn(
             id,
             WidgetKind::Panel,
@@ -330,6 +334,11 @@ pub fn attach_color_picker(
         tree.add_child(hit, fill);
         tree.add_child(hit, thumb);
         tree.add_child(row, hit);
+        if trail {
+            crate::inspector_panel::trail::color_channel(tree, row, state, channel, val);
+            tree.add_child(pop, row);
+            continue;
+        }
         if graphic_effect {
             crate::inspector_graphic_effects::picker_channel(tree, row, state, channel, val);
             tree.add_child(pop, row);
@@ -371,6 +380,7 @@ pub fn attach_color_picker(
     }
 
     if graphic_effect { crate::inspector_graphic_effects::picker_footer(tree, pop, state, w); }
+    if trail { crate::inspector_panel::trail::color_footer(tree, pop, state); }
     if particle { crate::inspector_particle_2d::color_actions(tree, state, pop); }
     tree.add_child(root, pop);
 }

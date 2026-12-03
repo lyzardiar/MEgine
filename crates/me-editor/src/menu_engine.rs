@@ -190,7 +190,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && crate::tile_palette::picker_focused(state, id);
+                let key_focus = *enabled && (crate::tile_palette::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
@@ -203,7 +203,7 @@ fn spawn_menu_card<'a>(
                         pad: Some([8.0, 0.0, 10.0, 0.0]),
                         corner_radius: 4.0,
                         fill_color: if hov { pk::PINK } else { pk::CLEAR },
-                        border_width: if key_focus { 1.0 } else { 0.0 },
+                        border_width: if key_focus || id == crate::inspector_panel::trail::SEARCH { 1.0 } else { 0.0 },
                         border_color: pk::PINK,
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
