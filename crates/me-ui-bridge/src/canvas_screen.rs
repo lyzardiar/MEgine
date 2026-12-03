@@ -3,6 +3,7 @@
 use crate::{CanvasOwner, CanvasView, CanvasViewport};
 use bevy_ecs::{prelude::*, system::SystemState};
 use me_ecs::{HierarchyOrder, SceneHierarchy, WorldTransform};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_gpu::{GlyphAtlas, OrderedPrimitive};
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, CameraStackCanvas2D, CameraStackDiagnostics2D, CameraStackDrawInput2D, CameraStackMemberCanvas2D, CameraStackMode2D, CameraStackPlan2D, CameraStackTarget2D,
     ExtractedScene, FrameCamera, RuntimeEntityBinding, ScreenCameraCandidate2D, ScreenCameraTarget2D};
@@ -33,19 +34,21 @@ impl CanvasScreenCamera {
 pub struct CanvasScreenPlan {
     target_size: [u32; 2],
     pub(crate) stacked: bool,
+    uses_runtime_display: bool,
     cameras: Vec<CanvasScreenCamera>,
     presented_auxiliary: HashSet<Entity>,
 }
 
 impl CanvasScreenPlan {
-    fn new(target_size: [u32; 2], stacked: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
-        Self { target_size, stacked, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
+    fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
+        Self { target_size, stacked, uses_runtime_display, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
     }
 
     pub(crate) fn view(&self, id: u64, viewport: CanvasViewport) -> CanvasView {
         let primary = self.cameras.first();
         let mut view = CanvasView::new(id, CanvasViewport { target_size: self.target_size, ..viewport }, primary.and_then(|camera| camera.frame));
         view.presented_camera = primary.and_then(|camera| camera.entity);
+        view.uses_runtime_display = self.uses_runtime_display;
         view
     }
 
@@ -100,11 +103,13 @@ impl CanvasScreenPresentation {
         let mut layer_query = world.query::<(Entity, &me_scene::SceneLayer)>();
         let hierarchy = hierarchy.get(world).expect("SceneHierarchy only reads optional components");
         let targets = world.get_resource::<ScreenCameraTargets2D>();
+        let display = scene.uses_runtime_display.then(|| world.get_resource::<RuntimeDisplayTransforms>()).flatten();
         let candidate = |entity| ScreenCameraCandidate2D {
             entity, stable_id: me_scene::scene_record_id(world, entity),
             hierarchy_order: world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0), hierarchy_active: hierarchy.is_active(entity),
             target: targets.map_or(ScreenCameraTarget2D::Screen, |targets| targets.target(entity)), camera: world.get::<Camera3D>(entity),
-            transform: world.get::<WorldTransform>(entity), follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
+            transform: world.get::<WorldTransform>(entity).map(|authority| me_render::display_transform(display, entity, authority)),
+            follow: world.get::<CameraFollow2D>(entity), stack: world.get::<CameraStack2D>(entity),
         };
         let mut seen = HashSet::new();
         let candidates: Vec<_> = cameras.iter(world).map(|(entity, ..)| entity).chain(extra.iter(world)).chain(references)
@@ -112,7 +117,7 @@ impl CanvasScreenPresentation {
         let presented_auxiliary = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::AuxiliaryPresented).map(|candidate| candidate.entity);
         let plan = CameraStackPlan2D::build(scene, &candidates, target);
         let cameras = plan.members().iter().map(|member| CanvasScreenCamera { entity: member.entity(), frame: member.frame, layer_mask: member.layer_mask });
-        let canvas = Arc::new(CanvasScreenPlan::new(plan.target().size, plan.mode() == CameraStackMode2D::Stacked, cameras, presented_auxiliary));
+        let canvas = Arc::new(CanvasScreenPlan::new(plan.target().size, plan.mode() == CameraStackMode2D::Stacked, scene.uses_runtime_display, cameras, presented_auxiliary));
         let layers = layer_query.iter(world).filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, layer.0)).collect();
         Some(Arc::new(Self { plan, layers, canvas }))
     }

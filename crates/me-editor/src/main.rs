@@ -205,6 +205,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(ScriptPlugin)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
         .add_plugin(me_scene::SceneParticlePlugin2D)
+        .insert_resource(me_render::AuthoritativeScene::default())
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
