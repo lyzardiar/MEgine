@@ -34,7 +34,39 @@ $LASTEXITCODE
 
 ### 合成候选
 
-`crates/me-render/src/pixel_perfect.rs` 与 `crates/me-render/src/shaders/pixel_perfect.wgsl` 用整数布局计算可见视口与裁剪后的纹理坐标，再用最近邻采样完成合成。像素中心仍按参考纹理整数缩放，黑边由原有清屏产生。离屏交换链复制试验已撤回。新候选需在同一双 ABI APK 上执行四模式设备门禁。
+`crates/me-render/src/pixel_perfect.rs` 与 `crates/me-render/src/shaders/pixel_perfect.wgsl` 用整数布局计算可见视口与裁剪后的纹理坐标，再用最近邻采样完成合成。像素中心仍按参考纹理整数缩放，黑边由原有清屏产生。`crates/me-android-player/src/surface.rs` 已撤回离屏交换链复制试验。
+
+- `79396ea5c2e1148ea3c1856cfc8c648dbf94f1e4` 的 Android 构建由外层 CLI 返回 1，内部 Cargo 返回 101，`me-render` 的顶点布局槽缺少 `Some`。错误见 `candidate-79396ea/build.log`。`6a1c45f873abc3212a2193de28aadcdf7df2b961` 修正布局槽并重新发起双 ABI 验证。
+- `python -B "$out/candidate-79396ea/geometry-check.py"` 退出 0。对照 239,622 个像素中心，覆盖放大、黑边和裁剪后的取样坐标。脚本及原始统计均保存在 `candidate-79396ea/`。
+
+#### 最近邻合成候选 `6a1c45f`
+
+生产 CLI 生成的 Debug 双 ABI APK SHA-256 为 `bfdc74246f8c68b647d346ef08a8867dcdb90aa5f1a17988e91b4887f7845aec`。受管构建、`apksigner`、`zipalign` 与 26 项载荷审计均退出 0。审计 SHA-256 为 `11cc48f2f043ce3e01bdf85b6581e14f6eb5c8fad390a6d86b8be03930b2ef32`。四种模式在同一 API 36 x86_64 无窗口 AVD 安装此 APK，均确认 F0／F1 各一次且有序。`arm64-v8a` 覆盖构建和包体静态校验。
+
+| 模式与实际适配器 | 退出码 | 首帧与恢复 | PID | 回执 SHA-256 |
+| --- | ---: | --- | ---: | --- |
+| SwiftShader Vulkan · Vulkan / Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) | 1 | 首帧为纯色 `RGB(14,18,26)`，亮度 18.000。挂起后焦点事件 5 秒超时，恢复画面为 ANR 对话框 | 2671 | `e5b3b8d5495888b8416019f32d106bad81cbdd32035a9b1708d9fb2194b0d4f8` |
+| 宿主 Vulkan · Vulkan / Goldfish GFXStream (AMD Radeon RX 6800 XT) | 0 | 可见首帧／恢复亮度 21.808／27.232，收到 `Resumed` | 2644 | `9834b5a4b1b23e219b6758a83cc728814366ed9ae3e90fc01c5c3def383cf9f7` |
+| SwANGLE · Gl / Android Emulator OpenGL ES Translator (Google SwiftShader) | 1 | 可见首帧亮度 24.472，首次恢复出现相同焦点事件超时 | 2564 | `68e701c022987d40aaefefa98a351fa45e83bd8f405c03e2f2b80419e3c3c502` |
+| 宿主 GLES · Gl / Android Emulator OpenGL ES Translator (AMD Radeon RX 6800 XT) | 0 | 可见首帧／恢复亮度 21.808／27.232，收到 `Resumed` | 2542 | `350d94da035e45bf4a4723261522a7c9db44f20acf23f919ba7e3517afe1e914` |
+
+同包补采线程栈时，SwiftShader Vulkan 在 3.466 秒内发出 Ready，PID 2853 一致，收到 `Resumed`，F0／F1 各一次且有序。首帧和恢复帧是相同的纯背景色，均缺少场景内容。旧探针只判亮度，退出 0，按像素内容判失败。回执 SHA-256 `d85cd968de1983c46ae9a57f5d314f0df96fb3d66a12f1d0d5030c3893046c26`。`native-threads-after-resume.log` 捕获 `android_main` 正在回收帧内 bind group，SHA-256 `4f5ee3822a12f91619472820022cf1a86de82d0dccec322ad3eb1c18307faae1`。SwANGLE 同包补测退出 0，亮度 20.908／26.329，PID 2750 一致且 F0／F1 各一次且有序，回执 SHA-256 `ca0472621d379af7b22146ef120dc488c328723e3e999ebe27946e6110e3a4a5`。
+
+`scripts/probe-android-first-frame.py` 在动画事件场景像素判定中加入通道范围检查，纯色背景无法通过可见性检查。`python -B "$candidate/replay-frame-visibility.py" $candidate` 用 10 张已抓帧的统计值验证判定，退出 0，正确拦截 3 张纯色帧。`cargo test -q -p me-render --test pixel_perfect_frame` 在共享 `target/` 退出 0，4 通过。原始输出位于 `candidate-6a1c45f/pixel-perfect-frame.log` 与 `replay-frame-visibility.log`。
+
+四模式的原始回执、日志及 PNG 位于 `candidate-6a1c45f/device-*/`。补采使用 `probe-rooted-resume.py`，结果在 `device-*-rooted-retry/`。`python -B "$candidate/audit.py"` 与 `python -B "$candidate/color-summary.py" $candidate` 均退出 0。初轮色彩汇总 `color-summary.json` SHA-256 为 `6387a7585025fe681c653efdab33175d4ce70bb123ca2f76e2723219a025c7dc`。原构建使用下方命令并以 `candidate-6a1c45f` 为产物目录，命令和退出码见 `build-inputs.json` 与 `build.exit`。
+
+```powershell
+$shared = 'G:/work/github/MEgine'
+$out = "$shared/tmp/docs-artifacts/task_9cfe611e"
+$candidate = "$out/candidate-6a1c45f"
+$modes = @('swiftshader-vulkan','host-vulkan','swangle','host-gles')
+& "$out/build-and-probe.ps1" -Name repro-build-6a1c45f -Abi 'arm64-v8a,x86_64' -Modes $modes
+python -B -u scripts/probe-android-first-frame.py "$candidate/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$out/repro-6a1c45f" --mode swiftshader-vulkan
+$LASTEXITCODE
+```
+
+复核早先 GPU 读回，参考纹理清屏后的颜色和为 `57,344×58 = 3,325,952`。首帧精灵绘制后 `56,576×58 = 3,281,408`，后两帧也与 `56,656×58` 仅差 1。`58` 是背景色 RGB 通道之和。这些汇总只能确认背景，无法确认精灵采样正确。最近邻合成恢复了背景显示，精灵仍缺失。
 
 ### 同 AVD 对照
 
@@ -92,7 +124,7 @@ $LASTEXITCODE
 在 QA 集成候选工作目录执行，沿用上面的 `$shared`、`$artifacts` 和 `$out`。本任务候选相对冻结 CLI 的源码核对 `git diff --quiet 1f0ac64 8008c3a -- crates/me-cli` 退出 **0**。集成候选如含 CLI 改动，使用该版本 CLI。
 
 ```powershell
-$baseline = Get-Content "$artifacts/task_47bfc1f7/android-production.json" -Raw | ConvertFrom-Json
+$baseline = Get-Content "$artifacts/task_b32b04ef/android-production.json" -Raw | ConvertFrom-Json
 foreach ($setting in $baseline.environment.PSObject.Properties) {
     if ($setting.Name -notin @('CARGO_TARGET_DIR', 'ME_ENGINE_ROOT', 'MENGINE_BUILD_ID')) {
         [Environment]::SetEnvironmentVariable($setting.Name, [string]$setting.Value, 'Process')
@@ -101,7 +133,7 @@ foreach ($setting in $baseline.environment.PSObject.Properties) {
 $env:ME_ENGINE_ROOT = (Get-Location).Path
 $env:MENGINE_BUILD_ID = (git rev-parse HEAD).Trim()
 $env:ME_GRADLE_BIN = "$artifacts/testing-batches/animation-clip-events/task_51e958a6/release-79a0539/android-closeout/toolchain/gradle-8.10.2/bin/gradle.bat"
-$fixture = "$out/fixture"
+$fixture = "$artifacts/task_b32b04ef/fixture"
 crew-build -- "$shared/tmp/shared-release-candidates/57029e4/me-cli.exe" build $fixture --target android-apk --debug --abi arm64-v8a,x86_64 --out "$out/apk"
 $LASTEXITCODE
 if ($LASTEXITCODE -ne 0) { throw 'Android production build failed' }
