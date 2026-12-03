@@ -58,6 +58,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_image.fill.origin", &[crate::inspector_image_fill_actions::ORIGIN]),
     ("ui_image.fill.amount", &[crate::inspector_image_fill_actions::NUMBER, crate::inspector_image_fill_actions::SLIDER]),
     ("ui_image.fill.clockwise", &[crate::inspector_image_fill_actions::CLOCKWISE]),
+    ("ui_image.alpha_hit_threshold", &[crate::inspector_image_fill_actions::alpha::PICK, crate::inspector_image_fill_actions::alpha::NUMBER]),
     ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
     ("ui_navigation.select_on_up", &["UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavSelectDownBtn"]),
     ("ui_navigation.select_on_left", &["UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavSelectRightBtn"]),

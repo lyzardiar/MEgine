@@ -1,11 +1,16 @@
-//! Fill Amount text cursor, keyboard stepping, and focus loss.
+//! Image Inspector numeric drafts and keyboard routing.
 
 use super::*;
 use crate::state::FocusedInput;
 use winit::keyboard::KeyCode;
 
 pub(crate) fn draft_active(state: &EditorState) -> bool {
-    state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(AMOUNT)
+    active_field(state) == Some(AMOUNT)
+}
+
+fn active_field(state: &EditorState) -> Option<&str> {
+    if state.focused_input != FocusedInput::InspectorCanvas { return None; }
+    state.numeric_field.as_deref().filter(|field| matches!(*field, AMOUNT | alpha::FIELD))
 }
 
 pub(crate) fn draft_value(text: &str) -> Option<f32> {
@@ -13,15 +18,21 @@ pub(crate) fn draft_value(text: &str) -> Option<f32> {
 }
 
 pub(crate) fn begin_draft(state: &mut EditorState, app: &App, entity: Entity) {
-    if draft_active(state) { return; }
-    let Some(image) = filled(state, app, entity) else { return; };
+    begin_field(state, app, entity, AMOUNT);
+}
+
+pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, field: &str) {
+    if active_field(state) == Some(field) { return; }
+    let value = if field == alpha::FIELD { alpha::edit_value(state, app, entity) } else { filled(state, app, entity).map(|image| image.fill.amount) };
+    let Some(value) = value else { return; };
     state.focus_panel = FocusPanel::Inspector;
     state.focused_input = FocusedInput::InspectorCanvas;
-    state.numeric_field = Some(AMOUNT.to_owned());
-    state.numeric_draft = image.fill.amount.to_string();
+    state.numeric_field = Some(field.to_owned());
+    state.numeric_draft = value.to_string();
     state.canvas_replace_draft = true;
     state.canvas_controls.image_fill.cursor = state.numeric_draft.len();
     state.canvas_controls.image_fill.show_error = false;
+    state.canvas_controls.image_fill.threshold_owner = (field == alpha::FIELD).then_some(entity);
 }
 
 pub(crate) fn draft_cursor(state: &EditorState) -> usize {
@@ -29,7 +40,7 @@ pub(crate) fn draft_cursor(state: &EditorState) -> usize {
 }
 
 pub(crate) fn insert_text(state: &mut EditorState, text: &str) -> bool {
-    if !draft_active(state) { return false; }
+    if active_field(state).is_none() { return false; }
     if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
     let at = draft_cursor(state);
     state.numeric_draft.insert_str(at, text);
@@ -38,16 +49,27 @@ pub(crate) fn insert_text(state: &mut EditorState, text: &str) -> bool {
     true
 }
 
-fn clear_draft(state: &mut EditorState) {
+fn clear_draft(state: &mut EditorState, field: &'static str) {
     state.focused_input = FocusedInput::None;
     state.numeric_field = None;
     state.canvas_replace_draft = false;
     state.ime_preedit.clear();
     state.canvas_controls.image_fill.show_error = false;
-    state.canvas_controls.focus = Some(AMOUNT.to_owned());
+    state.canvas_controls.image_fill.threshold_owner = None;
+    state.canvas_controls.focus = Some(field.to_owned());
 }
 
 pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: bool) -> bool {
+    if active_field(state) == Some(alpha::FIELD) {
+        if explicit && let Some(entity) = state.canvas_controls.image_fill.threshold_owner.filter(|entity| Some(*entity) == state.inspected_entity())
+            && alpha::edit_value(state, app, entity).is_some() {
+            let Some(value) = alpha::parse(&state.numeric_draft) else { state.canvas_controls.image_fill.show_error = true; return true; };
+            let before = app.world.get::<UiImage>(entity).and_then(|image| image.alpha_hit_threshold);
+            if before != Some(value) { alpha::write(state, app, entity, Some(value)); }
+        }
+        clear_draft(state, alpha::FIELD);
+        return true;
+    }
     if !draft_active(state) { return false; }
     if let Some(value) = draft_value(&state.numeric_draft) {
         if let Some(entity) = state.inspected_entity() { set_amount(state, app, entity, value); }
@@ -55,15 +77,15 @@ pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: boo
         state.canvas_controls.image_fill.show_error = true;
         return true;
     }
-    clear_draft(state);
+    clear_draft(state, AMOUNT);
     true
 }
 
 pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if draft_active(state) {
+    if let Some(field) = active_field(state).map(|field| if field == alpha::FIELD { alpha::FIELD } else { AMOUNT }) {
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter if !ctrl && !alt => return finish_draft(state, app, true),
-            KeyCode::Escape => { clear_draft(state); return true; }
+            KeyCode::Escape => { clear_draft(state, field); return true; }
             KeyCode::Tab if !ctrl && !alt => return crate::inspector_2d_actions::tab_field(state, app, shift),
             KeyCode::Backspace | KeyCode::Delete | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End if !ctrl && !alt => {
                 let selected = std::mem::take(&mut state.canvas_replace_draft);
