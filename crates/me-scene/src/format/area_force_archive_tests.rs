@@ -62,23 +62,25 @@ fn area_force_transaction_capture_copy_and_v50_roundtrip() {
     assert!(world.get::<AreaDirectionalForce2D>(target).is_none());
     log.redo(&mut world).unwrap();
 
-    let snapshot = capture_scene_snapshot(&mut world, "Area force roundtrip");
-    let archive = encode_scene_bin(&snapshot).unwrap();
+    let play_snapshot = capture_scene_snapshot(&mut world, "Area force Play snapshot");
+    assert_eq!(play_snapshot.entities.iter().find(|row| row.stable_id == target.to_bits()).unwrap().area_directional_force_2d, Some(normalized));
+    let document = capture_scene_document(&mut world, "Area force roundtrip");
+    let archive = encode_scene_bin(&document).unwrap();
     assert_eq!(&archive[..8], b"MSCENE50");
-    let text = ron::to_string(&snapshot).unwrap();
+    let text = ron::to_string(&document).unwrap();
     for restored in [decode_scene_bin(&archive).unwrap(), decode_scene_ron(&text).unwrap()] {
         let mut copy = World::new();
         let ids = try_restore_scene_snapshot(&mut copy, &restored).unwrap();
         assert_eq!(copy.get::<AreaDirectionalForce2D>(ids[&probe::TARGET_ID]), Some(&normalized));
     }
-    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Copied force".into(), entities: snapshot.entities.clone() };
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Copied force".into(), entities: document.entities.clone() };
     let row = prefab.entities.iter_mut().find(|row| row.stable_id == probe::TARGET_ID).unwrap();
     row.area_directional_force_2d = Some(raw);
     let mut copy = World::new();
     let ids = instantiate_prefab_with_map(&mut copy, &prefab, Vec3::ZERO, &[]);
     assert_eq!(copy.get::<AreaDirectionalForce2D>(ids[&probe::TARGET_ID]), Some(&normalized));
 
-    let mut noncanonical = snapshot;
+    let mut noncanonical = document;
     let row = noncanonical.entities.iter_mut().find(|row| row.stable_id == probe::TARGET_ID).unwrap();
     row.area_directional_force_2d = Some(AreaDirectionalForce2D { direction_degrees: f32::NAN, force_newtons: f32::INFINITY, ..raw });
     let canonical = decode_scene_bin(&encode_scene_bin(&noncanonical).unwrap()).unwrap();
