@@ -1,5 +1,5 @@
 (
-    schema_version: 44,
+    schema_version: 24,
     name: "Rigidbody2D Interpolation",
     physics_2d: (gravity: (0.0, 0.0)),
     entities: [
