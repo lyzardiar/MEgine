@@ -9,6 +9,7 @@
 ## 本次检查与待测
 
 - 按原 `EntityRecord` 与 `SceneAsset` 逐字段核对 `MSCENE42` 冻结布局。67 个记录字段的类型、顺序及 `rkyv` 属性一致，旧解码器改动只补两个 `None`。静态校验退出码 `0`。
-- 首轮 `cargo check -p me-scene --message-format=short` 退出码 `1`，报告 Prefab 引用遍历的 `E0499` 和批量快照的 `E0500`。修正借用范围后，测试目标检查退出码为 `1`，旧档夹具的圆形枚举名触发 `E0599`。夹具已改用 `ColliderShape2D::Ball`，复查命令为 `cargo check -p me-scene --tests --message-format=short`。
+- 首轮 `cargo check -p me-scene --message-format=short` 退出码 `1`，报告 Prefab 引用遍历的 `E0499` 和批量快照的 `E0500`。修正借用范围后，测试目标检查退出码为 `1`，旧档夹具的圆形枚举名触发 `E0599`。夹具改用 `ColliderShape2D::Ball` 后，`cargo check -p me-scene --tests --message-format=short` 通过，退出码 `0`，复用共享 `target/`。
+- `git diff --cached --check` 与提交钩子通过，退出码 `0`。架构检查提示 `prefab_transaction.rs` 超过 600 行软限制。暂存区的 `docs/` 变更为本测试记录。
 - 新增 6 个定向用例，批次复跑 `cargo test -q -p me-scene --lib composite_archive`，覆盖批量归组／换组／清除与原子回滚、删除及恢复、同名复建和已有 Missing、同场景与跨场景复制、Prefab、Play 快照及历史、新 RON／二进制和含旧 LOD 数据的 `MSCENE42`。
 - CO-07 双端 Editor 实际输入、Play／Stop 和旧碰撞体查询、事件、Tilemap 分块回归随集成候选验证。当前任务无需保留额外抓帧或原始运行产物，批次产物目录为 `tmp/docs-artifacts/composite-collider-2d/`。
