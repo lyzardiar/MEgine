@@ -50,7 +50,7 @@
 | P3D-03 | 通过。透视、正交、Roll 90° 在 F2 均提交 2，DepthBlend 提交 20。双端 HDR 的 27 个相机 UV／覆盖探针及 16 个遮挡、Alpha／Additive、层序探针，相对真值与跨端最大误差均为 0 LSB。阶段顺序一致，透明网格先于粒子，粒子先于后处理；两模式均为 LessEqual、depth_write=false。Editor 两个深度预览检查点不变，GPU 定向测试复核了两模式的遮挡、等深和深度预览全图。最终合成帧另有差异，最大通道差 129、最多 1517 个像素变化，§5 的 2 LSB 门限应用于线性 HDR 探针。 |
 | P3D-04 | 通过。正式 Editor 作者／预览 5/5，编辑、撤销／重做、保存重开与 Play／Stop 恢复通过。生产 Cook、Windows 打包和完整归档及 Sprite 回读均退出 0。 |
 | P3D-05 | 通过。子单 `subtask_61e59298` 的 me-vfx 10 项、me-scene 6 项、me-render 上限 1 项及旧档定向复跑 1 项通过。双发射器争抢、死亡回收、尾部序号 3、独立 2D 池通过。CPU 相机可见候选的 Game／Scene 压力帧 alive 和 submitted_quads 分别为 16384／4096。旧 RON 和 MSCENE51 的 2D 作者字段、引用和层级等价，3D 缺省为空。旧档另一次编译因共享缓存 smallvec／serde_core 依赖缺失退出 101，单库重试退出 0。 |
-| P3D-06 | 未通过完整门禁。历史与本候选的 Editor、Player 各六对规定帧均为整帧 RGBA8 零差；另有 Editor Sort F2 零差。四个 2D 检查点的四路发射器计数和首尾序号一致。Player 六对规范化事件完全一致，包含报告可见的排序键，且没有新增 `particle_3d` 段。该版 Editor 专用入口不导出这些基准帧的绘制事件，两端也缺逐粒子排序清单，无法确认完整排序及 Editor 空路径事件。待程序补齐可与历史比较的无头探针后，仅重测该缺口。 |
+| P3D-06 | 通过。原始验收时未通过完整门禁，后续诊断补验结果见文末。历史与本候选的 Editor、Player 各六对规定帧均为整帧 RGBA8 零差；另有 Editor Sort F2 零差。四个 2D 检查点的四路发射器计数和首尾序号一致。Player 六对规范化事件完全一致，包含报告可见的排序键，且没有新增 `particle_3d` 段。该版 Editor 专用入口不导出这些基准帧的绘制事件，两端也缺逐粒子排序清单，无法确认完整排序及 Editor 空路径事件。待程序补齐可与历史比较的无头探针后，仅重测该缺口。 |
 
 ### 交叉复核命令及证据
 
@@ -70,4 +70,21 @@
 | `cross-review/p3d-06-player-events.json` | `4f0f4d3358e3baab0f7377a8ca420d904a063ca47714b70abde08c3502b01665` |
 | `visual-handoff.json` | `fc2ce8717877037b5d6dfbd967933e9bbd1f2061cb503c3451f67bdf7911f9b2` |
 
-`E/visual-handoff.json` 已登记 `task_7d98b273` 可引用的同源帧、事件、命令及指纹。完整批次仍受 P3D-06 证据门禁限制，暂不签发视觉走查放行。
+`E/visual-handoff.json` 已登记 `task_7d98b273` 可引用的同源帧、事件、命令及指纹。P3D-06 补验通过，可将原同源生产候选和此清单交 task_7d98b273 视觉走查。
+
+## P3D-06 诊断 Release 补验
+
+生产候选仍为 `9f338fea88f18520c13092c9d43c9f2fcd86aa80`，上述 P3D-01～05 与原始像素和 Player 事件回执保持有效。基线 `7355b4abb6f7e4d48caa8962a43c1716474f33a6` 与该候选分别以 `git archive` 导出源码，仅覆盖诊断提交 `76113a86bf03f0ad4effd83a6298b1e9d429cd6e`、`cbaac402c2e4a24d71e1a32b9641034b14acfa5b` 的 crates 文件；两版本各两组诊断 preimage 检查全部退出 0。诊断构建仅用于取证，不替代生产候选。
+
+共享根目录 `G:/work/github/MEgine` 下的诊断清单与程序：
+
+| 目录 | 清单 SHA-256 | Editor SHA-256 | Player SHA-256 |
+| --- | --- | --- | --- |
+| `tmp/shared-release-candidates/p3d06-diagnostic-7355b4a` | `606570662a69571787694a1295f514a8b62f9ca354dd023542f7526847222415` | `52351cb63813fe6dc8520f372259cff043a6bedeb5030adb0604baac5072a659` | `e91e0f9762db968d776ab6d106a6a360c4b2d37942000d8e9fd659d045672e4a` |
+| `tmp/shared-release-candidates/p3d06-diagnostic-9f338fe` | `fa9b4060fec04341dbfae556b40466c24313097d6b6ceca7fbcbd803b36ffaa9` | `1657eb09edb04e4733897b3a10d1eb1ffd0a756cc285f5647b6244ba3fada233` | `f4805b60877eae1cb57a56ece0b1bec2c835f6e9e97cf56300436e8791fe2073` |
+
+两个临时源码目录分别执行 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player`，成功退出 0；共享 `target`。候选首次及首次重试因 `me_vfx::ParticleSimulation3D` 缓存解析错误退出 101；单独 `cargo build --locked --offline --release --message-format=short -p me-vfx` 退出 0，刷新该临时源码文件时间戳后重试全部成功。日志位于 `tmp/docs-artifacts/task_7f6f6a1a/p3d06-{baseline-diagnostic-build,candidate-diagnostic-build,vfx-rebuild,candidate-diagnostic-retry,candidate-diagnostic-retry2}.log`。
+
+`crew-build -- python -B scripts/verify-p3d06-submissions.py --project . --output G:/work/github/MEgine/tmp/docs-artifacts/task_7f6f6a1a/p3d06-frozen --baseline G:/work/github/MEgine/tmp/shared-release-candidates/p3d06-diagnostic-7355b4a/me-editor.exe G:/work/github/MEgine/tmp/shared-release-candidates/p3d06-diagnostic-7355b4a/me-player.exe --candidate G:/work/github/MEgine/tmp/shared-release-candidates/p3d06-diagnostic-9f338fe/me-editor.exe G:/work/github/MEgine/tmp/shared-release-candidates/p3d06-diagnostic-9f338fe/me-player.exe` 退出 0，输出 `PASS: 9 frame cases per host, 2 binary pair(s)`，28 次无头子进程均退出 0。Editor 基准帧绘制段与事件、双端逐粒子提交顺序和实际实例区间跨版本差异为 0，无新增 3D 粒子段。Main F0/F1/F3、Blend F1、Sort F0/F2、CapacityPhase F2、Physics F0/F60 的粒子数分别为 0/3/4、4、0/4、8、0/0。原始报告与完整命令在 `tmp/docs-artifacts/task_7f6f6a1a/p3d06-frozen/summary.json`，SHA-256 `0af2852e91799c3f99fb3e69d1e91dcec18bf734f2dc5bb795dbf1029e85fe7c`。
+
+原生产候选像素对账 Editor 7 项、Player 6 项变化像素和最大通道差均为 0；原冻结候选与 `E/visual-handoff.json` 可交 `task_7d98b273`。视觉走查尚未执行。
