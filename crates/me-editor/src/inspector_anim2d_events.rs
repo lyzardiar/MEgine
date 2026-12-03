@@ -7,7 +7,7 @@ mod receiver;
 mod tests;
 
 pub(crate) use receiver::{ReceiverKind, ReceiverStatus, copy_handler_stub, method_candidates, open_binding_picker, receiver_status, receiver_statuses, reveal_fault, reveal_target};
-use super::{button, short};
+use super::{CYAN, button, short};
 use crate::{kit, state::{EditorState, FocusPanel}, theme_ext::{hex, pk}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, AnimatorTransition, anim2d::{AnimationClip2D, AnimationEventMarker2D, AnimationEventParam2D, ClipDiagnostic2D, ClipRef}};
 use me_app::App;
@@ -223,6 +223,9 @@ pub(super) fn animator_state(tree: &mut UiTree, state: &EditorState, parent: UiN
 }
 
 pub(crate) fn animator_transition(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, controller: &AnimatorController, tr: &AnimatorTransition, width: f32) {
+    if tr.blend_2d.duration_sec == 0.0 {
+        label(tree, parent, "AnimSel::instant", "Instant Cut → tick 0", CYAN, width);
+    }
     let rule = if tr.has_exit_time {
         let from = controller.states.iter().find(|node| node.name == tr.from_state).and_then(|node| node.motion_2d.as_ref()).and_then(|motion| clip(state, motion));
         from.map_or_else(|| "Source events through exit time".into(), |clip| {

@@ -215,12 +215,14 @@ fn anim2d_event_inspector_clip_diagnostic_and_animator_state_transition() {
     contains_label(&side, "AnimSel::event_cutoff", "T30");
     contains_label(&side, "AnimSel::event_entry", "T0");
     contains_label(&side, "AnimSel::event_blend", "Only target");
+    assert!(!side.iter().any(|(_, node)| node.name == "AnimSel::instant"));
     center_hit(&side, "Btn_AnimStateClipEvent_0");
     let mut cut = UiTree::new();
     let root = cut.spawn("AnimatorSidebar", WidgetKind::Panel, UiStyle::default());
     transition.has_exit_time = false;
     transition.blend_2d.duration_sec = 0.0;
     animator_transition(&mut cut, &state, root, &controller, &transition, 184.0);
+    contains_label(&cut, "AnimSel::instant", "Instant Cut → tick 0");
     contains_label(&cut, "AnimSel::event_cutoff", "Source events skipped on cut");
     assert!(!cut.iter().any(|(_, node)| node.name == "AnimSel::event_blend"));
     app.world.entity_mut(owner).insert(controller);

@@ -236,15 +236,26 @@ fn boundaries(editor: &mut Verification) {
         assert_eq!(find_named_rect(&tree, "SpriteSliceList").is_some(), width >= 760.0);
         for id in ["SpriteEditorApplyBtn", "SpriteEditorCancelBtn", "SpriteSliceFitBtn"] { check_hit(&tree, bounds, id); }
     }
-    let mut tree = UiTree::new();
-    let panel = crate::sprite_importer::build(&mut tree, &editor.state, editor.state.sprite_import.as_ref().unwrap().path(), 200.0, 350.0);
-    tree.set_root(panel);
-    tree.compute_layout(200.0, 350.0);
+    let height = 350.0;
+    let build_importer = |state: &crate::state::EditorState| {
+        let mut tree = UiTree::new();
+        let panel = crate::sprite_importer::build(&mut tree, state, state.sprite_import.as_ref().unwrap().path(), 200.0, height);
+        tree.set_root(panel);
+        tree.compute_layout(200.0, height);
+        tree
+    };
+    let scroll = editor.state.insp_scroll;
+    let preview = rect(&build_importer(&editor.state), "SpritePreviewBox");
+    // Put the lower half of the preview beyond the viewport at the current content height.
+    editor.state.insp_scroll = (scroll + preview.y + preview.height * 0.5 - height).max(0.0);
+    let tree = build_importer(&editor.state);
+    editor.state.insp_scroll = scroll;
     let full = rect(&tree, "SpritePreviewBox");
     let paint = me_ui::paint::UiPainter::collect(&tree);
-    let clip = paint.viewport_clips.iter().find(|(id, _)| *id == crate::sprite_importer::VIEW_ID).unwrap().1;
+    let clip = paint.viewport_clips.iter().find(|(id, _)| *id == crate::sprite_importer::VIEW_ID).unwrap_or_else(|| panic!("expected bottom clip for Sprite Preview {full:?} in {height}px Importer")).1;
     assert_eq!(clip.y, full.y);
-    assert!(clip.height < full.height && clip.y + clip.height == 350.0);
+    assert!(clip.height < full.height && clip.y + clip.height == height);
+    println!("L1 Importer 200×{height} px: Sprite Preview clipped from {} px to {} px", full.height, clip.height);
 }
 
 fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState, text: Option<&str>) {
@@ -308,6 +319,7 @@ pub(super) fn run(repo: &Path, project: &Path) -> VerifyResult {
     super::copy_fixture(&repo.join(PACK), &project.join(PACK))?;
     let mut editor = Verification::new(project)?;
     verify(&mut editor, project);
+    editor.capture(&project.join("camera-focus-880x640.png"))?;
     Ok(())
 }
 
