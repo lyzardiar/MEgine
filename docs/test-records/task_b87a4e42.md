@@ -13,11 +13,12 @@
 | --- | --- | --- |
 | `git diff --check` | 工作树差异空白检查通过 | 0 |
 | `python scripts/check-arch.py` | 25 个 crate 通过，35 条既有文件行数软警告 | 0 |
-| `rustfmt --edition 2024 --config skip_children=true --emit stdout <改动文件>` | 48 个 Rust 文件解析通过，格式化输出丢弃，源码未由此命令改写 | 0 |
+| `rustfmt --edition 2024 --config skip_children=true --emit stdout <改动文件>` | 初始 48 个 Rust 文件和补充修复的 `sprite_assets/inline.rs` 解析通过，格式化输出丢弃 | 0 |
 | Python 对照 `git show 57029e4:crates/me-scene/src/format.rs` | 核对 `EntityV49` 72 项及 `SceneV49` 5 项字段顺序与类型，44 个历史模块均未把当前 `SerializedGrid2D` 用作冻结网格字段 | 0 |
 | `cargo check -p me-scene --message-format=short` | 初次检查发现 `sprite_assets/inline.rs:46` 的返回值解构漏接源尺寸，报 `E0308`；调用点已修复 | 1 |
-| `cargo check -q -p me-scene --message-format=short` | 修复后的单包快检已进入受管构建队列 | 待返回 |
-| `cargo test -q -p me-ecs --lib isometric --message-format=short` | A1 正负格、斜边、共顶点、非单位 TRS、镜像及块包络 | 待返回 |
+| `cargo check -q -p me-scene --message-format=short` | 第二次检查发现 `GridV9` 在 v31 的导入误限于测试，历史迁移也需要常规构建的序列化实现，报 `E0425`、`E0277`。两处已修复并重新排队 | 101 |
+| `cargo check -q -p me-scene --message-format=short` | 归档适配修复后的单包快检已进入受管构建队列 | 待返回 |
+| `cargo test -q -p me-ecs --lib isometric --message-format=short` | 2 通过，0 失败。覆盖 A1 正负格、斜边、共顶点、非单位 TRS、镜像及块包络 | 0 |
 | `cargo test -q -p me-scene --lib isometric --message-format=short` | v49/v50、旧 RON 缺省值、跨块坡面、碰撞模式和矩形／等距各 511 种轮廓占用组合 | 待返回 |
 | `cargo test -q -p me-render --lib isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move --message-format=short` | 无头渲染顺序、Draw 数、高立面裁剪、相机移动缓存和非法尺寸恢复 | 待返回 |
 
@@ -25,4 +26,4 @@
 
 - 在 `task_a866d6c9` 的共享 Release 上，使用 `task_7032225a` 夹具验证 Cook 图集和 Editor／Player 双端像素、跨块动态坡面碰撞事件，以及既有矩形 Tilemap 回归。
 - 单包定向用例构造源图采样并检查块上传计数。Cook 图集页像素及提交流动态上传由共享候选验证。
-- 本地验证证据以命令退出码和测试摘要记录。无头渲染用例在内存中读回，临时验证文件统一使用 `tmp/docs-artifacts/`。
+- A1 和块包络的本地测试摘要在 `tmp/docs-artifacts/task_b87a4e42/me-ecs-isometric.txt`，SHA-256 为 `13138adc7cfdbc6c3af408923b12d3788e4f96a721db10f59dc11ece6bba5f59`。无头渲染用例在内存中读回。

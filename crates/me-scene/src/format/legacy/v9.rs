@@ -11,14 +11,12 @@ use me_base::AssetGuid;
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 enum GridLayoutV9 {
     Rectangular,
 }
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
 pub(super) struct GridV9 {
     layout: GridLayoutV9,
     cell_size: [f32; 2],

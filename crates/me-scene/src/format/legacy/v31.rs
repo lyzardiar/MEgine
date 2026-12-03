@@ -1,7 +1,7 @@
 //! Frozen entity layouts from Canvas effects through polygon colliders (MSCENE31–35).
 
-#[cfg(test)]
 use super::v9::GridV9;
+#[cfg(test)]
 use super::particle_v44::ParticleV44;
 use super::v22::ImageV22;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
