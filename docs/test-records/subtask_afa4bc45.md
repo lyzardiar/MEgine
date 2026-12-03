@@ -6,7 +6,7 @@
 
 - `assets/rigidbody-2d-interpolation/` 提供同一 Canvas2D 工程、v24 RON 场景、方向标记及侧车。九个稳定 ID 覆盖 Actor、Gate、独立 CCD 碰撞对、跟随相机、无刚体子节点、独立运动学子刚体和镜像仿射链。两种模式由宿主在物理启动前设置。
 - `crates/me-scene/src/rigidbody_2d_interpolation_probe.rs` 注册共享 `run(host, output)`。实现 `ProbeHost::reset(mode)`、`app()`、`present()` 的宿主使用 `FIXTURE_PROJECT`／`FIXTURE_SCENE` 和 `Mode::interpolation()`，在物理初始同步之前设置 Actor 与运动学子刚体的枚举。`present()` 返回该次 `App::tick` 的实际画面输入。
-- `crates/me-scene/src/rigidbody_2d_interpolation_probe/{cases,capture}.rs` 执行两种模式各 13 个会话。以物理逐步事件缓冲与真实 Rapier 位姿、Ray、睡眠、速度合并取证，核对导出的 Sprite 矩阵、相机中心、阻尼及像素边界。双方 `trace.json` 可用 `compare_authority(editor, player)` 对账。
+- `crates/me-scene/src/rigidbody_2d_interpolation_probe/{cases,capture}.rs` 执行两种模式各 13 个会话。以物理逐步事件缓冲与真实 Rapier 位姿、Ray、睡眠、速度合并取证，核对导出的 Sprite 矩阵、相机中心、阻尼及像素边界。会话中的断言失败会保留已采样帧并继续独立会话。双方 `trace.json` 可用 `compare_authority(editor, player)` 对账。
 - `crates/me-physics/src/world2d/report.rs` 提供定向探针运动控制。睡眠使用 Rapier 的实际睡眠入口，非连续位姿仍经原有权威提交或排队重置。`crates/me-scene/Cargo.toml` 和 `Cargo.lock` 增加现有工作区 JSON 与 BLAKE3 依赖。
 
 ## 快速检查

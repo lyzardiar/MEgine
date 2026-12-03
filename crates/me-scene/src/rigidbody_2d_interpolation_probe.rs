@@ -187,14 +187,15 @@ impl<'a, H: ProbeHost> Session<'a, H> {
     }
 }
 
-/// Run RI-01–06 and write the frames captured so far even when an assertion fails.
+/// Run RI-01–06 and retain other sessions' evidence when a frame assertion fails.
 pub fn run(host: &mut impl ProbeHost, output: &Path) -> Result<(), String> {
     std::fs::create_dir_all(output).map_err(|err| format!("{}: {err}", output.display()))?;
     let mut report = Report::new(std::any::type_name_of_val(host));
     let result = (|| {
+        let mut failures = Vec::new();
         let half_turn = cases::half_turn();
         report.half_turn_degrees = Some(half_turn);
-        cases::check_half_turn(half_turn)?;
+        if let Err(error) = cases::check_half_turn(half_turn) { failures.push(error); }
         for mode in [Mode::None, Mode::Interpolate] {
             for case in Case::ALL {
                 let mut trace = CaseTrace { mode, case, frames: Vec::new() };
@@ -204,10 +205,13 @@ pub fn run(host: &mut impl ProbeHost, output: &Path) -> Result<(), String> {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_step_event_capture(false); }
                 let frames = trace.frames.len();
                 report.runs.push(trace);
-                result.map_err(|error| format!("{} {case:?} {mode:?} frame {}: {error}", case.id(), frames.saturating_sub(1)))?;
+                if let Err(error) = result {
+                    failures.push(format!("{} {case:?} {mode:?} frame {}: {error}", case.id(), frames.saturating_sub(1)));
+                    if frames == 0 { return Err(failures.join("\n")); }
+                }
             }
         }
-        report.check_rates()
+        if failures.is_empty() { report.check_rates() } else { Err(failures.join("\n")) }
     })();
     if let Err(error) = &result { report.failure = Some(error.clone()); }
     let path = output.join(REPORT_FILE);
