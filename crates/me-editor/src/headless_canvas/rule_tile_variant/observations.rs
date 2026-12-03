@@ -97,7 +97,7 @@ impl Replay {
     pub(super) fn attest_base(&mut self, ids: &[u32], asset_depth: [usize; 2]) -> VerifyResult {
         let asset = RuleTileAsset::load(&self.driver.root().join(BASE))?;
         let rule_ids = asset.rules.iter().map(|rule| rule.id).collect::<Vec<_>>();
-        self.steps.push(json!({"disk":BASE, "rule_ids":rule_ids, "next_rule_id":asset.next_rule_id, "verified_asset_history":[asset_depth[0],asset_depth[1]],
+        self.steps.push(json!({"disk":BASE, "rule_ids":rule_ids, "next_rule_id":asset.next_rule_id, "asset_history_from_input":[asset_depth[0],asset_depth[1]],
             "asset_index_generation":self.asset_revision(), "scene_history":self.driver.history()}));
         assert_eq!(rule_ids, ids, "published rule IDs");
         Ok(())
@@ -107,7 +107,7 @@ impl Replay {
         let path = self.driver.root().join(VARIANT);
         let actual = RuleTileVariantAsset::load(&path)?;
         let sidecar = AssetMeta::read(&path, VARIANT, ImporterKind::RuleTileVariant)?;
-        self.steps.push(json!({"disk":VARIANT, "asset":actual, "sidecar_guid":sidecar.guid.to_string(), "verified_asset_history":asset_depth,
+        self.steps.push(json!({"disk":VARIANT, "asset":actual, "sidecar_guid":sidecar.guid.to_string(), "asset_history_from_input":asset_depth,
             "asset_index_generation":self.asset_revision(), "scene_history":self.driver.history()}));
         assert_eq!(&actual, expected);
         assert_eq!(fs::read(AssetMeta::sidecar_path(&path))?, meta, "variant sidecar bytes changed");

@@ -1,7 +1,7 @@
 //! Query the computed tree and drive the ordinary input handlers.
 
 use super::*;
-use crate::{controls_ctx::{hover_name, route_wheel_scroll}, state::OpenMenu};
+use crate::{controls_ctx::hover_name, state::OpenMenu};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta};
 
@@ -40,7 +40,7 @@ impl Replay {
         self.driver.editor.move_cursor(point);
         let tree = self.driver.editor.tree();
         let editor = &mut self.driver.editor;
-        route_wheel_scroll(point, MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(scroll_px) * 40.0 / 66.0)),
+        editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(scroll_px) * 40.0 / 66.0)),
             Some(&tree), &mut editor.state, &mut editor.app);
         self.steps.push(json!({"input":"wheel", "point":point, "requested_pixels":scroll_px, "inspector_scroll":editor.state.insp_scroll,
             "picker_offset":editor.state.canvas_picker_page}));
