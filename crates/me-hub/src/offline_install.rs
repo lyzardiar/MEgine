@@ -1,7 +1,7 @@
 //! Offline installation. Only an atomic catalogue replacement commits an installation.
 
 use crate::{catalog::{Catalog, Store}, engine_package as pkg, install::{self, Install}};
-use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, atomic_ron_in, directory_file_id, rename_exclusive, same_absolute_path, unique_id};
+use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, atomic_ron_in, directory_file_id, same_absolute_path, unique_id};
 use me_project::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}};
@@ -10,7 +10,7 @@ mod journal;
 mod paths;
 mod package;
 use journal::{Journal, recover_locked, recover_one, registered};
-use paths::{Layout, assert_under_managed_root_is_registered, engine_root, metadata, optional_id, pin_chain, read_plain};
+use paths::{Layout, assert_under_managed_root_is_registered, engine_root, metadata, optional_id, pin_chain, publish_directory, read_plain};
 use package::{Package, identity_of_install, tree_fingerprint};
 pub use pkg::Identity;
 
@@ -232,13 +232,14 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
                 if optional_id(&path)? != existing_id { return Err(conflict(&path, "existing directory changed during verification")); }
                 return Ok((Status::AlreadyInstalled, path));
             }
-            if optional_id(stage)? != self.log.directory { return Err(recovery_error(stage, "staging identity changed before publication")); }
+            let id = optional_id(stage)?.filter(|id| Some(*id) == self.log.directory)
+                .ok_or_else(|| recovery_error(stage, "staging identity changed before publication"))?;
             self.log.state_was_present |= state_exists(self.store)?;
             check_cancel(self.cancel)?;
             self.log.transition(self.layout, Phase::Publishing)?;
             check_cancel(self.cancel)?;
             self.event(None);
-            rename_exclusive(stage, target).map_err(|err| ProjectError::at("EngineInstallPublishFailed", target, err))?;
+            publish_directory(stage, target, id)?;
             self.event(Some(Checkpoint::Renamed));
             if optional_id(target)? != self.log.directory { return Err(recovery_error(target, "publication directory identity changed")); }
             let mut current = load_catalog(self.store)?;

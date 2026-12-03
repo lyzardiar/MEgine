@@ -40,10 +40,15 @@ impl Install {
         let candidate = self.root.join(path);
         let executable = contained_file(&self.root, path, "EngineUnavailable")
             .map_err(|err| ProjectError::at("EngineUnavailable", &candidate, err))?;
-        let mut command = Command::new(&executable);
-        command.arg("--engine-info").current_dir(&self.root);
-        probe::verify(&mut command, &executable, &self.manifest.expected_info(role), cancel, Duration::from_secs(3))?;
+        self.probe_executable(role, &executable, cancel)?;
         Ok(executable)
+    }
+
+    /// Probe a role after the caller has checked containment of its executable.
+    pub(crate) fn probe_executable(&self, role: Role, executable: &Path, cancel: &AtomicBool) -> Result<()> {
+        let mut command = Command::new(executable);
+        command.arg("--engine-info").current_dir(&self.root);
+        probe::verify(&mut command, executable, &self.manifest.expected_info(role), cancel, Duration::from_secs(3))
     }
 
     pub fn verify_registration(&self) -> Result<()> {
