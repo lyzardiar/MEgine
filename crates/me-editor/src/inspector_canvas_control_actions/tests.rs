@@ -7,6 +7,8 @@ use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+mod softness;
+
 struct Editor { app: App, state: EditorState, ctrl: EditorInputController }
 
 impl Editor {

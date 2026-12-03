@@ -17,6 +17,8 @@ static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
 
 #[path = "overflow_tests.rs"]
 mod overflow;
+#[path = "overflow_replay_tests.rs"]
+mod overflow_replay;
 
 struct Project(PathBuf);
 

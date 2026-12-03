@@ -6,7 +6,7 @@ use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive};
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneName, TextLinkClickBinding, UiText, UiTextAlignH, UiTextLinks};
-use me_ui::{CachedLayout, CanvasTextStyle, CanvasVisibleAtomKind, CanvasVisibleOverflow, CanvasVisibleText, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, rect_layout::intersect_rect};
+use me_ui::{CachedLayout, CanvasTextStyle, CanvasVisibleAtomKind, CanvasVisibleOverflow, CanvasVisibleText, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, rect_layout::{contains_pixel, intersect_rect}};
 use std::{collections::HashMap, ops::Range, sync::{Arc, LazyLock}};
 
 static DEFAULT_LINKS: LazyLock<UiTextLinks> = LazyLock::new(UiTextLinks::default);
@@ -47,6 +47,7 @@ pub(crate) struct LinkLayout {
     geometry: CanvasTextGeometry,
     linked_ranges: Vec<(Range<usize>, u32)>,
     pub segments: Vec<LinkHitSegment>,
+    control_shields: Vec<UiRect>,
     pub sprites: HashMap<String, SpriteReference>,
     pub inline_boxes: Vec<crate::CanvasInlineSpriteBox>,
     pub thickness: f32,
@@ -132,7 +133,10 @@ impl CanvasFrame {
                 segment.rect = UiRect { width: end.x - start.x, height: end.y - start.y, ..start };
                 segment.underline_y = geometry.to_paint(UiRect { y: segment.underline_y, ..Default::default() }).y;
             }
-            if visible.is_some() { segments.retain(|segment| self.text_paint_rect_visible(node, segment.rect)); }
+            let control_shields = visible.as_ref().map_or_else(Vec::new, |snapshot| {
+                segments.retain(|segment| self.text_paint_rect_visible(node, segment.rect));
+                overflow_control_shields(snapshot, geometry, &segments)
+            });
             let linked_ranges = visible.as_ref().map_or_else(Vec::new, visible_link_ranges);
             let mut sprites = HashMap::new();
             let inline_boxes = shaped.canvas_inline_sprites(&parsed, run, layout).into_iter().filter_map(|item| {
@@ -147,7 +151,7 @@ impl CanvasFrame {
                     line_index: item.line_index, rect: geometry.to_paint(item.rect) })
             }).collect();
             let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
-            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, visible, geometry, linked_ranges, segments, sprites, inline_boxes,
+            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
                 thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
         }).collect());
     }
@@ -205,8 +209,14 @@ impl CanvasFrame {
         Some(LinkTarget { receiver: CanvasReceiver { entity, canvas: node.canvas }, span_index })
     }
 
-    pub(crate) fn text_link_raycast_candidate(&self, entity: Entity) -> bool {
-        self.text_links.get(&entity).is_some_and(|layout| layout.accepts_raycast && !layout.segments.is_empty())
+    pub(crate) fn text_raycast_candidate(&self, entity: Entity) -> bool {
+        self.text_links.get(&entity).is_some_and(|layout| layout.accepts_raycast && !(layout.segments.is_empty() && layout.control_shields.is_empty()))
+    }
+
+    pub(crate) fn text_blocks_control_fallback(&self, entity: Entity, point: CanvasLocalPoint) -> bool {
+        let Some(layout) = self.text_links.get(&entity).filter(|layout| layout.accepts_raycast && !layout.control_shields.is_empty()) else { return false };
+        let point = if self.node(entity).is_some_and(|node| node.legacy) { point.target } else { [point.local[0], -point.local[1]] };
+        layout.control_shields.iter().any(|&rect| contains_pixel(rect, point)) && hit_link(&layout.segments, point).is_none()
     }
 
     pub(crate) fn link_at(&self, position: [f32; 2]) -> Option<LinkTarget> {
@@ -227,6 +237,20 @@ impl CanvasFrame {
         let enabled = settings.interactable && self.group_accepts_pointer(entity);
         Some(CanvasRichTextPaint { layout, settings, hovered, pressed, enabled })
     }
+}
+
+fn overflow_control_shields(visible: &CanvasVisibleText, geometry: CanvasTextGeometry, segments: &[LinkHitSegment]) -> Vec<UiRect> {
+    let mut shields: Vec<_> = visible.lines().iter().filter_map(|line| intersect_rect(line.marker?, visible.text_rect()))
+        .map(|rect| geometry.to_paint(rect)).collect();
+    let mut previous_right_edges = HashMap::new();
+    // Visible fragments arrive in visual order. Only a split of the same link on the same line defines a gap.
+    for segment in segments {
+        let rect = segment.rect;
+        if let Some(left) = previous_right_edges.insert((segment.line_index, segment.span_index), rect.x + rect.width) && left < rect.x {
+            shields.push(UiRect { x: left, width: rect.x - left, ..rect });
+        }
+    }
+    shields
 }
 
 fn visible_link_ranges(visible: &CanvasVisibleText) -> Vec<(Range<usize>, u32)> {

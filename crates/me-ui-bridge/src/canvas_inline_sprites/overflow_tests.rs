@@ -96,6 +96,15 @@ fn text_overflow_to04_rtl_links_and_marker_use_distinct_paint_and_hit_geometry()
     for (point, expected) in [([75.0, 52.0], Some("mixed")), ([95.0, 52.0], Some("mixed")), ([85.0, 52.0], None), ([45.0, 52.0], None)] {
         assert_eq!(click(&mut runtime, &mut world, point).as_deref(), expected);
     }
+    assert_eq!(runtime.click_count(ids[&20]), 0);
+    route(&mut runtime, &mut world, PointerAction::Press(Left), [55.0, 52.0]);
+    let button = route(&mut runtime, &mut world, PointerAction::Release(Left), [55.0, 52.0]);
+    assert_eq!(button.click.map(|click| (click.button, click.count)), Some((ids[&20], 1)));
+    assert!(button.link_click.is_none());
+    route(&mut runtime, &mut world, PointerAction::Press(Left), [55.0, 52.0]);
+    assert!(route(&mut runtime, &mut world, PointerAction::Release(Left), [85.0, 52.0]).click.is_none());
+    route(&mut runtime, &mut world, PointerAction::Press(Left), [85.0, 52.0]);
+    assert!(route(&mut runtime, &mut world, PointerAction::Release(Left), [55.0, 52.0]).click.is_none());
     route(&mut runtime, &mut world, PointerAction::Press(Left), [75.0, 52.0]);
     let draws = runtime.draw_commands(&world, |_, _, _| None);
     let draw = draws.iter().find(|draw| draw.entity == label).unwrap();
@@ -145,9 +154,11 @@ fn text_overflow_to05_to07_sprite_hole_capture_and_semantic_fallback() {
     runtime.layout_frame(&mut world, viewport());
     assert!(runtime.frame().text_overflow(label).unwrap().lines()[0].marker.is_none());
     assert_eq!(runtime.frame().inline_sprite_probes(&world, label).count(), 1);
-    assert!(route(&mut runtime, &mut world, PointerAction::Release(Left), hole).link_click.is_none());
+    let old_release = route(&mut runtime, &mut world, PointerAction::Release(Left), hole);
+    assert!(old_release.link_click.is_none() && old_release.click.is_none());
     assert_eq!(click(&mut runtime, &mut world, [101.0, 52.0]).as_deref(), Some("extra"));
     assert!(route(&mut runtime, &mut world, PointerAction::Release(Left), [101.0, 52.0]).link_click.is_none());
+    assert_eq!(runtime.click_count(ids[&20]), 0);
 
     world.get_mut::<RectTransform>(label).unwrap().size_delta[1] = 23.0;
     runtime.layout_frame(&mut world, viewport());
