@@ -140,6 +140,7 @@ impl PlaySession {
             let origin = slot_origin(world, adapter.as_ref(), slot.key, path);
             (slot.key, TrackedSlot {
                 assignment: (slot.slot.script_guid, slot.slot.script_path.clone()), enabled: slot.slot.enabled, origin,
+                execution_priority: slot.slot.execution_priority,
                 status: super::ScriptSlotStatus { generation, awake_called: slot.active, currently_enabled: slot.active, start_called: slot.active, ..Default::default() },
                 instance: Some((staged.behavior, staged.instance)), fields: staged.fields, warnings: Vec::new(),
             })
@@ -176,7 +177,7 @@ impl PlaySession {
         let mut retirement_faults = Vec::new();
         for (key, old) in retired.into_iter().rev() {
             let old_vm = self.domains.get_mut(&old.status.generation).map_or(&mut *root, |domain| &mut domain.vm);
-            retire_slot(world, adapter.as_ref(), old_vm, key, old, &mut retirement_faults);
+            retire_slot(world, adapter.as_ref(), old_vm, diagnostics, key, old, &mut retirement_faults);
         }
         self.release_unused_domains();
         for fault in &retirement_faults { report_failure(world, self, diagnostics, fault); }
@@ -210,7 +211,7 @@ fn extend_reachable<'a>(graph: &mut ScriptDependencyGraph, domain: &'a ScriptDep
     visited.into_iter().map(str::to_owned).collect()
 }
 
-fn retire_slot(world: &mut World, adapter: &dyn crate::ScriptHostAdapter, vm: &mut QuickJsVm, (entity, slot_id): SlotKey, old: TrackedSlot,
+fn retire_slot(world: &mut World, adapter: &dyn crate::ScriptHostAdapter, vm: &mut QuickJsVm, diagnostics: &mut ScriptDiagnostics, (entity, slot_id): SlotKey, old: TrackedSlot,
     faults: &mut Vec<ScriptReloadFailure>,
 ) {
     let Some((behavior, instance)) = old.instance else { return; };
@@ -219,11 +220,15 @@ fn retire_slot(world: &mut World, adapter: &dyn crate::ScriptHostAdapter, vm: &m
     for (needed, hook, stage) in [(old.status.currently_enabled, Hook::Disable, ScriptReloadStage::RetireDisable), (old.status.awake_called, Hook::Destroy, ScriptReloadStage::RetireDestroy)] {
         if !needed || !behavior.has_hook(hook) { continue; }
         let origin = origin(world, adapter, path, Some(entity), Some(slot_id), hook.name());
-        if let Err(mut fault) = retire_read_only(vm, world, adapter, &origin, |vm, token| {
+        match retire_read_only(vm, world, adapter, &origin, |vm, token| {
             vm.call_behavior(&instance, &behavior, SlotCallback { args: SlotArgs::Lifecycle(hook), token, entity, slot_id, time })
         }) {
-            fault.map_stack(vm.reload_stack_mapper().as_ref());
-            faults.push(ScriptReloadFailure { stage, slot: Some((entity, slot_id).into()), fault });
+            Ok(true) => super::trace_teardown(world, diagnostics, origin, old.status.generation, true),
+            Ok(false) => {}
+            Err(mut fault) => {
+                fault.map_stack(vm.reload_stack_mapper().as_ref());
+                faults.push(ScriptReloadFailure { stage, slot: Some((entity, slot_id).into()), fault });
+            }
         }
     }
 }

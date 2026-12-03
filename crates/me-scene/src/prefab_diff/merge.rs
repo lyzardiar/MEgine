@@ -80,13 +80,20 @@ fn merge_scripts(instance: &mut EntityRecord, source: &EntityRecord, keys: &mut 
     script_ids.extend(keys.iter().filter_map(|key| slots::script_path(key).map(|path| path.0)));
     for slot in script_ids {
         let key = format!("scripts.{slot}");
+        let marker = slots::inherited_slot_marker(&key);
         let (local, upstream) = (read_raw(instance, &key)?, read_raw(source, &key)?);
+        if !keys.contains(&key) || local == upstream { keys.remove(&marker); }
+        else if keys.contains(&marker) { continue; }
+        if local.is_some() && local == upstream { keys.remove(&key); }
         if local.is_some() != upstream.is_some() {
             if !keys.contains(&key) {
                 write_raw(instance, &key, upstream.as_ref())?;
                 if upstream.is_none() { clear_component_fields(keys, &key); }
             }
         } else if local.is_some() {
+            let incoming = source.scripts.iter().find(|entry| entry.slot_id == slot).expect("present source slot");
+            let current = instance.scripts.iter_mut().find(|entry| entry.slot_id == slot).expect("present instance slot");
+            current.execution_priority = incoming.execution_priority;
             let mut fields = slots::script_fields(instance, source, slot);
             fields.extend(keys.iter().filter(|field| field.strip_prefix(&key).is_some_and(|suffix| suffix.starts_with('.')) && slots::script_path(field).is_some()).cloned());
             for field in fields { merge_field(instance, source, &field, false, keys)?; }

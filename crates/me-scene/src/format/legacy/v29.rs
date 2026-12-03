@@ -1,5 +1,6 @@
 //! Frozen MSCENE29 layout from 44c7b6b1.
 
+use super::v11::SlotV11;
 use super::common::TextV4;
 use super::v6::{ColliderV6, RigidBodyV6};
 use crate::format::*;
@@ -43,7 +44,7 @@ struct EntityV29 {
     ui_scroll_rect: Option<SerializedScrollRect>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
-    scripts: Vec<ScriptSlot>,
+    scripts: Vec<SlotV11>,
     /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
@@ -123,7 +124,7 @@ pub(in crate::format) fn decode_bin_v29(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
-            scripts: row.scripts,
+            scripts: row.scripts.into_iter().map(Into::into).collect(),
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
