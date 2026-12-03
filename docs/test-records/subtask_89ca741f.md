@@ -11,5 +11,6 @@
 cargo run -q --offline -p me-editor -- --nographics --verify-rule-tile-variant tmp/docs-artifacts/subtask_89ca741f/editor --rule-tile-variant-project assets/tilemap-rule-tile-variant --rule-tile-variant-rv05-only
 ```
 
-- `git diff --check` 退出 `0`。已核对旧审计、夹具和共享物理检查点的字段。
-- 定向运行待验证。输出为 `tmp/docs-artifacts/subtask_89ca741f/editor/editor-authoring.json`，阶段 PNG 和隔离夹具位于报告的 `cases[].artifacts`。常规 Release 冻结候选和 Cook／Player 批次由验收单汇总。
+- `git diff --check` 与两处 Rust 文件的 `rustfmt --edition 2024 --emit stdout --config skip_children=true` 语法解析均退出 `0`。已核对旧审计、夹具和共享物理检查点的字段。
+- 与 `rv-physics` 提交 `0fbb745` 的首轮 Debug 构建退出 `101`。RV-04 调用的 `hash` 被指纹重构移除，导致三处 `E0425`，已恢复共有函数。首轮日志在主工作区 `tmp/docs-artifacts/subtask_89ca741f/integrated/build.log`。
+- 修复后的定向运行待验证。输出为 `editor-authoring.json`，阶段 PNG 和隔离夹具位于报告的 `cases[].artifacts`。常规 Release 冻结候选和 Cook／Player 批次由验收单汇总。

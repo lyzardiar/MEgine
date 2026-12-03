@@ -118,13 +118,17 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str, rv05_only: bool) 
 }
 
 fn input_fingerprint(relative: &str, path: &Path, sidecar: &Path) -> Result<Value, Box<dyn std::error::Error>> {
-    let read = |path: &Path| match fs::read(path) {
-        Ok(bytes) => Ok(Some(blake3::hash(&bytes).to_hex().to_string())),
+    let read = |path: &Path| match hash(path) {
+        Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("fingerprint {}: {error}", path.display())),
     };
     let (asset, meta) = (read(path)?, read(sidecar)?);
     Ok(json!({"path":relative, "present":asset.is_some(), "blake3":asset, "sidecar_present":meta.is_some(), "sidecar_blake3":meta}))
+}
+
+fn hash(path: &Path) -> Result<String, std::io::Error> {
+    Ok(blake3::hash(&fs::read(path)?).to_hex().to_string())
 }
 
 #[test]
