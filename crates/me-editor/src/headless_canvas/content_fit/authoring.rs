@@ -336,7 +336,7 @@ fn item_activation(editor: &mut Verification) -> [bool; 4] {
     })
 }
 
-pub(in crate::headless_canvas) fn set_narrow_inspector(editor: &mut Verification) {
+pub(crate) fn set_narrow_inspector(editor: &mut Verification) {
     editor.dimensions = [880, 640];
     editor.state.apply_layout(EditorLayout::Default);
     let body = node(&editor.tree(), "InspectorBody").computed_rect;

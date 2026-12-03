@@ -5,7 +5,7 @@ use crate::game_input::game_viewport_metrics;
 use crate::state::EditorState;
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, World};
-use me_render::ExtractedScene;
+use me_render::{AuthoritativeScene, ExtractedScene};
 use me_ui::rect_layout::CanvasRect;
 use me_ui::UiRect;
 use me_ui_bridge::{CanvasFrame, CanvasView, CanvasViewport};
@@ -14,7 +14,7 @@ pub(crate) fn scene_view(world: &mut World, state: &EditorState, slot: UiRect, t
     let reference = state.canvas_reference(world);
     let limit = game_viewport_metrics(world).texture_limit;
     let viewport = CanvasViewport { window_slot: slot, target_size: target, dpi_scale: 1.0 };
-    let game = world.resource::<ExtractedScene>();
+    let game = AuthoritativeScene::get(world);
     let mut view = CanvasView::from_extracted(0, viewport, game, limit);
     view.world_preview = scene.frame_camera(target, limit);
     let overlay_camera = view.world_preview.map(|mut camera| {

@@ -9,6 +9,7 @@ use crate::{SORTING_LAYERS_2D, SceneRenderer, SpriteRenderer};
 use me_asset::SpriteKey;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, Vec2, Vec3};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, WorldTransform};
+use me_ecs::transform::RuntimeDisplayTransforms;
 use me_gpu::QuadFilter;
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
@@ -95,11 +96,11 @@ pub struct ExtractedSpriteMask2D {
 
 pub(crate) type SpriteMaskQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteMask2D, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteRenderer>)>;
 
-pub(crate) fn extract_masks(out: &mut Vec<ExtractedSpriteMask2D>, masks: &SpriteMaskQuery, hierarchy: &SceneHierarchy) {
+pub(crate) fn extract_masks(out: &mut Vec<ExtractedSpriteMask2D>, masks: &SpriteMaskQuery, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
     out.clear();
     for (entity, mask, transform, order, renderer) in masks {
         if !mask.enabled || !hierarchy.is_active(entity) { continue; }
-        let model = transform.to_mat4();
+        let model = crate::display_transform(display, entity, transform).to_mat4();
         let (layer, index) = renderer.map_or(("Default", 0), |sprite| (sprite.sorting_layer.as_str(), sprite.order_in_layer));
         let key = world_sort_key(layer, index, model.w_axis.z, entity, order);
         out.push(ExtractedSpriteMask2D { entity, order: World2dOrder::new(key, entity, World2dDrawKind::Sprite), model, authored: mask.clone() });

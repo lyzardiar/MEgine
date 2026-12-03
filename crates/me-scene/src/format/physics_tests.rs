@@ -4,7 +4,7 @@ use crate::{SceneOp, TransactionBatch, TransactionLog, TxError, capture_scene_su
 use me_app::{App, Time};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::Vec2;
-use me_physics::{BodyKind, ColliderShape2D, ComputedTileColliderChunks2D, PhysicsEventKind, PhysicsEvents2D, PhysicsPlugin, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D, sync_bodies_and_colliders_2d};
+use me_physics::{BodyKind, ColliderShape2D, ComputedTileColliderChunks2D, PhysicsEventKind, PhysicsEvents2D, PhysicsPlugin, RigidBodyInterpolation2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TilemapCollider2D, sync_bodies_and_colliders_2d};
 use me_render::{CameraClearFlags, CameraProjection};
 
 fn sample_path() -> std::path::PathBuf {
@@ -46,7 +46,7 @@ fn current_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     let body = RigidBody2D {
         enabled: false, kind: BodyKind::KinematicPosition, gravity_scale: -2.0, linear_damping: 0.3,
         angular_damping: 0.2, linear_velocity: [2.0, -1.0], angular_velocity: 0.7,
-        lock_rotation: false, ccd_enabled: true, can_sleep: false,
+        lock_rotation: false, ccd_enabled: true, can_sleep: false, interpolation: RigidBodyInterpolation2D::Interpolate,
     };
     let collider = Collider2D {
         enabled: true, shape: ColliderShape2D::CapsuleX { half_height: 0.75, radius: 0.3 }, offset: [0.2, -0.4],
@@ -262,4 +262,27 @@ fn seven_entity_fixture_supports_zero_step_queries_and_fixed_step_replay() {
     assert!(events.triggers.is_empty() && events.collisions.is_empty());
     let time = app.world.resource::<Time>();
     assert_eq!((time.fixed_accumulator, time.elapsed_seconds, time.fixed_steps_this_frame, time.frame_count), (0.0, 0.0, 0, 0));
+}
+
+#[test]
+fn rigidbody_interpolation_defaults_in_frozen_v44_and_legacy_ron() {
+    // Written with the MSCENE44 writer at 37385ac using the adjacent RON.
+    let bytes = include_bytes!("fixtures/rigidbody_interpolation_v44.bin");
+    assert!(bytes.starts_with(b"MSCENE44"));
+    let scene = decode_scene_bin(bytes).unwrap();
+    let ron = decode_scene_ron(include_str!("fixtures/rigidbody_interpolation_v44.ron")).unwrap();
+    assert_eq!(scene, ron);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+
+    let mut world = World::new();
+    let entities = restore_scene_snapshot(&mut world, &scene);
+    let body = world.get::<RigidBody2D>(entities[&1]).unwrap();
+    assert_eq!(body.interpolation, RigidBodyInterpolation2D::None);
+    assert_eq!(body.linear_velocity, [128.0, 64.0]);
+    assert!(world.get::<Collider2D>(entities[&2]).unwrap().is_sensor);
+    assert!(world.get::<RigidBody2D>(entities[&2]).is_none());
+
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert!(bytes.starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
 }
