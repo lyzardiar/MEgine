@@ -26,6 +26,7 @@ const WINDOW: [u32; 2] = [880, 640];
 struct Replay {
     driver: Driver,
     steps: Vec<Value>,
+    physics: Option<observations::PhysicsFrame>,
 }
 
 impl Replay {
@@ -41,9 +42,10 @@ impl Replay {
 }
 
 type Case = (&'static str, &'static str, fn(&mut Replay) -> VerifyResult);
-const CASES: [Case; 3] = [
+const CASES: [Case; 4] = [
     ("RV-02", MAIN, Replay::rule_ids),
     ("RV-03", SEAM, Replay::palette_seam),
+    ("RV-04", MAIN, Replay::atlas_repage),
     ("RV-06", MAIN, Replay::variant_authoring),
 ];
 
@@ -73,7 +75,7 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str, rv05_only: bool) 
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let run_dir = output.join(format!("editor-authoring-{}-{nonce}", std::process::id()));
     fs::create_dir(&run_dir)?;
-    let inputs: Vec<_> = ["meproject.ron", "truth.json", "inputs.json", MAIN, SEAM, BASE, VARIANT, V2, ALTERNATE, SHEET].iter()
+    let inputs: Vec<_> = ["meproject.ron", "truth.json", "inputs.json", MAIN, SEAM, BASE, VARIANT, V2, ALTERNATE, SHEET, author::ATLAS].iter()
         .map(|relative| {
             let source = fixture.join(relative);
             let meta = me_asset::AssetMeta::sidecar_path(&source);
@@ -91,7 +93,7 @@ fn run(output: &Path, fixture: &Path, exe: &Path, rerun: &str, rv05_only: bool) 
             copy_fixture(&fixture, &project)?;
             let mut driver = Driver::with_gpu(&project, &evidence, WINDOW, Arc::clone(&gpu));
             driver.open_at(scene)?;
-            check(replay.insert(Replay { driver, steps: Vec::new() }))
+            check(replay.insert(Replay { driver, steps: Vec::new(), physics: None }))
         }));
         let error = match result {
             Ok(result) => result.err().map(|error| error.to_string()),
