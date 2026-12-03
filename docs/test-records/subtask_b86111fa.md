@@ -39,14 +39,15 @@ python scripts/capture-trail-legacy-baseline.py "$root/tmp/shared-release-candid
 | `baseline/editor/legacy_binary/` | 0 | `f478dc410750bfb6d0428750c3870b5ff8ed2974be2cecdd3ee283a389687f96` | `45d8391c7ad9e07365da25ef1ced4157ddcb7484f66ef1fbd1e5a664e33f8b19` |
 | `baseline/player/legacy_binary/` | 0 | `4f4bbd36a686d96c88030f0e5ecae31f5055e6f22c6955dfb871198e3cc3ea43` | `45d8391c7ad9e07365da25ef1ced4157ddcb7484f66ef1fbd1e5a664e33f8b19` |
 
-两端各案的 PNG 文件哈希一致。两案的实际 Draw 事件均为 1。RON 的 Sprite 来源为 `21/LegacyGreen`（唯一精灵，GUID 与 slice 6 可从旧档及报告交叉核验）。二进制 Canvas 批次按 `21/Viewport → 22/Content` 两个 Solid 区间排列。冻结报告只提供进程内句柄。这里按冻结源码的档案生成顺序和相邻 Canvas 记录绑定该次采集的原始句柄，RON 另用精灵资产身份核验。候选绑定直接取自实际 ECS，跨端比较器不依赖原始句柄。
+两端各案的 PNG 文件哈希一致。以 Pillow 解码 RGBA 后对比，双端实时图之间、两端各自实时图与冻结末步预览之间的最大通道差均为 0，检查退出 0。两案的实际 Draw 事件均为 1。RON 的 Sprite 来源为 `21/LegacyGreen`（唯一精灵，GUID 与 slice 6 可从旧档及报告交叉核验）。二进制 Canvas 批次按 `21/Viewport → 22/Content` 两个 Solid 区间排列。冻结报告只提供进程内句柄。旧 RON 精灵在记录序号 1，v40 的两个 Canvas 来源在记录序号 3、4。冻结的生成循环按记录顺序分配，在两个宿主上分别观察到句柄偏移 −2、−3。候选绑定直接取自实际 ECS，跨端比较器不依赖原始句柄。
 
 失败回执 `tmp/docs-artifacts/trail-renderer-2d/verdict.json` SHA-256 为 `05f51afdfe61ab06172cb112e9a78c91c68b19ef49a05e4891c0a8f2c1817e0e`。其中双端旧档帧缺失，Player 旧档 checks 缺失。其余案和 Editor 作者字段的失败由父单合流验证。
 
 ## 局部快检
 
 - `git diff --check`、脚本 `ast.parse`、变更 Rust 源码 `rustfmt --edition 2024 --config skip_children=true --emit stdout` 语法检查均退出 0。
-- 已提交 `cargo check --locked --offline -q -p me-player --message-format=short` 与 `cargo check --locked --offline -q -p me-editor --message-format=short` 到共享构建队列。此记录先登记冻结证据，类型检查退出码另行补记。
+- `cargo check --locked --offline -q -p me-player --message-format=short` 退出 0，覆盖 Player 入口和共享旧档取证模块。仅输出既有未用函数与常量警告。
+- `cargo check --locked --offline -q -p me-editor --message-format=short` 退出 0，覆盖 Editor Game、作者回放和共享接口。仅输出 `polygon_vertices.rs` 的既有未读字段警告。
 
 ## 回交 task_150863af
 
