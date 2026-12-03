@@ -170,6 +170,12 @@ impl CanvasA11y {
     pub fn gate(&self) -> CanvasA11yGate { self.gate.clone() }
     pub fn snapshot(&self) -> &CanvasA11ySnapshot { &self.snapshot }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn published_node(&self, entity: Entity) -> Option<&Node> {
+        let (id, _) = self.ids.get(&entity)?;
+        self.snapshot.nodes.iter().find_map(|(candidate, node)| (candidate == id).then_some(node))
+    }
+
     /// Publish the converged frame. Frozen keeps the last nodes and focus candidate, with actions suspended.
     pub fn sync(&mut self, runtime: &CanvasRuntime, world: &World, state: CanvasA11yHostState) -> &CanvasA11ySnapshot {
         use CanvasA11yHostState::*;
