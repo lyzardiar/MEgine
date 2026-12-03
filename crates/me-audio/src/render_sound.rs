@@ -1,6 +1,5 @@
 use crate::{PlaybackState, streaming::{StreamReader, pack}};
-use kira::{Frame, Panning, info::Info, sound::{Sound, SoundData, static_sound::StaticSoundData}};
-use std::convert::Infallible;
+use kira::{Frame, Panning, sound::static_sound::StaticSoundData};
 use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
 
 pub(crate) struct Shared {
@@ -14,6 +13,7 @@ pub(crate) struct Shared {
     pub finished: AtomicBool,
     pub last: AtomicU64,
     stop_fade: AtomicBool,
+    pub session_suspended: AtomicBool,
     gain: AtomicU32,
     pan: AtomicU32,
     pitch: AtomicU64,
@@ -25,6 +25,7 @@ impl Shared {
             state: AtomicU8::new(state as u8), position: AtomicU64::new(position.to_bits()),
             loops: AtomicU64::new(0), underruns: AtomicU64::new(0),
             corrupted: AtomicBool::new(false), eof: AtomicBool::new(false), finished: AtomicBool::new(false), last: AtomicU64::new(0),
+            session_suspended: AtomicBool::new(false),
             fault_fade_frames: AtomicU32::new(0), stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()),
         }
     }
@@ -39,6 +40,7 @@ impl Shared {
     pub fn stop(&self, fade: bool) {
         self.stop_fade.store(fade, Relaxed);
         self.set_state(PlaybackState::Stopped);
+        if !fade { self.finished.store(true, Release); }
     }
 
     pub fn position(&self) -> f64 { f64::from_bits(self.position.load(Acquire)) }
@@ -65,22 +67,19 @@ pub(crate) struct VoiceSound {
     pub crossfade: Option<Frame>,
 }
 
-impl SoundData for VoiceSound {
-    type Error = Infallible;
-    type Handle = ();
-
-    fn into_sound(self) -> Result<(Box<dyn Sound>, ()), Infallible> {
+impl VoiceSound {
+    pub fn into_render(self) -> RenderSound {
         let position = self.shared.position();
-        Ok((Box::new(RenderSound {
+        RenderSound {
             cursor: position.floor() as u64, fraction: position.fract(), source: self,
             previous: None, last: Frame::ZERO, state: PlaybackState::Playing,
             fade_left: 0, fade_total: 0, recovery: 64, failed: false,
             params: None, param_frames: 0, target: (0.0, 0.0, 0.0),
-        }), ()))
+        }
     }
 }
 
-struct RenderSound {
+pub(crate) struct RenderSound {
     source: VoiceSound,
     cursor: u64,
     fraction: f64,
@@ -109,7 +108,10 @@ impl RenderSound {
 
     fn render(&mut self, dt: f64, step: f64) -> Frame {
         let shared = &self.source.shared;
-        let state = shared.state();
+        let state = match shared.state() {
+            PlaybackState::Paused if shared.session_suspended.load(Acquire) => PlaybackState::Playing,
+            state => state,
+        };
         if !self.failed && shared.corrupted.load(Acquire) {
             self.failed = true;
             self.fade(32);
@@ -182,8 +184,8 @@ impl RenderSound {
     }
 }
 
-impl Sound for RenderSound {
-    fn process(&mut self, out: &mut [Frame], dt: f64, _: &Info) {
+impl RenderSound {
+    pub fn process(&mut self, out: &mut [Frame], dt: f64) {
         let shared = &self.source.shared;
         let target = (f32::from_bits(shared.gain.load(Relaxed)), f32::from_bits(shared.pan.load(Relaxed)), f64::from_bits(shared.pitch.load(Relaxed)));
         if self.target != target {
@@ -221,7 +223,7 @@ impl Sound for RenderSound {
         self.publish();
     }
 
-    fn finished(&self) -> bool { self.source.shared.finished.load(Acquire) }
+    pub fn finished(&self) -> bool { self.source.shared.finished.load(Acquire) }
 }
 
 pub(crate) fn advance_cursor(cursor: u64, count: usize, total: u64, region: Option<[u64; 2]>) -> (u64, u64) {
