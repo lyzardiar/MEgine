@@ -10,6 +10,7 @@ mod sprite_asset;
 mod sprite_preview;
 mod wheel;
 mod window;
+mod weight_brush;
 mod camera_fly;
 #[path = "scene_2d_gizmo_input.rs"]
 pub(crate) mod scene_2d_gizmo_input;
@@ -17,7 +18,7 @@ pub(crate) mod scene_2d_gizmo_input;
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
 };
-pub use crate::controls_ctx::{hover_name, resolve_hit};
+pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
     apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
@@ -82,6 +83,7 @@ pub struct EditorInputController {
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
     tile_brush_left_held: bool,
+    weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
 }
 
@@ -96,26 +98,17 @@ impl Default for EditorInputController {
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
             tile_brush_left_held: false,
+            weight_brush_left_held: false,
             tile_brush_has_pointer: false,
         }
     }
 }
 
 impl EditorInputController {
-    pub(crate) fn tile_brush_pointer_left(&mut self, state: &mut EditorState) {
-        self.tile_brush_has_pointer = false;
-        state.tile_brush.pointer_left();
-    }
-
-    pub(crate) fn sync_tile_brush_hover(&self, tree: &UiTree, state: &mut EditorState, app: &App) {
-        if self.tile_brush_has_pointer && self.active_drag.is_none() && !self.space_held {
-            tile_brush::sync_hover(state, app, tree, self.cursor_px);
-        }
-    }
-
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if self.move_weight_brush(tree, state, app) { return; }
         if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_panel::trail::motion(state, x) { return; }
         if crate::inspector_camera_stack_2d::motion(state, self.cursor_px) || crate::inspector_graphic_effects::pointer_move(state, app, x) { return; }
@@ -328,6 +321,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if self.weight_brush_button(button, btn_state, tree, state, app) { return; }
         if self.mask_softness_pointer(tree, button, btn_state, state, app) { return; }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::polygon_vertices::pointer_button(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::inspector_panel::trail::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
@@ -570,11 +564,7 @@ impl EditorInputController {
             return;
         }
 
-        let Some((name, rect)) = tree.hit_test(self.cursor_px[0], self.cursor_px[1]).and_then(|id| resolve_hit(tree, id)) else {
-            crate::inspector_panel::script_input::blur(state, app);
-            state.close_menus();
-            return;
-        };
+        let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
 
         if state.open_menu == OpenMenu::Physics3dLayers && button != MouseButton::Left { state.close_menus(); return; }
         let joint_handle = name.starts_with("P2Handle_").then(|| name.clone());
@@ -921,7 +911,7 @@ impl EditorInputController {
         if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
-        let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD);
+        let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD);
         if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
             crate::sprite_authoring_ui::capture_input(state, &name);
@@ -983,9 +973,9 @@ impl EditorInputController {
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),
 
-            "GizmoMoveBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
-            "GizmoRotBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
-            "GizmoScaleBtn" => { crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_X" => state.set_camera_preset("X", app),
             "CamPreset_Y" => state.set_camera_preset("Y", app),

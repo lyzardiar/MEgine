@@ -155,6 +155,10 @@ impl EditorCompositor {
         self.canvas.resolved_sprite(reference)
     }
 
+    pub(crate) fn sprite_atlas_binding(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
+        self.canvas.sprite_atlas_binding(reference)
+    }
+
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         state.sync_lod_scene_preview(app);
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);

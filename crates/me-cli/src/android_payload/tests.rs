@@ -129,6 +129,28 @@ struct ReadIndex { schema_version: u32, startup_scene: String, files: Vec<ReadEn
 struct ReadEntry { vfs_path: String, bytes: u64, blake3: String }
 
 #[test]
+fn android_audio_mixer_is_indexed_from_preflight() {
+    use me_project::audio_mixer::AudioMixerAsset;
+
+    let fixture = Fixture::new();
+    let project = &fixture.project;
+    let relative = "ProjectSettings/AudioMixer.ron";
+    let source = project.join(relative);
+    let original = format!("// original mixer\n{}\n", ron::to_string(&AudioMixerAsset::builtin_default()).unwrap());
+    fs::write(&source, &original).unwrap();
+    let plan = AndroidPayload::preflight(project, None, None).unwrap();
+    fs::write(&source, "(").unwrap();
+    let stage = fixture.stage.path().join("package/assets/mengine");
+    fs::create_dir_all(&stage).unwrap();
+    let cache = crate::web_cook::raw_cache_root(project, "AndroidCache").unwrap();
+    plan.stage(project, &stage, cache).unwrap();
+    let index: ReadIndex = ron::from_str(&fs::read_to_string(stage.join(INDEX)).unwrap()).unwrap();
+    let file = index.files.iter().find(|file| file.vfs_path == relative).unwrap();
+    assert_eq!(file.blake3, blake3::hash(original.as_bytes()).to_hex().as_str());
+    assert_eq!(fs::read(stage.join(relative)).unwrap(), original.as_bytes());
+}
+
+#[test]
 fn android_payload_indexes_original_motion_sprite_and_script_closure() {
     let fixture = Fixture::new();
     let project = &fixture.project;

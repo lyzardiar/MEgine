@@ -91,6 +91,39 @@ impl EditorInputController {
         }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if crate::physics_2d::popup::area_popup_panel(state).is_some() {
+            if pressed && let Some(code) = code {
+                if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }
+                if !repeat && crate::physics_2d::popup::area_popup_panel(state).is_none() { self.editor_shortcut_keys.insert(code); }
+            }
+            return;
+        }
+        if crate::physics_2d::area_draft_active(state) {
+            if !pressed { return; }
+            match code {
+                Some(KeyCode::KeyA) if ctrl || modifiers.super_key => state.canvas_replace_draft = true,
+                Some(KeyCode::Backspace) if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
+                Some(KeyCode::Backspace) => { state.numeric_draft.pop(); }
+                Some(KeyCode::Escape) => crate::physics_2d::cancel_draft(state),
+                Some(KeyCode::Enter | KeyCode::NumpadEnter) => { crate::physics_2d::commit_field(state, app, true); }
+                Some(KeyCode::Tab) if !ctrl && !alt && !modifiers.super_key => { crate::physics_2d::navigate_focus(KeyCode::Tab, shift, state, app); }
+                _ => {
+                    if !ctrl && !alt && !modifiers.super_key && let Some(text) = text {
+                        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !clean.is_empty() { push_text(state, &clean); }
+                    }
+                }
+            }
+            if !repeat && !crate::physics_2d::area_draft_active(state) && let Some(code) = code { self.editor_shortcut_keys.insert(code); }
+            return;
+        }
+        if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code
+            && crate::physics_2d::area_focus_active(state) && crate::physics_2d::navigate_focus(code, shift, state, app) { return; }
+        if pressed && !repeat && !alt && let Some(code) = code
+            && crate::inspector_skin2d::brush::key(state, app, code, ctrl || modifiers.super_key) {
+            self.editor_shortcut_keys.insert(code);
+            return;
+        }
         if pressed && state.active_modal == ActiveModal::None {
             use crate::inspector_panel::trail;
             if let Some(code) = code && trail::key(code, ctrl || modifiers.super_key, shift, alt, state, app) {
@@ -125,6 +158,7 @@ impl EditorInputController {
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
+        if pressed && !ctrl && !alt && let Some(code) = particle_focus_key && crate::inspector_skin2d::brush::inspector_key(code, shift, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
@@ -355,6 +389,7 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.skin2d.brush.exit();
                     crate::tile_palette::deactivate_tool(state, "Tool changed");
                     state.set_rect_tool(false);
                     crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Translate;
@@ -366,6 +401,7 @@ impl EditorInputController {
             KeyCode::KeyD if !ctrl && !alt => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
             KeyCode::KeyQ if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.skin2d.brush.exit();
                     crate::tile_palette::deactivate_tool(state, "Tool changed");
                     state.set_rect_tool(false);
                     state.gizmo_mode = GizmoMode::View;
@@ -374,13 +410,14 @@ impl EditorInputController {
             }
             KeyCode::KeyE if !ctrl && !alt => {
                 if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
+                    state.skin2d.brush.exit();
                     crate::tile_palette::deactivate_tool(state, "Tool changed");
                     state.set_rect_tool(false);
                     crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
                 }
                 self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
             }
-            KeyCode::KeyR if pressed && !ctrl && !alt => { crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
+            KeyCode::KeyR if pressed && !ctrl && !alt => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
             KeyCode::KeyX if pressed && !ctrl && !alt => {
                 state.handle_space = match state.handle_space {
@@ -396,7 +433,7 @@ impl EditorInputController {
             }
             KeyCode::Space if !shift => {
                 self.space_held = pressed;
-                if pressed { state.tile_brush.pointer_left(); }
+                if pressed { state.tile_brush.pointer_left(); state.skin2d.brush.cancel(); }
             }
             KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
             KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),

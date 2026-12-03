@@ -62,6 +62,7 @@ struct SpriteCacheEntry {
     path: PathBuf,
     stamp: SpriteStamp,
     sprite: Option<LoadedSprite>,
+    atlas: Option<me_render::sprite_assets::SpriteAtlasBinding>,
     world_normal_bound: bool,
     diagnostic: Option<SpriteAssetProblem>,
 }
@@ -121,6 +122,10 @@ impl CanvasPreview {
 
     pub(crate) fn resolved_sprite(&self, reference: &SpriteReference) -> Option<LoadedSprite> {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
+    }
+
+    pub(crate) fn sprite_atlas_binding(&self, reference: &SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
+        self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.atlas.as_ref()
     }
 
     pub(crate) fn set_replay_atlas_draw_filter(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference,
@@ -497,6 +502,7 @@ impl CanvasPreview {
             .unwrap_or_else(|| state.project_root.join(&reference.path));
         let missing_key = (reference.guid, reference.path.clone(), reference.slice_id);
         let mut sprite = None;
+        let mut atlas = None;
         let mut diagnostic = None;
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| {
             let (loaded, sampling) = assets.resolve_with_sampling(renderer, &reference)?;
@@ -504,9 +510,15 @@ impl CanvasPreview {
             Ok((loaded, sampling))
         }) {
             Ok((loaded, sampling)) => {
-                if let SpriteSampling::SourceFallback { atlas, reason, .. } = sampling {
-                    state.canvas_controls.mask_fallbacks.insert(reference.clone(), (atlas.guid, reason.clone()));
-                    diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
+                match sampling {
+                    SpriteSampling::Atlas(sample) => atlas = Some(me_render::sprite_assets::SpriteAtlasBinding {
+                        guid: sample.guid, generation: sample.content_key, page: sample.page,
+                    }),
+                    SpriteSampling::SourceFallback { atlas, reason, .. } => {
+                        state.canvas_controls.mask_fallbacks.insert(reference.clone(), (atlas.guid, reason.clone()));
+                        diagnostic = Some(SpriteAssetProblem::SourceFallback(reason));
+                    }
+                    SpriteSampling::Source { .. } => {}
                 }
                 state.missing_sprite_references.remove(&missing_key);
                 renderer.bind_sprite_asset(loaded);
@@ -523,7 +535,7 @@ impl CanvasPreview {
             },
         }
         let stamp = sprite_stamp(&path);
-        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, diagnostic, world_normal_bound: world });
+        entries.insert(reference.path, SpriteCacheEntry { path, stamp, sprite, atlas, diagnostic, world_normal_bound: world });
     }
 }
 

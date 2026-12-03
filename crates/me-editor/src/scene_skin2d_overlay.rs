@@ -6,7 +6,7 @@ use me_asset::{JointPose2D, SpriteAssetIndex};
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, World};
 use me_render::{ExtractedSprite, SpriteRenderer, SpriteTexture, sprite_assets::SpriteReference, sprite_skin::{ExtractedSpriteSkin2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinEvaluation2D, SpriteSkinPose2D}};
-use me_scene::animation_2d::{AnimationPlayer2D, AnimationValue2D};
+use me_scene::animation_2d::{AnimationPlayer2D, AnimationPose2D, AnimationValue2D};
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 const BONE: [f32; 4] = hex(0x38BDF8);
@@ -38,7 +38,7 @@ fn e_is_self_or_bound(world: &World, player: &AnimationPlayer2D, owner: Entity, 
     owner == target || player.bindings().values().any(|binding| binding.target(world) == Some(target))
 }
 
-fn lookup_texture(state: &EditorState, reference: &SpriteReference) -> Option<SpriteTexture> {
+pub(crate) fn lookup_texture(state: &EditorState, reference: &SpriteReference) -> Option<SpriteTexture> {
     if reference.is_empty() { return None; }
     let revision = state.asset_index_revision;
     let mut cache = state.skin2d.textures.borrow_mut();
@@ -58,6 +58,13 @@ fn lookup_texture(state: &EditorState, reference: &SpriteReference) -> Option<Sp
     texture
 }
 
+pub(crate) fn sprite_reference(pose: Option<&AnimationPose2D>, entity: Entity, sprite: &SpriteRenderer) -> SpriteReference {
+    pose.and_then(|preview| preview.writes().iter().rev().find_map(|write| {
+        if write.channel.target != entity || write.channel.property != TrackProperty2D::SpriteFrame { return None; }
+        match &write.value { AnimationValue2D::Sprite(value) => Some(value.clone()), _ => None }
+    })).unwrap_or_else(|| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id })
+}
+
 fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Option<(SpriteSkinEvaluation2D, bool)> {
     let world = &app.world;
     if state.hidden_entities.contains(&entity.to_bits()) || !EditorState::is_entity_active(app, entity) { return None; }
@@ -65,12 +72,12 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     let skin = world.get::<SpriteSkin2D>(entity).filter(|s| s.enabled)?;
     let rig = world.get_resource::<SpriteRigAssets2D>()?.resolve(skin).ok()?.clone();
     let mut pose = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
-    let mut reference = SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id };
-    if let Some(preview) = tl::pose(state, app) {
+    let preview = tl::pose(state, app);
+    let reference = sprite_reference(preview.as_ref(), entity, sprite);
+    if let Some(preview) = preview {
         for write in preview.writes().iter().filter(|w| w.channel.target == entity) {
             match (&write.channel.property, &write.value) {
                 (TrackProperty2D::BonePose2D(id), AnimationValue2D::BonePose2D(value)) => { pose.overrides.insert(*id, *value); }
-                (TrackProperty2D::SpriteFrame, AnimationValue2D::Sprite(value)) => reference = value.clone(),
                 _ => {}
             }
         }
@@ -83,13 +90,26 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     Some((extracted.evaluate_skin(texture.unwrap_or_default())?, texture.is_some()))
 }
 
-fn project(state: &EditorState, [w, h]: [f32; 2], world: Vec3) -> Vec2 {
-    let scale = h / ((state.cam_distance * 0.45).max(0.5) * 2.0);
+pub(crate) fn project(state: &EditorState, [w, h]: [f32; 2], world: Vec3) -> Vec2 {
+    let scale = project_scale(state, h);
     let point = world - state.cam_target;
     Vec2::new(w * 0.5 + point.x * scale, h * 0.5 - point.y * scale)
 }
 
+pub(crate) fn project_scale(state: &EditorState, height: f32) -> f32 {
+    height / ((state.cam_distance * 0.45).max(0.5) * 2.0)
+}
+
+#[allow(unused_imports)] // Consumed by the weight brush acceptance replay.
+pub(crate) use crate::inspector_skin2d::brush::weight_brush_probe;
+
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {
+    if state.skin2d.brush.active() {
+        if matches!(tree.get(parent).map(|node| &node.kind), Some(WidgetKind::ViewportSlot { view_id: 0, .. })) {
+            crate::inspector_skin2d::brush::draw(tree, parent, app, state, size);
+        }
+        return;
+    }
     if !state.scene_is_2d || !state.show_gizmos || !(state.skin2d.show_bones || state.skin2d.show_wire) || state.tile_brush.mode().is_some() { return; }
     if !matches!(tree.get(parent).map(|node| &node.kind), Some(WidgetKind::ViewportSlot { view_id: 0, .. })) { return; }
     let Some(entity) = entity(state, &app.world) else { return };
@@ -155,7 +175,7 @@ fn stroke(tree: &mut UiTree, parent: UiNodeId, view: UiRect, points: [Vec2; 2], 
     crate::rect_tool_layout::named_stroke_segment(tree, parent, view, points, color, px, dash, name);
 }
 
-fn ring(tree: &mut UiTree, parent: UiNodeId, name: &str, point: Vec2, radius: f32, edge: [f32; 4], fill: [f32; 4], hovered: bool) {
+pub(crate) fn ring(tree: &mut UiTree, parent: UiNodeId, name: &str, point: Vec2, radius: f32, edge: [f32; 4], fill: [f32; 4], hovered: bool) {
     let node = tree.spawn(name, WidgetKind::Button { label: String::new(), hovered, pressed: false }, UiStyle {
         absolute_pos: Some((point - Vec2::splat(radius)).to_array()), width: Some(radius * 2.0), height: Some(radius * 2.0), overlay: true,
         fill_color: fill, border_color: edge, border_width: 1.6, corner_radius: radius, ..Default::default()
@@ -163,7 +183,7 @@ fn ring(tree: &mut UiTree, parent: UiNodeId, name: &str, point: Vec2, radius: f3
     tree.add_child(parent, node);
 }
 
-fn caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4]) {
+pub(crate) fn caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4]) {
     let width = (kit::measure(caption, 11.0, FontKind::Mono) + 8.0).min(view.width);
     let x = p.x.clamp(0.0, (view.width - width).max(0.0));
     let y = p.y.clamp(0.0, (view.height - 16.0).max(0.0));
