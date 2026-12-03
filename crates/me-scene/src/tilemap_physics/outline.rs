@@ -1,5 +1,5 @@
 use super::ChunkCoord;
-use me_ecs::tilemap::CellCoord;
+use me_ecs::tilemap::{CellCoord, Grid2D, GridLayout2D, iso_lattice_corner_local};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Point = [i32; 2];
@@ -21,7 +21,7 @@ struct Component {
 }
 
 impl Outlines {
-    pub(super) fn update(&mut self, changed: &[CellCoord], is_solid: impl Fn(CellCoord) -> bool) -> BTreeSet<ChunkCoord> {
+    pub(super) fn update(&mut self, changed: &[CellCoord], layout: GridLayout2D, is_solid: impl Fn(CellCoord) -> bool) -> BTreeSet<ChunkCoord> {
         let mut dirty_owners = BTreeSet::new();
         let mut seeds = BTreeSet::new();
         let mut old_components = BTreeSet::new();
@@ -72,7 +72,7 @@ impl Outlines {
                 }
             }
             let mut owners = BTreeSet::new();
-            for (owner, ring) in closed_rings(edges) {
+            for (owner, ring) in closed_rings(edges, layout) {
                 self.by_owner.entry(owner).or_default().entry(seed).or_default().push(ring);
                 owners.insert(owner);
             }
@@ -82,9 +82,16 @@ impl Outlines {
         dirty_owners
     }
 
-    pub(super) fn rings(&self, owner: ChunkCoord, size: [f32; 2]) -> Option<Vec<Vec<[f32; 2]>>> {
-        Some(self.by_owner.get(&owner)?.values().flatten().map(|ring| {
-            ring.iter().map(|&point| std::array::from_fn(|axis| (f64::from(point[axis]) * f64::from(size[axis])) as f32)).collect()
+    pub(super) fn lattice_rings(&self, owner: ChunkCoord) -> Option<impl Iterator<Item = &Ring>> {
+        Some(self.by_owner.get(&owner)?.values().flatten())
+    }
+
+    pub(super) fn rings(&self, owner: ChunkCoord, grid: Grid2D) -> Option<Vec<Vec<[f32; 2]>>> {
+        Some(self.lattice_rings(owner)?.map(|ring| {
+            ring.iter().map(|&point| match grid.layout {
+                GridLayout2D::Rectangular => std::array::from_fn(|axis| (f64::from(point[axis]) * f64::from(grid.cell_size[axis])) as f32),
+                GridLayout2D::Isometric => iso_lattice_corner_local(i64::from(point[0]), i64::from(point[1]), grid.cell_size),
+            }).collect()
         }).collect())
     }
 
@@ -93,19 +100,25 @@ impl Outlines {
     }
 }
 
-fn closed_rings(edges: BTreeMap<Edge, ChunkCoord>) -> Vec<(ChunkCoord, Ring)> {
+fn closed_rings(edges: BTreeMap<Edge, ChunkCoord>, layout: GridLayout2D) -> Vec<(ChunkCoord, Ring)> {
     let mut rings = Vec::new();
     let mut visited = HashSet::new();
-    for (&first, &first_chunk) in &edges {
+    for &first in edges.keys() {
         if visited.contains(&first) { continue; }
         let mut ring = Vec::new();
-        let mut owner = first_chunk;
+        let mut positions = HashMap::new();
         let mut edge = first;
         while visited.insert(edge) {
-            let chunk = edges[&edge];
-            if (chunk[1], chunk[0]) < (owner[1], owner[0]) { owner = chunk; }
             let (start, end) = edge;
-            ring.push(start);
+            if layout == GridLayout2D::Isometric { positions.insert(start, ring.len()); }
+            ring.push((start, edges[&edge]));
+            // A saddle can also occur within one connected solid component. Cut
+            // out the closed path at the repeated vertex and resume the outer walk.
+            if let Some(&from) = positions.get(&end) {
+                for (point, _) in &ring[from..] { positions.remove(point); }
+                rings.push(simplify_ring(&ring[from..]));
+                ring.truncate(from);
+            }
             let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
             // Directed edges keep solid cells on the left. At a diagonal
             // junction take the left turn, so touching corners don't cross.
@@ -116,13 +129,20 @@ fn closed_rings(edges: BTreeMap<Edge, ChunkCoord>) -> Vec<(ChunkCoord, Ring)> {
             edge = (end, next);
         }
         debug_assert_eq!(edge, first);
-        let corners = (0..ring.len()).filter_map(|index| {
-            let previous = ring[(index + ring.len() - 1) % ring.len()];
-            let point = ring[index];
-            let next = ring[(index + 1) % ring.len()];
-            (previous[0] != next[0] && previous[1] != next[1]).then_some(point)
-        }).collect();
-        rings.push((owner, corners));
+        if !ring.is_empty() { rings.push(simplify_ring(&ring)); }
     }
     rings
+}
+
+fn simplify_ring(ring: &[(Point, ChunkCoord)]) -> (ChunkCoord, Ring) {
+    let owner = ring.iter().map(|&(_, chunk)| chunk).min_by_key(|&[x, y]| (y, x)).expect("nonempty boundary");
+    let corners = (0..ring.len()).filter_map(|index| {
+        let previous = ring[(index + ring.len() - 1) % ring.len()].0;
+        let point = ring[index].0;
+        let next = ring[(index + 1) % ring.len()].0;
+        let [ax, ay] = std::array::from_fn(|axis| i64::from(point[axis]) - i64::from(previous[axis]));
+        let [bx, by] = std::array::from_fn(|axis| i64::from(next[axis]) - i64::from(point[axis]));
+        (ax * by != ay * bx).then_some(point)
+    }).collect();
+    (owner, corners)
 }

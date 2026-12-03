@@ -43,7 +43,7 @@ impl SpriteAssets {
     /// Missing references keep their identity at the call site so the Bridge can draw the authored box.
     pub fn resolve_inline_sprite(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> InlineSpriteSample {
         let (gpu_generation, state) = match self.resolve_sample(renderer, reference, SamplingUse::Inline) {
-            Ok((sprite, sampling)) => (renderer.frame_2d.sprite_slot_generations.get(&sprite.texture.texture).copied(), InlineSpriteState::Ready { sprite, sampling }),
+            Ok((sprite, sampling, _)) => (renderer.frame_2d.sprite_slot_generations.get(&sprite.texture.texture).copied(), InlineSpriteState::Ready { sprite, sampling }),
             Err(reason) => (None, InlineSpriteState::Missing { reason }),
         };
         if let Some((published_gpu, published)) = self.inline.samples.get(reference)

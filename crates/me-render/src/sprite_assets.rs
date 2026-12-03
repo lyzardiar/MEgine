@@ -299,6 +299,10 @@ impl SpriteAssets {
 
     /// Resolve a Sprite and report the actual source or atlas sampling path.
     pub fn resolve_with_sampling(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
+        self.resolve_tile_sample(renderer, reference).map(|(sprite, sampling, _)| (sprite, sampling))
+    }
+
+    pub(crate) fn resolve_tile_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling, [u32; 2]), String> {
         self.resolve_sample(renderer, reference, SamplingUse::Scene)
     }
 
@@ -334,10 +338,10 @@ impl SpriteAssets {
 
     /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
     pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        self.resolve_sample(renderer, reference, SamplingUse::Flipbook)
+        self.resolve_sample(renderer, reference, SamplingUse::Flipbook).map(|(sprite, sampling, _)| (sprite, sampling))
     }
 
-    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), String> {
+    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling, [u32; 2]), String> {
         let (key, region, source) = match self.source_region(reference, usage) {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -355,7 +359,7 @@ impl SpriteAssets {
         }
         let result = self.resolve_color_sample(renderer, reference, key, region, usage);
         if paired { self.normals.record_albedo(key, result.is_ok()); }
-        result
+        result.map(|(sprite, sampling)| (sprite, sampling, [region.rect_px[2], region.rect_px[3]]))
     }
 
     fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), String> {

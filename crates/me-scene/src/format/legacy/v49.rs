@@ -1,9 +1,10 @@
-//! Frozen rkyv layout of the scene archive before directional area forces.
+//! Frozen rkyv layout of the scene archive before isometric grids and directional area forces.
+use super::v9::GridV9;
 use super::{Archive, Deserialize};
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[cfg_attr(test, derive(rkyv::Serialize, Default))]
 struct EntityV49 {
     stable_id: u64,
     name: String,
@@ -35,7 +36,7 @@ struct EntityV49 {
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
     layout_group: Option<UiLayoutGroup>,
     layout_element: Option<UiLayoutElement>,
-    grid_2d: Option<SerializedGrid2D>,
+    grid_2d: Option<GridV9>,
     tilemap: Option<SerializedTilemap>,
     ui_rect_mask_2d: Option<SerializedRectMask2D>,
     ui_scroll_rect: Option<SerializedScrollRect>,
@@ -128,7 +129,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
             layout_element: row.layout_element,
-            grid_2d: row.grid_2d,
+            grid_2d: row.grid_2d.map(Into::into),
             tilemap: row.tilemap,
             ui_rect_mask_2d: row.ui_rect_mask_2d,
             ui_scroll_rect: row.ui_scroll_rect,
@@ -176,6 +177,25 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 #[cfg(test)]
+#[test]
+fn isometric_schema_reads_frozen_v49_grid_and_later_components() {
+    let scene = SceneV49 {
+        schema_version: 49, name: "Frozen rectangular archive".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV49 { stable_id: 1, name: "Grid".into(), grid_2d: Some(GridV9::rectangular([2.0, 3.0])),
+            tilemap: Some(SerializedTilemap::default()), trail_renderer_2d: Some(Default::default()), sorting_group: Some(Default::default()),
+            ..Default::default() }],
+    };
+    let mut bytes = b"MSCENE49".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    let migrated = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(migrated.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &migrated.entities[0];
+    assert_eq!(row.grid_2d, Some(SerializedGrid2D { layout: SerializedGridLayout2D::Rectangular, cell_size: [2.0, 3.0] }));
+    assert_eq!(row.tilemap, Some(SerializedTilemap::default()));
+    assert!(row.trail_renderer_2d.is_some() && row.sorting_group.is_some());
+}
+
+#[cfg(test)]
 pub(in crate::format) fn encode_v49_for_test(scene: SceneAsset) -> Vec<u8> {
     let legacy = SceneV49 {
         schema_version: 49,
@@ -189,7 +209,7 @@ pub(in crate::format) fn encode_v49_for_test(scene: SceneAsset) -> Vec<u8> {
             sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image,
             ui_text: row.ui_text, ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button, rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d, animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
-            grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar,
+            grid_2d: row.grid_2d.map(|grid| GridV9::rectangular(grid.cell_size)), tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar,
             ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation, scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle,
             ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,

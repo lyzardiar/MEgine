@@ -35,7 +35,7 @@ fn tile(id: u8) -> TileRef {
 
 fn loaded(tile: &TileRef) -> TileAssetState {
     TileAssetState::Ready(Arc::new(ReadyTile {
-        tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 7 },
+        source_size_px: [4, 8], tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 7 },
         texture: me_render::SpriteTexture {
             texture: 1, texture_size: [8, 8], rect_px: [2, 0, 4, 8], pixels_per_unit: 1.0,
             pivot: [0.5; 2], border: [0.0; 4], filter: QuadFilter::Nearest,

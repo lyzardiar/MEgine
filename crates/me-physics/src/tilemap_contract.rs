@@ -81,7 +81,7 @@ impl TileChunkCollisionShape2D {
                 }).collect();
                 (!parts.is_empty()).then(|| SharedShape::compound(parts))
             }
-            (Self::Polylines(rings), TileColliderGeometryMode::OutlinePolylines) => {
+            (Self::Polylines(rings), _) => {
                 let mut vertices = Vec::new();
                 let mut edges = Vec::new();
                 for ring in rings {
