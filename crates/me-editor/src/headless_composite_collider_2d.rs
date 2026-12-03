@@ -3,6 +3,7 @@
 mod archive;
 mod author;
 mod input;
+mod play_scene;
 mod runtime;
 mod scene;
 mod shared;
@@ -18,6 +19,7 @@ use std::{fs, path::{Path, PathBuf}};
 
 const CAPTURE: &str = "--composite-collider-capture";
 const SCENE_ONLY: &str = "--composite-collider-scene-only";
+const PLAY_SCENE_ONLY: &str = "--composite-collider-play-scene-only";
 const SIZE: [u32; 2] = [880, 640];
 const INSPECTOR_WIDTH: f32 = 200.0;
 
@@ -25,16 +27,23 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == FLAG)?;
     let capture = args.iter().any(|arg| arg == CAPTURE);
     let scene_only = args.iter().any(|arg| arg == SCENE_ONLY);
+    let play_scene_only = args.iter().any(|arg| arg == PLAY_SCENE_ONLY);
+    let mut repro = repro_args(capture, scene_only);
+    if play_scene_only { repro.push(PLAY_SCENE_ONLY.into()); }
+    let verify_args = repro.clone();
     let result = (|| {
         require(args.iter().any(|arg| arg == "--nographics"), || format!("{FLAG} requires --nographics"))?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("missing composite collider proof directory")?.clone();
         std::thread::Builder::new().name("composite-collider-2d-verify".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output), capture, scene_only)).map_err(message)?
+            .spawn(move || {
+                if play_scene_only { return play_scene::verify(&output_directory_under(Path::new(&output), EVIDENCE)?, &verify_args); }
+                verify(Path::new(&output), capture, scene_only)
+            }).map_err(message)?
             .join().map_err(|_| "composite collider verification thread panicked".to_owned())?
     })();
     Some(result.map_err(|err| {
         let exe = std::env::current_exe().map_or_else(|_| "me-editor".into(), |path| path.display().to_string());
-        format!("{err}; rerun: \"{exe}\" {}", repro_args(capture, scene_only).join(" "))
+        format!("{err}; rerun: \"{exe}\" {}", repro.join(" "))
     }))
 }
 
