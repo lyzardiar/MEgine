@@ -3,7 +3,7 @@
 ## 实现
 
 - `crates/me-render/src/overlay.rs`、`crates/me-render/src/overlay_lod_reference.rs` 将参考球三条实线和中心十字绘制为有深色描边的屏幕像素笔画。线段先按相机近远平面裁切，仍用视口投影和 scissor 约束画面。辅助 Draw 保留独立的 Frame Debugger 标签。
-- `crates/me-editor/src/lod_viewport.rs`、`crates/me-editor/src/compositor.rs`、`crates/me-editor/src/frame_debugger_view.rs` 使用同一视口计划显示 HUD 并避开投影中心。Scene HUD 保留一定透光度，球线经过面板边缘时仍可辨识。
+- `crates/me-editor/src/lod_viewport.rs`、`crates/me-editor/src/compositor.rs`、`crates/me-editor/src/frame_debugger_view.rs` 使用同一视口计划显示 HUD。优先换角避开中心，四角均冲突时收窄面板，空间再受限时优先保留首行。Scene HUD 保留一定透光度供边缘相交处显示球线。
 - `crates/me-editor/src/headless_frame_debugger/static_mesh_lod.rs` 及同名目录在现有计划中加入 `presentation` 定向采样。每个样本用同一仿真帧、视口 ID 和工作区矩形串联合成 PNG、目标 PNG、HUD 实画行和实际 Draw。LD-07 继续用真实编辑器输入，附上 200 px 阈值条、强制回退、手动 Cull、裁剪边缘、HUD 叠区和滚轮透传证据。
 
 ## 复跑
@@ -22,7 +22,7 @@ rows = [row for row in driver['build_plan'](fixture)['frames']
         if row['case'] in ('LD-01', 'LD-04', 'LD-05') and row['archive'] == 'counting']
 Path(sys.argv[1]).write_text(json.dumps({'schema_version': 1, 'presentation': True, 'samples': rows}, indent=2) + '\n', encoding='utf-8')
 '@ | python -X utf8 -B - "$proof/plan.json"
-cargo build --offline --locked -q -p me-editor --bin me-editor --message-format=short
+cargo build --offline -q -p me-editor --bin me-editor --message-format=short
 $editor = Join-Path $env:CARGO_TARGET_DIR 'debug/me-editor.exe'
 & $editor --nographics --verify-static-mesh-lod "$proof/editor" --static-mesh-lod-plan "$proof/plan.json" --no-gpu-timestamps
 python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
@@ -32,4 +32,6 @@ python -X utf8 -B scripts/test-verify-static-mesh-lod.py -q
 
 - 计划生成退出 `0`，含 14 个目标样本。`plan.json` SHA-256 为 `a7c1648e0c60bd4d861f7f573bd6f409e9ca5fe807ebec5da6a49d684cb037d8`。
 - 上游双端驱动的 13 项正反例均通过，退出 `0`。`git diff --check` 退出 `0`。
+- `377c584` 单包 Debug 构建退出 `0`。首次离屏回放生成 14 个计划样本，全部有效目标的末步冻结回放与原目标纹理相同，最大通道差 `0`。LD-01 双顺序保持 Scene `12`、Game `48` 三角。LD-04 Forward `48 → 0 → 48 → 0`、CSM `48 → 48 → 48 → 0`。LD-05 Forward `48 → 12 → 120 → 0 → 48 → 0`。
+- 首次原生回放退出 `1`。LD-07 的 5 组作者回放中 4 组通过，强制缺失级的原目标纹理可辨识球线和十字，较高的 HUD 覆盖了合成帧的球心。已补正 HUD 的收窄和垂直避让，按同一计划复跑。首次原始证据在 `first-pass/`，`editor-frames.json` SHA-256 为 `520cc71d91cc9074e579ff79e3606f371ac588ec3fa284d64233864668295c7b`，`ld-07-editor-report.json` SHA-256 为 `883eb778a1a734fd0f3925a595058af27e23e9f8b29a525803591efc59f26950`。
 - 本次原生 Debug 定向运行的证据归档到主工作区 `tmp/docs-artifacts/static-mesh-lod/task_b5ce1109/`。正式同提交 Release 双端矩阵和视觉复核继续沿用上游批次安排。

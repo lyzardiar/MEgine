@@ -55,7 +55,7 @@ impl Probe<'_> {
         let hud_top = last["hud"]["rect"][1].as_f64().ok_or("missing HUD top")? as f32;
         let world_per_pixel = 0.9 * self.editor.state.cam_distance / scene.height;
         let saved = self.editor.state.cam_target;
-        self.editor.state.cam_target += me_base::Vec3::new(x - scene.x - 5.0, hud_top - 11.0 - y, 0.0) * world_per_pixel;
+        self.editor.state.cam_target += me_base::Vec3::new(x - scene.x - 6.5, hud_top - 9.5 - y, 0.0) * world_per_pixel;
         let result = self.capture_presentation("ld-ue-01-cull-projection-clip", None, true);
         self.editor.state.cam_target = saved;
         result.map(|_| ())
@@ -106,7 +106,7 @@ fn reference_pixels(target: &RgbaImage, workspace: &RgbaImage, slot: [f32; 4], h
         }
     }
     require(ring > 12 && composed_ring > 12 && cross.iter().all(|&axis| axis > 0),
-        format!("reference sphere or center cross lost in presentation: ring={ring}, composed ring={composed_ring}, cross={cross:?}"))?;
+        format!("reference sphere or center cross lost in presentation: ring={ring}, composed ring={composed_ring}, cross={cross:?}, HUD={:?}, center={:?}", hud.rect, hud.reference_center_workspace))?;
     if clipped {
         let outside = (left as u32).checked_sub(1).ok_or("clipped fixture needs a workspace column beside Scene")?;
         let leaks = (top as u32..(top + height) as u32).filter(|&y| workspace.get_pixel_checked(outside, y)

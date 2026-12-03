@@ -201,14 +201,38 @@ pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], 
     let right = (rect.x + rect.width).min(output[0] as f32) - margin;
     let bottom = (rect.y + rect.height).min(output[1] as f32) - margin;
     let row_height = 16.0;
-    let count = rows.len().min(((bottom - top - margin) / row_height).floor() as usize);
-    let width = (right - left).min(320.0);
+    let rows_in = |available: f32| ((available - margin) / row_height).floor() as usize;
+    let mut count = rows.len().min(rows_in(bottom - top));
+    let mut width = (right - left).min(320.0);
     if count == 0 || width < 24.0 { return None; }
-    let height = count as f32 * row_height + margin;
+    let mut height = count as f32 * row_height + margin;
+    let center_gap = 9.0;
     let corners = [[left, bottom - height], [right - width, bottom - height], [left, top], [right - width, top]];
-    let [x, y] = corners.into_iter().find(|&[x, y]| reference_center.is_none_or(|[cx, cy]| {
-        cx < x - 9.0 || cx > x + width + 9.0 || cy < y - 9.0 || cy > y + height + 9.0
-    })).unwrap_or(corners[0]);
+    let corner = corners.into_iter().find(|&[x, y]| reference_center.is_none_or(|[cx, cy]| {
+        cx <= x - center_gap || cx >= x + width + center_gap || cy <= y - center_gap || cy >= y + height + center_gap
+    }));
+    let [x, y] = if let Some(corner) = corner { corner }
+    else if let Some([cx, cy]) = reference_center {
+        // A tall status block can reach the center from all four corners. Keep
+        // its rows by narrowing first, then fit the leading rows vertically.
+        let left_width = cx - center_gap - left;
+        let right_width = right - cx - center_gap;
+        let side_width = left_width.max(right_width);
+        if side_width >= 120.0 {
+            width = width.min(side_width);
+            [if left_width >= right_width { left } else { right - width }, bottom - height]
+        } else {
+            let above = rows_in(cy - center_gap - top);
+            let below = rows_in(bottom - cy - center_gap);
+            let available = above.max(below);
+            if available == 0 { corners[0] }
+            else {
+                count = count.min(available);
+                height = count as f32 * row_height + margin;
+                [left, if below >= above { bottom - height } else { top }]
+            }
+        }
+    } else { corners[0] };
     let clip = [x, y, width, height];
     let alpha = if reference_center.is_some() { 0.86 } else { 0.90 };
     rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, alpha],
