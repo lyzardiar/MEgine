@@ -16,7 +16,7 @@
 | python scripts/check-frost-asset-meta.py | 通过，退出码 0，77 个资产，缺失或错误 0 |
 | rustfmt --edition 2024 --emit stdout --config skip_children=true（本任务 Rust 文件，输出丢弃） | 语法解析通过，退出码 0 |
 | cargo check -p me-editor --message-format=short | 通过，退出码 0，使用受管共享 target，运行于指针路由拆分前 |
-| cargo test -q -p me-editor --bin me-editor weight_brush --message-format=short | 受管队列执行中 |
+| cargo test -q -p me-editor --bin me-editor weight_brush --message-format=short | 首次编译退出码 1。共享依赖产物缺少候选中的四个新 API，另有测试夹具将 LocalTransform 数组字段初始化为 Vec3。已修正测试夹具，刷新改动依赖的源码时间戳后通过受管队列重试。 |
 
 ## 待批次验证
 

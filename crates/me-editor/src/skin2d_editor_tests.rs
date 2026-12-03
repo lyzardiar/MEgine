@@ -443,7 +443,7 @@ fn weight_brush_projection_and_cancellation_guards() {
     let (mut editor, tree, view) = weight_brush_fixture();
     let mut input = EditorInputController::default();
     let parent = editor.app.world.spawn((LocalTransform {
-        translation: Vec3::new(1.0, -0.5, 0.0), scale: Vec3::new(2.0, 0.5, 1.0),
+        translation: [1.0, -0.5, 0.0], scale: [2.0, 0.5, 1.0],
         ..LocalTransform::IDENTITY
     }, me_ecs::WorldTransform::IDENTITY)).id();
     editor.app.world.entity_mut(editor.target).insert(me_ecs::ParentEntity(parent));
