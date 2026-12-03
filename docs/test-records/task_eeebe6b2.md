@@ -30,3 +30,10 @@
 - `git fetch origin rewrite/v2` 后主干为 `446bd3ea186dd78f37cf06d7e9fb02dea09699be`；本任务检出 `58132876a5008fdb09280109482c80cec4667e27` 与该主干在 crates、Cargo 清单及锁文件、粒子夹具和回放脚本无差异。与前次候选源码 `2b666cd` 相比，源码差异仅涉及复合碰撞体 Scene 探针和 Editor workspace，粒子运行、报告、测试、夹具、脚本与 Cargo.lock 均无变化。
 - 已复算 `0bdbe0e` Editor SHA256 `2c3c29538f71b7a6adaf21ebf2e8730801b97aaf7624a09a96eb572537095933`、Player `869a746e2403ee686ad5f551afb1595d348267db61515b6d97c3928f61857df3`、Cargo.lock `f1fb6359d1d5cb4cdab41ee90ee44503d601c63fbef9291640d0a1a03de49801`，与清单一致。`0475c52` 清单仅有 Editor，不能视作同源双端。既有 `dynamic-1.exit`、`dynamic-2.exit` 均为 0；本轮无相关验证输入变化，复用前述静态／动态、旧 RON／BIN 和 PN-05 回执，不重复构建及运行。
 - Inspector 测试失败的两处 9 项初始化仍存在于 `crates/me-editor/src/inspector_particle_2d_collision_tests.rs:72` 和 `crates/me-editor/src/inspector_particle_2d_sub_emitter_tests.rs:172`；`inspector_particle_2d.rs:48` 仍以 `FOLDS.len()` 定义 10 项。复现命令及 E0308 上轮退出码 1 见上一节；相关源码未变化，本轮未重复编译。请修复并重跑该定向测试，完整跨包回归仍未签收。
+
+## Inspector 修复后定向复验
+
+- `git fetch origin rewrite/v2`：主干 `1ec40c5ac671f4a382fce4337f896220940ff491`；当前检出 `1f2c9fe79dab7d4911f16edea8ccd634e5feed82` 包含修复 `a13b41047fd0c5576a0f5069610f21adc370180f`，与该主干的代码、锁文件及粒子夹具无差异。
+- 分别运行 `cargo test --locked --offline -q -p me-editor --message-format=short <用例>`：`sub_emitter_inspector_preserves_invalid_records_and_revalidates_choices`、`sub_emitter_inspector_200_px_hit_targets_and_play_lock`、`collision_narrow_controls_keep_their_own_hit_area` 均退出 0，各 1 通过、0 失败。原 E0308 回执保留；三份新日志及退出码位于 `tmp/docs-artifacts/particles-2d-noise/task_eeebe6b2/inspector-fix/`。
+- 与同源双端候选 `0bdbe0e` 的源码 `2b666cd` 对照：粒子 VFX／Scene／Player、粒子 Inspector 生产代码、子发射回放、粒子夹具及 Cargo.lock 均未变化；本次修复仅两个测试文件。其余差异为 Canvas 场景操作及复合碰撞体探针。保留先前 56/56 静态矩阵、双端两轮动态矩阵及同场景旧 RON／BIN 通过回执。候选 Editor SHA256 `2c3c29538f71b7a6adaf21ebf2e8730801b97aaf7624a09a96eb572537095933`，Player `869a746e2403ee686ad5f551afb1595d348267db61515b6d97c3928f61857df3`；本轮复算一致，未重复构建。`70afc83` 仅冻结 Editor，不能替代同源双端。PN-05 视觉单继续使用原 `5651798` Editor 与截图。
+- 本任务范围内机器验收通过；PN-05 视觉走查由 task_939f11e9 独立执行。
