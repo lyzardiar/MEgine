@@ -20,6 +20,8 @@ SPRITES = ROOT / "assets/canvas-text-inline-sprites"
 FONTS = ROOT / "assets/canvas-font-assets"
 SCENE = "assets/scenes/InlineLink.mscene.ron"
 CASES = tuple(f"TO-{number:02}" for number in range(1, 9))
+# Per requirement: host/size matrix rows + comparisons + standalone specialists.
+EXPECTED_RESULTS = dict(zip(CASES, (26, 6, 18, 18, 6, 24, 6, 7), strict=True))
 SIZES = ((320, 180), (640, 360))
 ROLES = ("editor", "player")
 ORIGINAL = "<link=reward>中<sprite=coin>A</link>"
@@ -90,7 +92,7 @@ def prepare_fonts(project):
     with TTFont(latin, recalcTimestamp=False) as font:
         units = font["head"].unitsPerEm
         cmap = font.getBestCmap()
-        order = font.getGlyphOrder()
+        order = list(font.getGlyphOrder())
         for name, advance, bearing, boxes in (
             ("qaEllipsis", 10, 1, [(1, 0, 3, 2), (4, 0, 6, 2), (7, 0, 9, 2)]),
             ("qaCombiningAcute", 0, -6, [(-6, 14, -4, 16)]),
@@ -334,9 +336,11 @@ def check_to02(frames, scale, report, row, check, probes):
                 measured.append(dict(frame=frame["id"], id=key, pixel=pixel, rgba=actual, expected=expected, delta_lsb=delta))
                 check(sample["pixel"] == pixel and sample["rgba"] == actual and sample["link_hit"] is None and delta <= 1, f'{frame["id"]}/{key} {pixel}: {actual}, Δ {delta} LSB')
             if frame is restore:
-                pixel = (int(74 * scale), int(49 * scale))
-                actual = list(rgba.getpixel(pixel))
-                check(near(actual, WHITE, 1), f"恢复后的 B {pixel}: {actual}")
+                pixel = [int(74 * scale), int(49 * scale)]
+                actual = list(rgba.getpixel(tuple(pixel)))
+                delta = max(abs(a - b) for a, b in zip(actual, WHITE, strict=True))
+                measured.append(dict(frame=frame["id"], id="restored-B-ink", pixel=pixel, rgba=actual, expected=WHITE, delta_lsb=delta))
+                check(delta <= 1, f"恢复后的 B {pixel}: {actual}")
 
 
 def assert_frames(case, frames, scale, report, row, probes):
@@ -369,7 +373,7 @@ def assert_frames(case, frames, scale, report, row, probes):
         boxes = sorted(box(item["box"], scale) for item in text(first)["links"])
         check(len(boxes) == 2 and all(near(a, b) for a, b in zip(boxes, [[70, 40, 10, 24], [90, 40, 10, 24]])), "混排分片盒")
         check([link(first, key) for key in ("first", "gap", "second")] == ["mixed", None, "mixed"], "分片或段间命中")
-        check(clicks(first) == [("mixed", 1)] * 2 and not events(first, "button_click"), "两次分片派发与段间零点击")
+        check(clicks(first) == [("mixed", 1), ("mixed", 2)] and not events(first, "button_click"), "两次分片派发与段间零点击")
         check(name(first) == "אבג12דהוז", "混排源逻辑名")
     elif case == "to05":
         small, large, missing, restored = frames
@@ -383,7 +387,8 @@ def assert_frames(case, frames, scale, report, row, probes):
             check(len(sprites) == 1 and sprites[0]["state"] == state and near(box(sprites[0]["box"], scale), [70, 46, 16, 12]), f'{frame["id"]}: 精灵状态或盒')
             check(link(frame, "hole") == "claim", f'{frame["id"]}: 透明孔命中')
         check(color(large, "edge", COIN) and color(large, "hole", BACKGROUND) and color(restored, "edge", COIN), "精灵边缘或透明孔颜色")
-        check(all(clicks(frame) == [("claim", 1)] and name(frame) == "A中金币BC" for frame in frames), "claim 派发或完整语义")
+        check(all(clicks(frame) == [("claim", count)] and name(frame) == "A中金币BC"
+                  for count, frame in enumerate(frames, 1)), "claim 派发或完整语义")
     elif case == "to06-lines":
         high, low, short, narrow, clip = frames
         check(strings(high) == ["A中", "B"] and near(marker(high, 1, scale), [50, 64, 10, 24]), "48 px 两行标记")
@@ -659,13 +664,14 @@ def summarize(result, selected, args, manifest):
     for case in selected:
         items = [row for row in rows if row["case"] == case]
         failures = [failure for row in items for failure in row["failures"]]
-        if not items:
-            failures.append("未获得验收回执")
+        expected = EXPECTED_RESULTS[case]
+        if len(items) != expected:
+            failures.append(f"回执缺项: {len(items)}/{expected}")
         for row in items:
             row["status"] = "failed" if row["failures"] else "passed"
             if row["failures"]:
                 row["rerun"] = rerun(args, manifest, case)
-        result["cases"][case] = {"status": "failed" if failures else "passed", "results": len(items)}
+        result["cases"][case] = {"status": "failed" if failures else "passed", "results": len(items), "expected_results": expected}
         if failures:
             result["cases"][case].update(first_difference=failures[0], rerun=rerun(args, manifest, case))
         print(f"{case}: {'FAIL' if failures else 'PASS'} ({len(items)} results)" + (f" — {failures[0]}" if failures else ""))
