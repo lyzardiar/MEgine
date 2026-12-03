@@ -55,3 +55,9 @@ P2D-10 Default／2 by 3 三窗口截图、错误折行、Scene 播控对 Scene �
 - 本次 HEAD `dfbe1271a2e3a899e12c475d9f874cfb674b788d`，主干 `cd2b29726c78b8cd12220a8e3cd565371df2d315`；`git diff --quiet b0d93dd HEAD -- . ':!docs'` 和 `git diff --quiet HEAD rewrite/v2 -- . ':!docs'` 均退出 0。上节候选及已完成的矩阵、双端证据仍适用，未重复构建或重复执行相同验收。
 - `CARGO_TARGET_DIR=G:/work/github/MEgine/target` 下重试 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short -- flipbook_project_fill_drop_reorder_and_recovery_are_atomic`。受管队列提示等待前置编译释放锁；超过八分钟未启动，手动中断，整个命令退出 1；未得到测试结果。同一脚本中后续 `particle_2d_inspector_narrow_rows_tab_and_play_lock` 未启动。应在队列恢复后按上述命令分别补跑两项。
 - 检查粒子历史材料和既有记录，尚未找到独立 Player 的 `LegacyMain` 历史帧；上节双端对照的历史 Player 基线限制不变。原始光标回执仍为 12/12 行可见，详见前文路径。
+
+## 最新主干核对与定向测试重试
+
+- 本轮 HEAD `92a1c2c20632e9b4a3da8acc8a73c2f04c65cb2e`，`rewrite/v2` 与 `origin/rewrite/v2` 均为 `db308b1800f9db75e022586c533b562dfaa7e9f9`；HEAD 与主干非 docs 差异为零。共享候选 `b0d93dd` 与 HEAD 的非 docs 差异仅为新增 `assets/audio-mixer-snapshots/` 音频夹具及 `scripts/*audio-mixer-snapshots.py` 两个脚本，无 Rust 源码、Cargo 锁文件或本单粒子验证输入变化。复用既有 x86_64 Windows Release 及上节矩阵／双端回执；独立 Player 历史基线限制不变。
+- 实际复核 Editor SHA-256 `d500d141117b309da31f37c58b650d1d94843df5d54f437d2952b8f01a36c646`，Player `f7d1e85f538091db0b6196ca698a9815c0a5dd1635a4d6e17da01d63dfba386b`，Cargo.lock `34de31af7b926dd102274163795a568b1c149a336f2e14c3c63cdfe7a51e5a88`，与候选记录一致。
+- 设置 `CARGO_TARGET_DIR=G:/work/github/MEgine/target`，执行 `cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=short -- flipbook_project_fill_drop_reorder_and_recovery_are_atomic`；输出受管队列等待前置编译释放锁，超过八分钟未启动，人工中断退出 1，没有测试判定。脚本内随后安排的 `particle_2d_inspector_narrow_rows_tab_and_play_lock` 未启动。两项均需队列恢复后以同一命令替换测试名分别补跑。
