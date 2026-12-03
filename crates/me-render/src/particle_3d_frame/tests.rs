@@ -70,3 +70,18 @@ fn viewport_count_uses_the_effective_orthographic_aspect() {
     let narrow = scene.frame_camera([32, 64], 4096).unwrap();
     assert_eq!(scene.particle_draws_3d.submitted_quads_for_frame(&narrow), 0);
 }
+
+#[test]
+fn particle_3d_production_and_preview_submission_limits() {
+    use me_vfx::{EmitterInput3D, ParticleBurst, ParticleSystem3D};
+    let config = ParticleSystem3D { max_particles: 4096, rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 65_536 }], ..Default::default() };
+    let camera = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 90.0, 1.0, 0.1, 20.0);
+    for (mut simulation, emitters, expected) in [(ParticleSimulation3D::new(1.0 / 60.0).unwrap(), 5, 16_384), (ParticleSimulation3D::new_preview(1.0 / 60.0).unwrap(), 1, 4_096)] {
+        simulation.sync_inputs((0..emitters).map(|key| EmitterInput3D { key, hierarchy_order: key as u32, hierarchy_active: true, config: &config, world_transform: Mat4::from_translation(Vec3::new(0.0, 0.0, -2.0)) }));
+        simulation.step();
+        let alive: usize = simulation.emitters().map(|emitter| emitter.stats.alive).sum();
+        let frame = ParticleDrawFrame3D::prepare_resolving(&simulation, ParticleSpritePolicy::Player, |_| unreachable!()).unwrap();
+        assert_eq!(alive, expected);
+        assert_eq!(frame.submitted_quads(&camera), expected);
+    }
+}
