@@ -142,6 +142,7 @@ pub(in crate::format) fn decode_bin_v50(payload: &[u8]) -> Result<SceneAsset, Sc
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d,
+            particle_system_3d: None,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle,
@@ -198,6 +199,6 @@ fn isometric_schema_migrates_v50_rectangular_grid_with_area_force() {
     assert_eq!(row.area_directional_force_2d, Some(force));
 
     let rewritten = encode_scene_bin(&migrated).unwrap();
-    assert!(rewritten.starts_with(b"MSCENE51"));
+    assert!(rewritten.starts_with(crate::format::binary::SCENE_BIN_MAGIC));
     assert_eq!(crate::format::binary::decode_scene_bin(&rewritten).unwrap(), migrated);
 }
