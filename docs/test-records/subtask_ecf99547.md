@@ -19,5 +19,5 @@
 
 - `git diff --cached --check`、架构检查和资产完整性检查均退出 `0`。
 - 首轮定向测试编译退出 `101`，v42 夹具测试缺少冻结刚体的 Serde 反序列化派生。已补上仅测试启用的派生。首轮日志 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format-initial.log`。
-- `cargo test --locked --offline -q -p me-scene --lib --message-format=short format::` 正在等待受管队列。原始日志保存在 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format.log`。
+- `cargo test --locked --offline -q -p me-scene --lib --message-format=short format::` 退出 `0`，198 通过、0 失败、96 按筛选条件跳过。包括 v44 冻结夹具、旧版本归档及新版 RON／Cook 共用二进制写入器的往返。原始日志 `tmp/docs-artifacts/rigidbody-2d-interpolation/subtask_ecf99547/scene-format.log`，SHA-256 为 `e5a42bbf2126b210cb3f5a8881d02c43ae45356e1c2ea01cdd6fcbce0fee7247`。
 - Inspector 键盘事务、实际 Cook 工程交给 Player 后的重开，以及 Editor／Player 显示序列在集成批次验证。本次冻结夹具聚焦归档迁移。
