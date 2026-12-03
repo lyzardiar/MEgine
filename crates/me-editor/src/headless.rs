@@ -1,4 +1,5 @@
 //! Headless screenshot capture (`--capture-editor`) and M3 full-loop performance verification (`--verify-m3`).
+//! Pass `--scene-perspective` to capture the Scene in perspective after applying `--select`.
 
 use crate::compositor::EditorCompositor;
 use crate::state::{CompKind, DockDragPreview, EditorState};
@@ -324,6 +325,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }
+    if args.iter().any(|a| a == "--scene-perspective") {
+        if editor_state.scene_is_2d { crate::control_actions::handle_unity_command("Scene2DBtn", &mut editor_state, &mut app, None); }
+        if editor_state.scene_is_iso { crate::control_actions::handle_unity_command("CamPreset_Iso", &mut editor_state, &mut app, None); }
+    }
     let mut use_editor_cam = false;
     if let (Some(p), Some(t)) = (arg_value(args, "--cam-pos"), arg_value(args, "--cam-target")) {
         let parse3 = |s: &str| -> Option<Vec3> {
