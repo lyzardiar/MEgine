@@ -67,6 +67,8 @@ Cargo 使用受管队列与主工作区共享 `target/`，运行使用 `--nograp
 
 四个冲突文件经 `rustfmt --edition 2024 --emit stdout --config skip_children=true` 解析，退出 0。`python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only` 退出 0，7 对资产、3 组网格、6 帧探针，夹具指纹同上。
 
+`cargo run -q -p me-editor -- --nographics --verify-sprite-part-swap-inspector tmp/docs-artifacts/task_62a650eb/author-final`（`3d08fed`）退出 101。编译发现 `me-render` 的共享部件分支残留已移除的局部变量 `uv`（E0425），未进入回放。日志 `tmp/docs-artifacts/task_62a650eb/author-final.log`，SHA-256 `4adc426d076e6cad43ee0e3acdb387656e259ebde3ffc93d05517083e12670eb`。补充修复按当前切片分辨率计算共享部件 UV，独立 Rig 继续使用带可选作者 UV 的 `local_uv`。修复后该文件 Rust 语法解析和 `git diff --check` 均退出 0。
+
 ## 冻结候选交接
 
 `task_3ea5fbda` 在合入 SHA 冻结同一套 Release 三程序，并运行 SW-01～05。`task_b8c3769e` 复用该候选的两档 Inspector 日志和离屏帧。驱动使用 Python 3.11+ 与 Pillow，将命令、退出码、二进制与夹具指纹、适配器与回放结果写到 `tmp/docs-artifacts/sprite-skinning-2d-swap/<runId>/report.json`。

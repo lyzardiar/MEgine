@@ -324,14 +324,18 @@ impl ExtractedSprite {
             id: joint.id, parent_id: joint.parent_id, pose, world_from_joint: model * matrix,
         }).collect();
         let mesh = &rig.asset.mesh;
-        let reference_size = if skin.shared.is_some() { texture.size() } else { mesh.reference_size_px };
+        let shared = skin.shared.is_some();
+        let reference_size = if shared { texture.size() } else { mesh.reference_size_px };
+        let reference = Vec2::from_array(reference_size.map(|v| v as f32));
         let vertices = mesh.vertices.iter().map(|vertex| {
-            let bind = sprite_skin_bind_position(texture, reference_size, Vec2::from_array(vertex.pos_px));
-            let bind = if skin.shared.is_some() { bind + bind_origin.extend(0.0) } else { bind };
+            let position = Vec2::from_array(vertex.pos_px);
+            let bind = sprite_skin_bind_position(texture, reference_size, position);
+            let bind = if shared { bind + bind_origin.extend(0.0) } else { bind };
             let deformed = vertex.influences.iter().filter(|weight| weight.weight > 0.0).map(|weight| {
                 matrices.palette[rig.joint_indices[&weight.joint_id]].transform_point3(bind) * weight.weight
             }).sum::<Vec3>();
-            SpriteSkinVertex2D { local_position: deformed * flip, world_position: model.transform_point3(deformed), uv_norm: if skin.shared.is_some() { uv.to_array() } else { vertex.local_uv(mesh.reference_size_px) } }
+            let uv_norm = if shared { (position / reference).to_array() } else { vertex.local_uv(reference_size) };
+            SpriteSkinVertex2D { local_position: deformed * flip, world_position: model.transform_point3(deformed), uv_norm }
         }).collect();
         Some(SpriteSkinEvaluation2D { rig: Arc::clone(rig), texture, vertices, joints })
     }
