@@ -61,3 +61,24 @@ python -B "$out/game-audit.py" $root
 两提交间的依赖清单、锁文件、遮罩夹具和 Canvas 校验脚本一致。MS-04 修复限于 Editor Scene。其余集成差异含 Android 适配器、共享 GPU 日志、GLES 全屏三角形的等价取点和粒子回放路径。MS-04 夹具关闭 Pixel Perfect。本轮的 116 帧 Editor Game 对比验证了相关行为。Player 沿用旧候选证据，70afc83 Player 未在本轮构建或运行。
 
 task_550ddb1f 使用 $out/handoff-task_550ddb1f.json 所指的同一冻结 Editor、两张 Scene 原帧和 Game 原帧索引。透视下直接选中遮罩本体的 Release 抓帧需补证。
+
+## 补验 · 复用 Release 候选及重跑定向测试
+
+复验开始时集成主干为 1ec40c5ac671f4a382fce4337f896220940ff491，结束核对推进至 64f1cde3b9083f72240e9759e9064bd6d65b021b，期间只新增 docs/test-records/task_eeebe6b2.md。1ec40c5 与冻结提交 70afc83 的差异为两份粒子 Inspector 测试的 folds 初始化及 docs/test-records/task_48ce7ef8.md。锁文件、目标配置、Release 源码与遮罩夹具一致，复用原候选并核对清单及二进制指纹。
+
+补验原始产物在 $root/task_b969dc6c/follow-up-1ec40c5，下面以 $follow 表示。使用原命令的同一夹具与审计逻辑。此轮夹具抽取直接运行 Python，只复制输入并生成清单。
+
+~~~powershell
+python -B "$follow/stage-ms04.py" $root
+& "$follow/replay.ps1" -Editor $editor -Root $root
+python -B "$follow/scene-audit.py" $root
+python -B "$follow/game-audit.py" $root
+cargo test --locked --offline -p me-editor --bin me-editor -q canvas_clip_gizmos::softness::tests
+& "$follow/camera-replay.ps1" -Editor $editor -Out $follow
+~~~
+
+- 夹具抽取、三条 Release 宿主命令和两条审计均退出 0。两张 Scene 原帧、Game 帧索引和夹具清单与首轮逐字节一致。Scene 正交差及 Game 的 116 帧最大 RGBA 通道差均为 0，透视三点 184／0／255，子按钮点击增量 1／0／1。宿主完整命令在 replay-exits.json，SHA-256 38497f05b7866c45d14a5daa2beb7f3d5720cc390999cf2f1a83aee1b58f1622。game-audit.json 的 SHA-256 为 484248a437f559f3a3b4113289c35b5d197825d2bf1fecfc8e9e75becec6c973。
+- 定向 Rust 测试在任务工作树 7ecd6a6 退出 0，4 通过、0 失败、305 过滤。此前阻塞 Rust 测试的两个 E0308 已修复。四项实测含 WorldSpace 透视下同时覆盖遮罩本体和无 RectTransform 后代的图例测试。mask-unit.log 的 SHA-256 为 528cc0f3caf1cf8bf0cad429de53858ebdf45ab76dbf5b5bfedf344f56cbf48d。
+- 追加在 Camera Canvas 根节点挂遮罩的候选抓帧。两条宿主命令均退出 0，但直接选择遮罩仍切换为正交。场景加载按 UiCanvas 的组件依赖补齐 RectTransform，进入 2D Rect Tool，另一张基准帧在选择非遮罩实体时保留透视。遮罩本体透视可由定向测试自动验证，冻结 Release 的本体透视原帧仍需可在选中后切回 3D 的离屏抓帧入口。camera-exits.json 保存实际复现命令和退出码。补充夹具 camera-canvas-mask.mscene.ron 的 SHA-256 为 4bd2f4bc231e6f3a91d6f77f77df274d383decc4edce45e08df974dc03848d77。失败形态原帧 camera-RectMask.png 的 SHA-256 为 386352b781f2150e6fa9173b7d9ebb3116a51a6bf4f42b864e0d1815905f0a3a。
+
+下游 task_550ddb1f 的补验交接清单为跟进目录下的 handoff-task_550ddb1f.json，SHA-256 为 9fc80185b54e387f239ce20afc82f22e53f5f2b78d00008719aa8be1a18eb888。
