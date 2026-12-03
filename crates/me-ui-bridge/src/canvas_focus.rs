@@ -218,8 +218,7 @@ pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool {
 
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
     let node = frame.node(entity)?;
-    let interactable = node.effective_group.effective_interactable && node.effective_group.effective_alpha > 0.0
-        && frame.control_interactable(world, entity) && !frame.is_scrollbar_part(world, entity);
+    let interactable = node.effective_group.effective_interactable && frame.control_interactable(world, entity) && !frame.is_scrollbar_part(world, entity);
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
     if let Some(panel) = modal_panel(frame, world)
         && !within_panel(world, entity, panel) { return None; }
