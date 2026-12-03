@@ -1,6 +1,6 @@
 # task_3bb5a493 QuickJS 脚本槽共享双端验收
 
-**验收未通过。** 指定 Release 候选的隔离 SP 回放和四个生产 Cook 包通过。原夹具触发版本标记断言，Canvas／2D 物理平台示例仍失败，MSCENE45 的同场景双端逐回调证据未齐。规格见 `docs/designs/script-slot-execution-priority.md` §4～5。本单只提交此记录。
+**验收未通过。** 指定 Release 候选的隔离 SP 回放和五个生产 Cook 包通过，含补验的真实 MSCENE45。原夹具触发版本标记断言，Canvas／2D 物理平台示例仍失败。Editor 已直接读开 MSCENE45，逐回调对账使用 Editor 的同场景旧 RON 基线。规格见 `docs/designs/script-slot-execution-priority.md` §4～5。本单只提交此记录。
 
 ## 冻结候选与输入
 
@@ -19,7 +19,7 @@
 | 用例 | 判定 |
 | --- | --- |
 | SP-01 | 两轮通过，涵盖零／一／多固定步、固定步先行、缺失固定回调。Rev1 的 72 个检查点、696 条回调与 Editor 对应记录一致。 |
-| SP-02 | 同值顺序、向量换序、实体键、i32 边界、缺字段 RON 与真实 MSCENE44 通过。MSCENE44 的 72 个检查点、696 条回调与对应 Editor 记录一致。MSCENE45 同场景双端矩阵缺证。 |
+| SP-02 | 同值顺序、向量换序、实体键、i32 边界、缺字段 RON 与真实 MSCENE44 通过。MSCENE44 的 72 个检查点、696 条回调与对应 Editor 记录一致。真实 MSCENE45 的读取及对账见补验。 |
 | SP-03 | 两轮禁用／重启用、始终禁用和 Stop 生命周期计数通过。 |
 | SP-04 | 隔离 Editor 作者事务、Play 锁定／Stop 和三张离屏图通过。生产作者包两轮固定步及帧更新均为 A/C/B/D，6 个检查点、58 条回调。快照派发及 Prefab 整槽覆盖有定向单测。 |
 | SP-05 | Editor 成功／语法失败／初始化失败／暂停恢复／Pending Stop 两轮通过。Rev2 生产包 66 个检查点、640 条回调与 Editor 对应顺序一致，A/C 为 Rev2，B/D/E 为 Rev1。 |
@@ -49,3 +49,12 @@
 ## SP-04 视觉交接
 
 `O/handoff-task_6b1c049a.json` SHA-256 `ae63ca31a22eab3dd32e5c212e730b8cdc6f9ccbbab5c0866fb0225db0db5757`，记录同一冻结 Editor、逐回调报告及 `R/inspector-200-edit.png`、`R/inspector-200-error.png`、`R/inspector-200-play.png` 的路径和指纹。已复核三张均为 200×500。供 `task_6b1c049a` 独立视觉走查。
+
+## 真实 MSCENE45 补验
+
+远端主干仍为 `a5c6ed55e2e0370061abe449b7e53792ed3868dd`。相对上轮记录提交 `b9a74ae`，非文档变化只有四处粒子离屏入口。锁文件、SP 与平台示例的夹具和入口未变。已有通过项、失败复现及 SP-04 交接沿用原回执，双端仍使用 `task_3291335a` 指定候选。以下 `S=E/supplement-mscene45`。
+
+1. 将 `assets/canvas-focus-navigation` 复制到 `S/writer-input`，以 `R/cooked-rev1` 内同一缺字段旧 RON 替换隔离副本的 `scenes/LegacyWake.mscene.ron`。从隔离目录运行 `G:/work/github/MEgine/tmp/shared-release-candidates/abeccee/me-editor.exe --nographics --verify-canvas-focus S/writer-output`。旧 Editor（SHA-256 `fd571744e54df668f24434a1ac9be9dea2ebba768b88ce866381a33a6ad08e5e`）产出 `LegacyWake-roundtrip.mscene.bin` 并通过档案回读断言，其后替换场景引发原焦点用例断言，进程退出 101（`S/legacy45-writer.log`）。档案实测魔数 `MSCENE45`，SHA-256 `f100cb949bd0c8c2d194b33ac5d257681acddc9e22ab0bcfe277e2952902d160`。
+2. 复制 `O/input-cooked-rev1` 到 `S/cook-input`，在 Cook 前以旧写入器档案替换 `Legacy.mscene.bin`。执行 `crew-build -- B/me-cli.exe build S/cook-input --target windows --out S/package`，退出 0。包内 Legacy 与旧写入器产物哈希一致。执行 `B/me-player.exe --nographics --project S/package --script-execution-priority-report S/player45`，退出 0。
+3. 从 `S/package` 运行 `B/me-editor.exe --nographics --mscene assets/script-execution-priority/scenes/Legacy.mscene.bin`，退出 0。项目启动入口 `B/me-editor.exe --nographics --project S/package --scene assets/script-execution-priority/scenes/Legacy.mscene.bin --hub-result S/editor45-startup.json` 退出 1，返回 `UnsupportedSceneForTarget`。现有 Editor SP 探针在 `headless_script_execution_priority.rs:33` 把 Legacy 二进制映射为旧 RON，现有逐回调报告基线的输入因此仍是 RON。
+4. `SP_QA_45=S python -B S/audit45.py` 退出 0。Player 含 72 个检查点、696 条回调，逐字段等于 Editor 对应记录。仅取实际运行 MSCENE45 的两轮，6 个检查点、58 条回调均一致。 `S/comparison45.json` SHA-256 `c59a9efeca1ada37fc97bb0892aab00cb0062e58a50846b1654241c220bc0e7c`。 `S/player45/player.jsonl` SHA-256 `0bf65bbcfaab9f983d65da96f4a3d73a1481b2609a7265708a17f2df8661e60e`。 `S/package/build-manifest.ron` SHA-256 `ac2f70e3a56a3908eacf38b2d0d53e9bfcd1a46ee8c1f24394f976fe15a7a278`。
