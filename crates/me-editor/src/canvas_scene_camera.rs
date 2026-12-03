@@ -44,6 +44,10 @@ impl CameraCanvasPlane {
         self.project_world(self.world_from_plane.transform_point3(Vec2::from_array(point).extend(0.0)))
     }
 
+    pub(crate) fn render_projection(self) -> (Mat4, [f32; 4]) {
+        (self.scene_camera.target_view_proj() * self.world_from_plane, self.scene_camera.target_clip())
+    }
+
     fn project_world(self, point: Vec3) -> Option<Vec2> {
         let ndc = project(self.scene_camera, point)?;
         Some(window_from_ndc(self.source_slot, ndc))
@@ -94,7 +98,7 @@ pub(crate) fn append(runtime: &CanvasRuntime, world: &World, resources: &mut Can
     let frame = runtime.frame();
     let planes: std::collections::HashMap<_, _> = frame.roots.iter().filter_map(|root| {
         let plane = CameraCanvasPlane::new(world, frame, root)?;
-        Some((root.entity, (plane.scene_camera.target_view_proj() * plane.world_from_plane, plane.scene_camera.target_clip())))
+        Some((root.entity, plane.render_projection()))
     }).collect();
     runtime.append_scene_camera_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, |root| planes.get(&root.entity).copied(), out);
 }
