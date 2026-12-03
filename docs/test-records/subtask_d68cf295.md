@@ -18,8 +18,7 @@
 
 | 命令 | 范围 | 结果 |
 | --- | --- | --- |
-| `cargo check -q -p me-ui-bridge --message-format=short` | 快照发布及依赖类型检查 | 已入共享构建队列，待回执 |
-| `cargo test -q -p me-ui -p me-ui-bridge --lib source_alpha` | AH-02 采样真值、反转绘制绑定滤波、图集回退、版本及失效恢复、Sliced 与 Tiled 钳制 | 已入共享构建队列，待回执 |
+| `cargo test -q -p me-ui -p me-ui-bridge --lib source_alpha` | AH-02 采样真值、反转绘制绑定滤波、图集回退、版本及失效恢复、Sliced 与 Tiled 钳制 | 首轮编译退出 101。修复快照发布中的 `E0308`。首轮还读到了共享增量缓存中缺少新增接口的 `me-render`、`me-ui`，已排队在同一受管席位刷新相关源码时间戳并重跑。 |
 | `git diff --check` | 补丁空白检查 | 通过，退出码 0 |
 
 测试使用无窗口 GPU，夹具生成在 `tmp/docs-artifacts/subtask_d68cf295/`，用例退出时清理。绘制滤波反转通过测试夹具直接覆写绘制绑定复现。双端端到端输入回放及完整既有遮罩回归留待集成批次。

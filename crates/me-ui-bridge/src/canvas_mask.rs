@@ -127,7 +127,8 @@ impl CanvasMaskAssets {
         }
         let image_alpha = alpha_references.into_iter().map(|reference| {
             let sample = match (&refresh_error, &mut *assets) {
-                (Some(error), _) | (_, Err(error)) => Err(CanvasImageAlphaUnavailable::AssetIndex(error.clone())),
+                (Some(error), _) => Err(CanvasImageAlphaUnavailable::AssetIndex(error.clone())),
+                (_, Err(error)) => Err(CanvasImageAlphaUnavailable::AssetIndex(error.clone())),
                 (_, Ok(assets)) => assets.resolve_with_source_alpha(renderer, &reference).map_err(CanvasImageAlphaUnavailable::Resolve)
                     .and_then(|loaded| {
                         let old = current.and_then(|current| current.image_alpha.get(&reference)).and_then(|sample| sample.as_ref().ok());
