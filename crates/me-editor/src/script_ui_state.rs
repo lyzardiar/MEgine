@@ -18,9 +18,15 @@ pub(crate) struct FieldTarget {
 }
 
 pub(crate) struct Draft {
-    pub target: FieldTarget,
+    pub target: DraftTarget,
     pub text: String,
     pub replace: bool,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) enum DraftTarget {
+    Field(FieldTarget),
+    ExecutionPriority(Entity, u32),
 }
 
 pub(crate) struct Preview {
@@ -52,6 +58,7 @@ pub(crate) struct ScriptUiState {
     pub folded_slots: HashSet<SlotKey>,
     pub orphans: HashMap<SlotKey, bool>,
     pub draft: Option<Draft>,
+    pub priority_error: Option<SlotKey>,
     pub preview: Option<Preview>,
     pub popup: Option<Popup>,
     pub context: Option<SlotKey>,

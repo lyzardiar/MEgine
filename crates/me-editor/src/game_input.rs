@@ -275,6 +275,7 @@ impl EditorState {
             self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
         }
         for issue in diagnostics { self.log_canvas_diagnostic(issue); }
+        me_ui_bridge::canvas_alpha_hit_replay::AlphaDiagnostics::record(&mut app.world, &controls);
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
         }

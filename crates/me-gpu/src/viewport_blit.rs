@@ -97,6 +97,11 @@ impl ViewportBlitRenderer {
         Self::with_filter(gpu, target_format, wgpu::FilterMode::Nearest)
     }
 
+    pub fn with_separate_uniform(&self, gpu: &GpuDevice) -> Self {
+        Self { pipeline: self.pipeline.clone(), bgl: self.bgl.clone(), uniform_buf: Self::uniform_buffer(gpu),
+            sampler: self.sampler.clone(), min_extent: self.min_extent }
+    }
+
     fn with_filter(gpu: &GpuDevice, target_format: wgpu::TextureFormat, filter: wgpu::FilterMode) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-gpu-viewport-blit-wgsl"),
@@ -167,12 +172,6 @@ impl ViewportBlitRenderer {
             cache: None,
         });
 
-        let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-viewport-blit-uniforms"),
-            size: std::mem::size_of::<BlitUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-gpu-viewport-blit-sampler"),
             mag_filter: filter,
@@ -182,10 +181,19 @@ impl ViewportBlitRenderer {
         Self {
             pipeline,
             bgl,
-            uniform_buf,
+            uniform_buf: Self::uniform_buffer(gpu),
             sampler,
             min_extent: if filter == wgpu::FilterMode::Nearest { 1.0 } else { 2.0 },
         }
+    }
+
+    fn uniform_buffer(gpu: &GpuDevice) -> wgpu::Buffer {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-viewport-blit-uniforms"),
+            size: std::mem::size_of::<BlitUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     pub fn blit(

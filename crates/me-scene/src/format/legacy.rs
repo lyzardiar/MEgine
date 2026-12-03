@@ -81,6 +81,24 @@ mod v43;
 pub(super) use v43::decode_bin_v43;
 mod v44;
 pub(super) use v44::decode_bin_v44;
+mod v45;
+pub(super) use v45::decode_bin_v45;
+mod v46;
+pub(super) use v46::decode_bin_v46;
+
+#[cfg(test)]
+fn assert_priority_migration(bytes: &[u8]) -> SceneAsset {
+    let scene = super::decode_scene_bin(bytes).unwrap();
+    let row = &scene.entities[0];
+    let expected: Vec<_> = v11::priority_fixture_slots().into_iter().map(Into::into).collect();
+    assert_eq!(row.scripts, expected);
+    assert_eq!(row.scripts_next_slot_id, Some(51));
+    assert!(row.scripts.iter().all(|slot| slot.execution_priority == 0));
+    let encoded = super::encode_scene_bin(&scene).unwrap();
+    assert!(encoded.starts_with(super::SCENE_BIN_MAGIC));
+    assert_eq!(super::decode_scene_bin(&encoded).unwrap(), scene);
+    scene
+}
 
 #[derive(Archive, Deserialize, Serialize)]
 struct CameraV2 {

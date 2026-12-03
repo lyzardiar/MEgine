@@ -1,5 +1,7 @@
 //! Frozen text through MSCENE33 and branch-specific layouts through MSCENE36.
 
+use super::v22::ImageV22;
+use super::v11::SlotV11;
 use super::v14::particle_v23::{ParticleCollisionV31, ParticleV23};
 use super::v25::SpriteV25;
 use super::v6::{ColliderV6, RigidBodyV6};
@@ -164,7 +166,7 @@ struct EntityV34<T, P, L, C, S, M> {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<T>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -181,7 +183,7 @@ struct EntityV34<T, P, L, C, S, M> {
     ui_scroll_rect: Option<SerializedScrollRect>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
-    scripts: Vec<ScriptSlot>,
+    scripts: Vec<SlotV11>,
     /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
@@ -320,7 +322,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text.map(Into::into),
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -338,7 +340,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
             ui_input_field: row.ui_input_field,
             ui_navigation: row.ui_navigation,
-            scripts: row.scripts,
+            scripts: row.scripts.into_iter().map(Into::into).collect(),
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,

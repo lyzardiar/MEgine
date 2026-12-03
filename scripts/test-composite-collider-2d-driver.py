@@ -252,6 +252,35 @@ def player_archive(directory, sources, corrupt=False):
     write(directory / "player-archive-receipt.json", {"schema_version": 1, "host": "player", "exit_code": 0, "cases": cases})
 
 
+def editor_scene(directory, binary, tamper=False):
+    scene = directory / "scene"
+    assets = scene / "project" / "assets"
+    assets.mkdir(parents=True)
+    fixtures, cases = {}, []
+    for id_, labels in DRIVER.SCENE_FRAMES.items():
+        narrow = id_ == "CO-06.fallback"
+        size = [880, 640] if narrow else [1280, 720]
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", *size)
+        frames = []
+        for label in sorted(labels):
+            fixture = "co06-fallback" if label.startswith("co06-") else label.removesuffix("-zoom-gray")
+            if fixture in {"co05-separated", "co05-point-touch"}:
+                fixture = "co05-islands"
+            path = assets / f"{fixture}.mscene.ron"
+            path.write_text(fixture, encoding="utf-8")
+            fixtures[fixture] = {"path": path.relative_to(scene).as_posix(), "sha256": DRIVER.fingerprint(path)}
+            image = scene / f"{label}.png"
+            image.write_bytes(png)
+            frames.append({"id": label, "fixture": fixture, "passed": True, "frame": image.relative_to(directory).as_posix(), "viewport": size,
+                           "grayscale": label.endswith("-zoom-gray"), "inspector_rect": [0, 0, 200 if narrow else 320, 560],
+                           "frame_sha256": DRIVER.fingerprint(image)})
+            if tamper and label == "co06-recovered":
+                image.write_bytes(png + b"tampered")
+        cases.append({"id": id_, "passed": True, "error": None, "frames": frames})
+    write(directory / "editor-scene-receipt.json", receipt(cases, host="editor", debug_assertions=False, capture=True, setup_error=None,
+          executable={"path": str(binary), "sha256": DRIVER.fingerprint(binary)}, fixture_sha256=fixtures))
+
+
 class Acceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -279,6 +308,7 @@ class Acceptance(unittest.TestCase):
                 if host == "editor":
                     self.assertEqual(options, ["--composite-collider-capture"])
                     editor_author(directory, binary)
+                    editor_scene(directory, binary, scenario == "scene-frame-bytes")
                 else:
                     self.assertEqual(launched, ["editor", "player"])
                     self.assertEqual([options[0], options[2]], ["--composite-collider-saved-ron", "--composite-collider-saved-bin"])
@@ -332,8 +362,14 @@ class Acceptance(unittest.TestCase):
         code, report = self.cli()
         self.assertEqual(code, 0, report.get("checks"))
         self.assertEqual(len(report["checks"]["runtime_parity"]["cases"]), 6)
+        self.assertEqual(report["checks"]["editor_scene"]["frames"], 22)
         self.assertEqual(len(report["artifacts"]["editor/project/assets/author.mscene.ron"]), 64)
         self.assertEqual(report["artifacts"]["editor/project/assets/author.mscene.ron"], report["artifacts"]["player/archive-project/assets/author-saved.mscene.ron"])
+
+    def test_rejects_mismatched_scene_frame_bytes(self):
+        code, report = self.cli("scene-frame-bytes")
+        self.assertEqual(code, 1)
+        self.assertIn("co06-recovered: original PNG SHA-256", report["checks"]["editor_scene"]["error"])
 
     def test_runtime_layouts_project_to_equal_stable_observations(self):
         flat = sample("co01-seam", "slide", 1, members=[member(101)])

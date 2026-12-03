@@ -1,0 +1,41 @@
+{
+  "ThresholdDuringPress": [
+    {"step": 1, "op": "press", "window_xy": [53.0, 57.0]},
+    {"step": 2, "op": "set_threshold", "entity": "Top", "value": 0.5058823529411764, "window_xy": [53.0, 57.0]},
+    {"step": 3, "op": "release", "window_xy": [53.0, 57.0]},
+    {"step": 4, "op": "press", "window_xy": [53.0, 57.0]},
+    {"step": 5, "op": "release", "window_xy": [53.0, 57.0]}
+  ],
+  "TransparentDuringPress": [
+    {"step": 1, "op": "press", "window_xy": [173.0, 57.0]},
+    {"step": 2, "op": "set_binding", "entity": "Top", "source": "assets/textures/LoosePoint.png", "slice_id": 2, "window_xy": [173.0, 57.0]},
+    {"step": 3, "op": "release", "window_xy": [173.0, 57.0]},
+    {"step": 4, "op": "press", "window_xy": [173.0, 57.0]},
+    {"step": 5, "op": "release", "window_xy": [173.0, 57.0]}
+  ],
+  "InvalidDuringPress": [
+    {"step": 1, "op": "press", "window_xy": [293.0, 57.0]},
+    {"step": 2, "op": "set_binding", "entity": "Top", "source": null, "slice_id": 0, "window_xy": [293.0, 57.0]},
+    {"step": 3, "op": "release", "window_xy": [293.0, 57.0]},
+    {"step": 4, "op": "press", "window_xy": [293.0, 57.0]},
+    {"step": 5, "op": "release", "window_xy": [293.0, 57.0]}
+  ],
+  "RestoreBeforeRelease": [
+    {"step": 1, "op": "press", "window_xy": [413.0, 57.0]},
+    {"step": 2, "op": "set_threshold", "entity": "Top", "value": 0.5058823529411764, "window_xy": [413.0, 57.0]},
+    {"step": 3, "op": "set_threshold", "entity": "Top", "value": 0.5019607843137255, "window_xy": [413.0, 57.0]},
+    {"step": 4, "op": "release", "window_xy": [413.0, 57.0]}
+  ],
+  "ScrollTakeover": [
+    {"step": 1, "op": "press", "window_xy": [533.0, 67.0]},
+    {"step": 2, "op": "move", "window_xy": [523.0, 56.0]},
+    {"step": 3, "op": "set_threshold", "entity": "Top", "value": 0.5058823529411764, "window_xy": [523.0, 56.0]},
+    {"step": 4, "op": "move", "window_xy": [523.0, 44.0]},
+    {"step": 5, "op": "release", "window_xy": [523.0, 44.0]}
+  ],
+  "InvalidAncestor": [
+    {"step": 1, "op": "press", "window_xy": [653.0, 57.0]},
+    {"step": 2, "op": "set_binding", "entity": "Mask", "source": null, "slice_id": 0, "window_xy": [653.0, 57.0]},
+    {"step": 3, "op": "release", "window_xy": [653.0, 57.0]}
+  ]
+}

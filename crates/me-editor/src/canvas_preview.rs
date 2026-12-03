@@ -123,6 +123,16 @@ impl CanvasPreview {
         self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.sprite
     }
 
+    pub(crate) fn set_replay_atlas_draw_filter(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference,
+        filter: me_asset::SpriteFilterMode) -> Result<me_gpu::QuadFilter, String>
+    {
+        let assets = self.assets.as_mut().ok_or("Editor Canvas Sprite assets are unpublished")?.as_mut().map_err(|error| error.clone())?;
+        assets.set_atlas_draw_filter(reference, filter)?;
+        if let Some(paths) = self.textures.get_mut(&(reference.guid, reference.slice_id)) { paths.remove(&reference.path); }
+        self.sync_sprite(state, renderer, reference.clone(), false);
+        self.resolved_sprite(reference).map(|sprite| sprite.texture.filter).ok_or("Editor Canvas draw binding is unavailable".into())
+    }
+
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
         self.canvas_primitives.get(&view_id).map_or(&[], Vec::as_slice)
     }

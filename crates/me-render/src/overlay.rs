@@ -13,6 +13,9 @@ use me_base::{Mat4, Quat, Vec3};
 use me_gpu::{wgpu, GpuDevice};
 use std::f32::consts::TAU;
 
+#[path = "overlay_lod_reference.rs"]
+mod lod_reference;
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct OverlayUniforms {
@@ -297,9 +300,6 @@ impl EditorOverlayRenderer {
         if depth_view.is_some() { physics::emit(&desc.physics_outlines, &mut lines, true, self.max_line_verts * 3 / 4); }
         let depth_line_count = lines.len();
 
-        if let Some(reference) = desc.lod_reference { emit_lod_reference(&mut lines, reference); }
-        let lod_line_end = lines.len();
-
         // 2. Always-visible helpers: subtle occluded selection ghost, lights, camera frustum, and
         //    true Unity solid 3D Transform Gizmos.
         if desc.show_gizmos {
@@ -339,6 +339,8 @@ impl EditorOverlayRenderer {
             }
         }
 
+        let gizmo_solid_end = solids.len().min(self.max_solid_verts);
+        if let Some(reference) = desc.lod_reference { lod_reference::emit(&mut solids, reference); }
         if !desc.show_grid && lines.is_empty() && solids.is_empty() {
             return;
         }
@@ -439,19 +441,18 @@ impl EditorOverlayRenderer {
                 pass.set_pipeline(&self.top_line_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.line_vb.slice(..));
-                let lod_line_end = lod_line_end.min(total_lines);
-                if lod_line_end > depth_line_count {
-                    stopped = overlay_draw(&mut debug, &mut pass, &self.top_line_pipeline, "LODGroup reference sphere", (depth_line_count as u32, lod_line_end as u32));
-                }
-                if !stopped && total_lines > lod_line_end {
-                    stopped = overlay_draw(&mut debug, &mut pass, &self.top_line_pipeline, "gizmo lines", (lod_line_end as u32, total_lines as u32));
-                }
+                stopped = overlay_draw(&mut debug, &mut pass, &self.top_line_pipeline, "gizmo lines", (depth_line_count as u32, total_lines as u32));
             }
             if !stopped && total_solids > 0 {
                 pass.set_pipeline(&self.solid_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
                 pass.set_vertex_buffer(0, self.solid_vb.slice(..));
-                overlay_draw(&mut debug, &mut pass, &self.solid_pipeline, "solid gizmos", (0, total_solids as u32));
+                if gizmo_solid_end > 0 {
+                    stopped = overlay_draw(&mut debug, &mut pass, &self.solid_pipeline, "solid gizmos", (0, gizmo_solid_end as u32));
+                }
+                if !stopped && total_solids > gizmo_solid_end {
+                    overlay_draw(&mut debug, &mut pass, &self.solid_pipeline, "LODGroup reference sphere", (gizmo_solid_end as u32, total_solids as u32));
+                }
             }
             close_pass(pass, info.as_ref());
             if let (Some(capture), Some(info)) = (debug.as_deref_mut(), info) {
@@ -476,29 +477,6 @@ fn overlay_draw(
 fn push_line(v: &mut Vec<LineVertex>, a: Vec3, b: Vec3, c: [f32; 4]) {
     v.push(LineVertex { pos: a.to_array(), color: c });
     v.push(LineVertex { pos: b.to_array(), color: c });
-}
-
-fn emit_lod_reference(lines: &mut Vec<LineVertex>, reference: LodReferenceOverlay) {
-    let LodReferenceOverlay { sphere, camera } = reference;
-    let center = Vec3::from_array(sphere.center.map(|component| component as f32));
-    let radius = (sphere.diameter * 0.5) as f32;
-    if !(center.abs().max_element() + radius).is_finite() || radius <= 0.0 { return; }
-    let color = [0.39, 0.83, 0.97, 0.95];
-    for (u, v) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
-        emit_circle(lines, center, u, v, radius, 64, color);
-    }
-    let clip = camera.view_proj * center.extend(1.0);
-    let [_, _, w, h] = camera.projection_rect;
-    if clip.is_finite() && clip.w > 0.0 && clip.z >= 0.0 && clip.z <= clip.w && w > 0 && h > 0 {
-        // Unproject a 5 px offset on each axis so the center remains legible when zooming.
-        for offset in [me_base::Vec4::X * (10.0 / w as f32), me_base::Vec4::Y * (10.0 / h as f32)] {
-            let a = camera.inv_view_proj * (clip - offset * clip.w);
-            let b = camera.inv_view_proj * (clip + offset * clip.w);
-            if a.is_finite() && b.is_finite() && a.w != 0.0 && b.w != 0.0 {
-                push_line(lines, a.truncate() / a.w, b.truncate() / b.w, color);
-            }
-        }
-    }
 }
 
 fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v: Vec3, r: f32, segs: usize, col: [f32; 4]) {

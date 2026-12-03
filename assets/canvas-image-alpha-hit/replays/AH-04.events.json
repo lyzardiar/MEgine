@@ -1,0 +1,32 @@
+{
+  "TiledPoint": [
+    {"step": 1, "op": "press", "window_xy": [749.5, 34.5]},
+    {"step": 2, "op": "release", "window_xy": [749.5, 34.5]},
+    {"step": 3, "op": "press", "window_xy": [750.5, 34.5]},
+    {"step": 4, "op": "release", "window_xy": [750.5, 34.5]},
+    {"step": 5, "op": "press", "window_xy": [751.5, 34.5]},
+    {"step": 6, "op": "release", "window_xy": [751.5, 34.5]},
+    {"step": 7, "op": "press", "window_xy": [752.0, 34.5]},
+    {"step": 8, "op": "release", "window_xy": [752.0, 34.5]},
+    {"step": 9, "op": "press", "window_xy": [753.5, 34.5]},
+    {"step": 10, "op": "release", "window_xy": [753.5, 34.5]},
+    {"step": 11, "op": "press", "window_xy": [755.5, 34.5]},
+    {"step": 12, "op": "release", "window_xy": [755.5, 34.5]},
+    {"step": 13, "op": "press", "window_xy": [756.25, 34.5]},
+    {"step": 14, "op": "release", "window_xy": [756.25, 34.5]}
+  ],
+  "TiledBilinear": [
+    {"step": 1, "op": "press", "window_xy": [871.875, 34.5]},
+    {"step": 2, "op": "release", "window_xy": [871.875, 34.5]},
+    {"step": 3, "op": "press", "window_xy": [876.375, 34.5]},
+    {"step": 4, "op": "release", "window_xy": [876.375, 34.5]}
+  ],
+  "TiledOverflow": [
+    {"step": 1, "op": "press", "window_xy": [738.0, 604.0]},
+    {"step": 2, "op": "release", "window_xy": [738.0, 604.0]},
+    {"step": 3, "op": "press", "window_xy": [804.0, 604.0]},
+    {"step": 4, "op": "release", "window_xy": [804.0, 604.0]},
+    {"step": 5, "op": "press", "window_xy": [870.0, 604.0]},
+    {"step": 6, "op": "release", "window_xy": [870.0, 604.0]}
+  ]
+}

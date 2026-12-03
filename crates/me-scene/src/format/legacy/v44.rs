@@ -1,10 +1,13 @@
-//! Exact MSCENE44 writer layout before 2D rigid body interpolation.
+//! Exact MSCENE44 writer layout before slot execution priority and 2D rigid body interpolation.
 
-use super::super::*;
+use super::v22::ImageV22;
+use super::v11::SlotV11;
 use super::v6::RigidBodyV6;
+use super::super::*;
 use rkyv::{Archive, Deserialize, rancor::Error};
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(Default, rkyv::Serialize))]
 struct EntityV44 {
     stable_id: u64,
     name: String,
@@ -25,7 +28,7 @@ struct EntityV44 {
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -43,7 +46,7 @@ struct EntityV44 {
     ui_scrollbar: Option<crate::SerializedUiScrollbar>,
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
-    scripts: Vec<ScriptSlot>,
+    scripts: Vec<SlotV11>,
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -80,6 +83,7 @@ struct EntityV44 {
 }
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
 struct SceneV44 {
     schema_version: u32,
     name: String,
@@ -103,13 +107,13 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
                 rotation: row.rotation, scale: row.scale, mesh: row.mesh,
                 camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
                 sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
-                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image, ui_text: row.ui_text,
+                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button,
                 rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
                 grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d,
                 ui_scroll_rect: row.ui_scroll_rect, ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation,
-                scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
+                scripts: row.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
                 shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter,
                 ui_slider: row.ui_slider, ui_toggle: row.ui_toggle, ui_toggle_group: row.ui_toggle_group,
                 ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d,
@@ -121,7 +125,19 @@ pub(in crate::format) fn decode_bin_v44(payload: &[u8]) -> Result<SceneAsset, Sc
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
-                lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
+                lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d,
+                composite_member_2d: row.composite_member_2d,
         }).collect(),
     })
+}
+
+#[test]
+fn script_priority_migrates_v44_slots() {
+    let row = EntityV44 { stable_id: 501, name: "Previous slots".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
+        scripts: super::v11::priority_fixture_slots(), scripts_next_slot_id: Some(51), ..Default::default() };
+    let scene = SceneV44 { schema_version: 44, name: "V44 slots".into(), physics_2d: Default::default(),
+        physics_3d: Default::default(), entities: vec![row] };
+    let mut bytes = b"MSCENE44".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<Error>(&scene).unwrap());
+    super::assert_priority_migration(&bytes);
 }

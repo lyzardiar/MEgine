@@ -107,7 +107,8 @@ fn members(app: &App, root: Entity) -> Vec<Entity> {
 
 fn overrides(app: &App, entity: Entity) -> Vec<&str> {
     let Some(node) = linked(app, entity) else { return Vec::new(); };
-    node.overridden_fields.iter().map(String::as_str).filter(|key| entity != node.instance_root || !me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(key)).collect()
+    node.overridden_fields.iter().map(String::as_str).filter(|key| !me_scene::prefab_diff::is_script_slot_identity_marker(key))
+        .filter(|key| entity != node.instance_root || !me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(key)).collect()
 }
 
 fn count(app: &App, root: Entity) -> usize {
@@ -398,6 +399,11 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
             nodes.extend(node.children.iter().rev());
         }
         crate::inspector_standard_control_actions::order_scrollbar_header(&mut order, String::as_str);
+        use crate::inspector_image_fill_actions::alpha::{NUMBER, REVERT};
+        if let (Some(number), Some(revert)) = (order.iter().position(|id| id == NUMBER), order.iter().position(|id| id == REVERT)) && revert < number {
+            let revert = order.remove(revert);
+            order.insert(number, revert);
+        }
         if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
             let id = order.remove(index);
             if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }

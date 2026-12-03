@@ -31,7 +31,14 @@ pub(super) fn row(world: &World, ids: &HashMap<Entity, u64>, label: &str, varian
     let triggers: Vec<_> = sample.events.triggers.iter().map(|event| json!({
         "kind": format!("{:?}", event.kind), "sensor": id(event.sensor), "other": id(event.other)
     })).collect();
-    let physics = world.resource::<PhysicsWorld2D>();
+    let (groups, members) = publication(world, world.resource::<PhysicsWorld2D>(), ids, groups);
+    json!({"label": label, "variant": variant, "fixed_step": sample.fixed_step, "fixed_dt": sample.fixed_dt,
+        "rays": ray_samples, "points": point_samples, "bodies": body_samples, "contacts": contacts,
+        "events": {"collisions": collisions, "triggers": triggers}, "groups": groups, "members": members, "observations": {}})
+}
+
+pub(crate) fn publication(world: &World, physics: &PhysicsWorld2D, ids: &HashMap<Entity, u64>, groups: &[Entity]) -> (Vec<Value>, Vec<Value>) {
+    let id = |entity| ids.get(&entity).copied();
     let groups: Vec<_> = groups.iter().map(|&group| {
         let snapshot = physics.composite_snapshot(group);
         json!({"stable_id": id(group), "publication": physics.composite_publication(), "generation": snapshot.map(|state| state.generation),
@@ -59,9 +66,7 @@ pub(super) fn row(world: &World, ids: &HashMap<Entity, u64>, label: &str, varian
         json!({"stable_id": id(entity), "binding": binding, "status": state, "group_stable_id": group, "issue": reason,
             "independent_registered": physics.independent_collider_2d(entity).is_some()})
     }).collect();
-    json!({"label": label, "variant": variant, "fixed_step": sample.fixed_step, "fixed_dt": sample.fixed_dt,
-        "rays": ray_samples, "points": point_samples, "bodies": body_samples, "contacts": contacts,
-        "events": {"collisions": collisions, "triggers": triggers}, "groups": groups, "members": members, "observations": {}})
+    (groups, members)
 }
 
 fn issue(issue: CompositeIssue2D) -> Value {

@@ -1,7 +1,7 @@
-//! Route RV-02, RV-03 and RV-06 through Editor commands and inputs.
+//! Route RuleTile variant authoring and atlas changes through a live Editor session.
 
 use super::{observations::*, *};
-use crate::state::OpenMenu;
+use crate::{state::OpenMenu, theme_ext::pk};
 use me_asset::{AssetMeta, ImporterKind, RuleTileAsset, RuleTileOverrideSprite, RuleTileVariantAsset, SpriteKey, TileCollision::{None as Empty, SolidCell}};
 use me_ecs::tilemap::CellCoord;
 
@@ -12,12 +12,15 @@ const CONFIRM: &str = "RuleTileVariantConfirmBaseBtn";
 const CHOOSE10: &str = "RuleTileVariantChooseSprite_10";
 const CHOOSE_DEFAULT: &str = "RuleTileVariantChooseSprite_Default";
 const CLEAR10: &str = "RuleTileVariantClearOverride_10";
+const PREVIEW10: &str = "RuleTileVariantPreview_10";
 const CLEAR_DEFAULT: &str = "RuleTileVariantClearOverride_Default";
 const LOCATE10: &str = "RuleTileVariantLocateSprite_10";
 const LOCATE_DEFAULT: &str = "RuleTileVariantLocateSprite_Default";
 const LOCATE_BASE: &str = "RuleTileVariantLocateBaseBtn";
 const CREATE_BASE: &str = "RuleTileCreateVariantBasePick";
 const MOVED_BASE: &str = "assets/Tiles/A-moved.ruletile.ron";
+pub(super) const ATLAS: &str = "assets/Atlases/VariantSwatches.spriteatlas.ron";
+const ORANGE_ATLAS: &str = "assets/Atlases/VariantSwatchesOrange.spriteatlas.ron";
 
 const INITIAL: [Expect; 5] = [
     ([-1, 0], Some(10), BLUE, SolidCell), ([0, 0], Some(10), ORANGE, SolidCell),
@@ -116,16 +119,47 @@ impl Replay {
     }
 
     pub(super) fn palette_seam(&mut self) -> VerifyResult {
+        let layer = self.driver.entity_layer();
+        let mut map = self.driver.editor.app.world.get_mut::<me_ecs::tilemap::Tilemap>(layer).ok_or("missing seam Tilemap")?;
+        let control = map.tile_at(CellCoord::new(32, 0)).ok_or("missing distant control seed")?.clone();
+        assert!(map.set_tile(CellCoord::new(33, 0), Some(control))?, "missing new distant collision control");
+        self.steps.push(json!({"checkpoint":"distant-collision-control","seed":[32,0],"added":[33,0]}));
         let before_img = self.frame("initial", &INITIAL, false)?;
+        let physical_initial = self.physics_frame().clone();
+        assert_eq!(physical_initial.cell([32, 0]), Some((true, true)), "distant control must have live collision");
         let v = self.guid(VARIANT, ImporterKind::RuleTileVariant)?;
         let v2 = self.guid(V2, ImporterKind::RuleTileVariant)?;
         self.driver.palette_target();
-        self.palette_search("V2");
+        self.palette_search("V");
         self.click(&format!("TilePaletteTile_{v2}"));
         let brush = self.driver.editor.state.tile_brush.tile().expect("selected Palette brush");
         assert_eq!((brush.tile_guid, brush.tile_path.as_str()), (v2, V2));
         self.click("TilePalettePaint");
-        self.frame("palette-ready", &INITIAL, false)?;
+        let sheet = self.guid(SHEET, ImporterKind::Sprite)?;
+        self.frame_with_editor("palette-ready", &INITIAL, true, |replay, tree, image| {
+            let state = &replay.driver.editor.state;
+            let selected = state.tile_palette.selected_tile(state).expect("Tile Palette has no selection");
+            assert_eq!((selected.tile_guid, selected.tile_path.as_str()), (v2, V2));
+            assert_eq!(state.tile_brush.tile().map(|tile| tile.tile_guid), Some(v2));
+            let id = format!("TilePaletteTile_{v2}");
+            let icon = replay.thumbnail_sample(tree, image, &format!("{id}::thumbnail"), SpriteKey { guid: sheet, slice_id: 7 }, RED);
+            let row_sample = |id: &str, expected_fill| {
+                let (row, clip, button) = super::input::geometry(tree, id);
+                let fill = tree.iter().find(|(_, node)| node.name == id).unwrap().1.style.fill_color;
+                assert!(button && fill == expected_fill, "wrong Palette selection fill for {id}");
+                let point = [(row.x + row.width - 6.0).floor() as u32, (row.y + row.height - 4.0).floor() as u32];
+                assert!(clip.contains(point[0] as f32 + 0.5, point[1] as f32 + 0.5), "{id} fill sample is clipped");
+                (point, pixel(image, point))
+            };
+            let (highlight_point, highlight) = row_sample(&id, pk::SEL);
+            let reference_id = format!("TilePaletteTile_{v}");
+            let (reference_point, reference) = row_sample(&reference_id, pk::INPUT);
+            replay.steps.push(json!({"checkpoint":"palette-default-icon", "editor_png":"palette-ready-editor.png", "selected_guid":selected.tile_guid.to_string(),
+                "control":id, "thumbnail":icon, "highlight":{"point":highlight_point,"rgba":highlight},
+                "unselected_reference":{"control":reference_id,"point":reference_point,"rgba":reference}, "asset_index_generation":replay.asset_revision()}));
+            assert!(highlight[0] > reference[0] && highlight[0].saturating_sub(highlight[1]) > reference[0].saturating_sub(reference[1]),
+                "selected V2 highlight absent from original frame: {highlight:?} compared with {reference:?}");
+        })?;
         let history = self.driver.history();
         self.scene_click([1, 1]);
         assert_eq!(self.driver.history(), (history.0 + 1, 0));
@@ -138,10 +172,14 @@ impl Replay {
         self.click("TilePalettePick");
         self.scene_click([0, 0]);
         assert_eq!(self.driver.editor.state.tile_brush.tile().map(|tile| tile.tile_guid), Some(v));
-        self.frame("scene-pick", &INITIAL, true)?;
-        let readout = self.labels();
-        self.steps.push(json!({"checkpoint":"scene-pick", "actual_guid":v.to_string(), "readout":readout}));
-        assert!(readout.iter().any(|(_, text)| text.contains("Scene Cell")), "Scene pick did not expose the cell diagnostic");
+        self.frame_with_editor("scene-pick", &INITIAL, true, |replay, tree, _| {
+            let readout = view_labels(tree);
+            let cell = replay.cell([0, 0]);
+            assert_eq!(cell["actual_guid"], v.to_string());
+            assert!(readout.iter().any(|(_, text)| text.contains("Scene Cell")), "Scene pick did not expose the cell diagnostic");
+            replay.steps.push(json!({"checkpoint":"scene-pick", "editor_png":"scene-pick-editor.png", "actual_guid":v.to_string(),
+                "asset_index_generation":replay.asset_revision(), "readout":readout, "cell":cell}));
+        })?;
         self.click("TilePaletteErase");
         let before = self.chunks();
         self.scene_click([0, 0]);
@@ -150,11 +188,19 @@ impl Replay {
         let erased = self.chunks();
         check_seam(before, erased);
         self.frame("erased", &[([-1, 0], None, WHITE, Empty), ([0, 0], None, BLACK, Empty)], false)?;
+        let physical_erased = self.physics_frame().clone();
+        check_physical_seam(&physical_initial, &physical_erased);
         self.control_key(KeyCode::KeyZ);
         assert_eq!(self.driver.history(), (history.0, 1), "one brush Undo");
         let restored = self.chunks();
         check_seam(erased, restored);
         assert!(self.frame("undo-erase", &INITIAL, false)? == before_img, "Undo erase changed the baseline frame");
+        let physical_restored = self.physics_frame();
+        check_physical_seam(&physical_erased, physical_restored);
+        for coord in [[-1, 0], [0, 0]] {
+            assert_eq!(physical_restored.chunks[&coord].revision_and_shape.shape, physical_initial.chunks[&coord].revision_and_shape.shape,
+                "one brush Undo must restore chunk {coord:?} geometry");
+        }
 
         self.inspect_asset(BASE);
         self.inspector_click("RuleApplySymmetryToggle_0");
@@ -185,6 +231,80 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn atlas_repage(&mut self) -> VerifyResult {
+        use me_asset::{SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, bake_sprite_atlases};
+        let root = self.driver.root().to_owned();
+        let fingerprint = |relative| -> Result<_, Box<dyn std::error::Error>> {
+            let path = root.join(relative);
+            Ok((relative, hash(&path)?, hash(&AssetMeta::sidecar_path(&path))?))
+        };
+        let authored = || [MAIN, BASE, ALTERNATE, VARIANT, V2, SHEET].map(fingerprint).into_iter().collect::<Result<Vec<_>, _>>();
+        let files = authored()?;
+        let sheet = self.guid(SHEET, ImporterKind::Sprite)?;
+        let orange = SpriteKey { guid:sheet, slice_id:5 };
+        bake_sprite_atlases(&root, false)?;
+        self.driver.editor.state.refresh_assets();
+        let original = self.frame("atlas-original", &INITIAL, false)?;
+        let baseline = self.physics_frame().chunks.clone();
+        let decisions = self.atlas_decisions();
+        let initial = self.cell([0, 0]);
+        assert_eq!(initial["sampling"], "Atlas");
+        let initial_binding = &initial["sampling_binding"]["Atlas"];
+
+        let mut atlas = SpriteAtlas::load(&root.join(ATLAS))?;
+        let matches_orange = |entry: &SpriteAtlasEntry| matches!(entry, SpriteAtlasEntry::Sprite { guid, slice_id, .. } if *guid == sheet && *slice_id == orange.slice_id);
+        let source = atlas.entries.iter().filter(|entry| matches_orange(entry)).cloned().collect::<Vec<_>>();
+        assert_eq!(source.len(), 1, "expected one authored orange atlas entry");
+        atlas.entries.retain(|entry| !matches_orange(entry));
+        atlas.write(&root.join(ATLAS))?;
+        let orange_atlas = root.join(ORANGE_ATLAS);
+        SpriteAtlas { entries:source, ..atlas }.write(&orange_atlas)?;
+        AssetMeta::for_path(ORANGE_ATLAS, ImporterKind::SpriteAtlas).write(&orange_atlas)?;
+        bake_sprite_atlases(&root, false)?;
+        self.driver.editor.state.refresh_assets();
+
+        let catalog = SpriteAtlasCatalog::open(&root, &SpriteAssetIndex::scan(&root)?)?;
+        let (manifest, entry) = catalog.lookup(orange).ok_or("repacked orange atlas entry missing")?;
+        let page = catalog.page_path(manifest, entry.page_index).ok_or("repacked orange atlas page path missing")?;
+        let expected_atlas = self.guid(ORANGE_ATLAS, ImporterKind::SpriteAtlas)?;
+        assert_eq!(manifest.atlas_guid, expected_atlas);
+        assert!(self.frame("atlas-repacked", &INITIAL, false)? == original, "atlas repack changed Game pixels");
+        let moved = self.cell([0, 0]);
+        assert_eq!(moved["sampling"], "Atlas");
+        let moved_binding = &moved["sampling_binding"]["Atlas"];
+        assert_ne!(moved_binding["guid"], initial_binding["guid"], "orange stayed on the initial atlas");
+        assert_eq!(moved_binding["page"], entry.page_index);
+        assert_eq!(moved_binding["generation"], catalog.generation(expected_atlas).ok_or("repacked atlas generation missing")?);
+        assert_eq!(self.atlas_decisions(), decisions);
+        assert_eq!(self.physics_frame().chunks, baseline, "repack changed physical slots, shapes or revisions");
+
+        let removed_hash = hash(&page)?;
+        fs::rename(&page, page.with_extension("mcook.removed"))?;
+        self.driver.editor.state.refresh_assets();
+        assert!(self.frame("atlas-missing-page", &INITIAL, false)? == original, "source fallback changed Game pixels");
+        let fallback = self.cell([0, 0]);
+        assert_eq!(fallback["sampling"], "Source Sprite fallback");
+        assert_eq!(&fallback["sampling_binding"]["SourceFallback"]["atlas"], moved_binding);
+        assert_eq!(fallback["sampling_binding"]["SourceFallback"]["path"], SHEET);
+        assert!(fallback["reason"].as_str().is_some_and(|reason| !reason.is_empty()), "fallback must report its page failure");
+        assert_eq!(self.atlas_decisions(), decisions);
+        assert_eq!(self.physics_frame().chunks, baseline, "missing atlas page changed physical slots, shapes or revisions");
+        assert_eq!(authored()?, files, "atlas changes rewrote scene, tiles, source or sidecars");
+        self.steps.push(json!({"checkpoint":"atlas-page-verified", "previous":initial_binding, "current":moved_binding, "max_rgba_channel_delta":0,
+            "removed_page":page, "removed_page_blake3":removed_hash, "unchanged_authored_fingerprints":files}));
+        Ok(())
+    }
+
+    fn atlas_decisions(&mut self) -> Vec<Value> {
+        INITIAL.iter().map(|(cell, ..)| {
+            let mut sample = self.cell(*cell);
+            for key in ["sampling", "sampling_detail", "sampling_binding", "binding_generation", "reason"] {
+                sample.as_object_mut().expect("cell observation").remove(key);
+            }
+            sample
+        }).collect()
+    }
+
     pub(super) fn variant_authoring(&mut self) -> VerifyResult {
         let base = self.guid(BASE, ImporterKind::RuleTile)?;
         let alternate = self.guid(ALTERNATE, ImporterKind::RuleTile)?;
@@ -199,7 +319,7 @@ impl Replay {
         self.frame("initial", &INITIAL, true)?;
         let scene_history = self.driver.history();
         let logical_chunks = self.chunks();
-        let collision_chunks = self.collision_chunks();
+        let collision_chunks = self.physics_frame().chunks.clone();
         let publication = self.asset_revision();
 
         self.hit_geometry(&[CHANGE, LOCATE_BASE, CHOOSE_DEFAULT, LOCATE_DEFAULT, CLEAR_DEFAULT, CHOOSE10, LOCATE10, CLEAR10]);
@@ -224,11 +344,13 @@ impl Replay {
         self.publish(APPLY);
         self.attest_variant(&cyan, &meta, [1, 0])?;
         let cyan_sample = [([0, 0], Some(10), CYAN, SolidCell)];
-        self.reveal("RuleTileVariant::preview_title");
-        let cyan_frame = self.frame("cyan-applied", &cyan_sample, true)?;
+        self.inspector_click(PREVIEW10);
+        let cyan_frame = self.frame_with_editor("cyan-applied", &cyan_sample, true, |replay, tree, image| {
+            replay.preview_geometry(tree, image, "cyan-applied-editor.png", source, false)
+        })?;
         assert_eq!(self.cell([0, 0])["sprite"]["slice_id"], 6);
         assert_eq!(self.chunks(), logical_chunks, "appearance changed logical revisions");
-        assert_eq!(self.collision_chunks(), collision_chunks, "appearance changed collision revisions");
+        assert_eq!(self.physics_frame().chunks, collision_chunks, "appearance changed physical slots, shapes or revisions");
 
         let publication = self.asset_revision();
         self.inspector_click(CHOOSE10);
@@ -246,10 +368,12 @@ impl Replay {
         self.control_key(KeyCode::KeyZ);
         self.attest_variant(&initial, &meta, [0, 1])?;
         self.frame("undo-orange", &[INITIAL[1]], true)?;
+        assert_eq!(self.physics_frame().chunks, collision_chunks, "Undo changed physical slots, shapes or revisions");
         self.exhausted_asset_history(KeyCode::KeyZ);
         self.control_key(KeyCode::KeyY);
         self.attest_variant(&cyan, &meta, [1, 0])?;
         assert!(self.frame("redo-cyan", &cyan_sample, true)? == cyan_frame, "Redo did not restore the cyan frame");
+        assert_eq!(self.physics_frame().chunks, collision_chunks, "Redo changed physical slots, shapes or revisions");
         self.exhausted_asset_history(KeyCode::KeyY);
 
         let published = fs::read(&path)?;
@@ -310,12 +434,17 @@ impl Replay {
         self.attest_variant(&cyan, &meta, [0, 0])?;
         self.reveal("RuleTileVariant::slot_10::title");
         self.frame("reopened-dormant", &[DELETED[1], DELETED[3]], true)?;
+        self.inspector_click(PREVIEW10);
+        self.frame_with_editor("reopened-dormant-preview", &[DELETED[1], DELETED[3]], true, |replay, tree, image| {
+            replay.preview_geometry(tree, image, "reopened-dormant-preview-editor.png", source, true)
+        })?;
         assert_eq!(self.cell([0, 0])["actual_guid"], stable.to_string());
         Ok(())
     }
 
     fn reopen_variant(&mut self) -> VerifyResult {
         self.driver = Driver::with_gpu(self.driver.root(), &self.driver.output, WINDOW, Arc::clone(&self.driver.editor.gpu));
+        self.physics = None;
         self.driver.open_at(MAIN)?;
         self.inspect_asset(VARIANT);
         self.narrow()?;
@@ -404,4 +533,14 @@ fn check_seam(before: [u64; 3], after: [u64; 3]) {
     assert!(after[0] > before[0] && after[1] > before[1], "both seam chunks must advance: {before:?} -> {after:?}");
     assert_eq!(after[2], before[2], "distant chunk was revised");
     assert_ne!(after[2], 0, "distant control chunk missing");
+}
+
+fn check_physical_seam(before: &PhysicsFrame, after: &PhysicsFrame) {
+    for coord in [[-1, 0], [0, 0]] {
+        let old = &before.chunks[&coord].revision_and_shape;
+        let new = &after.chunks[&coord].revision_and_shape;
+        assert!(new.revision > old.revision, "seam physical chunk {coord:?} did not advance");
+        assert_ne!(new.shape, old.shape, "seam physical chunk {coord:?} geometry did not change");
+    }
+    assert_eq!(after.chunks[&[2, 0]], before.chunks[&[2, 0]], "distant physical chunk changed");
 }

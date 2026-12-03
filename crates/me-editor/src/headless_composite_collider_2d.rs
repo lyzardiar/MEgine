@@ -4,6 +4,7 @@ mod archive;
 mod author;
 mod input;
 mod runtime;
+mod scene;
 mod shared;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, sha256, write_json};
@@ -16,35 +17,38 @@ use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 
 const CAPTURE: &str = "--composite-collider-capture";
+const SCENE_ONLY: &str = "--composite-collider-scene-only";
 const SIZE: [u32; 2] = [880, 640];
 const INSPECTOR_WIDTH: f32 = 200.0;
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == FLAG)?;
     let capture = args.iter().any(|arg| arg == CAPTURE);
+    let scene_only = args.iter().any(|arg| arg == SCENE_ONLY);
     let result = (|| {
         require(args.iter().any(|arg| arg == "--nographics"), || format!("{FLAG} requires --nographics"))?;
         let output = args.get(index + 1).filter(|arg| !arg.is_empty() && !arg.starts_with("--")).ok_or("missing composite collider proof directory")?.clone();
         std::thread::Builder::new().name("composite-collider-2d-verify".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(Path::new(&output), capture)).map_err(message)?
+            .spawn(move || verify(Path::new(&output), capture, scene_only)).map_err(message)?
             .join().map_err(|_| "composite collider verification thread panicked".to_owned())?
     })();
     Some(result.map_err(|err| {
         let exe = std::env::current_exe().map_or_else(|_| "me-editor".into(), |path| path.display().to_string());
-        format!("{err}; rerun: \"{exe}\" {}", repro_args(capture).join(" "))
+        format!("{err}; rerun: \"{exe}\" {}", repro_args(capture, scene_only).join(" "))
     }))
 }
 
-fn verify(path: &Path, capture: bool) -> Result {
+fn verify(path: &Path, capture: bool, scene_only: bool) -> Result {
     let output = output_directory_under(path, EVIDENCE)?;
+    let args = repro_args(capture, scene_only);
+    if scene_only { return scene::verify(&output, true, &args); }
     let project = output.join("project");
     fs::create_dir(&project).map_err(|err| format!("create fresh verification project {}: {err}", project.display()))?;
     let author = verify_author(&output, &project, capture);
-    let runtime = runtime::run(&mut EditorRuntime::default(), "editor", &output, &repro_args(capture));
-    match (author, runtime) {
-        (Err(author), Err(runtime)) => Err(format!("{author}\n{runtime}")),
-        (author, runtime) => author.and(runtime),
-    }
+    let runtime = runtime::run(&mut EditorRuntime::default(), "editor", &output, &args);
+    let scene = if capture { scene::verify(&output, true, &repro_args(false, true)) } else { Ok(()) };
+    let errors: Vec<_> = [author, runtime, scene].into_iter().filter_map(std::result::Result::err).collect();
+    require(errors.is_empty(), || errors.join("\n"))
 }
 
 #[derive(Default)]
@@ -91,7 +95,7 @@ fn verify_author(output: &Path, project: &Path, capture: bool) -> Result {
     let passed = cases.iter().filter(|case| case["passed"] == true).count();
     let failed = cases.len() - passed + usize::from(setup.is_err());
     let executable = std::env::current_exe().map_err(message)?;
-    let args = repro_args(capture);
+    let args = repro_args(capture, false);
     let hash = |path: &Path| -> Value {
         match fs::File::open(path).map_err(message).and_then(sha256) {
             Ok(digest) => json!({"path": path, "sha256": digest}),
@@ -110,9 +114,10 @@ fn verify_author(output: &Path, project: &Path, capture: bool) -> Result {
     require(failed == 0, || format!("see {}", report.display()))
 }
 
-fn repro_args(capture: bool) -> Vec<String> {
+fn repro_args(capture: bool, scene_only: bool) -> Vec<String> {
     let mut args = vec!["--nographics".into(), FLAG.into(), format!("{EVIDENCE}/rerun-{}", std::process::id())];
     if capture { args.push(CAPTURE.into()); }
+    if scene_only { args.push(SCENE_ONLY.into()); }
     args
 }
 
