@@ -301,3 +301,40 @@ fn prefab_tile_paint_and_root_delete_undo_in_one_batch() {
     log.redo(&mut world).unwrap();
     assert!(world.get_entity(layer).is_err());
 }
+
+#[test]
+fn prefab_grid_layout_and_invalid_size_repair_track_and_undo() {
+    use me_ecs::tilemap::{Grid2D, GridLayout2D};
+    let mut world = World::new();
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Grid".into(), entities: vec![
+        record(1, "Grid", "grid_2d: Some((cell_size: (2.0, 3.0)))"),
+    ] };
+    let grid = crate::instantiate_linked_prefab(&mut world, &prefab, crate::PrefabSourceRef::default(), Vec3::ZERO).unwrap()[0];
+    let mut log = TransactionLog::default();
+    let entity_bits = grid.to_bits();
+    let iso = GridLayout2D::Isometric;
+    let change = SceneOp::SetGridLayout { entity_bits, layout: iso };
+    assert!(log.dry_run(&world, &batch(vec![change.clone()])).valid);
+    one(&mut log, &mut world, change);
+    assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size, [2.0, 3.0]);
+    assert_eq!(keys(&world, grid), &BTreeSet::from(["grid_2d.layout".into()]));
+    log.undo(&mut world).unwrap();
+    assert!(keys(&world, grid).is_empty());
+    log.redo(&mut world).unwrap();
+
+    let broken = [f32::NAN, 0.0];
+    world.get_mut::<Grid2D>(grid).unwrap().cell_size = broken;
+    let invalid = batch(vec![SceneOp::SetGridLayout { entity_bits, layout: GridLayout2D::Rectangular }]);
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(log.apply(&mut world, invalid).is_err());
+    assert!(!log.dry_run(&world, &batch(vec![SceneOp::SetGridCellSize { entity_bits, cell_size: [0.0001, 1.0] }])).valid);
+    assert_eq!(log.undo_len(), 1);
+    one(&mut log, &mut world, SceneOp::SetGridCellSize { entity_bits, cell_size: iso.preset_cell_size() });
+    assert_eq!(keys(&world, grid), &BTreeSet::from(["grid_2d.cell_size".into(), "grid_2d.layout".into()]));
+    assert_eq!(log.undo_len(), 2);
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size.map(f32::to_bits), broken.map(f32::to_bits));
+    assert_eq!(keys(&world, grid), &BTreeSet::from(["grid_2d.layout".into()]));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size, [1.0, 0.5]);
+}

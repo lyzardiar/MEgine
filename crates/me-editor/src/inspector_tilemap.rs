@@ -1,18 +1,34 @@
 //! Grid and Tilemap inspectors and scene authoring commands.
 
-use crate::{canvas_ops::SORTING_LAYERS, inspector_2d::{action, field, label, picker, section, swatch}, insp_widgets::checkbox_row, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
+use crate::{canvas_ops::SORTING_LAYERS, inspector_2d::{action, field, label, picker, section, swatch}, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, Tilemap}};
+use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, GridError2D, GridLayout2D, Tilemap}};
 use me_render::LightMode2D;
 use me_scene::{SceneOp, TransactionBatch, transaction::{CanvasComponentEdit, TilemapStyle}};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 
+mod grid;
+
 const GRID_FOLD: &str = "Fold_Grid2D";
 const TILEMAP_FOLD: &str = "Fold_Tilemap";
 
-pub(crate) fn spawn(state: &mut EditorState, app: &mut App, grid: Option<Entity>) -> Option<Entity> {
+const LAYOUT: &str = "TileGridLayoutPickBtn";
+const OPTION: &str = "CanvasPick_TileGridLayout_";
+const APPLY: &str = "TileGridApplyPresetBtn";
+const REPAIR: &str = "TileGridRepairPresetBtn";
+const SIZE_ERROR: &str = "Grid cell sizes must be finite and greater than 0.0001";
+const LAYOUTS: [GridLayout2D; 2] = [GridLayout2D::Rectangular, GridLayout2D::Isometric];
+
+pub(crate) fn spawn_with_layout(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) -> Option<Entity> {
+    if state.is_playing { return None; }
+    let grid = grid.and_then(|entity| {
+        let world = &app.world;
+        if world.get::<Grid2D>(entity).is_some() { return Some(entity); }
+        me_scene::transaction::tilemap_target_geometry(world, entity).ok()?;
+        world.get::<ParentEntity>(entity).map(|parent| parent.0)
+    }).filter(|&grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok());
     let label = if grid.is_some() { "Add Tilemap Layer" } else { "Create Grid and Tilemap" };
-    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SpawnTilemap { grid }] }).and_then(|entities| entities.last().copied())
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SpawnTilemap { grid, layout }] }).and_then(|entities| entities.last().copied())
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
@@ -21,16 +37,19 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(grid) = world.get::<Grid2D>(entity)
         && let Some(body) = section(tree, state, parent, GRID_FOLD, "Grid", ic::LAYOUT_GRID, pk::IC_CANVAS)
     {
-        summary(tree, body, "GridLayout", "Rectangular", width, pk::HI);
-        grid_size(tree, state, body, "TileGridCellX", "Cell Size X", grid.cell_size[0], width, disabled);
-        grid_size(tree, state, body, "TileGridCellY", "Cell Size Y", grid.cell_size[1], width, disabled);
-        if let Some(problem) = tile_palette::grid_problem(world, entity) { summary(tree, body, "GridProblem", problem.message(), width, pk::WARN); }
-        if disabled { summary(tree, body, "GridReadOnly", tile_palette::EDIT_ONLY, width, pk::MUTED); }
+        grid::build(tree, state, world, body, entity, *grid, width);
     }
     if let Some(tilemap) = world.get::<Tilemap>(entity)
         && let Some(body) = section(tree, state, parent, TILEMAP_FOLD, "Tilemap", ic::LAYERS, pk::IC_CANVAS)
     {
-        checkbox_row(tree, body, readonly("TilemapEnabledToggle", disabled), "Enabled", tilemap.enabled);
+        let enabled = readonly("TilemapEnabledToggle", disabled);
+        let row = crate::insp_widgets::prop_row(tree, body, &format!("{enabled}_Row"), "Enabled");
+        let toggle = crate::insp_widgets::checkbox_box(tree, enabled, tilemap.enabled);
+        if width < 260.0 {
+            let style = tree.get(toggle).unwrap().style;
+            tree.set_style(toggle, me_ui::UiStyle { width: Some(20.0), height: Some(20.0), ..style });
+        }
+        tree.add_child(row, toggle);
         picker(tree, state, body, readonly("TilemapSortingLayerPickBtn", disabled), "Sorting Layer", &tilemap.sorting_layer);
         let row = field(tree, state, body, readonly("TilemapOrder", disabled), "Order in Layer", &tilemap.order_in_layer.to_string(), 24.0);
         if !disabled && width >= 285.0 {
@@ -40,14 +59,24 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let lit = world.get::<LightMode2D>(entity).is_none_or(LightMode2D::is_lit);
         crate::inspector_lighting_2d::light_mode(tree, app, state, body, "Seg_TilemapLightMode", &tilemap.sorting_layer, lit, !disabled);
         swatch(tree, state, body, readonly("OpenColor_Tilemap", disabled), "Color", tilemap.color);
-        summary(tree, body, "TilemapCells", &format!("{} cells", tilemap.occupied_count()), width, pk::MUTED);
+        let grid = world.get::<ParentEntity>(entity).and_then(|parent| world.get::<Grid2D>(parent.0));
+        let mut cells = format!("{} cells · {} chunks", tilemap.occupied_count(), tilemap.chunks().len());
+        if let Some(grid) = grid {
+            let [w, h] = grid.cell_size;
+            cells.push_str(&format!(" · Grid: {} ({w} × {h})", layout_name(grid.layout)));
+        }
+        summary(tree, body, "TilemapCells", &cells, width, pk::MUTED);
+        if grid.is_some_and(|grid| grid.layout == GridLayout2D::Isometric)
+            && world.get::<me_physics::TilemapCollider2D>(entity).is_some_and(|collider| collider.geometry_mode == me_physics::TileColliderGeometryMode::MergedRects) {
+            summary(tree, body, "Lbl_TileColliderPolyAuto", "Isometric grids automatically build closed polygon outlines from solid cells.", width, pk::MUTED);
+        }
         summary(tree, body, "TilemapTransformPolicy", "Layer uses identity local Transform. Move, rotate or scale its Grid.", width, pk::MUTED);
         if let Some(problem) = tile_palette::layer_problem(world, entity) {
             summary(tree, body, "TilemapProblem", problem.message(), width, pk::WARN);
-            if matches!(problem, LayerProblem::BadGrid(_)) { action(tree, state, body, "TilemapSelectGrid", "Select Grid"); }
+            if matches!(problem, LayerProblem::BadGrid(_)) { grid::button(tree, state, body, "TilemapSelectGrid", "Select Grid", true, width < 260.0); }
         }
         if !disabled && world.get::<LocalTransform>(entity).is_some_and(|local| !tile_palette::unit_trs(local)) {
-            action(tree, state, body, "TilemapResetLocalTransform", "Reset Local Transform");
+            grid::button(tree, state, body, "TilemapResetLocalTransform", "Reset Local Transform", true, width < 260.0);
         }
         if disabled { summary(tree, body, "TilemapReadOnly", tile_palette::EDIT_ONLY, width, pk::MUTED); }
         if state.tile_brush.target() == Some(entity) && let Some(cell) = state.tile_brush.scene_cell(app, state) {
@@ -58,9 +87,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 
 fn readonly(id: &str, disabled: bool) -> &str { if disabled { "TilemapInspector::readonly" } else { id } }
 
-fn grid_size(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, value: f32, width: f32, disabled: bool) {
-    if disabled { summary(tree, body, title, &format!("{title} · {value}"), width, pk::MUTED); }
-    else { field(tree, state, body, id, title, &value.to_string(), 24.0); }
+fn layout_name(layout: GridLayout2D) -> &'static str {
+    match layout { GridLayout2D::Rectangular => "Rectangular", GridLayout2D::Isometric => "Isometric" }
+}
+
+fn preset_active(grid: Grid2D) -> bool {
+    grid.cell_size.into_iter().zip(grid.layout.preset_cell_size()).all(|(value, preset)| (value - preset).abs() <= 1.0e-6)
 }
 
 fn summary(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
@@ -77,12 +109,80 @@ fn summary(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, width: f32, 
     if !line.is_empty() { label(tree, body, &format!("{id}::line"), &line, color); }
 }
 
+pub(crate) fn picked(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(LAYOUT) }
+pub(crate) fn keep_picker(state: &EditorState, id: &str) -> bool { picked(state) && (id == LAYOUT || id.starts_with(OPTION)) }
+
+pub(crate) fn tab_control(name: &str) -> bool { matches!(name, LAYOUT | APPLY | REPAIR) }
+
+pub(crate) fn picker_entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
+    if anchor != LAYOUT { return None; }
+    let grid = state.inspected_entity().and_then(|entity| app.world.get::<Grid2D>(entity));
+    Some(LAYOUTS.into_iter().enumerate().map(|(i, layout)| {
+        crate::menu_engine::item_ex(format!("{OPTION}{i}"), None, layout_name(layout), "", !state.is_playing && grid.is_some_and(|grid| grid.validate().is_ok()), grid.is_some_and(|grid| grid.layout == layout))
+    }).collect())
+}
+
+fn grid_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    if state.is_playing { return true; }
+    let Some(grid) = app.world.get::<Grid2D>(entity).copied() else { return true; };
+    state.focus_panel = crate::state::FocusPanel::Inspector;
+    if name == LAYOUT {
+        if picked(state) { state.close_menus(); }
+        else if grid.validate().is_ok() {
+            state.canvas_controls.focus = Some(LAYOUT.into());
+            state.canvas_picker = Some(LAYOUT.into());
+            state.open_menu = OpenMenu::CanvasPicker;
+            state.hovered = format!("{OPTION}{}", usize::from(grid.layout == GridLayout2D::Isometric));
+        }
+        return true;
+    }
+    let entity_bits = entity.to_bits();
+    let (label, op) = if matches!(name, APPLY | REPAIR) {
+        if preset_active(grid) || name == REPAIR && grid.validate().is_ok() { return true; }
+        ("Apply Grid Preset", SceneOp::SetGridCellSize { entity_bits, cell_size: grid.layout.preset_cell_size() })
+    } else {
+        if !picked(state) { return true; }
+        state.close_menus();
+        state.canvas_controls.focus = Some(LAYOUT.into());
+        let Some(layout) = name.strip_prefix(OPTION).and_then(|i| i.parse::<usize>().ok()).and_then(|i| LAYOUTS.get(i)).copied() else { return true; };
+        if layout == grid.layout || grid.validate().is_err() { return true; }
+        ("Set Grid Layout", SceneOp::SetGridLayout { entity_bits, layout })
+    };
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] });
+    true
+}
+
+pub(crate) fn key(key: winit::keyboard::KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
+    use winit::keyboard::KeyCode;
+    let activate = matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space);
+    if picked(state) {
+        match key {
+            KeyCode::Tab | KeyCode::Escape => { state.close_menus(); return key == KeyCode::Escape; }
+            KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                let i = usize::from(state.hovered == format!("{OPTION}0"));
+                state.hovered = format!("{OPTION}{i}");
+            }
+            _ if activate => {
+                let option = state.hovered.clone();
+                if option.starts_with(OPTION) { command(&option, state, app); }
+                else { state.close_menus(); }
+            }
+            _ => return false,
+        }
+        return true;
+    }
+    if !activate || shift || state.open_menu != OpenMenu::None || state.focus_panel != crate::state::FocusPanel::Inspector || state.focused_input != FocusedInput::None { return false; }
+    let Some(id) = state.canvas_controls.focus.clone().filter(|id| tab_control(id)) else { return false; };
+    command(&id, state, app)
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some(fold) = [GRID_FOLD, TILEMAP_FOLD].into_iter().find(|id| *id == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false; };
+    if tab_control(name) || name.starts_with(OPTION) { return grid_command(name, state, app, entity); }
     if let Some(mode) = match name {
         "Seg_TilemapLightMode_Lit" => Some(LightMode2D::Lit),
         "Seg_TilemapLightMode_Unlit" => Some(LightMode2D::Unlit),
@@ -166,6 +266,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) -> bool {
     let Some(field) = state.numeric_field.take() else { return false; };
     state.focused_input = FocusedInput::None;
     state.canvas_replace_draft = false;
+    state.ime_preedit.clear();
     if state.is_playing { return true; }
     let Some(entity) = state.inspected_entity() else { return true; };
     if field == "TilemapOrder" {
@@ -178,10 +279,14 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) -> bool {
     } else {
         let Some(mut grid) = app.world.get::<Grid2D>(entity).copied() else { return true; };
         let axis = usize::from(field.ends_with('Y'));
-        let Ok(value) = state.numeric_draft.trim().parse::<f32>() else { state.log("WARN", "Grid cell sizes must be finite and positive"); return true; };
-        if !value.is_finite() || value <= 0.0 { state.log("WARN", "Grid cell sizes must be finite and positive"); return true; }
-        if grid.cell_size[axis] != value {
-            grid.cell_size[axis] = value;
+        let previous = grid;
+        grid.cell_size[axis] = state.numeric_draft.trim().parse().unwrap_or(f32::NAN);
+        if grid.validate().is_err() {
+            state.script_ui.flash = Some((format!("CanvasEdit_{field}"), std::time::Instant::now()));
+            state.log("WARN", SIZE_ERROR);
+            return true;
+        }
+        if grid != previous {
             state.commit_tx(app, TransactionBatch { label: "Set Grid Cell Size".into(), ops: vec![SceneOp::SetGridCellSize { entity_bits: entity.to_bits(), cell_size: grid.cell_size }] });
         }
     }

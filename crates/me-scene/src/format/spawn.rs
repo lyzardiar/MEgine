@@ -1,6 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
-use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, composite_2d, font, joints_3d, lod_group, particle_record_error, tilemap};
+use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, composite_2d, font, joints_3d, lod_group, particle_record_errors, tilemap};
 use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton, UiTextOverflow};
 use crate::record_keys::{SceneRecordId, record_id};
@@ -22,7 +22,7 @@ pub(crate) fn spawn_records(
     external_binding_ids: Option<&HashMap<u64, u64>>,
     document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-    if let Some(err) = records.iter().find_map(particle_record_error) { return Err(err); }
+    if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
     let tilemaps = tilemap::prepare_records(records)?;
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
@@ -172,6 +172,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(source) = &rec.audio_source { cmd.insert(me_audio::AudioSource::from(source)); }
     if rec.audio_listener.is_some() { cmd.insert(me_audio::AudioListener); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
+    if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
     if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }

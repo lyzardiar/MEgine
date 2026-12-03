@@ -42,7 +42,7 @@ impl EditorState {
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
-            if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
+            if crate::inspector_2d::text_overflow::picked(self) || crate::inspector_tilemap::picked(self) { self.close_menus(); }
             if crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
             if crate::physics_2d::popup::area_popup_panel(self).is_some() { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
@@ -193,6 +193,7 @@ impl EditorState {
         self.particle_inspector = Default::default();
         self.particle_preview.reset();
         me_vfx::reset_particle_simulation_2d(&mut app.world);
+        me_vfx::reset_particle_simulation_3d(&mut app.world);
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();

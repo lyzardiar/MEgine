@@ -45,6 +45,7 @@ pub struct ExtractedTilemaps {
     animation_clock: Option<TileAnimationClock>,
     /// Per-view exclusions for an editor preview. The authored chunks stay shared.
     pub(crate) preview_mask: Option<(Entity, Arc<PreviewMask>)>,
+    iso_preview: Option<(Entity, Arc<[(CellCoord, me_gpu::OrderedQuad)]>)>,
 }
 
 pub(crate) type PreviewMask = HashMap<[i32; 2], HashSet<u8>>;
@@ -120,6 +121,20 @@ impl ExtractedTilemaps {
             chunks.entry(chunk).or_default().insert(index);
         }
         self.preview_mask = (!chunks.is_empty()).then(|| (layer, Arc::new(chunks)));
+    }
+
+    /// Per-view brush quads merged into the isometric layer's normal painter order.
+    pub fn set_isometric_preview(&mut self, layer: Entity, mut quads: Vec<(CellCoord, me_gpu::OrderedQuad)>) {
+        quads.sort_unstable_by_key(|(cell, _)| pass::isometric_order(*cell));
+        self.iso_preview = (!quads.is_empty()).then(|| (layer, quads.into()));
+    }
+
+    fn isometric_preview(&self, layer: Entity) -> &[(CellCoord, me_gpu::OrderedQuad)] {
+        self.iso_preview.as_ref().filter(|(entity, _)| *entity == layer).map_or(&[], |(_, quads)| quads)
+    }
+
+    fn is_drawable(&self, layer: &ExtractedTilemap) -> bool {
+        layer.visible && layer.grid.is_some() && (!layer.chunks.is_empty() || !self.isometric_preview(layer.entity).is_empty())
     }
 
     pub fn scene_instance(&self) -> Option<TilemapSceneInstance> { self.instance }

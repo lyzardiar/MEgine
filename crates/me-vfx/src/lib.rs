@@ -1,4 +1,4 @@
-//! Author data shared by the 2D particle systems.
+//! Particle author data and CPU simulations.
 
 pub mod collision;
 pub mod config;
@@ -6,15 +6,22 @@ pub mod config;
 pub use collision::{DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D, ParticleCollision2D, ParticleCollisionHit2D, ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleCollisionTraceKind2D, ParticleMotionSample2D};
 pub mod flipbook;
 mod sampling;
+mod emission;
 mod noise;
 mod simulation;
 mod runtime;
 mod sub_emitters;
+mod config_3d;
+mod simulation_3d;
+mod runtime_3d;
 
 pub use simulation::*;
 pub use noise::ParticleNoise2D;
 pub use sub_emitters::*;
 pub use runtime::{ParticlePlugin2D, ParticleRuntime2D, initialize_particle_simulation_2d, particle_fixed_update_2d, reset_particle_simulation_2d};
+pub use config_3d::ParticleSystem3D;
+pub use simulation_3d::{EmitterInput3D, EmitterSnapshot3D, InvalidParticleFixedStep3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSnapshot3D, ParticleStats3D, MAX_PARTICLES_PER_SESSION_3D, MAX_PARTICLES_PER_PREVIEW_3D};
+pub use runtime_3d::{ParticleRuntime3D, initialize_particle_simulation_3d, particle_fixed_update_3d, reset_particle_simulation_3d};
 
 pub use config::{
     ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape,

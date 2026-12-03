@@ -65,7 +65,7 @@ pub use camera_stack_transaction::camera_stack_overlay_binding;
 pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;
-pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry};
+pub use tilemap_transaction::{TileCellsChanged, TilemapStyle, tilemap_target_geometry, validate_tilemap_grid};
 use camera_follow_transaction::CameraFollowBefore;
 use crate::format::camera_follow;
 use crate::format::camera_stack;
@@ -79,7 +79,7 @@ use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_ecs::tilemap::{Grid2D, TileCellEdit, Tilemap, TilemapError};
+use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, set_physics_settings_2d};
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SpriteRenderer};
 use me_script::model::ScriptComponents;
@@ -297,7 +297,8 @@ pub enum SceneOp {
     SpawnPhysics3D { preset: Physics3DPreset, local: LocalTransform, sibling_index: u32 },
     /// With no target Grid, create a default Grid and its first layer in one undo step.
     #[serde(skip)]
-    SpawnTilemap { grid: Option<Entity> },
+    SpawnTilemap { grid: Option<Entity>, layout: GridLayout2D },
+    SetGridLayout { entity_bits: u64, layout: GridLayout2D },
     #[serde(skip)]
     SetGridCellSize { entity_bits: u64, cell_size: [f32; 2] },
     #[serde(skip)]
@@ -633,15 +634,15 @@ fn apply_single_op(
 ) -> Result<InverseOp, TxError> {
     match op {
         SceneOp::PatchTileCells { entity_bits, edits } => effects.apply(world, entity_from_bits(*entity_bits)?, edits),
-        SceneOp::SpawnTilemap { grid } => {
-            let created = tilemap_transaction::spawn(world, *grid)?;
+        SceneOp::SpawnTilemap { grid, layout } => {
+            let created = tilemap_transaction::spawn(world, *grid, *layout)?;
             spawned.extend(&created);
             Ok(InverseOp::DespawnCanvas(created))
         }
-        SceneOp::SetGridCellSize { entity_bits, cell_size } => {
+        SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } => {
             let entity = entity_from_bits(*entity_bits)?;
             let previous = get_grid(world, entity)?;
-            let next = tilemap_transaction::grid_cell_size(previous, entity, *cell_size)?;
+            let next = tilemap_transaction::edit_grid(previous, entity, op)?;
             if next == previous { return Ok(InverseOp::Noop); }
             *world.get_mut::<Grid2D>(entity).expect("validated Grid2D") = next;
             Ok(InverseOp::RestoreGrid2D(entity, previous))
