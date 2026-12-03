@@ -44,6 +44,7 @@ use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
+use me_ecs::bevy_ecs::query::Or;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d};
 use me_render::{
@@ -71,6 +72,7 @@ use winit::window::{Window, WindowId};
 fn new_player_app(headless: bool) -> App {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
+    app.add_plugin(me_scene::SceneParticlePlugin3D);
     me_render::tilemap::register_tile_animation_clock(&mut app);
     app
 }
@@ -118,10 +120,11 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
     sync_bodies_and_colliders_2d(&mut app.world);
-    if app.world.query::<&me_vfx::ParticleSystem2D>().iter(&app.world).next().is_some() {
+    if app.world.query_filtered::<me_ecs::Entity, Or<(me_ecs::With<me_vfx::ParticleSystem2D>, me_ecs::With<me_vfx::ParticleSystem3D>)>>().iter(&app.world).next().is_some() {
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
     }
     me_vfx::initialize_particle_simulation_2d(&mut app.world).map_err(|error| error.to_string())?;
+    me_vfx::initialize_particle_simulation_3d(&mut app.world).map_err(|error| error.to_string())?;
     audio_session::begin(app, project, audio_copy);
     Ok(())
 }
@@ -574,6 +577,7 @@ fn run() -> me_project::Result<()> {
 
 fn end_player_session(app: &mut App) {
     me_render::TrailRuntime2D::end_session(&mut app.world);
+    me_vfx::reset_particle_simulation_3d(&mut app.world);
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
     me_script::end_play_session(&mut app.world);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);

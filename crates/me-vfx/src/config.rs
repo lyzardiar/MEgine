@@ -292,20 +292,20 @@ pub(crate) fn check_number(value: impl Into<f64>, bounds: &impl RangeBounds<f64>
     Ok(())
 }
 
-fn check_elements<T: Into<f64>, const N: usize>(values: [T; N], bounds: &impl RangeBounds<f64>, range: &'static str, field: impl fmt::Display) -> Result<(), ParticleValidationError> {
+pub(crate) fn check_elements<T: Into<f64>, const N: usize>(values: [T; N], bounds: &impl RangeBounds<f64>, range: &'static str, field: impl fmt::Display) -> Result<(), ParticleValidationError> {
     for (index, value) in values.into_iter().enumerate() {
         check_number(value, bounds, range, format_args!("{field}[{index}]"))?;
     }
     Ok(())
 }
 
-fn check_range<T: Into<f64> + Copy + PartialOrd>(values: [T; 2], bounds: &impl RangeBounds<f64>, range: &'static str, field: &str) -> Result<(), ParticleValidationError> {
+pub(crate) fn check_range<T: Into<f64> + Copy + PartialOrd>(values: [T; 2], bounds: &impl RangeBounds<f64>, range: &'static str, field: &str) -> Result<(), ParticleValidationError> {
     check_elements(values, bounds, range, field)?;
     if values[0] > values[1] { return Err(invalid(format_args!("{field}[1]"), ParticleValidationReason::ReversedRange)); }
     Ok(())
 }
 
-fn check_curve<K>(field: &str, keys: &[K], time: impl Fn(&K) -> f32, check_value: impl Fn(usize, &K) -> Result<(), ParticleValidationError>) -> Result<(), ParticleValidationError> {
+pub(crate) fn check_curve<K>(field: &str, keys: &[K], time: impl Fn(&K) -> f32, check_value: impl Fn(usize, &K) -> Result<(), ParticleValidationError>) -> Result<(), ParticleValidationError> {
     if !(1..=32).contains(&keys.len()) { return Err(invalid(field, ParticleValidationReason::OutOfRange("1 to 32 keys"))); }
     let mut previous = -1.0;
     for (row, key) in keys.iter().enumerate() {

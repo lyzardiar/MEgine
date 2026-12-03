@@ -3,6 +3,7 @@ use std::hash::{BuildHasher, Hasher};
 
 use me_base::{Mat4, Vec2, Vec3};
 
+use crate::emission::{EmissionSchedule, quantize_ticks};
 use crate::collision::{CollisionStep, Motion, MotionResult, QueryBudget, DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleCollisionQuery2D,
     ParticleCollisionQuery2D, ParticleCollisionStats2D, ParticleCollisionTrace2D, ParticleMotionSample2D};
 
@@ -14,7 +15,6 @@ use particle::{Particle, Plane2D};
 use sub_emitters::{SubEmitterRuntime, TriggerCapture};
 
 pub const MAX_PARTICLES_PER_SESSION_2D: usize = 262_144;
-const EMISSION_PHASE_UNIT: u64 = 1 << 32;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EmitterInput2D<'a> {
@@ -313,43 +313,11 @@ impl ParticleSimulation2D {
     }
 }
 
-fn quantize_ticks(seconds: f64, fixed_dt: f64) -> u64 { (seconds / fixed_dt).round() as u64 }
-
-struct Schedule2D {
-    duration: u64,
-    bursts: Vec<(u64, u32)>,
-    increment: u64,
-}
-
-impl Schedule2D {
-    fn new(config: &ParticleSystem2D, fixed_dt: f64) -> Self {
-        let duration = quantize_ticks(config.duration, fixed_dt).max(1);
-        let mut bursts: Vec<_> = config.bursts.iter().map(|burst| (quantize_ticks(burst.time_seconds, fixed_dt).min(duration - 1), burst.count)).collect();
-        bursts.sort_by_key(|burst| burst.0);
-        let increment = (config.rate_per_second * fixed_dt * EMISSION_PHASE_UNIT as f64).round() as u64;
-        Self { duration, bursts, increment }
-    }
-
-    fn requests(&self, session: &mut Session, looping: bool) -> u64 {
-        let index = session.frame - 1;
-        if !looping && index >= self.duration { return 0; }
-        let tick = index % self.duration;
-        let first = self.bursts.partition_point(|burst| burst.0 < tick);
-        let end = self.bursts.partition_point(|burst| burst.0 <= tick);
-        // Same-tick bursts occupy consecutive ordinal ranges in authored order, followed by rate requests.
-        let burst_count: u64 = self.bursts[first..end].iter().map(|burst| u64::from(burst.1)).sum();
-        session.phase += self.increment;
-        let continuous = session.phase / EMISSION_PHASE_UNIT;
-        session.phase %= EMISSION_PHASE_UNIT;
-        burst_count + continuous
-    }
-}
-
 struct Emitter {
     generation: u64,
     hierarchy_order: u32,
     config: ParticleSystem2D,
-    schedule: Result<Schedule2D, ParticleDiagnostic2D>,
+    schedule: Result<EmissionSchedule, ParticleDiagnostic2D>,
     plane: Option<Plane2D>,
     active: bool,
     awake: bool,
@@ -374,9 +342,9 @@ impl Emitter {
         }
     }
 
-    fn schedule(config: &ParticleSystem2D, fixed_dt: f64) -> Result<Schedule2D, ParticleDiagnostic2D> {
+    fn schedule(config: &ParticleSystem2D, fixed_dt: f64) -> Result<EmissionSchedule, ParticleDiagnostic2D> {
         config.validate().map_err(ParticleDiagnostic2D::InvalidParameters)?;
-        Ok(Schedule2D::new(config, fixed_dt))
+        Ok(EmissionSchedule::new(config.duration, &config.bursts, config.rate_per_second, fixed_dt))
     }
 
     fn eligible(&self) -> bool { self.active && self.schedule.is_ok() && self.plane.is_some() }
@@ -525,7 +493,7 @@ impl Emitter {
         if !session.running { return 0; }
         session.frame += 1;
         if self.config.trigger_only { return 0; }
-        let requests = schedule.requests(session, self.config.looping);
+        let requests = schedule.requests(session.frame, &mut session.phase, self.config.looping);
         let available = available.min(self.config.max_particles as usize - session.particles.len());
         let accepted = requests.min(available as u64);
         let first = session.stats.requested;
