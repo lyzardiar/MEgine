@@ -1,19 +1,21 @@
-//! CO-07 and CO-UE-03 replay against the production Editor input routes.
+//! CO-01 through CO-07 replay through production Editor sessions and authoring input.
 
 mod archive;
 mod author;
 mod input;
+mod runtime;
 mod shared;
 
 use crate::headless_physics_3d::evidence::{Result, output_directory_under, require, sha256, write_json};
 use crate::headless_polygon_collider_2d::replay::Editor;
+use crate::state::EditorState;
 use input::Probe;
+use me_app::App;
+use runtime::{EVIDENCE, FLAG};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 
-const FLAG: &str = "--verify-composite-collider-2d";
 const CAPTURE: &str = "--composite-collider-capture";
-const EVIDENCE: &str = "tmp/docs-artifacts/composite-collider-2d";
 const SIZE: [u32; 2] = [880, 640];
 const INSPECTOR_WIDTH: f32 = 200.0;
 
@@ -37,16 +39,47 @@ fn verify(path: &Path, capture: bool) -> Result {
     let output = output_directory_under(path, EVIDENCE)?;
     let project = output.join("project");
     fs::create_dir(&project).map_err(|err| format!("create fresh verification project {}: {err}", project.display()))?;
-    fs::create_dir(project.join("assets")).map_err(message)?;
-    let fixture = project.join("author-source.mscene.ron");
-    fs::write(&fixture, author::fixture()).map_err(message)?;
-    fs::copy(&fixture, project.join("assets/author.mscene.ron")).map_err(message)?;
-    let mut fixtures = vec![fixture.clone()];
-    fixtures.extend(shared::install(&project)?);
+    let author = verify_author(&output, &project, capture);
+    let runtime = runtime::run(&mut EditorRuntime::default(), "editor", &output, &repro_args(capture));
+    match (author, runtime) {
+        (Err(author), Err(runtime)) => Err(format!("{author}\n{runtime}")),
+        (author, runtime) => author.and(runtime),
+    }
+}
 
+#[derive(Default)]
+struct EditorRuntime(Option<(EditorState, App)>);
+
+impl runtime::Host for EditorRuntime {
+    fn load(&mut self, root: &Path, scene: &Path) -> Result {
+        let (state, app) = self.0.get_or_insert_with(|| (EditorState::for_project(root.to_owned(), root.join("assets")), crate::build_editor_app(true)));
+        state.open_scene_document(scene, app)?;
+        require(state.active_scene_path.as_deref() == Some(scene), || format!("Editor did not open {}", scene.display()))?;
+        state.enter_play_mode(app);
+        require(state.is_playing && !state.is_paused && state.play_step_count == 0, || "Editor failed to enter Play at fixed step 0".into())
+    }
+
+    fn app(&mut self) -> &mut App { &mut self.0.as_mut().expect("loaded Editor runtime").1 }
+}
+
+impl Drop for EditorRuntime {
+    fn drop(&mut self) {
+        if let Some((state, app)) = &mut self.0 && state.is_playing { state.exit_play_mode(app); }
+    }
+}
+
+fn verify_author(output: &Path, project: &Path, capture: bool) -> Result {
+    let mut fixtures = Vec::new();
     let mut cases = Vec::new();
     let setup = (|| -> Result {
-        let editor = Editor::new(&project, &output, SIZE, capture)?;
+        let assets = project.join("assets");
+        fs::create_dir(&assets).map_err(message)?;
+        let fixture = project.join("author-source.mscene.ron");
+        fs::write(&fixture, author::fixture()).map_err(message)?;
+        fs::copy(&fixture, assets.join("author.mscene.ron")).map_err(message)?;
+        fixtures.push(fixture);
+        fixtures.extend(shared::install(project)?);
+        let editor = Editor::new(project, output, SIZE, capture)?;
         let mut probe = Probe::new(editor, capture);
         for (id, check) in [("CO-UE-03", author::run as fn(&mut Probe) -> Result), ("CO-07.legacy", archive::legacy), ("CO-07.tilemap-slot", archive::tilemap_slot)] {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&mut probe)))
