@@ -135,11 +135,6 @@ impl AuthoredSprites {
 
     fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
         let animations = AnimationAssets2D::load(world, project)?;
-        for reference in animations.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
-            self.add(sprites, source, reference.slice_id).map_err(context)?;
-        }
         let index = AnimationAssetIndex::scan(project)?;
         let mut include = |guid, hint: &str, importer| {
             if let Ok(path) = index.resolve(guid, hint, importer) && let Ok(relative) = path.strip_prefix(project) {
@@ -161,6 +156,6 @@ impl AuthoredSprites {
                 }
             }
         }
-        Ok(())
+        self.collect_motion_sprites(sprites, &animations)
     }
 }

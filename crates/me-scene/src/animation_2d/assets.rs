@@ -40,6 +40,7 @@ pub struct AnimationAssets2D {
     controllers: Motions<AnimatorController>,
     sprite_references: BTreeSet<SpriteReference>,
     sprite_faults: SpriteFaults2D,
+    tree_sprite_origins: BTreeMap<SpriteReference, String>,
 }
 
 pub type SpriteFaults2D = BTreeMap<SpriteReference, String>;
@@ -85,6 +86,7 @@ impl AnimationAssets2D {
                 }
             }
         }
+        assets.collect_tree_sprite_origins();
         Ok(assets)
     }
 
@@ -116,6 +118,30 @@ impl AnimationAssets2D {
     pub fn sprite_references(&self) -> &BTreeSet<SpriteReference> { &self.sprite_references }
 
     pub fn sprite_faults(&self) -> &SpriteFaults2D { &self.sprite_faults }
+
+    fn collect_tree_sprite_origins(&mut self) {
+        for (&guid, controller) in &self.controllers.by_guid {
+            let Ok(controller) = controller else { continue };
+            for state in reachable_states(controller) {
+                let Some(tree) = &state.blend_tree_1d else { continue };
+                let children = tree.children.iter().enumerate().map(|(row, child)| (Some(row), &child.clip));
+                for (row, clip) in children.chain(state.motion_2d.iter().map(|clip| (None, clip))) {
+                    let Ok(loaded) = self.clips.get(clip.guid, &clip.path) else { continue };
+                    for frame in loaded.sprite_frames().map(sprite_reference_2d) {
+                        self.tree_sprite_origins.entry(frame).or_insert_with(|| tree_clip_origin(guid, controller, state, row, clip));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn sprite_preflight_error(&self, reference: &SpriteReference, error: impl std::fmt::Display) -> String {
+        let detail = format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
+        match self.tree_sprite_origins.get(reference) {
+            Some(origin) => format!("{origin}: {detail}"),
+            None => detail,
+        }
+    }
 
     /// Packaged Player startup requires all referenced motion data to be usable.
     pub fn validate_packaged_motions(&self) -> Result<(), String> {
@@ -160,9 +186,14 @@ impl AnimationAssets2D {
     pub fn preflight_sprites(&self, sprites: &mut SpriteAssets, renderer: &mut SceneRenderer) -> Result<Vec<(SpriteReference, LoadedSprite)>, String> {
         self.sprite_references.iter().map(|reference| {
             sprites.resolve(renderer, reference).map(|loaded| (reference.clone(), loaded))
-                .map_err(|error| format!("2D animation {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path))
+                .map_err(|error| self.sprite_preflight_error(reference, error))
         }).collect()
     }
+}
+
+fn tree_clip_origin(guid: AssetGuid, controller: &AnimatorController, state: &AnimatorStateNode, row: Option<usize>, clip: &ClipRef) -> String {
+    let field = row.map_or_else(|| "motion_2d fallback".to_owned(), |row| format!("blend_tree_1d.children[{row}].clip"));
+    format!("Animator {guid} ({:?}) state {:?} {field} {} ({})", controller.controller_name, state.name, clip.guid, clip.path)
 }
 
 pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: impl IntoIterator<Item = SpriteReference>) -> SpriteFaults2D {
