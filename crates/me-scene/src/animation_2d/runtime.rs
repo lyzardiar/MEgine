@@ -2,7 +2,7 @@
 
 use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
     events::{self, EventTrace, PendingAnimationEvents2D}, pose::ancestry, valid_speed};
-use crate::EntityRecord;
+use crate::{EntityRecord, sprite_parts_2d::SpritePartRuntime2D};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{FixedClock2D, TrackProperty2D}, controller::AnimatorController};
 use me_app::{App, Plugin, Stage, Time};
@@ -41,6 +41,7 @@ pub struct AnimationRuntime2D {
     pose: AnimationPose2D,
     pub(super) events: EventTrace,
     has_event_clips: bool,
+    ignored_shared_tracks: std::collections::HashSet<(Entity, bool)>,
     initial_events_dispatched: bool,
 }
 
@@ -49,10 +50,11 @@ impl AnimationRuntime2D {
     /// As part of loading, the host validates Sprite sources or performs strict GPU preflight.
     pub fn begin(world: &mut World, assets: AnimationAssets2D) {
         Self::stop(world);
+        SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
-            pose: AnimationPose2D::default(), events: EventTrace::default(), has_event_clips, initial_events_dispatched: false });
+            pose: AnimationPose2D::default(), events: EventTrace::default(), has_event_clips, initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
         Self::refresh(world);
     }
 
@@ -63,6 +65,7 @@ impl AnimationRuntime2D {
             for (channel, value) in session.baselines { channel.write(world, &value); }
             AnimationPose2D::default().publish_bone_poses(world, Some);
         }
+        SpritePartRuntime2D::stop(world);
     }
 
     /// Re-evaluate against the current hierarchy and bindings without advancing a clock.
@@ -210,19 +213,24 @@ impl AnimationRuntime2D {
 
         self.diagnostics.retain(|diag| pose.has_fault(diag));
         for diag in pose.diagnostics() {
-            if !self.pose.has_fault(diag) {
+            let fresh = if diag.key.kind == super::AnimationFaultKind2D::SharedSpriteTrackIgnored {
+                diag.target.is_some_and(|target| self.ignored_shared_tracks.insert((target, diag.key.property == Some(TrackProperty2D::SpriteFrame))))
+            } else { !self.pose.has_fault(diag) };
+            if fresh {
                 tracing::warn!(fault = ?diag.key, winner = ?diag.winner, sprite = ?diag.sprite, detail = %diag.detail, "2D animation track skipped");
                 self.diagnostics.push(diag.clone());
             }
         }
         pose.publish_visuals(world, Some);
         pose.publish_bone_poses(world, Some);
+        if !advance { SpritePartRuntime2D::refresh_pose(world); }
         self.pose = pose;
     }
 }
 
 fn fixed_step(world: &mut World) {
     if world.contains_resource::<AnimationRuntime2D>() {
+        let prepared = SpritePartRuntime2D::take_step(world);
         let (step, pending) = world.resource_scope(|world, mut runtime: Mut<AnimationRuntime2D>| {
             runtime.steps += 1;
             let mut pending = PendingAnimationEvents2D::default();
@@ -230,6 +238,7 @@ fn fixed_step(world: &mut World) {
             runtime.publish(world, true, dispatch.then_some(&mut pending));
             (runtime.steps, pending)
         });
+        SpritePartRuntime2D::commit_step(world, prepared);
         events::dispatch(world, step, pending);
     }
 }

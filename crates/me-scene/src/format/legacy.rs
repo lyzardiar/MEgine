@@ -85,8 +85,8 @@ pub(super) use v44::decode_bin_v44;
 mod v45;
 pub(super) use v45::decode_bin_v45;
 mod v46;
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 struct SpriteSkinV49 {
     enabled: bool,
     rig_guid: Option<me_base::AssetGuid>,

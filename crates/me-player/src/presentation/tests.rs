@@ -304,3 +304,24 @@ fn player_particle_flipbook_preflights_unused_slots_at_f0_and_accepts_source_fal
     app.world.get_mut::<ParticleSystem2D>(entity).unwrap().sprite_path.clear();
     assert!(start(&mut app).is_ok(), "disabled table ignores its unavailable frames");
 }
+
+#[test]
+fn shared_sprite_player_startup_rejects_missing_root_before_presentation() {
+    use me_render::{SpriteSkin2D, sprite_skin::SpritePartMember2D};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_447e4945");
+    fs::create_dir_all(&root).unwrap();
+    let staging = me_project::StagingDir::new(&root).unwrap();
+    let scene = Path::new("MissingRoot.mscene.ron");
+    let mut source = App::new();
+    source.world.spawn((me_ecs::SceneRecordId(12), SpriteRenderer::default(), SpriteSkin2D {
+        shared_member: Some(SpritePartMember2D { group_root_id: 7, category_id: 20, part_id: 201 }), ..Default::default()
+    }));
+    let snapshot = me_scene::capture_scene_snapshot(&mut source.world, "Missing root");
+    me_scene::format::save_scene_ron(&staging.path().join(scene), &snapshot).unwrap();
+    let err = crate::load_app(staging.path(), Some(scene), true).err().expect("invalid member must fail scene startup");
+    let json: serde_json::Value = serde_json::from_str(err.strip_prefix("shared Sprite preflight failed: ").unwrap()).unwrap();
+    assert_eq!(json["code"], "SpritePartPreflightFailed");
+    assert_eq!(json["diagnostics"][0]["member_id"], 12);
+    assert_eq!(json["diagnostics"][0]["reason"], "GroupMissing");
+}

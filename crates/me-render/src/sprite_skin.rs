@@ -110,10 +110,10 @@ impl SpriteRigAssets2D {
     pub(crate) fn update_diagnostics<'a>(&mut self, bindings: impl IntoIterator<Item = SkinBindings<'a>>, log_rig_faults: bool) {
         let mut diagnostics = Vec::new();
         for (entity, skin, sprite) in bindings {
-            if !skin.enabled { continue; }
+            if !skin.enabled || skin.shared_member.is_some() { continue; }
             let entity_stable_id = self.stable_ids.get(&entity).copied().unwrap_or(entity.to_bits());
             let mut report = |code, joint_id, vertex_index, message| diagnostics.push(SpriteSkinDiagnostic {
-                entity, entity_stable_id, rig_guid: skin.rig_guid, rig_path: skin.rig_path.clone(), code, joint_id, vertex_index, message,
+                entity, entity_stable_id, rig_guid: skin.rig_guid, rig_path: skin.rig_path.clone(), shared_member: None, code, joint_id, vertex_index, message,
             });
             match self.resolve(skin) {
                 Err(error) => report(error.code().into(), error.joint_id(), error.vertex_index(), error.to_string()),
@@ -194,6 +194,23 @@ impl ResolvedSpriteRig2D {
         Ok(Self { asset, joint_indices, skeleton: Skeleton { joints } })
     }
 
+    pub fn from_shared_part(asset: SpriteRig2DAsset) -> Result<Arc<Self>, SpriteRigError> {
+        asset.validate()?;
+        Self::new(asset).map(Arc::new)
+    }
+
+    /// Model-space pose shared by every member of a group.
+    pub fn evaluate_pose(&self, pose: &SpriteSkinPose2D) -> SpriteSkinMatrices2D {
+        let (poses, local): (Vec<_>, Vec<_>) = self.asset.skeleton.joints.iter().map(|joint| {
+            let pose = pose.overrides.get(&joint.id).copied().filter(|pose| pose.is_finite()).unwrap_or(joint.bind_pose);
+            (joint_pose(pose), pose)
+        }).unzip();
+        let mut matrices = SkinMatrices::default();
+        matrices.evaluate(&self.skeleton, &poses);
+        let palette = matrices.palette.iter().map(|entry| Mat4::from_cols_array_2d(&entry.cols)).collect();
+        SpriteSkinMatrices2D { local, model_space: matrices.model_space, palette }
+    }
+
     pub fn asset(&self) -> &SpriteRig2DAsset { &self.asset }
     pub fn joint_index(&self, joint_id: u32) -> Option<usize> { self.joint_indices.get(&joint_id).copied() }
 }
@@ -214,7 +231,26 @@ fn joint_pose(pose: JointPose2D) -> JointPose {
 pub struct ExtractedSpriteSkin2D {
     pub rig: Arc<ResolvedSpriteRig2D>,
     pub pose: SpriteSkinPose2D,
+    pub shared: Option<SharedSpriteSkinMatrices2D>,
 }
+
+#[derive(Debug)]
+pub struct SpriteSkinMatrices2D {
+    local: Vec<JointPose2D>,
+    model_space: Vec<Mat4>,
+    palette: Vec<Mat4>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedSpriteSkinMatrices2D {
+    pub matrices: Arc<SpriteSkinMatrices2D>,
+    pub bind_origin: [f32; 2],
+}
+
+/// One complete render selection. Removed on binding failure to draw the authored Sprite.
+#[derive(Component, Clone, Debug)]
+pub struct SharedSpriteDraw2D(pub ExtractedSpriteSkin2D);
+
 
 #[derive(Clone, Copy, Debug)]
 pub struct SpriteSkinVertex2D {
@@ -268,28 +304,32 @@ impl ExtractedSprite {
     pub fn evaluate_skin(&self, texture: SpriteTexture) -> Option<SpriteSkinEvaluation2D> {
         let skin = self.skin.as_ref()?;
         let rig = &skin.rig;
-        let (poses, local): (Vec<_>, Vec<_>) = rig.asset.skeleton.joints.iter().map(|joint| {
-            let pose = skin.pose.overrides.get(&joint.id).copied().filter(|pose| pose.is_finite()).unwrap_or(joint.bind_pose);
-            (joint_pose(pose), pose)
-        }).unzip();
-        let mut matrices = SkinMatrices::default();
-        matrices.evaluate(&rig.skeleton, &poses);
-        let palette: Vec<_> = matrices.palette.iter().map(|entry| Mat4::from_cols_array_2d(&entry.cols)).collect();
+        let (independent, matrices, bind_origin);
+        if let Some(shared) = &skin.shared {
+            matrices = shared.matrices.as_ref();
+            bind_origin = Vec2::from_array(shared.bind_origin);
+        } else {
+            independent = rig.evaluate_pose(&skin.pose);
+            matrices = &independent;
+            bind_origin = Vec2::ZERO;
+        }
         let flip = Vec3::new(if self.flip_x { -1.0 } else { 1.0 }, if self.flip_y { -1.0 } else { 1.0 }, 1.0);
         let model = self.model * Mat4::from_scale(flip);
-        let joints = rig.asset.skeleton.joints.iter().zip(local).zip(matrices.model_space).map(|((joint, pose), matrix)| SpriteSkinJoint2D {
+        let joints = rig.asset.skeleton.joints.iter().zip(&matrices.local).zip(&matrices.model_space).map(|((joint, &pose), &matrix)| SpriteSkinJoint2D {
             id: joint.id, parent_id: joint.parent_id, pose, world_from_joint: model * matrix,
         }).collect();
         let mesh = &rig.asset.mesh;
         let [min, max] = texture.local_bounds(SpriteDrawMode::Simple, None);
-        let reference = Vec2::from_array(mesh.reference_size_px.map(|v| v as f32));
+        let reference_size = if skin.shared.is_some() { texture.size() } else { mesh.reference_size_px };
+        let reference = Vec2::from_array(reference_size.map(|v| v as f32));
         let vertices = mesh.vertices.iter().map(|vertex| {
             let uv = Vec2::from_array(vertex.pos_px) / reference;
-            let bind = (min + Vec2::new(uv.x, 1.0 - uv.y) * (max - min)).extend(0.0);
+            let local = min + Vec2::new(uv.x, 1.0 - uv.y) * (max - min);
+            let bind = if skin.shared.is_some() { local + bind_origin } else { local }.extend(0.0);
             let deformed = vertex.influences.iter().filter(|weight| weight.weight > 0.0).map(|weight| {
-                palette[rig.joint_indices[&weight.joint_id]].transform_point3(bind) * weight.weight
+                matrices.palette[rig.joint_indices[&weight.joint_id]].transform_point3(bind) * weight.weight
             }).sum::<Vec3>();
-            SpriteSkinVertex2D { local_position: deformed * flip, world_position: model.transform_point3(deformed), uv_norm: vertex.local_uv(mesh.reference_size_px) }
+            SpriteSkinVertex2D { local_position: deformed * flip, world_position: model.transform_point3(deformed), uv_norm: if skin.shared.is_some() { uv.to_array() } else { vertex.local_uv(mesh.reference_size_px) } }
         }).collect();
         Some(SpriteSkinEvaluation2D { rig: Arc::clone(rig), texture, vertices, joints })
     }
