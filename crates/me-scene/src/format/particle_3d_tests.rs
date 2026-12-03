@@ -108,10 +108,11 @@ fn ron_and_binary_round_trip_all_3d_author_fields_and_texture() {
 fn scene_snapshot_and_delete_undo_restore_the_3d_component() {
     let authored = author_settings();
     let (mut world, emitter) = author_world(&authored);
+    let snapshot_key = emitter.to_bits();
     let snapshot = capture_scene_snapshot(&mut world, "Play");
     world.entity_mut(emitter).remove::<SerializedParticleSystem3D>();
-    let restored = try_restore_scene_snapshot(&mut world, &snapshot).unwrap()[&emitter.to_bits()];
-    assert_eq!(world.get::<SceneRecordId>(restored).map(|id| id.0), Some(19));
+    let restored = try_restore_scene_snapshot(&mut world, &snapshot).unwrap()[&snapshot_key];
+    assert_eq!(world.get::<SceneRecordId>(restored).map(|id| id.0), Some(snapshot_key));
     assert_eq!(world.get::<SerializedParticleSystem3D>(restored), Some(&authored));
 
     let mut log = TransactionLog::default();
@@ -119,7 +120,7 @@ fn scene_snapshot_and_delete_undo_restore_the_3d_component() {
     let (_, entities) = log.undo_with_restored(&mut world).unwrap();
     assert_eq!(entities.len(), 1);
     assert_eq!(world.get::<SerializedParticleSystem3D>(entities[0]), Some(&authored));
-    assert_eq!(world.get::<SceneRecordId>(entities[0]).map(|id| id.0), Some(19));
+    assert_eq!(world.get::<SceneRecordId>(entities[0]).map(|id| id.0), Some(snapshot_key));
 }
 
 #[test]
