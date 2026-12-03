@@ -161,3 +161,21 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 ## 未通过签收的范围及风险
 
 `7c1ab50` 的 Cook、双端轨迹、RI-08、2D 物理和相机回执保留在 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/`；夹具树一致、RI-06 报告与轨迹指纹一致支持复用对应历史证据，但期间 Player 入口和场景序列化源码有变化，不能据此声称全部新候选跨包物理和相机验证通过。新候选尚缺 Player 2D 物理及跟随相机跨包回放、Play 独立碰撞体与复合碰撞体独立回退线框的定向像素证据，需补验后交 `task_2f63ff5f`。本次未修改业务源码。
+
+## f54cc054 候选补验（2026-12-03）
+
+集成提交 `f54cc0548332e60a655454d6fa8494398160f088`，与本地 `rewrite/v2` (`7fa61fc965887c4889a10c49312cefe4d711eccb`) 非文档输入一致；与 `cc7d838` 存在源码及锁文件差异，未发现输入完全一致的共享候选。使用共享缓存执行 `cargo build --release --locked --offline --message-format=short -p me-editor -p me-player -p me-cli --bins`，退出 0，日志 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/build-f54cc054.log`。
+
+候选目录 `G:/work/github/MEgine/tmp/shared-release-candidates/f54cc054/`：candidate.json SHA-256 `49ec76869182f75bd1fff57c29d47cf0f9d55891310f256af8582f3e64c29143`；Editor `982e29e0127c2bc4c16de643ec94779fd8e169faff8fe5e3f872aaccc9b6895a`；Player `3750ebaee65572011b49a984fe45e30b916c0cdf69df3e26d7eafad9993a649c`；CLI `faee1cd9c42ab4602c2c8d8352b9eb4fbc9674a4adaab24e60cefbc921cd6b7c`。以下 `$c` 指此目录，`$p` 指 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/`。夹具树 `c59cbe0aea49c8e32d5f0027d72ccdd9442625e3` 与 `7c1ab50` 一致，复制前轮含 RI-08 保存件的源项目并 Cook。
+
+- `crew-build -- $c/me-cli.exe build $p/source --target windows --out $p/cooked` 退出 0；Main BIN SHA-256 `698a04a4002fe76e03443bb576523076c58aee23825019263bc1c52aec3b75bf`，RI08 BIN `6798ee67df79f49d6a41a95b729b0373ca0dc6e0ed57377de88005666abd5524`。
+- `$c/me-editor.exe --nographics --project $p/source --verify-rigidbody-2d-interpolation $p/editor` 和 `$c/me-player.exe --nographics --project $p/cooked --rigidbody-2d-interpolation-report $p/player` 均退出 0。`crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/compare-traces.py $p` 退出 0：26 会话、124 帧、98 步、68 事件；RI-07 双端通过，RI-08 作者态 10 检查点通过。Editor 与 Player trace SHA-256 分别为 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`、`6595cc014be62686d7b96298e4926cb6a7c49779aa78af2c44ae8ae6b40d5135`，与 `7c1ab50` 回执相同。
+- `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py $p/editor` 退出 0：12 对、24 PNG，26 轨迹用例，四象限各至少 10 线框像素，帧报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，与已签收报告一致。原图 `$p/editor/`。
+- `$c/me-player.exe --project $p/cooked --scene assets/scenes/RI08.mscene.bin --frames 0 --width 640 --height 360 --headless-capture $p/ri08.png` 退出 0，但 draws=0，只证明加载。旧档与 Cook 字段等值沿用上节证据，不能代称本轮重新审计。
+- `$c/me-editor.exe --nographics --verify-physics-2d $p/physics-editor` 退出 0；Player 对源项目 F0、36、90 离屏抓帧均退出 0。`crew-build -- python -B scripts/verify-camera-follow-2d.py --candidate . --editor $c/me-editor.exe --player $c/me-player.exe --run-id task_f5178fa2-f54cc054` 退出 0，35 项、0 失败，58 条宿主命令均退出 0；报告位于本工作树 `tmp/docs-artifacts/testing-batches/camera-follow-2d/task_f5178fa2-f54cc054/summary.json`。
+- `$c/me-editor.exe --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_f5178fa2-f54cc054 --composite-collider-scene-only` 退出 0，5 项通过。首次输出到 `$p/composite-scene` 因输出路径限制退出 1，改为指定目录后通过。该探针是 Edit 态（`crates/me-editor/src/headless_composite_collider_2d/scene.rs:198`），不能证明 Play 下复合独立回退线框像素。
+- 物理项目首次 Cook 命令退出 0，但项目没有 meproject.ron，包内无场景；按 `assets/physics-2d-mvp/scenes/Main.mscene.bin` 加载的 F0、36、90 均退出 1（路径不存在）。已为临时项目补配置，重试结果另记。
+
+缺口：Play 复合碰撞体独立回退线框缺定向像素验证；现有 Scene 探针为 Edit 态。RI-06 现有独立碰撞体线框图审计通过，但不覆盖复合回退。不能将整批标记为完整通过，需程序补 Play 定向探针后复验。未修改业务源码。
+
+物理项目补上临时 `meproject.ron` 指向 `assets/physics-2d-mvp/scenes/Main.mscene.ron` 后，`crew-build -- $c/me-cli.exe build $p/physics-editor/project --target windows --out $p/physics-cooked-retry` 退出 0，场景 BIN 已生成。对该 Cook 包以 `$c/me-player.exe --project $p/physics-cooked-retry --scene assets/physics-2d-mvp/scenes/Main.mscene.bin --width 1280 --height 720 --frames <0|36|90> --headless-capture $p/physics-cooked-retry-<帧>.png` 三次均退出 0，但三次日志均为 `draws=0`；只能证明加载和运行到指定帧，未提供跨包物理事件或位姿真值，Player 2D 物理跨包完整回归仍缺，需补具备物理状态断言的探针。
