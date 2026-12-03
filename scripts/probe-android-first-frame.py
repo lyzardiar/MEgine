@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 
 MODES = {
@@ -33,6 +33,50 @@ def digest(data):
 def records(log, tag):
     marker = f"{tag} "
     return [json.loads(line.split(marker, 1)[1]) for line in log.splitlines() if marker in line]
+
+
+def canvas_metrics(out, reference_path):
+    def read(path):
+        with Image.open(path) as image:
+            return image.convert("RGB")
+
+    def delta(before, after, roi=None):
+        if roi is not None:
+            before, after = before.crop(roi), after.crop(roi)
+        return ImageStat.Stat(ImageChops.difference(before, after)).mean
+
+    initial, tapped, restored, second = [read(out / f"{name}.png") for name in ("initial", "tapped", "restored", "second-tap")]
+    reference = read(reference_path)
+    if any(frame.size != (1280, 720) for frame in (initial, tapped, restored, second, reference)):
+        raise ValueError("Canvas QA frames and reference must all be 1280x720")
+
+    overlap = (617, 359, 634, 376)
+    boxes = {"checker": (395, 190, 510, 286), "overlap": overlap, "button": (533, 643, 748, 689)}
+    roi_mae = {name: max(delta(initial, reference, box)) for name, box in boxes.items()}
+    colors = [frame.getpixel((625, 367)) for frame in (initial, tapped, restored, second)]
+    cyan, amber = (6, 182, 212), (245, 158, 11)
+    color_passes = [all(abs(value - target) <= 4 for value, target in zip(color, expected))
+                    for color, expected in zip(colors, (cyan, amber, amber, cyan))]
+    tap_diff = sum(delta(initial, tapped, overlap)) / 3
+    restore_diff = sum(delta(tapped, restored)) / 3
+    second_diff = sum(delta(restored, second, overlap)) / 3
+    counter = (32, 53, 318, 78)
+    counter_changes = [sum(pixel != (0, 0, 0) for pixel in ImageChops.difference(before.crop(counter), after.crop(counter)).getdata())
+                       for before, after in ((initial, tapped), (restored, second))]
+    magenta = sum(r >= 250 and g <= 5 and b >= 250 for r, g, b in initial.getdata())
+    return {
+        "reference_sha256": digest(reference_path.read_bytes()),
+        "roi_max_channel_mae": roi_mae, "overlap_colors": colors, "initial_magenta": magenta,
+        "tap_overlap_mae": tap_diff, "restore_global_mae": restore_diff, "second_tap_overlap_mae": second_diff,
+        "changed_counter_pixels": counter_changes,
+        "checks": {
+            "initial": color_passes[0] and magenta == 0 and max(roi_mae.values()) <= 4,
+            "first_tap": color_passes[1] and tap_diff >= 20 and counter_changes[0] >= 40,
+            "restored_amber": color_passes[2],
+            "restore_delta": restore_diff <= 1,
+            "second_tap": color_passes[3] and second_diff >= 20 and counter_changes[1] >= 40,
+        },
+    }
 
 
 def probe(args, mode, port, production):
@@ -126,7 +170,7 @@ def probe(args, mode, port, production):
             device("layer-name", "shell", "settings", "put", "global", "gpu_debug_layers_gles", args.gles_layer.name)
         device("unlocked", "shell", "wm", "dismiss-keyguard", required=False)
         device("size", "shell", "wm", "size", args.display_size)
-        device("install", "install", "-r", "-t", apk, timeout=120)
+        install = device("install", "install", "-r", "-t", apk, timeout=120)
         device("fixed-rotation", "shell", "wm", "fixed-to-user-rotation", "enabled", required=args.rotation is not None)
         device("rotation", "shell", "wm", "user-rotation", "lock", args.rotation if args.rotation is not None else 1)
         device("force-stop", "shell", "am", "force-stop", package)
@@ -155,6 +199,13 @@ def probe(args, mode, port, production):
         if not ready and pid:
             device("native-threads", "shell", "debuggerd", "-b", pid, timeout=12, required=False)
             device("late-log", "logcat", "-b", "all", "-d")
+        canvas_tap = None
+        if args.canvas_reference and ready:
+            origin = ready[0]["window_origin"]
+            canvas_tap = (640 + origin[0], 666 + origin[1])
+            device("first-tap", "shell", "input", "tap", *canvas_tap)
+            time.sleep(0.3)
+            capture("tapped")
         device("home", "shell", "input", "keyevent", "KEYCODE_HOME")
         time.sleep(1.5)
         home = capture("home")
@@ -162,10 +213,19 @@ def probe(args, mode, port, production):
         restored = None
         pid_after = ""
         if ready:
-            device("resume", "shell", "am", "start", "-W", "-n", component, required=False)
+            resume = device("resume", "shell", "am", "start", "-W", "-n", component, required=False)
             time.sleep(1)
             restored = capture("restored")
             pid_after = device("pid-restored", "shell", "pidof", "-s", package, required=False).strip()
+        if canvas_tap is not None:
+            device("second-tap", "shell", "input", "tap", *canvas_tap)
+            time.sleep(0.3)
+            capture("second-tap")
+            pid_second = device("pid-second-tap", "shell", "pidof", "-s", package, required=False).strip()
+            device("final-home", "shell", "input", "keyevent", "KEYCODE_HOME")
+            time.sleep(1.5)
+            pid_final = device("pid-final-home", "shell", "pidof", "-s", package, required=False).strip()
+            row["after_second_tap_pids"] = [pid_second, pid_final]
         resumed = device("resumed", "logcat", "-b", "all", "-d")
         log = "\n".join(dict.fromkeys((*cold.splitlines(), *resumed.splitlines())))
         row["pids"] = [pid, pid_home, pid_after]
@@ -194,6 +254,30 @@ def probe(args, mode, port, production):
             and row["visible"] and row["same_pid_restore"] and row["startup_events"] == expected_events
             and (not args.ordinary_scene or ready[0]["startup_scene"] == args.ordinary_scene)
             and (not args.gles_layer or any("stage=egl_window " in sample for sample in row["gles_samples"])))
+        if args.canvas_reference:
+            row["canvas"] = canvas_metrics(out, args.canvas_reference) if canvas_tap is not None else {}
+            if canvas_tap is not None:
+                checks = row["canvas"]["checks"]
+                events = [[int(step), callback] for step, callback in re.findall(
+                    r'AnimEvent2D .*?\bstep=(\d+) .*?\bfn="(onClipStart|onComboWindow)"', resumed)]
+                row["canvas"]["exact_startup_events"] = events
+                counts = [(item["event"], item.get("ui_click_count")) for item in row["lifecycle"] if item["event"] in ("Suspended", "Resumed")]
+                row["canvas"]["lifecycle_click_counts"] = counts
+                checks["interaction"] = (counts == [("Suspended", 1), ("Resumed", 1), ("Suspended", 2)]
+                    and pid == pid_second == pid_final and "Status: ok" in resume
+                    and all(row["frames"][name]["app_focused"] for name in ("tapped", "second-tap")))
+                checks["startup"] = (ready[0]["startup_scene"] == manifest["startup_scene"]
+                    and ready[0]["target_size"] == [1280, 720]
+                    and events == expected_events
+                    and re.search(r"(?m)^Success\s*$", install) is not None
+                    and len([report for report in row["launch_reports"] if report["status"] != "Booting"]) == 1
+                    and any(item["event"] == "Suspended" and item.get("audio_paused") for item in row["lifecycle"]))
+                if mode in ("swiftshader-vulkan", "swangle", "host-vulkan", "host-gles"):
+                    swiftshader = "swiftshader" in (ready[0].get("adapter_name") or "").lower()
+                    checks["adapter"] = bool(ready[0].get("adapter_name")) and swiftshader == (mode in ("swiftshader-vulkan", "swangle"))
+                checks["no_fatal"] = not any("VK_ERROR_SURFACE_LOST_KHR" in line or
+                    (package in line and re.search(r"ANR in |am_anr|am_crash|Fatal signal", line, re.I)) for line in log.splitlines())
+            row["passed"] = bool(row["passed"] and row["canvas"] and all(row["canvas"]["checks"].values()))
         if args.vulkan_control:
             vk_package = "com.mengine.vkprobe"
             control = args.vulkan_control.resolve()
@@ -267,10 +351,14 @@ def main():
     parser.add_argument("--vulkan-control", type=Path, help="Optional standalone Vulkan probe APK built from scripts/android-first-frame")
     parser.add_argument("--ordinary-scene", nargs="?", const="", metavar="SCENE",
                         help="Expect no animation callbacks and optionally require this startup scene")
+    parser.add_argument("--canvas-reference", type=Path,
+                        help="Check Canvas QA clicks, recovery and ROI against a matching 1280x720 desktop frame")
     parser.add_argument("--display-size", default="720x1280", help="Physical display override in WIDTHxHEIGHT")
     parser.add_argument("--rotation", type=int, choices=range(4), help="Force the display to this rotation")
     parser.add_argument("--mode", choices=MODES, action="append", required=True)
     args = parser.parse_args()
+    if args.canvas_reference and (args.display_size != "1280x720" or args.ordinary_scene is not None):
+        parser.error("--canvas-reference requires the combined event fixture and --display-size 1280x720")
     if args.port < 5554 or args.port % 2 or args.port + 2 * (len(args.mode) - 1) > 5682:
         parser.error("emulator ports must be even and within 5554–5682")
     production = json.loads(args.production.read_text(encoding="utf-8-sig"))
