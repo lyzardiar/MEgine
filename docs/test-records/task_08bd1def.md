@@ -46,7 +46,8 @@ python scripts/capture-trail-legacy-baseline.py "$root/tmp/shared-release-candid
 
 - `git merge-base --is-ancestor` 分别确认两份子任务交付提交位于合流 `HEAD` 之前，基线源码位于拖尾首次实现的父提交之前，三条均退出 `0`。
 - `python scripts/test-verify-trail-renderer-2d.py` 退出 `0`，原比较器 15 项合成测试通过。
-- 子任务回执记录 `me-scene`、`me-player`、`me-editor` 单包快检均退出 `0`。合流后的 `me-player`、`me-editor` 单包快检已提交受管队列，结果单独登记。
+- 子任务的 `me-scene` 快检退出 `0`。本轮在受管队列复用共享缓存，`cargo check --locked --offline -q -p me-player --message-format=short` 与 `cargo check --locked --offline -q -p me-editor --message-format=short` 均退出 `0`。输出只有已有未用函数、常量和字段警告。
+- `git diff --cached --check` 退出 `0`，暂存文档仅本任务记录。提交钩子的架构及资产 sidecar 检查通过，未添加临时产物。
 
 QA 在同一集成提交上冻结候选双端。从仓库根目录执行下列命令，记录实际源码 SHA、双 EXE 的 SHA-256 和三个命令的退出码。使用新的输出目录保留原失败回执。全量候选构建、候选双端运行与独立比较器复验纳入 task_150863af 验证批次。
 
