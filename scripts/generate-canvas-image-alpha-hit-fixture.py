@@ -72,7 +72,7 @@ def textures():
         pair = [texture(f"Packed{suffix}"), texture(f"{suffix}Neighbor")]
         entries = ", ".join(f"Sprite(guid: {guid(IDS[path])}, path: \"{path}\", slice_id: 1)" for path in pair)
         asset(f"assets/atlases/{suffix}.spriteatlas.ron",
-              f"(schema_version: 1, max_page_size: 64, padding_px: 0, entries: [{entries}])\n", "SpriteAtlas")
+              f"(schema_version: 1, max_page_size: 2048, padding_px: 0, entries: [{entries}])\n", "SpriteAtlas")
 
 
 def rect(box, root=None):
