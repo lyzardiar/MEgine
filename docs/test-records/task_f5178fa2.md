@@ -187,3 +187,14 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 本轮提交了 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor`，受管队列提示等待前置编译释放锁，本次未取得退出码；不计为新通过。上节已记录该命令先前退出 0 及 24 张原图审计结果。
 
 仍不满足完整签收：Player 的普通 2D 物理 Cook 回放只有 `draws=0` 的退出 0 抓帧，无位姿、碰撞和触发真值断言；应补跨包状态探针。Play 下独立碰撞体及复合碰撞体独立回退线框仍缺针对状态的像素断言：`crates/me-editor/src/headless_composite_collider_2d/scene.rs:198` 的现有复合 Scene 探针明确排除 Play，`crates/me-editor/src/physics_2d/wireframe.rs:28` 存在 Play 分支，现有 Edit 态结果不能覆盖。请程序补充探针后定向复测，再交 task_2f63ff5f。既有 RI-06 图的审计通过不等同于这两项 Play 状态均通过。
+
+## 2026-12-03 新候选复验进度
+
+本次工作树 `8b58943d21a068f795b1687c24cbcaa1c0ae19bb`，本地 `rewrite/v2` 和 `origin/rewrite/v2` 均为 `57029e43e0c4cd0fd14abc9501f22777f5234936`（实际完整值以 `git rev-parse rewrite/v2` 为准）。共享候选 `7fa61fc` 与当前树相比，新增 Player 物理报告和 Editor Play 复合回退探针等 Rust 变更，不可作为新候选。夹具树仍为 `c59cbe0aea49c8e32d5f0027d72ccdd9442625e3`。
+
+`cargo build --release --locked --offline --message-format=short -p me-editor -p me-player -p me-cli` 进入受管队列，约十分钟仍等待前置编译释放锁；本次中止等待，进程退出 1，日志 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/build-8b58943.log`。未生成或冻结新候选，不将队列等待记作构建失败或构建通过。
+
+旧 Release 证据独立复审：`python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054/editor` 退出 0；12 对、24 张原图，26 条轨迹运行，每象限至少 10 个线框像素。报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，轨迹 SHA-256 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`。这些只证明旧候选 RI-06，不覆盖新候选新增探针。
+
+仍需在队列可用时冻结同源 Release Editor／Player／CLI、记录指纹并重跑 RI-06、Player Cook 物理与跟随相机跨包回放、Play 独立与复合回退线框像素；然后交 `task_2f63ff5f`。复合回退入口：`me-editor --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_f5178fa2-new --composite-collider-play-scene-only`。Player 物理入口：`me-player --nographics --project <Cook目录> --physics-2d-mvp-report <报告JSON>`。RI-08 旧档和保存件跨包缺口仍按先前记录处理，不能判完整通过。
+
