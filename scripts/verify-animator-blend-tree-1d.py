@@ -72,7 +72,11 @@ def validate_row(row, case, i, truth, identities):
     if not isinstance(actual_events,list): raise Difference(path+'.events: expected list')
     for event in actual_events:
         for key in ('state','clip_guid','tick','function','slot','parameter'): need(event,key,path+'.events')
-    equal(events,[event['function'] for event in actual_events],path+'.events.functions')
+    functions=[event['function'] for event in actual_events]
+    for event_index in range(max(len(events),len(functions))):
+        expected=events[event_index] if event_index < len(events) else '<no event>'
+        actual=functions[event_index] if event_index < len(functions) else '<missing>'
+        equal(expected,actual,f'{path}.events.functions[{event_index}]')
     for event, name in zip(actual_events, events):
         equal('StopClip' if name[0]=='D' else 'Move', event['state'], path+'.events.state')
         equal(int(name[1:]), event['tick'], path+'.events.tick')
@@ -110,8 +114,12 @@ def load(path, identities):
     if not isinstance(data,dict) or set(data)!=set(CASES): raise Difference(f'{path}: cases must be {list(CASES)}')
     for case,truth in CASES.items():
         rows=data[case]
-        if not isinstance(rows,list) or len(rows)!=len(truth): raise Difference(f'{path}: {case} expected {len(truth)} rows, got {len(rows) if isinstance(rows,list) else type(rows).__name__}')
-        for i,(row,expected) in enumerate(zip(rows,truth)): validate_row(row,case,i,expected,identities)
+        if not isinstance(rows,list): raise Difference(f'{path}: {case}: expected array')
+        for i,expected in enumerate(truth):
+            step=4 if case=='missing' else i+9 if case=='interrupt' else i
+            if i >= len(rows): raise Difference(f'{path}: {case}.F{step}: missing step')
+            validate_row(rows[i],case,i,expected,identities)
+        if len(rows)>len(truth): raise Difference(f'{path}: {case}: unexpected extra step at index {len(truth)}: {rows[len(truth)].get("step", "<missing>") if isinstance(rows[len(truth)],dict) else rows[len(truth)]!r}')
     return data
 
 def load_identities(path):

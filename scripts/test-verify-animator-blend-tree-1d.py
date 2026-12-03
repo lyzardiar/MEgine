@@ -78,6 +78,17 @@ class Tests(unittest.TestCase):
             editor.write_text(json.dumps(data),encoding='utf-8'); player.write_text(json.dumps(data),encoding='utf-8')
             failed=subprocess.run(command,capture_output=True,text=True)
             self.assertNotEqual(failed.returncode,0); self.assertIn('weights.F0.events.slot',failed.stderr)
+    def test_cli_first_difference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); ref=root/'identities.json'; editor=root/'editor.json'; player=root/'player.json'
+            ref.write_text(json.dumps(IDENTITIES),encoding='utf-8'); original=fixture()
+            command=[sys.executable,str(Path(__file__).with_name('verify-animator-blend-tree-1d.py')),str(editor),str(player),'--identities',str(ref)]
+            player.write_text(json.dumps(original),encoding='utf-8')
+            for name,mutate,diagnostic in (('missing',lambda d:d['weights'].pop(4),'weights.F4.step'),('duplicate',lambda d:d['weights'].__setitem__(4,copy.deepcopy(d['weights'][3])),'weights.F4.step'),('extra_event',lambda d:d['weights'][2]['events'].append(copy.deepcopy(d['weights'][2]['events'][0])),'weights.F2.events.functions[1]'),('missing_event',lambda d:d['weights'][2]['events'].clear(),'weights.F2.events.functions[0]')):
+                data=copy.deepcopy(original); mutate(data); editor.write_text(json.dumps(data),encoding='utf-8')
+                result=subprocess.run(command,capture_output=True,text=True)
+                with self.subTest(name=name):
+                    self.assertNotEqual(result.returncode,0); self.assertIn(diagnostic,result.stderr)
     def test_pair_difference(self):
         a=fixture(); b=copy.deepcopy(a); b['weights'][0]['events'][0]['slot']=2
         with self.assertRaises(m.Difference): m.compare(a,b)
