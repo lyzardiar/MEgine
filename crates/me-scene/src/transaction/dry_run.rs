@@ -12,8 +12,10 @@ impl TransactionLog {
         let mut spawns = 0;
         let mut mutations = 0;
         let mut despawns = 0;
+        let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
-        let mut preview = batch.ops.iter().any(is_tile_patch).then(|| PatchPreview::forward(world, &batch.ops, false));
+        let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
+            .then(|| PatchPreview::forward(world, &batch.ops, false));
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
         let mut composite_groups = HashMap::new();
@@ -38,23 +40,14 @@ impl TransactionLog {
                 }
             }
             match op {
-                SceneOp::PatchTileCells { .. } => {}
+                SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
                 SceneOp::SetLodGroup { entity_bits, group } => match lod_group_transaction::validate(world, *entity_bits, group) {
                     Ok((_, before)) => mutations += usize::from(before != Some(group)),
                     Err(error) => errors.push(error.to_string()),
                 },
-                SceneOp::SpawnTilemap { grid } => {
+                SceneOp::SpawnTilemap { grid, .. } => {
                     spawns += if grid.is_some() { 1 } else { 2 };
-                    if let Err(err) = tilemap_transaction::validate_spawn(world, *grid) { errors.push(err.to_string()); }
-                }
-                SceneOp::SetGridCellSize { entity_bits, cell_size } => {
-                    mutations += 1;
-                    let validate = entity_from_bits(*entity_bits).and_then(|entity| {
-                        let grid = get_grid(world, entity)?;
-                        tilemap_transaction::grid_cell_size(grid, entity, *cell_size)
-                    });
-                    if let Err(err) = validate { errors.push(err.to_string()); }
                 }
                 SceneOp::SetTilemapStyle { entity_bits, style } => {
                     mutations += 1;
@@ -116,6 +109,18 @@ impl TransactionLog {
                             .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))
                     });
                     if let Err(error) = validation { errors.push(error.to_string()); }
+                }
+                SceneOp::EditTrail2D { entity_bits, edit } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let authored = trail_2d_transaction::current(world, entity)?;
+                        let previous = staged_trails.get(&entity).map_or(authored, Option::as_ref);
+                        let next = edit.next(entity, previous.is_some())?;
+                        mutations += usize::from(previous != next.as_ref());
+                        staged_trails.insert(entity, next);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;

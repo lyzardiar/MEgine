@@ -96,6 +96,28 @@ fn start_game(editor: &mut Editor, size: [u32; 2]) -> Result<(UiRect, UiTree)> {
     Ok(game_slot(editor, size))
 }
 
+pub(crate) fn capture_trail_legacy(
+    gpu: std::sync::Arc<GpuDevice>, project: std::path::PathBuf, archive: &me_scene::trail_legacy_evidence::Archive,
+    scene: &me_scene::SceneAsset, output: &Path,
+) -> std::result::Result<std::collections::HashMap<u64, u64>, String> {
+    (|| -> Result<_> {
+        let mut editor = Editor::new(gpu, project);
+        editor.load(archive.relative_scene)?;
+        me_scene::trail_legacy_evidence::instantiated_ids(&mut editor.app.world, scene)?;
+        let (slot, _) = start_game(&mut editor, me_scene::trail_evidence::SIZE)?;
+        let result = (|| -> Result<_> {
+            let game = editor.compositor.capture_game(&mut editor.app, &mut editor.state, slot)?;
+            let capture = editor.compositor.freeze_game_capture(&mut editor.app, &mut editor.state, slot)?;
+            let ids = me_scene::trail_legacy_evidence::instantiated_ids(&mut editor.app.world, scene)?;
+            game.save(output.join("game.png"))?;
+            write_ron(&output.join("report.ron"), capture.report())?;
+            Ok(ids)
+        })();
+        editor.state.exit_play_mode(&mut editor.app);
+        result
+    })().map_err(|err| err.to_string())
+}
+
 struct GameInputReport {
     wheels: Vec<Value>,
     pointers: Vec<Value>,

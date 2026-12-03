@@ -11,7 +11,7 @@ use me_gpu::QuadFilter;
 use me_render::sprite_assets::SpriteSampling;
 use me_render::tile_assets::TileGpuBinding;
 use me_scene::transaction::TileCellsChanged;
-use me_scene::{SceneActive, TransactionLog};
+use me_scene::{SceneActive, SceneName, TransactionLog};
 use me_ui::{UiStyle, WidgetKind};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -35,7 +35,7 @@ fn tile(id: u8) -> TileRef {
 
 fn loaded(tile: &TileRef) -> TileAssetState {
     TileAssetState::Ready(Arc::new(ReadyTile {
-        tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 7 },
+        source_size_px: [4, 8], tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid: tile.tile_guid, slice_id: 7 },
         texture: me_render::SpriteTexture {
             texture: 1, texture_size: [8, 8], rect_px: [2, 0, 4, 8], pixels_per_unit: 1.0,
             pivot: [0.5; 2], border: [0.0; 4], filter: QuadFilter::Nearest,
@@ -67,6 +67,20 @@ impl Editor {
         assert!(activate(&mut state, &app, Mode::Paint));
         let (view, rect) = Self::layout(&mut app, &state, 1200.0);
         Self { input: EditorInputController::default(), state, app, grid, layer, view, rect }
+    }
+
+    fn isometric() -> Self {
+        let mut editor = Self::new();
+        *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D { layout: GridLayout2D::Isometric, cell_size: [2.0, 1.0] };
+        editor.app.tick_edit_only();
+        editor
+    }
+
+    fn click(&mut self, name: &str) {
+        let rect = crate::controls_ctx::find_named_rect(&self.view, name).unwrap();
+        self.move_to([rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]);
+        self.mouse(MouseButton::Left, true);
+        self.mouse(MouseButton::Left, false);
     }
 
     fn layout(app: &mut App, state: &EditorState, width: f32) -> (UiTree, UiRect) {
@@ -163,6 +177,145 @@ fn paint_release_undo_redo_is_one_operation_across_four_chunks() {
     assert!(editor.status().contains("Empty cell"));
     assert_eq!(editor.history(), 2);
     assert!(!editor.state.scene_dirty);
+}
+
+#[test]
+fn isometric_stroke_crosses_four_chunks_and_pick_uses_the_ground() {
+    let mut editor = Editor::isometric();
+    editor.start(-17, -1);
+    editor.move_to(editor.point(16, -1));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((34, 4)));
+    editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+    editor.mouse(MouseButton::Left, false);
+    editor.confirm_empty();
+
+    editor.start(-17, -1);
+    editor.move_to(editor.point(16, -1));
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (34, 4));
+    for (x, expected) in [(-2, 1), (-1, 16), (0, 16), (1, 1)] {
+        assert_eq!(editor.map().chunk([x, -1]).unwrap().cells().count(), expected);
+    }
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+    assert_eq!(editor.dimensions(), (0, 0));
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Paint Tiles"));
+    assert_eq!(editor.dimensions(), (34, 4));
+    assert!(activate(&mut editor.state, &editor.app, Mode::Erase));
+    editor.start(16, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (33, 3));
+    editor.state.scene_dirty = false;
+    editor.start(16, -1);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.history(), 2);
+    assert!(!editor.state.scene_dirty);
+
+    editor.put(0, 0, Some(tile(2)));
+    editor.put(1, 1, Some(tile(3)));
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    let grid = editor.state.tile_brush.target_for(&editor.app, &editor.state).unwrap().grid;
+    let TileAssetState::Ready(tall) = loaded(&tile(2)) else { unreachable!() };
+    let [bottom, _, top, _] = me_render::tilemap::tile_visual_corners(grid, CellCoord::new(0, 0), Some(&tall)).unwrap();
+    let rear_center = grid.cell_world_center(CellCoord::new(1, 1)).unwrap();
+    assert!(bottom.x < rear_center.x && rear_center.x < top.x && bottom.y < rear_center.y && rear_center.y < top.y);
+    assert_eq!(bottom.y, grid.cell_world_corners(CellCoord::new(0, 0)).unwrap()[0].y);
+    editor.start(1, 1);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(3)));
+}
+
+#[test]
+fn box_fill_via_compact_toolbar_previews_shrinks_cancels_and_undoes() {
+    let mut editor = Editor::isometric();
+    crate::tile_palette::open(&mut editor.state);
+    crate::tile_palette::select_from_hierarchy(&mut editor.state, &editor.app.world, Some(editor.layer));
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+    editor.click("SceneTileBrushMenu");
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+    editor.click("SceneTileBrush_Box Fill");
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::BoxFill));
+    (editor.view, editor.rect) = Editor::layout(&mut editor.app, &editor.state, 300.0);
+
+    editor.start(1, 1);
+    editor.move_to(editor.point(-2, -2));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((16, 4)));
+    editor.state.show_grid = false;
+    let mut scene = crate::build_viewport_scene(&editor.app, &editor.state, true, editor.rect.width / editor.rect.height);
+    let mut outlines = Vec::new();
+    overlay::append(&editor.app, &editor.state, editor.rect, [300, 400], &mut scene, &TileAssets::default(), |_| None, &mut outlines);
+    assert_eq!(outlines.len(), 16 * 4);
+    assert_eq!(editor.dimensions(), (0, 0));
+    editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+    editor.mouse(MouseButton::Left, false);
+    editor.confirm_empty();
+
+    editor.start(1, 1);
+    editor.move_to(editor.point(-2, -2));
+    editor.move_to(editor.point(-1, -1));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((9, 4)));
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.dimensions(), (9, 4));
+    assert_eq!(editor.history(), 1);
+    for y in -1..=1 {
+        for x in -1..=1 {
+            assert_eq!(editor.map().tile_at(CellCoord::new(x, y)), Some(&tile(1)));
+        }
+    }
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Box Fill Tiles"));
+    assert_eq!(editor.dimensions(), (0, 0));
+}
+
+#[test]
+fn isometric_grid_toggle_and_lod_keep_pick_outline() {
+    let mut editor = Editor::isometric();
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    editor.move_to(editor.point(0, 0));
+    let primitive_count = |editor: &Editor| {
+        let mut scene = crate::build_viewport_scene(&editor.app, &editor.state, true, editor.rect.width / editor.rect.height);
+        let mut primitives = Vec::new();
+        overlay::append(&editor.app, &editor.state, editor.rect, [1200, 400], &mut scene, &TileAssets::default(), |_| None, &mut primitives);
+        primitives.len()
+    };
+    editor.state.cam_distance = 45.0;
+    let chunks_and_hover = primitive_count(&editor);
+    assert!(chunks_and_hover > 4);
+    editor.app.world.resource_mut::<crate::game_input::GameViewportMetrics>().dpi_scale = 0.75;
+    // The same projected lines now clear the 8 px threshold in logical pixels.
+    assert!(primitive_count(&editor) > chunks_and_hover);
+    editor.click("ToggleGridBtn");
+    assert!(!editor.state.show_grid);
+    editor.move_to(editor.point(0, 0));
+    assert_eq!(primitive_count(&editor), 4);
+}
+
+#[test]
+fn isometric_preview_is_occluded_by_front_tile_and_renders_on_empty_layer() {
+    let mut editor = Editor::isometric();
+    editor.put(0, 0, Some(tile(2)));
+    editor.app.tick_edit_only();
+    editor.state.cam_target = Vec3::new(0.75, 0.75, 0.0);
+    let mut scene = crate::build_viewport_scene(&editor.app, &editor.state, true, 1.0);
+    let grid = editor.state.tile_brush.target_for(&editor.app, &editor.state).unwrap().grid;
+    let rear = CellCoord::new(1, 0);
+    let front = CellCoord::new(0, 0);
+    let [bl, br, _, tl] = me_render::tilemap::tile_visual_corners(grid, rear, None).unwrap();
+    let ghost = me_gpu::OrderedQuad::world_solid(bl.to_array(), [(br - bl).to_array(), (tl - bl).to_array()], [0.0, 1.0, 0.0, 1.0]);
+    scene.tilemaps.set_isometric_preview(editor.layer, vec![(rear, ghost)]);
+    let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()).expect("offscreen adapter");
+    let mut renderer = me_render::SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let center = |rgba: &[u8]| -> [u8; 4] { rgba[(32 * 64 + 32) * 4..][..4].try_into().unwrap() };
+    let (rgba, _) = renderer.render_headless_capture(&scene, 64, 64).unwrap();
+    assert_eq!(center(&rgba), [255, 0, 255, 255]);
+    scene.tilemaps.mask_preview_cells(editor.layer, [front]);
+    let (rgba, _) = renderer.render_headless_capture(&scene, 64, 64).unwrap();
+    assert_eq!(center(&rgba), [0, 255, 0, 255]);
+    editor.put(0, 0, None);
+    editor.app.tick_edit_only();
+    let mut scene = crate::build_viewport_scene(&editor.app, &editor.state, true, 1.0);
+    scene.tilemaps.set_isometric_preview(editor.layer, vec![(rear, ghost)]);
+    let (rgba, _) = renderer.render_headless_capture(&scene, 64, 64).unwrap();
+    assert_eq!(center(&rgba), [0, 255, 0, 255]);
 }
 
 #[test]
@@ -322,6 +475,42 @@ fn pick_reads_only_target_and_empty_clears_selection() {
     assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Pick));
     assert_eq!(editor.history(), 0);
     assert!(!editor.state.scene_dirty);
+}
+
+#[test]
+fn isometric_box_fill_and_pick_use_ground_cells() {
+    let mut editor = Editor::new();
+    *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D { layout: GridLayout2D::Isometric, cell_size: [1.0, 0.5] };
+    assert!(activate(&mut editor.state, &editor.app, Mode::BoxFill));
+    editor.start(-1, -1);
+    editor.move_to(editor.point(2, 2));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((16, 4)));
+    editor.move_to(editor.point(1, 0));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((6, 4)));
+    assert_eq!(editor.map().occupied_count(), 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!((editor.map().occupied_count(), editor.history()), (6, 1));
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Box Fill Tiles"));
+    assert_eq!(editor.map().occupied_count(), 0);
+    editor.put(1, 1, Some(tile(1)));
+    editor.put(1, 2, Some(tile(2)));
+    assert!(activate(&mut editor.state, &editor.app, Mode::Pick));
+    let geometry = editor.state.tile_brush.target_for(&editor.app, &editor.state).unwrap().grid;
+    let rear = CellCoord::new(1, 2);
+    let point = geometry.cell_world_center(rear).unwrap() + Vec3::new(0.1, -0.05, 0.0);
+    let TileAssetState::Ready(sample) = loaded(&tile(1)) else { unreachable!() };
+    let quad = me_render::tilemap::tile_visual_corners(geometry, CellCoord::new(1, 1), Some(&sample)).unwrap();
+    assert!(point.x > quad[0].x && point.x < quad[2].x && point.y > quad[0].y && point.y < quad[2].y);
+    editor.move_to(editor.project(point));
+    editor.mouse(MouseButton::Left, true);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.tile(), Some(&tile(2)));
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Pick));
+    assert_eq!(editor.history(), 0);
+    editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap().cell_size[1] = 0.0;
+    assert!(!activate(&mut editor.state, &editor.app, Mode::BoxFill));
+    validate(&mut editor.state, &editor.app);
+    assert!(editor.state.tile_brush.mode().is_none());
 }
 
 #[test]

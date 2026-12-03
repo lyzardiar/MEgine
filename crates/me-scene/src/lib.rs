@@ -42,6 +42,7 @@ pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
+pub mod area_force_2d_probe;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
@@ -118,6 +119,7 @@ impl Plugin for SceneParticlePlugin2D {
 }
 
 pub mod trail_evidence;
+pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

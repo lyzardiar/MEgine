@@ -27,6 +27,7 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            self.skin2d.brush.cancel();
             self.clear_lod_scene_preview();
             self.composite_scene.clear_authored_source();
             crate::inspector_sprite_mask::cancel_authoring(self);
@@ -41,8 +42,9 @@ impl EditorState {
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
-            if crate::inspector_2d::text_overflow::picked(self) { self.close_menus(); }
+            if crate::inspector_2d::text_overflow::picked(self) || crate::inspector_tilemap::picked(self) { self.close_menus(); }
             if crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
+            if crate::physics_2d::popup::area_popup_panel(self).is_some() { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
@@ -175,6 +177,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.skin2d.brush.exit();
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);

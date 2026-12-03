@@ -193,7 +193,7 @@ fn directional_normals_follow_the_shared_world_frame() {
     let tile = TileRef { tile_guid: AssetGuid::from_hash(b"directional normal tile"), tile_path: "assets/directional.tile.ron".into() };
     app.world.get_mut::<Tilemap>(layer).unwrap().set_tile(CellCoord::new(0, 0), Some(tile.clone())).unwrap();
     let table = renderer.frame_2d.textures.as_ref().unwrap();
-    let sample = Arc::new(ReadyTile { tile_path: tile.tile_path.clone(), sprite: key, texture: albedo, normal: Some((normal, 1.0)),
+    let sample = Arc::new(ReadyTile { source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sprite: key, texture: albedo, normal: Some((normal, 1.0)),
         sampling: SpriteSampling::Source { path: "assets/tile.png".into() }, tint: [0.0, 0.0, 1.0, 0.5],
         gpu: TileGpuBinding { slot: albedo.texture, binding_page: table.binding_page(albedo.texture), generation: 1 } });
     renderer.frame_2d.tilemaps.set_sample(&(tile.tile_guid, tile.tile_path), Some(sample));

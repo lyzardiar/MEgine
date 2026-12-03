@@ -8,6 +8,7 @@ authors.workspace = true
 [dependencies]
 me-base.workspace = true
 ron.workspace = true
+rkyv.workspace = true
 semver = "1.0.28"
 serde.workspace = true
 

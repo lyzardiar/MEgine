@@ -427,7 +427,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     let bits = match op {
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
-        | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
+        | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
         | SceneOp::PatchTileCells { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
         | SceneOp::RemoveLight2D { entity_bits, .. } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
@@ -448,7 +448,14 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
     if !matches!(op, SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
-    let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    if matches!(op, SceneOp::SetGridCellSize { .. })
+        && let Some(grid) = &mut before.grid_2d
+        && grid.cell_size.iter().any(|size| !size.is_finite())
+    {
+        // Prefab field comparison requires finite values. The grid inverse still captures the original bits.
+        grid.cell_size = [0.0; 2];
+    }
     Ok(Some(PrefabEdit { entity, before }))
 }
 

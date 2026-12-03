@@ -46,7 +46,8 @@ impl Form<'_> {
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
         let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
-        let narrow = self.width < 260.0 || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
+        let narrow = self.width < 260.0 || self.width < 300.0 && id == "P2AreaForceMaskRow"
+            || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
         if narrow {
             let title_id = format!("{id}::title");
             if title.ends_with("(Auto-derived)") { self.message(tree, parent, &title_id, title, pk::TEXT); }
@@ -88,8 +89,9 @@ impl Form<'_> {
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            if focused || invalid || composite && !editable {
-                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: composite && !editable, ..style });
+            let read_only = !editable && (composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            if focused || invalid || read_only {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, ..style });
             }
             let value = if focused {
                 tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
@@ -109,10 +111,12 @@ impl Form<'_> {
         }
     }
 
-    fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) -> UiNodeId {
+    pub(super) fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, value: &str, allowed: bool) -> UiNodeId {
         let row = self.row(tree, parent, &format!("{id}Row"), title);
         let button = if allowed && !self.state.is_playing {
-            picker_field(tree, self.state, id, None, value, self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id))
+            let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id)
+                || self.state.open_menu == OpenMenu::PhysicsLayers && super::popup::area_popup_panel(self.state) == Some("P2LayerPopup") && id == super::area_force::MASK;
+            picker_field(tree, self.state, id, None, value, open)
         } else {
             let field = field_box(tree, &format!("{id}::readonly"), false);
             let label = kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::MUTED, FontKind::Sans);
@@ -177,6 +181,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
+    super::area_force::build(tree, &form, parent, entity);
 }
 
 fn build_body(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, rb: &RigidBody2D) {

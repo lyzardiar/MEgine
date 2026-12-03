@@ -155,6 +155,10 @@ impl EditorCompositor {
         self.canvas.resolved_sprite(reference)
     }
 
+    pub(crate) fn sprite_atlas_binding(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
+        self.canvas.sprite_atlas_binding(reference)
+    }
+
     pub(crate) fn prepare_canvas(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         state.sync_lod_scene_preview(app);
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
@@ -177,11 +181,18 @@ impl EditorCompositor {
     }
 
     pub(crate) fn capture_prepared_game(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.capture_prepared_game_with_stats(scene, w, h).map(|(image, _)| image)
+    }
+
+    pub(crate) fn capture_prepared_game_with_stats(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32)
+        -> Result<(image::RgbaImage, me_render::Frame2dStats), Box<dyn std::error::Error>>
+    {
         let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) };
-        let (pixels, _) = if let Some(screen) = &self.canvas.game_screen {
+        let (pixels, stats) = if let Some(screen) = &self.canvas.game_screen {
             screen.with_draws(scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
         } else { self.scene_renderer.render_headless_capture_with_draws(scene, w, h, canvas)? };
-        image::RgbaImage::from_raw(w, h, pixels).ok_or_else(|| "Invalid Game readback size".into())
+        let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
+        Ok((image, stats.frame_2d))
     }
 
     pub(crate) fn prepare_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> crate::ViewportSceneSlot {

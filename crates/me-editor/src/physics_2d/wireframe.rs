@@ -3,11 +3,17 @@
 use super::{SENSOR, SOLID};
 use crate::state::EditorState;
 use me_app::App;
-use me_base::{Vec2, Vec3};
+use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_physics::{Collider2D, ColliderShape2D, PhysicsWorld2D, effective_collider_2d};
+use me_physics::{AreaDirectionalForce2D, Collider2D, ColliderShape2D, PhysicsWorld2D, effective_collider_2d};
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+const AREA_ARROW: &str = "scene_view::area_force_arrow";
+
+#[cfg(test)]
+#[path = "wireframe_area_tests.rs"]
+mod area_tests;
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, [w, h]: [f32; 2], suppressed: &std::collections::HashSet<Entity>) {
     if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
@@ -18,34 +24,62 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let matrix = camera.proj * camera.view;
     let mut query = app.world.query::<(Entity, &Collider2D, &LocalTransform, &WorldTransform)>();
     let mut outlines = Vec::new();
+    let mut arrow = None;
     for (entity, collider, local, world) in query.iter(&app.world) {
         if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
-        if matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity) { continue; }
         if !collider.enabled || (!selected && !state.show_gizmos) || state.hidden_entities.contains(&entity.to_bits())
             || !EditorState::is_entity_active(app, entity) { continue; }
+        let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
+        let author_outline = matches!(collider.shape, ColliderShape2D::Polygon { .. }) && crate::polygon_vertices::shows_author_outline(state, entity);
+        if author_outline && force.is_none() { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {
             app.world.get_resource::<PhysicsWorld2D>().and_then(|physics| physics.independent_collider_2d(entity))
         } else { effective_collider_2d(collider, local, world) };
         let Some(effective) = effective else { continue; };
+        let z = world.to_mat4().w_axis.z;
+        if let Some(force) = force {
+            let direction = force.world_direction(effective.angle);
+            let force = force.normalized();
+            let ready = force.enabled && force.force_newtons > 0.0 && force.affected_layers != 0;
+            if let Some(origin) = project(matrix, viewport, effective.center, z)
+                && let Some(ahead) = project(matrix, viewport, effective.center + direction, z)
+                && let Some(unit) = (ahead - origin).try_normalize() {
+                arrow = Some((origin, unit, ready));
+            }
+        }
+        if author_outline { continue; }
         let points = boundary(effective.shape).into_iter().map(|point| {
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
-            let clip = matrix * Vec3::new(position.x, position.y, world.to_mat4().w_axis.z).extend(1.0);
-            let ndc = clip.truncate() / clip.w;
-            (ndc.is_finite() && (0.0..=1.0).contains(&ndc.z)).then(|| Vec2::new(1.0 + ndc.x, 1.0 - ndc.y) * viewport * 0.5)
+            project(matrix, viewport, position, z)
         }).collect::<Option<Vec<_>>>();
         if let Some(points) = points { outlines.push((selected, entity, collider.is_sensor, points)); }
     }
     outlines.sort_unstable_by_key(|(selected, entity, ..)| (*selected, entity.to_bits()));
     for (selected, _, sensor, points) in outlines {
-        let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor };
+        let line = Outline { parent, viewport, width: if selected { 2.0 } else { 1.0 }, color: if sensor { SENSOR } else { SOLID }, dashed: sensor, name: "scene_view::physics_outline", hit_test_transparent: false };
         let mut travelled = 0.0;
         for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
             line.draw(tree, start, end, travelled);
             travelled += start.distance(end);
         }
     }
+    if let Some((origin, unit, ready)) = arrow {
+        let tip = origin + unit * 36.0;
+        let mut line = Outline { parent, viewport, width: 2.0, color: if ready { SENSOR } else { crate::theme_ext::pk::MUTED }, dashed: !ready, name: AREA_ARROW, hit_test_transparent: true };
+        line.draw(tree, origin, tip, 0.0);
+        line.dashed = false;
+        for angle in [-PI / 6.0, PI / 6.0] {
+            line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
+        }
+    }
+}
+
+fn project(matrix: Mat4, viewport: Vec2, position: Vec2, z: f32) -> Option<Vec2> {
+    let clip = matrix * Vec3::new(position.x, position.y, z).extend(1.0);
+    let ndc = clip.truncate() / clip.w;
+    (ndc.is_finite() && (0.0..=1.0).contains(&ndc.z)).then(|| Vec2::new(1.0 + ndc.x, 1.0 - ndc.y) * viewport * 0.5)
 }
 
 pub(crate) fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
@@ -73,6 +107,8 @@ struct Outline {
     width: f32,
     color: [f32; 4],
     dashed: bool,
+    name: &'static str,
+    hit_test_transparent: bool,
 }
 
 impl Outline {
@@ -121,9 +157,9 @@ impl Outline {
         let min = origin.max(Vec2::ZERO);
         let max = (origin + size).min(self.viewport);
         if max.x <= min.x || max.y <= min.y { return; }
-        let node = tree.spawn("scene_view::physics_outline", WidgetKind::Panel, UiStyle {
+        let node = tree.spawn(self.name, WidgetKind::Panel, UiStyle {
             absolute_pos: Some(min.to_array()), width: Some(max.x - min.x), height: Some(max.y - min.y),
-            overlay: true, fill_color: self.color, corner_radius: 0.0, ..Default::default()
+            overlay: true, hit_test_transparent: self.hit_test_transparent, fill_color: self.color, corner_radius: 0.0, ..Default::default()
         });
         tree.add_child(self.parent, node);
     }

@@ -149,7 +149,7 @@ mod tests {
         let matched = RuleTileMatch { rule_id: Some(10), rule_index: Some(0), sprite: base_sprite, collision: TileCollision::SolidCell,
             matched_transform: QuadTransform2D::Rotate90CW, transform: QuadTransform2D::Identity };
         let sample = TileAssetState::Ready(Arc::new(ReadyTile {
-            tile_path: tile.tile_path.clone(), sprite: base_sprite, tint: [1.0; 4], normal: None,
+            source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sprite: base_sprite, tint: [1.0; 4], normal: None,
             texture: SpriteTexture { texture: 1, texture_size: [1; 2], rect_px: [0, 0, 1, 1], pixels_per_unit: 1.0,
                 pivot: [0.5; 2], border: [0.0; 4], filter: me_gpu::QuadFilter::Nearest },
             gpu: TileGpuBinding { slot: 1, binding_page: 0, generation: 1 },

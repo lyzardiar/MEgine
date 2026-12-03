@@ -179,7 +179,8 @@ def geometry(path, snapshot, tick, adapter):
     require(len(arm) == 1, f"{path}.targets", f"expected one TwoJointArm at slot 1, got {len(arm)}")
     target_path = f"{path}.targets[TwoJointArm]"
     expect(arm[0]["slot"], 1, f"{target_path}.slot")
-    expect(field(arm[0], "tick", target_path), tick, f"{target_path}.tick")
+    actual_tick = field(arm[0], "tick", target_path)
+    require(finite_number(actual_tick) and actual_tick == tick, f"{target_path}.tick", f"expected {tick!r}, got {actual_tick!r}")
     vertices = field(arm[0], "vertices", target_path)
     require(isinstance(vertices, list) and len(vertices) == 6, f"{target_path}.vertices", "expected six vertices")
     expected = SCREEN_F0 if tick == 0 else SCREEN_F30[snapshot]
@@ -493,14 +494,15 @@ def mock_evidence(output):
         rig_sources.append(rig)
         for tick in TICKS:
             points = SCREEN_F0 if tick == 0 else SCREEN_F30[snapshot]
-            data = {"adapter": adapter, "steps": tick, "targets": [{"name": "TwoJointArm", "slot": 1, "tick": tick,
-                    "vertices": [[(x - 160) / 20, (90 - y) / 20, 0] for x, y in points]}]}
+            vertices = [[(x - 160) / 20, (90 - y) / 20, 0] for x, y in points]
             with Image.new("RGBA", SIZE, BASE["BLACK"]) as frame:
                 if tick == 30:
                     for point, samples in PROBES.items():
                         frame.putpixel(point, samples[snapshot == "after"])
                 for endpoint in ("editor", "player"):
                     stem = output / snapshot / f"{endpoint}-f{tick}"
+                    actual_tick = float(tick) if endpoint == "editor" else tick
+                    data = {"adapter": adapter, "steps": tick, "targets": [{"name": "TwoJointArm", "slot": 1, "tick": actual_tick, "vertices": vertices}]}
                     write_json(stem.with_suffix(".json"), data)
                     frame.save(stem.with_suffix(".png"))
 
@@ -619,6 +621,9 @@ def fixture_only():
 
         report = output / "after/player-f30.json"
         recheck_frames = lambda: verify_pixels(output, adapter)
+        tamper_json(report, ("targets", 0, "tick"), 30.0000001, recheck_frames, "targets[TwoJointArm].tick")
+        tamper_json(output / "before/editor-f0.json", ("targets", 0, "tick"), False, recheck_frames, "targets[TwoJointArm].tick")
+        tamper_json(report, ("steps",), 30.0, recheck_frames, ".steps")
         tamper_json(report, ("targets", 0, "vertices", 1, 0), .75, recheck_frames, "vertices[1].screen_px[0]")
         tamper_json(report, ("adapter", "device"), 1, recheck_frames, "adapter.device")
         pngs = [report.with_suffix(".png"), output / "after/editor-f30.png"]
@@ -643,7 +648,7 @@ def fixture_only():
             shutil.copyfile(output / f"before/{endpoint}-f30.png", output / f"after/{endpoint}-f0.png")
         reject(recheck_frames, "before vs after F0")
     print(json.dumps({"status": "passed", "fixture": stats, "simulated_f30_changed_pixels": metrics["changed_f30_pixels"],
-                      "rejected_corruptions": len(cases) + 9}))
+                      "rejected_corruptions": len(cases) + 12}))
     return 0
 
 

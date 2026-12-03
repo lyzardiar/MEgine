@@ -51,6 +51,7 @@ mod headless_sprite_normal_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod headless_composite_collider_2d;
+mod headless_area_force_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
@@ -98,6 +99,7 @@ mod lighting_2d_gizmos;
 mod camera_follow_gizmos;
 mod headless_camera_follow_2d;
 mod headless_rigidbody_2d_interpolation;
+mod headless_trail_renderer_2d;
 #[cfg(test)]
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
@@ -643,6 +645,10 @@ fn main() {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
     }
+    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
@@ -666,6 +672,10 @@ fn main() {
         return;
     }
     me_base::init_telemetry(true);
+    if let Some(result) = headless_trail_renderer_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Trail Renderer 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_rigidbody_2d_interpolation::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Rigidbody 2D interpolation verification failed: {error}"); std::process::exit(1); }
         return;
