@@ -62,26 +62,53 @@ fn collision_mask_draft_layer_31_and_sliders_commit_once() {
     assert_eq!(editor.history(), (4, 0));
 }
 
-
 #[test]
-fn collision_narrow_controls_keep_their_own_hit_area() {
+fn collision_controls_follow_inspector_width_and_keep_separate_hits() {
     let mut editor = Editor::new();
     let mut value = ParticleSystem2D::default();
     value.collision.enabled = true;
     let entity = editor.attach_fixture(value);
     editor.state.particle_inspector.folds = FOLDS.map(|group| matches!(group, "Component" | "Collision"));
-    let mut tree = UiTree::new();
-    let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(200.0), direction: me_ui::FlexDir::Column, ..Default::default() });
-    build(&mut tree, &editor.app, &editor.state, root, entity, 200.0);
-    tree.set_root(root);
-    tree.compute_layout(200.0, 1200.0);
-    for name in ["Particle2DCollisionMask", "Particle2DSlider_collision.radius_scale", "Particle2DField_collision.radius_scale",
-        "Particle2DField_collision.max_bounces_per_step", "Particle2DField_collision.max_queries_per_step"] {
-        let rect = find_rect(&tree, name).unwrap_or_else(|| panic!("missing {name}"));
-        assert!(rect.width >= 20.0 && rect.height >= 20.0 && rect.x >= 0.0 && rect.x + rect.width <= 200.01, "{name}: {rect:?}");
-        assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), name);
+    for width in [200.0, 259.0, 260.0, 299.0, 300.0, 360.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), direction: me_ui::FlexDir::Column, ..Default::default() });
+        build(&mut tree, &editor.app, &editor.state, root, entity, width);
+        tree.set_root(root);
+        tree.compute_layout(width, 1200.0);
+        let inside = |name: &str| {
+            let rect = find_rect(&tree, name).unwrap_or_else(|| panic!("missing {name}"));
+            assert!(rect.x >= 0.0 && rect.x + rect.width <= width + 0.01, "{width} px {name}: {rect:?}");
+            rect
+        };
+        let hit = |name: &str| {
+            let rect = inside(name);
+            assert!(rect.width >= 20.0 && rect.height >= 20.0, "{width} px {name}: {rect:?}");
+            assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), name);
+            rect
+        };
+        hit("Particle2DCollisionMask");
+        for key in ["radius_scale", "restitution", "dampen", "lifetime_loss"] {
+            let label = inside(&format!("Particle2DField_collision.{key}::label"));
+            let slider_id = format!("Particle2DSlider_collision.{key}");
+            let slider = hit(&slider_id);
+            assert_eq!(inside(&format!("{slider_id}::track")).height, 18.0);
+            let input = hit(&format!("Particle2DField_collision.{key}"));
+            if width < 260.0 {
+                assert!(label.y + label.height <= slider.y && slider.y + slider.height <= input.y);
+                assert!(input.width >= 168.0 && slider.x == input.x && slider.width == input.width);
+            } else {
+                assert_eq!(input.width, 58.0);
+                assert!(slider.x + slider.width <= input.x && slider.y >= input.y && slider.y + slider.height <= input.y + input.height);
+                if width < 300.0 { assert!(label.y + label.height <= slider.y); }
+                else { assert!(label.x + label.width <= slider.x && label.y >= input.y); }
+            }
+        }
+        for key in ["max_bounces_per_step", "max_queries_per_step"] {
+            let input = hit(&format!("Particle2DField_collision.{key}"));
+            if width < 260.0 {
+                let label = inside(&format!("Particle2DField_collision.{key}::label"));
+                assert!(input.width >= 168.0 && label.y + label.height <= input.y);
+            }
+        }
     }
-    let numeric = find_rect(&tree, "Particle2DField_collision.radius_scale").unwrap();
-    let slider = find_rect(&tree, "Particle2DSlider_collision.radius_scale").unwrap();
-    assert!(slider.y >= numeric.y + numeric.height);
 }

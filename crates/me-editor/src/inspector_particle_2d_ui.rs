@@ -118,6 +118,12 @@ impl Form<'_> {
         }
     }
 
+    pub(super) fn field_issue(&mut self, field: &str) {
+        if let Some(issue) = self.issue.filter(|issue| issue.field == field) {
+            self.note(&format!("{field}-issue"), &issue.description(), pk::ERR, true);
+        }
+    }
+
     fn pair<T: ToString>(&mut self, title: &str, field: &str, labels: [&str; 2], [a, b]: [T; 2]) {
         self.fields(title, &[(&format!("{field}[0]"), labels[0], a.to_string()), (&format!("{field}[1]"), labels[1], b.to_string())]);
     }
@@ -291,7 +297,8 @@ fn lock(tree: &mut UiTree, name: &str) {
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f32) -> UiNodeId {
     let label_width = if width < 260.0 { 76.0 } else if width < 300.0 { 91.0 } else { 120.0 };
-    let stacked = width < 300.0 && (id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width);
+    let stacked = (width < 260.0 && id.starts_with("Particle2DField_collision."))
+        || (width < 300.0 && (id.starts_with("Particle2DField_noise.") || kit::measure(title, 12.0, FontKind::Sans) + 2.0 > label_width));
     let label = kit::text(tree, format!("{id}::label"), title, 12.0, pk::TEXT, FontKind::Sans, if stacked { None } else { Some(label_width) });
     let row = kit::row(tree, format!("{id}::row"), 24.0, 5.0, [0.0, 0.0]);
     if stacked { tree.add_child(parent, label); } else { tree.add_child(row, label); }
@@ -332,28 +339,34 @@ pub(super) fn field_group(tree: &mut UiTree, state: &EditorState, parent: UiNode
             if !split { shared_row = Some(row); }
             row
         };
-        let input = field_box(tree, &id, state.hovered == id);
-        if !editable { tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
-        let focused = editable && fields::current(state) == Some(field);
-        let invalid = state.particle_inspector.issue.as_ref().is_some_and(|issue| issue.field == *field);
-        if focused || invalid {
-            let style = tree.get(input).unwrap().style;
-            tree.set_style(input, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
-        }
-        if !split && !marker.is_empty() {
-            let style = tree.get(input).unwrap().style;
-            tree.set_style(input, UiStyle { gap: 3.0, pad: Some([4.0, 0.0, 4.0, 0.0]), ..style });
-            let prefix = kit::text(tree, format!("{id}::axis"), marker, 10.0, pk::IC_CANVAS, FontKind::Sans, None);
-            tree.add_child(input, prefix);
-        }
-        let value = fields::display(state, field, value);
-        let text = if focused {
-            tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: value.into(), placeholder: String::new(), focused: true,
-                ime_preedit: state.ime_preedit.clone() }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(24.0), text_color: pk::HI, font_size: 12.0, text_align: TextAlign::Left, ..Default::default() })
-        } else { kit::text_grow(tree, format!("{id}::value"), value, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans) };
-        tree.add_child(input, text);
+        let input = numeric_input(tree, state, field, if split { "" } else { marker }, value, editable);
         tree.add_child(row, input);
     }
+}
+
+pub(super) fn numeric_input(tree: &mut UiTree, state: &EditorState, field: &str, marker: &str, value: &str, editable: bool) -> UiNodeId {
+    let id = format!("{}{field}", fields::PREFIX);
+    let input = field_box(tree, &id, state.hovered == id);
+    if !editable { tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
+    let focused = editable && fields::current(state) == Some(field);
+    let invalid = state.particle_inspector.issue.as_ref().is_some_and(|issue| issue.field == field);
+    if focused || invalid {
+        let style = tree.get(input).unwrap().style;
+        tree.set_style(input, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
+    }
+    if !marker.is_empty() {
+        let style = tree.get(input).unwrap().style;
+        tree.set_style(input, UiStyle { gap: 3.0, pad: Some([4.0, 0.0, 4.0, 0.0]), ..style });
+        let prefix = kit::text(tree, format!("{id}::axis"), marker, 10.0, pk::IC_CANVAS, FontKind::Sans, None);
+        tree.add_child(input, prefix);
+    }
+    let value = fields::display(state, field, value);
+    let text = if focused {
+        tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: value.into(), placeholder: String::new(), focused: true,
+            ime_preedit: state.ime_preedit.clone() }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(24.0), text_color: pk::HI, font_size: 12.0, text_align: TextAlign::Left, ..Default::default() })
+    } else { kit::text_grow(tree, format!("{id}::value"), value, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans) };
+    tree.add_child(input, text);
+    input
 }
 
 pub(super) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4], error: bool) {
