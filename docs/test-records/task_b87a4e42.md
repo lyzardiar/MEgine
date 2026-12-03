@@ -3,7 +3,7 @@
 ## 变更路径
 
 - `crates/me-ecs/src/tilemap.rs`、`tilemap/{grid,isometric}.rs` 提供等距布局、格心、多边形、块包络和双精度拾取，沿用 16×16 槽位。
-- `crates/me-render/src/tilemap.rs`、`tilemap/{bands,pass}.rs`、`tilemap/pass/` 按 `(-(x+y), x)` 归并可见斜行，缓存包含高立面的块包络，并让表面查询沿用同一格序。`sprite_assets.rs`、`tile_assets.rs` 从源切片取得视觉比例，使用既有源图与 Cook 图集绑定。Render 和 Editor 的 `ReadyTile` 测试夹具同步补齐源切片尺寸。
+- `crates/me-render/src/tilemap.rs`、`tilemap/{bands,pass}.rs`、`tilemap/pass/` 按 `(-(x+y), x)` 归并可见斜行，缓存包含高立面的块包络，并让表面查询沿用同一格序。`sprite_assets.rs`、`sprite_assets/inline.rs`、`tile_assets.rs` 从源切片取得视觉比例，使用既有源图与 Cook 图集绑定。Render 和 Editor 的 `ReadyTile` 测试夹具同步补齐源切片尺寸。
 - `crates/me-physics/src/tilemap_contract.rs`、`crates/me-scene/src/tilemap_physics.rs`、`tilemap_physics/` 使默认 `MergedRects` 等距层生成菱形折线，跨块消去共享边，按最小贡献块归属，阴影复用其轮廓及晶格填充。作者碰撞模式继续参与归档。
 - `crates/me-scene/src/format.rs`、`format/{binary,legacy,tilemap,tilemap_tests,upgrade}.rs`、`format/legacy/` 将场景归档从 v49 演进到 v50，冻结旧版矩形网格编码，保留旧 RON 的矩形缺省值。非法尺寸 RON 可读取，运行时停用其派生几何；显式保存继续校验尺寸。
 
@@ -15,14 +15,14 @@
 | `python scripts/check-arch.py` | 25 个 crate 通过，35 条既有文件行数软警告 | 0 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <改动文件>` | 48 个 Rust 文件解析通过，格式化输出丢弃，源码未由此命令改写 | 0 |
 | Python 对照 `git show 57029e4:crates/me-scene/src/format.rs` | 核对 `EntityV49` 72 项及 `SceneV49` 5 项字段顺序与类型，44 个历史模块均未把当前 `SerializedGrid2D` 用作冻结网格字段 | 0 |
-| `cargo check -p me-scene --message-format=short` | 已进入受管构建队列 | 待返回 |
+| `cargo check -p me-scene --message-format=short` | 初次检查发现 `sprite_assets/inline.rs:46` 的返回值解构漏接源尺寸，报 `E0308`；调用点已修复 | 1 |
+| `cargo check -q -p me-scene --message-format=short` | 修复后的单包快检已进入受管构建队列 | 待返回 |
 | `cargo test -q -p me-ecs --lib isometric --message-format=short` | A1 正负格、斜边、共顶点、非单位 TRS、镜像及块包络 | 待返回 |
-| `cargo test -q -p me-scene --lib isometric --message-format=short` | v49/v50、旧 RON 缺省值、跨块坡面与碰撞模式 | 待返回 |
+| `cargo test -q -p me-scene --lib isometric --message-format=short` | v49/v50、旧 RON 缺省值、跨块坡面、碰撞模式和矩形／等距各 511 种轮廓占用组合 | 待返回 |
 | `cargo test -q -p me-render --lib isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move --message-format=short` | 无头渲染顺序、Draw 数、高立面裁剪、相机移动缓存和非法尺寸恢复 | 待返回 |
 
 ## 待批次验证
 
 - 在 `task_a866d6c9` 的共享 Release 上，使用 `task_7032225a` 夹具验证 Cook 图集和 Editor／Player 双端像素、跨块动态坡面碰撞事件，以及既有矩形 Tilemap 回归。
 - 单包定向用例构造源图采样并检查块上传计数。Cook 图集页像素及提交流动态上传由共享候选验证。
-- 连通鞍点与共享边消去另有 `cargo test -q -p me-scene --lib every_three_by_three_outline_keeps_exactly_the_exposed_edges --message-format=short`，遍历矩形与等距各 511 种占用组合。
 - 本地验证证据以命令退出码和测试摘要记录。无头渲染用例在内存中读回，临时验证文件统一使用 `tmp/docs-artifacts/`。

@@ -320,7 +320,7 @@ fn replacing_a_tilemap_rechecks_equal_chunk_revisions() {
 }
 
 #[test]
-fn every_three_by_three_outline_keeps_exactly_the_exposed_edges() {
+fn isometric_and_rectangular_outlines_keep_exactly_the_exposed_edges() {
     for layout in [GridLayout2D::Rectangular, GridLayout2D::Isometric] { check_three_by_three_outlines(layout); }
 }
 
