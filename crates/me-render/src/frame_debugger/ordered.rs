@@ -1,4 +1,4 @@
-use super::{EventSourceSummary, FrameEventKind, FrameTrace, PipelineStateSummary, QuadSourceSpan, WorldSpriteMaskEvent};
+use super::{CaptureRun, EventSourceSummary, FrameEventKind, FrameTrace, Particle2dDrawEvidence, PipelineStateSummary, QuadSourceSpan, WorldSpriteMaskEvent};
 use me_gpu::{CanvasStencilState, OrderedDrawInfo};
 
 impl FrameTrace<'_, '_> {
@@ -37,12 +37,19 @@ impl FrameTrace<'_, '_> {
                     .chain(mask.map(|_| "World Sprite Mask coverage (read only)".into())).collect(),
                 ..Default::default()
             }, draw.cpu_encode_us);
-        if let Some(event) = event {
-            event.quad_sources = draw.sources.into_iter().map(|span| QuadSourceSpan {
-                instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
-                sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
-                lightmap_slice: span.lightmap_slice, world_sort_path: Vec::new(),
-            }).collect();
+        let Some(event) = event else { return };
+        let event_id = event.event_id;
+        event.quad_sources = draw.sources.iter().map(|span| QuadSourceSpan {
+            instances: (span.instances.start, span.instances.end), kind: format!("{:?}", span.kind), entity_bits: span.source.entity_bits,
+            sprite_guid: span.source.sprite_guid, sprite_slice_id: span.source.sprite_slice_id, sprite_sort_key: span.source.sprite_sort_key,
+            lightmap_slice: span.lightmap_slice, world_sort_path: Vec::new(),
+        }).collect();
+        if let CaptureRun::Capture { report, .. } = &mut self.run {
+            report.particle_2d_order.extend(draw.sources.into_iter().filter_map(|span| {
+                let particle = span.particle_2d?;
+                Some(Particle2dDrawEvidence { event_id, instances: (span.instances.start, span.instances.end), emitter_entity_bits: span.source.entity_bits,
+                    ordinal: particle.ordinal, sort_key: span.source.sprite_sort_key, frame_index: particle.frame_index })
+            }));
         }
     }
 }

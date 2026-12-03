@@ -6,4 +6,10 @@ The source is the crates.io release `wgpu-hal-30.0.2.crate`, SHA-256 `a57452fe45
 
 `src/vulkan/adapter.rs` selects the existing Vulkan fence pool for Android gfxstream adapters backed by SwiftShader. The affected SwiftShader driver can time out waiting for a timeline value below its completed counter. At first acquire the swapchain's previous submission index is zero, while startup uploads can already have advanced the timeline.
 
-Remove the Cargo override and this source copy when updating to a released wgpu version that contains both fixes.
+`src/vulkan/device.rs` uses dedicated image memory for Android gfxstream SwiftShader on Vulkan 1.1 and later, as selected by `src/vulkan/adapter.rs`.
+
+On Android gfxstream SwiftShader, queue uploads carry staging bytes in Vulkan update commands. Aligned buffer writes update the destination directly. Texture uploads update the staging buffer and synchronize its transfer reads before the image copy. This avoids stale host-visible staging bytes during startup.
+
+`src/gles/egl.rs` requests at least eight bits per channel on Android. This keeps the EGL native visual and the advertised RGBA8 surface format at matching precision, including when an sRGB EGL window is unavailable.
+
+Remove the Cargo override and this source copy when updating to a released wgpu version that contains the fixes.

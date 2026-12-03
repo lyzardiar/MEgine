@@ -2,6 +2,7 @@
 
 mod mixed_mask;
 mod aspect_ratio;
+mod frame_events;
 mod rect_mask_softness;
 mod text_links;
 mod text_overflow;
@@ -18,6 +19,7 @@ use std::{fs, path::Path};
 use winit::{dpi::PhysicalPosition, event::MouseScrollDelta, keyboard::KeyCode as NativeKey};
 
 pub(super) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(result) = frame_events::run_if_requested(args) { return Some(result); }
     if let Some(result) = rect_mask_softness::run_if_requested(args) { return Some(result); }
     if let Some(result) = aspect_ratio::run_if_requested(args) { return Some(result); }
     if let Some(result) = text_links::run_if_requested(args) { return Some(result); }

@@ -1,6 +1,7 @@
 //! Convex clipping in the plane of a quad, with homogeneous output for rasterization.
 
 use crate::ordered_quad::{OrderedQuad, QuadMaterial};
+use crate::draw_truncate::OrderedQuadDebugSource;
 use crate::OrderedQuadSource;
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec2, Vec3, Vec4};
@@ -46,7 +47,7 @@ impl OrientedClip {
 pub struct ProjectedQuad {
     pub(super) material: QuadMaterial,
     polygon: Vec<ProjectedCorner>,
-    pub(super) source: Option<OrderedQuadSource>,
+    pub(super) source: Option<OrderedQuadDebugSource>,
     canvas_plane: [[f32; 2]; 3],
     canvas_soft_clips: Option<Arc<[CanvasSoftClip]>>,
 }
@@ -160,7 +161,7 @@ impl ProjectedCorner {
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectedTriangle {
     pub(super) instance: ProjectedTriangleInstance,
-    pub(super) source: Option<OrderedQuadSource>,
+    pub(super) source: Option<OrderedQuadDebugSource>,
 }
 
 impl ProjectedTriangle {

@@ -339,6 +339,7 @@ struct RayTracingDeviceExtensionFunctions {
 /// device geometry, but affect the code paths taken internally.
 #[derive(Clone, Debug)]
 struct PrivateCapabilities {
+    inline_staging: bool,
     image_view_usage: bool,
     timeline_semaphores: bool,
     dedicated_image_allocations: bool,
@@ -732,11 +733,27 @@ enum BufferOwnership {
 #[derive(Debug)]
 pub struct Buffer {
     raw: vk::Buffer,
+    inline_size: Option<usize>,
 
     // This field must be last, because it may contain a `DropGuard` which needs to be dropped after all other fields.
     ownership: BufferOwnership,
 }
 impl Buffer {
+    // The caller must finish CPU writes before reading the mapped staging data.
+    unsafe fn with_inline_staging_bytes(&self, size: usize, use_bytes: impl FnOnce(&[u8])) {
+        let BufferOwnership::Managed(backing) = &self.ownership else {
+            unreachable!()
+        };
+        let backing = backing.lock();
+        let BufferMemoryBacking::Managed(allocation) = &*backing else {
+            unreachable!()
+        };
+        let ptr = allocation.mapped_ptr().unwrap().cast::<u8>();
+        // Transient upload buffers are initialized in map_buffer. The queue
+        // finishes CPU writes before encoding the copy and keeps the source alive.
+        use_bytes(unsafe { core::slice::from_raw_parts(ptr.as_ptr(), size) });
+    }
+
     /// # Safety
     ///
     /// - `vk_buffer`'s memory must be managed by the caller
@@ -744,6 +761,7 @@ impl Buffer {
     pub unsafe fn from_raw(vk_buffer: vk::Buffer) -> Self {
         Self {
             raw: vk_buffer,
+            inline_size: None,
             ownership: BufferOwnership::RawHandle,
         }
     }
@@ -759,6 +777,7 @@ impl Buffer {
     ) -> Self {
         Self {
             raw: vk_buffer,
+            inline_size: None,
             ownership: BufferOwnership::External(crate::DropGuard::new(drop_callback)),
         }
     }
@@ -775,6 +794,7 @@ impl Buffer {
     ) -> Self {
         Self {
             raw: vk_buffer,
+            inline_size: None,
             ownership: BufferOwnership::Managed(Mutex::new(BufferMemoryBacking::VulkanMemory {
                 memory,
                 offset,
