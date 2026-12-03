@@ -1,4 +1,4 @@
-"""Replay AND-02/04 on the frozen animation-event APK in a headless AVD."""
+"""Replay AND-02/04 on a frozen Player APK in a headless AVD."""
 
 import argparse
 import hashlib
@@ -18,6 +18,7 @@ MODES = {
     "host-vulkan": ["-gpu", "host"],
     "host-vulkan-submit-override": ["-gpu", "host", "-feature", "-VulkanQueueSubmitWithCommands"],
     "swiftshader-vulkan": ["-gpu", "swiftshader"],
+    "lavapipe-vulkan": ["-gpu", "lavapipe"],
     "host-gles": ["-gpu", "host", "-feature", "-Vulkan"],
     "swiftshader-gles": ["-gpu", "swiftshader", "-feature", "-Vulkan"],
     "swangle": ["-gpu", "swangle", "-feature", "-Vulkan"],
@@ -50,6 +51,8 @@ def probe(args, mode, port, production):
     argv = [str(emulator), "-avd", args.avd, "-port", str(port), "-no-window", "-no-audio",
             "-no-snapshot", "-no-boot-anim", "-read-only", *MODES[mode]]
     row = {"mode": mode, "argv": argv, "serial": serial, "apk_sha256": production["apk"]["sha256"], "commands": [], "frames": {},
+           "avd_home": env["ANDROID_AVD_HOME"],
+           "scene_fixture": args.ordinary_scene or "animation-events",
            "vulkan_loader_env": {key: env[key] for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_LOADER_DRIVERS_SELECT") if key in env}}
 
     def run(name, *command, timeout=15, required=True):
@@ -109,9 +112,11 @@ def probe(args, mode, port, production):
             row[prop] = device(prop, "shell", "getprop", prop).strip()
         device("unlocked", "shell", "wm", "dismiss-keyguard", required=False)
         device("size", "shell", "wm", "size", "720x1280")
-        device("rotation", "shell", "wm", "user-rotation", "lock", "1")
         device("install", "install", "-r", "-t", apk, timeout=120)
+        device("fixed-rotation", "shell", "wm", "fixed-to-user-rotation", "enabled", required=False)
+        device("rotation", "shell", "wm", "user-rotation", "lock", "1")
         device("force-stop", "shell", "am", "force-stop", package)
+        device("log-buffer", "logcat", "-b", "all", "-G", "8M", required=False)
         device("clear-log", "logcat", "-c")
         started = time.monotonic()
         launch = device("launch", "shell", "am", "start", "-W", "-n", component, required=False)
@@ -155,11 +160,35 @@ def probe(args, mode, port, production):
             and any(item["pid"] == int(pid) and item["event"] == "Resumed" and item.get("frame_restored") for item in row["lifecycle"]))
         row["visible"] = restored is not None and not home["app_focused"] and all(
             frame["app_focused"] and 15 < frame["mean_luma"] < 240 and frame["center_luma"] > 4 for frame in (first, restored))
+        scene_passed = (ready and ready[0]["startup_scene"] == args.ordinary_scene and not row["startup_events"]
+                        if args.ordinary_scene else row["startup_events"] == [[0, "onClipStart"], [1, "onComboWindow"]])
         row["passed"] = bool("Status: ok" in launch and row["ready_observed_within_5s"] and len(ready) == 1 and pid
             and ready[0]["build_id"] == build_id and ready[0]["package_id"] == package and ready[0]["pid"] == int(pid)
             and ready[0]["graphics_backend"] == ("Vulkan" if "vulkan" in mode else "Gl") and ready[0]["rendered_frames"] >= 1
             and ready[0]["platform"] == "android" and ready[0]["error_code"] is None
-            and row["visible"] and row["same_pid_restore"] and row["startup_events"] == [[0, "onClipStart"], [1, "onComboWindow"]])
+            and row["visible"] and row["same_pid_restore"] and scene_passed)
+        if args.vulkan_control:
+            vk_package = "com.mengine.vkprobe"
+            control = args.vulkan_control.resolve()
+            with control.open("rb") as file:
+                row["vulkan_control"] = {"apk_sha256": hashlib.file_digest(file, "sha256").hexdigest(), "modes": {}}
+            device("vulkan-install", "install", "-r", control, timeout=120)
+            for vk_mode in ("bare", "binary", "timeline", "timeline-padded"):
+                tag = f"vulkan-{vk_mode}"
+                device(f"{tag}-force-stop", "shell", "am", "force-stop", vk_package)
+                device(f"{tag}-clear-log", "logcat", "-c")
+                device(f"{tag}-launch", "shell", "am", "start", "-W", "-n", f"{vk_package}/.VulkanProbeActivity", "--es", "mode", vk_mode)
+                deadline = time.monotonic() + 7
+                while time.monotonic() < deadline:
+                    trace = device(None, "logcat", "-d", "-s", "VulkanFrameProbe:I", "DEBUG:F", "AndroidRuntime:E")
+                    if re.search(r'VulkanFrameProbe: (complete|stopped)', trace) or "backtrace:" in trace:
+                        break
+                    time.sleep(0.25)
+                trace = device(f"{tag}-render", "logcat", "-d", "-s", "VulkanFrameProbe:I", "DEBUG:F", "AndroidRuntime:E")
+                row["vulkan_control"]["modes"][vk_mode] = {"complete": "VulkanFrameProbe: complete" in trace,
+                                                           "pid": device(f"{tag}-pid", "shell", "pidof", "-s", vk_package, required=False).strip()}
+                if vk_mode != "bare":
+                    capture(tag, vk_package)
         if args.egl_control:
             egl_package = "com.mengine.eglprobe"
             device("egl-install", "install", "-r", args.egl_control.resolve(), timeout=120)
@@ -206,6 +235,8 @@ def main():
     parser.add_argument("--port", type=int, default=5580, help="First even emulator port")
     parser.add_argument("--out", type=Path, default=Path("tmp/docs-artifacts/android-first-frame"))
     parser.add_argument("--egl-control", type=Path, help="Optional standalone EGL probe APK built from scripts/android-first-frame")
+    parser.add_argument("--vulkan-control", type=Path, help="Optional standalone Vulkan probe APK built from scripts/android-first-frame")
+    parser.add_argument("--ordinary-scene", help="Expected startup scene for a fixture without animation callbacks")
     parser.add_argument("--mode", choices=MODES, action="append", required=True)
     args = parser.parse_args()
     if args.port < 5554 or args.port % 2 or args.port + 2 * (len(args.mode) - 1) > 5682:
