@@ -11,6 +11,8 @@
 ## 验证
 
 - 上游 `python scripts/generate-canvas-image-alpha-hit-fixture.py --check` 通过，退出码 `0`，核对 7 个用例、46 个场景、559 个步骤和 31 对资产与 sidecar。四个新 Rust 文件通过 `rustfmt --emit stdout --edition 2024 --config skip_children=true` 语法解析，退出码 `0`。`git diff --cached --check` 通过，退出码 `0`。
-- 目标包 `cargo check -p me-editor --message-format=short` 与 `cargo check -p me-player --message-format=short` 已提交受管队列，待记录退出码。
-- Debug 无头取证使用 `tmp/docs-artifacts/canvas-image-alpha-hit/subtask_7f72c5ac/`，本文件只保留精简结论。
+- `cargo check -p me-editor --message-format=short` 通过，退出码 `0`。`cargo check -p me-player --message-format=short` 首轮退出 `1`，`format/legacy/v11.rs:55` 报 `ScriptSlot.execution_priority` 缺失。此任务工作树的 `ScriptSlot` 定义无该字段，已刷新该源文件的时间戳触发共享缓存定向重检，源码无改动。
+- 官方夹具首次运行 `cargo run -q -p me-editor -- --nographics --verify-canvas-image-alpha-hit <报告目录> --project <共享源夹具>`，退出 `1`。两份图集 `max_page_size: 64` 被生产 Cook 拒绝，允许值为 2048 或 4096。AH-07 首版解析未接受共享脚本的 `undo` 和 `redo`，候选已补齐这两个作者操作的解析。原始报告 `tmp/docs-artifacts/canvas-image-alpha-hit/subtask_7f72c5ac/editor/editor-alpha-hit.json`，SHA-256 `dafddb79a42d018bf1f84b9420df364940d0d32f455c73d60b06b2d9bbd9679b`。
+- 临时副本仅将两份图集页尺寸上限改为 2048，旧版 Debug Editor 实际通过 AH-01 的 90 步，随后进入 AH-02 时出现 wgpu Out of Memory，退出 `1`。候选改为复用 Editor Compositor，并在两端切换场景前等待上一场景的 GPU 工作完成。诊断报告 `tmp/docs-artifacts/canvas-image-alpha-hit/subtask_7f72c5ac/editor-production-cap/editor-alpha-hit.json`，SHA-256 `66bb55fd2f43b94b7af440a92bf2b012675b49c278d6ca626cfc2c812c651c15`。
+- 将 AH-04／06 调至临时清单首位的旧版 Debug Editor 进程提前终止，退出 `0xC0000409`。候选提前写入含原始参数的失败回执，便于定位驱动级提前退出，新候选复跑待记录。
 - 同候选 Release 双端、AH-05／07 视觉走查及跨包回归由 `task_3291335a` 和 `task_afa97b4f` 继续。

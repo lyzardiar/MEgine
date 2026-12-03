@@ -9,7 +9,7 @@ use me_scene::UiImage;
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{canvas_alpha_hit_replay::{self as replay, Host, ReplayResult, Scenario, Truth}, canvas_replay::CanvasEvent};
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::{Path, PathBuf}, sync::Arc, time::Instant};
+use std::{cell::RefCell, ffi::OsString, path::{Path, PathBuf}, rc::Rc, sync::Arc, time::Instant};
 
 const FLAG: &str = "--verify-canvas-image-alpha-hit";
 
@@ -23,14 +23,16 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
                 let source = replay::parse_project(&job_args, FLAG)?.unwrap_or_else(|| PathBuf::from(replay::EDITOR_PROJECT));
                 let source = source.canonicalize().map_err(|error| format!("open Alpha fixture {}: {error}", source.display()))?;
                 if output.starts_with(&source) { return Err("report directory must be outside the fixture project".into()); }
-                let mut gpu = None;
+                let mut device = None;
                 replay::replay(&source, &source, output, report, |root, scenario| {
-                    let gpu = match &gpu { Some(gpu) => Arc::clone(gpu), None => {
-                        let device = GpuDevice::new_headless(GpuDeviceConfig::default())?;
-                        gpu = Some(Arc::clone(&device));
-                        device
-                    }};
-                    EditorGame::open(root, scenario, gpu)
+                    if device.is_none() {
+                        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
+                        let compositor = EditorCompositor::new(Arc::clone(&gpu), wgpu::TextureFormat::Rgba8UnormSrgb);
+                        device = Some((gpu, Rc::new(RefCell::new(compositor))));
+                    }
+                    let (gpu, compositor) = device.as_ref().ok_or("Editor compositor was not created")?;
+                    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+                    EditorGame::open(root, scenario, gpu.device.limits().max_texture_dimension_2d, Rc::clone(compositor))
                 })
             }).map_err(|error| error.to_string())
         }).map_err(|error| error.to_string())?.join().map_err(|_| "Alpha Editor replay thread panicked".to_owned())?
@@ -40,14 +42,14 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
 struct EditorGame {
     app: App,
     state: EditorState,
-    compositor: EditorCompositor,
+    compositor: Rc<RefCell<EditorCompositor>>,
     slot: UiRect,
     tree: UiTree,
     scene: Value,
 }
 
 impl EditorGame {
-    fn open(root: &Path, scenario: &Scenario, gpu: Arc<GpuDevice>) -> ReplayResult<Self> {
+    fn open(root: &Path, scenario: &Scenario, texture_limit: u32, compositor: Rc<RefCell<EditorCompositor>>) -> ReplayResult<Self> {
         me_asset::bake_sprite_atlases(root, false)?;
         let project = Project::open(root)?;
         let path = project.scene(Some(&scenario.scene), me_project::Role::Editor, true)?.absolute;
@@ -56,8 +58,7 @@ impl EditorGame {
         state.open_scene_document(&path, &mut app)?;
         state.game_aspect = GameAspect::Free;
         app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
-        app.world.insert_resource(GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
-        let compositor = EditorCompositor::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
         let [width, height] = scenario.target_size.map(|axis| axis as f32);
         let slot = UiRect { x: 0.0, y: 0.0, width, height };
         let mut tree = UiTree::new();
@@ -68,7 +69,7 @@ impl EditorGame {
         let scene = json!({"path": scenario.scene, "format": "RON", "blake3": replay::fingerprint(&path)?});
         let mut replay = Self { app, state, compositor, slot, tree, scene };
         replay::start_trace(&mut replay.app.world);
-        crate::font_watcher::frame_start(&mut replay.state, &mut replay.app, &mut replay.compositor, Instant::now());
+        crate::font_watcher::frame_start(&mut replay.state, &mut replay.app, &mut replay.compositor.borrow_mut(), Instant::now());
         if scenario.player_start_after.is_none() { replay.play()?; }
         replay.refresh(false)?;
         Ok(replay)
@@ -89,7 +90,9 @@ impl Host for EditorGame {
     fn world(&mut self) -> &mut World { &mut self.app.world }
 
     fn set_atlas_draw_filter(&mut self, reference: &me_render::sprite_assets::SpriteReference, filter: me_asset::SpriteFilterMode) -> ReplayResult<me_gpu::QuadFilter> {
-        Ok(self.compositor.canvas.set_replay_atlas_draw_filter(&mut self.state, &mut self.compositor.scene_renderer, reference, filter)?)
+        let mut compositor = self.compositor.borrow_mut();
+        let EditorCompositor { canvas, scene_renderer, .. } = &mut *compositor;
+        Ok(canvas.set_replay_atlas_draw_filter(&mut self.state, scene_renderer, reference, filter)?)
     }
 
     fn scene_evidence(&self) -> &Value { &self.scene }
@@ -97,7 +100,9 @@ impl Host for EditorGame {
     fn refresh(&mut self, files_changed: bool) -> ReplayResult {
         if files_changed { self.state.refresh_assets(); }
         self.app.tick_edit_only();
-        self.compositor.canvas.sync_mask_assets(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer);
+        let mut compositor = self.compositor.borrow_mut();
+        let EditorCompositor { canvas, scene_renderer, .. } = &mut *compositor;
+        canvas.sync_mask_assets(&mut self.app, &mut self.state, scene_renderer);
         self.state.sync_game_slot(&mut self.app, self.slot);
         Ok(())
     }

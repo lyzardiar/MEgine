@@ -3,7 +3,7 @@
 use crate::{canvas::PlayerCanvas, presentation::{HEADLESS_FORMAT, Presentation}};
 use me_app::App;
 use me_ecs::World;
-use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_project::{Project, Role};
 use me_ui_bridge::{CanvasRuntime, canvas_alpha_hit_replay::{self as replay, AlphaDiagnostics, Host, ReplayResult, Scenario}, canvas_replay::CanvasEvent};
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
                         gpu = Some(Arc::clone(&device));
                         device
                     }};
+                    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
                     PlayerGame::open(root, scenario, gpu)
                 })
             }).map_err(|error| error.to_string())

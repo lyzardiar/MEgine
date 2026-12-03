@@ -319,6 +319,13 @@ fn observe(world: &World, scenario: &Scenario, expected: &Truth, entity: Entity,
 pub fn run_report(host: &str, output: &Path, args: &[OsString], run: impl FnOnce(&Path, &mut Report) -> ReplayResult) -> ReplayResult {
     fs::create_dir_all(output)?;
     let output = output.canonicalize()?;
+    let path = output.join(format!("{host}-alpha-hit.json"));
+    let rerun = json!({"executable": std::env::current_exe()?.display().to_string(),
+        "working_directory": std::env::current_dir()?.display().to_string(), "args": args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>()});
+    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    // Keep the launch evidence even if a driver terminates the host before unwinding.
+    fs::write(&path, serde_json::to_vec_pretty(&json!({"schema_version": 1, "host": host, "profile": profile,
+        "exit_code": 1, "rerun": rerun, "cases": [], "errors": ["Alpha replay did not finish"]}))?)?;
     let mut report = Report::default();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&output, &mut report))) {
         Ok(Ok(())) => {}
@@ -329,11 +336,8 @@ pub fn run_report(host: &str, output: &Path, args: &[OsString], run: impl FnOnce
         }
     }
     let exit_code = u8::from(!report.errors.is_empty());
-    let path = output.join(format!("{host}-alpha-hit.json"));
     fs::write(&path, serde_json::to_vec_pretty(&json!({
-        "schema_version": 1, "host": host, "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
-        "exit_code": exit_code, "rerun": {"executable": std::env::current_exe()?.display().to_string(),
-            "working_directory": std::env::current_dir()?.display().to_string(), "args": args.iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>()},
+        "schema_version": 1, "host": host, "profile": profile, "exit_code": exit_code, "rerun": rerun,
         "fixture": report.fixture, "cases": report.cases, "errors": report.errors,
     }))?)?;
     println!("Canvas Image Alpha {host}: {} cases, {} failures, {}", report.cases.len(), report.errors.len(), path.display());

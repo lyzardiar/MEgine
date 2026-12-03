@@ -81,7 +81,7 @@ pub struct Binding { source: Option<String>, slice_id: u32 }
 pub enum Operation {
     Move, Press, Release, SetThreshold, SetRaycast, SetDrawMode, SetBinding, HideAtlasPage, SetAtlasDrawFilter,
     HideSource, RestoreSource, InvalidateMask, MoveEntityLocal, LoadArchiveImage, SetInspectorWidth, KeyboardHitShape,
-    KeyboardCommitThreshold, KeyboardEscapeThreshold, PrefabApplyOverride, PrefabRestoreOverride, SaveReopenScene, CookReopenedScene,
+    KeyboardCommitThreshold, KeyboardEscapeThreshold, Undo, Redo, PrefabApplyOverride, PrefabRestoreOverride, SaveReopenScene, CookReopenedScene,
 }
 
 #[derive(Deserialize)]
