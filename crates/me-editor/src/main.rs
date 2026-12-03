@@ -51,6 +51,7 @@ mod headless_sprite_normal_2d;
 mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod headless_composite_collider_2d;
+mod headless_area_force_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
@@ -642,6 +643,10 @@ fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
+        return;
+    }
+    if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();

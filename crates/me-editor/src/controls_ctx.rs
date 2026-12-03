@@ -15,6 +15,21 @@ pub(crate) fn inspector_pointer(tree: &UiTree, point: [f32; 2], button: MouseBut
         || crate::inspector_lod_group::pointer(tree, point, button, event, state, app)
 }
 
+pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, state: &mut EditorState, app: &mut App) -> Option<(String, UiRect)> {
+    if let Some(panel) = crate::physics_2d::popup::area_popup_panel(state)
+        && (button != MouseButton::Left || region_at(tree, x, y, &[panel]).is_none()) {
+        state.close_menus();
+        return None;
+    }
+    let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
+    if hit.is_none() {
+        if crate::physics_2d::area_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
+        crate::inspector_panel::script_input::blur(state, app);
+        state.close_menus();
+    }
+    hit
+}
+
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
