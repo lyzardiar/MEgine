@@ -94,9 +94,7 @@ class Replay:
     def check(self, label, action):
         try:
             observations = action()
-            row = {"passed": "coverage_gap" not in observations, "observations": observations}
-            if "coverage_gap" in observations:
-                row["error"] = observations["coverage_gap"]
+            row = {"passed": True, "observations": observations}
         except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
             row = {"passed": False, "error": str(error)}
         self.report["results"][label] = row
@@ -147,8 +145,35 @@ def editor_initial(replay, label, project, rejected=False):
 def check_author(cases, case):
     entry = author_case(cases, case)
     result = {"steps": len(entry["steps"]), "artifacts": entry["artifacts"]}
-    if case in ("RV-03", "RV-06") and not any(step.get("collision_chunks") for step in entry["steps"]):
-        result["coverage_gap"] = "No physical collision chunk revisions observed; empty outline lists cannot validate MergedRects."
+    if case == "RV-03":
+        result["physics"] = physics_checkpoints(entry, "initial", "erased", "undo-erase")
+    if case == "RV-06":
+        result["physics"] = physics_checkpoints(entry, "initial", "cyan-applied", "undo-orange", "redo-cyan")
+    return result
+
+
+def game_checkpoint(entry, name):
+    step = next((step for step in entry["steps"] if step.get("checkpoint") == name and step.get("game_png")), None)
+    require(step is not None, f"{entry['id']}: missing Game checkpoint {name}")
+    return step
+
+
+def physics_checkpoints(entry, *names, no_collision=()):
+    result = {}
+    previous = 0
+    for name in names:
+        step = game_checkpoint(entry, name)
+        physics = step.get("physics", {})
+        fixed_step = physics.get("fixed_step", 0)
+        chunks = physics.get("chunks", [])
+        require(fixed_step > previous and chunks and physics.get("errors") == [],
+                f"{entry['id']} {name}: missing production fixed-step chunk evidence")
+        live = [chunk for chunk in chunks if chunk["status"] == "present"]
+        require(bool(live) == (name not in no_collision) and all(
+            chunk["published_live"] and chunk["revision"] > 0 and chunk["shape"]["kind"] == "MergedRects"
+            and chunk["shape"]["rectangles"] for chunk in live), f"{entry['id']} {name}: invalid MergedRects publication")
+        result[name] = physics
+        previous = fixed_step
     return result
 
 
@@ -274,7 +299,42 @@ def predicates(replay, project):
     return {"samples": observations}
 
 
-def rejected_reference(replay, name, project):
+def deleted_base_evidence(cases):
+    entry = author_case(cases, "RV-05")
+    names = ("missing-base-legal", "missing-base-deleted", "missing-base-restored")
+    physics = physics_checkpoints(entry, *names, no_collision=(names[1],))
+    truth = read(FIXTURE / "truth.json")
+    stages = {}
+    for name in names:
+        missing = name == names[1]
+        step = game_checkpoint(entry, name)
+        frame = Path(entry["artifacts"]) / step["game_png"]
+        pixels = image(frame)
+        cells = {tuple(cell["cell"]): cell for cell in step["cells"]}
+        samples = {tuple(sample["cell"]): sample for sample in step["pixels"]}
+        for point in truth["sample_points"]["centers"]:
+            coord = tuple(point["cell"])
+            cell, sample = cells[coord], samples[coord]
+            rgba = ImageColor.getcolor("#FF00FF" if missing else point["color"], "RGBA")
+            solid = not missing and point["collision"] == "SolidCell"
+            require(sample["point"] == point["pixel"] and tuple(sample["rgba"]) == rgba
+                    and pixels.getpixel(tuple(point["pixel"])) == rgba
+                    and cell["actual_guid"] == truth["identities"][point["asset"]]
+                    and cell["physical_solid"] == {"computed": solid, "published": solid},
+                    f"RV-05 {name}: invalid Game evidence at {coord}")
+            if missing and point["asset"] != "A":
+                require(cell["status"] == "MissingBase" and cell["collision"] == "None"
+                        and cell["base_guid"] == truth["identities"]["A"], f"RV-05 {name}: invalid broken base at {coord}")
+        source = step["base_input"]
+        require(source["present"] == (not missing) and source["sidecar_present"] == (not missing),
+                f"RV-05 {name}: unexpected base file state")
+        stages[name] = {"base_input": source, "frame": str(frame), "frame_sha256": digest(frame),
+                        "pixels": step["pixels"], "cells": step["cells"], "physics": physics[name]}
+    require(stages[names[0]]["base_input"] == stages[names[2]]["base_input"], "RV-05 restored input differs from legal control")
+    return {"stages": stages, "restored_delta": same_frame(Path(stages[names[0]]["frame"]), Path(stages[names[2]]["frame"]))}
+
+
+def rejected_reference(replay, name, project, cases):
     cook = replay.run(f"cook-{name}", replay.bins["me-cli"], "cook", project, rejected=True)
     _, player = replay.capture(f"player-{name}", project, rejected=True)
     tokens = {
@@ -286,20 +346,7 @@ def rejected_reference(replay, name, project):
     for log in (cook, player):
         require(all(token.casefold() in log.casefold() for token in tokens[name]), f"{name}: incomplete Cook or Player diagnostic")
     if name == "missing-base":
-        frame = replay.out / "editor-missing-base.png"
-        replay.run("editor-missing-base-viewport", replay.bins["me-editor"], "--nographics", "--capture-editor", frame,
-                   "--viewport-only", "--width", 320, "--height", 180, "--mscene", MAIN, cwd=project)
-        actual = image(frame).getpixel((160, 96))
-        legal = project.parent.parent / "legal" / "project"
-        control = replay.out / "editor-legal-viewport.png"
-        replay.run("editor-legal-viewport", replay.bins["me-editor"], "--nographics", "--capture-editor", control,
-                   "--viewport-only", "--width", 320, "--height", 180, "--mscene", MAIN, cwd=legal)
-        control_rgba = image(control).getpixel((160, 96))
-        valid_control = control_rgba == (255, 128, 0, 255)
-        return {"no_player_png": True, "editor_rgba": actual, "frame_sha256": digest(frame),
-                "legal_control_rgba": control_rgba, "legal_control_frame_sha256": digest(control),
-                "coverage_gap": ("Deleted base viewport has no valid legal control. " if not valid_control else "Deleted base viewport needs state verification. ")
-                    + "Editor authoring telemetry requires the base file and cannot record the exact case's color, collision and GUID."}
+        return {"no_player_png": True, **deleted_base_evidence(cases)}
     frame, sampled = editor_initial(replay, f"editor-{name}", project, rejected=True)
     observation = next(cell for cell in sampled["cells"] if cell.get("cell") == [0, 0])
     want = (0, 0, 255, 255) if name == "missing-orange" else (255, 0, 255, 255)
@@ -320,28 +367,27 @@ def orange_page(project, log):
     return path
 
 
-def atlas_repage(replay, project, baseline, editor_baseline):
+def atlas_repage(replay, project, baseline, cases):
+    entry = author_case(cases, "RV-04")
+    names = ("atlas-original", "atlas-repacked", "atlas-missing-page")
+    physics = physics_checkpoints(entry, *names)
+    evidence = next(step for step in entry["steps"] if step.get("checkpoint") == "atlas-page-verified")
+    require(evidence["previous"] != evidence["current"] and evidence["max_rgba_channel_delta"] == 0,
+            "RV-04: missing same-session atlas relocation evidence")
+    editor_frames = [Path(entry["artifacts"]) / game_checkpoint(entry, name)["game_png"] for name in names]
     files = {path: digest(path) for path in (project / "assets").rglob("*") if path.is_file()}
     replay.run("cook-repage", replay.bins["me-cli"], "cook", project)
     baked, log = replay.capture("player-repage", project)
-    editor_baked, before = editor_initial(replay, "editor-repage", project)
     page_path = orange_page(project, log)
     page_sha = digest(page_path)
     page_path.unlink()
     fallback, log = replay.capture("player-repage-missing", project)
-    editor_fallback, after = editor_initial(replay, "editor-repage-missing", project)
     require(re.search(r"^Tilemap Player sprite: .*\bslice=5 mode=fallback ", log, re.M), "no orange source fallback route")
     require(all(digest(path) == sha for path, sha in files.items()), "Cook or capture changed author assets")
-    keys = ("actual_guid", "rule_id", "matched_transform", "output_transform", "sprite", "collision", "chunk_revision")
-    for previous, current in zip(before["cells"], after["cells"], strict=True):
-        require(all(previous.get(key) == current.get(key) for key in keys), "Editor rule, revision or collision changed after page removal")
-    slot = next(cell for cell in after["cells"] if cell.get("cell") == [0, 0])
-    require("fallback" in str(slot.get("sampling_detail")).lower(), "Editor orange slice did not take the source fallback route")
     return {"cooked_delta": same_frame(baked, baseline), "fallback_delta": same_frame(fallback, baseline),
-            "editor_cooked_delta": same_frame(editor_baked, editor_baseline),
-            "editor_fallback_delta": same_frame(editor_fallback, editor_baseline),
-            "page": str(page_path), "page_sha256": page_sha,
-            "coverage_gap": "Captures are from separate Editor sessions; MergedRects collision revisions were not observed in one session."}
+            "editor_baseline_delta": same_frame(editor_frames[0], baseline), "editor_cooked_delta": same_frame(editor_frames[1], editor_frames[0]),
+            "editor_fallback_delta": same_frame(editor_frames[2], editor_frames[0]), "editor_atlas": evidence, "editor_physics": physics,
+            "page": str(page_path), "page_sha256": page_sha}
 
 
 def add_unmatched_active_sprite(project):
@@ -399,6 +445,12 @@ def windows_package(replay, project, package, baseline, repaged):
             "removed_page": removed, "player_sha256": sha, "payload_files": len(payload), "preserved_package": str(preserved)}
 
 
+def old_rule_tile_editor(replay):
+    out = replay.out / "editor-old-rule-tile"
+    replay.run("editor-old-rule-tile", replay.bins["me-editor"], "--nographics", "--verify-rule-tile", out)
+    return {"exit": 0, "artifacts": str(out)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("editor", "player", "cli", "candidate", "output", "author-receipt", "old-base-frame"):
@@ -429,11 +481,11 @@ def main():
             replay.check(f"{case}: Editor authoring", lambda: check_author(cases, case))
         replay.check("RV-02: Player snapshots", lambda: rule_order(replay, project, author_case(cases, "RV-02")))
         replay.check("RV-03: Player snapshots", lambda: seam_states(replay, project, author_case(cases, "RV-03")))
-        editor_baseline = Path(cases["RV-02"]["artifacts"]) / "initial-game.png"
-        replay.check("RV-04: atlas and missing-page", lambda: atlas_repage(replay, prepared / "atlas-repage/project", baseline, editor_baseline))
+        replay.check("RV-04: atlas and missing-page", lambda: atlas_repage(replay, prepared / "atlas-repage/project", baseline, cases))
         for bad in BAD_CASES:
-            replay.check(f"RV-05: {bad}", lambda: rejected_reference(replay, bad, prepared / bad / "project"))
+            replay.check(f"RV-05: {bad}", lambda: rejected_reference(replay, bad, prepared / bad / "project", cases))
         replay.check("RV-06: Player reopened", lambda: reopened(replay, cases))
+        replay.check("RV-07: original RuleTile Editor replay", lambda: old_rule_tile_editor(replay))
         replay.check("RV-07: isolated Windows package", lambda: windows_package(replay, prepared / "dormant-invalid/project",
                                                                                   tmp / "package", baseline, prepared / "atlas-repage/project"))
         if args.old_base_frame:

@@ -1,7 +1,7 @@
 use crate::canvas::CanvasRoot;
 use me_base::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use me_gpu::OrderedQuadSpace;
-use me_render::FrameCamera;
+use me_render::{CameraProjection, FrameCamera};
 use me_scene::UiCanvas;
 use me_ui::UiRect;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
@@ -53,13 +53,23 @@ impl CanvasProjection {
     }
 
     pub fn world(target_size: [u32; 2], camera: FrameCamera, world_from_plane: Mat4, screen: Option<ScreenMap>) -> Option<Self> {
-        let plane = Plane::new(world_from_plane)?;
+        let mut plane = Plane::new(world_from_plane)?;
         let plane_to_clip = camera.target_view_proj() * world_from_plane;
         if !plane_to_clip.is_finite() { return None; }
+        let target_size = Vec2::from_array(target_size.map(|value| value as f32));
+        if screen.is_none() && camera.projection == CameraProjection::Orthographic && plane_to_clip.row(3) == Vec4::W {
+            // Invert in target pixels to avoid cancellation through NDC at hard edges.
+            let half = Vec2::new(target_size.x, -target_size.y) * 0.5;
+            let xy = |v: Vec4| v.truncate().truncate();
+            let origin = half * (xy(plane_to_clip.w_axis) + Vec2::new(1.0, -1.0));
+            let target_from_plane = Mat3::from_cols((half * xy(plane_to_clip.x_axis)).extend(0.0),
+                (half * xy(plane_to_clip.y_axis)).extend(0.0), origin.extend(1.0));
+            plane.target_to_plane = target_from_plane.try_inverse().filter(Mat3::is_finite);
+        }
         let [x, y, width, height] = camera.target_clip();
         Some(Self {
             plane_to_clip, visible: UiRect { x, y, width, height }, screen,
-            target_size: target_size.map(|value| value as f32).into(), world: Some((camera, plane)),
+            target_size, world: Some((camera, plane)),
         })
     }
 
@@ -76,7 +86,7 @@ impl CanvasProjection {
         let fraction = (target - Vec2::new(x, y)) / Vec2::new(w, h);
         let ndc = Vec2::new(2.0 * fraction.x - 1.0, 1.0 - 2.0 * fraction.y);
         let (point, in_frustum) = ray(camera, ndc)?.intersect(plane.origin, plane.normal)?;
-        let point = plane.inverse.transform_point3(point).truncate();
+        let point = plane.target_to_plane.map_or_else(|| plane.inverse.transform_point3(point).truncate(), |inverse| inverse.transform_point2(target));
         point.is_finite().then_some((point, in_frustum))
     }
 }
@@ -86,6 +96,7 @@ struct Plane {
     origin: Vec3,
     normal: Vec3,
     inverse: Mat4,
+    target_to_plane: Option<Mat3>,
 }
 
 impl Plane {
@@ -94,7 +105,7 @@ impl Plane {
         let normal = transform.x_axis.truncate().try_normalize()?.cross(transform.y_axis.truncate().try_normalize()?).try_normalize()?;
         transform.z_axis = normal.extend(0.0);
         let inverse = transform.try_inverse()?;
-        inverse.is_finite().then_some(Self { origin: transform.w_axis.truncate(), normal, inverse })
+        inverse.is_finite().then_some(Self { origin: transform.w_axis.truncate(), normal, inverse, target_to_plane: None })
     }
 }
 
