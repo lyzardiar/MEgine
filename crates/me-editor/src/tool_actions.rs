@@ -376,6 +376,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
         if let Some(src) = state.tools.anim_pending_src.take() {
+            crate::inspector_anim2d::blend::reset(state);
             let transition = crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| {
                 let dst = ctrl.states.get(si)?.name.clone();
                 if dst == src { return None; }
@@ -389,11 +390,13 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 return true;
             }
         }
+        if state.tools.anim_selected != AnimatorSelection::State(si) { crate::inspector_anim2d::blend::reset(state); }
         state.tools.anim_selected = AnimatorSelection::State(si);
         return true;
     }
     if let Some(ti) = name.strip_prefix("AnimTrans_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
+        if state.tools.anim_selected != AnimatorSelection::Transition(ti) { crate::inspector_anim2d::blend::reset(state); }
         state.tools.anim_selected = AnimatorSelection::Transition(ti);
         return true;
     }
@@ -427,6 +430,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         }
         "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" |
         "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {
+            if matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn") { crate::inspector_anim2d::blend::reset(state); }
             crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
                 match name {
                     "AnimAddStateBtn" => {
@@ -436,12 +440,13 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                         state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
                     }
                     "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Trig" => {
-                        let n = ctrl.parameters.len() + 1;
-                        let (name, value) = match name {
-                            "AnimAddParam_Bool" => (format!("Flag_{n}"), AnimatorParamValue::Bool(false)),
-                            "AnimAddParam_Trig" => (format!("Trigger_{n}"), AnimatorParamValue::Trigger(false)),
-                            _ => (format!("Param_{n}"), AnimatorParamValue::Float(0.0)),
+                        let (prefix, value) = match name {
+                            "AnimAddParam_Bool" => ("Flag", AnimatorParamValue::Bool(false)),
+                            "AnimAddParam_Trig" => ("Trigger", AnimatorParamValue::Trigger(false)),
+                            _ => ("Param", AnimatorParamValue::Float(0.0)),
                         };
+                        let name = (ctrl.parameters.len() + 1..).map(|n| format!("{prefix}_{n}"))
+                            .find(|name| ctrl.parameters.iter().all(|param| &param.name != name)).unwrap();
                         ctrl.parameters.push(AnimatorParam { name, value });
                     }
                     _ => match state.tools.anim_selected {

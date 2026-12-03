@@ -81,6 +81,7 @@ pub fn attach_active_popover(
         }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
+            if crate::inspector_anim2d::blend::picker_open(state) { crate::inspector_anim2d::blend::size_picker(state, win_h); }
             if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
             if picker == crate::inspector_2d::text_overflow::PICK && !crate::inspector_2d::text_overflow::in_view(state) { return; }
             let anchor = if let Some(anchor) = crate::inspector_2d::inspector_ui_mask_actions::picker_anchor(state, picker) { anchor }

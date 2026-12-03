@@ -244,7 +244,7 @@ impl UiPainter {
                 WidgetKind::Icon { .. } => Role::Image,
             };
             let mut ak = Node::new(role);
-            ak.set_label(node.name.clone());
+            ak.set_label(node.accessible_label.as_ref().unwrap_or(&node.name).clone());
             ak.set_bounds(AkRect::new(
                 node.computed_rect.x as f64,
                 node.computed_rect.y as f64,
