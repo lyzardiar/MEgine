@@ -10,7 +10,9 @@
 
 - 首轮 `cargo test -q -p me-ui-bridge --lib rect_mask_softness` 退出 `1`，离屏像素 `4` 项通过，滚动位移断言因原投影约 `0.000002` 像素尾差失败。用例改为容差核对 `24` 像素位移，并精确对账硬边与柔化两轮坐标。
 - 定向复跑命令为 `cargo test -q -p me-ui-bridge --lib -- rect_mask_softness canvas_controls_mask_gpu_pixels_match_reverse_hits_in_all_three_modes dropdown_escapes_mask_skips_disabled_and_orders_confirmation`。两次直接复跑均取到缺少新 API 的共享 `me-ui` 缓存，编译报 `E0599`，退出 `101`。日志见 `tmp/docs-artifacts/subtask_6dbb24c4/bridge-tests.log` 和 `tmp/docs-artifacts/subtask_6dbb24c4/bridge-tests-rerun.log`。
-- `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_6dbb24c4/verify-managed.ps1` 已提交受管队列，将在同一队列槽刷新两个包的源码入口时间戳并复跑上述单包命令，当前尚无退出码。
+- `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_6dbb24c4/verify-managed.ps1` 在同一队列槽刷新两个包的源码入口时间戳并复跑。Rust 在写入 `cc` 的 `.d` 文件时发现共享缓存 `debug/build/cc/14141788665bf911/out` 目录缺失，报 `os error 3`，退出 `101`，未进入用例运行。日志见 `tmp/docs-artifacts/subtask_6dbb24c4/bridge-tests-retry.log`。
+- 实现提交 `9b81e2d7be7b25ad4df5cb3867506f48dc2bd0cc` 使用 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_6dbb24c4/verify-managed.ps1 -RepairCc` 补齐缺失目录后运行同一单包命令，退出 `0`。共 `7` 项通过、`0` 项失败，过滤 `124` 项。日志 `tmp/docs-artifacts/subtask_6dbb24c4/bridge-tests-cc-repair.log` 的 SHA-256 为 `4f97cf3be1b2ced7362de279fbeda7f1953c6fc4291a3ffd39d00856e870c44a`。
+- 三种模式通过同节点 padding／`UiImage` 求交、四层覆盖和零值恢复对账。四层各半权重的预期 sRGB 通道值为 `71`，容差 `1 LSB`，默认零值帧与恢复零值帧最大通道差 `0`。通过了旋转 AABB、Overlay 2× 缩放、WorldSpace 透视逻辑距离、可见与隐藏模板、Dropdown 逃逸，以及柔化编辑后的硬边命中、`24` 逻辑像素滚轮位移和已捕获指针释放。
 - `git diff --cached --check`、`python scripts/check-arch.py` 和 `python scripts/check-frost-asset-meta.py` 均退出 `0`。架构检查报告 33 条既有文件长度提示，资产检查错误数为 `0`。
 
 ## 待批次验证
