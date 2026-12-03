@@ -17,7 +17,7 @@ pub(crate) mod scene_2d_gizmo_input;
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
 };
-pub use crate::controls_ctx::{hover_name, resolve_hit};
+pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
     apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
