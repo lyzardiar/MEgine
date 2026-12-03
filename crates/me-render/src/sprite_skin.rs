@@ -242,6 +242,13 @@ impl SpriteSkinEvaluation2D {
     }
 }
 
+/// Binding-space position for a mesh point expressed in reference slice pixels.
+pub fn sprite_skin_bind_position(texture: SpriteTexture, reference_size_px: [u32; 2], pos_px: Vec2) -> Vec3 {
+    let [min, max] = texture.local_bounds(SpriteDrawMode::Simple, None);
+    let uv = pos_px / Vec2::from_array(reference_size_px.map(|v| v as f32));
+    (min + Vec2::new(uv.x, 1.0 - uv.y) * (max - min)).extend(0.0)
+}
+
 impl ExtractedSprite {
     /// Evaluate the shared mesh and joint geometry for the supplied Sprite region.
     pub fn evaluate_skin(&self, texture: SpriteTexture) -> Option<SpriteSkinEvaluation2D> {
@@ -260,11 +267,8 @@ impl ExtractedSprite {
             id: joint.id, parent_id: joint.parent_id, pose, world_from_joint: model * matrix,
         }).collect();
         let mesh = &rig.asset.mesh;
-        let [min, max] = texture.local_bounds(SpriteDrawMode::Simple, None);
-        let reference = Vec2::from_array(mesh.reference_size_px.map(|v| v as f32));
         let vertices = mesh.vertices.iter().map(|vertex| {
-            let uv = Vec2::from_array(vertex.pos_px) / reference;
-            let bind = (min + Vec2::new(uv.x, 1.0 - uv.y) * (max - min)).extend(0.0);
+            let bind = sprite_skin_bind_position(texture, mesh.reference_size_px, Vec2::from_array(vertex.pos_px));
             let deformed = vertex.influences.iter().filter(|weight| weight.weight > 0.0).map(|weight| {
                 palette[rig.joint_indices[&weight.joint_id]].transform_point3(bind) * weight.weight
             }).sum::<Vec3>();
