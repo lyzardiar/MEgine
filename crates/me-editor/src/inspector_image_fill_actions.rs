@@ -66,6 +66,7 @@ pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: E
     let Some(mut image) = editable(state, app, entity).cloned() else { return true; };
     if is_picker(id) {
         if options(id, state, &image).is_some() {
+            if id == alpha::PICK { alpha::focus(state, app, entity, alpha::PICK); }
             state.canvas_picker = Some(id.to_owned());
             state.canvas_controls.image_fill.menu_index = (id == alpha::PICK).then_some(usize::from(image.alpha_hit_threshold.is_some()));
             state.canvas_picker_page = 0;
@@ -80,6 +81,7 @@ pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: E
             DRAW_MODE => image.draw_mode = MODES[index],
             METHOD => image.fill.method = METHODS[index],
             alpha::PICK => {
+                alpha::focus(state, app, entity, alpha::PICK);
                 alpha::write(state, app, entity, if index == 0 { None } else { image.alpha_hit_threshold.or(Some(alpha::DEFAULT_THRESHOLD)) });
                 return true;
             }

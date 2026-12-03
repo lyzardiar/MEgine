@@ -6,7 +6,7 @@ use super::content_fit::set_narrow_inspector;
 use super::{Verification, VerifyResult};
 use crate::controls_ctx::hover_name;
 use crate::inspector_image_fill::alpha::{LOCK_REASON, RANGE_ERROR, SOURCE_WARNING};
-use crate::inspector_image_fill_actions::{DRAW_MODE, alpha::{DEFAULT_THRESHOLD, FIELD, NUMBER, PICK}};
+use crate::inspector_image_fill_actions::{DRAW_MODE, alpha::{DEFAULT_THRESHOLD, FIELD, NUMBER, OVERRIDE, PICK, REVERT}};
 use crate::state::FocusedInput;
 use crate::workspace::find_rect;
 use me_asset::{AssetMeta, ImporterKind};
@@ -27,8 +27,6 @@ const PREFAB: &str = "assets/ImageAlphaAuthoring.prefab.ron";
 const SPRITE: &str = "assets/canvas-image-fill/textures/quad_gauge.png";
 const SPRITE_META: &str = "assets/canvas-image-fill/textures/quad_gauge.png.meta";
 const RAYCAST: &str = "UiImgRaycastToggle";
-const OVERRIDE: &str = "ui_image.alpha_hit_threshold";
-const REVERT: &str = "RevertField_ui_image.alpha_hit_threshold";
 
 pub(crate) fn verify(output: &Path) -> VerifyResult {
     std::thread::scope(|scope| {
@@ -108,7 +106,10 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> VerifyResult {
     expect(&editor, owner, Some(DEFAULT_THRESHOLD), base + 1);
 
     tap(&mut editor, KeyCode::Tab);
-    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(FIELD));
+    assert_eq!(crate::inspector_panel::prefab::prefab_ops::keyboard_target(&editor.state).as_deref(), Some(NUMBER));
+    key(&mut editor, KeyCode::Tab, ModifiersState::SHIFT);
+    assert_eq!(crate::inspector_panel::prefab::prefab_ops::keyboard_target(&editor.state).as_deref(), Some(PICK));
+    tap(&mut editor, KeyCode::Tab);
     tap(&mut editor, KeyCode::Enter);
     assert_eq!(editor.state.focused_input, FocusedInput::InspectorCanvas);
     assert_eq!(node(&editor.tree(), NUMBER).style.border_color, crate::theme_ext::pk::PINK);
@@ -202,6 +203,7 @@ fn locked(editor: &mut Verification, owner: Entity, depth: usize, reason: &str) 
     assert_eq!(label(&tree, &format!("{NUMBER}::Value")), "0");
     assert!(matches!(node(&tree, PICK).kind, WidgetKind::Panel) && matches!(node(&tree, NUMBER).kind, WidgetKind::Panel));
     assert!(!editor.state.canvas_tab_order.borrow().1.iter().any(|(id, _)| matches!(id.as_str(), FIELD | PICK)));
+    assert!(!editor.state.prefab_ui.tab_order.borrow().iter().any(|id| matches!(id.as_str(), NUMBER | PICK)));
     editor.click_position(center(rect(&tree, NUMBER)));
     assert_ne!(editor.state.focused_input, FocusedInput::InspectorCanvas);
     expect(editor, owner, Some(0.0), depth);

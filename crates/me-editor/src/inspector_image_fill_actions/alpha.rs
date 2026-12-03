@@ -5,6 +5,8 @@ use super::*;
 pub(crate) const PICK: &str = "UiImgHitShapePickBtn";
 pub(crate) const FIELD: &str = "UiImgAlphaThreshold";
 pub(crate) const NUMBER: &str = "CanvasEdit_UiImgAlphaThreshold";
+pub(crate) const OVERRIDE: &str = "ui_image.alpha_hit_threshold";
+pub(crate) const REVERT: &str = "RevertField_ui_image.alpha_hit_threshold";
 pub(crate) const SHAPES: [&str; 2] = ["Rectangle", "Sprite Alpha"];
 pub(crate) const DEFAULT_THRESHOLD: f32 = 0.05;
 
@@ -27,6 +29,16 @@ pub(super) fn edit_value(state: &EditorState, app: &App, entity: Entity) -> Opti
     let image = editable(state, app, entity)?;
     if lock_reason(state, image).is_some() { return None; }
     image.alpha_hit_threshold
+}
+
+pub(super) fn focus(state: &mut EditorState, app: &App, entity: Entity, control: &'static str) {
+    state.focus_panel = FocusPanel::Inspector;
+    if app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some() {
+        state.canvas_controls.focus = None;
+        crate::inspector_panel::prefab::focus(state, control.to_owned());
+    } else {
+        state.canvas_controls.focus = Some(if control == NUMBER { FIELD } else { control }.to_owned());
+    }
 }
 
 pub(super) fn write(state: &mut EditorState, app: &mut App, entity: Entity, threshold: Option<f32>) {

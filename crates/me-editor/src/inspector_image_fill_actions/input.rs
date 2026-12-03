@@ -33,6 +33,7 @@ pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, fi
     state.canvas_controls.image_fill.cursor = state.numeric_draft.len();
     state.canvas_controls.image_fill.show_error = false;
     state.canvas_controls.image_fill.threshold_owner = (field == alpha::FIELD).then_some(entity);
+    if field == alpha::FIELD { alpha::focus(state, app, entity, alpha::NUMBER); }
 }
 
 pub(crate) fn draft_cursor(state: &EditorState) -> usize {
@@ -56,7 +57,8 @@ fn clear_draft(state: &mut EditorState, field: &'static str) {
     state.ime_preedit.clear();
     state.canvas_controls.image_fill.show_error = false;
     state.canvas_controls.image_fill.threshold_owner = None;
-    state.canvas_controls.focus = Some(field.to_owned());
+    let prefab_threshold = field == alpha::FIELD && state.prefab_ui.keyboard.as_deref() == Some(alpha::NUMBER);
+    state.canvas_controls.focus = (!prefab_threshold).then(|| field.to_owned());
 }
 
 pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: bool) -> bool {
@@ -86,7 +88,10 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter if !ctrl && !alt => return finish_draft(state, app, true),
             KeyCode::Escape => { clear_draft(state, field); return true; }
-            KeyCode::Tab if !ctrl && !alt => return crate::inspector_2d_actions::tab_field(state, app, shift),
+            KeyCode::Tab if !ctrl && !alt => {
+                if field == alpha::FIELD && state.prefab_ui.keyboard.as_deref() == Some(alpha::NUMBER) { return false; }
+                return crate::inspector_2d_actions::tab_field(state, app, shift);
+            }
             KeyCode::Backspace | KeyCode::Delete | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End if !ctrl && !alt => {
                 let selected = std::mem::take(&mut state.canvas_replace_draft);
                 let cursor = draft_cursor(state);
