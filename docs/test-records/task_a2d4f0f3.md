@@ -1,5 +1,23 @@
 # task_a2d4f0f3｜多边形碰撞体候选离屏视觉走查
 
+## 返工复核 · 2026-12-03
+
+原 `a644789` 回执的 **PC-06、PC-07 和 PC-03 作者事务通过**结论继续有效。已重新核对 `fd2f1e9` 清单、Editor／Player 指纹；`git merge-base --is-ancestor c9a7732 fd2f1e9` 返回 `1`。原 Release 的 E3 遮挡仍为历史实测失败。PC-03 修复的两档 Debug 图像与输入回执通过本次定向复核；正式 Release 视觉复验缺候选和同候选原帧。
+
+| 复核项 | 1280×720 | 880×640 |
+| --- | --- | --- |
+| E3 从 V3 到 V0，逐列扫描两端手柄之间的线段 | 原 Release 中性轮廓 15/106 列、红轴 88 列；修复后 Debug 为 106/106 列、红轴 0 列。 | 原 Release 中性轮廓 10/88 列、红轴 75 列；修复后 Debug 为 88/88 列、红轴 0 列。 |
+| 首错与恢复 | Debug 首图 E0/E2 有虚线、边号及四臂交点，Inspector 显示 `Edges 0 and 2 intersect`，只记一次诊断。修复原帧移除错误标记，射线和点查询恢复。 | 同左。两条错误边在 75 个采样位置各命中 42、52 个，能区分虚线与连续边。 |
+| 作者输入与拾取 | Debug 中 V1 优先捕获，E3 中点按边号 3 命中并追加 V4，退出工具后 X 轴恢复拖动。修复 Undo 深度 `0→1→0→1`。 | 同左。 |
+
+三种重叠拾取的原 Release 两档事件仍为：较近的中点命中 `E0`，顶点／中点等距时命中 `V0`，同类等距时命中较小索引 `V0`。新 Debug 证据覆盖 V1、E3 和 Gizmo 路由，三种重叠仍需由含修复的同一 Release Editor 各档复核。
+
+本次用 Python 对四张 Debug 原帧、两张旧 Release 修复帧和相应事件核对，退出 `0`；另抽查两张长边为 1024 px 的前后对照图。Debug 原图 `pc03-loaded.png`、`pc03-repaired.png` 与 `pc03-receipt.json` 在共享仓 `tmp/docs-artifacts/polygon-collider-2d/task_b6c5f280/run-20261203-113024/{main,narrow}/`，两档共用测试二进制 BLAKE3 `fccb1e88166e6ea36f7aa3351cbb931f948ac34c18a14c167fd46c85ed5cd7eb`。原图、夹具、事件指纹及对照图归档索引为 `tmp/docs-artifacts/polygon-collider-2d/task_a2d4f0f3/pc03-recheck-20261203/`，其中 `pc03-debug-recheck.json` SHA-256 `c10d2272eeae1e4bf0f3bd5bc82c2f35dddc18712d9533427382b15cf88d915a`。
+
+本轮核对 `task_8b9d154c` 的 QA 记录、共享候选及 `target/candidate-validation/`。其 `b8a0652` 受管重试日志 `tmp/polygon-b8a0652-build-retry.log` 已有 Editor／Player 编译输出，末尾仍为警告，缺成功退出记录、冻结清单及原帧；Prefab 重试日志仍为空。制作人需由共享 QA 交付含 `c9a7732` 的同源 Windows x64 MSVC Release 双端、`candidate.json` 及两档抓帧。收到后按下方两条 `--nographics --verify-polygon-collider-2d` 命令，将 `$pc` 切到新冻结候选目录，先对账二进制指纹。逐档核对 `pc03-loaded.png`、`pc03-repaired.png` 和 `editor-scene-receipt.json` 中的 V1、E3 及三条 `pc06-overlap-*` 事件。下方历史像素脚本断言旧版红轴遮挡，仅用于复现旧问题。未重新编译或执行双端回归。
+
+## 首轮冻结候选走查
+
 按 [系统规格](../designs/polygon-collider-2d.md) §3、§6 和 [UE 规格](../designs/polygon-collider-2d-ue.md) §2～4，复用 `task_5c14ac13` 的原生 Windows x64 MSVC Release 候选 `fd2f1e961717d34db4eafb069554f3e2d8581181`。主档 `1280×720`、补档 `880×640`，两档均为逻辑尺寸与输出尺寸一致。结论为 **PC-03 视觉失败，PC-06 与 PC-07 本次检查项通过**。PC-03 修复事务和物理查询通过。整套 Release 仍采用 QA 原回执的失败状态。
 
 ## 候选与证据指纹
