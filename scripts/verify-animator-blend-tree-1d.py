@@ -41,7 +41,7 @@ def validate_row(row, case, i, truth, identities):
     state_tick = (i - 8 if case == 'transition' and 8 <= i <= 11 else 0 if case == 'transition' and i == 12 else i if case == 'interrupt' else 0 if case == 'sample' else step)
     duration = 24 if dominant == 'D' else 8
     equal(state_tick / 60, row['state_time'], path+'.state_time', True)
-    equal(state_tick / duration, row['normalized_time'], path+'.normalized_time', True)
+    equal((state_tick if dominant == 'D' else state_tick % duration) / duration, row['normalized_time'], path+'.normalized_time', True)
     children=row['children']
     if not isinstance(children,list): raise Difference(path+'.children: expected list')
     for child in children:

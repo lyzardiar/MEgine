@@ -12,6 +12,6 @@ python scripts/verify-animator-blend-tree-1d.py editor.json player.json --identi
 
 `transition` 必须包含 `edge`（无边为 null，其他为 `Move->StopClip` 或 `StopClip->Move`）、布尔 `started`、`completed`、`weight`（无过渡 null、硬切 `cut`）、`frozen_source`（非打断时 null）。打断 F9、F10 的冻结源均记录 `x`、`opacity`、`slice`、`frame_guid`。`channels` 的 `sprite`、`canvas` 含 `opacity`、整数 `slice`、`frame_guid`，`canvas` 另含 `x`。事件依派发顺序排列，每项包含 `state`、`clip_guid`、`tick`、`function`、`slot`、`parameter`。同一规范化格式须保留两端其他采证字段，双端递归逐项比较。
 
-每端单独对照规格逐步真值、身份清单、打断冻结源与过渡边界；再比较双端。连续值绝对误差不大于 1e-5，帧、事件顺序、槽、参数与 GUID 精确相等。缺行、重复步、事件增减及超差失败。`sample` 的 B0 作为新状态进入事件核对。
+每端单独对照规格逐步真值、身份清单、打断冻结源与过渡边界；再比较双端。Loop 状态归一化时间按参考周期回环。连续值绝对误差不大于 1e-5，帧、事件顺序、槽、参数与 GUID 精确相等。缺行、重复步、事件增减及超差失败。`sample` 的 B0 作为新状态进入事件核对。
 
-截至资产子提交 `1aa901a`，上游运行时和 Editor／Player 真实日志格式尚未交付；当前格式是对接契约，并非已验证的原始日志格式。实际入口落地后需要按其格式适配并使用同一固定 Release 候选执行对账；不可把模拟输入当作运行验收。
+截至共享运行时提交 `37f484e`，Editor／Player 真实日志入口和格式尚未交付；当前格式是对接契约，并非已验证的原始日志格式。实际入口落地后需要按其格式适配并使用同一固定 Release 候选执行对账；不可把模拟输入当作运行验收。

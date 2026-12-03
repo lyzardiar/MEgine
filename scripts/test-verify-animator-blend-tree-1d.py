@@ -26,7 +26,7 @@ def fixture():
                 children.append(dict(role=role,index=j,clip_guid='m' if case=='missing' and j==2 else 'abc'[j],raw_tick=tree_tick,local_tick=tree_tick%(8,4,6)[j],weight=w,dominant=j=='ABC'.index(tree_dominant)))
             channels={s:dict(x=x,opacity=.75 if case=='missing' and s=='canvas' else opacity,slice=4 if case=='missing' and s=='canvas' else frame,frame_guid='atlas') for s in ('sprite','canvas')}
             state_tick=(i-8 if case=='transition' and 8<=i<=11 else 0 if case=='transition' and i==12 else i if case=='interrupt' else 0 if case=='sample' else step)
-            row=dict(step=step,state='StopClip' if dominant=='D' else 'Move',state_time=state_tick/60,normalized_time=state_tick/(24 if dominant=='D' else 8),parameter_input=p,parameter_effective=0 if p=='NaN' else p,children=children,transition=dict(edge='Move->StopClip' if case=='transition' and 8<=i<=11 else 'StopClip->Move' if (case=='transition' and i==12) or case=='interrupt' else None,started=(case=='transition' and i in (8,12)) or (case=='interrupt' and i==0),completed=case=='transition' and i in (11,12),weight=outer[0] if outer else None,frozen_source=dict(x=77.6,opacity=33/40,slice=4,frame_guid='atlas') if case=='interrupt' else None),channels=channels,events=[dict(state='StopClip' if e[0]=='D' else 'Move',clip_guid='m' if case=='missing' and e[0]=='C' else e[0].lower(),tick=int(e[1:]),function=e,slot=1,parameter=None) for e in events])
+            row=dict(step=step,state='StopClip' if dominant=='D' else 'Move',state_time=state_tick/60,normalized_time=state_tick/24 if dominant=='D' else (state_tick%8)/8,parameter_input=p,parameter_effective=0 if p=='NaN' else p,children=children,transition=dict(edge='Move->StopClip' if case=='transition' and 8<=i<=11 else 'StopClip->Move' if (case=='transition' and i==12) or case=='interrupt' else None,started=(case=='transition' and i in (8,12)) or (case=='interrupt' and i==0),completed=case=='transition' and i in (11,12),weight=outer[0] if outer else None,frozen_source=dict(x=77.6,opacity=33/40,slice=4,frame_guid='atlas') if case=='interrupt' else None),channels=channels,events=[dict(state='StopClip' if e[0]=='D' else 'Move',clip_guid='m' if case=='missing' and e[0]=='C' else e[0].lower(),tick=int(e[1:]),function=e,slot=1,parameter=None) for e in events])
             rows.append(row)
         result[case]=rows
     return result
@@ -37,6 +37,13 @@ class Tests(unittest.TestCase):
         for case,rows in data.items():
             for i,row in enumerate(rows): m.validate_row(row,case,i,m.CASES[case][i],IDENTITIES)
         m.compare(data,copy.deepcopy(data))
+    def test_loop_normalized_time_boundaries(self):
+        data=fixture()
+        self.assertEqual(data['weights'][8]['normalized_time'],0)
+        self.assertEqual(data['weights'][9]['normalized_time'],0.125)
+        for i in (8,9):
+            row=copy.deepcopy(data['weights'][i]); row['normalized_time']+=1
+            with self.subTest(step=i), self.assertRaises(m.Difference): m.validate_row(row,'weights',i,m.BASE[i],IDENTITIES)
     def test_mutations(self):
         data=fixture()
         for mutation in ('step','duplicate','missing_event','extra_event','frame','error'):
