@@ -13,9 +13,9 @@
 | `python -B assets/particles-2d-subemitters/fixture.py --check` | 6 对场景资产、18 条轨迹和 1 项旧档对照，合成 SHA-256 `8e7d54924c68eb711296bdd4ec72c35ea361aca0da03f88ad944263d39fb9d1c` | 0 |
 | `rustfmt --edition 2024 --config skip_children=true --emit stdout crates/me-editor/src/headless_particles_2d/subemitters.rs crates/me-editor/src/headless_particles_2d/subemitters/session.rs crates/me-editor/src/particle_preview.rs \| Out-Null` | 三个变更的 Rust 文件均完成语法解析 | 0 |
 | `git diff --cached --check` | 暂存差异检查通过 | 0 |
-| `cargo check -p me-editor --message-format=short` | 已请求受管快检，交付时仍在队列中。当前隔离分支缺共享动作 API，需在包含共享动作提交的集成候选重跑 | 未返回 |
+| `cargo check -p me-editor --message-format=short` | Editor 类型检查报 E0432 和 E0599。当前隔离分支缺共享动作常量、类型和采样方法，需在包含共享提交 `868d085` 的集成候选重跑 | 1 |
 
-原始验证产物目录为 `tmp/docs-artifacts/subtask_2f3f62f9/`，夹具自检回执为 `fixture-check.txt`。运行依赖共享动作提交包含 `ReplayActions::load` 和 `Report::sample_with_actions`，后者调用 `ReplayActions::after_sample`。本轮未生成会话报告，既有 Inspector 与离屏回归待集成候选执行。批次仍需验证两端动态用例、旧档兼容性和 Release 双轮回归。
+原始验证产物目录为 `tmp/docs-artifacts/subtask_2f3f62f9/`，夹具自检回执为 `fixture-check.txt`，快检错误摘要为 `cargo-check.txt`。共享提交 `868d085` 提供 `ReplayActions::load` 和 `Report::sample_with_actions`，后者调用 `ReplayActions::after_sample`。本轮未生成会话报告，既有 Inspector 与离屏回归待集成候选执行。批次仍需验证两端动态用例、旧档兼容性和 Release 双轮回归。
 
 ## 复跑命令
 
