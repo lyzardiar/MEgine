@@ -1,5 +1,7 @@
 # task_9cfe611e · Android Player SwiftShader Vulkan 首次取帧
 
+SwiftShader Vulkan 已越过 `surface_acquire`，可见首帧和同 PID 可见恢复仍未通过。保留 `8008c3a` 的 fence pool 定向修复和纯色帧拒绝规则。交换链复制、最近邻合成及精灵采样试验均已撤回，以下保留候选包和实测证据。
+
 ## 双 ABI APK 实测
 
 - `task_b32b04ef` 冻结候选 `0374bb737008915a4abb04d789c5fd7e63bcf8e5` 的生产双 ABI APK SHA-256 为 `ec9c339187838e24a767fcd5fb78532b7f35e1b06b83b95f5072a650c5c0e56f`。SwiftShader 已越过首次取帧，F0／F1 各一次且有序。应用焦点下首帧和恢复帧均为全黑，补采恢复线程栈停在 `gfxstream_vk_CreateFramebuffer`。另有同适配器独立 Vulkan 探针通过二值同步和 UNORM 交换链传输操作呈现可见纯色，应用焦点下平均亮度为 111.000。
@@ -68,6 +70,19 @@ $LASTEXITCODE
 
 复核早先 GPU 读回，参考纹理清屏后的颜色和为 `57,344×58 = 3,325,952`。首帧精灵绘制后 `56,576×58 = 3,281,408`，后两帧也与 `56,656×58` 仅差 1。`58` 是背景色 RGB 通道之和。这些汇总只能确认背景，无法确认精灵采样正确。最近邻合成恢复了背景显示，精灵仍缺失。
 
+#### 单 ABI 精灵采样诊断
+
+基于 `6a1c45f` 的临时变更，仅在 Android gfxstream SwiftShader Vulkan 将 `ordered_quad` 的精灵精确 texel 读取替换为同一 texel 中心的 mip 0 最近邻采样。`EventStrip.png` 为 32×8、4 色且完全不透明。临时源码及 SHA-256 位于 `diagnostic-sprite-nearest/source/` 和 `source-sha256.txt`。APK SHA-256 为 `9276df12dc61515b654946f296619ade4572f76d89e7335d614c1c2fcb443f80`。受管构建、签名与 ZIP 对齐退出 0。
+
+API 36 x86_64 的 Goldfish GFXStream (SwiftShader Device (LLVM 10.0.0)) 在 2.531 秒报告 Ready，PID 2542 全程一致，收到 `Suspended` 与 `Resumed`，F0／F1 各一次且有序。两张应用焦点抓帧仅有 `RGB(14,18,26)`，门禁退出 1。回执 SHA-256 为 `c0482fbcaa84485547a7519cfe935d4b89619f463f065fc0df0469b1b813e5f2`。原始日志、启动命令和帧在 `diagnostic-sprite-nearest/device-swiftshader-vulkan/`。用保留的同一 APK 和当前门禁复现。
+
+```powershell
+$shared = 'G:/work/github/MEgine'
+$out = "$shared/tmp/docs-artifacts/task_9cfe611e"
+python -B -u scripts/probe-android-first-frame.py "$out/diagnostic-sprite-nearest/android-production.json" --avd-home "$shared/tmp/avd-cea5f856" --avd MEgine_SwANGLE_cea5f856 --port 5676 --display-size 1280x720 --rotation 0 --out "$out/repro-sprite-nearest" --mode swiftshader-vulkan
+$LASTEXITCODE
+```
+
 ### 同 AVD 对照
 
 沿用 `task_b32b04ef` 的 API 36 x86_64 AVD、旧包及 1280×720 固定横屏，用现有 `scripts/probe-android-first-frame.py` 和独立 Vulkan 清屏探针复跑。目录相对主工作区为 `tmp/docs-artifacts/task_9cfe611e/wsi-format/`。
@@ -119,7 +134,8 @@ $LASTEXITCODE
 
 ## 待批次验证
 
-- QA 用此变更的同一生产双 ABI 包执行 AND-01 包体校验与安装、AND-02 冷启动、AND-04 Home 后恢复。记录实际适配器、提交、APK SHA-256、退出码和回执。以 `scripts/probe-android-first-frame.py` 依次执行 `swiftshader-vulkan`、`host-vulkan`、`swangle`、`host-gles`，确认 SwiftShader 路径实际选择 Vulkan。每种模式核对可见首帧、可见恢复、同 PID、音频挂起以及 F0／F1 各一次且有序。宿主 Vulkan 与此修复共用交换链路径，仍需检验混合信号量提交。两种 GLES 环境覆盖 Android 后端回退和窗口重建。
+- 当前失败项为 SwiftShader Vulkan 的场景像素缺失。最近邻合成及单 ABI 精灵采样诊断均复现，根因仍需在纹理上传、精灵绘制与合成之间继续隔离。初轮 SwiftShader Vulkan 与 SwANGLE 各出现一次焦点事件超时，后续同包两模式均收到同 PID `Resumed`，合并验证时保留初轮结果。
+- 进一步修复后，用同一新生产双 ABI 包执行 AND-01 包体校验与安装、AND-02 冷启动、AND-04 Home 后恢复。按 `swiftshader-vulkan`、`host-vulkan`、`swangle`、`host-gles` 依次运行，核对实际适配器、首帧／恢复场景像素、同 PID、音频挂起以及 F0／F1 各一次且有序。候选 `6a1c45f` 上的通过结果仅归于该 APK。交付树与 `1d1beab` 的运行时代码一致，交付提交未重新打包。
 
 在 QA 集成候选工作目录执行，沿用上面的 `$shared`、`$artifacts` 和 `$out`。本任务候选相对冻结 CLI 的源码核对 `git diff --quiet 1f0ac64 8008c3a -- crates/me-cli` 退出 **0**。集成候选如含 CLI 改动，使用该版本 CLI。
 
