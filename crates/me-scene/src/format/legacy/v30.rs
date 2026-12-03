@@ -1,5 +1,6 @@
 //! Frozen MSCENE30 entity layout and the MSCENE31 particle branch built on it.
 
+use super::v22::ImageV22;
 use super::v33::TextV33;
 use super::v6::ColliderV6;
 use crate::format::*;
@@ -28,7 +29,7 @@ struct EntityV30<C> {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<ImageV22>,
     ui_text: Option<TextV33>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
@@ -119,7 +120,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text.map(Into::into),
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,

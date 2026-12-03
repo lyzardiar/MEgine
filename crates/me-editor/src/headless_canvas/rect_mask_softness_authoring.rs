@@ -441,7 +441,7 @@ fn reopen(editor: &mut Verification, project: &Path, checks: &mut Vec<Value>, st
     let path = project.join(archive);
     let bytes = fs::read(&path)?;
     checks.push(json!({ "step": step, "archive": archive, "blake3": blake3::hash(&bytes).to_string() }));
-    if archive.ends_with(".bin") { assert!(bytes.starts_with(b"MSCENE44"), "{archive} uses the baseline binary archive"); }
+    if archive.ends_with(".bin") { assert!(bytes.starts_with(format!("MSCENE{:02}", me_scene::SCENE_SCHEMA_VERSION).as_bytes()), "{archive} uses the current writer archive"); }
     editor.state.open_scene_document(&path, &mut editor.app)?;
     select(editor, TARGET);
     check_state(editor, checks, step, expected, 0, 0);
