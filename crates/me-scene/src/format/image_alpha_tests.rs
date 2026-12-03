@@ -25,10 +25,12 @@ fn image(scene: &SceneAsset, id: u64) -> &UiImage { row(scene, id).ui_image.as_r
 
 #[test]
 fn image_alpha_reads_prior_writer_archives_and_legacy_prefab_records() {
-    // These witnesses come from each version's production RectMask2D authoring replay.
+    // The 46 writer cooked the RON saved by the 45 writer.
+    let v45_ron = include_str!("fixtures/image_alpha_hit_v45.ron");
     for (bin, ron, magic, softness) in [
         (LEGACY_BIN, LEGACY_RON, b"MSCENE44", [9, 0]),
-        (include_bytes!("fixtures/image_alpha_hit_v45.bin").as_slice(), include_str!("fixtures/image_alpha_hit_v45.ron"), b"MSCENE45", [15, 9]),
+        (include_bytes!("fixtures/image_alpha_hit_v45.bin").as_slice(), v45_ron, b"MSCENE45", [15, 9]),
+        (include_bytes!("fixtures/image_alpha_hit_v46.bin").as_slice(), v45_ron, b"MSCENE46", [15, 9]),
     ] {
         assert!(bin.starts_with(magic));
         let scene = decode_scene_bin(bin).unwrap_or_else(|error| panic!("{}: {error}", std::str::from_utf8(magic).unwrap()));
