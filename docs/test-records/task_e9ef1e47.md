@@ -59,6 +59,8 @@ Inspector 在 200 逻辑像素下输入宽 179 px，边界值、错误提示及 
 
 在 `abeccee` 集成基线上，`cargo check -q -p me-player --message-format=short` 和 `cargo check -q -p me-editor --message-format=short` 均退出 0。执行 `cargo test -q -p me-scene --lib format::legacy::`，退出 0，13 通过、0 失败，覆盖 43 至 45 版受影响的二进制读档。
 
+再次执行指定合并命令并纳入 `rewrite/v2` 的 `42e5858`。在合并提交 `d1930f6` 上复查了 `me-player`、`me-editor`，两条单包 `cargo check` 均退出 0。这次主线更新涉及 Canvas 和 RuleTile，归档迁移代码一致，沿用上述 13 项归档单测结果。合并预检退出 0，暂存区无冲突条目。
+
 ## 待批次验证
 
 冻结 Release Editor 和 Player 的跨包回归由 `task_3bb5a493` 执行。200 逻辑像素的正式视觉走查由 `task_6b1c049a` 执行，复用三张离屏图和 Inspector 布局断言。
