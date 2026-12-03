@@ -13,6 +13,9 @@
 - 首轮 `cargo run -q -p me-editor -- --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/co07-debug-01` 退出码 `101`。联调使用的早期归档源码在 `prefab_instance/references.rs` 和 `prefab_transaction.rs` 分别报 `E0499`、`E0500`，未进入 CLI。源码清单在 `tmp/docs-artifacts/composite-collider-2d/co07-debug-01-overlay.json`，下轮使用归档提交 `0b462a3` 自动合流后的代码。
 - 第二轮在合流树 `11befceff3171ba9c61d43747748d1ac932956bd` 上运行，退出码 `1`。`CO-07.legacy` 和 `CO-07.tilemap-slot` 通过。`CO-UE-03` 已验证 `200 px` 布局、5 次滚动和 Play 只读中心命中，Tab 时焦点仍在 Hierarchy。探针已用正式 `Ctrl+3` 路由聚焦 Inspector，并在键盘事件回执中记录焦点面板。
 - 第二轮报告 `tmp/docs-artifacts/composite-collider-2d/subtask_8c6c59aa/co07-debug-02-editor-author-receipt.json` 已保存在主工作区，SHA-256 `4bc29f59af851c05a8a96e34dcbf819ead9240e9cfd0eefa66264b0364c52f0f`。
+- 第三轮退出码 `101`，共享增量缓存提供的 `me-physics` 缺少当前源码已有的三项预览接口，编译报 `E0599`。后续通过 `crew-build -- python .tmp/co07-source-check/replay.py` 在同一受管任务内刷新本地 `world2d.rs`、`world2d/composite.rs`、`world2d/step.rs` 时间戳并调用下方 Cargo 命令。第四轮 3 通过、0 失败。随后分开记录物理固定步和 Editor 的 Play 计数。
+- 最终第五轮合流基线 `3e62776`，退出码 `0`，3 通过、0 失败。`CO-UE-03` 记录 141 条操作及检查点、7 次滚动，Play 第 0／1 固定步组代次 `1→3`，Stop 恢复历史深度 `4/1`。Stop、新 RON 重开和新二进制重开均记录第 0 帧。旧 RON 和 `MSCENE41` 各通过 7 条射线、14 个触发事件及两块 Tilemap 的更新对照。
+- 最终报告与新 RON／`MSCENE43` 归档保存在主工作区 `tmp/docs-artifacts/composite-collider-2d/subtask_8c6c59aa/co07-debug-05/`。`editor-author-receipt.json` SHA-256 `fe45d640490d424f2d405387e95abf95ce7a04ac238f1f227ec1132e1720f65f`，Editor SHA-256 `4667fd3f329cdffa126931746404b1893ae9a07558bd7919e97eab3699cb065f`。临时联调源码与脚本清理完毕。
 
 ## 复跑与批次
 

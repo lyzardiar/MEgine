@@ -2,7 +2,7 @@ use super::{INSPECTOR_WIDTH, SIZE, Editor, Result, require};
 use crate::{controls_ctx::hover_name, dock_host::DOCK_SPLIT_PX, state::OpenMenu};
 use me_base::{Vec2, Vec3};
 use me_ecs::Entity;
-use me_physics::{CompositeMember2D, QueryFilter2D, RuntimeBodyBinding};
+use me_physics::{CompositeMember2D, QueryFilter2D, RuntimeBodyBinding, sample_physics_2d};
 use me_scene::{TransactionLog, scene_record_id};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
@@ -235,7 +235,8 @@ impl Probe {
         }).collect();
         self.steps.push(json!({"checkpoint": label, "frame_sequence": self.steps.len(), "inspector": rect_json(body), "scroll": self.editor.state.insp_scroll,
             "groups": groups, "members": members, "nodes": nodes, "scene_strokes": scene_strokes(&tree), "selected": self.selected(), "history": self.history(),
-            "playing": self.editor.state.is_playing, "paused": self.editor.state.is_paused, "fixed_step": self.editor.state.play_step_count}));
+            "playing": self.editor.state.is_playing, "paused": self.editor.state.is_paused, "fixed_step": self.fixed_step(),
+            "editor_play_steps": self.editor.state.play_step_count}));
         if self.capture {
             let name = format!("{label}.png");
             self.editor.capture_tree(&tree, &name)?;
@@ -248,8 +249,12 @@ impl Probe {
         self.editor.tree();
         let owners: Vec<_> = crate::composite_scene::frame(&self.editor.app, &self.editor.state).into_iter()
             .flat_map(|frame| frame.intersect_point(Vec2::from_array(point), QueryFilter2D::default())).filter_map(|entity| self.stable(entity)).collect();
-        self.steps.push(json!({"probe": "point", "point": point, "owners": owners, "fixed_step": self.editor.state.play_step_count}));
+        self.steps.push(json!({"probe": "point", "point": point, "owners": owners, "fixed_step": self.fixed_step()}));
         owners
+    }
+
+    pub fn fixed_step(&self) -> u64 {
+        if self.editor.state.is_playing { sample_physics_2d(&self.editor.app.world, &[], &[], &[]).fixed_step } else { 0 }
     }
 
     pub fn generation(&mut self, group: u64) -> Result<u64> {
@@ -267,7 +272,8 @@ impl Probe {
 
 fn scene_strokes(tree: &UiTree) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
-    for kind in tree.iter().filter_map(|(_, n)| n.name.strip_prefix(crate::composite_scene::STROKE_PREFIX)) {
+    for kind in tree.iter().filter_map(|(_, n)| n.name.strip_prefix(crate::composite_scene::STROKE_PREFIX))
+        .filter(|kind| matches!(*kind, "Outer" | "Hole" | "Authored" | "Fallback")) {
         *counts.entry(kind.to_owned()).or_default() += 1;
     }
     counts

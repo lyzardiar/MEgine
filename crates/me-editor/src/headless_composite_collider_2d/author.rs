@@ -169,7 +169,7 @@ fn play(probe: &mut Probe) -> Result {
     let history = probe.history();
     checkpoint(probe, "06-before-play")?;
     probe.key(KeyCode::KeyP, CTRL);
-    require(probe.editor.state.is_playing && !probe.editor.state.is_paused, || "Ctrl+P did not start Play".into())?;
+    require(probe.editor.state.is_playing && !probe.editor.state.is_paused && probe.fixed_step() == 0, || "Ctrl+P did not start Play at fixed step 0".into())?;
     probe.select(SOURCE_A)?;
     probe.blocked(CHANGE, change)?;
     probe.blocked(CLEAR, clear)?;
@@ -188,7 +188,7 @@ fn play(probe: &mut Probe) -> Result {
     probe.editor.app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] += 10.0;
     probe.steps.push(json!({"input": "runtime_pose", "source": SOURCE_A, "delta": [10.0, 0.0, 0.0]}));
     probe.key(KeyCode::KeyP, CTRL | ModifiersState::ALT);
-    require(probe.editor.state.is_paused && probe.editor.state.play_step_count == 1, || "Editor did not pause at fixed step 1".into())?;
+    require(probe.editor.state.is_paused && probe.editor.state.play_step_count == 1 && probe.fixed_step() == 1, || "Editor did not pause at fixed step 1".into())?;
     probe.blocked(CHANGE, change)?;
     require(probe.preview_owners(POINT_A).is_empty() && probe.preview_owners([10.5, 0.0]) == [GROUP_A], || "Play source move did not republish the union".into())?;
     require(probe.generation(GROUP_A)? > generation, || "Play source move did not advance the published generation".into())?;
