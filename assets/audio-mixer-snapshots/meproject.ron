@@ -1,0 +1,6 @@
+(
+    schema_version: 1,
+    name: "Audio Mixer Snapshots",
+    engine_version: "2.0.0-alpha.0",
+    startup_scene: "scenes/MixerVerify.mscene.ron",
+)
