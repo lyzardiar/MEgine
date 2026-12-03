@@ -30,7 +30,7 @@ pub struct OrderedQuadSource {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
-pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing }
+pub enum OrderedQuadKind { Solid, Sprite, Glyph, Missing, Trail }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OrderedDrawSource {

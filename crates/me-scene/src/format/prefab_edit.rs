@@ -115,6 +115,8 @@ pub(crate) fn apply_record_patch(
     }
     component!(sprite);
     component!(sprite_mask_2d);
+    component!(trail_renderer_2d);
+    component!(sorting_group);
     component!(rect_transform);
     if before.ui_canvas != after.ui_canvas {
         if let Some(canvas) = after.ui_canvas { owner.insert(canvas.into_components()); }

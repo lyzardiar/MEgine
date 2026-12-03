@@ -187,6 +187,8 @@ pub struct WorldSpriteMaskEvent {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct QuadSourceSpan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub world_sort_path: Vec<crate::World2dSortStep>,
     pub instances: (u32, u32),
     pub kind: String,
     pub entity_bits: u64,
@@ -618,7 +620,7 @@ impl SceneRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         let glyphs = canvas.glyph_atlas.filter(|_| canvas.primitives.iter().any(OrderedPrimitive::uses_glyph_atlas)).map(|atlas| atlas.snapshot(&gpu));
-        let sprites = (!scene.sprite_mask_receivers.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
+        let sprites = (!scene.sprite_mask_receivers.is_empty() || !scene.trails_2d.is_empty()).then(|| std::cell::RefCell::new(FrozenSpriteBindings::new(&self.frame_2d)));
         let has_depth = stack.as_ref().is_none_or(|stack| stack.plan.target().has_depth);
         let inputs = FrozenFrameInputs { target, size, format, scene: frozen_scene, lod_plan: lod_plan.map(Arc::new), lighting_preview, stack,
             primitives: canvas.primitives.to_vec(), glyphs, overlay: frozen_overlay, sprites,
@@ -626,6 +628,21 @@ impl SceneRenderer {
         let mut graphs = Vec::new();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs });
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
+        if !inputs.scene.trails_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() {
+            use crate::{World2dDrawKind, World2dOrder};
+            for span in report.events.iter_mut().filter(|event| event.stage_tag == "world_sprite_batch").flat_map(|event| &mut event.quad_sources) {
+                if let Some(key) = span.sprite_sort_key {
+                    let kind = if span.kind == "Trail" { World2dDrawKind::Trail } else {
+                        let entity = me_ecs::Entity::from_bits(span.entity_bits);
+                        if inputs.scene.sprites.iter().any(|item| item.entity == entity && item.sort_key == key) { World2dDrawKind::Sprite }
+                        else if inputs.scene.tilemaps.layers.iter().any(|item| item.entity == entity && item.sort_key == key) { World2dDrawKind::Tilemap }
+                        else { World2dDrawKind::Particle }
+                    };
+                    let order = World2dOrder::new(key, me_ecs::Entity::from_bits(span.entity_bits), kind);
+                    span.world_sort_path = inputs.scene.sorting_groups_2d.path(order).collect();
+                }
+            }
+        }
         if report.lod_view.is_some() {
             let triangles = report.passes.iter().filter(|pass| matches!(pass.graph_node.as_deref(), Some("shadow_csm" | "forward_pbr")))
                 .map(|pass| LodPassEvidence { pass_index: pass.pass_index, triangles: report.lod_triangles_in_pass(pass.pass_index) }).collect();

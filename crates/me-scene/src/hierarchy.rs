@@ -1,45 +1,58 @@
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::RunSystemOnce;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
-use me_render::{CameraStack2D, SpriteMask2D, SpriteRenderer};
+use me_render::{CameraStack2D, SortingGroup, SpriteMask2D, SpriteRenderer, TrailRenderer2D};
+use me_ecs::tilemap::Tilemap;
 use me_vfx::ParticleSystem2D;
 use std::collections::{HashMap, HashSet};
 
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool);
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>);
-type TopologyChanges = Or<(Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Added<CameraStack2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool));
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>));
+type HierarchyFilter = Or<(With<LocalTransform>, With<Tilemap>)>;
+type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Added<TrailRenderer2D>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Added<ParticleSystem2D>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Added<CameraStack2D>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
-    nodes: Query<HierarchyNodes, With<LocalTransform>>,
-    changed: Query<Entity, (With<LocalTransform>, TopologyChanges)>,
+    nodes: Query<HierarchyNodes, HierarchyFilter>,
+    changed: Query<Entity, (HierarchyFilter, TopologyChanges)>,
     mut removed_transforms: RemovedComponents<LocalTransform>,
     mut removed_parents: RemovedComponents<ParentEntity>,
     mut removed_siblings: RemovedComponents<SiblingIndex>,
     mut removed_ordinals: RemovedComponents<SiblingOrdinal>,
+    mut removed_tilemaps: RemovedComponents<Tilemap>,
 ) {
     let removed = removed_transforms.read().count() + removed_parents.read().count()
-        + removed_siblings.read().count() + removed_ordinals.read().count();
+        + removed_siblings.read().count() + removed_ordinals.read().count() + removed_tilemaps.read().count();
     if removed == 0 && changed.is_empty() { return; }
     for (entity, order) in changed_orders(nodes.iter().map(hierarchy_node)) {
         commands.entity(entity).insert(order);
     }
 }
 
+pub(crate) fn refresh_group_order(world: &mut World) {
+    if world.query_filtered::<Entity, With<SortingGroup>>().iter(world).next().is_none() { return; }
+    update_hierarchy_order(world);
+    if let Some(mut buckets) = world.get_resource_mut::<me_ecs::HierarchyBuckets>() {
+        buckets.mark_topology_dirty();
+        world.run_system_once(me_ecs::propagate_transforms_system).expect("sorting group transaction transform propagation");
+    }
+}
+
 pub(crate) fn update_hierarchy_order(world: &mut World) {
-    let updates = changed_orders(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world).map(hierarchy_node));
+    let updates = changed_orders(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node));
     for (entity, order) in updates {
         world.entity_mut(entity).insert(order);
     }
 }
 
 pub(crate) fn scene_preorder(world: &mut World) -> Vec<Entity> {
-    preorder(world.query_filtered::<HierarchyNodes, With<LocalTransform>>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
+    preorder(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail)): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, HierarchyOrder)> {
