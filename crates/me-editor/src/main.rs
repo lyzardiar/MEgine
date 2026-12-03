@@ -138,6 +138,7 @@ mod sprite_draft_leave;
 mod state;
 mod theme_ext;
 mod rule_tile_actions;
+mod rule_tile_variant;
 mod rule_tile_diagnostics;
 mod rule_tile_ui;
 mod tile_anim_scene_preview;

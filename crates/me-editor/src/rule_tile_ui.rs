@@ -93,14 +93,14 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     root
 }
 
-struct Ui<'a> { tree: &'a mut UiTree, state: &'a EditorState }
+pub(crate) struct Ui<'a> { pub tree: &'a mut UiTree, pub state: &'a EditorState }
 
 impl Ui<'_> {
-    fn panel(&mut self, parent: UiNodeId, id: &str, width: f32, border: [f32; 4]) -> UiNodeId {
+    pub(crate) fn panel(&mut self, parent: UiNodeId, id: &str, width: f32, border: [f32; 4]) -> UiNodeId {
         self.add(parent, id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), padding: 6.0, gap: 5.0, border_width: 1.0, border_color: border, corner_radius: 0.0, ..Default::default() })
     }
 
-    fn row(&mut self, parent: UiNodeId, id: &str, height: f32, gap: f32) -> UiNodeId {
+    pub(crate) fn row(&mut self, parent: UiNodeId, id: &str, height: f32, gap: f32) -> UiNodeId {
         self.add(parent, id, WidgetKind::Panel, UiStyle { direction: FlexDir::Row, height: Some(height), gap, flex_shrink: 0.0, ..Default::default() })
     }
 
@@ -108,18 +108,18 @@ impl Ui<'_> {
         self.add(parent, id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), gap, flex_shrink: 0.0, ..Default::default() })
     }
 
-    fn add(&mut self, parent: UiNodeId, id: &str, kind: WidgetKind, style: UiStyle) -> UiNodeId {
+    pub(crate) fn add(&mut self, parent: UiNodeId, id: &str, kind: WidgetKind, style: UiStyle) -> UiNodeId {
         let node = self.tree.spawn(id, kind, style);
         self.tree.add_child(parent, node);
         node
     }
 
-    fn text(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
+    pub(crate) fn text(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
         let node = kit::text(self.tree, id, text, 11.0, color, FontKind::Sans, Some(width));
         self.tree.add_child(parent, node);
     }
 
-    fn control(&mut self, parent: UiNodeId, id: &str, label: &str, [w, h]: [f32; 2], disabled: bool, color: [f32; 4], border: [f32; 4], centered: bool) -> UiNodeId {
+    pub(crate) fn control(&mut self, parent: UiNodeId, id: &str, label: &str, [w, h]: [f32; 2], disabled: bool, color: [f32; 4], border: [f32; 4], centered: bool) -> UiNodeId {
         let hover = !disabled && self.state.hovered == id;
         let node = self.add(parent, id, if disabled { WidgetKind::Panel } else { WidgetKind::Button { label: String::new(), hovered: hover, pressed: false } }, UiStyle {
             direction: FlexDir::Row, align_items: Some(Align::Center), width: Some(w), height: Some(h), clip_children: true, flex_shrink: 0.0,
@@ -145,7 +145,7 @@ impl Ui<'_> {
         });
     }
 
-    fn warning(&mut self, parent: UiNodeId, id: &str, message: &str, width: f32, color: [f32; 4]) {
+    pub(crate) fn warning(&mut self, parent: UiNodeId, id: &str, message: &str, width: f32, color: [f32; 4]) {
         let box_id = self.column(parent, id, width, 0.0);
         let mut line = String::new();
         let accent = color == pk::WARN || color == pk::ERR;
@@ -175,7 +175,7 @@ impl Ui<'_> {
         }
     }
 
-    fn thumbnail(&mut self, parent: UiNodeId, id: &str, key: SpriteKey, size: f32) {
+    pub(crate) fn thumbnail(&mut self, parent: UiNodeId, id: &str, key: SpriteKey, size: f32) {
         if let Some(view_id) = crate::timeline_2d_panel::thumbnail_id(self.state, key.guid, key.slice_id) {
             self.add(parent, id, WidgetKind::ViewportSlot { view_id, title: String::new() }, UiStyle { width: Some(size), height: Some(size), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
         } else {
@@ -320,16 +320,22 @@ pub(crate) fn attach_create(tree: &mut UiTree, root: UiNodeId, state: &EditorSta
     let body = ui.add(backdrop, "RuleTileCreateDialog", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, absolute_pos: Some([(width - w).max(0.0) * 0.5, (height - h).max(0.0) * 0.5]),
         width: Some(w), height: Some(h), padding: 12.0, gap: 5.0, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::INPUT_BORDER, popup: true, ..Default::default() });
     let w = w - 26.0;
-    ui.text(body, "RuleTileCreateDialog::title", "Create Rule Tile", pk::HI, w);
+    let (title, extension) = if dialog.variant { ("Create Rule Tile Variant", ".ruletilevariant.ron") } else { ("Create Rule Tile", ".ruletile.ron") };
+    ui.text(body, "RuleTileCreateDialog::title", title, pk::HI, w);
     ui.button(body, "RuleTileCreateFolderPick", &format!("{} ▾", state.rel_path(&dialog.folder)), w, state.is_playing);
-    let source = dialog.sprite.as_ref().map_or_else(|| "Choose Default Sprite ▾".into(), |(key, path)| format!("{path} / {} ▾", sprite_label(state, *key, path)));
-    ui.button(body, "RuleTileCreateSpritePick", &source, w, state.is_playing);
-    ui.text(body, "RuleTileCreateDialog::file_label", "File name (.ruletile.ron)", pk::MUTED, w);
+    if dialog.variant {
+        let label = dialog.base.as_ref().map_or("Choose Base Rule Tile", |base| base.path.as_str());
+        ui.button(body, crate::rule_tile_variant::CREATE_BASE, &format!("{label} ▾"), w, crate::rule_tile_variant::read_only(state));
+    } else {
+        let source = dialog.sprite.as_ref().map_or_else(|| "Choose Default Sprite ▾".into(), |(key, path)| format!("{path} / {} ▾", sprite_label(state, *key, path)));
+        ui.button(body, "RuleTileCreateSpritePick", &source, w, state.is_playing);
+    }
+    ui.text(body, "RuleTileCreateDialog::file_label", &format!("File name ({extension})"), pk::MUTED, w);
     ui.input(body, author::NAME, &dialog.name, "Rule Tile name", w, state.focused_input == FocusedInput::RuleTileCreateName, true);
     if let Some(error) = &dialog.error { ui.warning(body, "RuleTileCreateError", error, w, pk::WARN); }
     let row = ui.row(body, "RuleTileCreateDialog::actions", ROW, 4.0);
     ui.button(row, "RuleTileCreateCancel", "Cancel", (w - 4.0) * 0.5, false);
-    ui.button(row, "RuleTileCreateConfirm", "Create", (w - 4.0) * 0.5, state.is_playing);
+    ui.button(row, "RuleTileCreateConfirm", "Create", (w - 4.0) * 0.5, crate::rule_tile_variant::read_only(state) || dialog.variant && dialog.base.is_none());
 }
 
 pub(crate) fn ime_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 4]> {

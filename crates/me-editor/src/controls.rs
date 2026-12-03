@@ -594,13 +594,13 @@ impl EditorInputController {
         if button == MouseButton::Left || button == MouseButton::Middle {
             crate::sprite_authoring_ui::pointer(tree, state, self.cursor_px, &name);
         }
-        if crate::rule_tile_actions::press_dialog(button, &name, state, app) { return; }
+        if crate::rule_tile_actions::press(button, &name, state, app) { return; }
         if crate::inspector_panel::tile_inspector_actions::input::pointer_focus(state, tree, self.cursor_px) && button == MouseButton::Left && (name.starts_with("TileScrub_") || name.starts_with("TileFrameGrip_") || name == "Slider_TileAnimSpeed") {
             crate::keyboard::finish_text_focus(state, app);
             state.close_menus();
             if crate::inspector_panel::tile_inspector_actions::input::press(state, &name, rect, self.cursor_px[0]) { return; }
         }
-        if crate::rule_tile_actions::is_selected(state) && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["RuleTileInspector"]).is_some() {
+        if crate::rule_tile_actions::pointer_focus(state, tree, self.cursor_px) {
             state.focus_panel = FocusPanel::Inspector;
         }
         if self.press_frame_debugger(button, &name, rect, tree, state, app) { return; }

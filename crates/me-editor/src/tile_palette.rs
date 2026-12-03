@@ -155,6 +155,7 @@ pub(crate) fn choose_created_rule(state: &mut EditorState, reference: TileRef) {
 }
 
 pub(crate) use assets::{cancel_create_for_play, ping as ping_path, reveal as reveal_path, resolve_rule, rule_atlas_fallback, rule_default_key, rule_sprite_available, with_tile_assets};
+pub(crate) use assets::{VariantSpritePreview, variant_sprite_path, variant_sprite_preview};
 
 pub(crate) fn pick_tile(state: &mut EditorState, reference: Option<TileRef>) {
     let from_scene = state.focus_panel == FocusPanel::Scene;

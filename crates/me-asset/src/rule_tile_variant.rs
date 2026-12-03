@@ -120,13 +120,18 @@ impl RuleTileVariantAsset {
 
     /// Replace the complete authoring snapshot by GUID, preserving the sidecar and dormant rows.
     pub fn update(&self, project: &Path, relative: &str, guid: AssetGuid) -> Result<RuleTileVariantAssetSource, AssetError> {
+        self.update_checked(project, relative, guid, |_| Ok(()))
+    }
+
+    /// Recheck the resolved destination immediately before publishing a prepared snapshot.
+    pub fn update_checked(&self, project: &Path, relative: &str, guid: AssetGuid, check: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<RuleTileVariantAssetSource, AssetError> {
         let mut asset = self.clone();
         asset.normalize()?;
         let index = TileAssetIndex::scan(project)?;
         let mut source = index.resolve_rule_tile_variant_source(guid, relative)?.clone();
         destination(project, &source.relative)?;
         let text = ron::ser::to_string_pretty(&asset, ron::ser::PrettyConfig::default())?;
-        crate::file::atomic_write(&source.path, text.as_bytes())?;
+        crate::file::atomic_replace(&source.path, text.as_bytes(), || check(&source.path))?;
         source.asset = asset;
         Ok(source)
     }

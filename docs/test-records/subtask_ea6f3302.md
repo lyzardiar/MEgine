@@ -1,0 +1,32 @@
+# subtask_ea6f3302 · RuleTile 变体创建、Inspector 与资产撤销
+
+## 变更范围
+
+- `crates/me-editor/src/rule_tile_variant.rs` 和 `rule_tile_variant/{input,ui,tests}.rs` 实现独立变体草稿、按 GUID 的基础和 Sprite 切片选择、按稳定规则 ID 的编辑事务、资产快照 Undo／Redo 及 200 px Inspector。
+- `crates/me-editor/src/{rule_tile_actions,rule_tile_create,rule_tile_ui,context_menus,control_actions,inspector_panel}.rs` 复用 RuleTile 创建对话框、主题控件及资产历史，并接入 Assets > Create > 2D。
+- `crates/me-editor/src/{controls,controls_ctx,keyboard,main,menu_engine,menus,scene_ops,workspace}.rs` 接入鼠标、滚动、键盘焦点、Play／Pause 和弹出选择器。
+- `crates/me-editor/src/{tile_palette,tile_palette_assets}.rs` 复用现有索引、源 Sprite 诊断和 Atlas 查询。Scene 格诊断由 Palette 子单接入。
+- `crates/me-asset/src/rule_tile_variant.rs` 复用原子替换并在发布前复查目标资产和侧车快照。
+
+## 验证
+
+| 命令或操作 | 实际结果 |
+| --- | --- |
+| `git diff --check` | 通过，退出码 0 |
+| `git ls-remote origin refs/heads/agentcrew/task_1e59dd02` 和 `git diff a83ce37 HEAD -- docs/designs/tilemap-rule-tile-variant-ue.md` | 通过，退出码 0，当前规格与远端 `a83ce377891ed1ab68c85f2bb9ab7f62cd924e41` 一致 |
+| `python -` 静态核对 `rule_tile_variant/{input,ui}.rs`、`context_menus.rs`、`controls.rs` | 通过，退出码 0。核对 200 px 预算、24 px 动作、独立控件 ID、启用焦点顺序和预览状态分支 |
+| 首次 `cargo check -p me-editor --message-format=short -q` | 退出码 1。修正提示控件参数与 Sprite 查询返回类型，刷新本工作树的资产和渲染依赖时间戳以便共享缓存复检 |
+| `cargo check -p me-editor --tests --message-format=short -q` | 候选提交时仍在共享队列中 |
+
+## 探针入口
+
+- 菜单命令 `AssetCreate_RuleTileVariant`，创建基础 `RuleTileCreateVariantBasePick`，复用 `RuleTileCreateName` 和 `RuleTileCreateConfirm`。
+- Inspector 根 `RuleTileVariantInspector`，变更基础 `RuleTileVariantChangeBaseBtn`，定位基础 `RuleTileVariantLocateBaseBtn`，确认和取消 `RuleTileVariantConfirmBaseBtn`、`RuleTileVariantCancelBaseBtn`。
+- 槽按钮 `RuleTileVariantChooseSprite_<槽>`、`RuleTileVariantLocateSprite_<槽>`、`RuleTileVariantClearOverride_<槽>`、`RuleTileVariantPreview_<槽>`，槽使用 `Default` 或十进制稳定规则 ID。选择项 ID 为 `CanvasPick_<按钮ID>_<GUID>` 或 `CanvasPick_<按钮ID>_<GUID>~<slice_id>`。
+- 写盘按钮 `RuleTileVariantApplyBtn`、`RuleTileVariantRevertBtn`。焦点位于 Inspector 时，使用 Ctrl+Z／Ctrl+Y 验证发布历史。
+
+## 待批次验证
+
+- `cargo test -p me-editor rule_tile_variant::tests` 执行隔离项目中的创建、草稿历史、外部改写和窄栏命中断言。本轮范围为单包类型检查与静态检查。
+- 使用冻结 Editor 和配套夹具复跑 RV-UE-01～03，核对 880×640 窗体的 200 px 实际裁剪与输入命中、Palette 和 Scene 发布代际、独立包结果。Slot Preview 为条件式静态取图，Scene 的实际命中、姿态和碰撞由 Palette 接入验证。
+- 本轮无持久化原始产物。批次离屏证据写入 `tmp/docs-artifacts/tilemap-rule-tile-variant/`。
