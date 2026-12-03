@@ -3,7 +3,7 @@
 ## 变更范围
 
 - `crates/me-scene/src/sprite_parts_2d.rs`、`sprite_parts_2d/` 提供组根稳定 ID、类别与部件 ID 的换装入队接口，解析作者绑定及候选部件，按固定步采样顺序提交选择并共享组骨骼矩阵。
-- `crates/me-scene/src/animation_2d/` 接动画固定步和共享轨道过滤，保留成员颜色轨道。
+- `crates/me-scene/src/animation_2d/` 接动画固定步和共享轨道过滤，保留成员颜色轨道。脚本固定步回调之前截取队列，回调中入队的请求在下一步取出。
 - `crates/me-scene/src/format/legacy.rs` 补齐历史蒙皮结构的序列化派生，保留原归档字段布局。
 - `crates/me-render/src/sprite_pass.rs`、`sprite_skin.rs` 原子提取部件网格和源 Sprite，复用 LBS 并计算切片 UV。
 - `crates/me-editor/src/scene_ops.rs`、`scene_skin2d_overlay.rs`、`timeline_2d_actions*` 接场景同步、播放和时间线预览，诊断无效成员并绘制其作者 Sprite。

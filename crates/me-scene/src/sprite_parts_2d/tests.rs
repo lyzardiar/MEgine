@@ -102,6 +102,24 @@ fn sprite_part_fixed_queue_freezes_until_step_and_deduplicates_rejections() {
 }
 
 #[test]
+fn sprite_part_requests_from_fixed_callbacks_wait_for_next_step() {
+    let (mut app, _, _, _, guid) = fixture();
+    load(&mut app.world, guid);
+    AnimationRuntime2D::begin(&mut app.world, AnimationAssets2D::default());
+    let mut queued = false;
+    app.add_systems(me_app::Stage::FixedUpdate, (move |world: &mut World| {
+        if !std::mem::replace(&mut queued, true) { assert!(SpritePartRuntime2D::enqueue(world, 7, 20, 202)); }
+    }).in_set(me_script::ScriptFixedUpdate));
+
+    app.tick_fixed_once();
+    let runtime = app.world.resource::<SpritePartRuntime2D>();
+    assert_eq!(runtime.frame(SLEEVE).unwrap().part_id, 201);
+    assert_eq!(runtime.status(SLEEVE).unwrap().pending_part_id, Some(202));
+    app.tick_fixed_once();
+    assert_eq!(app.world.resource::<SpritePartRuntime2D>().frame(SLEEVE).unwrap().part_id, 202);
+}
+
+#[test]
 fn sprite_part_invalid_author_member_draws_own_sprite_and_leaves_other_member_skinned() {
     let (mut app, root, badge, sleeve, guid) = fixture();
     app.world.get_mut::<SpriteSkin2D>(sleeve).unwrap().shared_member.as_mut().unwrap().part_id = 203;
