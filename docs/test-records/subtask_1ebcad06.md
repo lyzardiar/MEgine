@@ -12,6 +12,6 @@
 ## 检查与待测
 
 - `git diff --check` 通过，退出码 0。实现提交 `5a808255b41ace913d44268c8768df3612de32ed` 的架构和资产配对钩子通过。
-- 后台检查 `cargo check -q -p me-editor --bins --tests --message-format=short` 复用平台共享 `target/`。第一次退出码 1，`crates/me-editor/src/polygon_vertices/tests.rs` 的既有夹具缺少轮廓替换参数（E0061）。现已显式传入 `false`，保留独立 Polygon 的测试路径，复检已进入共享队列。
+- 后台执行 `cargo check -q -p me-editor --bins --tests --message-format=short`，复用平台共享 `target/`，最终退出码 0。首次检查发现 `crates/me-editor/src/polygon_vertices/tests.rs` 的既有夹具缺少轮廓替换参数（E0061），补齐后复检通过，保留既有 Polygon 字段未读警告。
 - `crates/me-editor/src/composite_scene/tests.rs` 新增无头回归，断言接缝、孔心查询、点接触岛、缩放线节奏、命中透传、失败后撤环、独立槽、同名区分、恢复、同名复建与 Play／Pause 发布边界。批次复跑用 `cargo test -q -p me-editor composite_scene_`。
 - 待批次执行 CO-UE-01～02 的冻结 Editor 离屏抓帧、颜色关闭对照及 Inspector 状态和稳定 ID 对账。关注最窄 Scene 安全区内的同名标签与长原因可读性。批次原始证据进入 `tmp/docs-artifacts/composite-collider-2d/`。
