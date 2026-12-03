@@ -4,7 +4,7 @@ use super::{CanvasDrawCommand, append_ancestor_clips, mat4_from_2d, with_alpha, 
 use crate::{CanvasFrame, CanvasNode};
 use bevy_ecs::prelude::*;
 use me_base::{Mat4, Vec2, Vec3};
-use me_gpu::{CanvasEffect, CanvasEffectSource, OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip, ProjectedQuad};
+use me_gpu::{CanvasEffect, CanvasEffectSource, CanvasSoftClip, OrderedPrimitive, OrderedQuad, OrderedQuadSpace, OrientedClip, ProjectedQuad};
 use me_scene::{UiImage, UiOutline, UiShadow, UiText};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -115,18 +115,25 @@ pub(super) struct PaintProjection<'a> {
     node: &'a CanvasNode,
     local_to_plane: Mat4,
     plane_to_clip: Mat4,
+    legacy_screen: Option<(Mat4, Mat4)>,
     target_clip: [f32; 4],
     clips: &'a [OrientedClip],
+    soft_clips: Option<&'a Arc<[CanvasSoftClip]>>,
     empty: bool,
 }
 
 impl<'a> PaintProjection<'a> {
-    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>, preview: Option<(Mat4, [f32; 4])>) -> Self {
+    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>, soft_clips: Option<&'a Arc<[CanvasSoftClip]>>, preview: Option<(Mat4, [f32; 4])>) -> Self {
         let root = frame.roots[node.root_index];
         if node.legacy {
-            let space = OrderedQuadSpace::Screen(root.layout.viewport.target_size);
-            return Self { node, local_to_plane: Mat4::IDENTITY, plane_to_clip: space.view_proj(),
-                target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], empty: node.clip.is_none() };
+            let target_to_clip = OrderedQuadSpace::Screen(root.layout.viewport.target_size).view_proj();
+            // Legacy paint quads are already in target pixels, including any pixel snapping.
+            let (local_to_plane, plane_to_clip, legacy_screen) = if soft_clips.is_some() {
+                let plane_to_target = root.projection.screen.unwrap().target_from_plane();
+                (plane_to_target.inverse(), target_to_clip * plane_to_target, Some((plane_to_target, target_to_clip)))
+            } else { (Mat4::IDENTITY, target_to_clip, None) };
+            return Self { node, local_to_plane, plane_to_clip, legacy_screen,
+                target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], soft_clips, empty: node.clip.is_none() };
         }
         clips.clear();
         let empty = !append_ancestor_clips(frame, node, clips);
@@ -137,22 +144,28 @@ impl<'a> PaintProjection<'a> {
         clips.reverse();
         let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let (plane_to_clip, target_clip) = preview.unwrap_or((root.projection.plane_to_clip, xywh(root.projection.visible)));
-        Self { node, local_to_plane, plane_to_clip, target_clip, clips, empty }
+        Self { node, local_to_plane, plane_to_clip, legacy_screen: None, target_clip, clips, soft_clips, empty }
     }
 
     pub(super) fn draw(&self, command: CanvasDrawCommand<'_>, quad: OrderedQuad, depth: u8, out: &mut Vec<OrderedPrimitive>) {
         if self.empty { return; }
-        if self.node.legacy && command.sectors.is_none() {
+        if self.node.legacy && command.sectors.is_none() && self.soft_clips.is_none() {
             out.push(OrderedPrimitive::Quad(quad).with_stencil_depth(depth));
         } else {
             let clip = if self.node.legacy { xywh(command.clip) } else { self.target_clip };
             command.project_quad(quad, self.local_to_plane, self.plane_to_clip, self.clips, Some(clip), |quad| {
-                out.push(OrderedPrimitive::Projected(quad).with_stencil_depth(depth));
+                out.push(OrderedPrimitive::Projected(self.with_softness(quad)).with_stencil_depth(depth));
             });
         }
     }
 
-    pub(super) fn mask_quad(&self, quad: OrderedQuad) -> Option<ProjectedQuad> { self.transformed_quad(quad, Mat4::IDENTITY) }
+    pub(super) fn mask_quad(&self, quad: OrderedQuad, show_graphic: bool) -> Option<ProjectedQuad> {
+        self.project_transformed(quad, Mat4::IDENTITY, show_graphic)
+    }
+
+    fn with_softness(&self, quad: ProjectedQuad) -> ProjectedQuad {
+        if let Some(clips) = self.soft_clips { quad.with_canvas_soft_clips(Arc::clone(clips)) } else { quad }
+    }
 
     /// Map logical top-down coordinates into the coordinates expected by this paint path.
     pub(super) fn local_to_paint(&self) -> Option<Mat4> {
@@ -166,13 +179,19 @@ impl<'a> PaintProjection<'a> {
     }
 
     pub(super) fn transformed_quad(&self, quad: OrderedQuad, grid_to_paint: Mat4) -> Option<ProjectedQuad> {
+        self.project_transformed(quad, grid_to_paint, true)
+    }
+
+    fn project_transformed(&self, quad: OrderedQuad, grid_to_paint: Mat4, writes_color: bool) -> Option<ProjectedQuad> {
         if self.empty { return None; }
-        let local_to_plane = self.local_to_plane * grid_to_paint;
-        if self.node.legacy {
-            let clip = [OrientedClip::new(self.target_clip, Mat4::IDENTITY)];
-            ProjectedQuad::new(quad, local_to_plane, self.plane_to_clip, &clip, Some(self.target_clip))
-        } else {
-            ProjectedQuad::new(quad, local_to_plane, self.plane_to_clip, self.clips, Some(self.target_clip))
-        }
+        // Stencil-only Overlay masks keep the original target-space projection.
+        let (local_to_plane, plane_to_clip, plane_to_target) = match self.legacy_screen {
+            Some((_, target_to_clip)) if !writes_color => (grid_to_paint, target_to_clip, Mat4::IDENTITY),
+            mappings => (self.local_to_plane * grid_to_paint, self.plane_to_clip, mappings.map_or(Mat4::IDENTITY, |(plane_to_target, _)| plane_to_target)),
+        };
+        let target_bounds = [OrientedClip::new(self.target_clip, plane_to_target)];
+        let clips = if self.node.legacy { &target_bounds[..] } else { self.clips };
+        let projected = ProjectedQuad::new(quad, local_to_plane, plane_to_clip, clips, Some(self.target_clip))?;
+        Some(if writes_color { self.with_softness(projected) } else { projected })
     }
 }
