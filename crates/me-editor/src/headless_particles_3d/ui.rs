@@ -1,4 +1,5 @@
 mod author;
+mod workspace_replay;
 
 use super::{Editor, Result, require};
 use crate::{controls::EditorInputController, controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInput, particle_preview::{self, Playback}, theme_ext::pk};
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
 pub(super) use author::{authoring, verify_cooked_authoring};
+pub(super) use workspace_replay::replay_workspace;
 
 const ROOT: &str = "ParticlePreview";
 const PLAY: &str = "ParticlePreviewPlay";

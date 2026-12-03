@@ -56,8 +56,9 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
             return ui::verify_cooked_authoring(&output, &path_arg(args, cooked)?);
         }
         let project = args.iter().position(|arg| arg == "--project").map(|index| path_arg(args, index)).transpose()?;
+        let workspace_replay = args.iter().any(|arg| arg == "--workspace-replay");
         std::thread::Builder::new().name("particles-3d-verification".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&output, project.as_deref()).map_err(|error| error.to_string()))?
+            .spawn(move || verify(&output, project.as_deref(), workspace_replay).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Particle 3D verification thread panicked")??;
         Ok(())
     })())
@@ -98,7 +99,7 @@ fn fingerprint_inputs(base: &Path, dir: &Path, hashes: &mut BTreeMap<PathBuf, St
     Ok(())
 }
 
-fn verify(output: &Path, project: Option<&Path>) -> Result {
+fn verify(output: &Path, project: Option<&Path>, workspace_replay: bool) -> Result {
     let root = std::env::current_dir()?;
     let source = project.unwrap_or(Path::new(PACK)).canonicalize()?;
     let output = output_dir(&root, output)?;
@@ -117,6 +118,19 @@ fn verify(output: &Path, project: Option<&Path>) -> Result {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default())?;
     let info = gpu.adapter.get_info();
     let mut editor = Editor::new(project, output.clone(), contract, gpu)?;
+    if workspace_replay {
+        let groups = ui::replay_workspace(&mut editor);
+        let passed = groups.values().filter(|group| group["passed"] == true).count();
+        let report = output.join("p3d-04-workspace.json");
+        write_json(&report, &json!({
+            "schema_version": 1, "host": "editor", "build_id": me_project::BUILD_ID,
+            "args": std::env::args().skip(1).collect::<Vec<_>>(), "inputs_blake3": inputs,
+            "adapter": info.name, "backend": format!("{:?}", info.backend), "driver_info": info.driver_info,
+            "fixed_dt": editor.contract.fixed_dt, "groups": groups, "exit_code": u8::from(passed != groups.len()),
+        }))?;
+        println!("P3D-04 workspace replay {passed}/{}; {}", groups.len(), report.display());
+        return require(passed == groups.len(), "see p3d-04-workspace.json for failed checks");
+    }
     let mut groups = BTreeMap::new();
     for (name, run) in [
         ("authoring", ui::authoring as fn(&mut Editor, &mut Vec<Value>) -> Result),
