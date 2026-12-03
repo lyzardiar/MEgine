@@ -4,6 +4,7 @@ struct Uniforms {
     slice_global: array<vec4<f32>, 5>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var soft_clips: texture_2d<f32>;
 @group(1) @binding(0) var sprite_tex: texture_2d<f32>;
 @group(1) @binding(2) var linear_clamp: sampler;
 @group(1) @binding(3) var nearest_clamp: sampler;
@@ -45,7 +46,7 @@ struct QuadMaterial {
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) corner: vec2<f32>,
+    @location(1) @interpolate(perspective) corner: vec2<f32>,
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) @interpolate(flat) clip_edges: vec4<f32>,
     @location(4) @interpolate(flat) rect_size_radius: vec3<f32>,
@@ -57,6 +58,7 @@ struct VsOut {
     @location(10) @interpolate(flat) normal_uv_clamp: vec4<f32>,
     @location(11) @interpolate(flat) normal_params: vec4<u32>,
     @location(12) @interpolate(flat) tangent_basis: vec4<f32>,
+    @location(13) @interpolate(flat) soft_clip_range: vec3<u32>,
 };
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
@@ -111,6 +113,17 @@ fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMa
 
 @vertex
 fn vs_projected(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
+    return projected_output(vid, geometry, quad);
+}
+
+@vertex
+fn vs_projected_soft(@builtin(vertex_index) vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial, @location(15) soft_clip_range: vec3<u32>) -> VsOut {
+    var out = projected_output(vid, geometry, quad);
+    out.soft_clip_range = soft_clip_range;
+    return out;
+}
+
+fn projected_output(vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -> VsOut {
     let positions = array(geometry.position_0, geometry.position_1, geometry.position_2);
     let corners = array(geometry.corner_0, geometry.corner_1, geometry.corner_2);
     return quad_output(positions[vid], corners[vid], quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
@@ -181,8 +194,32 @@ fn sample_sprite(in: VsOut, uv_dx: vec2<f32>, uv_dy: vec2<f32>, base_level: bool
     return textureSampleGrad(sprite_tex, linear_clamp, sprite_uv, uv_dx, uv_dy);
 }
 
-@fragment
-fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+fn soft_clip_row(index: u32, width: u32) -> vec4<f32> {
+    return textureLoad(soft_clips, vec2<i32>(i32(index % width), i32(index / width)), 0);
+}
+
+fn soft_clip_coverage(in: VsOut) -> f32 {
+    let width = textureDimensions(soft_clips).x;
+    let range = in.soft_clip_range;
+    let origin_and_x = soft_clip_row(range.x, width);
+    let axis_y = soft_clip_row(range.x + 1u, width).xy;
+    let point = origin_and_x.xy + in.corner.x * origin_and_x.zw + in.corner.y * axis_y;
+    var coverage = 1.0;
+    for (var layer = 0u; layer < range.z; layer++) {
+        let row = range.y + layer * 2u;
+        let edges = soft_clip_row(row, width);
+        let softness = soft_clip_row(row + 1u, width).xy;
+        let distance = min(point - edges.xy, edges.zw - point);
+        let faded_axes = softness > vec2<f32>(0.0);
+        let divisor = select(vec2<f32>(1.0), softness, faded_axes);
+        let axis = select(vec2<f32>(1.0), clamp(distance / divisor, vec2<f32>(0.0), vec2<f32>(1.0)), faded_axes);
+        coverage *= axis.x * axis.y;
+        if (coverage == 0.0) { break; }
+    }
+    return coverage;
+}
+
+fn mask_color(in: VsOut) -> vec4<f32> {
     if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
         discard;
     }
@@ -196,7 +233,18 @@ fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    return mask_color(in);
+}
+
+@fragment
+fn fs_mask_soft(in: VsOut) -> @location(0) vec4<f32> {
+    // Stencil acceptance is decided by mask_color from the original sprite alpha.
+    let color = mask_color(in);
+    return vec4<f32>(color.rgb, color.a * soft_clip_coverage(in));
+}
+
+fn quad_color(in: VsOut) -> vec4<f32> {
     let normal_dx = dpdx(in.normal_uv);
     let normal_dy = dpdy(in.normal_uv);
     let uv_dx = dpdx(in.uv);
@@ -238,4 +286,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(1.0, 1.0, 1.0, color.a);
     }
     return vec4<f32>(select(color.rgb, linear_to_srgb(color.rgb), encode_srgb), color.a);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return quad_color(in);
+}
+
+@fragment
+fn fs_main_soft(in: VsOut) -> @location(0) vec4<f32> {
+    // Ordered Canvas uses straight-alpha blending, including the final effect layers.
+    let color = quad_color(in);
+    return vec4<f32>(color.rgb, color.a * soft_clip_coverage(in));
 }
