@@ -1,5 +1,6 @@
 //! Editor Game adapter for the shared offscreen Trail Renderer 2D suite.
 
+mod authoring;
 mod lifecycle;
 
 use crate::{compositor::EditorCompositor, game_input::GameViewportMetrics, state::EditorState};
@@ -14,7 +15,6 @@ use std::{collections::HashMap, ffi::OsString, path::{Path, PathBuf}, sync::Arc}
 const FLAG: &str = "--verify-trail-renderer-2d";
 const SLOT: UiRect = UiRect { x: 0.0, y: 0.0, width: SIZE[0] as f32, height: SIZE[1] as f32 };
 type Result<T = ()> = std::result::Result<T, String>;
-type Authoring = fn(&Path) -> Result<EvidenceCase>;
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == FLAG)?;
@@ -23,14 +23,13 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
             .map(PathBuf::from).ok_or_else(|| format!("{FLAG} requires an output directory"))?;
         let project = std::env::current_dir().map_err(display)?.join(trail_evidence::PROJECT);
         std::thread::Builder::new().name("editor-trail-evidence".into()).stack_size(8 * 1024 * 1024)
-            // Pass Some(authoring::run) when the Editor authoring shard is merged.
-            .spawn(move || run(project, &out, None)).map_err(display)?.join().map_err(|_| "Editor trail evidence thread panicked")?
+            .spawn(move || run(project, &out)).map_err(display)?.join().map_err(|_| "Editor trail evidence thread panicked")?
     })())
 }
 
 fn display(error: impl std::fmt::Display) -> String { error.to_string() }
 
-fn run(project: PathBuf, out: &Path, authoring: Option<Authoring>) -> Result {
+fn run(project: PathBuf, out: &Path) -> Result {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: true, ..Default::default() }).map_err(display)?;
     let mut host = Host { project, gpu, session: None };
     let mut cases = trail_evidence::run(&mut host, out)?;
@@ -38,11 +37,9 @@ fn run(project: PathBuf, out: &Path, authoring: Option<Authoring>) -> Result {
     if let Err(error) = lifecycle::run(&mut host, out, &cases["TR-01"], &mut editor) {
         editor.checks.insert("play_lifecycle".into(), serde_json::json!({ "passed": false, "error": error }));
     }
-    if let Some(authoring) = authoring {
-        match authoring(out) {
-            Ok(case) => editor.checks.extend(case.checks),
-            Err(error) => { editor.checks.insert("authoring".into(), serde_json::json!({ "passed": false, "error": error })); }
-        }
+    match authoring::run(out) {
+        Ok(case) => editor.checks.extend(case.checks),
+        Err(error) => { editor.checks.insert("authoring".into(), serde_json::json!({ "passed": false, "error": error })); }
     }
     cases.insert("TR-08".into(), editor);
     trail_evidence::write_report(out, &cases)?;

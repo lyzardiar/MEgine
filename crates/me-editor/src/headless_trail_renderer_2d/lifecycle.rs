@@ -1,12 +1,14 @@
 //! TR-08 observations across the Editor's real Play, Pause, Step and Stop operations.
 
 use super::{Host, Result, Session, display};
+use crate::inspector_panel::trail::{self, Field};
 use me_app::Time;
 use me_ecs::{Entity, LocalTransform, SceneRecordId};
 use me_render::{TrailRenderer2D, TrailRuntime2D, trail_2d::TrailStep};
 use me_scene::{SceneName, SceneOp, TransactionBatch, TransactionLog, trail_evidence::{self, EvidenceCase, EvidenceFrame, SIZE, STEP_SECONDS, TrailEvidenceHost}};
 use serde_json::json;
 use std::{collections::HashMap, path::Path};
+use winit::keyboard::KeyCode;
 
 pub(super) fn run(host: &mut Host, out: &Path, line: &EvidenceCase, evidence: &mut EvidenceCase) -> Result {
     let (scene, stable_id) = trail_evidence::line_fixture()?;
@@ -79,6 +81,8 @@ pub(super) fn run(host: &mut Host, out: &Path, line: &EvidenceCase, evidence: &m
     evidence.frames.insert("step_s3".into(), frame);
 
     runtime_edits(host, out, trail, &ids, &stepped, evidence)?;
+    require(!host.session().state.scene_dirty && history_snapshot(host) == (vec![], vec![]),
+        "Play Inspector edits changed the dirty flag or transaction history")?;
     rename(host, trail, "During Play", "Play rename")?;
     require(host.session().state.scene_dirty && host.app().world.resource::<TransactionLog>().undo_len() == 1, "Play did not create isolated dirty state and history")?;
     {
@@ -119,7 +123,9 @@ pub(super) fn run(host: &mut Host, out: &Path, line: &EvidenceCase, evidence: &m
 }
 
 fn runtime_edits(host: &mut Host, out: &Path, trail: Entity, ids: &HashMap<u64, Entity>, stepped: &[u8], evidence: &mut EvidenceCase) -> Result {
-    host.app().world.get_mut::<TrailRenderer2D>(trail).ok_or("TR-08: missing Play trail")?.head_width = 10.0;
+    let Session { state, app, .. } = host.session();
+    state.select_entity(Some(trail), app);
+    edit_number(host, Field::HeadWidth, "10")?;
     host.refresh()?;
     let wider = host.capture()?;
     require(pixel(stepped, 22, 44) == [0, 0, 0, 255] && pixel(&wider, 22, 44) == pixel(stepped, 22, 47),
@@ -129,11 +135,8 @@ fn runtime_edits(host: &mut Host, out: &Path, trail: Entity, ids: &HashMap<u64, 
     evidence.frames.insert("width".into(), write_frame(host, out, "width", &wider, ids)?);
     passed(evidence, "play_width_edit", json!({ "head_width": 10.0, "frame": "width", "probe": pixel(&wider, 22, 44) }));
 
-    {
-        let mut config = host.app().world.get_mut::<TrailRenderer2D>(trail).ok_or("TR-08: missing Play trail")?;
-        config.lifetime_seconds = 0.375;
-        config.max_samples = 2;
-    }
+    edit_number(host, Field::Lifetime, "0.375")?;
+    edit_number(host, Field::Samples, "2")?;
     host.refresh()?;
     require(births(&observe(host, trail)?) == [0, 2, 3], "lifetime or budget changed history before the fixed step")?;
     move_to(host, trail, 12.0)?;
@@ -145,7 +148,8 @@ fn runtime_edits(host: &mut Host, out: &Path, trail: Entity, ids: &HashMap<u64, 
 
     let edit_hash = evidence.frames["edit_before"].sha256.clone();
     for (enabled, name) in [(false, "disabled"), (true, "reenabled")] {
-        host.app().world.get_mut::<TrailRenderer2D>(trail).ok_or("TR-08: missing Play trail")?.enabled = enabled;
+        toggle_enabled(host)?;
+        require(config(host, trail).enabled == enabled, "Play Inspector did not toggle the component")?;
         host.refresh()?;
         let rgba = host.capture()?;
         let frame = write_frame(host, out, name, &rgba, ids)?;
@@ -158,8 +162,19 @@ fn runtime_edits(host: &mut Host, out: &Path, trail: Entity, ids: &HashMap<u64, 
     require(seed.step == 5 && seed.decision == "seed" && births(&seed) == [5], "re-enabled trail did not reseed on the next fixed step")?;
     passed(evidence, "play_disable_enable", json!({ "frames": ["disabled", "reenabled"], "seed": seed }));
     // Leave enabled changed so Stop exercises restoration of the component toggle as well.
-    host.app().world.get_mut::<TrailRenderer2D>(trail).ok_or("TR-08: missing Play trail")?.enabled = false;
-    Ok(())
+    toggle_enabled(host)
+}
+
+fn edit_number(host: &mut Host, field: Field, value: &str) -> Result {
+    let Session { state, app, .. } = host.session();
+    require(trail::command(field.id(), state, app) && trail::key(KeyCode::KeyA, true, false, false, state, app)
+        && trail::insert_keyboard_text(state, app, value) && trail::key(KeyCode::Enter, false, false, false, state, app),
+        "Play Inspector numeric edit was not handled")
+}
+
+fn toggle_enabled(host: &mut Host) -> Result {
+    let Session { state, app, .. } = host.session();
+    require(trail::command("Trail2DEnabled", state, app), "Play Inspector toggle was not handled")
 }
 
 fn require(ok: bool, message: &str) -> Result {
