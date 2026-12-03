@@ -140,3 +140,24 @@ RI-06 的指定入口仅输出 `*-game-*-1.5H.png`，RI-07 另有单步 Game 图
 - RI-08 通过。冻结 `MSCENE44` 与缺字段 RON 解码结果相等，动态体均默认为 None，独立 Collider 仍无刚体。旧档按 32／64／128 Hz 分别对齐 3／5／7 帧，显示位姿每帧等于权威位姿。初始夹具与 Editor 保存件的完整解码对象仅目标枚举不同。Main 的 9 个实体、RI08 的 2 个实体及两场景的全部场景字段在 Cook 前后相等。
 - RI-06 线框输入数值通过。复用 Scene 线框用的 `effective_collider_2d`，在 1.5H 检查半径 `0.25` 的碰撞圆心为权威 `(2,1)`，Game 显示为 `(1,0.5)`。本项是几何输入验证，仍须补 Scene 实际离屏图才能签收完整视觉项。
 - 本次分片结论为交付实测，整批签收保留 RI-06 同帧 Scene 视觉缺口。业务源码和正式夹具未改动，原始报告及快照保存在 P。
+
+
+---
+
+# task_f5178fa2 · RigidBody2D 共享候选与跨包回归
+
+## 候选与范围
+
+集成源码 `cc7d8385937aa70a385b6f382617af89dfc5efb6`，包含 `5b33c9e`，源码与本地 `rewrite/v2` 在非文档文件上相同；`assets/rigidbody-2d-interpolation` 树 `c59cbe0aea49c8e32d5f0027d72ccdd9442625e3` 与 `7c1ab50` 相同。Windows x86_64 MSVC Release，`cargo build --release --locked --offline --message-format=json-render-diagnostics -p me-editor -p me-player -p me-cli --bins` 退出 0，日志 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-cc7d838/build.stderr.log`。候选 `G:/work/github/MEgine/tmp/shared-release-candidates/cc7d838/candidate.json` SHA-256 `c2ac2555d83d8fd3690b51d89f898da11f32727be64f21efc744956f0379b59a`；Editor `c719568421c2915dba786d60252042bf3f341ee66a62eccd94a3e88d40fbf32e`，Player `4e4212d862d99201163f5546337b2b8df700c66f75e94f69852ec1fe044d493b`，CLI `62777563123589356ab895ac9554bc674b0c0d9ca5356e270868dff2a8b03b68`。
+
+以下 `$p` 为 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-cc7d838`，`$c` 为上述候选目录。共享源夹具复制后加入 Editor 生成的 RI-08 场景；`crew-build -- $c/me-cli.exe build $p/source --target windows --out $p/cooked` 退出 0。Cook 内 Player SHA-256 与候选一致；主场景 BIN `dd98b90c8f743e1c032eb70bd66d4253be270d29cc54e8c04215ed3e3eb8b578`，RI08 BIN `ce6633f05256028ec21ae710d24df3b88c2c34091643cdbee9a571bfe26d0adf`；输入输出逐文件清单 `$p/fixture-inventory.json` SHA-256 `cd3e6c7974e3de9cc98b46697e58788135559c75854c5d49ed5357fda3a10a4e`。
+
+## 实测
+
+- `$c/me-editor.exe --nographics --project $p/source --verify-rigidbody-2d-interpolation $p/editor` 退出 0；RI-06 12 对 24 张图。`python G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py $p/editor` 退出 0；26 轨迹用例，帧 ID 和 BLAKE3 对齐，线框四象限最少各 10 像素。帧报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`、轨迹 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`，均与前置报告一致。原图和审计日志在 `$p/editor`、`$p/audit-ri06.log`。
+- `$c/me-player.exe --nographics --project $p/cooked --rigidbody-2d-interpolation-report $p/player-cooked` 退出 0；对账 `python G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/compare-traces.py $p/cooked-compare` 退出 0，26 会话、124 帧、98 步、68 事件一致，覆盖 32/64/128 Hz、抖动和超限，RI-07 双端及 RI-08 10 个作者检查点通过。详见 `$p/compare-cooked.log`。
+- `$c/me-editor.exe --nographics --verify-physics-2d $p/physics-editor` 退出 0；`$c/me-editor.exe --nographics --verify-camera-follow-2d tmp/docs-artifacts/testing-batches/camera-follow-2d/task_f5178fa2-cc7d838` 退出 0。相机首次使用 `$p/camera-editor` 退出 1，原因是输出路径不在工具指定目录，改正后通过。
+
+## 未通过签收的范围及风险
+
+`7c1ab50` 的 Cook、双端轨迹、RI-08、2D 物理和相机回执保留在 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/`；夹具树一致、RI-06 报告与轨迹指纹一致支持复用对应历史证据，但期间 Player 入口和场景序列化源码有变化，不能据此声称全部新候选跨包物理和相机验证通过。新候选尚缺 Player 2D 物理及跟随相机跨包回放、Play 独立碰撞体与复合碰撞体独立回退线框的定向像素证据，需补验后交 `task_2f63ff5f`。本次未修改业务源码。
