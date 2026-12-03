@@ -2245,6 +2245,7 @@ name = "me-scene"
 version = "2.0.0-alpha.0"
 dependencies = [
  "bevy_ecs",
+ "blake3",
  "me-anim",
  "me-app",
  "me-asset",
@@ -2260,6 +2261,7 @@ dependencies = [
  "rkyv",
  "ron",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "web-time",
