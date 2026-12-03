@@ -31,6 +31,7 @@ mod composite_collider_replay;
 mod particle_noise_replay;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
+mod sprite_swap_replay;
 mod trail_evidence;
 mod script_execution_priority;
 mod tilemap_capture;
@@ -441,6 +442,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }

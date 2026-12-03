@@ -42,6 +42,7 @@ pub use script_host::SceneScriptHost;
 pub mod transaction;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
+pub mod sprite_swap_replay;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
