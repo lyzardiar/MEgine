@@ -3,7 +3,7 @@
 mod input;
 mod ui;
 pub(crate) mod guide;
-pub(crate) use input::{cancel, color, color_command, dragging, finish_text, insert_text, key, pointer_button, pointer_move, stage_color};
+pub(crate) use input::{Text as InspectorDraftText, cancel, color, color_command, dragging, finish_text, insert_text, key, pointer_button, pointer_move, stage_color};
 pub(crate) use ui::{build, hex, is_control, picker_channel, picker_footer, tab_control};
 
 use crate::{canvas_ops::{canvas_ancestor, edit_components}, menu_engine::{MenuEntry, item_ex}, state::{CompKind, EditorState, FocusPanel, OpenMenu}};

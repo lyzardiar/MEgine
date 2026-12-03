@@ -107,7 +107,7 @@ mod tests {
         let empty = HashMap::new();
         let edits = HashMap::from([(corner, Some(&tile))]);
         let samples = [1, 2].map(|slice_id| TileAssetState::Ready(Arc::new(ReadyTile {
-            tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid, slice_id },
+            source_size_px: [1, 1], tile_path: tile.tile_path.clone(), sprite: SpriteKey { guid, slice_id },
             texture: SpriteTexture { texture: 1, texture_size: [2, 1], rect_px: [slice_id - 1, 0, 1, 1], pixels_per_unit: 1.0,
                 pivot: [0.5; 2], border: [0.0; 4], filter: me_gpu::QuadFilter::Nearest },
             normal: None, tint: [1.0; 4], sampling: SpriteSampling::Source { path: "assets/Swatches.png".into() },

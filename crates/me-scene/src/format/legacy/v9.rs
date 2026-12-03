@@ -11,15 +11,29 @@ use me_base::AssetGuid;
 use me_physics::PhysicsSettings2D;
 use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 enum GridLayoutV9 {
     Rectangular,
 }
 
-#[derive(Archive, Deserialize)]
+#[derive(Archive, Deserialize, rkyv::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(default))]
 pub(super) struct GridV9 {
     layout: GridLayoutV9,
     cell_size: [f32; 2],
+}
+
+#[cfg(test)]
+impl GridV9 {
+    pub(super) fn rectangular(cell_size: [f32; 2]) -> Self {
+        Self { layout: GridLayoutV9::Rectangular, cell_size }
+    }
+}
+
+#[cfg(test)]
+impl Default for GridV9 {
+    fn default() -> Self { Self::rectangular([1.0, 1.0]) }
 }
 
 impl From<GridV9> for SerializedGrid2D {
@@ -108,7 +122,7 @@ impl From<EntityV9> for EntityRecord {
     fn from(entity: EntityV9) -> Self {
         Self {
             trail_renderer_2d: None,
-            sorting_group: None,
+            sorting_group: None, area_directional_force_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
             is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
             rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),

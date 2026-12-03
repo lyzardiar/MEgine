@@ -235,7 +235,7 @@ $$p_{\text{bind}} = \begin{bmatrix} (u - p_x) \cdot w_{\text{world}} \\ ((1.0 - 
 ### 5.3 明确留给后续迭代的范围
 
 以下能力**不在**本首版范围内，由后续专项任务推进：
-1. 独立图形化 Skinning Editor（画布权重笔刷、自动轮廓提取与 Delaunay 三角剖分）。
+1. 独立图形化 Skinning Editor（画布权重笔刷、自动轮廓提取与 Delaunay 三角剖分）。现有拓扑上的画布笔刷见 [Scene 权重笔刷规格](sprite-skinning-2d-weight-brush.md)。
 2. 2D 反向动力学（IK：2-Bone Limb / FABRIK / CCD）求解器。
 3. 多 Sprite 部件共享同一骨架资产与运行时换装（Sprite Library / Category Swap），见 [共享骨架与部件换装规格](sprite-skinning-2d-part-swap.md)。
 4. GPU Compute / Vertex StorageBuffer 硬件蒙皮合批（首版 `<= 4096` 顶点 CPU LBS 已满足帧预算，数据结构与 `SkinMatrixGpu` 64 字节布局已为后续 GPU 路径对齐）。

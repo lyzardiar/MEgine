@@ -62,7 +62,7 @@ pub fn attach_active_popover(
         OpenMenu::CameraStack2D => return crate::inspector_camera_stack_2d::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::ParticleCollisionLayers => return crate::inspector_particle_2d::collision::popup::attach(tree, root, state, app, [win_w, win_h]),
         OpenMenu::Physics3dLayers => return crate::inspector_components::physics_3d::attach(tree, root, state, app, [win_w, win_h]),
-        OpenMenu::PhysicsLayers | OpenMenu::PhysicsBodies | OpenMenu::Composite2DPicker => {
+        OpenMenu::PhysicsLayers | OpenMenu::PhysicsAreaMenu | OpenMenu::PhysicsBodies | OpenMenu::Composite2DPicker => {
             crate::physics_2d::attach_popup(tree, root, state, app, [win_w, win_h]);
             return;
         }
@@ -78,6 +78,10 @@ pub fn attach_active_popover(
             (crate::inspector_camera_follow_2d::MENU, crate::inspector_camera_follow_2d::picker::menu_entries(state, app)),
         OpenMenu::CanvasPicker if crate::rule_tile_variant::picker_open(state) => {
             (state.canvas_picker.as_deref().unwrap_or(""), crate::rule_tile_variant::visible_entries(state, [win_w, win_h]))
+        }
+        OpenMenu::CanvasPicker if matches!(state.canvas_picker.as_deref(), Some(crate::inspector_panel::trail::MENU | crate::inspector_panel::trail::LAYER)) => {
+            let id = state.canvas_picker.as_deref().unwrap();
+            (id, crate::inspector_panel::trail::popup_entries(state, app, id))
         }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
@@ -299,7 +303,7 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => ("OpenAddCompBtn", build_component_menu_tree(state, app, state.inspected_entity().is_some())),
+        OpenMenu::AddComponent => ("OpenAddCompBtn", add_component_entries(state, app)),
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
             let mut list = Vec::new();
@@ -352,6 +356,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
+                Some(ColorTarget::Trail(field)) => field.id(),
                 Some(ColorTarget::Timeline2dRgb) => "Btn_Tl2dRgb",
                 Some(ColorTarget::ScriptField { .. }) => script_anchor.as_deref().unwrap_or("InspectorBody"),
                 Some(ColorTarget::ParticleStart) => "Particle2DStartColor",
@@ -464,6 +469,16 @@ pub fn attach_active_popover(
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries);
+}
+
+pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
+    use crate::inspector_panel::trail;
+    let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
+    entries.push(trail::add_entry(state, app));
+    let mut results = trail::search_entries(state, entries);
+    let query = trail::search_label(state);
+    results.insert(0, item(trail::SEARCH, Some(ic::SEARCH), if query.is_empty() { "Search components" } else { query }, ""));
+    results
 }
 
 fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {

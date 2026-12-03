@@ -141,6 +141,7 @@ impl EditorState {
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::tile_anim_scene_preview::reset_runtime(app);
+        me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let script_entry = match me_project::Project::open(&self.project_root) {
@@ -256,6 +257,7 @@ impl EditorState {
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
+        me_render::TrailRuntime2D::end_session(&mut app.world);
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
         crate::tile_anim_scene_preview::reset_runtime(app);

@@ -13,6 +13,7 @@ use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+mod area_force;
 mod composite;
 #[cfg(test)]
 mod composite_tests;
@@ -105,6 +106,7 @@ pub struct PhysicsWorld2D {
     fixed_steps: u64,
     display_revision: u64,
     step_event_capture: Option<Vec<PhysicsStepEvents2D>>,
+    area_force_contributions: HashMap<Entity, u32>,
     replaced_colliders: Vec<ColliderReplacement>,
     changed_sensors: HashSet<ColliderHandle>,
     one_way: OneWayState,
@@ -142,6 +144,7 @@ impl Default for PhysicsWorld2D {
             fixed_steps: 0,
             display_revision: 0,
             step_event_capture: None,
+            area_force_contributions: HashMap::new(),
             replaced_colliders: Vec::new(),
             changed_sensors: HashSet::new(),
             one_way: OneWayState::default(),

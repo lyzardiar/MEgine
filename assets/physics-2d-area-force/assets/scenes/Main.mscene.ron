@@ -1,0 +1,32 @@
+(
+    schema_version: 50,
+    name: "Directional Area Force Box",
+    physics_2d: (gravity: (0.0, 0.0)),
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 3.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 500.0, clear_color: (0.05, 0.07, 0.10, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "Directional Sensor", tag: "", parent_id: None, sibling_index: 1, layer: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (1.25, 2.0)), is_sensor: true, collision_mask: 4)),
+            area_directional_force_2d: Some((direction_degrees: 90.0, force_newtons: 60.0, affected_layers: 4)),
+        ),
+        (
+            stable_id: 3, name: "Dynamic Target", tag: "", parent_id: None, sibling_index: 2, layer: 2,
+            translation: (-2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rigid_body_2d: Some((kind: Dynamic, gravity_scale: 0.0, linear_velocity: (60.0, 0.0), lock_rotation: true, can_sleep: false)),
+            collider_2d: Some((shape: Cuboid(half_extents: (0.25, 0.25)), density: 4.0, collision_mask: 2)),
+            sprite: Some((color: (0.97, 0.67, 0.25, 1.0))),
+        ),
+        (
+            stable_id: 4, name: "Second Directional Sensor", tag: "", parent_id: None, sibling_index: 3, layer: 1, active: false,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((shape: Cuboid(half_extents: (1.25, 2.0)), is_sensor: true, collision_mask: 4)),
+            area_directional_force_2d: Some((enabled: false, direction_degrees: 90.0, force_newtons: 60.0, affected_layers: 4)),
+        ),
+    ],
+)

@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["third_party/wgpu-hal"]
 members = [
     "crates/me-base",
     "crates/me-jobs",
@@ -94,6 +95,9 @@ rapier3d           = "0.36.1"
 rapier2d           = "0.36.1"
 kira               = { version = "0.12.6", default-features = false, features = ["cpal"] }
 symphonia          = { version = "0.6.0", default-features = false, features = ["pcm", "wav", "ogg", "vorbis"] }
+
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }
 
 [profile.release]
 lto = "thin"
