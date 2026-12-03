@@ -73,6 +73,14 @@ Cargo 使用受管队列与主工作区共享 `target/`，运行使用 `--nograp
 
 `git merge-tree --write-tree --name-only 86299a4 57ad980` 退出 0，最新主线合入预检无冲突。修复提交门禁架构检查覆盖 25 包，38 条文件行数软限制提示，79 项资产配对、0 错误。
 
+## 打包冲突预检复核
+
+合并提交 `46125996e66ec07925741b1b69d000cb39e40edf` 只手动解决 `crates/me-cli/src/package_output.rs` 中的冲突。共享 Sprite 和音频混音器旧产物继续按各自的清单字段及哈希校验清理，待删除路径去重。该提交的 `cargo check -p me-cli --message-format=short` 和暂存区 `git diff --cached --check` 均退出 0。
+
+平台同步提交 `82e885103b9abf90fd9ac3a7330acb3677dc0124` 已包含远端基线 `027a58a90270c50469ac2357e63498ec1b84f94a`。重新执行 `git merge -X ignore-cr-at-eol rewrite/v2`，返回 `Already up to date.`，退出 0。五个子单提交的祖先检查均退出 0。相对已通过快检的合并提交，平台同步仅新增基线的测试记录，复用原编译结果。
+
+`python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only` 退出 0，校验 7 对资产、3 组网格和 6 帧探针。夹具 SHA-256 `6dae3590904e5a3d89573256eab1ece4b1260ed801410d1fde4dadb71897c894`。本次复核未生成原始验证产物，冻结候选运行验证仍按下节交接。
+
 ## 冻结候选交接
 
 `task_3ea5fbda` 在合入 SHA 冻结同一套 Release 三程序，并运行 SW-01～05。`task_b8c3769e` 复用该候选的两档 Inspector 日志和离屏帧。驱动使用 Python 3.11+ 与 Pillow，将命令、退出码、二进制与夹具指纹、适配器与回放结果写到 `tmp/docs-artifacts/sprite-skinning-2d-swap/<runId>/report.json`。
