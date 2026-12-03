@@ -203,7 +203,7 @@ fn frame_debug_graph_sg05_maps_real_passes_and_preserves_snapshot_on_truncation(
         adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
         gpu_timing_mode: timing.mode(), total_gpu_time_ms: None, total_cpu_encode_us: 0.0,
         culled_graph_passes: 0, timestamp_pool_exhausted: false, submits: Vec::new(), passes: Vec::new(), events: Vec::new(),
-        lod_view: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new(),
+        lod_view: None, geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new(),
     };
     let mut graphs = Vec::new();
     let mut trace = FrameTrace::new(CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs }, DrawTruncateCursor::default(), Mat4::IDENTITY);

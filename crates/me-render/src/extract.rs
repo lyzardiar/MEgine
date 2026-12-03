@@ -12,7 +12,7 @@ use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3, Vec4};
-use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, WorldTransform};
+use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -291,6 +291,7 @@ impl Default for ExtractedCamera {
 #[derive(Clone, Copy, Debug)]
 pub struct ExtractedMeshDraw {
     pub entity: Entity,
+    pub stable_id: Option<u64>,
     pub mesh_id: u32,
     pub model: Mat4,
     pub base_color: [f32; 4],
@@ -488,6 +489,7 @@ impl ExtractedScene {
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,
+                stable_id: None,
                 mesh_id,
                 skin: None,
                 model,
@@ -521,7 +523,7 @@ impl ExtractedScene {
 #[derive(me_ecs::bevy_ecs::system::SystemParam)]
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -583,7 +585,7 @@ pub fn extract_scene_system(
     out.skin_matrices.clear();
     out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
     let mut ordinary_draws = 0;
-    for (entity, mr, wt, skin, matrices, skeleton) in &meshes.renderers {
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
@@ -595,6 +597,7 @@ pub fn extract_scene_system(
         ordinary_draws += usize::from(!out.lod_groups.owns(entity));
         out.draws.push(ExtractedMeshDraw {
             entity,
+            stable_id: stable_id.map(|id| id.0),
             mesh_id: mr.mesh_id,
             skin,
             model: wt.to_mat4(),

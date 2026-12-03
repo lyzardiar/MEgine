@@ -41,10 +41,10 @@ fn verify(args: &[OsString]) -> Result {
 }
 
 #[derive(Default)]
-struct Player(Option<App>);
+pub(super) struct Player(Option<App>);
 
-impl Host for Player {
-    fn load(&mut self, root: &Path, scene: &Path) -> Result {
+impl Player {
+    pub(super) fn load(&mut self, root: &Path, scene: &Path) -> Result {
         if let Some(mut previous) = self.0.take() { crate::end_player_session(&mut previous); }
         let project = Project::open(root).map_err(|error| error.to_string())?;
         let relative = scene.strip_prefix(root).map_err(|error| error.to_string())?;
@@ -55,7 +55,12 @@ impl Host for Player {
         Ok(())
     }
 
-    fn app(&mut self) -> &mut App { self.0.as_mut().expect("loaded Player session") }
+    pub(super) fn app(&mut self) -> &mut App { self.0.as_mut().expect("loaded Player session") }
+}
+
+impl Host for Player {
+    fn load(&mut self, root: &Path, scene: &Path) -> Result { Player::load(self, root, scene) }
+    fn app(&mut self) -> &mut App { Player::app(self) }
 }
 
 impl Drop for Player {
