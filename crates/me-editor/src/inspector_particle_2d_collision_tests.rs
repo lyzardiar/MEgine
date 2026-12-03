@@ -69,7 +69,7 @@ fn collision_narrow_controls_keep_their_own_hit_area() {
     let mut value = ParticleSystem2D::default();
     value.collision.enabled = true;
     let entity = editor.attach_fixture(value);
-    editor.state.particle_inspector.folds = [true, false, false, false, false, false, true, false, false];
+    editor.state.particle_inspector.folds = FOLDS.map(|group| matches!(group, "Component" | "Collision"));
     let mut tree = UiTree::new();
     let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(200.0), direction: me_ui::FlexDir::Column, ..Default::default() });
     build(&mut tree, &editor.app, &editor.state, root, entity, 200.0);
