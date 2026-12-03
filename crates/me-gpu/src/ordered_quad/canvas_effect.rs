@@ -309,9 +309,9 @@ impl OrderedQuadRenderer {
         let mut pass = begin_quad_pass_with_attachment(encoder, frame.target, frame.clear, stencil.map(CanvasMaskStencil::attachment), label, writes);
         if primitives.is_empty() { return (OrderedQuadStats::default(), effects); }
         if observer.is_some() { pass.push_debug_group(label); }
-        let normals = self.bind_shared_with_masks(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap, masks.as_ref());
+        let shared = self.bind_shared_with_masks(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap, masks.as_ref());
         let mut stats = OrderedQuadStats::default();
-        self.draw_primitives(gpu, textures, &mut pass, &mut stats, normals, primitives, None, stencil.is_some(), &mut observer);
+        self.draw_primitives(gpu, textures, &mut pass, &mut stats, &shared, primitives, None, stencil.is_some(), &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         (stats, effects)
     }
@@ -320,10 +320,11 @@ impl OrderedQuadRenderer {
     fn render_canvas_coverage(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable,
         space: OrderedQuadSpace, glyph_atlas: Option<&GlyphAtlas>, target: &wgpu::TextureView, pipeline: &wgpu::RenderPipeline, quads: &[ProjectedQuad],
     ) {
+        // The atlas stores source coverage. The composed shadow and outline carry the Canvas clip chain.
         let mut pass = begin_quad_pass(encoder, target, Some(wgpu::Color::TRANSPARENT), None);
-        let normals = self.bind_shared(gpu, textures, &mut pass, space, glyph_atlas, None);
+        let shared = self.bind_shared(gpu, textures, &mut pass, space, glyph_atlas, None);
         pass.set_pipeline(pipeline);
         let triangles = quads.iter().flat_map(|quad| quad.triangles().enumerate().map(|(i, tri)| (tri, i == 0, None)));
-        draw_instances(gpu, textures, &mut pass, &mut OrderedQuadStats::default(), normals, 3, triangles, |tri| &mut tri.material, &mut None);
+        draw_instances(gpu, textures, &mut pass, &mut OrderedQuadStats::default(), shared.normals, 3, triangles, |tri| &mut tri.material, &mut None);
     }
 }
