@@ -31,6 +31,7 @@ mod composite_collider_replay;
 mod particle_noise_replay;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
+mod trail_evidence;
 mod script_execution_priority;
 mod tilemap_capture;
 
@@ -65,10 +66,15 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::event_loop::EventLoopProxy;
 use winit::window::{Window, WindowId};
 
-fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
+fn new_player_app(headless: bool) -> App {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(me_audio::AudioPlugin { headless });
     me_render::tilemap::register_tile_animation_clock(&mut app);
+    app
+}
+
+fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result<App, String> {
+    let mut app = new_player_app(headless);
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let scene = read_player_scene(&path)?;
@@ -103,6 +109,7 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 }
 
 fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
+    me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
@@ -434,6 +441,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = trail_evidence::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
+    }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));
     }
@@ -556,6 +566,7 @@ fn run() -> me_project::Result<()> {
 }
 
 fn end_player_session(app: &mut App) {
+    me_render::TrailRuntime2D::end_session(&mut app.world);
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
     me_script::end_play_session(&mut app.world);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);

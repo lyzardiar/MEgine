@@ -60,7 +60,7 @@ pub type SpriteSortKey = World2dSortKey;
 
 /// Type order when an entity supplies more than one world drawing item at the same key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum World2dDrawKind { Tilemap, Sprite, Particle }
+pub enum World2dDrawKind { Tilemap, Sprite, Particle, Trail }
 
 /// Stable order of a world drawing item within one scene instance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -75,7 +75,7 @@ impl World2dOrder {
         Self { key, entity_bits: entity.to_bits(), kind }
     }
 
-    pub(crate) fn entity_bits(self) -> u64 { self.entity_bits }
+    pub fn entity_bits(self) -> u64 { self.entity_bits }
     pub fn kind(self) -> World2dDrawKind { self.kind }
 }
 
@@ -226,7 +226,7 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
         if receives_light && quads.len() > start && let Some(lighting) = &mut lighting
             && bounds.is_some_and(|(origin, axes)| quad_visible(lighting.view_proj, origin, axes))
         {
-            lighting.ranges.push(LitQuadRange { rank: sprite.sort_key.0, quads: start..quads.len() });
+            lighting.ranges.push(LitQuadRange { rank: lighting.sorting_groups.map_or(sprite.sort_key.0, |groups| groups.root_layer_rank(World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite))), quads: start..quads.len() });
         }
         if capture_sources {
             let source = sprite.debug_source();
@@ -240,6 +240,7 @@ pub(crate) fn append_extracted_sprites(sprites: &[ExtractedSprite], textures: &H
 }
 
 pub(crate) struct SpriteQuadLighting<'a> {
+    pub(crate) sorting_groups: Option<&'a crate::SortingGroups2D>,
     pub(crate) view_proj: Mat4,
     pub(crate) ranges: &'a mut Vec<LitQuadRange>,
     pub(crate) normals: &'a HashMap<(AssetGuid, u32), SpriteTexture>,

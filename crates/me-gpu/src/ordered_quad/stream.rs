@@ -242,7 +242,8 @@ struct QuadContribution {
 
 impl QuadContribution {
     fn report(&self, draw: &mut OrderedDrawInfo, end: u32) {
-        draw.quads_by_kind[self.kind as usize] += 1;
+        let stats_kind = if self.kind == OrderedQuadKind::Trail { OrderedQuadKind::Solid } else { self.kind };
+        draw.quads_by_kind[stats_kind as usize] += 1;
         if let Some(source) = self.source {
             if let Some(last) = draw.sources.last_mut()
                 && last.source == source && last.kind == self.kind && last.instances.end == self.start && last.lightmap_slice == self.lightmap_slice
