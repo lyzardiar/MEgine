@@ -81,6 +81,7 @@ EDITOR_FRAMES = {
     "edit_before": {}, "paused_s2": LINE_PROBES["s2"],
     **dict.fromkeys(("pause_1", "pause_2", "pause_3"), LINE_PROBES["s2"]),
     "step_s3": LINE_PROBES["s3"], "stopped": {},
+    "width": {}, "disabled": {}, "reenabled": {}, "restart": {},
 }
 EDITOR_CHECKS = (
     "add_remove", "field_commit", "drag_undo_redo", "drag_escape", "delete_undo",
@@ -382,7 +383,7 @@ def verify_editor(case, frames, check):
     checks = obj(case["checks"])
     for name in EDITOR_CHECKS:
         check.run(name, lambda: verify_check(checks, name, check))
-    for baseline, names in (("paused_s2", ("pause_1", "pause_2", "pause_3")), ("edit_before", ("stopped",))):
+    for baseline, names in (("paused_s2", ("pause_1", "pause_2", "pause_3")), ("edit_before", ("stopped", "disabled", "reenabled", "restart"))):
         for name in names:
             if baseline in frames and name in frames:
                 check(equal_target(frames[baseline], frames[name]), f"{name}: pixels differ from {baseline}")

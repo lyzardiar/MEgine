@@ -26,6 +26,8 @@ pub trait TrailEvidenceHost {
     fn capture(&mut self) -> Result<Vec<u8>>;
     fn freeze(&mut self) -> Result<FrozenFrameSession>;
     fn replay(&mut self, frame: &mut FrozenFrameSession, event_id: u32) -> Result<Vec<u8>>;
+    fn begin_freeze_check(&mut self) -> Result { Ok(()) }
+    fn end_freeze_check(&mut self) -> Result { Ok(()) }
 }
 
 #[derive(Resource)]
@@ -53,7 +55,6 @@ fn observe_step(runtime: Res<TrailRuntime2D>, mut drive: ResMut<Drive>, trails: 
 fn drive(host: &mut impl TrailEvidenceHost, ids: &HashMap<u64, Entity>, case: &Case) {
     let app = host.app();
     app.world.resource_mut::<Time>().fixed_dt = STEP_SECONDS;
-    app.insert_resource(TrailRuntime2D::default());
     app.insert_resource(Drive { trail: ids[&TRAIL], target: ids[&if case.parent { GROUP } else { TRAIL }],
         positions: case.xy.iter().copied().collect(), steps: Vec::new() });
     app.add_systems(Stage::FixedUpdate, drive_position.before(me_script::ScriptFixedUpdate).before(PhysicsFixedUpdate).before(sample_trails_fixed));
@@ -111,7 +112,7 @@ fn pixel(rgba: &[u8], x: u32, y: u32) -> [u8; 4] {
     rgba[offset..offset + 4].try_into().unwrap()
 }
 
-fn frame(out: &Path, name: &str, rgba: &[u8], report: &FrameCaptureReport, through: u32, ids: &HashMap<u64, Entity>) -> Result<EvidenceFrame> {
+pub fn write_frame(out: &Path, name: &str, rgba: &[u8], report: &FrameCaptureReport, through: u32, ids: &HashMap<u64, Entity>) -> Result<EvidenceFrame> {
     if rgba.len() != (SIZE[0] * SIZE[1] * 4) as usize { return Err(format!("{name}: invalid size")); }
     let stable: HashMap<_, _> = ids.iter().map(|(&id, &entity)| (entity.to_bits(), id)).collect();
     let draws = report.events.iter().take(through as usize + 1).filter(|event| !event.quad_sources.is_empty()).map(|event| {
@@ -156,12 +157,19 @@ struct Case {
 
 fn straight(x: &[f32]) -> Vec<[f32; 2]> { x.iter().map(|&x| [x, 0.0]).collect() }
 
+fn line_case(name: &'static str) -> Case {
+    Case { name, xy: straight(&[0.0, 1.0, 4.0, 8.0]), width: [2.0, 4.0], colors: [[0.0, 0.0, 0.0, 1.0], [1.0; 4]],
+        lifetime: 2.0, budget: 8, parent: false, batched: false, mixed: false, disabled_group: false, same_entity: false }
+}
+
+pub fn line_fixture() -> Result<(SceneAsset, u64)> { Ok((fixture(&line_case("TR-01"))?, TRAIL)) }
+
 fn cases() -> Vec<Case> {
     let w = [1.0; 4];
     let m = [1.0, 0.0, 1.0, 1.0];
     let solid = |name, xy, color| Case { name, xy, width: [2.0; 2], colors: [color; 2], lifetime: 2.0, budget: 8,
         parent: false, batched: false, mixed: false, disabled_group: false, same_entity: false };
-    let line = |name| Case { width: [2.0, 4.0], colors: [[0.0, 0.0, 0.0, 1.0], w], ..solid(name, straight(&[0.0, 1.0, 4.0, 8.0]), w) };
+    let line = line_case;
     let turn = |name, c| Case { width: [4.0; 2], ..solid(name, vec![[0.0, 0.0], [4.0, 0.0], c], [0.0, 1.0, 0.0, 1.0]) };
     let jump = |name| solid(name, straight(&[0.0, 4.0, 16.0, 20.0]), m);
     let mixed = |name| Case { mixed: true, ..jump(name) };
@@ -220,7 +228,7 @@ pub fn run(host: &mut impl TrailEvidenceHost, out: &Path) -> Result<BTreeMap<Str
             }
             let frozen = host.freeze()?;
             let state = format!("s{}", completed - 1);
-            result.frames.insert(state.clone(), frame(out, &format!("{}-{state}", case.name), &rgba, frozen.report(), frozen.last_step(), &ids)?);
+            result.frames.insert(state.clone(), write_frame(out, &format!("{}-{state}", case.name), &rgba, frozen.report(), frozen.last_step(), &ids)?);
         }
         result.steps = std::mem::take(&mut host.app().world.resource_mut::<Drive>().steps);
         if result.steps.len() != case.xy.len() || result.steps.iter().zip(&case.xy).any(|(step, xy)| step.observed_xy != *xy) {
@@ -231,7 +239,17 @@ pub fn run(host: &mut impl TrailEvidenceHost, out: &Path) -> Result<BTreeMap<Str
         record_check(&mut result, "step_and_draw_truth", trace);
         record_check(&mut result, "pixel_truth", probes);
         if case.name == "TR-07" {
-            let isolation = freeze_checks(host, out, &ids, &mut result);
+            let isolation = host.begin_freeze_check().and_then(|()| {
+                let frozen = freeze_checks(host, out, &ids, &mut result);
+                let release = host.end_freeze_check();
+                let changed = frozen?;
+                release?;
+                let live = host.capture()?;
+                if live != changed { return Err("TR-07: releasing the debugger did not restore the changed live frame".into()); }
+                let live_frame = host.freeze()?;
+                result.frames.insert("live_after_release".into(), write_frame(out, "TR-07-live-after-release", &live, live_frame.report(), live_frame.last_step(), &ids)?);
+                Ok(())
+            });
             record_check(&mut result, "frozen_snapshot_isolation", isolation);
         }
         results.insert(case.name.into(), result);
@@ -275,7 +293,7 @@ pub fn ensure_passed(cases: &BTreeMap<String, EvidenceCase>) -> Result {
     if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
-fn freeze_checks(host: &mut impl TrailEvidenceHost, out: &Path, ids: &HashMap<u64, Entity>, result: &mut EvidenceCase) -> Result {
+fn freeze_checks(host: &mut impl TrailEvidenceHost, out: &Path, ids: &HashMap<u64, Entity>, result: &mut EvidenceCase) -> Result<Vec<u8>> {
     let live = host.capture()?;
     let mut frozen = host.freeze()?;
     let event = frozen.report().events.iter().find(|event| event.quad_sources.iter().any(|source| source.kind == "Trail"))
@@ -289,7 +307,7 @@ fn freeze_checks(host: &mut impl TrailEvidenceHost, out: &Path, ids: &HashMap<u6
         if pixel(&rgba, x, 47) != expected || (name == "through_trail" && pixel(&rgba, 18, 47) != magenta) || (step == last && rgba != live) {
             return Err(format!("TR-07 {name}: frozen color differs from expected"));
         }
-        result.frames.insert(name.into(), frame(out, &format!("TR-07-{name}"), &rgba, frozen.report(), step, ids)?);
+        result.frames.insert(name.into(), write_frame(out, &format!("TR-07-{name}"), &rgba, frozen.report(), step, ids)?);
     }
     {
         let mut cfg = host.app().world.get_mut::<me_render::TrailRenderer2D>(ids[&TRAIL]).unwrap();
@@ -302,10 +320,8 @@ fn freeze_checks(host: &mut impl TrailEvidenceHost, out: &Path, ids: &HashMap<u6
     host.replay(&mut frozen, event - 1)?;
     let isolated = host.replay(&mut frozen, last)?;
     if isolated != live { return Err("TR-07: frozen geometry changed".into()); }
-    result.frames.insert("last_after_live_change".into(), frame(out, "TR-07-last-after-live-change", &isolated, frozen.report(), last, ids)?);
-    let changed_frame = host.freeze()?;
-    result.frames.insert("live_after_release".into(), frame(out, "TR-07-live-after-release", &changed, changed_frame.report(), changed_frame.last_step(), ids)?);
-    Ok(())
+    result.frames.insert("last_after_live_change".into(), write_frame(out, "TR-07-last-after-live-change", &isolated, frozen.report(), last, ids)?);
+    Ok(changed)
 }
 
 fn check_trace(case: &str, result: &EvidenceCase) -> Result {
