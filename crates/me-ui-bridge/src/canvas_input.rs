@@ -480,6 +480,10 @@ impl CanvasRuntime {
         Some(canvas_scroll::scroll_geometry(&self.frame, world, entity)?.status())
     }
 
+    pub fn pointer_capture(&self, pointer_id: u64) -> Option<CanvasReceiver> {
+        self.pointers.get(&pointer_id)?.capture()
+    }
+
     pub fn active_scroll_drag(&self, pointer_id: u64) -> Option<CanvasReceiver> {
         self.pointers.get(&pointer_id)?.scroll.receiver()
     }

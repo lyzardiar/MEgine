@@ -18,6 +18,7 @@
 
 ## 快检与待批次验证
 
-- `git diff --check` 和仓库架构检查退出 `0`。字段顺序审查确认冻结场景布局与基线一致。
-- `cargo test --locked --offline -q -p me-scene --lib --message-format=short format::` 等待受管队列。日志位于 `tmp/docs-artifacts/canvas-image-alpha-hit/subtask_dce5d014/scene-format.log`。
+- `git diff --cached --check`、架构检查和资产完整性检查退出 `0`。字段顺序审查确认冻结场景布局与基线一致。
+- `cargo test --locked --offline -q -p me-scene --lib --message-format=short format::` 退出 `0`，202 通过、0 失败、96 按筛选条件跳过。包含 v4 Prefab、带实例引用的 `MSCENE27`、冻结 `MSCENE44` 与缺字段 RON、新 RON／BIN、Prefab 覆盖恢复和 Undo／Redo。
+- Cook 用例调用 `me-cli` 场景打包使用的 `materialize_scene_variants` 和 `save_scene_bin`，实际产物中的两个 Prefab 实例分别读回 `Some(0.125)` 与 `None`。工作区证据目录为 `tmp/docs-artifacts/canvas-image-alpha-hit/subtask_dce5d014/`。其中 `scene-format.log` SHA-256 为 `037e80a7551ef83a28c9bc411cab097f080ab0c7f3734e30b3d299d5f5da2d6c`，`prefab-cook-33648/cooked.mscene.bin` SHA-256 为 `e6f7e134dfa59084278f936ef2d8f99b50d3b6135d16be81ea3be2ac098a6c33`。
 - 集成批次执行 AH-01～07 的 Editor／Player 输入、Inspector 与实际打包工程回放。

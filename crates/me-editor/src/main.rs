@@ -43,6 +43,7 @@ mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
 mod headless_canvas_graphic_effects;
+mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
 mod headless_project_save;
 mod headless_lighting_2d;
@@ -640,6 +641,10 @@ fn main() {
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }

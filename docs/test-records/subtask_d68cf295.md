@@ -18,8 +18,12 @@
 
 | 命令 | 范围 | 结果 |
 | --- | --- | --- |
-| `cargo check -q -p me-ui-bridge --message-format=short` | 快照发布及依赖类型检查 | 已入共享构建队列，待回执 |
-| `cargo test -q -p me-ui -p me-ui-bridge --lib source_alpha` | AH-02 采样真值、反转绘制绑定滤波、图集回退、版本及失效恢复、Sliced 与 Tiled 钳制 | 已入共享构建队列，待回执 |
+| `cargo test -q -p me-ui -p me-ui-bridge --lib source_alpha` | AH-02 采样真值、反转绘制绑定滤波、图集回退、版本及失效恢复、Sliced 与 Tiled 钳制 | 重跑 2 通过、0 失败，退出码 0。首轮编译退出 101，修复快照发布中的 `E0308`，并刷新共享增量缓存中旧依赖的源码输入。 |
+| `cargo test -q -p me-ui --lib image_mask::tests` | `CpuMaskSampler` 源子块和既有 UiMask 采样契约 | 直接运行首轮已生成的 `me_ui` 测试二进制，5 通过、0 失败，退出码 0。 |
 | `git diff --check` | 补丁空白检查 | 通过，退出码 0 |
 
-测试使用无窗口 GPU，夹具生成在 `tmp/docs-artifacts/subtask_d68cf295/`，用例退出时清理。绘制滤波反转通过测试夹具直接覆写绘制绑定复现。双端端到端输入回放及完整既有遮罩回归留待集成批次。
+共享增量缓存跨工作树复用时，如果编译报告找不到已存在的新增接口，在 `crew-build -- powershell.exe -NoProfile -NonInteractive -File <脚本>` 的脚本内，先对上述变更的 Rust 文件执行 `(Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow`，再从同一个工作目录执行表中的双包命令。本次重跑通过这种方式触发增量重编译。
+
+原始回执位于 `tmp/docs-artifacts/subtask_d68cf295/`，包括 `source-alpha-first-build.json`、`image-mask-sampler-tests.txt`、`source-alpha-retest.txt` 和 `source-alpha-retest-build.json`。重跑测试输出的 SHA-256 为 `ecf7806960664a5040fb182641ccf057dc4b1c2d55aaebf5121b47ab1891bd87`。
+
+资源发布用例使用无窗口 GPU，夹具生成于同一目录并在用例退出时清理。绘制滤波反转通过测试夹具直接覆写绘制绑定复现。双端端到端输入回放及跨包遮罩回归留待集成批次。
