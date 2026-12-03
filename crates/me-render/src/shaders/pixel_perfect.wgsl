@@ -9,8 +9,8 @@ struct CompositeUniform {
 
 @vertex
 fn vs_main(@builtin(vertex_index) id: u32) -> @builtin(position) vec4<f32> {
-    let points = array(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-    return vec4<f32>(points[id], 0.0, 1.0);
+    // Keep the full-screen triangle free of dynamic local-array indexing on GLES.
+    return vec4<f32>(select(-1.0, 3.0, id == 1u), select(-1.0, 3.0, id == 2u), 0.0, 1.0);
 }
 
 @fragment
