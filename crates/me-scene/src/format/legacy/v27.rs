@@ -70,7 +70,7 @@ macro_rules! entity_v27 {
         impl $name {
             fn into_current(self, prefab_link: Option<crate::SerializedPrefabLink>,
                 fixed_joint_3d: Option<SerializedFixedJoint3D>, hinge_joint_3d: Option<SerializedHingeJoint3D>) -> EntityRecord {
-                EntityRecord { trail_renderer_2d: None, sorting_group: None,
+                EntityRecord { trail_renderer_2d: None, sorting_group: None, area_directional_force_2d: None,
                     stable_id: self.stable_id,
                     name: self.name,
                     tag: self.tag,

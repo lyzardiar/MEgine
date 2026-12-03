@@ -230,12 +230,13 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("light_2d") => { if let Some(light) = &mut record.light_2d { light.target_sorting_layers = light.target_sorting_layers.canonicalized(); } }
         Some("shadow_caster_2d") => { if let Some(caster) = &mut record.shadow_caster_2d { caster.target_sorting_layers = caster.target_sorting_layers.canonicalized(); } }
         Some("animation_player_2d") => { if let Some(player) = &mut record.animation_player_2d { player.speed = crate::animation_2d::valid_speed(player.speed); } }
+        Some("area_directional_force_2d") => record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized),
         _ => {}
     }
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_scrollbar", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d"] {
+    for component in ["rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_scrollbar", "ui_slider", "ui_dropdown", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d"] {
         normalize_component(record, Some(component));
     }
 }
