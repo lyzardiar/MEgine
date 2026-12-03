@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((241, 56, 75, 168, 175, 77, 73, 175, 156, 214, 89, 78, 117, 4, 141, 84)),
+    importer: Audio,
+    audio: (load_type: DecompressOnLoad, force_to_mono: false, preload_audio_data: true),
+)
