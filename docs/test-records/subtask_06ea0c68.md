@@ -10,10 +10,11 @@
 | 命令 | 范围 | 实际结果 |
 | --- | --- | --- |
 | `cargo test --locked --offline -q -p me-ecs --lib --message-format=short transform::display::tests` | 显示仿射、镜像、刚体边界、无效父链 | 2 通过，0 失败，退出码 0 |
-| `cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_follow_2d::` | RI-06 数值、阻尼、未提交指令、暂停／单步／恢复／停止和现有相机跟随用例 | 首次完整运行 7 通过、4 失败，退出码 101。四个新用例均命中同一 PostUpdate 调度环。已调整顺序并复跑 |
+| `cargo test --locked --offline -q -p me-scene --lib --message-format=short camera_follow_2d::` | RI-06 数值、阻尼、未提交指令、零步切换模式、暂停／单步／恢复／停止和现有相机跟随用例 | 调度修正后 11 通过，0 失败，退出码 0 |
+| `git diff --cached --check` 与提交门禁 | 暂存区差异、架构与资产完整性 | 退出码 0 |
 
-原始日志和联调输入 `physics-inputs.txt` 位于 `tmp/docs-artifacts/subtask_06ea0c68/`。七个物理输入文件的 Git blob 与 `aea676e1a95c746fece21d494310836d9f5c412c` 一致。场景夹具复用同批物理测试的逐绑定额外求解迭代，按规格的角速度与容差取证。
+原始日志 `ecs-display.log`、`scene-display.log` 和联调输入 `physics-inputs.txt` 位于 `tmp/docs-artifacts/subtask_06ea0c68/`。首次完整场景测试的调度环复现保存在 `scene-display-order-failure.log`。七个物理输入文件的 Git blob 与 `aea676e1a95c746fece21d494310836d9f5c412c` 一致。场景夹具对测试 Actor 复用同批物理测试的 60 次逐绑定额外求解迭代，按规格的角速度与容差取证。
 
 ## 待批次验证
 
-使用同一集成候选检查 Editor Game 与 Player 的实际渲染提取、世界空间 Canvas、像素完美边界及 RI-07 的 Editor Stop 后场景、选择和撤销栈恢复。指定的双端候选与跨包回归交 QA 执行。
+使用同一集成候选检查 Editor Game 与 Player 的实际渲染提取、世界空间 Canvas、像素完美边界及 RI-07 的 Editor Stop 后场景、选择和撤销栈恢复。双端共享夹具沿用主轨迹 Actor 的逐绑定角度精度设置。指定的双端候选与跨包回归交 QA 执行。
