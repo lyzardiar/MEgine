@@ -10,6 +10,10 @@ pub(super) fn slot_id(text: &str) -> Option<u32> {
     (id > 0 && id.to_string() == text).then_some(id)
 }
 
+// Both local additions and inherited whole-slot overrides use scripts.<id>.
+// Only local additions are relocated when an upstream slot claims the same ID.
+pub(super) fn inherited_slot_marker(key: &str) -> String { format!("{key}.@inherited") }
+
 #[derive(Clone, Copy)]
 pub(super) enum ScriptField<'a> { Slot, Enabled, Asset, Export(&'a str) }
 
@@ -155,7 +159,8 @@ pub(super) fn relocate_colliding_slots(instance: &mut EntityRecord, source: &Ent
     let mut next = occupied.last().copied().unwrap_or(0);
     for slot in &mut instance.scripts {
         let previous = format!("scripts.{}", slot.slot_id);
-        if !keys.contains(&previous) || !source.scripts.iter().any(|entry| entry.slot_id == slot.slot_id) { continue; }
+        if !keys.contains(&previous) || keys.contains(&inherited_slot_marker(&previous))
+            || !source.scripts.iter().any(|entry| entry.slot_id == slot.slot_id) { continue; }
         next = next.checked_add(1).ok_or(Error::ScriptSlotExhausted)?;
         slot.slot_id = next;
         let target = format!("scripts.{next}");

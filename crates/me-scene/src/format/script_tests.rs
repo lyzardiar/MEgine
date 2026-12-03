@@ -56,6 +56,7 @@ fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     let mut scripts = ScriptComponents::default();
     assert_eq!(scripts.add_slot(script(Some(guid), "assets/missing.js", fields)), Some(1));
     scripts.slots[0].enabled = false;
+    scripts.slots[0].execution_priority = i32::MIN;
     assert_eq!(scripts.add_slot(ScriptSlot::default()), Some(2));
     scripts.slots.pop();
     world.entity_mut(owner).insert(scripts);
@@ -112,6 +113,7 @@ fn script_documents_use_authored_ids_for_live_and_copied_references() {
     let target = world.spawn((LocalTransform::IDENTITY, SceneRecordId(99))).id();
     let mut scripts = ScriptComponents::default();
     scripts.add_slot(script(None, "", vec![field("target", ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 99)))]));
+    scripts.slots[0].execution_priority = i32::MAX;
     world.entity_mut(owner).insert(scripts);
 
     let scene = capture_scene_document(&mut world, "Authored script references");
@@ -124,6 +126,7 @@ fn script_documents_use_authored_ids_for_live_and_copied_references() {
         SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [0.0; 3] },
     ] }).unwrap().1[0];
     assert_eq!(reference(&other, copy, 0), ScriptEntityRef::Missing(99));
+    assert_eq!(other.get::<ScriptComponents>(copy).unwrap().slots[0].execution_priority, i32::MAX);
 }
 
 #[test]
@@ -298,4 +301,68 @@ fn explicit_save_repairs_only_guid_verified_script_paths() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(assets).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn script_priority_prefab_whole_slot_override_survives_save_refresh_and_revert() {
+    use crate::{PrefabInstanceNode, PrefabSourceRef, instantiate_linked_prefab, prefab_diff::{PrefabFieldId, PrefabFieldValue},
+        prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+    let mut scene = decode_scene_ron(include_str!("../../../../assets/script-execution-priority/scenes/Main.mscene.ron")).unwrap();
+    scene.entities.retain(|record| record.stable_id != 503);
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Slot priority".into(), entities: std::mem::take(&mut scene.entities) };
+    let source = PrefabSourceRef { guid: None, path: "assets/Priority.prefab.ron".into() };
+    let dir = test_artifact("prefab-priority");
+    let path = dir.join(&source.path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, ron::to_string(&prefab).unwrap()).unwrap();
+    let key: PrefabFieldId = "scripts.41".parse().unwrap();
+    let mut variant = PrefabVariantDocument { schema_version: SCENE_SCHEMA_VERSION, name: "Priority variant".into(),
+        base: source.clone(), patches: vec![] };
+    let mut override_slot = prefab.entities[0].scripts[0].clone();
+    override_slot.execution_priority = i32::MIN;
+    variant.set_patch(501, &key, Some(PrefabVariantOp::set(&PrefabFieldValue::new(&override_slot).unwrap()).unwrap())).unwrap();
+    let variant: PrefabVariantDocument = ron::from_str(&ron::to_string(&variant).unwrap()).unwrap();
+    assert_eq!(variant.materialize(&prefab).unwrap().template.entities[0].scripts[0], override_slot);
+    let old_variant = variant.materialize(&prefab).unwrap().template;
+    let old_ron = ron::to_string(&old_variant).unwrap().replace("execution_priority:-2147483648,", "");
+    let old_prefab: PrefabAsset = ron::from_str(&old_ron).unwrap();
+    assert_eq!(old_prefab.entities[0].scripts[0].execution_priority, 0);
+
+    let mut world = World::new();
+    world.insert_resource(crate::PrefabSourceRegistry::scan(&dir).unwrap());
+    let entity = instantiate_linked_prefab(&mut world, &prefab, source, Vec3::ZERO).unwrap()[0];
+    let before = world.get::<ScriptComponents>(entity).unwrap().clone();
+    let mut after = before.clone();
+    after.slots[0] = override_slot;
+    let mut log = TransactionLog::default();
+    replace_scripts(&mut log, &mut world, entity, before.clone(), after.clone());
+    assert_eq!(world.get::<ScriptComponents>(entity), Some(&after));
+    assert!(world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.contains(key.as_str()));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<ScriptComponents>(entity), Some(&before));
+    assert!(world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.is_empty());
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<ScriptComponents>(entity), Some(&after));
+
+    prefab.entities[0].scripts[0].execution_priority = 25;
+    prefab.entities[0].scripts[1].execution_priority = i32::MAX;
+    std::fs::write(&path, ron::to_string(&prefab).unwrap()).unwrap();
+    let mut registry = crate::PrefabSourceRegistry::scan(&dir).unwrap();
+    let saved = capture_scene_document(&mut world, "Slot priority override");
+    let mut from_bin = decode_scene_bin(&encode_scene_bin(&saved).unwrap()).unwrap();
+    let from_ron = decode_scene_ron(&ron::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(from_bin, from_ron);
+    crate::prefab_diff::reconcile_scene_prefabs(&mut from_bin, &mut registry).unwrap();
+    let owner = from_bin.entities.iter().find(|row| row.scripts.len() == 2 && row.scripts[0].slot_id == 41).unwrap();
+    assert_eq!(owner.scripts[0], after.slots[0]);
+    assert_eq!(owner.scripts[1].execution_priority, i32::MAX);
+    assert_eq!(owner.scripts_next_slot_id, Some(51));
+
+    world.insert_resource(registry);
+    log.apply(&mut world, TransactionBatch { label: "Revert slot".into(), ops: vec![SceneOp::RevertPrefabComponent {
+        entity_bits: entity.to_bits(), component_key: key.to_string(),
+    }] }).unwrap();
+    assert_eq!(world.get::<ScriptComponents>(entity).unwrap().slots[0].execution_priority, 25);
+    assert!(!world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.contains(key.as_str()));
+    std::fs::remove_file(path).unwrap();
 }
