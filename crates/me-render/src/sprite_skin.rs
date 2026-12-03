@@ -169,8 +169,6 @@ pub struct SpriteSkinDiagnostic {
     pub entity_stable_id: u64,
     pub rig_guid: Option<AssetGuid>,
     pub rig_path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared_member: Option<SpritePartMember2D>,
     pub code: SpriteSkinFaultCode,
     pub joint_id: Option<u32>,
     pub vertex_index: Option<usize>,
