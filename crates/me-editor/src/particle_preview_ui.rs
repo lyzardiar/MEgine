@@ -5,10 +5,25 @@ use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[path = "particle_preview_ui/wrap.rs"]
+mod wrap;
+use wrap::wrap;
+
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 23.0;
 const LINE: f32 = 17.0;
-const GAP: f32 = 3.0;
+
+#[derive(Clone, Copy)]
+struct Spacing { pad_y: f32, gap: f32, line: f32 }
+
+impl Spacing {
+    const STANDARD: Self = Self { pad_y: MARGIN, gap: 3.0, line: LINE };
+    const COMPACT: Self = Self { pad_y: 4.0, gap: 0.0, line: 15.0 };
+
+    fn height(self, lines: usize) -> f32 {
+        2.0 * self.pad_y + 3.0 * ROW + lines as f32 * self.line + (2 + lines) as f32 * self.gap
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Density { Wide, Icons, Docked }
@@ -24,38 +39,13 @@ struct Layout {
     width: f32,
     height: f32,
     docked: bool,
+    spacing: Spacing,
     status: Vec<String>,
     diagnostics: Vec<String>,
     counts: Vec<String>,
     details: Vec<String>,
     frames: Vec<String>,
     frame_color: [f32; 4],
-}
-
-fn wrap(text: &str, width: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        if !line.is_empty() {
-            let trial = format!("{line} {word}");
-            if kit::measure(&trial, 11.0, FontKind::Sans) <= width { line = trial; continue; }
-            lines.push(std::mem::take(&mut line));
-        }
-        if kit::measure(word, 11.0, FontKind::Sans) > width {
-            for ch in word.chars() {
-                line.push(ch);
-                if kit::measure(&line, 11.0, FontKind::Sans) > width && line.len() > ch.len_utf8() {
-                    line.pop();
-                    lines.push(std::mem::take(&mut line));
-                    line.push(ch);
-                }
-            }
-        } else {
-            line.push_str(word);
-        }
-    }
-    if !line.is_empty() { lines.push(line); }
-    lines
 }
 
 impl Layout {
@@ -105,9 +95,11 @@ impl Layout {
         let (frames, missing) = preview.frame_readout(state).map_or_else(|| (Vec::new(), false), |(text, missing)| (wrap(&text, inner), missing));
         let frame_color = if missing { pk::ERR } else { pk::TEXT };
         let lines = status.len() + diagnostics.len() + counts.len() + details.len() + frames.len();
-        let height = 2.0 * MARGIN + 3.0 * ROW + lines as f32 * LINE + (2 + lines) as f32 * GAP;
-        let docked = density == Density::Docked || height + 2.0 * MARGIN + 64.0 > available_height;
-        Some(Self { density, width, height, docked, status, diagnostics, counts, details, frames, frame_color })
+        let standard_height = Spacing::STANDARD.height(lines);
+        let docked = density == Density::Docked || standard_height + 2.0 * MARGIN + 64.0 > available_height;
+        // The Scene keeps at least one pixel of canvas above its docked preview.
+        let spacing = if docked && standard_height + 1.0 > available_height { Spacing::COMPACT } else { Spacing::STANDARD };
+        Some(Self { density, width, height: spacing.height(lines), docked, spacing, status, diagnostics, counts, details, frames, frame_color })
     }
 }
 
@@ -122,9 +114,10 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     let preview = &state.particle_preview;
     let Some(layout) = Layout::new(state, width, viewport_height + reserved) else { return };
     let floating = reserved == 0.0;
+    let Spacing { pad_y, gap, line } = layout.spacing;
     let root = tree.spawn(ROOT, WidgetKind::Panel, UiStyle {
         width: Some(layout.width), height: Some(layout.height), direction: FlexDir::Column, flex_shrink: 0.0,
-        padding: MARGIN, gap: GAP, fill_color: pk::FLOAT_BG, border_color: pk::FLOAT_BORDER, border_width: 1.0,
+        pad: Some([MARGIN, pad_y, MARGIN, pad_y]), gap, fill_color: pk::FLOAT_BG, border_color: pk::FLOAT_BORDER, border_width: 1.0,
         corner_radius: if floating { 5.0 } else { 0.0 }, overlay: floating,
         absolute_pos: floating.then_some([width - layout.width - MARGIN, (viewport_height - layout.height - MARGIN).max(0.0)]),
         ..Default::default()
@@ -137,7 +130,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     let details = button(tree, state, Control::Details, Some(if preview.input.details_open { ic::CHEVRON_UP } else { ic::CHEVRON_DOWN }));
     tree.add_child(header, details);
 
-    lines(tree, root, "Status", &layout.status, pk::HI);
+    lines(tree, root, "Status", &layout.status, pk::HI, line);
 
     let controls = row(tree, root, "Controls");
     let icons = layout.density == Density::Icons;
@@ -180,10 +173,10 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, pane: UiNodeId, view
     tree.set_style(frame, style);
     tree.add_child(slider_row, frame);
 
-    lines(tree, root, "Counts", &layout.counts, pk::TEXT);
-    lines(tree, root, "Details", &layout.details, pk::TEXT);
-    lines(tree, root, "Frames", &layout.frames, layout.frame_color);
-    lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN);
+    lines(tree, root, "Counts", &layout.counts, pk::TEXT, line);
+    lines(tree, root, "Details", &layout.details, pk::TEXT, line);
+    lines(tree, root, "Frames", &layout.frames, layout.frame_color, line);
+    lines(tree, root, "Diagnostic", &layout.diagnostics, pk::WARN, line);
 
     let hint = if state.hovered == TITLE { Some(name.as_str()) } else {
         Control::ALL.into_iter().find(|control| state.hovered == control.id())
@@ -200,11 +193,11 @@ fn row(tree: &mut UiTree, root: UiNodeId, name: &str) -> UiNodeId {
     row
 }
 
-fn lines(tree: &mut UiTree, root: UiNodeId, name: &str, lines: &[String], color: [f32; 4]) {
+fn lines(tree: &mut UiTree, root: UiNodeId, name: &str, lines: &[String], color: [f32; 4], height: f32) {
     for (index, line) in lines.iter().enumerate() {
         let node = if name == "Frames" && index == 0 { "ParticlePreview::Frames".into() } else { format!("ParticlePreview::{name}{index}") };
         let id = kit::text_grow(tree, node, line, 11.0, color, FontKind::Sans);
-        tree.set_style(id, UiStyle { width: None, height: Some(LINE), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
+        tree.set_style(id, UiStyle { width: None, height: Some(height), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
         tree.add_child(root, id);
     }
 }
@@ -264,5 +257,5 @@ fn tooltip(tree: &mut UiTree, root: UiNodeId, hint: &str, panel_width: f32) {
         ..Default::default()
     });
     tree.add_child(root, tip);
-    lines(tree, tip, "TooltipLabel", &text, pk::HI);
+    lines(tree, tip, "TooltipLabel", &text, pk::HI, LINE);
 }
