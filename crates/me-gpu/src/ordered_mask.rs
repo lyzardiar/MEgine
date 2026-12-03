@@ -113,6 +113,8 @@ pub(super) struct StencilPipelines {
     read: [[OnceLock<wgpu::RenderPipeline>; 2]; 2],
     push: [OnceLock<wgpu::RenderPipeline>; 2],
     pop: OnceLock<wgpu::RenderPipeline>,
+    soft_read: [OnceLock<wgpu::RenderPipeline>; 2],
+    soft_push_visible: OnceLock<wgpu::RenderPipeline>,
 }
 
 impl OrderedQuadRenderer {
@@ -122,7 +124,17 @@ impl OrderedQuadRenderer {
             CanvasStencilState::Push { show_graphic, .. } => &self.stencil_pipelines.push[usize::from(show_graphic)],
             CanvasStencilState::Pop { .. } => &self.stencil_pipelines.pop,
         };
-        slot.get_or_init(|| create_ordered_pipeline_with_stencil(gpu, &self.shader, &self.layout, self.format, projected, QuadBlend::Alpha, Some(state)))
+        slot.get_or_init(|| create_ordered_pipeline_with_stencil(gpu, &self.shader, &self.layout, self.format, projected, QuadBlend::Alpha, Some(state), false))
+    }
+
+    pub(super) fn soft_pipeline(&self, gpu: &GpuDevice, stencil: Option<CanvasStencilState>) -> &wgpu::RenderPipeline {
+        let slot = match stencil {
+            None => &self.soft_projected_pipeline,
+            Some(CanvasStencilState::Read(depth)) => &self.stencil_pipelines.soft_read[usize::from(depth != 0)],
+            Some(CanvasStencilState::Push { show_graphic: true, .. }) => &self.stencil_pipelines.soft_push_visible,
+            _ => unreachable!("soft coverage requires a color draw"),
+        };
+        slot.get_or_init(|| create_ordered_pipeline_with_stencil(gpu, &self.shader, &self.soft_layout, self.format, true, QuadBlend::Alpha, stencil, true))
     }
 }
 
