@@ -48,6 +48,18 @@ pub trait ProbeHost {
     fn app(&mut self) -> &mut App;
     /// Return the actual scene presented for the current frame, through the host's Game/Player path, without ticking again.
     fn present(&mut self) -> Result<ExtractedScene, String>;
+    /// Optional Editor evidence for named frames of the shared replay.
+    fn capture_checkpoint(&mut self, _frame: CaptureCheckpoint, _scene: &ExtractedScene) {}
+}
+
+pub struct CaptureCheckpoint {
+    pub label: &'static str,
+    pub case: &'static str,
+    pub display_frame: u64,
+    pub fixed_step: u64,
+    pub elapsed_in_steps: f64,
+    pub alpha: f64,
+    pub actor_authority: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -171,6 +183,20 @@ impl<'a, H: ProbeHost> Session<'a, H> {
         self.trace.frames.push(frame);
         let frame = self.trace.frames.last().unwrap();
         if frame.dt != dt { return Err(format!("Presentation advanced or changed the frame clock, dt={} instead of {dt}", frame.dt)); }
+        let label = match (self.trace.case, frame.display_frame) {
+            (Case::Hz128, 0) => "F0",
+            (Case::Hz128, 3) => "1.5H",
+            (Case::Hz128, 5) => "2.5H",
+            (Case::Teleport, 2) => "teleport-pending",
+            (Case::Teleport, 3) => "teleport-committed",
+            (Case::Teleport, 5) => "teleport-resumed",
+            _ => return Ok(frame),
+        };
+        self.host.capture_checkpoint(CaptureCheckpoint {
+            label, case: if self.trace.case == Case::Teleport { "Teleport" } else { "Hz128" },
+            display_frame: frame.display_frame, fixed_step: frame.fixed_step, elapsed_in_steps: frame.elapsed_in_steps,
+            alpha: frame.alpha, actor_authority: frame.authority.pose,
+        }, &scene);
         Ok(frame)
     }
 
