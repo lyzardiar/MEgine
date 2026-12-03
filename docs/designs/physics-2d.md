@@ -4,6 +4,7 @@
 - **所属分期**：[unity-capability-roadmap.md](unity-capability-roadmap.md) Phase 2C（2D 物理闭环与持久化底座）
 - **实现基线**：`rewrite/v2` 提交 `b9707a4`（含 `rapier2d 0.36.1`、`SceneAsset` v3、Canvas 2D MVP 与独立 `me-player`）
 - **关联规格**：[canvas-2d-mvp.md](canvas-2d-mvp.md) · [sprite-atlas-pixel-perfect.md](sprite-atlas-pixel-perfect.md) · [canvas-render-modes-and-input.md](canvas-render-modes-and-input.md) · [testing-batches.md](../testing-batches.md)
+- **显示插值扩展**：[RigidBody2D 固定步显示插值](rigidbody-2d-interpolation.md) 定义运行画面采样、跟随相机与共享验收夹具。
 
 ---
 

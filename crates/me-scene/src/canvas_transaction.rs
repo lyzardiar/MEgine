@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, format::font, joint_bindings};
+use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -28,6 +28,7 @@ pub enum CanvasComponentEdit {
     Scaler(Option<CanvasScaler>),
     Image(Option<UiImage>),
     Text(Option<UiText>),
+    TextOverflow(Option<UiTextOverflow>),
     TextLinks(Option<UiTextLinks>),
     Shadow(Option<UiShadow>),
     Outline(Option<UiOutline>),
@@ -60,6 +61,7 @@ impl CanvasComponentEdit {
     pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
             Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
+            Self::TextOverflow(Some(UiTextOverflow::Legacy)) => Cow::Owned(Self::TextOverflow(None)),
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
             Self::Scrollbar(Some(value)) if (value.value, value.size) != value.effective_values() => {
@@ -104,6 +106,7 @@ impl CanvasComponentEdit {
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
+            Self::TextOverflow(value) => Self::TextOverflow(UiTextOverflow::canonical(swap(&mut entity, &UiTextOverflow::canonical(*value)))),
             Self::TextLinks(value) => Self::TextLinks(swap(&mut entity, value)),
             Self::Shadow(value) => Self::Shadow(swap(&mut entity, value)),
             Self::Outline(value) => Self::Outline(swap(&mut entity, value)),
@@ -207,6 +210,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
+        CanvasComponentEdit::TextOverflow(value) => UiTextOverflow::canonical(live.get::<UiTextOverflow>().copied()) == *value,
         CanvasComponentEdit::TextLinks(value) => live.get::<UiTextLinks>() == value.as_ref(),
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
@@ -391,6 +395,10 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
                 }
+                SceneOp::SetLodGroup { entity_bits, group } => {
+                    rebind_bits(entity_bits);
+                    crate::format::lod_group::rebind(group, entities);
+                }
                 SceneOp::SpawnTilemap { grid } => {
                     if let Some(grid) = grid { rebind_entity(entities, grid); }
                 }
@@ -406,6 +414,11 @@ impl CommittedTransaction {
                 }
                 SceneOp::InstantiatePrefab { .. } => {}
                 SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
+                SceneOp::SetCompositeCollider2D { entity_bits, .. } => rebind_bits(entity_bits),
+                SceneOp::SetCompositeMembers2D { group_bits, members } => {
+                    if let Some(bits) = group_bits { rebind_bits(bits); }
+                    members.iter_mut().for_each(rebind_bits);
+                }
                 SceneOp::EditJoint3D { entity_bits, edit } => { rebind_bits(entity_bits); edit.rebind(entities, stable_ids); }
                 SceneOp::SetPrefabLinks(links) => {
                     for (owner, node) in links { rebind_entity(entities, owner); rebind_entity(entities, &mut node.instance_root); }
@@ -474,6 +487,10 @@ impl InverseOp {
                 rebind(entity);
                 if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
             }
+            Self::RestoreLodGroup(entity, group) => {
+                rebind(entity);
+                if let Some(group) = group { crate::format::lod_group::rebind(group, entities); }
+            }
             Self::RestoreCanvasComponent(entity, component, _) => {
                 rebind(entity);
                 component.rebind(entities, stable_ids);
@@ -494,6 +511,7 @@ impl InverseOp {
             Self::RespawnRemoved(removed) => removed.rebind(entities, stable_ids),
             Self::RestorePhysics3D(before) => before.rebind(entities),
             Self::RestoreJoint3D(before) => before.rebind(entities, stable_ids),
+            Self::RestoreComposite2D(before) => before.rebind(entities),
             Self::RestorePhysicsSettings2D(_) | Self::Noop => {}
         }
     }

@@ -87,8 +87,9 @@ impl Form<'_> {
             let invalid = draft.is_some_and(|d| d.error.is_some_and(|(i, _)| i == axis))
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
-            if focused || invalid {
-                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
+            let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
+            if focused || invalid || composite && !editable {
+                tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: composite && !editable, ..style });
             }
             let value = if focused {
                 tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
@@ -149,9 +150,9 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
         }
         Field::GravityScale | Field::Density => "1".into(),
         Field::AngularDamping if !v.is_finite() => "0.05".into(),
-        Field::Friction if !v.is_finite() => "0.5".into(),
-        Field::Restitution if !v.is_finite() => "0.1".into(),
-        Field::Restitution => v.clamp(0.0, 1.0).to_string(),
+        Field::Friction | Field::CompositeFriction if !v.is_finite() => "0.5".into(),
+        Field::Restitution | Field::CompositeRestitution if !v.is_finite() => "0.1".into(),
+        Field::Restitution | Field::CompositeRestitution => v.clamp(0.0, 1.0).to_string(),
         Field::Extents | Field::Radius | Field::HalfLength => return None,
         Field::Joint(_, number) => number.fallback(v).to_string(),
         Field::Velocity | Field::Offset => {
@@ -173,6 +174,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let body = app.world.get::<RigidBody2D>(entity);
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
     if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+    super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
 }
 
@@ -224,12 +226,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     form.number(tree, section, Field::Offset, "Offset");
     form.toggle(tree, section, "P2Trigger", "Is Trigger", co.is_sensor, co.enabled);
     if co.is_sensor { form.message(tree, section, "P2TriggerHint", "Sensor · overlap events only", pk::MUTED); }
-    let mask = match co.collision_mask {
-        0 => "Nothing".into(),
-        u32::MAX => "Everything".into(),
-        mask if mask.is_power_of_two() => super::layer_label(mask.trailing_zeros() as u8),
-        mask => format!("{} layers", mask.count_ones()),
-    };
+    let mask = super::popup::mask_label(co.collision_mask);
     form.picker(tree, section, "P2Mask", "Collision Mask", &mask, co.enabled);
     let surface = state.canvas_fields_folded.contains("P2FoldSurface");
     component_header(tree, state, section, "P2FoldSurface", None, "Surface", surface, None);

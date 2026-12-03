@@ -61,6 +61,9 @@ fn source(state: &mut EditorState) -> (PathBuf, me_base::AssetGuid) {
     (path, meta.guid)
 }
 
+#[path = "tile_palette_tests/variants.rs"]
+mod variants;
+
 #[test]
 fn tile_palette_creation_and_repair_use_one_transaction_each() {
     let (_project, mut state, mut app) = editor();
@@ -439,7 +442,11 @@ mod rule_tile {
         assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 2);
         assert!(revisions(&app).into_iter().zip(original_revisions).all(|(after, before)| after > before));
         let map = app.world.get::<Tilemap>(layer).unwrap();
-        let matched = crate::tile_brush_rule_preview::pick(&state, map, cell).unwrap();
+        let matched = with_tile_assets(&state, |index| {
+            let rule = index.resolve_rule_tile(reference.tile_guid, &reference.tile_path).unwrap();
+            let groups = me_render::tile_assets::RuleTileGroups::from_index(index);
+            me_render::tile_assets::match_rule_tile(&rule.source.asset, reference.tile_guid, cell, |neighbor| map.tile_at(neighbor).map(|tile| tile.tile_guid), &groups)
+        }).unwrap();
         assert_eq!(crate::tile_brush_rule_preview::summary(matched), "Rule #0 (ID:2, 0°)");
         key(&mut input, KeyCode::KeyZ, ctrl, &mut state, &mut app);
         assert_eq!(RuleTileAsset::load(&asset.path).unwrap().rules[0].id, 1);

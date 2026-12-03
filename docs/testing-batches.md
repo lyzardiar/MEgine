@@ -4,6 +4,12 @@ Author: MiYu。2026-10-23起执行，规则入口为[AGENTS.md](../AGENTS.md)。
 
 任务完成时提交代码、必要资产和待测记录，默认累计3个功能／修复任务后合并验证。原始日志、截图、性能采样等写入`tmp/docs-artifacts/testing-batches/<批次号>/`；本文件只保留范围、状态和精简结论。
 
+## 2D 复合碰撞体｜静态并集与固定步运行时（`task_18adf617`）
+
+- `95f223a` 随 `443f42b` 合入，包含并集 `30c1565`、固定步 `5638745` 和定向用例 `ec7fdf0`。试合并后的物理源码及锁文件与实测候选一致。
+- `cargo test --locked --offline -q -p me-physics --lib --message-format=short -- world2d::composite_tests::composite_fixed_step_co_01_through_06 --exact --ignored --nocapture` 首轮退出 101，10 场景通过、1 失败，CO-06 固定步 3 缺少 Tilemap Exit。修正末步传感器复核后同命令退出 0，1 个测试内的 11 个场景通过。覆盖 210 步过缝、空凹域及孔、离散岛去重、双向掩码、换代清除旧句柄，以及矩形块和轮廓块与复合组之间的同一步 Enter／Exit。 [首轮失败](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06-initial.log) · [通过日志](../tmp/docs-artifacts/composite-collider-2d/task_18adf617/co-01-06.log)
+- 追加的制作人几何定向检查在排队时取消。正式 Release Editor／Player、CO-07 作者及旧档对照和受影响的独立 Collider、Polygon、Tilemap 回归待 `task_acd90f7f` 合入后交 `task_a8ed49a2`。 [复合碰撞体规格 §5～6](designs/composite-collider-2d.md#5-共用双端固定步验收)
+
 ## 静态网格 LODGroup｜计数夹具与旧档基线（`task_6a27efd2`）
 
 - `75c69eea4` 随 `2e8fc51` 合入。`python -B scripts/generate-static-mesh-lod.py` 退出 0，三档 GLB 及 sidecar 的指纹一致，实有 120／48／12 三角和 360／144／36 索引。LD-01～04 的公式对账为 23 帧、25 个视图样本，覆盖双视口反序、精确阈值、镜像与 Resize。QA 的 `cargo test --locked --offline -q -p me-asset --test static_mesh_lod_fixtures --message-format=short` 退出 0，1 通过、0 失败。 [夹具校验](../tmp/docs-artifacts/static-mesh-lod-group/task_6a27efd2/fixtures.log) · [相机输入](../assets/static-mesh-lod-group/camera-script.json)
@@ -7198,3 +7204,9 @@ cargo test --locked --offline -q -p me-editor --bin me-editor --message-format=s
 - 主干 `7a5dca4` 纳入 `04d7e1c`，在 `crates/me-scene/src/format/prefab_instance_tests.rs` 为 `ScrollbarHandle` 与 `ScrollbarScrollRect` 设置不同的合法目标。保留 `CanvasBindingSlot::ALL` 全量断言，并核对目标句柄、稳定 ID 和两个槽的解析结果。原 `fd2f1e9` 跨包失败记录保留在 `task_5c14ac13` 节。
 - `cargo test -q -p me-scene --message-format=short --lib --test canvas_scrollbar_archive -- prefab_links_roundtrip_copy_and_restore_without_sources prefab_registry_tracks_four_states_and_rename_read_only sb05_ sb08_` 退出 `0`。两条原失败 Prefab 用例、2 条 SB-05 与 4 条 SB-08 均通过。语法与 Git 差异检查退出 `0`。主工作区已保全并复核日志 SHA-256 `a5bb968e9e6c1d442865bf28ba69de62f7aae3195649728723d4810b80df5742`。[定向测试日志](../tmp/docs-artifacts/task_ae36781a/targeted-tests.log)
 - Release 跨包复验与同候选宿主对账仍由 `task_5c14ac13` 和 `task_e7783d35` 分别随各自候选执行。
+
+## 2D 相机堆叠 · 双端 Release 与离屏走查
+
+- `task_4667393c` 的 `e6abe50` 已由 `9de116e` 合入。Windows x64 Release Editor／Player 固定在 `3420f5d`。受管构建 `cargo build --locked --offline --release -p me-editor -p me-player --message-format=json-render-diagnostics`、双端身份检查及 `crew-build -- python -B scripts/verify-camera-stack-2d.py --editor <冻结 Editor> --player <冻结 Player> --output <新目录>` 均退出 0。CS-01～09 通过，7 次作者与保存件回放、30 次输入运行、8 次旧档读取通过。15 对跨端输入终帧最大差为 0 LSB，所补跑的输入和旧档末步与各自普通帧逐通道一致。交换宿主的负例按预期退出 1。CS-06 使用规格中的目标分类替代用例，实际 RT 生产顺序留待接通该路径的候选验证。[双端回执](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_4667393c/release-3420f5d/final-02/acceptance.json) · [原 Base 竞争失败](../tmp/docs-artifacts/producer-cs04-base-l4iumr9z/receipt.json)
+- `task_52947de4` 的 `e829494` 已由 `ade0175` 合入。以 `3420f5d` 叠加 `59c588a` 三处取证文件固定 Release Editor，构建、身份检查、离屏回放及审计均退出 0。实际入口为 `--nographics --verify-camera-stack-2d-inspector <新目录> --cs04-fixture <隔离夹具> --no-gpu-timestamps`。在 880×640／200 px 下，CS-04 的 8 个检查点和 9 条命中均通过，6 张原帧与 Debug 对照最大差 0 LSB。沿用字节等价的旧档夹具和原双端证据。[候选清单](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a/candidate.json) · [回放回执](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_52947de4/release-3420f5d-59c588a/replay-01/acceptance.json)
+- `task_b524c8e1` 的补充探针 `59c588a` 及视觉签收 `c10853d` 已由 `1c9452e` 合入。保留 `194a490` 的重排、Resize、Play／Stop 与双端视觉结论。Release 复核退出 0，断链标签、禁用 Locate 和原因同屏可见。Replace 换绑保留第二行及掩码 `0x2`，只记一笔，撤销恢复 `Missing #102`。获胜者 `#101` 在 Hierarchy 高亮，Inspector 保持 `#105`，事务增量为 0。[Release 视觉核对](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-release-review/release-visual-review.json) · [Debug 原始复跑](../tmp/docs-artifacts/testing-batches/camera-stack-2d/task_b524c8e1/cs04-recheck/replay-02/run.json)

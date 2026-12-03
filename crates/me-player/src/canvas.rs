@@ -127,6 +127,7 @@ impl PlayerCanvas {
                     let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
                     observe(&app.world, RoutedCanvasInput::Pointer(&result));
+                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &result, false);
                     me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &result, false);
                     self.input.pointer(position, result.consumed);
                     match action {
@@ -149,6 +150,7 @@ impl PlayerCanvas {
                     let sample = CanvasWheelSample { pointer_id: MOUSE_POINTER_ID, position, delta, shift, time };
                     let result = app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
                     observe(&app.world, RoutedCanvasInput::Wheel(sample, result));
+                    me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record_wheel(&mut app.world, sample, result);
                     if !result.consumed {
                         let axes = match delta { CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes) => axes };
                         self.input.wheel(Vec2::from_array(axes));
@@ -292,8 +294,9 @@ impl PlayerCanvas {
         report_standard_logs(app);
     }
 
-    fn report_cancels(&self, app: &mut App) {
+    pub(crate) fn report_cancels(&self, app: &mut App) {
         for event in app.world.resource_mut::<CanvasRuntime>().take_pointer_cancels() {
+            me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(&mut app.world, &event, true);
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             self.report_cancel(&app.world, &event);
         }

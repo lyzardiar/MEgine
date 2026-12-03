@@ -4,7 +4,8 @@ mod paths;
 mod zip_layout;
 
 use crate::install::{Install, ROLES};
-use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, SCHEMA_VERSION};
+use me_project::{DirectoryFileId, ENGINE_FILE, EngineManifest, ProjectError, Result, Role, SCHEMA_VERSION, directory_file_id, same_absolute_path};
+use me_project::cache_paths::to_verbatim_fs_path;
 use paths::{Namespace, ensure_parent, lock_chain, read_regular, same_path, validate_path};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, HashSet}, fmt::Display, fs::{self, File, OpenOptions}, io::{self, BufReader, Read, Seek, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}};
@@ -85,7 +86,7 @@ pub struct OpenPackage {
     files: Vec<PayloadFile>,
     directories: BTreeMap<String, ZipEntry>,
     total: u64,
-    extracted_root: Option<PathBuf>,
+    extracted_root: Option<(PathBuf, DirectoryFileId)>,
 }
 
 impl OpenPackage {
@@ -124,8 +125,10 @@ impl OpenPackage {
     pub fn extract(&mut self, root: &Path, cancel: &AtomicBool, mut progress: impl FnMut(u64, u64)) -> Result<String> {
         let stage = "extract";
         cancelled(cancel, stage, &self.path)?;
-        let _root_chain = lock_chain(root, stage)?;
-        let root = root.canonicalize().map_err(|err| failure(PATH_INVALID, stage, root, err))?;
+        let root = to_verbatim_fs_path(root).map_err(|err| failure(PATH_INVALID, stage, root, err))?;
+        let _root_chain = lock_chain(&root, stage)?;
+        // The pinned ordinary directory chain supplies containment without a Windows final-name query.
+        let id = directory_file_id(&root).map_err(|err| failure(PATH_INVALID, stage, &root, err))?;
         let mut existing = fs::read_dir(&root).map_err(|err| failure(PATH_INVALID, stage, &root, err))?;
         if let Some(entry) = existing.next() {
             let path = entry.map_err(|err| failure(PATH_INVALID, stage, &root, err))?.path();
@@ -159,16 +162,17 @@ impl OpenPackage {
         file.rewind().map_err(|err| failure(INTEGRITY, stage, &self.path, err))?;
         let original_size = file.get_ref().metadata().map_err(|err| failure(INTEGRITY, stage, &self.path, err))?.len();
         let hash = stream(file, io::sink(), original_size, cancel, stage, &self.path, |_| {})?;
-        self.extracted_root = Some(root);
+        self.extracted_root = Some((root, id));
         Ok(hash.to_hex().to_string())
     }
 
     pub fn verify_roles(&self, root: &Path, cancel: &AtomicBool) -> Result<()> {
         let stage = "verify roles";
         cancelled(cancel, stage, root)?;
-        let _root_chain = lock_chain(root, stage)?;
-        let absolute = root.canonicalize().map_err(|err| failure(PATH_INVALID, stage, root, err))?;
-        if self.extracted_root.as_ref() != Some(&absolute) {
+        let absolute = to_verbatim_fs_path(root).map_err(|err| failure(PATH_INVALID, stage, root, err))?;
+        let _root_chain = lock_chain(&absolute, stage)?;
+        let id = directory_file_id(&absolute).map_err(|err| failure(PATH_INVALID, stage, &absolute, err))?;
+        if !self.extracted_root.as_ref().is_some_and(|(path, extracted)| same_absolute_path(path, &absolute) && *extracted == id) {
             return Err(failure(INTEGRITY, stage, root, "roles require a staging tree extracted by this package"));
         }
         let mut staged = scan_tree(&absolute, cancel, stage)?;
@@ -186,7 +190,7 @@ impl OpenPackage {
             cancelled(cancel, stage, &executable)?;
             let _parents = lock_chain(executable.parent().expect("role has parent"), stage)?;
             let _file = read_regular(&executable, stage, INTEGRITY)?;
-            install.verify_with_cancel(role, cancel).map_err(|mut err| {
+            install.probe_executable(role, &executable, cancel).map_err(|mut err| {
                 err.message = format!("{stage}: {}", err.message);
                 err
             })?;

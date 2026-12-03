@@ -11,6 +11,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use std::fs;
 
 mod animation;
+mod variant;
 
 const SWATCHES: &str = "assets/Swatches.png";
 const ATLAS: &str = "assets/Swatches.spriteatlas.ron";

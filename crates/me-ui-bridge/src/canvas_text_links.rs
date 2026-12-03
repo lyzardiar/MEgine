@@ -6,8 +6,8 @@ use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive};
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneName, TextLinkClickBinding, UiText, UiTextAlignH, UiTextLinks};
-use me_ui::{CachedLayout, CanvasTextStyle, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments};
-use std::{collections::HashMap, sync::{Arc, LazyLock}};
+use me_ui::{CachedLayout, CanvasTextStyle, CanvasVisibleAtomKind, CanvasVisibleOverflow, CanvasVisibleText, FontKind, LinkHitSegment, ParsedRichText, RichTextDiagnostic, TextAlign, TextRun, UiRect, hit_link, link_hit_segments, rect_layout::{contains_pixel, intersect_rect}};
+use std::{collections::HashMap, ops::Range, sync::{Arc, LazyLock}};
 
 static DEFAULT_LINKS: LazyLock<UiTextLinks> = LazyLock::new(UiTextLinks::default);
 
@@ -43,7 +43,11 @@ pub(crate) struct LinkLayout {
     pub source: String,
     pub parsed: ParsedRichText,
     pub shaped: Arc<CachedLayout>,
+    pub visible: Option<CanvasVisibleText>,
+    geometry: CanvasTextGeometry,
+    linked_ranges: Vec<(Range<usize>, u32)>,
     pub segments: Vec<LinkHitSegment>,
+    control_shields: Vec<UiRect>,
     pub sprites: HashMap<String, SpriteReference>,
     pub inline_boxes: Vec<crate::CanvasInlineSpriteBox>,
     pub thickness: f32,
@@ -78,6 +82,12 @@ impl CanvasRichTextPaint<'_> {
     }
 
     pub(crate) fn glyph_color(self, glyph: &me_ui::RichTextGlyph, color: [f32; 4], alpha: f32) -> [f32; 4] {
+        if self.layout.visible.is_some() {
+            let ranges = &self.layout.linked_ranges;
+            let i = ranges.partition_point(|(range, _)| range.end <= glyph.char_range.start);
+            let Some((_, span)) = ranges.get(i).filter(|(range, _)| range.start <= glyph.char_range.start && glyph.char_range.end <= range.end) else { return color; };
+            return self.tint(*span, self.layout.parsed.link_color_at(glyph.char_range.start).map(|_| color), alpha);
+        }
         let links = self.layout.parsed.links();
         let index = links.partition_point(|span| span.char_range.end <= glyph.char_range.start);
         links.get(index).filter(|span| span.char_range.contains(&glyph.char_range.start))
@@ -95,23 +105,27 @@ impl CanvasRichTextPaint<'_> {
 }
 
 impl CanvasFrame {
-    pub(crate) fn rebuild_text_links(&mut self, world: &World, mut markup: HashMap<Entity, ParsedRichText>) {
+    pub(crate) fn rebuild_text_links(&mut self, world: &World, mut markup: HashMap<Entity, ParsedRichText>, overflow: &HashMap<Entity, CanvasVisibleOverflow>) {
         self.text_links.clear();
-        if markup.is_empty() { return; }
+        if markup.is_empty() && overflow.is_empty() { return; }
         self.text_links = self.with_layout_text(|engine| self.nodes.iter().filter_map(|node| {
             let text = world.get::<UiText>(node.entity)?;
-            let parsed = markup.remove(&node.entity)?;
+            let mode = overflow.get(&node.entity).copied();
+            let parsed = markup.remove(&node.entity).or_else(|| mode.map(|_| ParsedRichText::plain_for_layout(text.text.clone())))?;
             let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
             let geometry = CanvasTextGeometry::for_text(node, rect, true);
-            let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
+            let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect && (mode.is_none() || !geometry.logical));
             let run = TextRun { text: parsed.text(), font_size: text.font_size * if geometry.logical { 1.0 } else { node.target_scale_y },
                 font: FontKind::Sans, color: text.color, rect: geometry.shape, clip: [0.0; 4],
                 align: text_align(text.h_align), ellipsis: false };
-            let shaped = engine.shape_canvas_rich_text(&parsed, run, CanvasTextStyle { layout, fonts: self.font_query(Some(node.entity)) });
+            let style = CanvasTextStyle { layout, fonts: self.font_query(Some(node.entity)) };
+            let visible = mode.map(|mode| engine.shape_canvas_visible_text(Some(&parsed), run, style, mode));
+            let shaped = visible.as_ref().map_or_else(|| engine.shape_canvas_rich_text(&parsed, run, style), CanvasVisibleText::shared_layout);
             let settings = world.get::<UiTextLinks>(node.entity).unwrap_or(&DEFAULT_LINKS);
             let thickness = settings.underline_thickness.clamp(0.5, 8.0);
             let shape_thickness = thickness * if geometry.logical { 1.0 } else { node.target_scale_y };
-            let mut segments = link_hit_segments(&parsed, &shaped.canvas_geometry(run, layout), shape_thickness);
+            let mut segments = visible.as_ref().map_or_else(|| link_hit_segments(&parsed, &shaped.canvas_geometry(run, layout), shape_thickness),
+                |snapshot| snapshot.link_segments(shape_thickness));
             for segment in &mut segments {
                 let rect = segment.rect;
                 let start = geometry.to_paint(rect);
@@ -119,8 +133,16 @@ impl CanvasFrame {
                 segment.rect = UiRect { width: end.x - start.x, height: end.y - start.y, ..start };
                 segment.underline_y = geometry.to_paint(UiRect { y: segment.underline_y, ..Default::default() }).y;
             }
+            let control_shields = visible.as_ref().map_or_else(Vec::new, |snapshot| {
+                segments.retain(|segment| self.text_paint_rect_visible(node, segment.rect));
+                overflow_control_shields(snapshot, geometry, &segments)
+            });
+            let linked_ranges = visible.as_ref().map_or_else(Vec::new, visible_link_ranges);
             let mut sprites = HashMap::new();
             let inline_boxes = shaped.canvas_inline_sprites(&parsed, run, layout).into_iter().filter_map(|item| {
+                if visible.is_some() && !intersect_rect(item.rect, geometry.shape).is_some_and(|rect| self.text_paint_rect_visible(node, geometry.to_paint(rect))) {
+                    return None;
+                }
                 if !sprites.contains_key(item.key) {
                     let binding = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).find(|binding| binding.key == item.key)?;
                     sprites.insert(binding.key.clone(), binding.sprite_reference());
@@ -129,8 +151,30 @@ impl CanvasFrame {
                     line_index: item.line_index, rect: geometry.to_paint(item.rect) })
             }).collect();
             let accepts_raycast = text.raycast_target || world.get::<UiTextLinks>(node.entity).is_some();
-            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, segments, sprites, inline_boxes, thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
+            Some((node.entity, LinkLayout { source: text.text.clone(), parsed, shaped, visible, geometry, linked_ranges, segments, control_shields, sprites, inline_boxes,
+                thickness: shape_thickness * geometry.scale[1], accepts_raycast }))
         }).collect());
+    }
+
+    /// Production snapshot in the same top-down coordinates used to shape the text.
+    pub fn text_overflow(&self, entity: Entity) -> Option<&CanvasVisibleText> {
+        self.text_links.get(&entity)?.visible.as_ref()
+    }
+
+    pub(crate) fn text_label_visible(&self, entity: Entity) -> bool {
+        let Some((layout, visible)) = self.text_links.get(&entity).and_then(|layout| Some((layout, layout.visible.as_ref()?))) else {
+            return self.clipped_screen_rect(entity).is_some();
+        };
+        let Some(node) = self.node(entity) else { return false; };
+        let shape_visible = |rect| intersect_rect(rect, visible.text_rect()).is_some_and(|rect| self.text_paint_rect_visible(node, layout.geometry.to_paint(rect)));
+        !layout.inline_boxes.is_empty() || visible.lines().iter().any(|line| {
+            line.marker.is_some_and(shape_visible) || line.atoms.iter().any(|atom| atom.kind == CanvasVisibleAtomKind::Text
+                && layout.parsed.text()[atom.source_bytes.clone()].chars().any(|ch| !ch.is_whitespace()) && shape_visible(atom.rect))
+        })
+    }
+
+    fn text_paint_rect_visible(&self, node: &crate::CanvasNode, rect: UiRect) -> bool {
+        self.clipped_paint_rect(node, rect).is_some_and(|window| self.mask_has_paint_pixel(node, window, rect))
     }
 
     pub fn text_link_segments(&self, entity: Entity) -> &[LinkHitSegment] {
@@ -165,8 +209,14 @@ impl CanvasFrame {
         Some(LinkTarget { receiver: CanvasReceiver { entity, canvas: node.canvas }, span_index })
     }
 
-    pub(crate) fn text_link_raycast_candidate(&self, entity: Entity) -> bool {
-        self.text_links.get(&entity).is_some_and(|layout| layout.accepts_raycast && !layout.segments.is_empty())
+    pub(crate) fn text_raycast_candidate(&self, entity: Entity) -> bool {
+        self.text_links.get(&entity).is_some_and(|layout| layout.accepts_raycast && !(layout.segments.is_empty() && layout.control_shields.is_empty()))
+    }
+
+    pub(crate) fn text_blocks_control_fallback(&self, entity: Entity, point: CanvasLocalPoint) -> bool {
+        let Some(layout) = self.text_links.get(&entity).filter(|layout| layout.accepts_raycast && !layout.control_shields.is_empty()) else { return false };
+        let point = if self.node(entity).is_some_and(|node| node.legacy) { point.target } else { [point.local[0], -point.local[1]] };
+        layout.control_shields.iter().any(|&rect| contains_pixel(rect, point)) && hit_link(&layout.segments, point).is_none()
     }
 
     pub(crate) fn link_at(&self, position: [f32; 2]) -> Option<LinkTarget> {
@@ -187,6 +237,35 @@ impl CanvasFrame {
         let enabled = settings.interactable && self.group_accepts_pointer(entity);
         Some(CanvasRichTextPaint { layout, settings, hovered, pressed, enabled })
     }
+}
+
+fn overflow_control_shields(visible: &CanvasVisibleText, geometry: CanvasTextGeometry, segments: &[LinkHitSegment]) -> Vec<UiRect> {
+    let mut shields: Vec<_> = visible.lines().iter().filter_map(|line| intersect_rect(line.marker?, visible.text_rect()))
+        .map(|rect| geometry.to_paint(rect)).collect();
+    let mut previous_right_edges = HashMap::new();
+    // Visible fragments arrive in visual order. Only a split of the same link on the same line defines a gap.
+    for segment in segments {
+        let rect = segment.rect;
+        if let Some(left) = previous_right_edges.insert((segment.line_index, segment.span_index), rect.x + rect.width) && left < rect.x {
+            shields.push(UiRect { x: left, width: rect.x - left, ..rect });
+        }
+    }
+    shields
+}
+
+fn visible_link_ranges(visible: &CanvasVisibleText) -> Vec<(Range<usize>, u32)> {
+    let mut ranges: Vec<_> = visible.lines().iter().flat_map(|line| &line.atoms).filter_map(|atom| {
+        let span = atom.link_span?;
+        intersect_rect(atom.rect, visible.text_rect())?;
+        Some((atom.source_scalars.clone(), span))
+    }).collect();
+    ranges.sort_unstable_by_key(|(range, _)| range.start);
+    let mut joined: Vec<(Range<usize>, u32)> = Vec::new();
+    for (range, span) in ranges {
+        if let Some((last, previous)) = joined.last_mut() && *previous == span && last.end == range.start { last.end = range.end; }
+        else { joined.push((range, span)); }
+    }
+    joined
 }
 
 pub(crate) fn text_align(align: UiTextAlignH) -> TextAlign {
@@ -236,8 +315,10 @@ impl LinkPointer {
                 parsed.links().get(press.target.span_index as usize).is_none_or(|span| span.link_id != press.link_id)
             }) { LinkMutated }
             else if modal { ModalOccluded }
+            else if let Some(layout) = frame.text_links.get(&entity).filter(|layout| layout.visible.is_some())
+                && !layout.segments.iter().any(|segment| segment.span_index == press.target.span_index) { ClippedOrMovedOut }
             else if frame.clipped_screen_rect(entity).is_none() { ClippedOrMovedOut }
-            else if !frame.screen.as_ref().is_some_and(|plan| plan.stacked) && press.was_over && hit != Some(press.target) {
+            else if (frame.text_overflow(entity).is_some() || !frame.screen.as_ref().is_some_and(|plan| plan.stacked)) && press.was_over && hit != Some(press.target) {
                 if position.and_then(|position| frame.window_to_local(entity, position)).and_then(|point| frame.raycast_text_link(entity, point)) == Some(press.target) {
                     ModalOccluded
                 } else { ClippedOrMovedOut }

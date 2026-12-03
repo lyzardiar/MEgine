@@ -67,6 +67,7 @@ impl CanvasVisibleText {
     /// Backing glyphs and inline items for the existing shaped Canvas emitters.
     /// Use the same run geometry and parsed value, and apply `text_rect` as a clip.
     pub fn layout(&self) -> &CachedLayout { &self.layout }
+    pub fn shared_layout(&self) -> Arc<CachedLayout> { self.layout.clone() }
     pub fn text_rect(&self) -> UiRect { self.rect }
     pub fn lines(&self) -> &[CanvasVisibleLine] { &self.lines }
     /// Unwrapped preferred width and height under the original wrap budget.

@@ -410,6 +410,7 @@ pub fn copy_prefab_field(instance: &mut EntityRecord, source: &EntityRecord, sou
     let translation = instance.translation;
     let anchor = instance.rect_transform.map(|rect| rect.anchored_position);
     write_field(instance, field, value.as_ref(), false)?;
+    if field.as_str() == "ui_text" { instance.ui_text_overflow = crate::UiTextOverflow::canonical(source.ui_text_overflow); }
     if root && field.as_str() == "transform" { instance.translation = translation; }
     if root && field.as_str() == "rect_transform" && let Some(rect) = &mut instance.rect_transform {
         rect.anchored_position = anchor.unwrap_or([0.0; 2]);

@@ -70,7 +70,8 @@ impl SpritePayload {
     pub(crate) fn stage_assets(&self, project: &Path, output: &Path, summary: &CookSummary) -> Result<BTreeMap<String, String>, String> {
         let mut keys = self.authored.keys.clone();
         keys.extend(summary.tile_dependencies.iter().map(|dep| dep.sprite));
-        keys.extend(summary.rule_tile_dependencies.iter().map(|dep| dep.sprite));
+        keys.extend(summary.rule_tile_dependencies.iter().filter(|dep| summary.tile_payload.contains(&dep.tile_path)).map(|dep| dep.sprite));
+        keys.extend(summary.rule_tile_variant_dependencies.iter().flat_map(|variant| variant.sprites.iter().map(|dep| dep.sprite)));
         let mut sources = summary.tile_payload.clone();
         sources.extend(self.authored.motions.iter().cloned());
         let mut normal_keys = BTreeSet::new();
@@ -122,8 +123,8 @@ impl SpritePayload {
 
 fn stage_catalog(input: &Path, output: &Path, catalog: &SpriteAtlasCatalog, atlases: &BTreeSet<AssetGuid>) -> Result<(), String> {
     let target = SpriteAtlasCatalog::index_path(output);
-    if atlases.is_empty() && !target.is_file() { return Ok(()); }
-    let mut published = if input.is_file() {
+    if atlases.is_empty() && !input.is_file() && !target.is_file() { return Ok(()); }
+    let mut published = if !atlases.is_empty() && input.is_file() {
         let text = std::fs::read_to_string(&input).map_err(|error| format!("{}: {error}", input.display()))?;
         ron::from_str::<PublishedCatalog>(&text).map_err(|error| format!("{}: {error}", input.display()))?
     } else {

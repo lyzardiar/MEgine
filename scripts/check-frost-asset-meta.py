@@ -3,13 +3,14 @@
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'prefab': 'Prefab', 'font': 'Font'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'prefab': 'Prefab', 'font': 'Font'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -30,6 +31,8 @@ def asset_kind(relative):
             return 'sprite-rig'
         if name.endswith('.ruletile.ron'):
             return 'rule-tile'
+        if name.endswith('.ruletilevariant.ron'):
+            return 'rule-tile-variant'
         if name.endswith('.tile.ron'):
             return 'tile'
         if name.endswith('.prefab.ron'):
@@ -99,6 +102,10 @@ def check(root, write=False):
                         validate_metadata(raw)
                     elif not raw.strip():
                         raise ValueError(f'empty {native_type} sidecar')
+                    elif native_type == 'RuleTileVariant':
+                        importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
+                        if not importer or importer[1] != native_type:
+                            raise ValueError(f'expected {native_type} sidecar importer')
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                     report['errors'].append(dict(path=relative, error=str(error)))
         finally:
