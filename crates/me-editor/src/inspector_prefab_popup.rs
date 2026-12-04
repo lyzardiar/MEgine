@@ -12,6 +12,7 @@ use me_ui::{Align, FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 
 const POPUP: &str = "PrefabOverridesPopup";
+const NESTED_REVERT_SCOPE: &str = "Clears current scene instance overrides";
 
 pub(super) fn item_id(app: &App, entity: Entity, key: &str) -> String {
     format!("PrefabOvrItem_{}_{key}", stable_id(app, entity))
@@ -45,8 +46,11 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
         OpenMenu::PrefabOverrides => return differences(tree, root, app, state, &node, win),
         OpenMenu::PrefabRevertAll => {
             let Some(rect) = find_rect(tree, "PrefabRevertMenuBtn") else { return; };
+            let (label, detail) = if super::has_nested_source(app, &node) {
+                ("Revert All to P's Effective Values + Reset Outer Root Name & Origin", NESTED_REVERT_SCOPE)
+            } else { ("Revert All + Reset Root Name & Origin", "") };
             ([rect.x, rect.y, rect.width, rect.height],
-                vec![item_ex("PrefabRevertWithOriginItem", Some(ic::ROTATE_CCW), "Revert All + Reset Root Name & Origin", "", can_revert, false)])
+                vec![item_ex("PrefabRevertWithOriginItem", Some(ic::ROTATE_CCW), label, detail, can_revert, false)])
         }
         OpenMenu::PrefabFieldContext => {
             let [x, y] = state.prefab_ui.anchor;
@@ -110,7 +114,11 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     *state.prefab_ui.apply.actions.borrow_mut() = [(reason.is_none(), apply::ALL), (locate_base, "PrefabPopupSelectBaseBtn")]
         .into_iter().filter_map(|(enabled, id)| enabled.then_some(id)).collect();
     let reason_lines = reason.map(|reason| confirm::wrap(reason, width - 12.0)).unwrap_or_default();
-    let fixed = 66.0 + if placement.is_some() { 19.0 } else { 0.0 } + if locate_base { 26.0 } else { 0.0 } + 19.0 * reason_lines.len() as f32;
+    let nested_revert = super::resolved(link) && super::has_nested_source(app, link);
+    let revert_lines = if nested_revert {
+        confirm::wrap(&format!("Restores P's effective values. {NESTED_REVERT_SCOPE}."), width - 12.0)
+    } else { Vec::new() };
+    let fixed = 66.0 + if placement.is_some() { 19.0 } else { 0.0 } + if locate_base { 26.0 } else { 0.0 } + 19.0 * (reason_lines.len() + revert_lines.len()) as f32;
     let room = max_height - fixed;
     let capacity = |start: usize| {
         let mut previous = None;
@@ -187,10 +195,13 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         tree.add_child(card, scrollbar);
     }
     if let Some(placement) = placement { note(tree, card, "PrefabOvrPlacementNote", &format!("Root Placement {placement} preserved")); }
+    for (index, line) in revert_lines.iter().enumerate() {
+        confirm::text(tree, card, &format!("PrefabOverridesPopup::revert_scope{index}"), line, pk::MUTED, width - 12.0);
+    }
     let footer = kit::row(tree, "PrefabOverridesPopup::footer", 24.0, 6.0, [0.0; 2]);
     tree.add_child(card, footer);
     let size = [((width - 18.0) * 0.5).min(86.0), 20.0];
-    button(tree, state, footer, "PrefabPopupRevertAllBtn", "Revert All", None, size, revertible(state, link), false);
+    button(tree, state, footer, "PrefabPopupRevertAllBtn", if nested_revert { "Revert All to P" } else { "Revert All" }, None, size, revertible(state, link), false);
     button(tree, state, footer, apply::ALL, "Apply All…", None, size, reason.is_none(), false);
     if locate_base {
         button(tree, state, card, "PrefabPopupSelectBaseBtn", "Select Base", Some(ic::LINK), [width - 10.0, 24.0], true, false);
