@@ -1,7 +1,7 @@
 //! Production particle extraction and per-view draw packets.
 
 mod sprites;
-pub use sprites::preflight_particle_sprites;
+pub use sprites::{preflight_particle_sprites, warm_particle_sprites};
 pub(crate) use sprites::ParticleSpriteWarnings;
 
 use self::sprites::{ParticleSprites, SpriteFrameResolver};

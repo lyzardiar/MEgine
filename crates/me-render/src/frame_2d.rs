@@ -103,6 +103,7 @@ pub(crate) struct Frame2d {
     pub(crate) sprite_debug_revision: u64,
     pub(crate) sprite_debug_lease: std::sync::Arc<()>,
     pub(crate) retired_sprite_slots: Vec<u16>,
+    pub(crate) scene_sprite_warmup: Option<crate::sprite_assets::scene_warmup::Warmup>,
     pub(crate) particle_sprite_warnings: crate::particle_2d_frame::ParticleSpriteWarnings,
     standalone_slots: HashMap<AssetGuid, u16>,
     world_quads: Vec<OrderedQuad>,

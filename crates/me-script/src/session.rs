@@ -20,6 +20,7 @@ const MAX_BUFFERED_LOGS: usize = 8192;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScriptSessionMode { Editor, Player }
 
+#[derive(Clone)]
 pub struct ScriptSessionOptions {
     pub project_root: PathBuf,
     pub script_entry: Option<String>,
@@ -125,16 +126,33 @@ fn preflight_with(world: &mut World, options: &ScriptSessionOptions, loader: &dy
 /// Create the Play VM and execute initial Awake/Enable before Canvas enters Play.
 /// The project host supplies the validated root and its resolved optional entry.
 pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> Result<(), ScriptSessionStartError> {
+    prepare_play_session(world, options, false)?.install(world)
+}
+
+pub struct PreparedPlaySession {
+    options: ScriptSessionOptions,
+    loader: Arc<dyn ScriptSourceLoader>,
+    mapper: Option<Rc<dyn StackFrameMapper>>,
+    host: ScriptHost,
+}
+
+pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, strict: bool) -> Result<PreparedPlaySession, ScriptSessionStartError> {
     let loader = options.source_loader()?;
-    if options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
+    if strict || options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
     let mapper = options.stack_mapper.clone().or_else(|| Some(Rc::new(loader.clone())));
     let mut next = ScriptHost::new()?;
     #[cfg(target_arch = "wasm32")]
     next.vm.attach_modules(world, loader.as_ref(), options.script_entry.as_deref())?;
     #[cfg(not(target_arch = "wasm32"))]
     if options.mode == ScriptSessionMode::Editor {
-        if let Some(hook) = options.debug_hook { next.vm.enable_debugger(hook, mapper.clone())?; }
+        if let Some(hook) = options.debug_hook.clone() { next.vm.enable_debugger(hook, mapper.clone())?; }
     }
+    Ok(PreparedPlaySession { options, loader, mapper, host: next })
+}
+
+impl PreparedPlaySession {
+pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
+    let Self { options, loader, mapper, host: mut next } = self;
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
         next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
@@ -178,6 +196,7 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
     }
     world.insert_non_send(next);
     Ok(())
+}
 }
 
 /// Run reverse-order teardown, destroy the VM and retain pending logs for the host to drain.

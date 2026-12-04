@@ -5,13 +5,13 @@ use me_scene::SceneName;
 use me_vfx::ParticleSystem2D;
 use std::fmt::Write;
 
-pub(super) fn preflight(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path) -> Result<(), String> {
-    let mut emitters: Vec<_> = app.world.query::<(Entity, &ParticleSystem2D)>().iter(&app.world).collect();
-    emitters.sort_unstable_by_key(|(entity, _)| (me_scene::scene_record_id(&app.world, *entity).unwrap_or(entity.to_bits()), entity.to_bits()));
+pub(super) fn preflight(world: &mut me_ecs::World, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path) -> Result<(), String> {
+    let mut emitters: Vec<_> = world.query::<(Entity, &ParticleSystem2D)>().iter(world).collect();
+    emitters.sort_unstable_by_key(|(entity, _)| (me_scene::scene_record_id(world, *entity).unwrap_or(entity.to_bits()), entity.to_bits()));
     preflight_particle_sprites(renderer, assets, project, emitters).map_err(|error| {
         if let Some(index) = error.frame_index {
-            let name = app.world.get::<SceneName>(error.entity).map(|name| name.0.as_str()).unwrap_or_default();
-            let record = me_scene::scene_record_id(&app.world, error.entity);
+            let name = world.get::<SceneName>(error.entity).map(|name| name.0.as_str()).unwrap_or_default();
+            let record = me_scene::scene_record_id(world, error.entity);
             return format!("Particle Flipbook preflight failed for {name:?} (scene ID {record:?}, slot {index}): {error}");
         }
         error.to_string()

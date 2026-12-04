@@ -9,6 +9,7 @@ me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
 me-platform.workspace = true
+me-project.workspace = true
 bevy_ecs  = { workspace = true }
 blake3    = { workspace = true }
 bytemuck  = { workspace = true }
