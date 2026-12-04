@@ -144,6 +144,7 @@ impl Presentation {
         }
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, assets, project, None);
         CanvasMaskAssets::sync(&mut app.world, renderer, assets, project);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, assets, project, None);
         particles::preflight(app, renderer, assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(renderer, assets, normal_keys); }
         if !app.world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(&mut app.world, animations); }
@@ -158,6 +159,7 @@ impl Presentation {
         self.sprite_masks = SpriteMaskAssets::default();
         app.world.remove_resource::<CanvasInlineSpriteAssets>();
         app.world.remove_resource::<CanvasMaskAssets>();
+        app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
         self.sprites = Self::load_scene_assets(app, &mut self.renderer, &mut self.assets, &self.project, false)?;
         self.scene_revision = revision;
         Ok(true)
@@ -264,9 +266,11 @@ impl Presentation {
     }
 
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
-        // Inline republishing changes paint only. The return value requests a mask layout rebuild.
+        // Inline and state Sprites change paint only. The return value requests a mask layout rebuild.
         CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
-        CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
+        let masks_changed = CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
+        masks_changed
     }
 
     pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }
