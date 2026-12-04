@@ -81,7 +81,7 @@ def fixture(project, mode, variant):
                                            f'(filter_mode:Nearest,srgb:true,mode:Multiple,next_slice_id:17,slices:[{slices}]))')
     entries = ", ".join(f'Sprite(guid:{GUID},path:"{SPRITES}",slice_id:{i})' for i in range(1, 17))
     padding = 5 if variant == "repack" else 2
-    (assets / "States.spriteatlas.ron").write_text(f"(schema_version:1,max_page_size:128,padding_px:{padding},entries:[{entries}])")
+    (assets / "States.spriteatlas.ron").write_text(f"(schema_version:1,max_page_size:2048,padding_px:{padding},entries:[{entries}])")
     meta(assets / "States.spriteatlas.ron", "SpriteAtlas")
     modes = {"overlay": "ScreenSpaceOverlay", "camera": "ScreenSpaceCamera", "world": "WorldSpace"}
     root_rect = ("rect_transform: Some((anchor_min:(0.5,0.5),anchor_max:(0.5,0.5),pivot:(0.5,0.5),size_delta:(320,180)))"
@@ -431,7 +431,9 @@ def main():
                 refs = [next(row["resolved"] for row in report["cases"][label]["steps"][0]["hosts"][host]["controls"]
                              if row["owner"] == "Button") for label in ("matrix", "repack")]
                 original, repacked = refs
-                if original["guid"] != repacked["guid"] or original["slice"] != repacked["slice"] or +                   original["atlas"]["guid"] != repacked["atlas"]["guid"] or +                   original["atlas"]["generation"] == repacked["atlas"]["generation"] or original["uv"] == repacked["uv"]:
+                if (original["guid"] != repacked["guid"] or original["slice"] != repacked["slice"]
+                        or original["atlas"]["guid"] != repacked["atlas"]["guid"]
+                        or original["atlas"]["generation"] == repacked["atlas"]["generation"] or original["uv"] == repacked["uv"]):
                     report["cases"]["repack"]["failures"].append(f"{host}: repack did not move the original logical slice")
         except (IndexError, KeyError, StopIteration, TypeError):
             report["cases"]["repack"]["failures"].append("missing paired atlas evidence")
