@@ -50,7 +50,7 @@ impl EditorInputActions {
         let evaluator = app.world.get_resource::<me_script::ScriptActionState>().map(me_script::ScriptActionState::evaluator);
         panel.set_runtime(evaluator.map(|eval| eval.bindings()), evaluator.is_some());
         if let Some(evaluator) = evaluator {
-            let ids = evaluator.bindings().effective().maps.iter().flat_map(|map| map.actions.iter().map(|action| format!("{}/{}", map.name, action.name)));
+            let ids = evaluator.bindings().effective().maps.iter().flat_map(|map| map.actions.iter().map(move |action| format!("{}/{}", map.name, action.name)));
             panel.set_runtime_phases(ids.filter_map(|id| evaluator.state(&id).map(|phase| (id, phase))));
         }
     }
