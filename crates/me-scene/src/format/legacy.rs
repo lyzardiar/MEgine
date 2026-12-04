@@ -118,9 +118,9 @@ pub(super) use v50::encode_v50_for_test;
 mod v51;
 pub(super) use v51::decode_bin_v51;
 #[cfg(test)]
-pub(super) use v51::encode_v51_audio_for_test;
-#[cfg(test)]
 pub(super) use v51::encode_v51_for_test;
+#[cfg(test)]
+pub(super) use v51::encode_v51_audio_for_test;
 mod v52;
 pub(super) use v52::decode_bin_v52;
 mod v53;
@@ -129,8 +129,6 @@ mod v54;
 pub(super) use v54::decode_bin_v54;
 mod v55;
 pub(super) use v55::decode_bin_v55;
-mod v52_audio;
-pub(super) use v52_audio::decode_bin_v52_audio;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]
