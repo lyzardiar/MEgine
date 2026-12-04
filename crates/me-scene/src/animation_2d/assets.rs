@@ -2,7 +2,7 @@
 
 use super::{AnimationDriver2D, AnimationPlayer2D};
 use bevy_ecs::prelude::*;
-use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::AnimatorController};
+use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::{AnimatorController, AnimatorStateNode, BlendTree1D}};
 use me_asset::{AnimationAssetIndex, ImporterKind};
 use me_base::AssetGuid;
 use me_platform::Vfs;
@@ -40,6 +40,7 @@ pub struct AnimationAssets2D {
     controllers: Motions<AnimatorController>,
     sprite_references: BTreeSet<SpriteReference>,
     sprite_faults: SpriteFaults2D,
+    tree_sprite_origins: BTreeMap<SpriteReference, String>,
 }
 
 pub type SpriteFaults2D = BTreeMap<SpriteReference, String>;
@@ -85,6 +86,7 @@ impl AnimationAssets2D {
                 }
             }
         }
+        assets.collect_tree_sprite_origins();
         Ok(assets)
     }
 
@@ -139,13 +141,61 @@ impl AnimationAssets2D {
 
     pub fn sprite_faults(&self) -> &SpriteFaults2D { &self.sprite_faults }
 
+    fn collect_tree_sprite_origins(&mut self) {
+        for (&guid, controller) in &self.controllers.by_guid {
+            let Ok(controller) = controller else { continue };
+            for state in reachable_states(controller) {
+                let Some(tree) = &state.blend_tree_1d else { continue };
+                let children = tree.children.iter().enumerate().map(|(row, child)| (Some(row), &child.clip));
+                for (row, clip) in children.chain(state.motion_2d.iter().map(|clip| (None, clip))) {
+                    let Ok(loaded) = self.clips.get(clip.guid, &clip.path) else { continue };
+                    for frame in loaded.sprite_frames().map(sprite_reference_2d) {
+                        self.tree_sprite_origins.entry(frame).or_insert_with(|| tree_clip_origin(guid, controller, state, row, clip));
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn sprite_preflight_error(&self, reference: &SpriteReference, error: impl std::fmt::Display) -> String {
+        let detail = format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
+        match self.tree_sprite_origins.get(reference) {
+            Some(origin) => format!("{origin}: {detail}"),
+            None => detail,
+        }
+    }
+
     /// Packaged Player startup requires all referenced motion data to be usable.
     pub fn validate_packaged_motions(&self) -> Result<(), String> {
         fn first_error<T>(motions: &Motions<T>) -> Option<&String> {
             motions.reference_errors.values().flat_map(BTreeMap::values).next()
                 .or_else(|| motions.by_guid.values().find_map(|motion| motion.as_ref().err()))
         }
+        for (&guid, controller) in &self.controllers.by_guid {
+            if let Ok(controller) = controller { self.validate_controller_blend_trees(guid, controller)?; }
+        }
         first_error(&self.clips).or_else(|| first_error(&self.controllers)).map_or(Ok(()), |error| Err(error.clone()))
+    }
+
+    pub fn validate_controller_blend_trees(&self, guid: AssetGuid, controller: &AnimatorController) -> Result<(), String> {
+        for state in reachable_states(controller) {
+            let Some(tree) = &state.blend_tree_1d else { continue; };
+            self.blend_tree_default(guid, controller, state, tree)?;
+            if let Some(fallback) = &state.motion_2d {
+                self.clip(fallback).map_err(|error| format!("Animator {guid} ({:?}) state {:?} motion_2d {} ({}): {error}",
+                    controller.controller_name, state.name, fallback.guid, fallback.path))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn blend_tree_default(&self, guid: AssetGuid, controller: &AnimatorController, state: &AnimatorStateNode, tree: &BlendTree1D) -> Result<f32, String> {
+        let context = |detail| format!("Animator {guid} ({:?}) state {:?} blend_tree_1d: {detail}", controller.controller_name, state.name);
+        let default = tree.validate(&controller.parameters).map_err(|error| context(error.to_string()))?;
+        for (row, child) in tree.children.iter().enumerate() {
+            self.clip(&child.clip).map_err(|error| context(format!("children[{row}].clip {} ({}): {error}", child.clip.guid, child.clip.path)))?;
+        }
+        Ok(default)
     }
 
     /// Refresh source validation at the host's asset generation boundary. Motion data stays frozen.
@@ -158,9 +208,14 @@ impl AnimationAssets2D {
     pub fn preflight_sprites(&self, sprites: &mut SpriteAssets, renderer: &mut SceneRenderer) -> Result<Vec<(SpriteReference, LoadedSprite)>, String> {
         self.sprite_references.iter().map(|reference| {
             sprites.resolve(renderer, reference).map(|loaded| (reference.clone(), loaded))
-                .map_err(|error| format!("2D animation {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path))
+                .map_err(|error| self.sprite_preflight_error(reference, error))
         }).collect()
     }
+}
+
+fn tree_clip_origin(guid: AssetGuid, controller: &AnimatorController, state: &AnimatorStateNode, row: Option<usize>, clip: &ClipRef) -> String {
+    let field = row.map_or_else(|| "motion_2d fallback".to_owned(), |row| format!("blend_tree_1d.children[{row}].clip"));
+    format!("Animator {guid} ({:?}) state {:?} {field} {} ({})", controller.controller_name, state.name, clip.guid, clip.path)
 }
 
 pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: impl IntoIterator<Item = SpriteReference>) -> SpriteFaults2D {
@@ -170,16 +225,22 @@ pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: imp
 /// Enumerate clip references reachable from the default state by ordinary or Any State links.
 /// Path hints stay attached to each reference so build and runtime resolve the same inputs.
 pub fn reachable_clips(controller: &AnimatorController) -> Vec<ClipRef> {
+    reachable_states(controller).into_iter().flat_map(|state| {
+        state.motion_2d.iter().chain(state.blend_tree_1d.iter().flat_map(|tree| tree.children.iter().map(|child| &child.clip)))
+    }).cloned().collect()
+}
+
+fn reachable_states(controller: &AnimatorController) -> Vec<&AnimatorStateNode> {
     let mut stack = vec![controller.default_state.as_str()];
     let mut reached = BTreeSet::new();
-    let mut clips = Vec::new();
+    let mut states = Vec::new();
     while let Some(name) = stack.pop() {
         if !reached.insert(name) { continue; }
         let Some(state) = controller.states.iter().find(|state| state.name == name) else { continue };
-        if let Some(clip) = &state.motion_2d { clips.push(clip.clone()); }
+        states.push(state);
         stack.extend(controller.transitions.iter().filter(|link| link.from_state == name || link.from_state == "Any State").map(|link| link.to_state.as_str()));
     }
-    clips
+    states
 }
 
 #[cfg(test)]

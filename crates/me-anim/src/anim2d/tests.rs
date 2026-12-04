@@ -488,6 +488,7 @@ fn legacy_ron_controller_retains_motion_and_trigger_crossfade() {
     let serialized = ron::to_string(&graph).unwrap();
     assert!(!serialized.contains("motion_2d"));
     assert!(!serialized.contains("blend_2d"));
+    assert!(!serialized.contains("blend_tree_1d"));
     let mut graph: AnimatorController = ron::from_str(&serialized).unwrap();
     assert_eq!(graph.states[0].motion, "idle.anim");
     assert_eq!(graph.transitions[0].duration, 0.5);

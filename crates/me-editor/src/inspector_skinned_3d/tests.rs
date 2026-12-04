@@ -157,7 +157,7 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     state.undo(&mut app).unwrap();
 
     let mut controller = AnimatorController::default();
-    controller.states = vec![AnimatorStateNode { name: "Idle".into(), motion: String::new(), motion_2d: None, speed: 1.0, looping: true, duration: 1.0, position: [0.0; 2], bob_amp: 12.0, spin_deg: 90.0 }];
+    controller.states = vec![AnimatorStateNode { name: "Idle".into(), motion: String::new(), motion_2d: None, blend_tree_1d: None, speed: 1.0, looping: true, duration: 1.0, position: [0.0; 2], bob_amp: 12.0, spin_deg: 90.0 }];
     controller.default_state = "Idle".into();
     controller.current_state = "Idle".into();
     app.world.entity_mut(entity).insert(controller);

@@ -9,6 +9,8 @@ from pathlib import Path
 
 spec=importlib.util.spec_from_file_location('reconcile',Path(__file__).with_name('verify-animator-blend-tree-1d.py'))
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+normalizer_spec=importlib.util.spec_from_file_location('normalize',Path(__file__).with_name('normalize-animator-blend-tree-1d.py'))
+normalizer=importlib.util.module_from_spec(normalizer_spec); normalizer_spec.loader.exec_module(normalizer)
 
 IDENTITIES={'clips':dict(A='a',B='b',C='c',D='d',C_missing='m'), 'frame_guid':'atlas', 'events':{name:dict(slot=1,parameter=None) for name in ('A0','A2','A8','B0','B2','B4','C0','C4','C6','D0','D1')}}
 
@@ -32,6 +34,25 @@ def fixture():
     return result
 
 class Tests(unittest.TestCase):
+    def test_normalizer_reads_frozen_writes(self):
+        def canvas(x, opacity, slice_id, guid):
+            return [dict(slot=2,property=prop,value=value) for prop,value in (
+                ('AnchoredPosition',[x,0]), ('ImageOpacity',opacity), ('ImageFrame',dict(slice=slice_id,guid=guid)))]
+
+        output = canvas(70.24, 463/600, 4, 'output') + [
+            dict(slot=1,property='SpriteOpacity',value=463/600),
+            dict(slot=1,property='SpriteFrame',value=dict(slice=4,guid='output'))]
+        transition = dict(active=dict(source_is_frozen=True), started=1, completed=None,
+                          weight=4/15, frozen_channels=canvas(77.6, 33/40, 4, 'frozen'))
+        raw = dict(transition=transition, channels=output, children=[], parameter_input=3, parameter_effective=3)
+        row = normalizer.normalize_row(raw)
+        self.assertEqual(row['transition']['frozen_source'], dict(x=77.6,opacity=33/40,slice=4,frame_guid='frozen'))
+        self.assertEqual(row['channels']['canvas']['frame_guid'], 'output')
+        self.assertEqual(row['raw_channels'], output)
+        transition['frozen_channels'] = None
+        with self.assertRaises(ValueError):
+            normalizer.normalize_row(raw)
+
     def test_truth(self):
         data=fixture()
         for case,rows in data.items():

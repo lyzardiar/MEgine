@@ -1,0 +1,64 @@
+use me_anim::{anim2d::AnimatorBlendFrame2D, controller::AnimatorParamValue};
+use me_base::AssetGuid;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimatorFixedFrame2D {
+    pub state: String,
+    pub state_time: f64,
+    pub normalized_time: f32,
+    pub trees: Vec<BlendTreeFrame2D>,
+    pub transition: AnimatorTransitionFrame2D,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AnimatorTransitionFrame2D {
+    pub active: Option<AnimatorBlendFrame2D>,
+    pub interrupted: Option<AnimatorBlendFrame2D>,
+    pub started: Option<usize>,
+    pub completed: Option<usize>,
+}
+
+impl AnimatorTransitionFrame2D {
+    /// An edge completing this step has full target weight, including hard cuts.
+    pub fn weight(&self) -> Option<f64> {
+        self.completed.map(|_| 1.0).or_else(|| self.active.map(|blend| blend.weight))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlendTreeRole2D { Source, Target }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendTreeFrame2D {
+    pub role: BlendTreeRole2D,
+    pub state: String,
+    pub state_time: f64,
+    pub parameter: String,
+    /// An invalid Float input is preserved here for trace tools to encode explicitly.
+    pub parameter_input: Option<AnimatorParamValue>,
+    pub parameter_effective: f32,
+    pub children: Vec<BlendTreeChildFrame2D>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendTreeChildFrame2D {
+    pub index: usize,
+    pub threshold: f32,
+    pub clip: AssetGuid,
+    pub raw_tick: f64,
+    pub local_tick: f64,
+    pub weight: f64,
+    pub dominant: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlendTreeFault2D { InvalidTree, InvalidRuntimeParameter }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendTreeDiagnostic2D {
+    pub player: bevy_ecs::entity::Entity,
+    pub controller: AssetGuid,
+    pub state: String,
+    pub kind: BlendTreeFault2D,
+    pub detail: String,
+}

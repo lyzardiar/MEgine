@@ -719,7 +719,10 @@ impl EditorInputController {
         if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
-
+        if crate::inspector_anim2d::blend::picker_open(state) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+            crate::inspector_2d_actions::handle_command(&name, state, app);
+            return;
+        }
         if let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
             state.close_menus();
             self.active_drag = crate::scene_skin2d_overlay::press(state, app, joint, rotate, view, self.cursor_px).map(|drag| ActiveDrag::BoneRotate(Box::new(drag)));

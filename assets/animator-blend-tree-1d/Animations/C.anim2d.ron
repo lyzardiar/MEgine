@@ -1,0 +1,16 @@
+(
+    version: 1,
+    name: "C", ticks_per_second: 60, duration_ticks: 6, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: SpriteFrame(keys: [(tick: 0, value: (sprite_guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), sprite_path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", sprite_slice_id: 3))])),
+        (slot: 1, kind: SpriteOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.75)])),
+        (slot: 2, kind: ImageFrame(keys: [(tick: 0, value: (sprite_guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), sprite_path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", sprite_slice_id: 3))])),
+        (slot: 2, kind: ImageOpacity(interpolation: Linear, keys: [(tick: 0, value: 0.75)])),
+        (slot: 2, kind: AnchoredPosition(interpolation: Linear, keys: [(tick: 0, value: (80.0, 0.0)), (tick: 6, value: (86.0, 0.0))])),
+    ],
+    events: [
+        (tick: 0, slot: 0, function: "C0", param: None),
+        (tick: 4, slot: 0, function: "C4", param: None),
+        (tick: 6, slot: 0, function: "C6", param: None),
+    ],
+)

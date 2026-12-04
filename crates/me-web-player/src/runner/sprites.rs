@@ -5,7 +5,7 @@ use me_base::AssetGuid;
 use me_ecs::World;
 use me_platform::Vfs;
 use me_render::{SceneRenderer, SpriteRenderer, SpriteTexture, sprite_assets::{SpriteReference, VfsSpriteAssets}};
-use me_scene::UiImage;
+use me_scene::{UiImage, animation_2d::AnimationAssets2D};
 
 use super::BootFailure;
 
@@ -18,12 +18,12 @@ impl SpriteSamples {
     }
 }
 
-pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, paths: &[String], animation_refs: &BTreeSet<SpriteReference>) -> Result<SpriteSamples, BootFailure> {
+pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, paths: &[String], animations: &AnimationAssets2D) -> Result<SpriteSamples, BootFailure> {
     let mut references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
         .map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
     references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
-    references.extend(animation_refs.iter().cloned());
+    references.extend(animations.sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
     if references.is_empty() { return Ok(SpriteSamples::default()); }
 
@@ -39,8 +39,10 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
         .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error))?;
     let mut samples = SpriteSamples::default();
     for reference in references {
-        let sprite = assets.resolve(renderer, &reference)
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(&reference.path))?;
+        let sprite = assets.resolve(renderer, &reference).map_err(|error| {
+            let message = if animations.sprite_references().contains(&reference) { animations.sprite_preflight_error(&reference, error) } else { error.to_string() };
+            BootFailure::new("SceneLoadFailed", "scene_restore", message).asset(&reference.path)
+        })?;
         renderer.bind_sprite_asset(sprite);
         samples.0.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, sprite.texture);
     }

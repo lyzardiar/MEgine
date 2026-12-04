@@ -11,7 +11,7 @@ use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
-use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
+use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D, reachable_clips};
 use me_scene::{EntityRecord, PrefabSourceRef, PrefabSourceRegistry, SceneAsset};
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
@@ -146,11 +146,6 @@ impl AuthoredSprites {
 
     fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
         let animations = AnimationAssets2D::load(world, project)?;
-        for reference in animations.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
-            self.add(sprites, source, reference.slice_id).map_err(context)?;
-        }
         let index = AnimationAssetIndex::scan(project)?;
         let mut include = |guid, hint: &str, importer| {
             if let Ok(path) = index.resolve(guid, hint, importer) && let Ok(relative) = path.strip_prefix(project) {
@@ -163,14 +158,15 @@ impl AuthoredSprites {
                 AnimationDriver2D::Timeline(clip) => include(clip.guid, &clip.path, ImporterKind::Animation2DClip),
                 AnimationDriver2D::Animator(controller) => {
                     include(controller.guid, &controller.path, ImporterKind::AnimatorController);
-                    if let Ok(controller) = animations.controller(controller) {
-                        for clip in controller.states.iter().filter_map(|state| state.motion_2d.as_ref()).filter(|clip| animations.clip(clip).is_ok()) {
+                    if let Ok(graph) = animations.controller(controller) {
+                        animations.validate_controller_blend_trees(controller.guid, graph)?;
+                        for clip in reachable_clips(graph).into_iter().filter(|clip| animations.clip(clip).is_ok()) {
                             include(clip.guid, &clip.path, ImporterKind::Animation2DClip);
                         }
                     }
                 }
             }
         }
-        Ok(())
+        self.collect_motion_sprites(sprites, &animations)
     }
 }

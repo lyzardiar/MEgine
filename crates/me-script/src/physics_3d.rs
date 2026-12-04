@@ -99,6 +99,13 @@ impl RaycastScope {
         run()
     }
 
+    pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
+        self.read(|world, adapter| {
+            let (entity, hit) = read(world, adapter)?;
+            world.get_entity(entity).ok().map(|_| hit)
+        }).flatten()
+    }
+
     pub(crate) fn read<R>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> R) -> Option<R> {
         // SAFETY: run installs a pointer to its live view for one synchronous call on
         // this VM's thread. Restore clears it even during unwinding. The adapter
@@ -109,11 +116,8 @@ impl RaycastScope {
 
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {
         let query = parse_ray(ctx, value, owner)?;
-        let hit = self.read(|world, adapter| {
-            let hit = adapter.raycast_3d(world, query)?;
-            world.get_entity(hit.entity).ok().map(|_| hit)
-        }).flatten();
-        let Some(hit) = hit else { return Ok(Value::new_null(ctx.clone())); };
+        let Some(hit) = self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
+            else { return Ok(Value::new_null(ctx.clone())); };
         let object = Object::new(ctx.clone())?;
         object.set("entity", entity_object(ctx, hit.entity)?)?;
         object.set("toi", hit.toi)?;
@@ -155,15 +159,24 @@ fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> r
         if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
     };
     query.solid = get_bool("solid", true)?;
-    query.include_sensors = get_bool("includeSensors", false)?;
-    query.include_solids = get_bool("includeSolids", true)?;
+    (query.include_sensors, query.include_solids, query.layer_mask, query.exclude_entity) = parse_query_filter(ctx, &options, owner)?;
+    Ok(query)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, owner: Option<Entity>) -> rquickjs::Result<(bool, bool, u32, Option<Entity>)> {
+    let get_bool = |key, default| -> rquickjs::Result<bool> {
+        let value: Value = options.get(key)?;
+        if value.is_undefined() { Ok(default) } else { bool::from_js(ctx, value) }
+    };
+    let include_sensors = get_bool("includeSensors", false)?;
+    let include_solids = get_bool("includeSolids", true)?;
     let mask: Value = options.get("layerMask")?;
-    if !mask.is_undefined() { query.layer_mask = unsigned_mask(ctx, mask)?; }
+    let layer_mask = if mask.is_undefined() { u32::MAX } else { unsigned_mask(ctx, mask)? };
     let requested = parse_target(ctx, options.get("excludeEntity")?, None)?;
     let exclude_self = if get_bool("excludeSelf", false)? { owner } else { None };
     if requested.zip(exclude_self).is_some_and(|(a, b)| a != b) {
         return Err(Exception::throw_type(ctx, "excludeSelf and excludeEntity must reference the same entity"));
     }
-    query.exclude_entity = requested.or(exclude_self);
-    Ok(query)
+    Ok((include_sensors, include_solids, layer_mask, requested.or(exclude_self)))
 }

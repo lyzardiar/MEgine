@@ -8,6 +8,9 @@ use me_base::Quat;
 use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 
+mod blend_tree_1d;
+pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AnimatorParamValue {
     Float(f32),
@@ -77,6 +80,8 @@ pub struct AnimatorStateNode {
     pub motion: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_2d: Option<ClipRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_tree_1d: Option<BlendTree1D>,
     pub speed: f32,
     pub duration: f32,
     pub looping: bool,
@@ -137,6 +142,7 @@ impl AnimatorController {
                     name: "Idle".into(),
                     motion: "Clips/Idle_Breathe.anim".into(),
                     motion_2d: None,
+                    blend_tree_1d: None,
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
@@ -148,6 +154,7 @@ impl AnimatorController {
                     name: "Walk".into(),
                     motion: "Clips/Walk_Forward.anim".into(),
                     motion_2d: None,
+                    blend_tree_1d: None,
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
@@ -159,6 +166,7 @@ impl AnimatorController {
                     name: "Run".into(),
                     motion: "Clips/Run_Sprint.anim".into(),
                     motion_2d: None,
+                    blend_tree_1d: None,
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
@@ -170,6 +178,7 @@ impl AnimatorController {
                     name: "Jump".into(),
                     motion: "Clips/Jump_Arc.anim".into(),
                     motion_2d: None,
+                    blend_tree_1d: None,
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
