@@ -32,6 +32,10 @@ def verify_frames(log, count):
     if actual != expected or any(re.search(r'\b(?:FAIL|FAILED|ERROR)\b', line, re.IGNORECASE) for line in lines[1:]):
         raise ValueError(f'missing, out-of-order or failed checkpoints in {log}')
 
+def verify_runtime_baseline(config, expected, step):
+    if not config.is_file() or digest(config) != expected:
+        raise ValueError(f'{step} changed runtime project bindings: {config}')
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--player', type=Path, required=True)
@@ -53,7 +57,8 @@ def main():
         sidecar = ROOT / (str(texture) + '.meta')
         if sidecar.exists(): shutil.copy2(sidecar, project / (str(texture) + '.meta'))
         (project / 'ProjectSettings').mkdir(exist_ok=True)
-        shutil.copy2(source_config, project / 'ProjectSettings/InputActions.ron')
+        project_config = project / 'ProjectSettings/InputActions.ron'
+        shutil.copy2(source_config, project_config)
         lines = check.TRUTH.read_text(encoding='utf-8').splitlines()
         rows = [line for line in lines if 'id: "F' in line]
         partial = out / 'through-f16.ron'; partial.write_text('CanvasAcceptance(\n frames: [\n' + '\n'.join(rows[:16]) + '\n ],\n)\n', encoding='utf-8')
@@ -66,13 +71,16 @@ def main():
             if path.exists(): path.unlink()
         run(player, [*common, '--event-script', partial, '--input-overrides', override, '--headless-capture', out / 'f16.png'], out / 'f16.log', ROOT)
         verify_frames(out / 'f16.log', 16)
+        verify_runtime_baseline(project_config, before, 'F16')
         if not override.is_file() or not override.stat().st_size: raise ValueError('F16 did not persist an override')
         shutil.copy2(override, snapshot); snapshot_hash = digest(snapshot)
         run(player, [*common, '--event-script', ROOT / FIXTURE / 'repros/action-truth.ron', '--input-overrides', out / 'full-overrides.ron', '--headless-capture', out / 'full.png'], out / 'full.log', ROOT)
         verify_frames(out / 'full.log', 18)
+        verify_runtime_baseline(project_config, before, 'F18')
         run(player, [*common, '--event-script', reopen, '--input-overrides', snapshot, '--headless-capture', out / 'reopen.png'], out / 'reopen.log', ROOT)
         reopen_lines = (out / 'reopen.log').read_text(encoding='utf-8').splitlines()
         if reopen_lines.count('Canvas checkpoint RB-REOPEN PASS') != 1 or any(re.search(r'\b(?:FAIL|FAILED|ERROR)\b', line, re.IGNORECASE) for line in reopen_lines[1:]): raise ValueError('missing or failed RB-REOPEN receipt')
+        verify_runtime_baseline(project_config, before, 'RB-REOPEN')
         if digest(snapshot) != snapshot_hash: raise ValueError('reopen modified F16 snapshot')
         if digest(source_config) != before: raise ValueError('source project bindings changed')
         if editor:

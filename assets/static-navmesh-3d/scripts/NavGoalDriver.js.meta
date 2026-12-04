@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((181, 63, 140, 29, 214, 95, 76, 38, 162, 179, 51, 108, 240, 17, 85, 196)),
+    importer: Script,
+    texture: (srgb: true, normal_map: false, generate_mips: true, max_size: 4096),
+)
