@@ -62,6 +62,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if crate::state::input_actions_editor::inspector_selected(state) {
+        use crate::state::input_actions_editor::{Surface, build};
+        return build(tree, app, state, Surface::Inspector, w, h);
+    }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
         && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {

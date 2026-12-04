@@ -173,6 +173,7 @@ impl EditorState {
         crate::localization_preview::install(self, &mut app.world);
         self.is_paused = false;
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
+        self.input_actions.sync_runtime(app);
         self.script_debug.play_changed(true);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
@@ -260,6 +261,7 @@ impl EditorState {
         me_scene::scene_switch::stop_requests(&mut app.world);
         me_script::end_play_session(&mut app.world);
         self.game_input.actions.stop(app);
+        self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);
         self.flush_game_pointer(app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));

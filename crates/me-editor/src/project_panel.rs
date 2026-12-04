@@ -285,7 +285,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
 
     let items = state.project_items();
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
-    let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0).max(20.0);
+    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
+    let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
     let grid = tree.spawn(
         project_grid_id(state),
         WidgetKind::Panel,

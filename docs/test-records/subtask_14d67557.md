@@ -1,0 +1,9 @@
+# subtask_14d67557：虚拟相机固定候选验收
+
+- 候选：f7377eb01edb36b809d66f7d5abd8a369392f236；Release，x86_64-pc-windows-msvc。清单 SHA-256：48edfa4c7fcde028d2ec410d067a0eaf72cb104ea998717461a6901af0a9f954。
+- Editor SHA-256：cfae1035ae930cb0bdeb695a0b55c5ae7f789e01c4e5fad819a40836a36f69ac；Player：b0845b24590243eaab898ff8c384de591cb1b4e1fbcc5b0450904562fb89a1b3；驱动：6609329027bab0e368f0332d46dcd4344439370a4beae13ea892078076f9c190。
+- 命令：`crew-build -- python -B scripts/verify-virtual-camera-2d.py --editor G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb/me-editor.exe --player G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb/me-player.exe --candidate G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb/candidate.json --output G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35`。驱动退出 1。
+- VC-01 选举与生命周期、VC-02 步进与打断、VC-03 投影、VC-04 合成与输入、VC-05 作者操作：均未通过。所有已启动的 39 个宿主进程退出 1；VC-05 Player 因 Editor 未生成 author-saved.mscene.ron 而未启动。逐端真值和双端对账均未到达。
+- 首个差异：两端打开 projection.mscene.ron 时 `ron parse error: 2:261: Unexpected missing field named fov_y_degrees in Camera3D`。39 个运行日志均报告相同缺失字段。夹具生成处 `scripts/verify-virtual-camera-2d.py:182` 未提供该字段，类型定义在 `crates/me-render/src/extract.rs:77`。修复夹具及后续可能的接口问题后需使用新冻结候选复测。
+- 回执 `G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/run-a04ce6e766b5/receipt.json` SHA-256：444985cba062e4e9f750d370db6c7725643d003acaa17323413db1abf35b917d；同目录保留夹具与各宿主 run.log。未产生 frames.json、Inspector 实际输入记录及离屏 PNG；夹具中的 VC-05 输入脚本仍保留。
+- 最小复现：`crew-build -- G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb/me-editor.exe --nographics --verify-virtual-camera-2d G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/run-a04ce6e766b5/fixtures/VC-01_02_03-small.json G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/repro-editor`。Player 对应去掉 `--nographics` 并替换可执行文件与输出目录。

@@ -23,6 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 
 pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::localization_actions::insert_text(state, s) { return; }
+    if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
@@ -112,7 +113,9 @@ impl EditorInputController {
         }
         if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
-        if self.route_captured_game_key(input, modifiers, state, app) { return; }
+        if state.game_capture_owned() && state.input_actions.consume_owned_key(&input) { return; }
+        if self.route_captured_game_key(EditorKeyInput { code, pressed, repeat, text }, modifiers, state, app) { return; }
+        if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {
             if pressed && let Some(code) = code {
                 if !ctrl && !alt && !modifiers.super_key { crate::physics_2d::popup_key(code, shift, state, app); }

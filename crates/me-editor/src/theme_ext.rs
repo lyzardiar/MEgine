@@ -305,6 +305,7 @@ pub enum ActiveModal {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SettingsCategory {
+    InputActions,
     AudioMixer,
     TextFonts,
     Localization,
