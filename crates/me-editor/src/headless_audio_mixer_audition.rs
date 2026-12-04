@@ -18,6 +18,8 @@ impl Editor {
     pub(super) fn transport(&mut self) -> Result<Value> {
         let history = |editor: &Self| editor.state.edit_transactions.as_ref().map(|log| (log.undo_len(), log.redo_len()));
         let scene_history = history(self);
+        let audio_host = crate::state::audio::host(&self.app).ok_or("Editor Audio Host unavailable")?;
+        audio_host.inspect_asset(&mut self.app, &self.root, &self.root.join("clips/dc_step_poshalf.wav")).map_err(|error| error.message)?;
         self.state.selected = Some(self.source("Weapons")?);
         self.command("AudioSrcPreviewPlayPauseBtn")?;
         let inspector_slot = audio(&self.app).preview_slot().ok_or("Inspector audition did not start")?;

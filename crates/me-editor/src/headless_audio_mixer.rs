@@ -245,7 +245,8 @@ impl Editor {
         self.app.world.get_mut::<AudioSource>(entity).unwrap().clip = clip;
         self.start("MissingGroup")?;
         self.mute(SFX)?;
-        let second = constant(&self.step(1)?, [0.25, 0.0])?;
+        let muted = self.step(1)?;
+        let second = constant(&muted[240 * 2..], [0.25, 0.0])?;
         Ok(json!({"mx": "MX-03", "relinked": true, "undo_reconnected": true, "binding_saved_and_reopened": true, "max_abs_error": [first, second]}))
     }
     fn snapshots(&mut self) -> Result<Value> {
@@ -298,6 +299,7 @@ impl Editor {
     fn stream(&mut self) -> Result<Value> {
         self.disable_fixture_autoplay()?;
         self.play()?;
+        let initial_cache = self.app.world.get_non_send::<AudioEngine>().unwrap().cached_bytes();
         let entity = self.start("StreamingMusic")?;
         let start = self.step(72)?;
         let w1 = rms(&start[9600 * 2..]);
@@ -309,7 +311,8 @@ impl Editor {
         let audio = self.app.world.get_non_send::<AudioEngine>().unwrap();
         let before = audio.entity_voice_telemetry(entity).ok_or("stream voice vanished")?;
         let (cached, played) = (audio.cached_bytes(), audio.played_count());
-        require(cached == 0 && before.underrun_count == 0, "stream cached data or underrun")?;
+        require(cached == initial_cache && before.load_type == me_audio::AudioLoadType::Streaming && before.underrun_count == 0,
+            format!("stream changed PCM cache from {initial_cache} to {cached}, mode {:?}, underruns {}", before.load_type, before.underrun_count))?;
         self.state.selected = Some(entity);
         self.command("Btn_AudioRelinkGroup")?;
         self.command(&format!("AudioGroupPick_{}", self.group("Weapons")?.0))?;
@@ -317,7 +320,9 @@ impl Editor {
         let audio = self.app.world.get_non_send::<AudioEngine>().unwrap();
         let after = audio.entity_voice_telemetry(entity).ok_or("stream voice vanished after migration")?;
         require(after.id == before.id && after.cursor == before.cursor + STEP as u64 && audio.played_count() == played, "route change restarted the voice")?;
-        Ok(json!({"mx": "MX-06", "w1": w1, "w2": w2, "ratio": ratio, "underruns": before.underrun_count, "cached_bytes": cached, "cursor_delta": after.cursor - before.cursor, "played_count_delta": audio.played_count() - played, "migration_rms": rms(&migrated)}))
+        Ok(json!({"mx": "MX-06", "w1": w1, "w2": w2, "ratio": ratio, "underruns": before.underrun_count, "cached_bytes": cached as i64 - initial_cache as i64,
+            "pcm_cache_before_stream": initial_cache, "pcm_cache_after_stream": cached, "cursor_delta": after.cursor - before.cursor,
+            "played_count_delta": audio.played_count() - played, "migration_rms": rms(&migrated)}))
     }
 
     fn restore(&mut self) -> Result<Value> {

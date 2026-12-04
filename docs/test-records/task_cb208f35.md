@@ -21,7 +21,7 @@
 
 ## 待批次验证与已知限制
 
-- 使用同一冻结候选运行 `target/release/me-editor.exe --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_cb208f35/editor`。预期产物为该目录中的 `audio-mixer-editor.json` 和 `editor-audio.wav`，本次尚未生成。QA 对账 Editor 与 Player 的 9600 帧立体声采样，并执行 Cook 写锁和视觉走查。
+- 使用同一冻结候选运行 `target/release/me-editor.exe --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_cb208f35/release-editor`。QA 对账 Editor 与 Player 的 9600 帧立体声采样，并执行 Cook 写锁和视觉走查。冻结 Release 批次尚未执行。
 - 当前面板显示过渡目标、实时增益和暂停状态。逐样本过渡进度、完整键盘滚动及最窄布局需在集成候选核验。
 
 ## 返工交接 `task_5513687f`
@@ -29,3 +29,5 @@
 - 保留 `b8e2bcd`。在已合流的共享运行时 `crates/me-audio/src/voice.rs` 提供 `play_group_preview`，用同一个 Edit 试听槽替换当前发声。分组试听经过生产混音图，Project 资产仍使用既有 Master 直通入口。
 - `crates/me-editor/src/{audio_mixer_input,editor_audio_host,scene_ops}.rs` 接通 Mixer 当前所选组和 Inspector 音源绑定。旧音源沿用原总线，孤儿绑定由共享解析器回退 Master。将 Play 音频初始化集中至现有 Audio Host，保持原执行顺序。
 - `crates/me-editor/src/headless_audio_mixer_audition.rs` 由既有 `headless_audio_mixer.rs` 的 AMX-05 调用，校验快照过渡实际 PCM、所选组增益、Solo 静音、双向抢占、Play 清槽、Pause/Step 和零历史／零脏标。
+- 代码候选 `2562f3dbeb361fba377fff9797d35255180e6013` 已推送至 `origin/agentcrew/task_cb208f35`。首轮受管 `cargo check -p me-editor --message-format=short` 退出码为 1，报出键盘事件所有权、离屏 ECS 查询可变借用三项错误，均已在该候选修正。
+- 首轮受管 `cargo run -q -p me-editor -- --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_cb208f35/editor` 退出码为 1，8 项通过，AMX-04/05/08 失败。报告 SHA-256 为 `13dbfa045e84920f30c83c0d74da6b6f3af645acc725045f65f20bed499508e8`。复跑将孤儿路由稳态与换声尾音分开，先导入 Inspector 使用的夹具，并测量流式播放对已有 PCM 缓存的增量。
