@@ -46,3 +46,31 @@ python -B "$out/audit-release.py" $bins $out
 | SS-05 | 发布门禁未通过 | 55 步、359 组双端 ROI 的不同像素总数和最大通道差均为 0。具有独立真值的 152 组 ROI 在两端共 304 次比较，差异也均为 0。Camera 和 World 各覆盖一次有效换图和一次回退。Overlay 还有 207 组逐步 ROI 缺少独立真值。 |
 
 P1 发布验收缺口为 SS-05 的 Overlay 独立真值覆盖。无需重跑即可复现，执行上面的 `audit-release.py` 命令，实际退出 `1` 并列出全部 207 组。最小单步例为 `sprite-swap-matrix/report.json` 中 `cases.matrix.steps[0].roi.RadioOld`，该项有两端 RGBA SHA-256 和零差异结果，缺少 `truth` 字段。待补独立真值后再用同候选复验受影响的 Overlay 样本。
+
+## 主干 `406a21d` 复验
+
+本轮远端 `rewrite/v2` 取样为 `406a21d64afc9e0463349f92b4c859afe94a4c15`。相比 `3f0f1eb`，锁文件、输入、音频、场景序列化和 Player 源码均有改动，SpriteSwap 规格及两条验收入口无变更。共享目录当时缺少同提交候选，使用共享 `target/` 增量构建一次。构建工作树 `dacfd8bd86829494098ef8516b95a212a3b1865a` 与主干仅差三份验收记录，锁文件 blob 一致。Windows x64 MSVC Release 的构建退出 `0`，Cargo 报告耗时 11 分 18 秒。
+
+候选目录为 `tmp/shared-release-candidates/406a21d/`，证据目录为 `tmp/docs-artifacts/task_6f6a3e21/406a21d/`，均相对于 `G:/work/github/MEgine/`。候选三端均核对 PE x64、内嵌构建 ID 及 SHA-256。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `670099916b5e2948af6cb923b1e28a3b955bc6fab44f1b50365a75707b77b140` |
+| `me-editor.exe` | `42cd8d0f719704e064e707a13acf746bc51cb79083455c00535da0179c7abc89` |
+| `me-player.exe` | `654da666e63908af60357ea0ab9310eb6ff9bbf8a74cf1a5903f02267720d36f` |
+| `me-cli.exe` | `0af200814c66d96ed59afe1fefa3474afccf9121d64ff3a6cd1e04e32ac27b03` |
+
+```powershell
+$bins = 'G:/work/github/MEgine/tmp/shared-release-candidates/406a21d'
+$out = 'G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/406a21d'
+crew-build -- python -B "$out/freeze-release.py"
+python -B scripts/verify-canvas-sprite-swap-baselines.py --editor "$bins/me-editor.exe" --player "$bins/me-player.exe" --output "$out/sprite-swap-baselines"
+crew-build -- python -B "$out/run-cook-replays.py" $bins $out
+python -B "$out/audit-release.py" $bins $out
+```
+
+- 冻结脚本执行 `cargo build --locked --offline --release --message-format=short --manifest-path Cargo.toml -p me-editor -p me-player -p me-cli`，原始记录为 `build-status.json` 和 `cargo-release.log`。Cook 包装脚本在同一个受管队列许可中顺序运行状态矩阵和补充 Cook，分别写入退出码。两条主要验收入口并行提交。
+- SS-01 和 SS-04 退出 `0`。AMD Radeon RX 6800 XT／Vulkan 上 32 个双端检查点、96 组 ROI 的不同像素数和最大通道差均为 0。两个旧 Editor 禁用样本仍沿用上文历史退出记录。200 px 栏宽回放通过，覆盖 Button 五态和 Toggle 十组合。报告 `sprite-swap-baselines/report.json` SHA-256 `3e8fc63efa3250ad955fdd2d88b9cf16468ad00f44d00d4b62693c4980234d38`。走查帧位于 `sprite-swap-baselines/inspector/{inspector.png,inspector-narrow-fallback.png}`，尺寸均为 880×640。`ss-04.json` SHA-256 `03b72db655176763f59702b09819a4d5a371d3ae3bb07d3aa71c5162064896e9`。
+- SS-02 状态矩阵的 Overlay 主场景 42 步通过。SS-03 的引用与回退、重载恢复、图集重打包 UV、Alpha Hit 和遮罩样本通过，进程内恢复仅有前置解析探针证据。主矩阵退出 `0`，报告 `sprite-swap-matrix/report.json` SHA-256 `604bc5b11ac0474b98fedf8d3827fbd4f04dcdfc2682a47afacb87ae2013e5cb`，各场景目录的双端 `step-NN.{json,png}` 及 `*-command.json` 保留逐步引用、帧和退出码。
+- 补充 Cook 退出 `0`，重复回放回退 5 步及缺资源 1 步，覆盖主矩阵的全部 6 个未 Cook 样本。16 组双端 ROI 和 16 次各端固定真值比较的不同像素数及最大通道差均为 0。报告 `cooked-fallback/report.json` SHA-256 `c3c67a7c3e4cb17053965c91606af4a23e109f9e587d750b30e3451df971d534`。
+- SS-05 发布门禁未通过。55 步共 359 组双端 ROI，已有的 304 次各端独立真值比较均通过，两类比较的不同像素数和最大通道差均为 0。Camera 与 World 的有效换图和回退通过。Overlay 仍有 207 组 ROI 缺少独立真值。执行本节 `audit-release.py` 复现，退出 `1`，逐项清单见 `release-audit.json` 的 `fixed_truth_missing`，未覆盖的 Cook 样本数为 0。审计报告 SHA-256 `747a8eecd4f7dd1f67873e0c80891fa864a09420b41dc38e0fbbe635b1e87f13`。
