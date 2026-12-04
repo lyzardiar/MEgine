@@ -19,6 +19,11 @@
 
 定向验证依赖父任务已集成的几何 `87b3280` 与 GPU `9d32eac` 接口。本工作树局部验证使用逐文件核验的临时源码覆盖，测试通过后已清除。清单为 `tmp/docs-artifacts/subtask_a8bf82c1/upstream-overlay.tsv`。
 
+## 合并冲突复测
+
+- 使用 `git merge -X ignore-cr-at-eol agentcrew/task_13f171e4` 合入父分支 `677473d`。`crates/me-render/src/tilemap/pass.rs` 采用父分支的等价模式排列，保留 SpriteShape 排序层光照接线。`git diff --cached --check` 退出 0，`git ls-files -u` 无输出。
+- 在合并后的源码上运行 `cargo test --locked -q -p me-render --lib sprite_shape_pass`，退出 0，4 项通过、0 项失败、88 项过滤。日志为 `tmp/docs-artifacts/subtask_a8bf82c1/merge-me-render-tests.log`，SHA-256 为 `21f8485f5d27113f7fccf22dee5d65c263687b9402245c5a62a6dc8d5c16f122`。
+
 ## 待批次验证
 
 - 在集成候选上验证组件归档、Player 启动预检、Scene 控点编辑和双端离屏像素验收。实际附件和回执留在 `tmp/docs-artifacts/`。

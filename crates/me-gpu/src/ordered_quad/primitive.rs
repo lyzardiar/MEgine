@@ -1,6 +1,6 @@
 use super::ordered_mask::StencilTrace;
 use super::{CanvasEffect, CanvasMask, CanvasStencilState, OrderedQuad, OrderedQuadRenderer, OrderedQuadStats, ProjectedQuad,
-    ProjectedTriangle, QuadMaterial, SharedBindings, draw_instances};
+    ProjectedTriangle, QuadMaterial, SharedBindings, WorldProjectedTriangle, draw_instances};
 use crate::{BindlessTextureTable, GpuDevice, OrderedDrawObserver, wgpu};
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ pub enum OrderedPrimitive {
     Quad(OrderedQuad),
     Projected(ProjectedQuad),
     Triangle(ProjectedTriangle),
+    WorldProjected(WorldProjectedTriangle),
     CanvasEffect(Arc<CanvasEffect>),
     MaskedEffect { effect: Arc<CanvasEffect>, stencil_ref: u8 },
     MaskPush { mask: CanvasMask, parent_depth: u8, show_graphic: bool },
@@ -22,6 +23,7 @@ impl OrderedPrimitive {
             Self::Quad(mut quad) => { quad.instance.material.set_stencil_ref(depth); Self::Quad(quad) }
             Self::Projected(mut quad) => { quad.material.set_stencil_ref(depth); Self::Projected(quad) }
             Self::Triangle(mut triangle) => { triangle.instance.material.set_stencil_ref(depth); Self::Triangle(triangle) }
+            Self::WorldProjected(mut triangle) => { triangle.0.instance.material.set_stencil_ref(depth); Self::WorldProjected(triangle) }
             Self::CanvasEffect(effect) | Self::MaskedEffect { effect, .. } if depth != 0 => Self::MaskedEffect { effect, stencil_ref: depth },
             Self::CanvasEffect(effect) | Self::MaskedEffect { effect, .. } => Self::CanvasEffect(effect),
             boundary => boundary,
@@ -32,7 +34,7 @@ impl OrderedPrimitive {
         match self {
             Self::Quad(quad) => quad.instance.material.is_glyph(),
             Self::Projected(quad) => quad.uses_glyph_atlas(),
-            Self::Triangle(triangle) => triangle.instance.material.is_glyph(),
+            Self::Triangle(triangle) | Self::WorldProjected(WorldProjectedTriangle(triangle)) => triangle.instance.material.is_glyph(),
             Self::CanvasEffect(effect) | Self::MaskedEffect { effect, .. } => effect.source.iter().any(|source| source.quad.instance.material.is_glyph()),
             Self::MaskPush { .. } | Self::MaskPop { .. } => false,
         }
@@ -50,7 +52,7 @@ impl OrderedPrimitive {
         match self {
             Self::Quad(quad) => CanvasStencilState::Read(quad.instance.material.stencil_ref()),
             Self::Projected(quad) => CanvasStencilState::Read(quad.material.stencil_ref()),
-            Self::Triangle(triangle) => CanvasStencilState::Read(triangle.instance.material.stencil_ref()),
+            Self::Triangle(triangle) | Self::WorldProjected(WorldProjectedTriangle(triangle)) => CanvasStencilState::Read(triangle.instance.material.stencil_ref()),
             Self::CanvasEffect(_) | Self::MaskedEffect { .. } => CanvasStencilState::Read(0),
             Self::MaskPush { parent_depth, show_graphic, .. } => CanvasStencilState::Push { parent_depth: *parent_depth, show_graphic: *show_graphic },
             Self::MaskPop { depth, .. } => CanvasStencilState::Pop { depth: *depth },
@@ -125,9 +127,9 @@ impl OrderedQuadRenderer {
                 });
                 self.draw_projected(gpu, textures, pass, stats, shared, quads, light_slice, None, stencil, pipeline, observer)
             }
-            OrderedPrimitive::Triangle(_) => {
+            OrderedPrimitive::Triangle(_) | OrderedPrimitive::WorldProjected(_) => {
                 let triangles = run.iter().map(|item| {
-                    let OrderedPrimitive::Triangle(triangle) = item else { unreachable!() };
+                    let (OrderedPrimitive::Triangle(triangle) | OrderedPrimitive::WorldProjected(WorldProjectedTriangle(triangle))) = item else { unreachable!() };
                     let mut instance = triangle.instance;
                     if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
                     (instance, true, triangle.source)
