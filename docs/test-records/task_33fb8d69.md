@@ -12,9 +12,10 @@
 | --- | --- | --- |
 | 夹具生成及独立真值预检 | `python -B tmp/docs-artifacts/task_33fb8d69/verify-virtual-camera-2d.py --preflight --output tmp/docs-artifacts/task_33fb8d69` | 退出 0，21 个用例、134 帧 |
 | 改动 Rust 文件语法解析 | `rustfmt --edition 2024 --config skip_children=true --emit stdout <改动的 Rust 文件>` | 退出 0，只读取，不改写文件 |
-| 空白与冲突标记检查 | `git diff --check` | 退出 0 |
-| Editor 与 Player 定向编译 | `cargo check -p me-editor -p me-player --message-format=short` | 复检退出 0，Editor 与 Player 均通过类型检查。首轮 Editor 回放的 JSON 宏错误已修正 |
-| 场景选举、打断及 3D 粒子归档回归 | `cargo test -q -p me-scene --lib --message-format=short -- virtual_camera particle_3d_tests` | 首次退出 1，受管共享 target 的 serde_core 依赖输出路径不存在，未执行用例 |
+| 暂存差异完整性 | `git diff --cached --check` | 退出 0 |
+| 提交门禁 | `python scripts/check-arch.py` 及钩子资产元数据检查 | 提交退出 0，25 个 crate，40 条软限警告，资产元数据错误 0 |
+| Editor 与 Player 定向编译 | `cargo check -p me-editor -p me-player --message-format=short` | 复检退出 0，Editor 与 Player 均通过类型检查。之后为通过文件行数硬限，将撤销反向执行移至 `transaction/reverse.rs`，语法解析和提交门禁通过 |
+| 场景选举、打断及 3D 粒子归档回归 | `cargo test -q -p me-scene --lib --message-format=short -- virtual_camera particle_3d_tests` | 对候选 `b88d7478ff30800c44289c40db6f2d96444e5372` 复跑退出 0，6 通过、0 失败、323 未选中。首轮退出 1，因共享 target 的 serde_core 依赖输出路径不存在，未执行用例 |
 
 预检回执在 `tmp/docs-artifacts/task_33fb8d69/run-0cfdc3a7aa53/receipt.json`。SHA-256 为 `182c74c623adc0465a2135b83dbedd4dd4efb996e914450d8b0df2270ec8d250`。夹具脚本来自 `origin/agentcrew/task_ed7bd9d8`，SHA-256 为 `36a5c9a3a62fad69300dc91d4cc439b076cfdce5bdef345f58ed135251cfefb8`。
 
