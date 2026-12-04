@@ -35,6 +35,7 @@ mod font_watcher;
 mod headless_font_assets;
 mod inspector_font_ui;
 mod game_input;
+pub mod input_actions_ops;
 mod game_nav_bridge;
 mod screen_reader;
 mod headless_screen_reader;
