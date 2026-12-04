@@ -26,6 +26,8 @@ mod canvas_link_tests;
 
 #[path = "image_fill_tests.rs"]
 mod image_fill_tests;
+#[path = "audio_mixer_tests.rs"]
+mod audio_mixer_tests;
 
 #[path = "joints_2d_tests.rs"]
 mod joints_2d_tests;

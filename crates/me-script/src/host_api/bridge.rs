@@ -32,6 +32,9 @@ impl HostBridge {
                 return if op == "boxCast2D" { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity) }
                     else { raycast_scope.dispatch(&ctx, request, entity) };
             }
+            if let Some(op) = op.strip_prefix("audio.") {
+                return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);
+            }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {

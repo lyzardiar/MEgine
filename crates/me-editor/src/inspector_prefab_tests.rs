@@ -166,6 +166,37 @@ fn changed_instances() -> Inspector {
 }
 
 #[test]
+fn prefab_ordinary_instance_revert_menu_preserves_existing_scope() {
+    for width in [200.0, 360.0] {
+        let mut inspector = changed_instances();
+        inspector.select(100);
+        let root = inspector.entity(100);
+        let placement = |inspector: &Inspector| inspector.app.world.get::<LocalTransform>(root).unwrap().translation;
+        let name = |inspector: &Inspector| inspector.app.world.get::<me_scene::SceneName>(root).unwrap().0.clone();
+        let tree = inspector.tree(width);
+        inspector.click(&tree, "PrefabOverridesBtn", MouseButton::Left);
+        let popup = inspector.tree(width);
+        has_text(&popup, "PrefabPopupRevertAllBtn::lbl", "Revert All");
+        assert!(find_rect(&popup, "PrefabOverridesPopup::revert_scope0").is_none());
+        inspector.click(&popup, "PrefabPopupRevertAllBtn", MouseButton::Left);
+        assert_eq!(name(&inspector), "Instance_Left");
+        assert_eq!(placement(&inspector), [-2.0, 0.0, 0.0]);
+        assert_eq!(inspector.sprite(101).color, BLUE);
+        assert!(inspector.state.undo(&mut inspector.app).is_some());
+        let tree = inspector.tree(width);
+        inspector.click(&tree, "PrefabRevertMenuBtn", MouseButton::Left);
+        let menu = inspector.tree(width);
+        has_text(&menu, "ActivePopoverMenu_0::lbl", "Revert All + Reset Root Name & Origin");
+        assert!(find_rect(&menu, "ActivePopoverMenu_0::key").is_none());
+        inspector.click(&menu, "PrefabRevertWithOriginItem", MouseButton::Left);
+        assert_eq!(name(&inspector), "BannerUnit");
+        assert_eq!(placement(&inspector), [0.0, 0.0, 0.0]);
+        assert_eq!(inspector.sprite(101).color, BLUE);
+        assert_eq!(inspector.sprite(201).color, GREEN);
+    }
+}
+
+#[test]
 #[ignore = "requires task_25e4667d fixture and the shared Prefab event hooks"]
 fn prefab_ui_fixture_headless_layout_and_selection() {
     let mut inspector = changed_instances();

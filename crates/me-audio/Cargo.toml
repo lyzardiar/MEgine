@@ -12,6 +12,7 @@ kira      = { workspace = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
 me-asset   = { workspace = true }
+me-project = { workspace = true }
 symphonia  = { workspace = true }
 serde      = { workspace = true }
 rkyv       = { workspace = true }

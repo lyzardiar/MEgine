@@ -358,7 +358,11 @@ fn starvation_freezes_cursor_then_ramps_actual_output() {
     let id = engine.play_ref(&clip, VoiceParams::default()).unwrap();
     let mut output = vec![0.0; 4200 * 2];
     // Drive the same Kira renderer without its normal producer pump once.
-    engine.mixer.render(&mut output);
+    let backend = engine.mixer.headless().unwrap();
+    backend.start_tick();
+    for block in output.chunks_mut(crate::headless_backend::MIX_BLOCK * 2) {
+        backend.render(block.len() / 2, Some(block));
+    }
     assert_eq!(voice(&engine, id).cursor, 4096);
     assert_eq!(voice(&engine, id).underrun_count, 104);
     assert_eq!(peak(&output[8192..]), 0.0);
@@ -446,3 +450,5 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
     assert!(matches!(voice(&engine, id).error, Some(AudioError::StreamDecodeFailed { .. })));
     println!("vorbis_crc_faults=1 stopped_files=0 pcm_tail_peak=0");
 }
+
+#[path = "mixer_tests.rs"] mod mixer_runtime;

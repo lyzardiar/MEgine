@@ -1,16 +1,17 @@
 use crate::{
     AudioDeviceStatus, AudioEngine, AudioError, AudioFileClip, AudioLoadType, AudioSessionMode, AudioStats,
-    BusState, generate_sine_clip, mixer::{MOCK_SAMPLE_RATE, Mixer},
+    MOCK_SAMPLE_RATE, generate_sine_clip, mixer_graph::Mixer,
     residency::{Clip, StaticKey},
 };
 use kira::sound::static_sound::StaticSoundData;
 use me_base::AssetGuid;
+use me_project::audio_mixer::AudioMixerAsset;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering::Relaxed;
 
 impl AudioEngine {
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new_auto() -> Self { Self::new_auto_using(|| Mixer::hardware(&[BusState::default(); 4], false)) }
+    pub fn new_auto() -> Self { Self::new_auto_using(|| Mixer::new(AudioDeviceStatus::Hardware, AudioMixerAsset::builtin_default(), false, None)) }
 
     fn new_auto_using(open: impl FnOnce() -> Result<Mixer, String>) -> Self {
         match open() {
@@ -38,22 +39,22 @@ impl AudioEngine {
     }
 
     fn device_fallback(reason: String) -> Self {
-        tracing::warn!(error = %reason, "no audio output device; falling back to MockBackend");
+        tracing::warn!(error = %reason, "no audio output device; falling back to HeadlessAudioBackend");
         let mut engine = Self::new_mock(AudioDeviceStatus::NoDevice);
         engine.totals.device_fallback_count = 1;
         engine
     }
 
-    fn new_mock(status: AudioDeviceStatus) -> Self { Self::with_mixer(Mixer::mock(status, &[BusState::default(); 4], false)) }
+    fn new_mock(status: AudioDeviceStatus) -> Self { Self::with_mixer(Mixer::new(status, AudioMixerAsset::builtin_default(), false, None).unwrap()) }
 
     fn with_mixer(mixer: Mixer) -> Self {
         Self {
-            mixer, buses: Default::default(), editor_mute: false, residency: Default::default(), streams: Default::default(),
+            mixer, mixer_diagnostics: Default::default(), mixer_backup: None, editor_mute: false, residency: Default::default(), streams: Default::default(),
             voices: HashMap::new(), entities: HashMap::new(), recent: VecDeque::new(), preview_slot: None,
             built_ins: [generate_sine_clip(523.25, 0.25, MOCK_SAMPLE_RATE), generate_sine_clip(440.0, 0.15, MOCK_SAMPLE_RATE)],
             ordinal: 0, totals: Default::default(), carry: 0.0, policy: Default::default(),
             session: AudioSessionMode::Edit, session_paused: false, session_stepping: false, awake: HashSet::new(),
-            listener: Default::default(), warned_listeners: HashSet::new(), record_ids: HashMap::new(), device_loss: false, commands: HashMap::new(), last_app_frame: 0, mock_capture: VecDeque::new(), mock_capture_limit: 0,
+            listener: Default::default(), warned_listeners: HashSet::new(), record_ids: HashMap::new(), device_loss: false, commands: HashMap::new(), last_app_frame: 0, mock_capture_limit: 0,
         }
     }
 

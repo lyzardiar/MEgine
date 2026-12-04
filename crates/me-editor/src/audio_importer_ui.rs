@@ -104,7 +104,7 @@ pub(crate) fn offset_time(frame: u64, rate: u32, short: bool) -> String {
     if short { format!("{minutes:02}:{seconds:02}.{}", millis % 1000 / 100) } else { format!("{minutes:02}:{seconds:02}.{:03}", millis % 1000) }
 }
 
-fn thin(tree: &mut UiTree, parent: UiNodeId, id: String, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+pub(crate) fn thin(tree: &mut UiTree, parent: UiNodeId, id: String, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
     let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(h), corner_radius: 0.0, fill_color: color, ..Default::default() });
     tree.add_child(parent, node);
 }

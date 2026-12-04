@@ -81,7 +81,7 @@ pub fn preflight_particle_textures(world: &mut World, renderer: &mut me_render::
 pub fn apply_pending(
     world: &mut World,
     preflight: impl FnOnce(&mut World, &Path, &Path) -> Result<(), String>,
-    teardown: impl FnOnce(&mut World),
+    teardown: impl FnOnce(&mut World, &Path, &SceneAsset),
     ready: impl FnOnce(&mut World, &Path),
 ) -> bool {
     let Some(request) = world.get_resource_mut::<SceneSwitchQueue>().and_then(|mut queue| queue.take_request()) else { return false; };
@@ -123,7 +123,7 @@ pub fn apply_pending(
     let old_time = world.get_resource::<Time>().copied();
     stop_requests(world);
     me_script::end_play_session(world);
-    teardown(world);
+    teardown(world, &project, &scene);
     crate::camera_follow_2d::end_play_camera_follow_2d(world);
     me_render::tilemap::reset_tile_animation_clock(world);
     me_render::TrailRuntime2D::end_session(world);
