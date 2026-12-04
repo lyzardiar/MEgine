@@ -74,3 +74,29 @@ python -B "$out/audit-release.py" $bins $out
 - SS-02 状态矩阵的 Overlay 主场景 42 步通过。SS-03 的引用与回退、重载恢复、图集重打包 UV、Alpha Hit 和遮罩样本通过，进程内恢复仅有前置解析探针证据。主矩阵退出 `0`，报告 `sprite-swap-matrix/report.json` SHA-256 `604bc5b11ac0474b98fedf8d3827fbd4f04dcdfc2682a47afacb87ae2013e5cb`，各场景目录的双端 `step-NN.{json,png}` 及 `*-command.json` 保留逐步引用、帧和退出码。
 - 补充 Cook 退出 `0`，重复回放回退 5 步及缺资源 1 步，覆盖主矩阵的全部 6 个未 Cook 样本。16 组双端 ROI 和 16 次各端固定真值比较的不同像素数及最大通道差均为 0。报告 `cooked-fallback/report.json` SHA-256 `c3c67a7c3e4cb17053965c91606af4a23e109f9e587d750b30e3451df971d534`。
 - SS-05 发布门禁未通过。55 步共 359 组双端 ROI，已有的 304 次各端独立真值比较均通过，两类比较的不同像素数和最大通道差均为 0。Camera 与 World 的有效换图和回退通过。Overlay 仍有 207 组 ROI 缺少独立真值。执行本节 `audit-release.py` 复现，退出 `1`，逐项清单见 `release-audit.json` 的 `fixed_truth_missing`，未覆盖的 Cook 样本数为 0。审计报告 SHA-256 `747a8eecd4f7dd1f67873e0c80891fa864a09420b41dc38e0fbbe635b1e87f13`。
+
+## 主干 `e480287` 复验
+
+远端 `rewrite/v2` 本轮取样为 `e480287fffc8b15790e1c71d9c3894f3b3d07bd4`。相较 `406a21d`，场景迁移、音频及编辑器源码有变更，锁文件与 SpriteSwap 验收输入一致。共享目录未找到匹配候选，因此复用共享 `target/` 增量构建一次。工作树 `2dda9137e3455f23cae881f4704aa59da4f09afc` 与主干仅差三份验收记录。候选为原生 `x86_64-pc-windows-msvc` Release，三个可执行文件均核对 PE x64、内嵌构建 ID 和 SHA-256。
+
+以下目录均相对于 `G:/work/github/MEgine/`。候选位于 `tmp/shared-release-candidates/e480287/`，本轮原始证据位于 `tmp/docs-artifacts/task_6f6a3e21/e480287/`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `672bb5bed2c15c7fb16a961e2d6ab469b73bff9f1ec1c8d458cf571c497d6afa` |
+| `me-editor.exe` | `39ad9265e908aa40caf6fbc8037089701419036c75fcdbc7255891326c8e88d6` |
+| `me-player.exe` | `29ed7dc431b88296733b999861682c91edd936c3393c9ad42fde3c46a4d786ab` |
+| `me-cli.exe` | `c66a81974d942245b5ad60951609200b6ef890415991a56b18d2b16e0847fbbb` |
+
+在任务工作树执行 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/e480287/run-candidate-verification.py`。包装脚本先调用 `freeze-release.py` 执行 `cargo build --locked --offline --release --message-format=short --manifest-path Cargo.toml -p me-editor -p me-player -p me-cli`。构建退出 `0`，Cargo 报告耗时 11 分 24 秒。候选冻结后并行发起 `scripts/verify-canvas-sprite-swap-baselines.py` 和 `run-cook-replays.py`，后者顺序调用 `scripts/verify-canvas-sprite-swap.py` 及 `probe-cooked-fallback.py`，每项退出码单独保存。
+
+| 用例 | 结果与证据 |
+| --- | --- |
+| SS-01 | 脚本退出 `0`，AMD Radeon RX 6800 XT／Vulkan 实测 32 个检查点、96 组 ROI 零差异。两端合计 192 次历史 RGBA 哈希及 64 次回调核对均通过。旧 Editor 禁用态未复跑，沿用历史退出码 `101`、`101`。 |
+| SS-02／03 | Overlay 主场景 42 步通过。缺失资源以同一作者场景重载验证恢复。补充 Cook 的回退 5 步和资源缺失 1 步全部通过，16 组双端 ROI 与 16 次各端固定真值比较均零差异。 |
+| SS-04 | 200 px 栏宽下 Button 五态、Toggle 十组合、撤销／重做及 RON／BIN 往返均通过。`sprite-swap-baselines/inspector/{inspector.png,inspector-narrow-fallback.png}` 两张原始帧的 SHA-256 逐张与上一候选对应帧匹配。 |
+| SS-05 | 状态矩阵、补充 Cook 均退出 `0`。55 步、359 组 ROI 双端零差异，已有的 304 次各端独立真值比较均零差异。Camera 和 World 均通过有效换图及回退。207 组 Overlay ROI 仍缺少独立真值，审计及整条包装命令退出 `1`，发布门禁未通过。 |
+
+基线报告 `sprite-swap-baselines/report.json` SHA-256 `a02dcef31f4d71596cf6c43ecf0f9994b8877ed4d983e31c21e071c19a2182b4`。矩阵报告 `sprite-swap-matrix/report.json` SHA-256 `15b87287ba95447c029b7f2b3c9435f1d071b5f619a31fdcc86fd03b6afd62c5`。补充 Cook 报告 `cooked-fallback/report.json` SHA-256 `4e90ee44caf0dd49c6c73f314b89c08c80fce95983b9e8418e705a2013183305`。矩阵和补充 Cook 各场景目录的双端 `step-NN.{json,png}` 及 `*-command.json` 保留逐步引用、离屏帧与退出码。
+
+仅复现门禁缺口时，直接运行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/e480287/audit-release.py G:/work/github/MEgine/tmp/shared-release-candidates/e480287 G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/e480287`。报告 `release-audit.json` SHA-256 `84246ad9f65763a9c046acc382566aa1f19ced67d7514ab8e69e4f8b3e31997c`，逐项缺口见 `fixed_truth_missing`。最小例为矩阵 `cases.matrix.steps[0].roi.RadioOld` 缺少 `truth`。补充 Cook 后所有应打包步骤均有报告。
