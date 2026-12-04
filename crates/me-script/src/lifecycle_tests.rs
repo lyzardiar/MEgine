@@ -102,6 +102,128 @@ fn logs(world: &mut World) -> Vec<ScriptLog> { world.non_send_mut::<ScriptHost>(
 fn trace(world: &mut World) -> Vec<String> { logs(world).into_iter().map(|entry| entry.message).collect() }
 
 #[test]
+fn additive_scene_lifecycle_preserves_primary_session() {
+    let project = Project::new();
+    project.write("assets/global.js", r#"
+        let clicks = 0;
+        globalThis.sceneClick = () => ME.log.info("global:" + ++clicks);
+    "#);
+    project.write("assets/main.js", r#"
+        export default {
+            count: 0,
+            onAwake(ctx) { ctx.log.info("main:awake"); },
+            onUpdate(ctx) { ctx.log.info("main:" + ++this.count); },
+        };
+    "#);
+    project.write("assets/additive.js", r#"
+        export default {
+            onAwake(ctx) { ctx.log.info("additive:awake"); },
+            onEnable(ctx) { ctx.log.info("additive:enable"); },
+            onStart(ctx) { ctx.log.info("additive:start"); },
+            onFixedUpdate(ctx) { ctx.log.info("additive:fixed"); },
+            onDisable(ctx) {
+                ctx.log.info("disable:" + ctx.scene.unloadAdditive());
+                throw Error("disable fault");
+            },
+            onDestroy(ctx) {
+                const scene = ctx.scene;
+                ctx.log.info("destroy:" + [
+                    scene.load("Main"), scene.loadByIndex(0), scene.loadAdditive("Overlay"),
+                    scene.loadAdditiveByIndex(1), scene.unloadAdditive()
+                ].join(","));
+            },
+        };
+    "#);
+    let mut app = app();
+    let main = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/main.js")], 2)).id();
+    app.world.insert_resource(SceneSwitchQueue::new(ActiveRuntimeScene {
+        name: "Main".into(), path: "assets/Main.mscene.ron".into(), build_index: Some(0), enabled_count: 2,
+    }));
+    let options = ScriptSessionOptions::editor(project.root(), Some("assets/global.js".into())).with_adapter(TestAdapter);
+    begin_play_session(&mut app.world, options).unwrap();
+    app.tick(0.125);
+    call_canvas_global_callback(&mut app.world, main, "sceneClick", 1).unwrap();
+    assert_eq!(trace(&mut app.world), ["main:awake", "main:1", "global:1"]);
+
+    let additive = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/additive.js")], 2)).id();
+    let inactive = app.world.spawn((SceneActive(false), ScriptComponents::from_slots(vec![slot(1, "assets/additive.js")], 2))).id();
+    let unrelated = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/main.js")], 2)).id();
+    let entities = std::collections::HashSet::from([additive, inactive]);
+    activate_scene_entities(&mut app.world, &entities);
+    activate_scene_entities(&mut app.world, &entities);
+    assert_eq!(trace(&mut app.world), ["additive:awake", "additive:enable", "additive:start"]);
+    assert!(app.world.despawn(unrelated));
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["additive:fixed", "main:2"]);
+
+    destroy_scene_entities(&mut app.world, &entities);
+    destroy_scene_entities(&mut app.world, &entities);
+    let teardown = trace(&mut app.world);
+    assert_eq!(teardown.iter().filter(|line| line.as_str() == "disable:false").count(), 1);
+    assert_eq!(teardown.iter().filter(|line| line.as_str() == "destroy:false,false,false,false,false").count(), 1);
+    assert_eq!(teardown.first().map(String::as_str), Some("disable:false"));
+    assert_eq!(teardown.last().map(String::as_str), Some("destroy:false,false,false,false,false"));
+    assert!(app.world.resource_mut::<SceneSwitchQueue>().take_request().is_none());
+    assert!(app.world.despawn(additive));
+    assert!(app.world.despawn(inactive));
+    app.tick(0.125);
+    call_canvas_global_callback(&mut app.world, main, "sceneClick", 1).unwrap();
+    assert_eq!(trace(&mut app.world), ["main:3", "global:2"]);
+}
+
+#[test]
+fn additive_scene_requests_follow_callback_transactions() {
+    let project = Project::new();
+    project.write("assets/requests.js", r#"
+        globalThis.request = () => {
+            const scene = ME.scene;
+            if (scene.current().name !== "Main" || scene.additive() !== null) throw Error("initial scene metadata");
+            if (!scene.loadByIndex(0) || !scene.loadAdditive("Overlay") || scene.loadAdditive("../escape")) {
+                throw Error("path requests");
+            }
+        };
+        globalThis.replaceRequest = () => {
+            if (!ME.scene.loadAdditiveByIndex(1) || ME.scene.loadAdditiveByIndex(1.5)) throw Error("index requests");
+        };
+        globalThis.throwRequest = () => {
+            if (!ME.scene.unloadAdditive()) throw Error("request rejected early");
+            throw Error("rollback");
+        };
+        globalThis.unload = () => {
+            const scene = ME.scene;
+            const info = scene.additive();
+            if (scene.current().name !== "Main" || info.name !== "Overlay" || info.path !== "assets/Overlay.mscene.ron"
+                || info.buildIndex !== 1 || info.enabledCount !== 2 || !Object.isFrozen(info)) throw Error("active scene metadata");
+            if (!scene.unloadAdditive()) throw Error("unload request");
+        };
+    "#);
+    let mut app = app();
+    let entity = app.world.spawn_empty().id();
+    let main = ActiveRuntimeScene { name: "Main".into(), path: "assets/Main.mscene.ron".into(), build_index: Some(0), enabled_count: 2 };
+    app.world.insert_resource(SceneSwitchQueue::new(main.clone()));
+    let options = ScriptSessionOptions::editor(project.root(), Some("assets/requests.js".into())).with_adapter(TestAdapter);
+    begin_play_session(&mut app.world, options).unwrap();
+    call_canvas_global_callback(&mut app.world, entity, "request", 1).unwrap();
+    assert_eq!(app.world.resource_mut::<SceneSwitchQueue>().take_request(), Some(SceneSwitchTarget::AdditivePathOrName("Overlay".into())));
+    call_canvas_global_callback(&mut app.world, entity, "request", 1).unwrap();
+    call_canvas_global_callback(&mut app.world, entity, "replaceRequest", 1).unwrap();
+    let error = call_canvas_global_callback(&mut app.world, entity, "throwRequest", 1).unwrap_err();
+    assert!(error.to_string().contains("rollback"));
+    let mut queue = app.world.resource_mut::<SceneSwitchQueue>();
+    assert_eq!(queue.take_request(), Some(SceneSwitchTarget::AdditiveIndex(1)));
+    queue.set_additive(Some(ActiveRuntimeScene {
+        name: "Overlay".into(), path: "assets/Overlay.mscene.ron".into(), build_index: Some(1), enabled_count: 2,
+    }));
+    call_canvas_global_callback(&mut app.world, entity, "unload", 1).unwrap();
+    let mut queue = app.world.resource_mut::<SceneSwitchQueue>();
+    assert_eq!(queue.take_request(), Some(SceneSwitchTarget::UnloadAdditive));
+    queue.set_additive(None);
+    assert_eq!(queue.current, main);
+    assert!(queue.additive.is_none());
+    assert_eq!(queue.revision, 1);
+}
+
+#[test]
 fn script_priority_changes_from_a_host_write_take_effect_at_the_next_phase() {
     let project = Project::new();
     project.write("assets/order.js", r#"

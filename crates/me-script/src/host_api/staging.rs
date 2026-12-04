@@ -33,6 +33,8 @@ pub(super) struct Snapshot {
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
+    pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
+    scene_tearing_down: bool,
     pub(super) scene_error: Option<(String, String)>,
 }
 
@@ -65,6 +67,8 @@ impl Snapshot {
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
             snapshot.scene = Some(queue.current.clone());
+            snapshot.additive_scene = queue.additive.clone();
+            snapshot.scene_tearing_down = queue.is_tearing_down();
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
@@ -230,6 +234,19 @@ pub(crate) struct Invocation {
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
+
+    pub(super) fn request_scene_switch(&mut self, target: impl FnOnce() -> Option<crate::SceneSwitchTarget>) -> bool {
+        if self.snapshot.scene_tearing_down {
+            tracing::warn!("SceneSwitchIgnoredDuringTeardown");
+            return false;
+        }
+        if self.snapshot.scene.is_none() { return false; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reload.is_some() { return false; }
+        let Some(target) = target() else { return false; };
+        self.ops.push(StagedOp::RequestSceneSwitch(target));
+        true
+    }
 
     pub fn stage_pod(&mut self, bytes: &[u8]) -> Result<usize, crate::ScriptError> {
         use me_ecs::{OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM, SetPositionCommand, SetTransformCommand};
