@@ -97,6 +97,20 @@ fn audio_scene_reads_legacy_ron_bus_defaults() {
         assert_eq!(MixerGroupId::from(source.bus), group);
     }
     assert_eq!(scene.entities.len(), 2);
+
+    // This project scene has been unchanged since the streaming-audio release.
+    let released = include_str!("../../../../assets/audio-streaming-mvp/scenes/Main.mscene.ron");
+    let scene = decode_scene_ron(released).unwrap();
+    assert!(scene.audio_startup_snapshot.is_none());
+    for (id, bus) in [(2, AudioBus::Music), (3, AudioBus::Sfx), (5, AudioBus::Ui)] {
+        let source = scene.entities.iter().find(|row| row.stable_id == id).unwrap().audio_source.as_ref().unwrap();
+        assert_eq!(source.bus, bus);
+        assert!(source.output_group.is_none());
+    }
+    let v51 = include_bytes!("fixtures/particles_3d_legacy_v51.bin");
+    let v51_ron = include_str!("fixtures/particles_3d_legacy_v51.ron");
+    assert_eq!(&v51[..8], b"MSCENE51");
+    assert_eq!(binary::decode_scene_bin(v51).unwrap(), decode_scene_ron(v51_ron).unwrap());
 }
 
 #[test]
