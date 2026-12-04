@@ -47,7 +47,11 @@
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),
+                loadAdditive: (path) => call(token, "scene.loadAdditive", path),
+                loadAdditiveByIndex: (index) => call(token, "scene.loadAdditiveByIndex", index),
+                unloadAdditive: () => call(token, "scene.unloadAdditive"),
                 current: () => freeze(call(token, "scene.current")),
+                additive: () => freeze(call(token, "scene.additive")),
                 lastError: () => freeze(call(token, "scene.lastError")),
             }),
             setCameraFollowTarget,
