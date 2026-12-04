@@ -310,7 +310,6 @@ impl EditorInputController {
             }
         }
     }
-
     pub fn handle_mouse_button(
         &mut self,
         button: MouseButton,
@@ -345,6 +344,7 @@ impl EditorInputController {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
+        if self.active_drag.is_none() && crate::state::input_actions_editor::pointer(tree, self.cursor_px, button, btn_state, self.modifiers, state, app) { return; }
         if crate::inspector_particle_3d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if crate::controls_ctx::inspector_pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
