@@ -1,4 +1,4 @@
-use crate::{build_cmd::build_project, cook::cook_project};
+use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::build_project, cook::cook_project};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex, SpritePart2D, SpriteParts2DAsset, SpritePartsAssetIndex, SpriteRig2DAsset, SpriteSkeleton2DAsset};
 use me_project::StagingDir;
 use me_scene::{SceneAsset, load_scene_bin, load_scene_ron, save_scene_ron};
@@ -94,7 +94,7 @@ fn shared_sprite_parts_cook_rejects_unused_bad_parts_and_stages_valid_backup() {
     save_scene_ron(&scene_path, &scene).unwrap();
 
     let output = temp.path().join("staged");
-    build_project(&project, &output).unwrap();
+    build_project(&project, &output, AudioMixerPack::preflight(&project).unwrap()).unwrap();
     let bin = output.join(SCENE).with_extension("bin");
     assert!(fs::read(&bin).unwrap().starts_with(b"MSCENE53"));
     assert_eq!(load_scene_bin(&bin).unwrap(), load_scene_ron(&scene_path).unwrap());
@@ -114,7 +114,7 @@ fn shared_sprite_parts_cook_rejects_unused_bad_parts_and_stages_valid_backup() {
     let new_backup = project.join("assets/MovedAmber.png");
     fs::rename(&old_backup, &new_backup).unwrap();
     fs::rename(AssetMeta::sidecar_path(&old_backup), AssetMeta::sidecar_path(&new_backup)).unwrap();
-    build_project(&project, &output).unwrap();
+    build_project(&project, &output, AudioMixerPack::preflight(&project).unwrap()).unwrap();
     assert!(!output.join("assets/Amber.png").exists());
     assert!(!output.join("assets/Amber.png.meta").exists());
     let sprites = SpriteAssetIndex::scan(&output).unwrap();
