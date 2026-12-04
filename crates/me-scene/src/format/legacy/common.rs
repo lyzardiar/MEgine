@@ -278,6 +278,11 @@ impl From<AudioSourceV51> for crate::SerializedAudioSource {
 }
 
 #[cfg(test)]
+impl Default for AudioSourceV51 {
+    fn default() -> Self { crate::SerializedAudioSource::default().into() }
+}
+
+#[cfg(test)]
 impl From<crate::SerializedAudioSource> for AudioSourceV51 {
     fn from(source: crate::SerializedAudioSource) -> Self {
         Self {

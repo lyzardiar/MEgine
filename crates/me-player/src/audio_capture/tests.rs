@@ -58,12 +58,26 @@ fn cooked_startup_captures_twelve_production_steps() {
     let (mixer, _) = me_project::audio_mixer::AudioMixerAsset::load_state(&project.root).for_runtime();
     scene.audio_startup_snapshot = Some(mixer.snapshots.iter().find(|snapshot| snapshot.name == "CombatFocus").unwrap().id);
     assert_eq!(engine(&app.world).active_voice_count(), 2);
-    crate::restore_player_scene(&mut app, &project.root, &selected.absolute, &scene).unwrap();
+    let combat = "scenes/Combat.mscene.bin";
+    me_scene::save_scene_bin(&root.join(combat), &scene).unwrap();
+    let entries = [(cooked, "MixerVerify"), (combat, "Combat")].into_iter().enumerate().map(|(index, (path, name))|
+        me_project::BuiltSceneEntry { build_index: index as u32, guid: me_base::AssetGuid::from_hash(path.as_bytes()),
+            short_name: name.into(), bundle_path: path.into(), source_path: String::new() }).collect::<Vec<_>>();
+    fs::write(root.join("build-manifest.ron"), format!("(startup_scene: {cooked:?}, scenes: {})", ron::to_string(&entries).unwrap())).unwrap();
+    let catalog = me_project::RuntimeSceneCatalog::from_build(&project).unwrap().unwrap();
+    let scripts = me_script::ScriptSessionOptions::player(&project.root, Some(project.manifest.script_entry)).with_adapter(me_scene::SceneScriptHost);
+    me_scene::scene_switch::begin(&mut app.world, catalog, cooked, scripts, 0);
+    assert!(app.world.resource_mut::<me_script::SceneSwitchQueue>().request(me_script::SceneSwitchTarget::Index(1)));
+    assert!(crate::scene_switch::advance_with(&mut app.world, |_, _| Ok(())));
     assert_eq!(engine(&app.world).active_voice_count(), 0);
     assert_eq!(engine(&app.world).active_mixer_snapshot().1, "CombatFocus");
-    run(&mut app, &project.root, Some(project.manifest.script_entry), &wav, 1).unwrap();
+    app.tick_fixed_once();
+    let mut switched = [0.0; STEP_FRAMES * CHANNELS];
+    assert_eq!(engine_mut(&mut app.world).drain_mock_capture(&mut switched), STEP_FRAMES);
+    for (sample, expected) in switched[..CHANNELS].iter().zip([0.5, 0.1]) {
+        assert!((sample - expected).abs() <= 1e-5, "switched first frame sample {sample}, expected {expected}");
+    }
     crate::end_player_session(&mut app);
-    assert_first_frame(&fs::read(wav).unwrap(), [0.5, 0.1]);
     let logs = app.world.non_send_mut::<me_script::ScriptHost>().drain_logs();
     assert!(logs.iter().any(|entry| entry.origin.hook == "onBatchUpdate" && entry.message == "CombatFocus"));
 }
