@@ -27,7 +27,8 @@ pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm
 
 pub struct Presentation {
     renderer: SceneRenderer,
-    sprites: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>,
+    scene_revision: u64,
+    sprites: SceneSprites,
     text: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
     screen: Option<Arc<CanvasScreenPresentation>>,
@@ -36,6 +37,10 @@ pub struct Presentation {
     sprite_masks: SpriteMaskAssets,
     project: PathBuf,
 }
+
+type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
+
+fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneSwitchQueue>().map_or(0, |queue| queue.revision) }
 
 pub struct SpriteSample {
     pub sprite: LoadedSprite,
@@ -53,55 +58,76 @@ pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &P
 impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
-        if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
-        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, Some(&mut renderer)).map_err(|error| error.to_string())?;
+        if let Some(path) = legacy {
+            crate::legacy_scene::load(app, &mut renderer, path)?;
+            prepare_shared_sprite_parts(&mut app.world, project)?;
+        }
+        let mut assets = None;
+        let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
+        let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
+        if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
+        let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Player Canvas font index is unavailable");
+            me_asset::FontAssetIndex::default()
+        });
+        let mut text = GlyphAtlas::new(&gpu, 2048);
+        app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
+        app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf() })
+    }
+
+    fn load_scene_assets(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
+        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, Some(renderer)).map_err(|error| error.to_string())?;
         SpriteRigAssets2D::prepare_player(&mut app.world, project, me_scene::scene_record_id).map_err(|faults| {
             let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
             format!("SpriteSkin2D preflight failed: {details}")
         })?;
-        if legacy.is_some() || !app.world.contains_resource::<SpritePartRuntime2D>() { prepare_shared_sprite_parts(&mut app.world, project)?; }
-        let part_runtime = app.world.resource::<SpritePartRuntime2D>();
+        Self::load_scene_2d_assets(&mut app.world, renderer, assets, project, headless)
+    }
+
+    fn load_scene_2d_assets(world: &mut me_ecs::World, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
+        if !world.contains_resource::<SpritePartRuntime2D>() { prepare_shared_sprite_parts(world, project)?; }
+        let part_runtime = world.resource::<SpritePartRuntime2D>();
         let part_refs = part_runtime.sprite_references();
         let author_part_refs = part_runtime.author_sprite_references();
         let shared_members: std::collections::HashSet<_> = part_runtime.active_members().collect();
-        let world_sprites: BTreeSet<_> = app.world.query::<(me_ecs::Entity, &SpriteRenderer)>().iter(&app.world)
+        let world_sprites: BTreeSet<_> = world.query::<(me_ecs::Entity, &SpriteRenderer)>().iter(world)
             .filter(|(entity, _)| !shared_members.contains(entity))
             .map(|(_, sprite)| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }).collect();
-        let mask_images: BTreeSet<_> = app.world.query::<(&UiMask, &UiImage)>().iter(&app.world).filter(|(mask, _)| mask.enabled)
+        let mask_images: BTreeSet<_> = world.query::<(&UiMask, &UiImage)>().iter(world).filter(|(mask, _)| mask.enabled)
             .map(|(_, image)| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
         let mut authored = world_sprites.clone();
-        authored.extend(app.world.query::<&UiImage>().iter(&app.world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
+        authored.extend(world.query::<&UiImage>().iter(world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         authored.retain(|reference| !reference.is_empty());
-        let animations = AnimationAssets2D::load(&mut app.world, project)?;
-        let animation_refs = animations.scene_sprite_references(&mut app.world);
+        let animations = AnimationAssets2D::load(world, project)?;
+        let animation_refs = animations.scene_sprite_references(world);
         authored.extend(part_refs.iter().cloned());
         authored.extend(animation_refs.iter().cloned());
         let mut sprites = HashMap::<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>::new();
-        let used_tiles = authored_tile_references(&mut app.world);
-        let mut assets = None;
+        let used_tiles = authored_tile_references(world);
         let mut normal_keys = BTreeSet::new();
         if !authored.is_empty() || !used_tiles.is_empty() {
-            let assets = assets.insert(SpriteAssets::open(project));
+            let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
             if !used_tiles.is_empty() {
                 let mut tiles = TileAssets::default();
-                tiles.sync(project, &mut renderer, assets, &used_tiles);
+                tiles.sync(project, renderer, assets, &used_tiles);
                 tiles.preflight(&used_tiles)?;
                 for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
-                if format == HEADLESS_FORMAT { crate::tilemap_capture::report(&tiles, &used_tiles); }
+                if headless { crate::tilemap_capture::report(&tiles, &used_tiles); }
             }
             let mut path_guids = HashMap::new();
             for reference in authored {
                 let animation = animation_refs.contains(&reference);
                 let world_sprite = world_sprites.contains(&reference);
                 let part = part_refs.contains(&reference);
-                let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_binding(&mut renderer, &reference));
+                let result = assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve_with_binding(renderer, &reference));
                 let (sprite, atlas) = match result {
                     Ok(sample) => sample,
                     Err(error) if animation => return Err(format!("2D animation Sprite preflight: {:?} slice #{} ({}): {error}", reference.guid, reference.slice_id, reference.path)),
                     Err(error) if world_sprite => return Err(error),
                     Err(error) if author_part_refs.contains(&reference) => return Err(format!("shared Sprite part source {reference:?}: {error}")),
                     Err(error) if part => {
-                        app.world.resource_mut::<SpritePartRuntime2D>().reject_unavailable_source(&reference, error);
+                        world.resource_mut::<SpritePartRuntime2D>().reject_unavailable_source(&reference, error);
                         continue;
                     }
                     Err(_) if mask_images.contains(&reference) => continue,
@@ -115,27 +141,67 @@ impl Presentation {
                 if reference.guid.is_none() { path_guids.insert(reference.path.clone(), sprite.key.guid); }
                 sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
             }
-            for mut sprite in app.world.query::<&mut SpriteRenderer>().iter_mut(&mut app.world) {
+            for mut sprite in world.query::<&mut SpriteRenderer>().iter_mut(world) {
                 if sprite.sprite_guid.is_none() && let Some(&guid) = path_guids.get(&sprite.sprite_path) {
                     sprite.sprite_guid = Some(guid);
                 }
             }
         }
-        CanvasInlineSpriteAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
-        CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
-        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
-        particles::preflight(app, &mut renderer, &mut assets, project)?;
-        if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
-        if !app.world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(&mut app.world, animations); }
-        let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
-        if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
-        let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
-            tracing::warn!(%error, "Player Canvas font index is unavailable");
-            me_asset::FontAssetIndex::default()
+        CanvasInlineSpriteAssets::sync(world, renderer, assets, project, None);
+        CanvasMaskAssets::sync(world, renderer, assets, project);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(world, renderer, assets, project, None);
+        particles::preflight(world, renderer, assets, project)?;
+        if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(renderer, assets, normal_keys); }
+        if !world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(world, animations); }
+        Ok(sprites)
+    }
+
+    pub(crate) fn advance_scene(&mut self, app: &mut App) -> Result<bool, String> {
+        let mut prepared = None;
+        let switched = crate::scene_switch::advance_with(&mut app.world, |scratch, project| {
+            let mut sprites = None;
+            let staged = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
+                sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
+                me_ui_bridge::scene_sprite_warmup::prepare_world_masks(scratch, renderer, assets);
+                Ok(())
+            })?;
+            let rigs = scratch.remove_resource::<SpriteRigAssets2D>().expect("preflight prepared Sprite rigs");
+            prepared = Some((staged, sprites.expect("prepared scene sprites"), rigs));
+            Ok(())
         });
-        let mut text = GlyphAtlas::new(&gpu, 2048);
-        app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut text));
-        Ok(Self { renderer, sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf() })
+        if !switched { return Ok(false); }
+        let (staged, sprites, rigs) = prepared.expect("scene resources prepared before commit");
+        rigs.install_prepared(&mut app.world, me_scene::scene_record_id);
+        for mut sprite in app.world.query::<&mut SpriteRenderer>().iter_mut(&mut app.world) {
+            if sprite.sprite_guid.is_none() && let Some(sample) = sprites.get(&(None, sprite.sprite_slice_id)).and_then(|paths| paths.get(&sprite.sprite_path)) {
+                sprite.sprite_guid = Some(sample.sprite.key.guid);
+            }
+        }
+        self.assets = self.renderer.commit_sprite_scene(staged);
+        self.sprites = sprites;
+        self.clear_scene_mask_bindings(app);
+        self.scene_revision = scene_revision(app);
+        self.sync_canvas_mask_assets(app);
+        me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+
+    fn clear_scene_mask_bindings(&mut self, app: &mut App) {
+        self.sprite_masks = SpriteMaskAssets::default();
+        app.world.remove_resource::<CanvasInlineSpriteAssets>();
+        app.world.remove_resource::<CanvasMaskAssets>();
+        app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+    }
+
+    pub(crate) fn sync_replaced_scene(&mut self, app: &mut App) -> Result<bool, String> {
+        let revision = scene_revision(app);
+        if self.scene_revision == revision { return Ok(false); }
+        self.renderer.reset_sprite_assets();
+        self.assets = None;
+        self.clear_scene_mask_bindings(app);
+        self.sprites = Self::load_scene_assets(app, &mut self.renderer, &mut self.assets, &self.project, false)?;
+        self.scene_revision = revision;
+        Ok(true)
     }
 
     /// Frame evidence reads the same evaluated mesh and Sprite binding as the world pass.
@@ -212,6 +278,7 @@ impl Presentation {
     }
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
+        let scene_changed = self.sync_replaced_scene(app)?;
         let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();
@@ -220,7 +287,7 @@ impl Presentation {
             app.world.insert_resource(PlayerScreenPlan(Some(screen)));
         }
         let masks_changed = self.sync_canvas_mask_assets(app);
-        if (masks_changed || screen_changed) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
+        if (scene_changed || masks_changed || screen_changed) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
         }
         self.prepare_canvas(app, gpu);

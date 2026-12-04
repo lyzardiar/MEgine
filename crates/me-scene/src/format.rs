@@ -672,6 +672,10 @@ fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFo
 
 /// Check records before replacing the scene. Keep bad authored emitter values available for repair.
 /// The particle simulation validates the same values and leaves those emitters inactive.
+pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatError> {
+    tilemap::prepare_records(&scene.entities).map(|_| ())
+}
+
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(&scene.entities)?;
     for err in scene.entities.iter().flat_map(particle_record_errors) {

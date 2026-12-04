@@ -213,6 +213,11 @@ fn main() {
                 };
                 let (s, manifest) = match build_cmd::build_project(&root, &out_dir, mixer) {
                     Ok(package) => package,
+                    Err(build_cmd::BuildError::ScenePreflight(error)) => {
+                        drop(_cache_lock);
+                        eprintln!("me-cli error: {error}");
+                        std::process::exit(3);
+                    }
                     Err(build_cmd::BuildError::AnimationPreflight(message)) => {
                         drop(_cache_lock);
                         fail_web_build(web_build::WebBuildError::new(3, "AnimationAssetPreflightFailed", message, "Inspect the referenced motion, Sprite and sidecars."));
