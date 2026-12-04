@@ -1,15 +1,22 @@
-# task_5aa36f53：RigidBody2D 固定候选复核
+# task_5aa36f53：RigidBody2D Release 验收
 
-范围：指定 Windows x86_64 MSVC Release 候选 `406a21d64afc9e0463349f92b4c859afe94a4c15`；本工作树 `ceffccc2a4f4f48e117c21940bc726049bfc0965` 相对候选有源码、序列化与资产变化，结果只适用于指定候选，不代表当前主干。未改业务代码。候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/406a21d/candidate.json` SHA-256 `670099916b5e2948af6cb923b1e28a3b955bc6fab44f1b50365a75707b77b140`；Editor `42cd8d0f719704e064e707a13acf746bc51cb79083455c00535da0179c7abc89`、Player `654da666e63908af60357ea0ab9310eb6ff9bbf8a74cf1a5903f02267720d36f`、CLI `0af200814c66d96ed59afe1fefa3474afccf9121d64ff3a6cd1e04e32ac27b03`，均与清单相符。
+结论：部分通过，不能完整签收。指定候选是 406a21d64afc9e0463349f92b4c859afe94a4c15；当前 origin/rewrite/v2 为 c85ba264d8d3ca360a6eb38182b25df5a13e24cd，两者构建输入有差异，本结果仅适用于指定候选。未修改业务源码。
 
-以下 `$c` 为上述候选目录，`$p` 为 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_5aa36f53`，`$old` 为同级 `task_f5178fa2/release-f54cc054`。原始证据已复制至 `$p`；日志中原路径为本任务工作树内同名 tmp 目录。
+## 候选与指纹
 
-- `$c/me-editor.exe --nographics --project $old/source --verify-rigidbody-2d-interpolation <任务tmp>/editor` 和 `$c/me-player.exe --nographics --project $old/cooked --rigidbody-2d-interpolation-report <任务tmp>/player` 均退出 0。历史 Cook 包不等于本轮新 Cook。双端 trace 审计 `python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-7c1ab50/compare-traces.py <任务tmp>` 退出 0：26 会话、124 帧、98 步、68 事件，RI-07 双端及 RI-08 作者态 10 检查点通过。
-- `python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py <任务tmp>/editor` 退出 0：12 对、24 张同帧 Scene／Game 图、26 轨迹、线框每象限至少 10 像素。`$p/editor/ri-06-frames.json` SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，与历史报告一致；帧标识 F0、1.5H、2.5H、teleport-pending、teleport-committed、teleport-resumed，两种插值模式。图和帧标识均在 `$p/editor/`。
-- `$c/me-player.exe --nographics --project $old/physics-cooked-retry --physics-2d-mvp-report <任务tmp>/physics-player.json` 退出 0，报告 `passed=true`、`source=CookedStartupScene`、`MSCENE49`，SHA-256 `4f9487ab966af82b20005d8243da6ab55e5a22309cea91aa97239d6a9741cbe5`。使用历史 Cook 项目而非本候选 CLI 新打包。
-- `$c/me-editor.exe --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_5aa36f53 --composite-collider-play-scene-only` 退出 0，CO-06 六项通过，包括 Play 回退像素及物理断言。`$p/composite/editor-play-fallback-receipt.json` SHA-256 `b61e5f11d4137cf1976ddf8a1f87bea08ac6e756aab7f4b5eeacdf5492056f00`，含每帧 ID、像素和图像指纹；独立碰撞体同帧线框另见 RI-06 审计。
-- `python -B scripts/verify-camera-follow-2d.py --candidate . --editor $c/me-editor.exe --player $c/me-player.exe --run-id task_5aa36f53-406a21d-direct` 退出 0，35 项、0 失败，`$p/camera/summary.json` SHA-256 `15ff4a6827ffbc35c09277787b748b4837e994f8ca71f9a6980a8f444b954222`。脚本用当前工作树夹具，summary 中 commit 是工作树 HEAD，并非二进制构建提交；实际双端指纹见 summary。该测试不证明跟随相机新 Cook 包。
-- RI-08 新 Editor 保存件在 `$p/editor/ri-08-project/assets/RI08.mscene.ron`，SHA-256 `fbc35bc75751349f06a2574c48622480341d0bfb961dd528b91212d3eef6971e`，与历史保存件 SHA-256 `51de6dca46cbacc003862ab0852c67b09abdeb309a3016d0ea12e9250f319e6d` 不同，不将旧证据视为新保存件字段等值。候选 Player 加载历史 RI08 Cook 场景 `--frames 0 --width 640 --height 360 --headless-capture <任务tmp>/ri08-historical.png` 退出 0，`draws=0`，仅证明加载。
-- `crew-build -- $c/me-cli.exe build <任务tmp>/source --target windows --out <任务tmp>/cooked` 受管队列等待超过四分钟未进入打包，停止后退出 1；`$p/cook.log`。先前受管相机脚本也因排队停止，改直接运行不触发构建的验收脚本后通过。新候选 Cook、新保存件完整字段前后等值、旧档用本候选解码等值及相机 Cook 验收仍未完成；不判整体验收通过。旧版旧档结果仅见 `docs/test-records/task_f5178fa2.md`，不能冒充本轮结果。
+`G:/work/github/MEgine/tmp/shared-release-candidates/406a21d/candidate.json` SHA-256 `670099916b5e2948af6cb923b1e28a3b955bc6fab44f1b50365a75707b77b140`。Windows x86_64 MSVC Release，清单构建退出 0。实际核对三端与清单一致：Editor `42cd8d0f719704e064e707a13acf746bc51cb79083455c00535da0179c7abc89`；Player `654da666e63908af60357ea0ab9310eb6ff9bbf8a74cf1a5903f02267720d36f`；CLI `0af200814c66d96ed59afe1fefa3474afccf9121d64ff3a6cd1e04e32ac27b03`。
 
-视觉交接 task_2f63ff5f：同一 Editor 为 `$c/me-editor.exe`，对应 RI-06 原图和帧标识为 `$p/editor/`，Play 复合回退原图和逐帧报告为 `$p/composite/`。此为可供视觉复审的证据路径，不代表全项技术签收或已完成下游签收。后续应先释放受管队列，复跑上述 Cook 命令并以新 Cook 包完成 RI-08 完整字段和旧档对账及相机跨包验证。
+## 实测
+
+以下 `$c` 为上述候选目录；`$p` 为 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_5aa36f53`；`$old` 为 `G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_f5178fa2/release-f54cc054`。原始结果及日志保留当地 tmp，不纳入版本。
+
+- RI-06：`$c/me-editor.exe --nographics --project $p/source --verify-rigidbody-2d-interpolation $p/editor` 退出 0；`python -B G:/work/github/MEgine/tmp/docs-artifacts/rigidbody-2d-interpolation/task_d5efc6b4/audit-ri06.py $p/editor` 退出 0，12 对 24 张 Scene/Game 同帧图、26 轨迹、每象限最少 10 线框像素。帧报告 SHA-256 `a40191fb730c65c2ef210422212f2130b6b63ae9d7f5f8a8a9b6006ffb845564`，轨迹 `5e76e50f90b4efe4992453839131c2b756659154eeb30ea8e9f23e56ac920db4`。图和帧标识在 `$p/editor/ri-06-frames.json` 及其同目录 PNG。可将上述同一 Editor 和图交 task_2f63ff5f 作视觉复核，但不代表整批签收。
+- 双端轨迹：`$c/me-player.exe --nographics --project $old/cooked --rigidbody-2d-interpolation-report $p/player-old-cook` 退出 0；比较脚本对明确复制的本轮 Editor 与 Player 输出 `$p/compare-verified` 退出 0：26 会话、124 帧、98 步、68 事件；Player trace SHA-256 `6595cc014be62686d7b96298e4926cb6a7c49779aa78af2c44ae8ae6b40d5135`。Cook 为旧候选生成，不能称为本轮同源 Cook。
+- Editor 物理：`$c/me-editor.exe --nographics --verify-physics-2d $p/physics-editor` 退出 0。Player 物理：`$c/me-player.exe --nographics --project $old/physics-cooked-retry --physics-2d-mvp-report $p/physics-player.json` 退出 0，报告 passed=true、4 次回放，SHA-256 `4f9487ab966af82b20005d8243da6ab55e5a22309cea91aa97239d6a9741cbe5`；日志有 SceneMetaMissing 提示，实际使用旧 Cook 包，尚缺新 CLI 同源 Cook 复验。
+- 相机：`python -B scripts/verify-camera-follow-2d.py --candidate . --editor $c/me-editor.exe --player $c/me-player.exe --run-id task_5aa36f53-direct` 退出 0，35 检查、0 失败；报告 `tmp/docs-artifacts/testing-batches/camera-follow-2d/task_5aa36f53-direct/summary.json`。
+- Play 复合回退：`$c/me-editor.exe --nographics --verify-composite-collider-2d tmp/docs-artifacts/composite-collider-2d/task_5aa36f53-retry-01 --composite-collider-play-scene-only` 退出 0，6 项通过；像素与帧报告 `tmp/docs-artifacts/composite-collider-2d/task_5aa36f53-retry-01/editor-play-fallback-receipt.json`，SHA-256 `66bb706ae704192cfad3fb974306248ad3b64d5d5f8485bdd7947a4e177b891b`。首次目录已存在导致退出 1，日志 `$p/composite.log`，另用新目录重试通过。
+- RI-08：本轮 Editor 作者态 10 检查点通过；旧档与保存件全字段相等仅有上游 7c1ab50 独立探针的历史证据，未在 406a21d 同源 Cook 上重新验证。
+
+## 缺口及复现
+
+`crew-build -- $c/me-cli.exe build $p/source --target windows --out $p/cooked` 在受管队列等待超过四分钟未开始，停止排队退出 1，日志 `$p/cook.log`；并非编译或 Cook 的实际失败。需队列可用后重新 Cook RI 与物理夹具，重跑 Player 状态、RI-08 旧档及保存件完整字段断言。Play 独立碰撞体的定向像素断言未完成；RI-06 的普通 Scene 图和复合回退报告不能替代。不能判 RI-01～08 全部通过。给视觉签收任务的交接信息为上述 Editor 指纹、RI-06 报告与 PNG 路径；本单没有直接向其他任务发送消息的授权或通道。
