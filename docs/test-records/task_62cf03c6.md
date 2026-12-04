@@ -50,3 +50,36 @@
 - `scripts/capture-canvas-sprite-swap-states.py` 新增 0–13 步的累计事件断言，固定步骤 3 的 Button 点击、7/8 的 Mute 开关、11 的互斥组 Low/High 事件及其顺序；其余步骤要求不增加事件。期望来自变更前旧版 14 步回执，不从本次候选帧回填。
 - Python AST 读取脚本中的 `EVENT_TRUTH` 并对照 `tmp/docs-artifacts/sprite-swap-legacy/legacy-comparison.json` 全部 14 个历史前缀：退出 0，`PASS: 14 legacy event prefixes`；`python -B -m py_compile scripts/capture-canvas-sprite-swap-states.py` 退出 0。命令示例：`python -B -c "import ast,json; from pathlib import Path; m=ast.parse(Path('scripts/capture-canvas-sprite-swap-states.py').read_text()); d=ast.literal_eval(next(n.value for n in m.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='EVENT_TRUTH' for t in n.targets))); rows=json.loads(Path('tmp/docs-artifacts/sprite-swap-legacy/legacy-comparison.json').read_text()); assert len(rows)==14 and all(r['logs']==[v for k,vs in d.items() if k<=r['step'] for v in vs] for r in rows)"`。
 - 此次未运行候选 Player；14 步只提供事件真值，不构成五态覆盖、实际引用或独立渲染 ROI 真值。禁用态、回退与恢复、图集重打包、遮罩／Alpha Hit、Inspector 事务及 Camera／World 仍待补齐，整体验收未通过。
+
+## 统一验收结论
+
+按 `docs/designs/canvas-standard-controls.md` §6.1、§7.1–§7.4 复核。被测主线输入为 `d39cf4b`，已包含 Inspector `71e7566` 和专项回放 `d8c9340`。以下是夹具预检及可复用证据。正式共享 Release 验收由 `task_6f6a3e21` 用同一冻结候选执行。
+
+| 用例 | 本次结论 | 步骤和期望来源 |
+| --- | --- | --- |
+| SS-01 | Editor／Player 定向预检通过。原版 Editor 禁用态复跑缺少原指纹产物。 | `scripts/canvas-sprite-swap-legacy-truth.json` 固定 0–13 步、Off／On 禁用初始帧、原回调及三个 ROI 的 RGBA SHA-256。普通旧 RON、原冻结 MSCENE52 BIN、两个派生 RON 和对应冻结 BIN 共 32 个检查点。真值转录自变更前 Player 的两份 SHA-256 已核对报告。 |
+| SS-02 | Debug 定向预检通过。 | `scripts/verify-canvas-sprite-swap.py` 的 `track_steps`、`truth`、`callbacks` 和 `rois` 固定 42 步输入、状态、切片 ID、GUID、路径、事件顺序及输出 RGBA。覆盖 Button 五态、Toggle Off／On 各五态、优先级、捕获取消、键盘／手柄、组仲裁和勾选图显隐。 |
+| SS-03 | Debug 专项预检通过。缺图恢复使用同一作者场景重载，进程内资源恢复另有解析探针。 | `fallback` 验证坏 GUID、失效切片、On 同态回退及无目标；`recovery-missing`／`recovery-ready` 验证恢复；`matrix`／`repack` 比较 Cook 后图集页、代际及 UV，遮罩和 Alpha Hit 由 `mask-*` 步验证。原子解析探针保留在 `crates/me-ui-bridge/src/ss03_reference_tests.rs`。 |
+| SS-04 | Release Editor 定向复跑通过。 | `crates/me-editor/src/headless_canvas/sprite_swap.rs` 固定预览切片、回退文案、缩略图、事务、回调及 RON／BIN 往返。消费脚本要求退出 0 且写出成功回执。 |
+| SS-05 | Debug 双端对账通过。正式 Release 待批次验收。 | `matrix` 为 Overlay，`camera`、`world` 各两步，分别验证红色有效槽和白色作者图回退。 |
+
+### 复现与产物
+
+在任务工作树执行，`$bins` 指向同批冻结候选目录且三个可执行文件指纹与候选清单一致。首条命令产出 SS-02／03／05，次条命令产出 SS-01／04。每次使用新输出目录。
+
+```powershell
+crew-build -- python -B scripts/verify-canvas-sprite-swap.py --editor "$bins/me-editor.exe" --player "$bins/me-player.exe" --cli "$bins/me-cli.exe" --output tmp/docs-artifacts/task_6f6a3e21/sprite-swap-matrix
+python -B scripts/verify-canvas-sprite-swap-baselines.py --editor "$bins/me-editor.exe" --player "$bins/me-player.exe" --output tmp/docs-artifacts/task_6f6a3e21/sprite-swap-baselines
+```
+
+- 专项命令使用 `task_3cf381fb` 的 `3c284ef` 冻结 Debug 取证程序，Player 文件名为 `me-player-report.exe`。退出 0。7 个子场景共 55 步、359 组双端 ROI、304 次固定真值比较，差异像素与最大通道差均为 0。Vulkan／AMD Radeon RX 6800 XT，320×180，5 次 Cook、7 次 Editor、7 次 Player 均退出 0。报告 `tmp/docs-artifacts/task_62cf03c6/debug-preflight/report.json` SHA-256 `d265cb585d324c3fc0a10cb50d91ceed70043028fdd185f1c31e36fc0dd36ae8`。逐步报告保留期望引用、实际提取、累计回调和 ROI。Editor SHA-256 `1fb13f9653da3ec842428b0373486f300278b31742366a730653bf7ad29f3032`，Player `2b7c574b107f43a944fbeaa8d6219cd40592f4219587fbb21ce578bd29f1091e`，CLI `6aad22a375db89234cf266d3441891af1a2ab8a53f312f2b6532094d2ef00e82`。
+- SS-01 用同一个 Debug Player 和 `--case legacy-player` 退出 0。1280×720、6 条命令全部退出 0，32 个检查点、96 个 ROI 与历史真值 SHA-256 一致，回调顺序一致。报告 `tmp/docs-artifacts/task_62cf03c6/legacy-player-final/report.json` SHA-256 `1d518bd7574521a6ebd369d2ef0e1cd06fee4aaa3f648998fe0a317da32ea629`。
+- SS-04 使用冻结 `f7377eb` Release Editor，SHA-256 `cfae1035ae930cb0bdeb695a0b55c5ae7f789e01c4e5fad819a40836a36f69ac`，用 `--case inspector` 退出 0。成功回执记录 5 个 Button 状态、10 个 Toggle 组合及准确 200 px 栏宽。报告 `tmp/docs-artifacts/task_62cf03c6/ss04-final/report.json` SHA-256 `dc70d446590746141e0cd47d0d424bae8b114af1579d589d4cd88b902de98962`。
+- `cargo build -p me-editor --message-format=short` 退出 0，复用共享 Debug 缓存。Editor SHA-256 `a3a6d2bdc3fae60bba43ce33903c1364c85fe2f89be8de6f3f46b95a42b2f909`。按上文基线命令将该 Editor 与 `3c284ef` Debug Player 配对定向复跑，退出 0。SS-01 的 12 条宿主命令全部退出 0，32 个双端检查点、96 组双端 ROI 零差异。两端各自的 96 个 ROI 与历史哈希相同，SS-04 回执通过。报告 `tmp/docs-artifacts/task_62cf03c6/baselines-current-final/report.json` SHA-256 `2abb11a2cbea84385c129825d54e3a0656a58152ed667536b869a790561f806e`。
+- `python -B scripts/ss04_preflight.py` 退出 0。场景当前版本 55 与魔数一致，文件保留版本 54 读入分支。早期子单的“Inspector 入口缺失”已由源码与实测消项。旧取证 Editor 调 Inspector 命令曾空退出 0，脚本现在必须见到回执文件及五态、十组合和栏宽字段才通过。
+- SS-03 早期阳性对照失败涉及未确认版本的共享 Player，归为证据缺口。相同风险点用固定指纹版专项复跑补证。即时恢复还依赖组件解析测试，运行夹具覆盖重载后的缺图恢复，保留批次对同进程装载的覆盖记录。
+
+### 未关闭项与优先级
+
+- P2 旧 Editor 证据缺口。旧 Editor 禁用 Off／On 的历史退出码均为 101，见本记录前段。已核查共享 Release 归档和共享 Release 目标目录，未发现 SHA-256 `0dd766d04bf054572b8f12bf3bf279f6d73f6463e8b904149699b3ac0d95d70c` 的旧 Editor。旧版对账的精确 RGBA 已由旧 Player 冻结，本轮复现仍以该独立真值为准。候选 Editor 的专用回放使用这套禁用态真值，源码新增 `--canvas-sprite-swap-size 1280 720`，避免误用标准控件的启用态断言。
+- P1 发布批次门禁。正式共享 Release 单仍须对 SS-01～05 使用同一冻结候选运行上述两条命令，保留候选提交、二进制 SHA-256、退出码、每步实际引用、逐 RGBA 差异及原始产物路径。宽屏旧版三个 ROI 固定为左上含、右下不含。

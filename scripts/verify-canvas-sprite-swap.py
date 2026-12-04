@@ -183,27 +183,39 @@ def truth():
         "off-hover": {"Toggle": ("Hovered", 7)},
         "off-press": {"Toggle": ("Pressed", 9)},
         "off-focus": {"Toggle": ("Focused", 8)},
+        "turn-on-press": {"Toggle": ("Pressed", 9)},
         "turn-on": {"Toggle": ("Focused", 13)},
+        "on-focus-away": {"Toggle": ("Focused", 13)},
         "other-press": {"Button": ("Pressed", 4), "Toggle": ("Focused", 13)},
         "other-release": {"Toggle": ("Normal", 11)},
         "on-pointer-hover": {"Toggle": ("Hovered", 12)},
         "on-press": {"Toggle": ("Pressed", 14)},
         "on-focus": {"Toggle": ("Focused", 13)},
+        "on-disable-press": {"Toggle": ("Focused", 13)},
         "on-disabled": {"Button": ("Disabled", 5), "Toggle": ("Disabled", 15)},
+        "enable-press": {"Button": ("Disabled", 5), "Toggle": ("Disabled", 15)},
         "enabled": {"Button": ("Normal", 1), "Toggle": ("Normal", 11)},
+        "toggle-again": {"Toggle": ("Pressed", 14)},
         "turn-off": {"Toggle": ("Focused", 8)},
         "keyboard": {"Toggle": ("Pressed", 14)},
         "keyboard-up": {"Toggle": ("Focused", 13)},
         "pad": {"Toggle": ("Pressed", 9)},
         "pad-up": {"Toggle": ("Focused", 8)},
+        "off-disable-press": {"Toggle": ("Focused", 8)},
         "off-disabled": {"Toggle": ("Disabled", 10)},
+        "enable-again-press": {"Toggle": ("Disabled", 10)},
         "enable-again": {"Toggle": ("Normal", 6)},
+        "radio-press": {"RadioOld": ("Normal", 11)},
         "radio-arbitration": {"RadioOld": ("Normal", 6), "RadioNext": ("Focused", 13)},
         "mask-hole-hover": {"Mask": ("Normal", 16)},
+        "mask-hole-press": {"Mask": ("Normal", 16)},
+        "mask-hole-release": {"Mask": ("Normal", 16)},
         "mask-solid-hover": {"Mask": ("Hovered", 2)},
         "mask-swap-to-hole": {"Mask": ("Normal", 16)},
         "mask-solid-hover-again": {"Mask": ("Hovered", 2)},
         "mask-solid-press": {"Mask": ("Pressed", 4)},
+        "mask-solid-release": {"Mask": ("Focused", 16)},
+        "cancel-press": {"Button": ("Pressed", 4)},
         "cancel": {"Button": ("Normal", 1)},
     }
 
@@ -275,6 +287,8 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
     player_events = events(out / "player.log")
     accumulated = []
     regions = rois(variant)
+    expected_path, expected_guid = ("assets/Recovery.png", RECOVERY_GUID) if variant == "recovery" else (SPRITES, GUID)
+    expected_guid = list(map(int, expected_guid[2:-2].split(",")))
     for index, (step, event) in enumerate(steps):
         key = f"step-{index:02}"
         observations = {host: json.loads((out / host / f"{key}.json").read_text()) for host in ("editor", "player")}
@@ -299,6 +313,8 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
                 actual = selected.get("slice", 0)
                 if row.get("state") != state or actual != slice_id:
                     failures.append(f"{step}/{host}/{owner}: expected {state}/{slice_id}, observed {row.get('state')}/{actual}")
+                if slice_id and (selected.get("path"), selected.get("guid")) != (expected_path, expected_guid):
+                    failures.append(f"{step}/{host}/{owner}: asset path or GUID differs from fixed reference")
                 if variant == "fallback":
                     wanted_sources = {("initial", "Button"): "Authored", ("invalid-slice", "Button"): "Authored",
                                       ("shared", "Toggle"): "Shared"}
@@ -317,8 +333,6 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
                 if variant == "recovery":
                     if step == "unavailable" and row.get("failures") != ["Shared:Unavailable", "Authored:Empty"]:
                         failures.append(f"{step}/{host}/{owner}: recovery reference was not reported unavailable")
-                    if step == "available" and selected.get("path") != "assets/Recovery.png":
-                        failures.append(f"{step}/{host}/{owner}: did not draw the restored reference")
             for owner, row in sampled.items():
                 selected = row.get("resolved")
                 if selected and row["drawn"] and not selected["matches_draw"]:
@@ -355,7 +369,8 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
                                              "sample_rgba": {host: crop.getpixel((1, 1)) for host, crop in crops.items()}})
                 if any(item["different_pixels"] for item in comparison.values()):
                     failures.append(f"{step}/{name}: fixed ROI mismatch")
-        rows.append({"step": step, "input": event, "hosts": observations, "roi": regions_report})
+        rows.append({"step": step, "input": event, "expected_callbacks": accumulated.copy(), "expected_controls": wanted,
+                     "hosts": observations, "roi": regions_report})
     return {"commands": commands, "failures": failures, "steps": rows,
             "scene_sha256": {"editor": sha(project / SCENE), "player": sha(hosted / player_scene)}}
 
@@ -403,6 +418,7 @@ def main():
             ("press", "Press(100,36)"), ("no-cross-state", "Release(78,36)")],
             {"initial": {"Button": ("Normal", 16), "Toggle": ("Normal", 11), "NoTarget": ("Normal", 0)},
              "invalid-slice": {"Button": ("Hovered", 16)}, "shared": {"Toggle": ("Hovered", 7)},
+             "press": {"Toggle": ("Pressed", 14)},
              "no-cross-state": {"Toggle": ("Focused", 0)}}, {}, None),
         "camera": ("camera", "projection", projection_steps, projection, {}, package_cli),
         "world": ("world", "projection", projection_steps, projection, {}, package_cli),

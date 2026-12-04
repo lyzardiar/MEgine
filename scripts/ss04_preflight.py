@@ -1,5 +1,6 @@
 """Read-only SS-04 prerequisite audit; it does not run the acceptance replay."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -14,10 +15,13 @@ entry = root / 'crates/me-editor/src/inspector_canvas_sprite_swap.rs'
 tracked = git('ls-files', '--error-unmatch', str(entry.relative_to(root))).returncode == 0
 schema = (root / 'crates/me-scene/src/format.rs').read_text(encoding='utf-8')
 binary = (root / 'crates/me-scene/src/format/binary.rs').read_text(encoding='utf-8')
+schema_version = re.search(r'pub const SCENE_SCHEMA_VERSION: u32 = (\d+);', schema)
+current_magic = re.search(r'const SCENE_BIN_MAGIC: &\[u8; 8\] = b"MSCENE(\d+)";', binary)
 checks = {
     'baseline_168320e_ancestor': base,
-    'schema_54': 'pub const SCENE_SCHEMA_VERSION: u32 = 54;' in schema,
-    'binary_magic_54': 'b"MSCENE54"' in binary,
+    'current_schema_matches_binary_magic': bool(schema_version and current_magic
+        and int(schema_version[1]) >= 54 and schema_version[1] == current_magic[1]),
+    'binary_reads_54': 'b"MSCENE54"' in binary,
     'inspector_entry_tracked': tracked and entry.is_file(),
     'source_atlas_present': (root / 'assets/canvas-sprite-swap/states.spriteatlas.ron').is_file(),
     'source_texture_present': (root / 'assets/canvas-sprite-swap/states.png').is_file(),
