@@ -18,10 +18,11 @@ pub(crate) fn selected(state: &EditorState) -> bool {
 }
 
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
-    state.skin2d.inspect_asset = SpriteRig2DAsset::is_asset_path(path);
+    let rig = SpriteRig2DAsset::is_asset_path(path);
+    state.skin2d.inspect_asset = rig || super::swap::is_asset(path);
     if !state.skin2d.inspect_asset { return; }
     state.insp_scroll = 0.0;
-    if let Some(meta) = identity(state, path) {
+    if rig && let Some(meta) = identity(state, path) {
         load_draft(state, meta.guid, path);
     }
 }
@@ -186,6 +187,8 @@ pub(crate) fn drop_rig(state: &mut EditorState, app: &mut App, entity: Entity, p
     if !SpriteRig2DAsset::is_asset_path(path) { return false; }
     if let Some(meta) = identity(state, path) {
         let mut skin = app.world.get::<SpriteSkin2D>(entity).cloned().unwrap_or_default();
+        skin.shared_member = None;
+        super::swap::cancel_draft(state);
         skin.rig_guid = Some(meta.guid);
         skin.rig_path = state.rel_path(path);
         set_skin(state, app, entity, Some(skin), "Bind Sprite Skin 2D Rig");
@@ -193,17 +196,18 @@ pub(crate) fn drop_rig(state: &mut EditorState, app: &mut App, entity: Entity, p
     true
 }
 
-fn set_skin(state: &mut EditorState, app: &mut App, entity: Entity, skin: Option<SpriteSkin2D>, label: &str) {
+pub(super) fn set_skin(state: &mut EditorState, app: &mut App, entity: Entity, skin: Option<SpriteSkin2D>, label: &str) {
     if state.selected == Some(entity) { state.skin2d.brush.cancel(); }
     if state.is_playing || app.world.get::<SpriteSkin2D>(entity).map(SerializedSpriteSkin2D::from) == skin.as_ref().map(SerializedSpriteSkin2D::from) { return; }
     let value = skin.as_ref().map(SerializedSpriteSkin2D::from);
     if state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetSpriteSkin2D { entity_bits: entity.to_bits(), value }] }).is_some() {
         state.skin2d.invalidate();
-        refresh(state, app);
+        crate::timeline_2d_actions::refresh_diagnostics(state, app);
     }
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::swap::command(name, state, app) { return true; }
     if brush::command(name, state, app) { return true; }
     if name == "ProjCreate_SpriteRig2D" { if !state.is_playing { create(state); } return true; }
     if name == "Fold_SpriteSkin2D" {
@@ -223,7 +227,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 state.open_dock_panel("project", "Project", &["console"]);
                 crate::control_actions::inspect_asset(state, src.path.clone());
                 state.focus_panel = if name == "Btn_Skin2dLocateRig" { FocusPanel::Project } else { FocusPanel::Inspector };
-            } else { open(state, "Slot_Skin2dRig"); }
+            } else if !state.is_playing { open(state, "Slot_Skin2dRig"); }
         }
         "AddComp_SpriteSkin2D" | "RemoveComp_SpriteSkin2D" | "Chk_Skin2dEnabled" | "Slot_Skin2dRig" | "Btn_Skin2dAddSpriteRenderer" | "Btn_Skin2dSetSimpleMode" => {
             if state.is_playing { return true; }
@@ -250,6 +254,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             if !state.is_playing && let Some(e) = state.inspected_entity() {
                 if name == "SkinRigPick_None" {
                     let mut skin = app.world.get::<SpriteSkin2D>(e).cloned().unwrap_or_default();
+                    skin.shared_member = None;
                     skin.rig_guid = None;
                     skin.rig_path.clear();
                     set_skin(state, app, e, Some(skin), "Clear Sprite Skin 2D Rig");

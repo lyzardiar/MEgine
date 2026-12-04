@@ -35,6 +35,8 @@ pub mod server;
 pub mod sprite_atlas;
 mod sprite_index;
 pub mod sprite_rig;
+pub mod sprite_parts;
+pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, SpritePartsAssetIndex, SpriteSkeleton2DAsset};
 mod tile;
 
 pub use cooker::{

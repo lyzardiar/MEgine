@@ -1,0 +1,16 @@
+(
+    version: 1,
+    name: "SwapBend", ticks_per_second: 60, duration_ticks: 60, wrap_mode: Loop,
+    tracks: [
+        (slot: 1, kind: BonePose2D(joint_id: 1, interpolation: Linear, keys: [
+            (tick: 0, translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)),
+            (tick: 30, translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)),
+            (tick: 60, translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)),
+        ])),
+        (slot: 1, kind: BonePose2D(joint_id: 2, interpolation: Linear, keys: [
+            (tick: 0, translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)),
+            (tick: 30, translation: (1.0, 0.0), rotation_deg: 90.0, scale: (1.0, 1.0)),
+            (tick: 60, translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0)),
+        ])),
+    ],
+)

@@ -1,5 +1,7 @@
 //! Authoring and binding forms for Sprite Rig 2D.
 mod actions;
+#[path = "inspector_skin2d/swap.rs"]
+pub(crate) mod swap;
 pub(crate) mod brush;
 pub(crate) use actions::{bind_source, command, commit_field, drop_rig, inspect, picker_entries, selected, shortcut, tab};
 
@@ -90,6 +92,7 @@ impl Draft {
 }
 
 pub(crate) struct State {
+    swap: swap::Swap,
     drafts: HashMap<AssetGuid, Result<Draft, SpriteRigError>>,
     pub brush: brush::Brush,
     pub inspect_asset: bool,
@@ -110,7 +113,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
+        Self { swap: Default::default(), drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
             textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), reveal: None,
             rig_stamp: None, disk_stamp: Vec::new(), checked: None, faults: HashSet::new(), revision: 0 }
     }
@@ -126,6 +129,7 @@ impl State {
 }
 
 pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
+    swap::refresh(state, app);
     let mut query = app.world.query::<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>();
     let mut bindings: Vec<_> = query.iter(&app.world).map(|(e, skin, sprite)| {
         (e, skin.enabled, skin.rig_guid, skin.rig_path.clone(), sprite.is_some(), sprite.is_some_and(|s| s.draw_mode != SpriteDrawMode::Simple))
@@ -225,7 +229,10 @@ fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32;
 
 fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
     let node = button(tree, state, parent, id, text, color);
-    tree.set_style(node, UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
+    let focused = state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(id);
+    let style = tree.get(node).unwrap().style;
+    tree.set_style(node, UiStyle { width: Some(width), flex_shrink: 0.0, border_width: if focused { 1.0 } else { style.border_width },
+        border_color: if focused { pk::HI } else { style.border_color }, ..style });
 }
 
 fn text_input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, name: &str, value: &str, width: f32) {
@@ -378,21 +385,36 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let folded = state.canvas_fields_folded.contains("Fold_SpriteSkin2D");
     action(tree, state, frame, "Fold_SpriteSkin2D", if folded { "▸ Sprite Skin 2D" } else { "▾ Sprite Skin 2D" }, pk::HI, width);
     if folded { return; }
-    let enabled = row(tree, frame, "Skin2d::enabled", width);
-    action(tree, state, enabled, "Chk_Skin2dEnabled", if skin.enabled { "✓ Enabled" } else { "□ Enabled" }, pk::TEXT, width - 67.0);
-    action(tree, state, enabled, "RemoveComp_SpriteSkin2D", "Remove", pk::MUTED, 63.0);
+    if state.is_playing { label(tree, frame, "Skin2d::EnabledValue", if skin.enabled { "Enabled · read-only" } else { "Disabled · read-only" }, pk::MUTED, width); }
+    else { action(tree, state, frame, "Chk_Skin2dEnabled", if skin.enabled { "✓ Enabled" } else { "□ Enabled" }, pk::TEXT, width); }
+    if swap::mode(tree, state, app, frame, entity, width) {
+        swap::member(tree, state, app, frame, entity, width);
+        if let Some(sprite) = app.world.get::<SpriteRenderer>(entity) {
+            wrapped(tree, frame, "Skin2d::sorting", &format!("Inherits SpriteRenderer ({}, Order {})", sprite.sorting_layer, sprite.order_in_layer), pk::MUTED, width);
+        }
+    } else { independent(tree, state, app, frame, entity, skin, width, w < 240.0); }
+    let views = if w < 240.0 { frame } else { row(tree, frame, "Skin2d::views", width) };
+    let view_width = if views == frame { width } else { (width - 4.0) / 2.0 };
+    action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, view_width);
+    action(tree, state, views, "Chk_Skin2dShowWire", if state.skin2d.show_wire { "✓ Mesh Wire" } else { "□ Mesh Wire" }, pk::TEXT, view_width);
+    if !state.is_playing { action(tree, state, frame, "RemoveComp_SpriteSkin2D", "Remove", pk::MUTED, width); }
+}
 
-    let tiny = w < 240.0;
+fn independent(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeId, entity: Entity, skin: &SpriteSkin2D, width: f32, tiny: bool) {
     let rig = actions::resolved(app, skin);
     let hint = Path::new(&skin.rig_path).file_name().unwrap_or_default().to_string_lossy();
     let picker = if tiny { frame } else { row(tree, frame, "Skin2d::rigRow", width) };
     label(tree, picker, "Skin2d::rigLabel", "Rig Asset", pk::MUTED, if tiny { width } else { 50.0 });
     let slot = if tiny { width } else { width - 160.0 };
-    action(tree, state, picker, "Slot_Skin2dRig", if hint.is_empty() { "Unassigned" } else { &hint }, pk::TEXT, slot.max(55.0));
+    let value = if hint.is_empty() { "Unassigned" } else { &hint };
+    if state.is_playing { label(tree, picker, "Skin2d::RigValue", value, pk::MUTED, slot.max(55.0)); }
+    else { action(tree, state, picker, "Slot_Skin2dRig", value, pk::TEXT, slot.max(55.0)); }
     let buttons = if tiny { row(tree, frame, "Skin2d::rigActions", width) } else { picker };
     let button_width = if tiny { (width - 4.0) * 0.5 } else { 49.0 };
-    action(tree, state, buttons, "Btn_Skin2dLocateRig", "Locate", pk::TEXT, button_width);
-    action(tree, state, buttons, "Btn_Skin2dInspectRig", "Edit", pk::INFO, button_width);
+    if skin.rig_guid.is_some() {
+        action(tree, state, buttons, "Btn_Skin2dLocateRig", "Locate", pk::TEXT, button_width);
+        action(tree, state, buttons, "Btn_Skin2dInspectRig", "Edit", pk::INFO, button_width);
+    }
 
     if !skin.enabled { wrapped(tree, frame, "Skin2d::disabled", "Disabled · Static SpriteRenderer", pk::MUTED, width); }
     else if let Some(Err(error)) = &rig {
@@ -400,7 +422,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
         tree.set_style(diagnostic, UiStyle { fill_color: crate::theme_ext::with_alpha(pk::ERR, 0.13), corner_radius: 3.0, ..tree.get(diagnostic).unwrap().style });
         wrapped(tree, diagnostic, "Skin2d::fallback", &format!("✖ {:?} · Fallback: static SpriteRenderer", error.code()), pk::ERR, width);
         wrapped(tree, diagnostic, "Skin2d::detail", &error.to_string(), pk::ERR, width);
-        action(tree, state, diagnostic, "Btn_Skin2dRepairRig", if skin.rig_guid.is_some() { "Inspect & Normalize Rig" } else { "Choose Rig Asset" }, pk::INFO, width);
+        if !state.is_playing { action(tree, state, diagnostic, "Btn_Skin2dRepairRig", if skin.rig_guid.is_some() { "Inspect & Normalize Rig" } else { "Choose Rig Asset" }, pk::INFO, width); }
     }
     let sprite = app.world.get::<SpriteRenderer>(entity);
     if let Some(sprite) = sprite {
@@ -411,14 +433,11 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
         wrapped(tree, frame, "Skin2d::sorting", &format!("Inherits SpriteRenderer ({}, Order {})", sprite.sorting_layer, sprite.order_in_layer), pk::MUTED, width);
         if skin.enabled && sprite.draw_mode != SpriteDrawMode::Simple {
             wrapped(tree, frame, "Skin2d::drawConflict", "⚠ Skinned mesh overrides Sliced/Tiled draw mode", pk::WARN, width);
-            action(tree, state, frame, "Btn_Skin2dSetSimpleMode", "Switch Draw Mode to Simple", pk::INFO, width);
+            if !state.is_playing { action(tree, state, frame, "Btn_Skin2dSetSimpleMode", "Switch Draw Mode to Simple", pk::INFO, width); }
         }
     } else {
         wrapped(tree, frame, "Skin2d::missingRenderer", "⚠ SpriteRenderer required for skinning source & sorting", pk::WARN, width);
-        action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width);
+        if !state.is_playing { action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width); }
     }
-    let views = row(tree, frame, "Skin2d::views", width);
-    action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, (width - 4.0) / 2.0);
-    action(tree, state, views, "Chk_Skin2dShowWire", if state.skin2d.show_wire { "✓ Mesh Wire" } else { "□ Mesh Wire" }, pk::TEXT, (width - 4.0) / 2.0);
     brush::component(tree, app, state, frame, entity, width, tiny);
 }

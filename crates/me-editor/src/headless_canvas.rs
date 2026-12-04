@@ -22,6 +22,8 @@ mod atlas;
 pub(crate) mod anim2d;
 #[path = "headless_skinning_2d.rs"]
 mod skinning_2d;
+#[path = "headless_skinning_2d/swap.rs"]
+mod skinning_2d_swap;
 mod auto_layout;
 pub(crate) use auto_layout::{click as author_click, key as author_key, label as author_label, node as author_node, reveal as author_reveal, select as author_select};
 mod authoring_input;
@@ -64,6 +66,7 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if skinning_2d_swap::dispatch(args) { return true; }
     if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {
         let result = (|| -> VerifyResult {
             if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-scrollbar-authoring requires --nographics".into()); }
