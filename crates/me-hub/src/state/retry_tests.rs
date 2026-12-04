@@ -27,7 +27,7 @@ impl Fixture {
         let root = self.root.join(name);
         fs::create_dir(&root).unwrap();
         let manifest = ProjectManifest { schema_version: SCHEMA_VERSION, name: name.into(), engine_version: VERSION.into(), engine_build: Some(BUILD.into()),
-            template: Some(ProjectTemplate::Canvas2D), startup_scene: DEFAULT.into(), script_entry: String::new() };
+            template: Some(ProjectTemplate::Canvas2D), startup_scene: DEFAULT.into(), script_entry: String::new(), scenes: None };
         atomic_ron(&root.join(PROJECT_FILE), &manifest, false).unwrap();
         fs::write(root.join(DEFAULT), scene).unwrap();
         let project = Project::open(&root).unwrap();

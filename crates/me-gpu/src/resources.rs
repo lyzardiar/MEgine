@@ -206,6 +206,35 @@ pub struct BindlessTextureTable {
 }
 
 impl BindlessTextureTable {
+    /// Share the texture handles while isolating slot replacement and bind groups.
+    pub fn fork(&self) -> Self {
+        Self { identity: std::sync::Arc::new(()), normal_format_revision: self.normal_format_revision,
+            split_sampler_views: self.split_sampler_views, slots_per_page: self.slots_per_page, textures: self.textures.clone(),
+            layout: self.layout.clone(), sampler: self.sampler.clone(), linear_clamp: self.linear_clamp.clone(),
+            nearest_clamp: self.nearest_clamp.clone(), groups: vec![None; self.groups.len()] }
+    }
+
+    pub fn resident_slots(&self) -> impl Iterator<Item = u16> + '_ {
+        self.textures.iter().enumerate().skip(1)
+            .filter(|(_, (texture, _))| texture != &self.textures[0].0)
+            .map(|(slot, _)| slot as u16)
+    }
+
+    pub fn retain_slots(&mut self, used: &std::collections::HashSet<u16>) -> Vec<u16> {
+        let white = self.textures[0].clone();
+        let mut free = Vec::new();
+        for (slot, texture) in self.textures.iter_mut().enumerate().skip(1) {
+            if used.contains(&(slot as u16)) { continue; }
+            *texture = white.clone();
+            free.push(slot as u16);
+        }
+        if !free.is_empty() {
+            self.groups.fill(None);
+            self.normal_format_revision += 1;
+        }
+        free
+    }
+
     pub fn new(gpu: &GpuDevice, max_textures: u32) -> Self {
         let count = if !gpu.caps.is_software && gpu.caps.supports_bindless_textures && gpu.caps.supports_non_uniform_indexing {
             // Two texture pages share the stage with glyphs, lights, two effect masks and soft clip parameters.

@@ -5,6 +5,7 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+mod history;
 mod dry_run;
 mod reverse;
 use reverse::reverse_ops;

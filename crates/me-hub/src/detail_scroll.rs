@@ -102,7 +102,7 @@ mod input_tests {
             fs::create_dir_all(&path).unwrap();
             let manifest = ProjectManifest {
                 schema_version: SCHEMA_VERSION, name: "示例 工程".into(), engine_version: "2.0.0".into(), engine_build: None,
-                template: Some(ProjectTemplate::Canvas2D), startup_scene: "Main.mscene.ron".into(), script_entry: "Missing.mscript".into(),
+                template: Some(ProjectTemplate::Canvas2D), startup_scene: "Main.mscene.ron".into(), script_entry: "Missing.mscript".into(), scenes: None,
             };
             me_project::atomic_ron(&path.join(PROJECT_FILE), &manifest, true).unwrap();
             fs::write(path.join("Main.mscene.ron"), "fixture").unwrap();

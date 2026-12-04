@@ -15,7 +15,10 @@ pub(crate) fn engine(world: &World) -> &AudioEngine { world.non_send::<AudioEngi
 pub(crate) fn engine_mut(world: &mut World) -> &mut AudioEngine { world.non_send_mut::<AudioEngine>().into_inner() }
 
 pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) {
-    let world = &mut app.world;
+    begin_world(&mut app.world, project, copy_to);
+}
+
+pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Path>) {
     let refs = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, path } => Some((*guid, path.clone())),
         _ => None,
