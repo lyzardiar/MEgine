@@ -74,6 +74,7 @@ impl SpritePayload {
         keys.extend(summary.rule_tile_variant_dependencies.iter().flat_map(|variant| variant.sprites.iter().map(|dep| dep.sprite)));
         let mut sources = summary.tile_payload.clone();
         sources.extend(self.authored.motions.iter().cloned());
+        sources.extend(self.authored.shared_sprite_assets.iter().cloned());
         let mut normal_keys = BTreeSet::new();
         for &key in &keys {
             let source = self.sprites.resolve(Some(key.guid), "").map_err(|error| error.to_string())?;

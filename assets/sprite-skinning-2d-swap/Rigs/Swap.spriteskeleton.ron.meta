@@ -1,0 +1,5 @@
+(
+    schema_version: 2,
+    guid: ((160, 173, 207, 3, 69, 129, 86, 123, 154, 186, 141, 74, 147, 168, 32, 46)),
+    importer: SpriteSkeleton2D,
+)
