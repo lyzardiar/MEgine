@@ -1,5 +1,5 @@
 (schema_version: 18, name: "ActionArena", entities: [
-        (stable_id: 1, name: "MainCamera2D", tag: "", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        (stable_id: 1, name: "MainCamera2D", tag: "", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             camera: Some((projection: Orthographic, orthographic_size: 5.0, fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_flags: SolidColor, clear_color: (0.0, 0.0, 0.0, 1.0), active: true))),
         (stable_id: 2, name: "ActorIndicator", tag: "", parent_id: None, sibling_index: 1, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             sprite: Some((sprite_guid: Some(((190, 49, 141, 151, 104, 228, 81, 77, 154, 109, 205, 228, 250, 99, 148, 62))), sprite_path: "assets/canvas-2d-mvp/Textures/hero_sentinel.png", sorting_layer: "Gameplay", order_in_layer: 1))),
