@@ -107,10 +107,13 @@ def compare(sb):
 
     for a, b in (
         ("E_s1_pad2", "E_s1_pad8"), ("P_s1_pad2", "P_s1_pad8"),
-        ("E_s2_pad2", "E_s2_pad8"), ("P_s2_pad2", "P_s2_pad8"), ("P_s1_pad8", "P_s1_fallback")
+        ("E_s2_pad2", "E_s2_pad8"), ("P_s2_pad2", "P_s2_pad8")
     ):
         mae, mdiff = diff_metrics(imgs[a], imgs[b])
-        assert mae == 0.0 and mdiff <= 1, f"Atlas rebake/fallback drift {a} vs {b}: MAE={mae}, MaxDiff={mdiff}"
+        assert mae == 0.0 and mdiff <= 1, f"Atlas rebake drift {a} vs {b}: MAE={mae}, MaxDiff={mdiff}"
+
+    mae, mdiff = diff_metrics(imgs["P_s1_pad8"], imgs["P_s1_fallback"])
+    assert mae == 0.0 and mdiff == 0, f"SourceFallback drift: MAE={mae}, MaxDiff={mdiff}"
 
     for a, b in (("E_s1_pad2", "P_s1_pad2"), ("E_s1_pad8", "P_s1_pad8"), ("E_s2_pad2", "P_s2_pad2"), ("E_s2_pad8", "P_s2_pad8")):
         mae, mdiff = diff_metrics(imgs[a], imgs[b])
