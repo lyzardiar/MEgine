@@ -2,6 +2,8 @@
 
 mod references;
 mod registry;
+use registry::Header;
+pub mod nested;
 pub use references::remap_prefab_record_references;
 pub use registry::{PrefabSourceRegistry, PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabSource, RegisteredPrefabVariant};
 pub(crate) use references::{map_references, reserve_missing_record_ids};
@@ -86,22 +88,35 @@ pub struct SavedPrefabSubtree {
 
 /// Capture the template and the external bindings that will become instance overrides.
 pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabSubtree, SceneFormatError> {
+    capture_subtree(world, root, false)
+}
+
+/// Capture a parent asset with intact nested instance identities.
+pub fn capture_nested_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabSubtree, SceneFormatError> {
+    capture_subtree(world, root, true)
+}
+
+fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Result<PrefabSubtree, SceneFormatError> {
     let subtree = capture_scene_subtree(world, root).ok_or_else(|| invalid("missing subtree root"))?;
     let owners: Vec<_> = subtree.source_entities().collect();
     let ids: HashSet<_> = owners.iter().filter_map(|&entity| scene_record_id(world, entity)).collect();
     let scene = capture_scene_document(world, "");
+    let nested_parent = preserve_links && owners.iter().any(|owner| world.get::<PrefabInstanceNode>(*owner).is_some());
+    if preserve_links && let Some(node) = world.get::<PrefabInstanceNode>(root) {
+        return Err(invalid(format!("selected parent root is linked to instance {}", node.instance_root_id)));
+    }
     let mut records: HashMap<_, _> = scene.entities.into_iter().map(|record| (record.stable_id, record)).collect();
     let mut entities = Vec::with_capacity(owners.len());
     let mut external_overrides = Vec::with_capacity(owners.len());
     for &owner in &owners {
         let id = scene_record_id(world, owner).ok_or_else(|| invalid("subtree owner has no stable ID"))?;
         let mut record = records.remove(&id).ok_or_else(|| invalid("subtree has duplicate or missing scene ID"))?;
-        record.prefab_link = None;
+        if !preserve_links { record.prefab_link = None; }
         let mut overrides = BTreeSet::new();
-        let mut external_particle = None;
+        let mut outside_reference = None;
         map_references(&mut record, |key, id, missing| {
-            if crate::particle_references::is_slot(key) {
-                if !ids.contains(&id) { external_particle = Some((key.to_owned(), id)); }
+            if nested_parent || crate::particle_references::is_slot(key) {
+                if nested_parent && missing || !ids.contains(&id) { outside_reference = Some((key.to_owned(), id)); }
                 return Some((id, missing));
             }
             if !missing && ids.contains(&id) { return Some((id, false)); }
@@ -112,10 +127,11 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
             overrides.insert(key.to_owned());
             None
         });
-        if let Some((key, target)) = external_particle { return Err(invalid(format!("entity {id}: {key} targets record {target} outside the template"))); }
+        if let Some((key, target)) = outside_reference { return Err(invalid(format!("entity {id}: {key} targets record {target} outside the template"))); }
         external_overrides.push(overrides);
         entities.push(record);
     }
+    if preserve_links { nested::validate_capture(&entities).map_err(invalid)?; }
     let root = &mut entities[0];
     root.parent_id = None;
     root.sibling_index = 0;
@@ -127,7 +143,19 @@ pub fn capture_prefab_subtree(world: &mut World, root: Entity) -> Result<PrefabS
 
 /// Publish the source pair first. Apply the returned links together in one authoring transaction.
 pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, relative: &str) -> Result<SavedPrefabSubtree, SceneFormatError> {
-    let PrefabSubtree { prefab, owners, external_overrides } = capture_prefab_subtree(world, root)?;
+    let PrefabSubtree { mut prefab, owners, external_overrides } = capture_nested_prefab_subtree(world, root)?;
+    let nested = if nested::has_links(&prefab) {
+        let index = me_asset::PrefabAssetIndex::scan(project).map_err(index_error)?;
+        let (info, effective) = nested::materialize(&index, &PrefabSourceRef { guid: None, path: relative.into() }, prefab, None)
+            .map_err(|issue| invalid(issue.to_string()))?;
+        prefab = effective;
+        for record in &mut prefab.entities {
+            if let Some(link) = &mut record.prefab_link {
+                link.source = info.positions[&link.instance_root_id].child.clone();
+            }
+        }
+        Some(info)
+    } else { None };
     let text = ron::ser::to_string_pretty(&prefab, ron::ser::PrettyConfig::default())?;
     let asset = create_prefab_asset(project, relative, text.as_bytes()).map_err(index_error)?;
     let source = PrefabSourceRef::from(&asset);
@@ -137,7 +165,14 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
         (owner, PrefabInstanceNode { source: source.clone(), instance_root_id, instance_root: root,
             source_entity_id: record.stable_id, overridden_fields, source_state: state.clone() })
     }).collect();
-    world.get_resource_or_insert_with(PrefabSourceRegistry::default).remember(source, state, prefab);
+    let mut registry = world.get_resource_or_insert_with(PrefabSourceRegistry::default);
+    if let Some(mut nested) = nested {
+        nested.parent = source.clone();
+        nested.authored = prefab.clone();
+        registry.remember_entry(source, RegisteredPrefabSource { state, template: Some(prefab), variant: None, variant_issue: None, nested: Some(nested), nested_issue: None });
+    } else {
+        registry.remember(source, state, prefab);
+    }
     Ok(SavedPrefabSubtree { asset, links })
 }
 
@@ -164,7 +199,6 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     let mut by_id: HashMap<_, _> = scene.entities.into_iter().map(|record| (record.stable_id, record)).collect();
     let entities = order.into_iter().map(|id| {
         let mut record = by_id.remove(&id).expect("validated source node");
-        record.prefab_link = None;
         record.snapshot_record_id = None;
         map_references(&mut record, |_, id, missing| Some((id, missing || !ids.contains(&id))));
         record
@@ -176,11 +210,13 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
 pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source: PrefabSourceRef, root_offset: Vec3) -> Result<Vec<Entity>, SceneFormatError> {
     let registered = world.get_resource::<PrefabSourceRegistry>().and_then(|registry| registry.get(&source));
     if let Some(issue) = registered.and_then(|entry| entry.variant_issue.as_ref()) { return Err(invalid(issue.to_string())); }
-    let variant = registered.filter(|entry| entry.variant.is_some());
+    if let Some(issue) = registered.and_then(|entry| entry.nested_issue.as_ref()) { return Err(invalid(issue.to_string())); }
+    let materialized = registered.filter(|entry| entry.variant.is_some() || entry.nested.is_some());
+    if nested::has_links(prefab) && materialized.is_none() { return Err(invalid("register the nested Prefab source before instantiating")); }
     // The registered state retains the source version after the editor has upgraded the template.
     let state = registered.filter(|entry| entry.template.is_some())
         .map_or_else(|| resolved_state(&source, prefab.schema_version), |entry| entry.state.clone());
-    let prefab = match variant.and_then(|entry| entry.template.as_ref()) {
+    let prefab = match materialized.and_then(|entry| entry.template.as_ref()) {
         Some(template) => template.clone(),
         None => upgrade_prefab(prefab.clone())?,
     };
