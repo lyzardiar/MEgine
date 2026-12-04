@@ -7,6 +7,7 @@ use me_app::App;
 use me_ecs::{Entity, ParentEntity};
 use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneOp, TransactionBatch};
 use me_scene::prefab_diff::{PrefabFieldId, read_prefab_field};
+use me_scene::prefab_instance::nested::{SceneNestedPrefabPosition, revert_scene_position, scene_position};
 use me_ui::UiTree;
 use std::{cell::{Cell, RefCell}, path::{Component, Path, PathBuf}, time::Instant};
 use winit::keyboard::KeyCode;
@@ -39,7 +40,7 @@ pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
 }
 
 pub(crate) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
-    !state.is_playing && resolved(node)
+    !state.is_playing && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
 }
 
 pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
@@ -48,10 +49,24 @@ pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Opt
         PrefabSourceState::InvalidAsset { .. } => &node.source.path,
         _ => return None,
     };
+    asset_path(state, rel)
+}
+
+fn asset_path(state: &EditorState, rel: &str) -> Option<PathBuf> {
     let path = Path::new(rel);
     if !path.components().all(|part| matches!(part, Component::Normal(_))) || !rel.ends_with(".prefab.ron") { return None; }
     let path = state.project_root.join(path);
     path.starts_with(&state.assets_root).then_some(path)
+}
+
+pub(super) fn nested_child_path(state: &EditorState, position: &SceneNestedPrefabPosition) -> Option<PathBuf> {
+    if position.issue.is_some() { return None; }
+    asset_path(state, &position.child.path)
+}
+
+pub(crate) fn nested_placement_locked(app: &App, entity: Entity, key: &str) -> bool {
+    me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key)
+        && scene_position(&app.world, entity).is_some_and(|position| position.scene_root == entity)
 }
 
 pub(super) fn variant_base_ref(app: &App, source: &PrefabSourceRef) -> Option<PrefabSourceRef> {
@@ -171,6 +186,21 @@ fn select_asset_path(state: &mut EditorState, path: PathBuf) {
     }
 }
 
+fn select_nested_asset(state: &mut EditorState, source: &PrefabSourceRef) {
+    let result = me_asset::PrefabAssetIndex::scan(&state.project_root).and_then(|index| {
+        index.resolve_strict(source.guid, &source.path).map(|entry| entry.path.clone())
+    });
+    match result {
+        Ok(path) if path.starts_with(&state.assets_root) => {
+            dismiss(state);
+            select_asset_path(state, path);
+            state.focus_panel = FocusPanel::Project;
+        }
+        Ok(_) => state.status_message = "Prefab source is outside the assets folder".into(),
+        Err(error) => state.status_message = format!("Prefab source {}: {error}", source.path),
+    }
+}
+
 /// Re-read and reconcile sources using the Editor's reload path.
 pub(crate) fn rescan_sources(state: &mut EditorState, app: &mut App) {
     if state.is_playing { return; }
@@ -250,7 +280,24 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     match name {
         "PrefabSelectAssetBtn" | "HierPrefabSelectAsset" => {
             if hier { state.close_menus(); }
-            select_asset(state, &node);
+            if app.world.get_resource::<PrefabSourceRegistry>().is_some_and(|registry| registry.nested_document(&node.source).is_some()
+                || registry.get(&node.source).is_some_and(|entry| entry.nested_issue.is_some())) {
+                let source = node.source_state.resolved_source().unwrap_or(node.source);
+                select_nested_asset(state, &source);
+            } else { select_asset(state, &node); }
+        }
+        "PrefabSelectNestedChildBtn" => {
+            let Some(position) = scene_position(&app.world, entity) else { return true; };
+            if nested_child_path(state, &position).is_none() { return true; }
+            select_nested_asset(state, &position.child);
+        }
+        "PrefabRevertNestedPositionBtn" if can_revert => {
+            match revert_scene_position(&mut app.world, entity) {
+                Ok(batch) if !batch.ops.is_empty() => { state.commit_tx(app, batch); }
+                Ok(_) => {}
+                Err(error) => state.status_message = error,
+            }
+            focus(state, name.into());
         }
         "PrefabSelectBaseBtn" | "PrefabPopupSelectBaseBtn" => {
             if state.open_menu == OpenMenu::PrefabOverrides { dismiss(state); }
@@ -270,7 +317,10 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             else { menu(state, entity, OpenMenu::PrefabRevertAll, None, [0.0; 2]); focus(state, "PrefabRevertWithOriginItem".into()); }
         }
         "PrefabPopupCloseBtn" => { dismiss(state); }
-        "PrefabRescanSourceBtn" if !state.is_playing => apply::rescan(state, app),
+        "PrefabRescanSourceBtn" if !state.is_playing => {
+            apply::rescan(state, app);
+            if state.open_menu == OpenMenu::None { focus(state, "PrefabOverridesBtn".into()); }
+        }
         apply::ALL if state.open_menu == OpenMenu::PrefabOverrides => apply::open(state, app, entity, PrefabApplyScope::Instance),
         "FieldCtx_ApplyField" if state.open_menu == OpenMenu::PrefabFieldContext => {
             if let Some(field) = state.prefab_ui.target.as_deref().and_then(|key| key.parse().ok()) {
@@ -426,6 +476,10 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
 }
 
 fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
+    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| nested_placement_locked(app, entity, "transform.translation")) {
+        state.status_message = "Nested placement is locked in the scene".into();
+        return;
+    }
     let Some(transform) = state.inspected_entity().and_then(|entity| app.world.get::<me_ecs::LocalTransform>(entity)) else { return; };
     let Some((kind, axis)) = field.split_once('_') else { return; };
     let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return };

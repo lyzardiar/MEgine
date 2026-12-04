@@ -812,6 +812,10 @@ impl EditorInputController {
         {
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
+            if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
+                state.status_message = "Nested placement is locked in the scene".into();
+                return;
+            }
             if kind.starts_with("Uv") {
                 crate::prefab_input::begin(state, app);
                 if let Some(mr) = app.world.get::<MeshRenderer>(e) {
