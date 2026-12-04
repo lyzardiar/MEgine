@@ -22,7 +22,9 @@
 
 - `git diff --check` 退出码 0。Rust 语法解析 `rustfmt --edition 2024 --config skip_children=true --emit stdout <本单 Rust 文件>` 退出码 0。证据为 `tmp/docs-artifacts/subtask_95c31fe1/static-checks.txt`。
 - `git show origin/agentcrew/task_01f33850:assets/input-action-bindings/repros/action-truth.ron` 退出码 0，核对到 18 个检查点。证据为 `tmp/docs-artifacts/subtask_95c31fe1/fixture-audit.txt`。
-- `cargo test -q -p me-ui-bridge --test action_routing` 已进入受管构建队列，提交时尚无退出码。
+- 首次 `cargo test -q -p me-ui-bridge --test action_routing` 退出码 1，复用了缺少本单新增接口的共享 `me-platform` 产物并报告 5 个 `E0599`。证据为 `tmp/docs-artifacts/subtask_95c31fe1/action-routing-first.log`。
+- 通过 `crew-build -- pwsh -NoProfile -File tmp/docs-artifacts/subtask_95c31fe1/verify-action-routing.ps1` 在获得队列锁后刷新本单 Rust 源文件时间戳，继续复用共享缓存。脚本通过环境变量传入上游 RON 并运行 `cargo test -q -p me-ui-bridge --test action_routing -- --include-ignored`。退出码 0，5 项通过、0 项失败。日志为 `tmp/docs-artifacts/subtask_95c31fe1/action-routing.log`，SHA-256 为 `3c8f6c685bb58b50122c12f7d3061bed3f6c5be0ed8164ecaca473f904abe8f9`。
+- 提交门禁架构检查通过，资产 sidecar 检查有 0 缺失、0 错误。
 - 完整夹具解析可通过 `$env:MEGINE_ACTION_TRUTH_RON = (git show origin/agentcrew/task_01f33850:assets/input-action-bindings/repros/action-truth.ron | Out-String)` 后运行 `cargo test -q -p me-ui-bridge --test action_routing -- --ignored` 复现。
 
 ## 批次待测
