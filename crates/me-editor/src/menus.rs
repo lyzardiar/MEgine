@@ -224,6 +224,7 @@ pub fn attach_active_popover(
                         item_ex("Win_Hierarchy", Some(ic::LIST), "Hierarchy", "Ctrl+4", true, state.dock.is_tab_active("hierarchy")),
                         item_ex("Win_Project", Some(ic::FOLDER), "Project", "Ctrl+5", true, state.dock.is_tab_active("project")),
                         item_ex("Win_TilePalette", Some(ic::LAYOUT_GRID), "Tile Palette", "", true, state.dock.is_tab_active(crate::tile_palette::ID)),
+                        item_ex("Win_InputActions", Some(ic::GAMEPAD_2), "Input Actions", "", true, state.dock.is_tab_active(crate::state::input_actions_editor::ID)),
                         item_ex("Win_Inspector", Some(ic::SETTINGS), "Inspector", "Ctrl+3", true, state.dock.is_tab_active("inspector")),
                         item_ex("Win_Console", Some(ic::TERMINAL), "Console", "Ctrl+Shift+C", true, state.dock.is_tab_active("console")),
                         MenuEntry::Separator,
@@ -237,6 +238,7 @@ pub fn attach_active_popover(
                     "Rendering",
                     vec![item_ex("Win_Lighting", Some(ic::SUN), "Lighting", "", true, state.dock.is_tab_active("lighting"))],
                 ),
+                submenu("win-audio", Some(ic::MUSIC), "Audio", vec![item_ex("Win_AudioMixer", Some(ic::MUSIC), "Audio Mixer", "", true, state.dock.is_tab_active("audio_mixer"))]),
                 submenu(
                     "win-analysis",
                     Some(ic::ACTIVITY),

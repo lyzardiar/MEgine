@@ -278,10 +278,7 @@ impl EditorInputController {
             }
             ActiveDrag::ScrubTransform { kind, start_x, initial } => apply_scrub_transform(&kind, x, start_x, initial, state, app),
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
-            ActiveDrag::Slider { id, rect } => {
-                let t = ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
-                apply_slider_value(&id, t, state, app);
-            }
+            ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
             ActiveDrag::FrameDebugPan { rect } => {
                 let fd = &mut state.tools.frame_dbg;
                 if let Some(size) = fd.attachment(fd.options.attachment).map(|a| a.size) {
@@ -313,7 +310,6 @@ impl EditorInputController {
             }
         }
     }
-
     pub fn handle_mouse_button(
         &mut self,
         button: MouseButton,
@@ -348,6 +344,7 @@ impl EditorInputController {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
+        if self.active_drag.is_none() && crate::state::input_actions_editor::pointer(tree, self.cursor_px, button, btn_state, self.modifiers, state, app) { return; }
         if crate::inspector_particle_3d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
         if crate::controls_ctx::inspector_pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
@@ -387,6 +384,7 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id.starts_with("MixerFader_")) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
             crate::timeline_2d_actions::finish_color_drag(state);
@@ -619,7 +617,7 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Scene;
             return;
         }
-        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette) {
+        if matches!(state.focus_panel, FocusPanel::FrameDebugger | FocusPanel::TilePalette | FocusPanel::AudioMixer) {
             match crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody", "HierarchySection", "GamePane", "ScenePane"]).as_deref() {
                 Some("InspectorBody") => state.focus_panel = FocusPanel::Inspector,
                 Some("HierarchySection") => state.focus_panel = FocusPanel::Hierarchy,
@@ -857,7 +855,7 @@ impl EditorInputController {
             return;
         }
 
-        if self.begin_canvas_field(&name, rect, state, app) { return; }
+        if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);

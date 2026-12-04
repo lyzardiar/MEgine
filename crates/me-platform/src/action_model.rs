@@ -72,6 +72,20 @@ impl InputBinding {
     pub const fn new(trigger: InputTrigger) -> Self { Self { trigger, modifiers: ModifierMask::NONE } }
 
     pub fn normalized(self) -> Self { Self { modifiers: self.modifiers.without_trigger(self.trigger), ..self } }
+
+    pub fn label(self) -> String {
+        let binding = self.normalized();
+        let mut label = String::new();
+        for (enabled, name) in [(binding.modifiers.ctrl, "Ctrl + "), (binding.modifiers.shift, "Shift + "), (binding.modifiers.alt, "Alt + ")] {
+            if enabled { label.push_str(name); }
+        }
+        label.push_str(&match binding.trigger {
+            InputTrigger::Key(key) => format!("{key:?}"),
+            InputTrigger::Mouse(button) => format!("Mouse {button:?}"),
+            InputTrigger::Unbound => "Unbound".into(),
+        });
+        label
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

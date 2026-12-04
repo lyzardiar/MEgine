@@ -5,6 +5,7 @@ use me_base::Vec2;
 use me_ecs::{Resource, bevy_ecs};
 use me_platform::{GamepadButton, GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_ui_bridge::{CanvasNavConsumption, CanvasNavInput};
+use std::collections::HashSet;
 
 const SCRIPT_GAMEPAD: GamepadId = GamepadId(u32::MAX);
 const PAD_BUTTONS: [GamepadButton; 12] = {
@@ -30,8 +31,8 @@ pub(crate) struct CanvasInput {
     composition_sample: Option<(String, Option<(usize, usize)>)>,
     ime_disabled: bool,
     pad: GamepadState,
-    left_owned: bool,
-    mask_left: bool,
+    owned_buttons: HashSet<MouseButton>,
+    masked_buttons: HashSet<MouseButton>,
     last_position: Option<Vec2>,
 }
 
@@ -52,7 +53,22 @@ impl CanvasInput {
 
     pub fn modifiers(&mut self, modifiers: Modifiers) { self.raw.modifiers = modifiers; }
 
+    pub fn key_down(&self, key: KeyCode) -> bool { self.raw.is_key_down(key) }
+
+    pub fn keys_down(&self) -> Vec<KeyCode> { self.raw.keys_down().collect() }
+
     pub fn text(&mut self, text: &str) { self.raw.typed_chars.push_str(text); }
+
+    pub fn has_ime_commit(&self) -> bool { !self.raw.ime.committed.is_empty() }
+
+    pub fn clear_text_samples(&mut self) {
+        self.raw.typed_chars.clear();
+        self.raw.ime.committed.clear();
+        self.ime_preedit = false;
+        self.typed_before_preedit = None;
+        self.composition_sample = None;
+        self.ime_disabled = false;
+    }
 
     pub fn ime(&mut self, event: ImeEvent) {
         let ime = &mut self.raw.ime;
@@ -96,11 +112,9 @@ impl CanvasInput {
     }
 
     pub fn mouse_button(&mut self, button: MouseButton, pressed: bool, consumed: bool) {
-        if button == MouseButton::Left {
-            self.mask_left |= consumed || self.left_owned;
-            if pressed && !self.raw.is_mouse_down(button) { self.left_owned = consumed; }
-            if !pressed { self.left_owned = false; }
-        }
+        if pressed && consumed && !self.raw.is_mouse_down(button) { self.owned_buttons.insert(button); }
+        if self.owned_buttons.contains(&button) { self.masked_buttons.insert(button); }
+        if !pressed { self.owned_buttons.remove(&button); }
         self.raw.set_mouse_button(button, pressed);
     }
 
@@ -156,10 +170,10 @@ impl CanvasInput {
                 clean.set_key(key, was_down(raw.is_key_down(key), raw.is_key_just_pressed(key), raw.is_key_just_released(key)));
             }
         }
-        let mask_left = self.mask_left || self.left_owned;
+        let is_masked = |button| self.masked_buttons.contains(&button) || self.owned_buttons.contains(&button);
         let buttons = unique_samples(raw.mouse_buttons_down(), raw.mouse_buttons_just_pressed(), raw.mouse_buttons_just_released());
         for &button in &buttons {
-            if button != MouseButton::Left || !mask_left {
+            if !is_masked(button) {
                 clean.set_mouse_button(button, was_down(raw.is_mouse_down(button), raw.is_mouse_just_pressed(button), raw.is_mouse_just_released(button)));
             }
         }
@@ -170,16 +184,16 @@ impl CanvasInput {
             }
         }
         for button in buttons {
-            if button != MouseButton::Left || !mask_left {
+            if !is_masked(button) {
                 replay_edges(raw.is_mouse_down(button), raw.is_mouse_just_pressed(button), raw.is_mouse_just_released(button), |down| clean.set_mouse_button(button, down));
             }
         }
         clean.cursor_position = raw.cursor_position;
         clean.cursor_delta = raw.cursor_delta;
         clean.scroll_delta = raw.scroll_delta;
+        clean.modifiers = raw.modifiers;
         if !consumption.typed_chars {
             clean.typed_chars.clone_from(&raw.typed_chars);
-            clean.modifiers = raw.modifiers;
         }
         if !consumption.ime { clean.ime.clone_from(&raw.ime); }
         let gamepads = input.gamepads.into_iter().map(|(id, mut state)| {
@@ -203,7 +217,7 @@ impl CanvasInput {
         self.composition_sample = None;
         self.ime_disabled = false;
         self.pad.begin_frame();
-        self.mask_left = false;
+        self.masked_buttons.clear();
         GameInputState { keyboard_pointer: clean, gamepads }
     }
 }
