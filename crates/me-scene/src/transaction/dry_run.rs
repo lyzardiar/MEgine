@@ -13,6 +13,7 @@ impl TransactionLog {
         let mut mutations = 0;
         let mut despawns = 0;
         let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
+        let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
             .then(|| PatchPreview::forward(world, &batch.ops, false));
@@ -42,6 +43,11 @@ impl TransactionLog {
             match op {
                 SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
+                SceneOp::SetVirtualCamera2D { entity_bits, camera, rig } => match crate::virtual_camera_2d::validate_author(world, *entity_bits, *camera, *rig) {
+                    Ok((entity, before)) if !despawned.contains(&entity) => mutations += usize::from(before != (*camera, *rig)),
+                    Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                    Err(error) => errors.push(error.to_string()),
+                },
                 SceneOp::SetLodGroup { entity_bits, group } => match lod_group_transaction::validate(world, *entity_bits, group) {
                     Ok((_, before)) => mutations += usize::from(before != Some(group)),
                     Err(error) => errors.push(error.to_string()),
@@ -122,6 +128,16 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetParticle3D { entity_bits, settings } => {
+                    let result = super::particle_3d::validate(world, *entity_bits, settings.as_deref()).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let next = settings.as_deref();
+                        let previous = staged_particles_3d.insert(entity, next).unwrap_or_else(|| world.get::<me_vfx::ParticleSystem3D>(entity));
+                        mutations += usize::from(previous != next);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
                 SceneOp::EditParticle2D { entity_bits, edit } => {
                     mutations += 1;
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {
@@ -197,7 +213,7 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = audio_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }
-                SceneOp::SetSpriteSkin2D { entity_bits, .. } => {
+                SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => {
                     mutations += 1;
                     if let Err(err) = sprite_skin_2d_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }

@@ -18,7 +18,10 @@ pub(crate) fn creation_entry(playing: bool) -> MenuEntry {
 
 pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Entity>, command: &str) -> MenuEntry {
     let reason = attachment_error(state, app, entity).unwrap_or_default();
-    submenu("comp-effects", Some(ic::SPARKLES), "Effects", vec![item_ex(command, Some(ic::SPARKLES), TITLE, reason, reason.is_empty(), false)])
+    submenu("comp-effects", Some(ic::SPARKLES), "Effects", vec![
+        item_ex(command, Some(ic::SPARKLES), TITLE, reason, reason.is_empty(), false),
+        crate::inspector_particle_3d::add_entry(state, app, entity, command != ATTACH),
+    ])
 }
 
 fn attachment_error(state: &EditorState, app: &App, entity: Option<Entity>) -> Option<&'static str> {

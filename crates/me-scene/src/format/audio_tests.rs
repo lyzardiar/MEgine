@@ -103,7 +103,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     fs::write(&v51_path, &v51).unwrap();
     let legacy_mtime = fs::metadata(&v51_path).unwrap().modified().unwrap();
     let mut scene = load_scene_bin(&v51_path).unwrap();
-    assert_eq!(scene.schema_version, 52);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert!(scene.audio_startup_snapshot.is_none());
     assert_eq!(scene.entities[0].audio_source.as_ref(), Some(&older));
     assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener));
@@ -134,7 +134,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE52"));
+    assert!(bin.starts_with(super::binary::SCENE_BIN_MAGIC));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);

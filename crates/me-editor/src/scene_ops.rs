@@ -88,8 +88,10 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
@@ -107,6 +109,7 @@ impl EditorState {
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
         }
+        crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
         self.tile_preview_clock.hold();
@@ -137,6 +140,7 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
+        self.particle_preview.reset_3d_context(app, self.selected);
         self.particle_preview.suspend();
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
@@ -173,6 +177,7 @@ impl EditorState {
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
@@ -231,6 +236,7 @@ impl EditorState {
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
+        crate::inspector_skin2d::swap::observe(self, app);
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
 
@@ -259,6 +265,7 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
+        app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
         me_render::TrailRuntime2D::end_session(&mut app.world);
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
@@ -278,6 +285,7 @@ impl EditorState {
         }
         self.remap_scene_selection(&id_map);
         self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::end_play(self, &id_map);
         let restored_sel = self
             .tools
@@ -303,14 +311,19 @@ impl EditorState {
         if self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
             self.open_dock_panel("scene_view", "Scene", &["game_view"]);
         }
+        let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
+        let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));
         self.selected = None;
         self.select_entity(restored_sel, app);
+        if same_selection && self.focus_panel == crate::state::FocusPanel::Inspector && part_focus.is_some() { self.canvas_controls.focus = part_focus; }
+        crate::inspector_skin2d::swap::end_session(self, same_selection);
         self.rule_tile.show_inspector = self.rule_tile.play_inspector;
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
         self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
+        crate::timeline_2d_actions::refresh_shared_parts(self, app);
         app.tick_edit_only();
         crate::particle_preview::sync(self, app, std::time::Instant::now());
         self.particle_preview.reset_clock();
@@ -348,6 +361,7 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
@@ -365,6 +379,7 @@ impl EditorState {
         };
         if let Some(ref label) = res {
             self.scene_dirty = true;
+            self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
             if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
                 self.select_entity(Some(e), app);
@@ -377,6 +392,7 @@ impl EditorState {
     }
 
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
+        crate::inspector_particle_3d::discard(self);
         crate::polygon_vertices::before_history(self);
         if crate::prefab_input::finish(app, self, false) { return None; }
         if crate::physics_2d::joints_gizmo::finish(self, app, false) { return None; }
@@ -390,6 +406,7 @@ impl EditorState {
         let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {
             self.scene_dirty = true;
+            self.particle_preview.reset_3d_context(app, self.selected);
             self.sync_after_scene_edit(app);
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard(self);
@@ -603,10 +620,18 @@ impl EditorState {
             Ok(saved) => saved,
             Err(error) => { self.log("ERR", format!("Save Prefab {relative} failed: {error}")); return; }
         };
+        let nested_parent = saved.links.iter().any(|(member, _)| app.world.get::<me_scene::PrefabInstanceNode>(*member).is_some());
         let batch = TransactionBatch { label: "Save As Prefab".into(), ops: vec![SceneOp::SetPrefabLinks(saved.links)] };
         if self.commit_tx(app, batch).is_none() { return; }
         self.refresh_assets();
-        self.selected_asset = Some(saved.asset.path);
+        if nested_parent {
+            crate::control_actions::inspect_asset(self, saved.asset.path);
+            self.focus_panel = crate::state::FocusPanel::Inspector;
+            self.prefab_asset_focus = true;
+            self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+        } else {
+            self.selected_asset = Some(saved.asset.path);
+        }
         self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 

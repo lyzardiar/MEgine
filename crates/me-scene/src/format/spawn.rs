@@ -84,6 +84,7 @@ pub(super) fn spawn_prepared_records(
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
         let follow = rec.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable_target, missing_id));
         let stable_copy_target = |id| stable_target(id).filter(|&(_, stable_id)| id_map.contains_key(&id) || stable_id == missing_id(id));
+        let virtual_rig = rec.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable_copy_target, missing_id));
         let stack = rec.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable_copy_target, missing_id));
         let lod = rec.lod_group.as_ref().map(|group| lod_group::resolve(group, stable_copy_target, missing_id));
         let composite_target = |id| stable_copy_target(id).filter(|&(target, _)| world.get::<me_physics::CompositeCollider2D>(target).is_some());
@@ -111,6 +112,8 @@ pub(super) fn spawn_prepared_records(
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
+        if let Some(camera) = rec.virtual_camera_2d { owner.insert(camera); }
+        if let Some(rig) = virtual_rig { owner.insert(rig); }
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }
         if let Some(member) = composite_member { owner.insert(member); }
@@ -166,6 +169,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(trail) = &rec.trail_renderer_2d { cmd.insert(trail.clone()); }
     if let Some(group) = &rec.sorting_group { cmd.insert(group.clone()); }
     if let Some(mask) = &rec.sprite_mask_2d { cmd.insert(mask.clone()); }
+    if let Some(root) = &rec.shared_sprite_skeleton_2d { cmd.insert(root.clone()); }
     if let Some(skin) = &rec.sprite_skin_2d { cmd.insert(SpriteSkin2D::from(skin)); }
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }

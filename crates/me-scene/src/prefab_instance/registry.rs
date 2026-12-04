@@ -9,7 +9,9 @@ use std::{collections::{HashMap, HashSet}, io::ErrorKind, path::Path};
 #[path = "variant_source.rs"]
 mod variant_source;
 pub use variant_source::{PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabVariant};
-use variant_source::{Header, corrupt_variant_base, failed_variant, read_variant};
+pub(crate) use variant_source::Header;
+use super::nested::{self, NestedPrefabIssue, RegisteredNestedPrefab};
+use variant_source::{ corrupt_variant_base, failed_variant, read_variant};
 
 #[derive(Clone, Debug)]
 pub struct RegisteredPrefabSource {
@@ -17,6 +19,8 @@ pub struct RegisteredPrefabSource {
     pub template: Option<PrefabAsset>,
     pub variant: Option<RegisteredPrefabVariant>,
     pub variant_issue: Option<PrefabVariantSourceIssue>,
+    pub nested: Option<RegisteredNestedPrefab>,
+    pub nested_issue: Option<NestedPrefabIssue>,
 }
 
 #[derive(Clone, Resource, Default)]
@@ -25,6 +29,8 @@ pub struct PrefabSourceRegistry {
     entries: HashMap<PrefabSourceRef, RegisteredPrefabSource>,
     diagnosed: HashSet<(PrefabSourceRef, PrefabSourceState)>,
     diagnosed_variants: HashSet<(PrefabSourceRef, PrefabVariantSourceFailure)>,
+    nested_documents: HashMap<PrefabSourceRef, PrefabAsset>,
+    diagnosed_nested: HashSet<(PrefabSourceRef, u64, PrefabSourceRef, std::mem::Discriminant<nested::NestedPrefabFailure>)>,
     diagnosed_orphans: HashSet<(PrefabSourceRef, u64)>,
     known_variants: HashMap<PrefabSourceRef, (PrefabSourceRef, PrefabSourceRef)>,
     recovered: HashSet<PrefabSourceRef>,
@@ -55,11 +61,23 @@ impl PrefabSourceRegistry {
 
     pub fn get(&self, source: &PrefabSourceRef) -> Option<&RegisteredPrefabSource> { self.entries.get(source) }
 
+    /// Stored parent document for identity and UI queries, including an unresolved source.
+    pub fn nested_document(&self, source: &PrefabSourceRef) -> Option<&PrefabAsset> {
+        self.get(source).and_then(|entry| entry.nested.as_ref()).map(|nested| &nested.authored)
+            .or_else(|| self.nested_documents.get(&identity_key(source)))
+    }
+
     pub fn register(&mut self, source: &PrefabSourceRef) -> &RegisteredPrefabSource {
         if !self.entries.contains_key(source) {
             let entry = self.read(source);
             let key = identity_key(source);
-            if let Some(issue) = &entry.variant_issue {
+            if let Some(issue) = &entry.nested_issue {
+                let key = (identity_key(&issue.parent), issue.position, identity_key(&issue.child), std::mem::discriminant(&issue.failure));
+                if self.diagnosed_nested.insert(key) {
+                    tracing::warn!(%issue, "Nested Prefab unavailable");
+                    self.warnings.push(issue.to_string());
+                }
+            } else if let Some(issue) = &entry.variant_issue {
                 self.known_variants.insert(key, (issue.variant.clone(), issue.base.clone()));
                 if self.diagnosed_variants.insert((identity_key(&issue.variant), issue.failure.clone())) {
                     tracing::warn!(%issue, "Prefab variant unavailable");
@@ -109,15 +127,32 @@ impl PrefabSourceRegistry {
     }
 
     pub(crate) fn remember(&mut self, source: PrefabSourceRef, state: PrefabSourceState, template: PrefabAsset) {
-        self.entries.insert(source, RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None });
+        self.entries.insert(source, RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None, nested: None, nested_issue: None });
+    }
+
+    pub(crate) fn remember_entry(&mut self, source: PrefabSourceRef, entry: RegisteredPrefabSource) {
+        if let Some(nested) = &entry.nested {
+            self.nested_documents.insert(identity_key(&source), nested.authored.clone());
+        }
+        self.entries.insert(source, entry);
     }
 
     fn read(&mut self, requested: &PrefabSourceRef) -> RegisteredPrefabSource {
         let key = identity_key(requested);
         let known = self.known_variants.get(&key).cloned();
+        let known_nested = self.nested_documents.get(&key);
         let unavailable_source = |state| match &known {
             Some((variant, base)) => failed_variant(variant.clone(), base.clone(), PrefabVariantSourceFailure::Direct(state)),
-            None => unavailable(state),
+            None => if let Some(template) = known_nested {
+                let (position, child) = nested::first_position(template);
+                let failure = match state {
+                    PrefabSourceState::MissingAsset => nested::NestedPrefabFailure::Missing,
+                    PrefabSourceState::UnsupportedVersion { found_version, .. } => nested::NestedPrefabFailure::UnsupportedVersion(found_version),
+                    PrefabSourceState::InvalidAsset { ref reason } => nested::index_failure(PrefabIndexError::Invalid(reason.clone())),
+                    _ => unreachable!("unavailable Prefab state"),
+                };
+                unavailable_nested(NestedPrefabIssue { parent: requested.clone(), position, child, failure })
+            } else { unavailable(state) },
         };
         let matched = match self.index.resolve(requested.guid, &requested.path) {
             Ok(matched) => matched,
@@ -134,6 +169,9 @@ impl PrefabSourceRegistry {
         if let Some((variant, _)) = &known && variant.guid.is_some() && matched.source.guid != variant.guid {
             let state = self.index.resolve_strict(variant.guid, &requested.path).err().map(index_state).unwrap_or(PrefabSourceState::MissingAsset);
             return unavailable_source(state);
+        }
+        if known_nested.is_some() && let Err(error) = self.index.resolve_strict(requested.guid, &requested.path) {
+            return unavailable_source(index_state(error));
         }
         let text = match std::fs::read_to_string(&matched.source.path) {
             Ok(text) => text,
@@ -165,7 +203,25 @@ impl PrefabSourceRegistry {
             tracing::warn!(guid = ?requested.guid, path = %matched.source.relative, "Prefab source recovered by path");
         }
         let state = resolved_state(&PrefabSourceRef::from(matched.source), header.schema_version);
-        RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None }
+        if nested::has_links(&template) {
+            let parent = PrefabSourceRef::from(matched.source);
+            self.nested_documents.insert(key.clone(), template.clone());
+            if let Err(error) = self.index.resolve_strict(requested.guid, &requested.path) {
+                let (position, child) = nested::first_position(&template);
+                return unavailable_nested(NestedPrefabIssue { parent: requested.clone(), position, child, failure: nested::index_failure(error) });
+            }
+            if parent.guid.is_none() {
+                let (position, child) = nested::first_position(&template);
+                let failure = nested::NestedPrefabFailure::Mapping("nested parent requires a GUID".into());
+                return unavailable_nested(NestedPrefabIssue { parent, position, child, failure });
+            }
+            return match nested::materialize(&self.index, &parent, template, None) {
+                Ok((nested, template)) => RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None, nested: Some(nested), nested_issue: None },
+                Err(issue) => unavailable_nested(issue),
+            };
+        }
+        self.nested_documents.remove(&key);
+        RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None, nested: None, nested_issue: None }
     }
 }
 
@@ -175,8 +231,12 @@ fn identity_key(source: &PrefabSourceRef) -> PrefabSourceRef {
     if source.guid.is_some() { PrefabSourceRef { guid: source.guid, path: String::new() } } else { source.clone() }
 }
 
+pub(super) fn unavailable_nested(issue: NestedPrefabIssue) -> RegisteredPrefabSource {
+    RegisteredPrefabSource { state: invalid_state(&issue), template: None, variant: None, variant_issue: None, nested: None, nested_issue: Some(issue) }
+}
+
 fn unavailable(state: PrefabSourceState) -> RegisteredPrefabSource {
-    RegisteredPrefabSource { state, template: None, variant: None, variant_issue: None }
+    RegisteredPrefabSource { state, template: None, variant: None, variant_issue: None, nested: None, nested_issue: None }
 }
 
 fn invalid_state(error: impl std::fmt::Display) -> PrefabSourceState { PrefabSourceState::InvalidAsset { reason: error.to_string() } }

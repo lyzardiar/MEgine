@@ -87,9 +87,11 @@ pub struct EditorState {
     pub(crate) particle_preview: crate::particle_preview::ParticlePreview,
     pub(crate) trail_inspector: crate::inspector_panel::trail::Inspector,
     pub(crate) particle_inspector: crate::inspector_particle_2d::Inspector,
+    pub(crate) particle_3d_inspector: crate::inspector_particle_3d::Inspector,
     pub(crate) graphic_effects: crate::inspector_graphic_effects::Editor,
     pub(crate) canvas_controls: crate::inspector_canvas_controls::ControlUi,
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
+    pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
@@ -133,6 +135,7 @@ pub struct EditorState {
     pub submenu_id: Option<String>,
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
+    pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
     pub(crate) text_overflow_picker_owner: Option<Entity>,
     pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
@@ -157,6 +160,7 @@ pub struct EditorState {
     pub(crate) rect_tool: bool,
     pub(crate) scene_lighting_2d: bool,
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
+    pub(crate) virtual_camera: crate::inspector_virtual_camera_2d::State,
     pub(crate) camera_stack: crate::inspector_camera_stack_2d::State,
     pub(crate) lod_inspector: crate::inspector_lod_group::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
@@ -342,10 +346,12 @@ impl EditorState {
             scene_mask_clip: true,
             particle_preview: Default::default(),
             particle_inspector: Default::default(),
+            particle_3d_inspector: Default::default(),
             trail_inspector: Default::default(),
             graphic_effects: Default::default(),
             canvas_controls: Default::default(),
             prefab_ui: Default::default(),
+            nested_prefab_asset: Default::default(),
             prefab_drag: None,
             canvas_tab_order: RefCell::default(),
             context_dock_target: None,
@@ -387,6 +393,7 @@ impl EditorState {
             submenu_id: None,
             nested_submenu_id: None,
             canvas_picker: None,
+            canvas_swap: Default::default(),
             canvas_picker_page: 0,
             text_overflow_picker_owner: None,
             inline_sprite_inspector: Default::default(),
@@ -412,6 +419,7 @@ impl EditorState {
             rect_tool: false,
             scene_lighting_2d: true,
             camera_follow: Default::default(),
+            virtual_camera: Default::default(),
             camera_stack: Default::default(),
             lod_inspector: Default::default(),
             camera_follow_gizmo: Default::default(),
@@ -641,6 +649,7 @@ impl EditorState {
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
+        crate::inspector_canvas_sprite_swap::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }

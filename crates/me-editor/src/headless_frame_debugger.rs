@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod camera_stack_probe;
+mod virtual_camera_2d;
 pub(crate) use camera_stack_probe::capture_trail_legacy;
 mod camera_stack_inspector;
 mod graph_checks;
@@ -33,6 +34,7 @@ const FULL: [u32; 2] = [1600, 900];
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = static_mesh_lod::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_inspector::run_if_requested(args) { return Some(result); }
+    if let Some(result) = virtual_camera_2d::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_probe::run_if_requested(args) { return Some(result); }
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
     if let Some(result) = sprite_mask_authoring::run_if_requested(args) { return Some(result); }
@@ -177,8 +179,7 @@ impl Editor {
     fn frame_with_tree(&mut self) -> Result<UiTree> {
         let mut tree = self.tree();
         let mut paint = self.compositor.collect_ui_paint(&tree);
-        let (mut scene, preview, mut game) = crate::collect_active_views(&mut self.app, &self.state, &paint);
-        self.compositor.prepare_canvas(&mut self.app, &mut self.state, &paint, &mut scene, &mut game);
+        let (scene, preview, game) = self.compositor.prepare_viewports(&mut self.app, &mut self.state, &paint);
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let lod = self.compositor.plan_lod_views(&views, &mut self.state);

@@ -22,7 +22,7 @@ pub(crate) fn handle_id(name: &str) -> Option<(u32, bool)> {
 
 fn entity(state: &EditorState, world: &World) -> Option<Entity> {
     let selected = state.selected?;
-    let active = |e| world.get::<SpriteSkin2D>(e).is_some_and(|s| s.enabled);
+    let active = |e| world.get::<SpriteSkin2D>(e).is_some_and(|s| s.enabled && s.shared_member.is_none());
     if let Some(p) = world.get::<AnimationPlayer2D>(selected) {
         if let Some((e, _)) = bones::selected(state, world).filter(|(e, _)| active(*e))
             && e_is_self_or_bound(world, p, selected, e) { return Some(e); }
@@ -69,7 +69,7 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     let world = &app.world;
     if state.hidden_entities.contains(&entity.to_bits()) || !EditorState::is_entity_active(app, entity) { return None; }
     let sprite = world.get::<SpriteRenderer>(entity).filter(|s| s.enabled)?;
-    let skin = world.get::<SpriteSkin2D>(entity).filter(|s| s.enabled)?;
+    let skin = world.get::<SpriteSkin2D>(entity).filter(|s| s.enabled && s.shared_member.is_none())?;
     let rig = world.get_resource::<SpriteRigAssets2D>()?.resolve(skin).ok()?.clone();
     let mut pose = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
     let preview = tl::pose(state, app);
@@ -86,7 +86,7 @@ fn evaluate(state: &EditorState, app: &App, entity: Entity, wire: bool) -> Optio
     let texture = wire.then(|| lookup_texture(state, &reference)).flatten();
     let extracted = ExtractedSprite { entity, sort_key: Default::default(), sprite_guid: reference.guid, sprite_path: reference.path,
         sprite_slice_id: reference.slice_id, draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: false, light_mode: sprite.light_mode, normal_scale: 0.0,
-        model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin: Some(ExtractedSpriteSkin2D { rig, pose }) };
+        model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin: Some(ExtractedSpriteSkin2D { rig, pose, shared: None }) };
     Some((extracted.evaluate_skin(texture.unwrap_or_default())?, texture.is_some()))
 }
 
@@ -184,10 +184,14 @@ pub(crate) fn ring(tree: &mut UiTree, parent: UiNodeId, name: &str, point: Vec2,
 }
 
 pub(crate) fn caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4]) {
+    named_caption(tree, parent, view, p, caption, color, "scene_view::skin_joint_label");
+}
+
+pub(crate) fn named_caption(tree: &mut UiTree, parent: UiNodeId, view: UiRect, p: Vec2, caption: &str, color: [f32; 4], name: &str) {
     let width = (kit::measure(caption, 11.0, FontKind::Mono) + 8.0).min(view.width);
     let x = p.x.clamp(0.0, (view.width - width).max(0.0));
-    let y = p.y.clamp(0.0, (view.height - 16.0).max(0.0));
-    let label = kit::text(tree, "scene_view::skin_joint_label", caption, 11.0, color, FontKind::Mono, Some(width));
+    let y = p.y.clamp(0.0, (view.height - 17.0).max(0.0));
+    let label = kit::text(tree, name, caption, 11.0, color, FontKind::Mono, Some(width));
     tree.set_style(label, UiStyle { absolute_pos: Some([x, y]), overlay: true, fill_color: pk::EDITOR, ..tree.get(label).unwrap().style });
     tree.add_child(parent, label);
 }

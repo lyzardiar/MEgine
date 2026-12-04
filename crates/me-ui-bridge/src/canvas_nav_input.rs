@@ -97,6 +97,7 @@ pub(crate) struct SubmitLatch {
 pub(crate) struct CanvasNavState {
     pub paused: bool,
     pub submit: Option<SubmitLatch>,
+    pub toggle_confirmed: Option<Entity>,
     pub layout_changed: bool,
     repeat: DirectionRepeatState,
     sticks: HashMap<GamepadId, StickCardinalState>,
@@ -163,6 +164,7 @@ impl CanvasRuntime {
         if paused && !self.nav.paused {
             self.cancel_pointer();
             self.nav.submit = None;
+            self.nav.toggle_confirmed = None;
             self.inputs.cancel_preedit();
             self.inputs.refresh(&self.frame, world);
         }
@@ -193,6 +195,7 @@ impl CanvasRuntime {
     pub fn route_nav_input_with_a11y(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        self.nav.toggle_confirmed = None;
         let mut output = CanvasNavOutput::default();
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
@@ -400,6 +403,7 @@ impl CanvasRuntime {
             && crate::canvas_standard_controls::interactable(world, entity) == Some(true)
         {
             let changed = if world.get::<UiToggle>(entity).is_some() {
+                self.nav.toggle_confirmed = Some(entity);
                 self.toggle_control(world, entity, ToggleActivation::Confirm { just_pressed: true })
             } else if world.get::<UiDropdown>(entity).is_some() { self.open_dropdown_control(world, entity) } else { false };
             self.refresh_after_nav_callback(world, changed);

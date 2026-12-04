@@ -1,0 +1,320 @@
+//! PN-01 through PN-04 in author records and live transactions.
+
+use bevy_ecs::prelude::*;
+use me_asset::{AssetMeta, create_prefab_asset};
+use me_base::Vec3;
+use me_scene::*;
+use me_scene::prefab_diff::PrefabFieldValue;
+use me_scene::prefab_instance::nested::{NestedPrefabFailure, NestedPrefabWorkspace, NestedRevertScope, revert_scene_position, scene_position};
+use me_scene::transaction::{PrefabApplyError, PrefabApplyScope, commit_prefab_apply, preview_prefab_apply};
+use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const YELLOW: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+const COLOR: &str = "ui_image.color";
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_39a6ed2c")
+            .join(format!("scene-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(path.join("assets")).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap(); }
+}
+
+fn record(id: u64, parent: Option<u64>) -> EntityRecord {
+    let mut result: EntityRecord = ron::from_str(r#"(stable_id:1,name:"Record",tag:"",parent_id:None,translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0))"#).unwrap();
+    result.stable_id = id;
+    result.parent_id = parent;
+    result
+}
+
+fn prefab(name: &str, entities: Vec<EntityRecord>) -> PrefabAsset {
+    PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.into(), entities }
+}
+
+fn source(project: &Path, name: &str, prefab: &PrefabAsset) -> PrefabSourceRef {
+    let location = create_prefab_asset(project, &format!("assets/{name}.prefab.ron"), ron::to_string(prefab).unwrap().as_bytes()).unwrap();
+    (&location).into()
+}
+
+fn color_op(entity: Entity, color: [f32; 4]) -> SceneOp {
+    SceneOp::SetPrefabField { entity_bits: entity.to_bits(), field_key: COLOR.into(), value: Some(PrefabFieldValue::new(&color).unwrap()) }
+}
+
+fn edit(log: &mut TransactionLog, world: &mut World, op: SceneOp) {
+    log.apply(world, TransactionBatch { label: "author".into(), ops: vec![op] }).unwrap();
+}
+
+fn read_colors(world: &World, image: [Entity; 4]) -> [[f32; 4]; 4] {
+    image.map(|entity| world.get::<UiImage>(entity).unwrap().color)
+}
+
+fn refresh(world: &mut World, project: &Path) {
+    world.resource_mut::<PrefabSourceRegistry>().reload(project).unwrap();
+    transaction::reconcile_live_prefabs(world).unwrap();
+}
+
+#[test]
+fn nested_prefab_capture_projection_revert_apply_and_recovery() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let mut child_root = record(1, None);
+    child_root.rect_transform = Some(RectTransform::default());
+    child_root.ui_navigation = Some(SerializedUiNavigation { mode: NavigationMode::Explicit, select_on_right: CanvasEntityBinding::Entity(2), ..Default::default() });
+    let mut graphic = record(2, Some(1));
+    graphic.rect_transform = Some(RectTransform::default());
+    graphic.ui_image = Some(UiImage { color: RED, ..Default::default() });
+    let mut child_template = prefab("Child", vec![child_root, graphic]);
+    let child = source(project, "Child", &child_template);
+    let child_path = project.join(&child.path);
+
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let nav = world.spawn((SceneName("Parent".into()), me_ecs::LocalTransform::IDENTITY)).id();
+    let left = instantiate_linked_prefab(&mut world, &child_template, child.clone(), Vec3::X).unwrap();
+    let right = instantiate_linked_prefab(&mut world, &child_template, child.clone(), Vec3::X * 2.0).unwrap();
+    for pos in [left[0], right[0]] { world.entity_mut(pos).insert(me_ecs::ParentEntity(nav)); }
+    assert!(save_prefab_subtree(&mut world, left[0], project, "assets/Bad.prefab.ron").is_err());
+    let attached = world.spawn((SceneName("Scene attachment".into()), me_ecs::LocalTransform::IDENTITY, me_ecs::ParentEntity(left[0]))).id();
+    assert!(save_prefab_subtree(&mut world, nav, project, "assets/Bad.prefab.ron").is_err());
+    world.despawn(attached);
+    edit(&mut log, &mut world, color_op(left[1], GREEN));
+    let result = save_prefab_subtree(&mut world, nav, project, "assets/Parent.prefab.ron").unwrap();
+    let parent = PrefabSourceRef::from(&result.asset);
+    let left_id = scene_record_id(&world, left[0]).unwrap();
+    let right_id = scene_record_id(&world, right[0]).unwrap();
+    let left_member = scene_record_id(&world, left[1]).unwrap();
+    let parent_path = project.join(&parent.path);
+    let sidecars = [&parent_path, &child_path].map(|path| fs::read(AssetMeta::sidecar_path(path)).unwrap());
+    let saved = fs::read(&parent_path).unwrap();
+    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
+    workspace.save().unwrap();
+    assert_eq!(saved, fs::read(&parent_path).unwrap());
+    let (info, effective) = workspace.resolve().unwrap();
+    assert_eq!(info.positions[&left_id].members[&2], left_member);
+    assert_ne!(info.positions[&left_id].members[&2], info.positions[&right_id].members[&2]);
+
+    let mut scene = World::new();
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    registry.register(&parent);
+    scene.insert_resource(registry);
+    let mut log = TransactionLog::default();
+    let one = instantiate_linked_prefab(&mut scene, &effective, parent.clone(), Vec3::ZERO).unwrap();
+    let two = instantiate_linked_prefab(&mut scene, &effective, parent.clone(), Vec3::Y).unwrap();
+    let in_instance = |entities: &[Entity], position| {
+        let member = info.positions[&position].members[&2];
+        entities[effective.entities.iter().position(|record| record.stable_id == member).unwrap()]
+    };
+    let images = [in_instance(&one, left_id), in_instance(&one, right_id), in_instance(&two, left_id), in_instance(&two, right_id)];
+    edit(&mut log, &mut scene, color_op(images[2], YELLOW));
+    assert_eq!(read_colors(&scene, images), [GREEN, RED, YELLOW, RED]);
+    let mut ids = std::collections::HashSet::new();
+    for image in images {
+        let position = scene_position(&scene, image).unwrap();
+        assert_eq!(position.child_member, 2);
+        assert_eq!(scene.get::<UiNavigation>(position.scene_root).unwrap().select_on_right.target(), Some(image));
+        assert!(ids.insert(scene_record_id(&scene, image).unwrap()));
+    }
+    let snapshot = capture_scene_document(&mut scene, "Nested");
+    let path = project.join("Roundtrip.mscene.ron");
+    save_scene_ron(&path, &snapshot).unwrap();
+    assert_eq!(load_scene_ron(&path).unwrap(), snapshot);
+
+    let nested_root = scene_position(&scene, images[2]).unwrap().scene_root;
+    assert!(log.apply(&mut scene, TransactionBatch { label: "locked placement".into(), ops: vec![
+        SceneOp::SetPrefabField { entity_bits: nested_root.to_bits(), field_key: "transform.translation".into(),
+            value: Some(PrefabFieldValue::new(&[5.0_f32, 0.0, 0.0]).unwrap()) },
+    ] }).is_err());
+    let external = scene.spawn((SceneName("External".into()), me_ecs::LocalTransform::IDENTITY)).id();
+    capture_scene_document(&mut scene, "");
+    let reference_field = "ui_navigation.select_on_right";
+    let external_id = scene_record_id(&scene, external).unwrap();
+    edit(&mut log, &mut scene, SceneOp::SetPrefabField { entity_bits: nested_root.to_bits(), field_key: reference_field.into(),
+        value: Some(PrefabFieldValue::new(&CanvasEntityBinding::Entity(external_id)).unwrap()) });
+    assert!(preview_prefab_apply(&mut scene, project, nested_root, PrefabApplyScope::Field(reference_field.parse().unwrap())).is_err());
+    log.undo(&mut scene).unwrap();
+    scene.despawn(external);
+
+    child_template.entities[1].ui_image.as_mut().unwrap().color = GREEN;
+    fs::write(&child_path, ron::to_string(&child_template).unwrap()).unwrap();
+    refresh(&mut scene, project);
+    let registry = scene.resource::<PrefabSourceRegistry>();
+    let parent_member = registry.get(&parent).unwrap().template.as_ref().unwrap().entities.iter().find(|record| record.stable_id == left_member).unwrap();
+    assert!(parent_member.prefab_link.as_ref().unwrap().overridden_fields.contains(COLOR));
+    child_template.entities[1].ui_image.as_mut().unwrap().color = BLUE;
+    fs::write(&child_path, ron::to_string(&child_template).unwrap()).unwrap();
+    refresh(&mut scene, project);
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, YELLOW, BLUE]);
+    let revert = revert_scene_position(&mut scene, images[2]).unwrap();
+    log.apply(&mut scene, revert).unwrap();
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, GREEN, BLUE]);
+    log.undo(&mut scene).unwrap();
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, YELLOW, BLUE]);
+    log.redo(&mut scene).unwrap();
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, GREEN, BLUE]);
+    log.undo(&mut scene).unwrap();
+    let component = "ui_image".parse().unwrap();
+    workspace.revert(NestedRevertScope::Component { member: left_member, component }).unwrap();
+    assert!(!workspace.authored().entities.iter().find(|record| record.stable_id == left_member).unwrap().prefab_link.as_ref().unwrap().overridden_fields.contains(COLOR));
+    assert!(workspace.undo());
+    workspace.revert(NestedRevertScope::Position(left_id)).unwrap();
+    let root = workspace.authored().entities.iter().find(|record| record.stable_id == left_id).unwrap();
+    assert_eq!(root.translation, [1.0, 0.0, 0.0]);
+    let child_blue = fs::read(&child_path).unwrap();
+    workspace.save().unwrap();
+    refresh(&mut scene, project);
+    assert_eq!(read_colors(&scene, images), [BLUE, BLUE, YELLOW, BLUE]);
+    assert_eq!(fs::read(&child_path).unwrap(), child_blue);
+    assert!(workspace.undo());
+    workspace.save().unwrap();
+    let saved = fs::read(&parent_path).unwrap();
+    refresh(&mut scene, project);
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, YELLOW, BLUE]);
+
+    let scope = PrefabApplyScope::Field(COLOR.parse().unwrap());
+    assert!(preview_prefab_apply(&mut scene, project, images[2], PrefabApplyScope::Instance).is_err());
+    let preview = preview_prefab_apply(&mut scene, project, images[2], scope.clone()).unwrap();
+    assert_eq!(preview.nested_position(), Some(left_id));
+    assert_eq!(preview.source(), &parent);
+    assert_eq!(preview.base_source(), &child);
+    let mut bytes = fs::read(&child_path).unwrap();
+    bytes.push(b' ');
+    fs::write(&child_path, &bytes).unwrap();
+    assert!(matches!(commit_prefab_apply(&mut scene, project, &preview), Err(PrefabApplyError::Changed)));
+    assert_eq!(fs::read(&parent_path).unwrap(), saved);
+    let preview = preview_prefab_apply(&mut scene, project, images[2], scope.clone()).unwrap();
+    fs::write(&parent_path, [&saved[..], b" "].concat()).unwrap();
+    assert!(matches!(commit_prefab_apply(&mut scene, project, &preview), Err(PrefabApplyError::Changed)));
+    assert_eq!(fs::read(&parent_path).unwrap(), [&saved[..], b" "].concat());
+    assert_eq!(read_colors(&scene, images), [GREEN, BLUE, YELLOW, BLUE]);
+    fs::write(&parent_path, &saved).unwrap();
+    let preview = preview_prefab_apply(&mut scene, project, images[2], scope).unwrap();
+    assert_eq!(commit_prefab_apply(&mut scene, project, &preview).unwrap(), 1);
+    assert_eq!(read_colors(&scene, images), [YELLOW, BLUE, YELLOW, BLUE]);
+    assert!(scene.get::<PrefabInstanceNode>(images[2]).unwrap().overridden_fields.is_empty());
+    assert_eq!(fs::read(&child_path).unwrap(), bytes);
+    assert_eq!([&parent_path, &child_path].map(|path| fs::read(AssetMeta::sidecar_path(path)).unwrap()), sidecars);
+
+    let before_failure = capture_scene_document(&mut scene, "Nested");
+    let renamed = project.join("assets/Renamed.prefab.ron");
+    fs::remove_file(&child_path).unwrap();
+    refresh(&mut scene, project);
+    assert!(matches!(scene_position(&scene, images[2]).unwrap().issue.unwrap().failure, NestedPrefabFailure::Missing));
+    assert_eq!(capture_scene_document(&mut scene, "Nested"), before_failure);
+    fs::write(&renamed, &bytes).unwrap();
+    fs::rename(AssetMeta::sidecar_path(&child_path), AssetMeta::sidecar_path(&renamed)).unwrap();
+    refresh(&mut scene, project);
+    assert_eq!(scene_position(&scene, images[2]).unwrap().child.path, "assets/Renamed.prefab.ron");
+    assert_eq!(capture_scene_document(&mut scene, "Nested"), before_failure);
+
+    let mut bad = child_template.clone();
+    bad.entities.pop();
+    bad.entities[0].ui_navigation = None;
+    fs::write(&renamed, ron::to_string(&bad).unwrap()).unwrap();
+    refresh(&mut scene, project);
+    assert!(matches!(scene_position(&scene, images[2]).unwrap().issue.unwrap().failure, NestedPrefabFailure::Topology(_)));
+    let mut cycle: PrefabAsset = ron::de::from_bytes(&bytes).unwrap();
+    cycle.entities[1].prefab_link = Some(SerializedPrefabLink { source: parent.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    fs::write(&renamed, ron::to_string(&cycle).unwrap()).unwrap();
+    refresh(&mut scene, project);
+    let Some(NestedPrefabFailure::Cycle(chain)) = scene_position(&scene, images[2]).unwrap().issue.map(|issue| issue.failure) else { panic!("expected cycle before depth") };
+    assert_eq!(chain.iter().map(|item| item.guid).collect::<Vec<_>>(), [parent.guid, child.guid, parent.guid]);
+    assert_eq!(capture_scene_document(&mut scene, "Nested"), before_failure);
+}
+
+#[test]
+fn nested_prefab_diagnostic_order_and_explicit_repair() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let leaf = prefab("Leaf", vec![record(1, None)]);
+    let child = source(project, "Child", &leaf);
+    let other = source(project, "Other", &leaf);
+    let child_path = project.join(&child.path);
+    let child_meta = AssetMeta::sidecar_path(&child_path);
+    let original_meta = fs::read(&child_meta).unwrap();
+
+    let mut position = record(2, Some(1));
+    position.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: ["name".into()].into() });
+    let mut host = record(1, None);
+    host.rect_transform = Some(RectTransform::default());
+    host.ui_navigation = Some(SerializedUiNavigation { mode: NavigationMode::Explicit, select_on_right: CanvasEntityBinding::Entity(2), ..Default::default() });
+    let mut document = prefab("Parent", vec![host, position]);
+    let parent = source(project, "Parent", &document);
+    let parent_path = project.join(&parent.path);
+    let inspect = || {
+        let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+        let issue = registry.register(&parent).nested_issue.clone().expect("unavailable nested asset");
+        assert_eq!((issue.parent.guid, issue.position), (parent.guid, 2));
+        issue.failure
+    };
+
+    let mut future = leaf.clone();
+    future.schema_version += 1;
+    fs::write(&child_path, ron::to_string(&future).unwrap()).unwrap();
+    assert_eq!(inspect(), NestedPrefabFailure::UnsupportedVersion(future.schema_version));
+    fs::write(&child_path, "(broken").unwrap();
+    assert!(matches!(inspect(), NestedPrefabFailure::Corrupt(_)));
+    fs::write(&child_path, ron::to_string(&leaf).unwrap()).unwrap();
+    let other_meta = AssetMeta::sidecar_path(&project.join(&other.path));
+    fs::rename(&other_meta, project.join("Other.prefab.ron.meta")).unwrap();
+    fs::copy(project.join("Other.prefab.ron.meta"), &child_meta).unwrap();
+    assert!(matches!(inspect(), NestedPrefabFailure::GuidConflict(_)));
+    fs::write(&child_meta, original_meta).unwrap();
+    fs::rename(project.join("Other.prefab.ron.meta"), &other_meta).unwrap();
+
+    document.entities[1].prefab_link.as_mut().unwrap().source.path = "../Unsafe.prefab.ron".into();
+    fs::write(&parent_path, ron::to_string(&document).unwrap()).unwrap();
+    assert!(matches!(inspect(), NestedPrefabFailure::InvalidPath(_)));
+    document.entities[1].prefab_link.as_mut().unwrap().source = parent.clone();
+    fs::write(&parent_path, ron::to_string(&document).unwrap()).unwrap();
+    assert!(matches!(inspect(), NestedPrefabFailure::Cycle(chain) if chain.len() == 2));
+
+    document.entities[1].prefab_link.as_mut().unwrap().source = child.clone();
+    fs::write(&parent_path, ron::to_string(&document).unwrap()).unwrap();
+    let mut deep = leaf.clone();
+    let mut edge = record(2, Some(1));
+    edge.prefab_link = Some(SerializedPrefabLink { source: other.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    deep.entities.push(edge);
+    fs::write(&child_path, ron::to_string(&deep).unwrap()).unwrap();
+    assert_eq!(inspect(), NestedPrefabFailure::Depth);
+    let variant = me_scene::prefab_variant::PrefabVariantDocument {
+        schema_version: SCENE_SCHEMA_VERSION, name: "Child variant".into(), base: other.clone(), patches: Vec::new(),
+    };
+    fs::write(&child_path, variant.to_ron().unwrap()).unwrap();
+    assert_eq!(inspect(), NestedPrefabFailure::UnsupportedType);
+    let mut cyclic_variant = me_scene::prefab_variant::PrefabVariantDocument { base: parent.clone(), ..variant };
+    fs::write(&child_path, cyclic_variant.to_ron().unwrap()).unwrap();
+    assert!(matches!(inspect(), NestedPrefabFailure::Cycle(chain) if chain.len() == 3));
+    fs::write(project.join(&other.path), cyclic_variant.to_ron().unwrap()).unwrap();
+    cyclic_variant.base = other.clone();
+    fs::write(&child_path, cyclic_variant.to_ron().unwrap()).unwrap();
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    let issue = registry.register(&child).nested_issue.clone().unwrap();
+    assert_eq!(issue.parent, parent);
+    assert!(matches!(issue.failure, NestedPrefabFailure::Cycle(chain) if chain.len() == 4));
+
+    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
+    let impact = workspace.removal_impact(2).unwrap();
+    assert_eq!(impact.overrides, [(2, "name".to_owned())]);
+    assert_eq!(impact.inbound_references[0].2, 2);
+    assert!(workspace.remove_position(2, &impact).is_err());
+    workspace.repair_reference(1, &"ui_navigation.select_on_right".parse().unwrap(),
+        Some(&PrefabFieldValue::new(&CanvasEntityBinding::Unassigned).unwrap())).unwrap();
+    workspace.remove_position(2, &workspace.removal_impact(2).unwrap()).unwrap();
+    fs::write(&child_path, ron::to_string(&leaf).unwrap()).unwrap();
+    let fresh_position = workspace.insert_position(&child, 1, 0, [3.0, 0.0, 0.0]).unwrap();
+    assert_ne!(fresh_position, 2);
+    assert!(workspace.removal_impact(fresh_position).unwrap().overrides.is_empty());
+    workspace.save().unwrap();
+    assert_eq!(workspace.resolve().unwrap().0.positions.len(), 1);
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    assert_eq!(registry.register(&other).nested_issue.as_ref().unwrap().failure, NestedPrefabFailure::UnsupportedType);
+}

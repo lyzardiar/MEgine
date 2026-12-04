@@ -8,7 +8,7 @@ use me_app::App;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) const HEIGHT: f32 = 28.0;
-const NARROW: f32 = 420.0;
+const NARROW: f32 = 480.0;
 const MENU_ID: &str = "SceneTileBrushMenu";
 const MODE_PREFIX: &str = "SceneTileBrush_";
 

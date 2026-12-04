@@ -395,6 +395,10 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     crate::format::camera_follow::rebind(follow, entities);
                 }
+                SceneOp::SetVirtualCamera2D { entity_bits, rig, .. } => {
+                    rebind_bits(entity_bits);
+                    if let Some(rig) = rig { crate::format::virtual_camera::rebind(rig, entities); }
+                }
                 SceneOp::SetCameraStack2D { entity_bits, stack } => {
                     rebind_bits(entity_bits);
                     if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
@@ -433,12 +437,13 @@ impl CommittedTransaction {
                 | SceneOp::Despawn { entity_bits } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
                 | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
                 | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
-                | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
+                | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
                 | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. }
+                | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. }
                 | SceneOp::SetSpriteSkin2D { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     rebind_bits(entity_bits);
@@ -479,13 +484,18 @@ impl InverseOp {
             }
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
             | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
-            | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) | Self::RestoreTrail(entity, _)
+            | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) | Self::RestoreParticle3D(entity, _) | Self::RestoreTrail(entity, _)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
+            | Self::RestoreSharedSpriteSkeleton2D(entity, _)
             | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }
+            }
+            Self::RestoreVirtualCamera(entity, _, rig) => {
+                rebind(entity);
+                if let Some(rig) = rig { crate::format::virtual_camera::rebind(rig, entities); }
             }
             Self::RestoreCameraStack(entity, stack) => {
                 rebind(entity);

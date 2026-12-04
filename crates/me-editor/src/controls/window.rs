@@ -76,6 +76,7 @@ impl EditorInputController {
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }
         crate::polygon_vertices::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
+        crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
         if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
@@ -94,6 +95,7 @@ impl EditorInputController {
         state.sprite_normal_preview.drag = None;
         crate::state::audio::input::cancel_drag(state, app);
         crate::inspector_particle_2d::window_unfocus(state, app);
+        crate::inspector_particle_3d::window_unfocus(state);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");
         self.cancel_scene_handles(state, app);
@@ -115,6 +117,7 @@ impl EditorInputController {
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
         crate::polygon_vertices::blur(state);
         crate::inspector_camera_stack_2d::cancel(state);
+        crate::inspector_virtual_camera_2d::reset(state);
         if crate::inspector_panel::trail::dragging(state) || matches!(state.color_target, Some(crate::state::ColorTarget::Trail(_)))
             && matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) {
             crate::inspector_panel::trail::cancel(state);

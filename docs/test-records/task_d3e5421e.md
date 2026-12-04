@@ -33,3 +33,11 @@
 QA 冻结候选后按 `docs/designs/audio-mixer-snapshots.md` §4.3 执行 Release、真实 Cook 打包和 Editor／Player 主总线 MX-01～MX-08 独立采样对账。实际物理声卡热拔出未验证，软件回退由运行时子单的无设备模拟覆盖。
 
 Player 定向用例使用 `tmp/docs-artifacts/.mengine-stage-*` 存放临时工程和 WAV，由临时目录守卫清理。批次原始证据留在 `tmp/docs-artifacts/testing-batches/audio-mixer-snapshots/`。
+
+## rewrite/v2 冲突整合
+
+- 合入基线 `2791561`，处理 Player 参数与会话启动、场景归档以及脚本热重载和物理查询共 21 处文件冲突。
+- 合并后的二进制写入 `MSCENE56`。读取兼容基线 `MSCENE52`–`MSCENE55` 及音频分支的 `MSCENE52`。嵌套预制体的编辑器验证夹具补上场景启动快照的默认值。
+- `cargo check -q -p me-player --locked --tests --message-format=short` 退出码 0，有 3 条未使用项警告。暂存 Rust 文件语法解析和 `git diff --cached --check -- crates` 通过。全量暂存空白检查仍报告基线带入的 `docs/test-records/subtask_6288fbd9.md:11` 末尾空行。
+- `cargo test --locked -q -p me-scene --lib mscene5 -- --test-threads=1` 首轮退出码 1，测试未启动。已补齐基线 MSCENE50 测试编码器的旧音源转换。首轮还报告共享缓存中的 `me-script` 元数据缺少当前源码已有的音频宿主导出。
+- 合并后全量构建与双端验收仍按此前 QA 批次执行。

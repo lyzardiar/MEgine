@@ -97,6 +97,10 @@ pub(crate) fn apply_record_patch(
     if before.camera_follow_2d != after.camera_follow_2d {
         put(&mut owner, after.camera_follow_2d.map(|follow| camera_follow::resolve(follow, stable, |id| id)));
     }
+    if before.virtual_camera_2d != after.virtual_camera_2d { put(&mut owner, after.virtual_camera_2d); }
+    if before.virtual_camera_rig_2d != after.virtual_camera_rig_2d {
+        put(&mut owner, after.virtual_camera_rig_2d.map(|rig| super::virtual_camera::resolve(rig, stable, |id| id)));
+    }
     if before.camera_stack_2d != after.camera_stack_2d {
         put(&mut owner, after.camera_stack_2d.as_ref().map(|stack| camera_stack::resolve(stack, stable, |id| id)));
     }
@@ -157,6 +161,7 @@ pub(crate) fn apply_record_patch(
     component!(light_2d);
     component!(shadow_caster_2d);
     component!(particle_system_2d);
+    component!(particle_system_3d);
     canvas.apply_changes(&mut owner, before, after);
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }

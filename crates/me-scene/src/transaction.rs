@@ -6,11 +6,14 @@
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
 mod dry_run;
+mod reverse;
+use reverse::reverse_ops;
 #[path = "audio_transaction.rs"]
 mod audio_transaction;
 #[path = "particle_2d_transaction.rs"]
 mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
+mod particle_3d;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 pub use trail_2d_transaction::TrailEdit;
@@ -31,7 +34,7 @@ mod lighting_transaction;
 #[path = "lighting_transaction_tests.rs"]
 mod lighting_2d_transaction_tests;
 #[path = "prefab_transaction.rs"]
-mod prefab_transaction;
+pub(crate) mod prefab_transaction;
 pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field, reconcile_live_prefabs, reconcile_live_prefabs_after_apply};
 pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 #[path = "removed_entity.rs"]
@@ -150,6 +153,8 @@ pub enum TxError {
     MissingAnimatorState(u64, String),
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
+    #[error("entity {entity}: invalid Particle System 3D {source}")]
+    InvalidParticle3DSettings { entity: u64, source: me_vfx::ParticleValidationError },
     #[error("entity {entity}: {key}: {reason}")]
     InvalidSubEmitterReference { entity: u64, key: &'static str, reason: &'static str },
     #[error("entity {entity_bits} has no {component}")]
@@ -170,6 +175,8 @@ pub enum TxError {
     InvalidCameraFollowPosition,
     #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
     CameraFollowBlocksCameraRemoval,
+    #[error("Invalid virtual camera authoring: {0}")]
+    InvalidVirtualCamera(&'static str),
     #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
     CameraStackRequiresOrthographic(u64),
     #[error("{0}")]
@@ -194,6 +201,7 @@ pub enum SceneOp {
     SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
     #[serde(skip)]
     EditParticle2D { entity_bits: u64, edit: ParticleEdit },
+    SetParticle3D { entity_bits: u64, settings: Option<Box<me_vfx::ParticleSystem3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
@@ -264,6 +272,8 @@ pub enum SceneOp {
     SpawnCameraFollow2D { parent: Option<Entity>, position: [f32; 2], sibling_index: u32 },
     RemoveCamera3D { entity_bits: u64 },
     #[serde(skip)]
+    SetVirtualCamera2D { entity_bits: u64, camera: Option<me_render::VirtualCamera2D>, rig: Option<me_render::VirtualCameraRig2D> },
+    #[serde(skip)]
     SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
     #[serde(skip)]
     SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
@@ -275,6 +285,7 @@ pub enum SceneOp {
     RemoveShadowCaster2D { entity_bits: u64 },
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
+    SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetAudioSource { entity_bits: u64, value: Option<crate::SerializedAudioSource> },
     SetAudioListener { entity_bits: u64, present: bool },
@@ -329,6 +340,7 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreCameraFollow(Entity, CameraFollowBefore),
+    RestoreVirtualCamera(Entity, Option<me_render::VirtualCamera2D>, Option<me_render::VirtualCameraRig2D>),
     RestoreCameraStack(Entity, Option<CameraStack2D>),
     RestoreLodGroup(Entity, Option<me_render::LodGroup>),
     RestoreCamera3D(Entity, Camera3D),
@@ -337,6 +349,7 @@ enum InverseOp {
     RestorePrefabNode(Box<prefab_transaction::PrefabNodeSnapshot>),
     RestorePrefabInstance(Box<prefab_transaction::PrefabInstanceBefore>),
     RestoreParticle(Entity, Option<Box<me_vfx::ParticleSystem2D>>),
+    RestoreParticle3D(Entity, Option<Box<me_vfx::ParticleSystem3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
@@ -344,6 +357,7 @@ enum InverseOp {
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
+    RestoreSharedSpriteSkeleton2D(Entity, Option<me_render::sprite_skin::SharedSpriteSkeleton2D>),
     RestoreAudioSource(Entity, Option<crate::SerializedAudioSource>),
     RestoreAudioListener(Entity, bool),
     DespawnSpawned(Entity),
@@ -398,13 +412,9 @@ impl TransactionLog {
         }
     }
 
-    pub fn undo_len(&self) -> usize {
-        self.undo_stack.len()
-    }
+    pub fn undo_len(&self) -> usize { self.undo_stack.len() }
 
-    pub fn redo_len(&self) -> usize {
-        self.redo_stack.len()
-    }
+    pub fn redo_len(&self) -> usize { self.redo_stack.len() }
 
     pub fn last_undo_label(&self) -> Option<&str> {
         self.undo_stack.last().map(|t| t.label.as_str())
@@ -458,7 +468,9 @@ impl TransactionLog {
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned_entities);
         lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
-        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
+        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities)
+            || batch.ops.iter().any(|op| matches!(op, SceneOp::SetVirtualCamera2D { camera: Some(_), .. } | SceneOp::SetVirtualCamera2D { rig: Some(_), .. }))
+        { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
@@ -581,6 +593,7 @@ impl TransactionLog {
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
             camera_stack::rebind_world(world, &remapped);
+            crate::format::virtual_camera::rebind_world(world, &remapped);
             crate::format::lod_group::rebind_world(world, &remapped);
             crate::format::composite_2d::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
@@ -677,6 +690,12 @@ fn apply_single_op(
         SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
+        SceneOp::SetVirtualCamera2D { entity_bits, camera, rig } => {
+            let (entity, before) = crate::virtual_camera_2d::validate_author(world, *entity_bits, *camera, *rig)?;
+            if before == (*camera, *rig) { return Ok(InverseOp::Noop); }
+            crate::virtual_camera_2d::restore_author(world, entity, *camera, *rig);
+            Ok(InverseOp::RestoreVirtualCamera(entity, before.0, before.1))
+        }
         SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
         SceneOp::SetLodGroup { entity_bits, group } => lod_group_transaction::apply(world, *entity_bits, group),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
@@ -684,6 +703,7 @@ fn apply_single_op(
             prefab_transaction::apply_command(world, op, spawned),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => particle_2d_transaction::apply(world, *entity_bits, edit),
+        SceneOp::SetParticle3D { entity_bits, settings } => particle_3d::apply(world, *entity_bits, settings.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
@@ -696,6 +716,7 @@ fn apply_single_op(
         SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
+        SceneOp::SetSharedSpriteSkeleton2D { entity_bits, value } => sprite_skin_2d_transaction::apply_shared(world, *entity_bits, value.as_ref()),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioSource { entity_bits, value } => audio_transaction::apply_source(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),
@@ -857,37 +878,6 @@ fn apply_single_op(
     }
 }
 
-fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
-    let mut remapped = HashMap::new();
-    let mut stable_ids = HashMap::new();
-    let mut pending: Vec<_> = inverses.into_iter().collect();
-    while let Some(mut inverse) = pending.pop() {
-        if let InverseOp::RestorePrefabInstance(instance) = inverse {
-            pending.extend(instance.operations);
-            continue;
-        }
-        inverse.rebind(&remapped, &stable_ids);
-        if let InverseOp::PatchTileCells(entity, edits) = inverse {
-            if let Some(effects) = &mut effects {
-                effects.write_inverse(world, entity, &edits).expect("preflighted inverse Tilemap patch");
-            }
-            continue;
-        }
-        if let Some((before, restored)) = apply_inverse_op(world, inverse, effects.is_none()) {
-            remapped.insert(before.to_bits(), restored);
-            stable_ids.insert(record_id(world, restored), restored);
-        }
-    }
-    stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
-    joint_bindings::rebind_world(world, &remapped, &stable_ids);
-    script_transaction::rebind_world_scripts(world, &remapped);
-    camera_follow::rebind_world(world, &remapped);
-    camera_stack::rebind_world(world, &remapped);
-    crate::format::lod_group::rebind_world(world, &remapped);
-    crate::format::composite_2d::rebind_world(world, &remapped);
-    remapped
-}
-
 fn restored_stable_ids(world: &World, handles: &HashMap<u64, Entity>) -> HashMap<u64, Entity> {
     handles.values().copied().filter(|&entity| world.get_entity(entity).is_ok()).map(|entity| (record_id(world, entity), entity)).collect()
 }
@@ -928,12 +918,14 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
         InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
         InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => {
             if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
         }
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
+        InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
@@ -942,6 +934,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
         InverseOp::RestoreAudioListener(entity, present) => audio_transaction::restore_listener(world, entity, present),
+        InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestorePhysics3D(before) => before.restore(world),

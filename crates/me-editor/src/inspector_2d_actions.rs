@@ -41,12 +41,14 @@ pub(crate) fn binding_name(binding: &Binding) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
+    if let Some(entries) = crate::inspector_canvas_sprite_swap::picker_entries(state, app, picker) { return entries; }
     if picker == aspect::PICK { return aspect::picker_entries(state, app); }
     if picker == text_overflow::PICK { return text_overflow::entries(state, &app.world); }
     if let Some(entries) = crate::inspector_sprite_mask::picker_entries(state, picker) { return entries; }
     if let Some(entries) = inline_sprites::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::normal_map::picker_entries(state) { return entries; }
     if let Some(entries) = crate::inspector_particle_2d::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_particle_3d::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::lighting_2d_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_tilemap::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::tile_palette::picker_entries(state, app, picker) { return entries; }
@@ -91,7 +93,11 @@ pub(crate) fn world_sorting_layer_entries(prefix: &str, selected: Option<&str>) 
 }
 
 pub(crate) fn sprite_picker_entries(state: &EditorState, picker: &str) -> Vec<MenuEntry> {
-    let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, "None (Solid Quad)", "")];
+    sprite_picker_entries_with_empty(state, picker, "None (Solid Quad)")
+}
+
+pub(crate) fn sprite_picker_entries_with_empty(state: &EditorState, picker: &str, empty: &str) -> Vec<MenuEntry> {
+    let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, empty, "")];
     let sprites = sprite_choices(state);
     const PAGE_SIZE: usize = 16;
     let page = state.canvas_picker_page.min(sprites.len().saturating_sub(1) / PAGE_SIZE);
@@ -135,6 +141,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
     if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
@@ -345,10 +352,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             if value == "none" {
                 edit_asset_reference(state, app, entity, picker, (None, String::new(), 0));
             } else {
-                let (index, slice) = value.split_once('-').map_or((index, Some(0)), |(i, s)| (i.parse().ok(), s.parse().ok()));
-                if let (Some(path), Some(slice)) = (index.and_then(|i| state.asset_index.get(i)).map(|entry| entry.path.clone()), slice) {
-                    bind_asset(state, app, picker, &path, slice);
-                }
+                if let Some((path, slice)) = sprite_choice(state, value) { bind_asset(state, app, picker, &path, slice); }
             }
             return;
         }
@@ -359,14 +363,26 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
 
 pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, path: &Path, slice: u32) {
     let Some(entity) = state.inspected_entity() else { return };
+    if let Some(reference) = load_sprite_reference(state, path, slice) {
+        edit_asset_reference(state, app, entity, picker, (reference.guid, reference.path, reference.slice_id));
+    }
+}
+
+pub(crate) fn sprite_choice(state: &EditorState, value: &str) -> Option<(std::path::PathBuf, u32)> {
+    let (index, slice) = value.split_once('-').unwrap_or((value, "0"));
+    Some((state.asset_index.get(index.parse::<usize>().ok()?)?.path.clone(), slice.parse().ok()?))
+}
+
+pub(crate) fn load_sprite_reference(state: &mut EditorState, path: &Path, slice: u32) -> Option<me_scene::InlineSpriteRef> {
     let relative = state.rel_path(path);
     match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
         Ok(meta) if meta.importer == ImporterKind::Sprite && (slice == 0 || meta.sprite.slices.iter().any(|region| region.id == slice)) => {
-            edit_asset_reference(state, app, entity, picker, (Some(meta.guid), relative, slice));
+            return Some(me_scene::InlineSpriteRef { guid: Some(meta.guid), path: relative, slice_id: slice });
         }
         Ok(_) => state.log("ERR", format!("Invalid Sprite reference: {relative} #{slice}")),
         Err(err) => state.log("ERR", format!("Sprite metadata: {err}")),
     }
+    None
 }
 
 pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
@@ -412,7 +428,9 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     if graphic_effect || trail_control { crate::keyboard::finish_text_focus(state, app); }
     let text_control = text_overflow::tab_control(&field);
     let grid_control = crate::inspector_tilemap::tab_control(&field);
-    let direct = grid_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let swap_control = crate::inspector_skin2d::swap::tab_control(&field);
+    let sprite_swap = crate::inspector_canvas_sprite_swap::tab_control(&field);
+    let direct = sprite_swap || grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -421,7 +439,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (grid_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (sprite_swap || grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }
@@ -454,6 +472,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::sprite_importer::tile_normal::commit(state, &field) || crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
+    if crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return; }

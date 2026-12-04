@@ -120,7 +120,7 @@ Scene 右下 · Particle Preview · Emitter A · 3D · Ready F0
 │ (Play)      (Step)      │
 │ (Restart)   [Stop]      │
 │ F0 ⟦─────●────⟧ F18000 │
-│ Go to Step [F18000]     │
+│ Go to Step [F2    ]     │
 │ Alive 2/2 · Dropped 1   │
 │ ! 达到 Max Alive        │
 │ ! Sprite 区域失效       │
@@ -128,7 +128,7 @@ Scene 右下 · Particle Preview · Emitter A · 3D · Ready F0
 └─────────────────────────┘
 ```
 
-窄栏使用 Scene 视口下的专用行，四个动作分两行，步号输入单列。标题优先缩实体名，状态按语义分行。固定步／时间、Alive／Dropped 和诊断在详情折叠时仍可读。Details 展开显示 Seed、Requested／Spawned／Expired／Invalid 和适用上限。告警随可用宽度折行，同时有预算与纹理问题时分别展示。纵向空间不足时滚动内容，保留完整可达的控制区。拖动开始后固定轨道映射至释放或取消，避免折行或详情调整引发跳步。
+窄栏使用 Scene 视口下的专用行，四个动作分两行，步号输入单列。标题优先缩实体名，状态按语义分行。时间轴获焦且正在重放时，步号框保留最近发布的步号 `F2`，目标 `Seeking F18000…` 单列在状态区。步号框自身获焦时显示输入草稿。固定步／时间、Alive／Dropped 和诊断在详情折叠时仍可读。Details 展开显示 Seed、Requested／Spawned／Expired／Invalid 和适用上限。告警随可用宽度折行，同时有预算与纹理问题时分别展示。纵向空间不足时滚动内容，保留完整可达的控制区。拖动开始后固定轨道映射至释放或取消，避免折行或详情调整引发跳步。
 
 ### 图 S3｜动作和状态
 

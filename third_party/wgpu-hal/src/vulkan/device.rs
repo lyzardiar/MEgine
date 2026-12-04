@@ -988,9 +988,26 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::BufferDescriptor,
     ) -> Result<super::Buffer, crate::DeviceError> {
+        let inline = self.shared.private_caps.inline_staging
+            && desc.usage == (wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC)
+            && desc.memory_flags.contains(crate::MemoryFlags::TRANSIENT);
+        // vkCmdUpdateBuffer requires four-byte granularity, including for single-channel textures.
+        let inline_size = if inline {
+            let size = desc
+                .size
+                .checked_next_multiple_of(4)
+                .ok_or(crate::DeviceError::OutOfMemory)?;
+            Some(usize::try_from(size).map_err(|_| crate::DeviceError::OutOfMemory)?)
+        } else {
+            None
+        };
+        let mut usage = conv::map_buffer_usage(desc.usage);
+        if inline {
+            usage |= vk::BufferUsageFlags::TRANSFER_DST;
+        }
         let vk_info = vk::BufferCreateInfo::default()
-            .size(desc.size)
-            .usage(conv::map_buffer_usage(desc.usage))
+            .size(inline_size.map_or(desc.size, |size| size as u64))
+            .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
 
         let raw = unsafe {
@@ -1065,6 +1082,7 @@ impl crate::Device for super::Device {
 
         Ok(super::Buffer {
             raw,
+            inline_size,
             ownership: super::BufferOwnership::Managed(Mutex::new(
                 super::BufferMemoryBacking::Managed(allocation),
             )),
@@ -1119,16 +1137,14 @@ impl crate::Device for super::Device {
         let is_coherent = allocation
             .memory_properties()
             .contains(vk::MemoryPropertyFlags::HOST_COHERENT);
-        Ok(crate::BufferMapping {
-            ptr: unsafe {
-                allocation
-                    .mapped_ptr()
-                    .unwrap()
-                    .cast()
-                    .offset(range.start as isize)
-            },
-            is_coherent,
-        })
+        let base = allocation.mapped_ptr().unwrap().cast::<u8>();
+        if let Some(size) = buffer.inline_size {
+            // Queue texture uploads can leave padding between rows and at the end.
+            // The inline update reads the entire staging allocation.
+            unsafe { base.as_ptr().write_bytes(0, size) };
+        }
+        let ptr = unsafe { base.add(range.start as usize) };
+        Ok(crate::BufferMapping { ptr, is_coherent })
     }
 
     unsafe fn unmap_buffer(&self, buffer: &super::Buffer) {

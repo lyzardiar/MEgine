@@ -1,5 +1,7 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
+mod virtual_camera_2d;
+pub use virtual_camera_2d::*;
 mod camera_follow;
 mod camera_follow_data;
 mod camera_stack_2d;
@@ -70,7 +72,7 @@ pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use sprite_pass::sprite_pixel_grid_issue;
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
-pub use sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
+pub use sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 mod sorting_group;
 pub use sorting_group::{SortingGroup, SortingGroups2D, World2dSortStep, World2dStepKind};
 pub mod trail_2d;

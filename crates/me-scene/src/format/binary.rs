@@ -3,7 +3,11 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, legacy, scene_for_save, upgrade_scene};
 use std::path::Path;
 
-pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE52";
+pub(super) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE56";
+const SCENE_BIN_MAGIC_V55: &[u8; 8] = b"MSCENE55";
+const SCENE_BIN_MAGIC_V54: &[u8; 8] = b"MSCENE54";
+const SCENE_BIN_MAGIC_V53: &[u8; 8] = b"MSCENE53";
+const SCENE_BIN_MAGIC_V52: &[u8; 8] = b"MSCENE52";
 const SCENE_BIN_MAGIC_V51: &[u8; 8] = b"MSCENE51";
 const SCENE_BIN_MAGIC_V50: &[u8; 8] = b"MSCENE50";
 const SCENE_BIN_MAGIC_V49: &[u8; 8] = b"MSCENE49";
@@ -82,6 +86,14 @@ pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatEr
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V55) { return upgrade_scene(legacy::decode_bin_v55(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V54) { return upgrade_scene(legacy::decode_bin_v54(payload)?); }
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V53) { return upgrade_scene(legacy::decode_bin_v53(payload)?); }
+    // The baseline and the audio branch shipped different layouts under MSCENE52.
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V52) {
+        let scene = legacy::decode_bin_v52(payload).or_else(|baseline_error| legacy::decode_bin_v52_audio(payload).map_err(|_| baseline_error))?;
+        return upgrade_scene(scene);
+    }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V51) { return upgrade_scene(legacy::decode_bin_v51(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V50) { return upgrade_scene(legacy::decode_bin_v50(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V49) { return upgrade_scene(legacy::decode_bin_v49(payload)?); }

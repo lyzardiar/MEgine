@@ -16,7 +16,7 @@
 以下内容不在本规格范围内：
 - 独立滚动条组件（`UiScrollbar`）与 `ScrollRect` 外部双向绑定见 [Canvas Scrollbar](canvas-scrollbar.md)；`UiDropdown` 弹出列表内嵌滚动条由本规格闭环。
 - 多选下拉框（`MultiSelect`）与选项内富文本标签解析；
-- `SpriteSwap` 或 `Animation` 状态过渡模式（首版统一采用五态乘算色 `ColorTint`）。
+- `Animation` 状态过渡。第 3 轮仅为 `UiButton` 与 `UiToggle` 增加可选 `SpriteSwap`，见 §7。
 
 ### 1.2 路线图缺口对齐矩阵
 
@@ -649,3 +649,43 @@ if (Compare-Object -ReferenceObject $lines720 -DifferenceObject $lines540) { thr
 ### 6.5 需独立活动桌面会话验证的系统级边界
 
 以下 4 项宿主 OS 与物理外设耦合行为在批次验证阶段登记入活动桌面会话待测项：① 物理 XInput / DualSense 手柄热插拔与摇杆中心漂移实测；② `Alt+Tab` 失焦与跨 DPI 显示器拖窗实时收起浮层及释放拖拽捕获；③ OS 原生键盘重复速率（Typematic Rate）下长按滑块步进与开关防连发体感；④ 有窗口 `me-editor` Play 模式下多面板鼠标切换与全局快捷键隔离。
+
+## 7. Button 与 Toggle 的 SpriteSwap
+
+### 7.1 模式、目标与图集引用
+
+- `UiButton` 与 `UiToggle` 的过渡模式包含 `ColorTint`（默认）及 `SpriteSwap`。缺少新字段的旧 RON 和全部受支持的历史 BIN 继续走各自原有 ColorTint 路径。新 BIN 可往返保存模式与槽位，归档布局变化时使用新的版本和魔数，按原历史布局解码并迁移到默认模式。切换模式保留两套配置，场景保存与重新载入也保留当前未启用的配置。
+- `Button` 的替换目标为控件实体上的 `UiImage`。`Toggle` 使用已有 `target_graphic`，解析结果必须是同画布、有效的后代 `UiImage`。无有效目标时跳过替换并按原规则渲染，Inspector 给出目标提示。
+- 两个控件均有 `Normal / Hovered / Focused / Pressed / Disabled` 五个可选槽位。Toggle 追加五个 `On` 槽位，共用五槽即为 Off 行。各槽沿用 `UiImage` 的 Sprite 引用语义（资产 GUID、现有路径兼容规则及稳定 `slice_id`），使用同一导入和图集解析链。引用与发布依赖以源 Sprite 及切片为准，所有已配置槽位均纳入 Player 资产收集，包括初态不可达和 ColorTint 模式下保留的槽位。图集重新打包后继续解析当前页和 UV。
+
+### 7.2 状态与缺图回退
+
+| 从上到下取首个匹配条件 | Button / Toggle Off 槽 | Toggle On 首选槽 | Toggle On 次选槽 |
+| --- | --- | --- | --- |
+| 控件或有效 CanvasGroup 不可交互 | Disabled | On Disabled | Disabled |
+| 路由器判定有效按下或确认 | Pressed | On Pressed | Pressed |
+| 持有焦点 | Focused | On Focused | Focused |
+| 有效指针悬停 | Hovered | On Hovered | Hovered |
+| 其余 | Normal | On Normal | Normal |
+
+- 使用同一 Canvas 路由器的五态结果。打断捕获、释放、失焦及组交互变化按现有状态机重新求值。Toggle 使用完成互斥仲裁后的 `is_on`，确认与回调顺序沿用原交互契约。
+- 槽位未填、资产未就绪或缺失、切片失效及图集解析失败均继续向右回退。没有可用槽位时回到目标 `UiImage` 作者 Sprite，随后沿用 UiImage 自身的缺图行为。每次回退限于同一状态，无可用切片时不得偷偷取图集首片。资源恢复后按资源更新重新求值，保留作者填入的引用。
+- SpriteSwap 在绘制提取阶段替换目标图片的 Sprite，使用其作者 RGBA 及现有 Canvas 合成、遮罩和裁剪规则。缺槽时同样使用作者 RGBA。如图片参与 Alpha Hit 或遮罩形状取样，交互和遮罩仍取作者图片，避免鼠标悬停换图改变命中反馈。布局、排序与作者组件数据沿用原值。
+- Toggle 的 `graphic` 继续由 `is_on` 控制显隐。它与 `target_graphic` 分离时，禁用且已选中的勾选图形沿用原禁用乘色。两者引用同图时，Off 抑制绘制优先，On 采用目标替换规则且不叠加禁用乘色。
+
+### 7.3 Inspector
+
+- `Transition` 提供 `Color Tint / Sprite Swap`。切到 Sprite Swap 后展示状态槽、Sprite／切片选择与清除、有效目标，以及当前预览解析出的实际 Sprite 和回退原因。Toggle 可预览 Off／On 与五个交互状态的任意组合，即使该组合当前无法靠输入触发。
+- 预览与运行态共享图像选择规则。预览仅影响当前检视器，不写组件、不触发事件、不进入撤销栈。每次提交模式变更、选择／替换或清除槽位各用一个现有场景事务。一次 Undo/Redo 恢复或重做该操作，预览随当前数据刷新。
+
+### 7.4 验收
+
+| 用例 | 通过条件 |
+| --- | --- |
+| SS-01 旧场景 | 用同一输入和同一渲染后端比较变更前记录的 Button／Toggle 帧与候选帧，目标和勾选图形 ROI 的 RGBA 像素差为 0。覆盖旧 RON、变更前冻结 BIN 和五态，检查原事件顺序与计数。 |
+| SS-02 状态真值 | Button 五态和 Toggle Off／On 各五态逐项命中不同颜色或图案的槽位。额外覆盖按下＋聚焦＋悬停、聚焦＋悬停、禁用覆盖及恢复、捕获取消、键盘／手柄确认与组仲裁后同帧呈现。核对独立勾选图与同图绑定。 |
+| SS-03 引用与回退 | 覆盖空槽、坏 GUID、失效切片、未就绪／恢复、作者图和无目标。验证 On 槽缺失时使用同态共用槽、异态 Normal 已配置也不会串入。用打包项目验证初态未用切片与重新打包后的 UV，检查换图前后的 Alpha Hit 和遮罩结果。 |
+| SS-04 编辑与持久化 | 通过无头 Inspector 回放检查目标提示、槽位选／清、回退预览、全组合预览及 Undo/Redo 步数；执行模式往返及 RON／BIN 往返，确认引用保留、预览未序列化、无回调和额外事务。 |
+| SS-05 双端像素 | 同一冻结候选、同一回放步、适配器、分辨率及场景相机下，Editor Game 离屏帧与打包 Player 帧的控件 ROI 逐 RGBA 像素相同，并各自匹配固定真值；在 Overlay 全覆盖 SS-02／03，并在 Camera 和 World 各取一次有效换图与回退样本。输出设备和后端、提交和双端二进制指纹、命令及退出码、每状态实际引用、ROI 差异像素数与最大通道差。 |
+
+测试数据使用分辨率固定的独色原创新图及区分相邻切片的对照纹理，输入沿用 §6.1。先记录变更前 ColorTint 基线，再在同一主干提交或同批公用 `tmp/shared-release-candidates/<shortSha>/` 下的冻结 Editor／Player Release 候选。抓帧、日志与对账报告存入 `tmp/docs-artifacts/`。全部运行以后台无头或离屏方式完成。

@@ -90,6 +90,14 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
+                const hit = call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options });
+                if (hit === null) return null;
+                freeze(hit.entity);
+                freeze(hit.center);
+                freeze(hit.normal);
+                return freeze(hit);
+            },
             getCollisionMask3D: read("getCollisionMask3D"),
             setCollisionMask3D: write("setCollisionMask3D"),
             raycast3D(origin, direction, maxDistance, options) {

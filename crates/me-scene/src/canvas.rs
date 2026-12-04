@@ -290,6 +290,10 @@ pub struct UiButton {
     pub pressed_color: [f32; 4],
     pub disabled_color: [f32; 4],
     pub on_click: ButtonClickBinding,
+    #[serde(skip_serializing_if = "crate::SelectableTransition::is_default")]
+    pub transition: crate::SelectableTransition,
+    #[serde(skip_serializing_if = "crate::CanvasSpriteSlots::is_empty")]
+    pub sprites: crate::CanvasSpriteSlots,
 }
 
 impl Default for UiButton {
@@ -297,6 +301,7 @@ impl Default for UiButton {
         Self {
             interactable: true, normal_color: [1.0; 4], hovered_color: [0.92, 0.95, 1.0, 1.0], focused_color: default_focused_color(),
             pressed_color: [0.76, 0.80, 0.88, 1.0], disabled_color: [0.55, 0.55, 0.58, 0.65], on_click: ButtonClickBinding::None,
+            transition: Default::default(), sprites: Default::default(),
         }
     }
 }

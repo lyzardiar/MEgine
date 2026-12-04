@@ -12,6 +12,7 @@ use me_base::AssetGuid;
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, QuadFilter};
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
+use me_render::particle_3d_frame::ParticleDrawFrame3D;
 use me_render::{SceneRenderer, SpriteMask2D, SpriteMaskPreviewSample};
 use me_render::tile_assets::TileAssets;
 use me_render::sprite_assets::{AtlasPageTexture, LoadedSprite, SpriteAssets, SpriteMaskAssets, SpriteReference, SpriteSampling, cook_source, sprite_filter};
@@ -19,7 +20,7 @@ use me_scene::UiImage;
 use me_ui::{PaintOutput, TextEngine};
 use me_ui_bridge::{CanvasInlineSpriteAssets, CanvasMaskAssets, CanvasRuntime, CanvasScreenPresentation, CanvasScreenSpan};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -39,6 +40,7 @@ pub(crate) struct CanvasPreview {
     pub(crate) game_screen: Option<Arc<CanvasScreenPresentation>>,
     pub(crate) game_spans: Vec<CanvasScreenSpan>,
     assets: Option<Result<SpriteAssets, String>>,
+    particle_3d_warnings: HashSet<String>,
     sprite_masks: SpriteMaskAssets,
     pub(crate) tiles: TileAssets,
     pub(crate) tile_brush_active: bool,
@@ -148,13 +150,38 @@ impl CanvasPreview {
             .expect("Editor particle assets use the missing Sprite fallback")
     }
 
+    pub(crate) fn prepare_game_particles_3d(&mut self, app: &App, state: &mut EditorState, renderer: &mut SceneRenderer, paint: &PaintOutput) -> ParticleDrawFrame3D {
+        if !state.is_playing || !paint.viewports.iter().any(|slot| matches!(slot.view_id, 0 | 2)) { return ParticleDrawFrame3D::default(); }
+        let simulation = app.world.get_resource::<me_vfx::ParticleRuntime3D>().map(me_vfx::ParticleRuntime3D::simulation);
+        let Some(simulation) = simulation.filter(|simulation| simulation.emitters().next().is_some()) else { return ParticleDrawFrame3D::default(); };
+        self.refresh_assets_if_changed(state, renderer);
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+        ParticleDrawFrame3D::prepare_editor(simulation, renderer, assets)
+    }
+
+    fn prepare_scene_particles_3d(&mut self, app: &App, state: &mut EditorState, renderer: &mut SceneRenderer) -> ParticleDrawFrame3D {
+        let reference = crate::particle_preview::texture_reference(&state.particle_preview);
+        let snapshot = crate::particle_preview::scene_simulation_3d(state, app, 0);
+        if reference.is_none() && snapshot.is_none() {
+            state.particle_preview.sprite_warning = false;
+            return ParticleDrawFrame3D::default();
+        }
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+        let frame = snapshot.map_or_else(ParticleDrawFrame3D::default, |snapshot| ParticleDrawFrame3D::prepare_editor(snapshot, renderer, assets));
+        state.particle_preview.sprite_warning = reference.is_some_and(|reference| {
+            !frame.warnings().is_empty() || assets.as_mut().map_or(true, |assets| assets.resolve(renderer, &reference).is_err())
+        });
+        frame
+    }
+
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         self.refresh_assets_if_changed(state, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
     }
 
-    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>) {
+    pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
@@ -168,6 +195,12 @@ impl CanvasPreview {
             self.sync_sprite(state, resources.renderer, reference.clone(), false);
             let issue = self.textures.get(&(reference.guid, reference.slice_id))?.get(&reference.path)?.diagnostic.clone()?;
             Some((reference, issue))
+        });
+        let inspected = crate::inspector_particle_3d::inspected_sprite(state, app);
+        state.particle_3d_inspector.texture_diagnostic = inspected.map(|reference| {
+            self.sync_sprite(state, resources.renderer, reference.clone(), false);
+            let issue = self.textures.get(&(reference.guid, reference.slice_id)).and_then(|entries| entries.get(&reference.path)).and_then(|entry| entry.diagnostic.clone());
+            (reference, issue)
         });
         sync_frame_assets(state, app, resources.renderer, &mut self.assets);
         let mut references = Vec::new();
@@ -222,15 +255,22 @@ impl CanvasPreview {
                 &state.project_root, ParticleSpritePolicy::Editor, |_| true).expect("Editor particle assets use the missing Sprite fallback")
         } else { ParticleDrawFrame2D::default() };
         let mut preview_particles = None;
+        let mut scene_particles_3d = playing_particles_3d;
+        if state.is_playing { state.particle_preview.sprite_warning = false; }
         if scenes[0].as_ref().is_some_and(|scene| scene.is_some()) {
             if !state.is_playing {
                 preview_particles = Some(self.prepare_preview_particles(app, state, resources.renderer));
+                scene_particles_3d = self.prepare_scene_particles_3d(app, state, resources.renderer);
             } else if !state.hidden_entities.is_empty() {
                 preview_particles = Some(ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), resources.renderer, &mut self.assets,
                     &state.project_root, ParticleSpritePolicy::Editor, |entity| !state.hidden_entities.contains(&entity.to_bits()))
                     .expect("Editor particle assets use the missing Sprite fallback"));
             }
         }
+        for warning in scene_particles_3d.warnings() {
+            if !self.particle_3d_warnings.contains(warning) { state.log("WARN", warning); }
+        }
+        self.particle_3d_warnings = scene_particles_3d.warnings().iter().cloned().collect();
         self.sync_world_sprite_masks(app, state, resources.renderer, authoring_masks);
         for warning in resources.renderer.take_particle_sprite_warnings() { state.log("WARN", warning); }
         if let Some(Ok(assets)) = &mut self.assets {
@@ -249,6 +289,7 @@ impl CanvasPreview {
             scene.particle_draws_2d = if index == 0 { preview_particles.take().unwrap_or_else(|| playing_particles.clone()) }
                 else if scene.active_camera.is_some() { playing_particles.clone() } else { ParticleDrawFrame2D::default() };
             if index == 0 {
+                scene.particle_draws_3d = std::mem::take(&mut scene_particles_3d);
                 for layer in &mut scene.tilemaps.layers {
                     if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {
                         layer.visible = false;
@@ -352,6 +393,7 @@ impl CanvasPreview {
             }
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
+            self.particle_3d_warnings.clear();
             state.sprite_normal_runtime.clear();
             state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
@@ -389,6 +431,37 @@ impl CanvasPreview {
                 Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },
                 Some(Err(_)) | None => self.assets = None,
             }
+        }
+    }
+
+    pub(crate) fn sync_swap_inspector(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        use crate::inspector_canvas_sprite_swap as swap;
+        swap::sync_preview(state, app);
+        let kinds = [swap::Control::Button, swap::Control::Toggle];
+        let Some(owner) = state.inspected_entity() else { return; };
+        if !kinds.iter().any(|kind| kind.read(&app.world, owner).is_some_and(|(mode, _, _)| mode == me_scene::SelectableTransition::SpriteSwap)) { return; }
+        self.refresh_assets_if_changed(state, renderer);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
+        for kind in kinds {
+            state.canvas_swap.authored[kind as usize] = swap::authored_reference(state, app, kind).map(|reference| {
+                self.sync_sprite(state, renderer, reference.clone(), false);
+                let sample = self.resolved_sprite(&reference);
+                (reference, sample)
+            });
+        }
+    }
+
+    pub(crate) fn prepare_swap_thumbnails(&mut self, app: &App, state: &EditorState, paint: &PaintOutput) {
+        use crate::inspector_canvas_sprite_swap as swap;
+        for kind in [swap::Control::Button, swap::Control::Toggle] {
+            let view_id = kind.view_id();
+            let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == view_id) else { continue; };
+            let Some((sprite, color)) = swap::thumbnail(state, app, kind) else { continue; };
+            let rect = [0.0, 0.0, slot.rect.width, slot.rect.height];
+            let texture = sprite.texture;
+            let source = texture.source_rect();
+            let quad = OrderedQuad::sprite(rect, texture.uv_rect(), color, texture.texture, texture.filter, None);
+            self.views.entry(view_id).or_default().push(texture.isolate_sampling(quad, source, source));
         }
     }
 

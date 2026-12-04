@@ -4,6 +4,9 @@ use me_anim::{anim2d::{AnimationEventMarker2D, AnimationEventParam2D, Transition
 use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader, begin_play_session, end_play_session};
 use std::sync::Arc;
 
+#[path = "blend_tree_tests.rs"]
+mod blend_tree_tests;
+
 struct Behavior(&'static str);
 impl ScriptSourceLoader for Behavior {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {

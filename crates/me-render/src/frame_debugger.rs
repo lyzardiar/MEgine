@@ -200,6 +200,18 @@ pub struct QuadSourceSpan {
     pub lightmap_slice: Option<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Particle2dDrawEvidence {
+    pub event_id: u32,
+    /// Half-open range in the instance buffer for this draw event.
+    pub instances: (u32, u32),
+    pub emitter_entity_bits: u64,
+    pub ordinal: u64,
+    /// Sorting layer rank, order in layer, quantized world Z, and hierarchy preorder.
+    pub sort_key: Option<crate::World2dSortKey>,
+    pub frame_index: Option<u8>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct LodDrawEvidence {
     pub group_stable_id: Option<u64>,
@@ -346,6 +358,9 @@ pub struct FrameCaptureReport {
     pub submits: Vec<String>,
     pub passes: Vec<PassGroupRecord>,
     pub events: Vec<FrameDebugEvent>,
+    /// CPU 2D particles in encoded draw order, including texture and blend batch boundaries.
+    #[serde(default)]
+    pub particle_2d_order: Vec<Particle2dDrawEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lod_view: Option<LodViewEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -613,7 +628,7 @@ impl SceneRenderer {
             adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
             submits: Vec::new(), passes: Vec::new(), events: Vec::new(), lod_view: lod_plan.as_ref().map(|plan| LodViewEvidence::from_plan(plan, &frozen_scene)),
-            geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
+            particle_2d_order: Vec::new(), geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
         let target_view = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,

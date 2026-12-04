@@ -277,7 +277,7 @@ fn particle_world_segments_keep_paint_order_and_blend_on_manual_srgb_targets() {
 
 #[test]
 fn particle_flipbook_keeps_binding_runs_and_reports_each_used_slot() {
-    use crate::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession};
+    use crate::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrameEventKind, FrozenFrameSession};
     use crate::particle_2d_frame::ParticleDrawFrame2D;
     use me_gpu::BindlessTextureTable;
     use me_vfx::{ParticleFlipbook2D, ParticleFlipbookFrame2D};
@@ -311,7 +311,10 @@ fn particle_flipbook_keeps_binding_runs_and_reports_each_used_slot() {
     let key = (0, -3, 0, 7);
     let order = World2dOrder::new(key, entity, World2dDrawKind::Particle);
     let indices = [0, 2, 0, 3, 1, 4, 0];
-    let samples = indices.map(|index| ParticleQuad2D { frame_index: Some(index), ..geometry([0.2, 0.8, 0.3, 0.5]) });
+    let ordinals = [6, 5, 4, 3, 2, 1, 0];
+    let samples = std::array::from_fn::<_, 7, _>(|i| ParticleQuad2D {
+        ordinal: ordinals[i], frame_index: Some(indices[i]), ..geometry([0.2, 0.8, 0.3, 0.5])
+    });
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let target = OffscreenCaptureTarget::new(&gpu, SIDE, SIDE);
     let mut renderer = SceneRenderer::new(Arc::clone(&gpu), target.format);
@@ -323,11 +326,25 @@ fn particle_flipbook_keeps_binding_runs_and_reports_each_used_slot() {
     assert_eq!(frame.draws().count(), 1);
     assert_eq!(frame.frame_indices(entity), Some(indices.as_slice()));
     let mut scene = transparent_scene();
+    let capture = |renderer: &mut SceneRenderer, scene: &ExtractedScene| FrozenFrameSession::capture(FrameCaptureInput {
+        gpu: &gpu, renderer, overlay_renderer: None, overlay: None, scene, canvas: CanvasDraw::default(),
+        target: FrameDebugTarget::GameView, size: [SIDE; 2], format: target.format,
+    }).unwrap();
+    assert!(capture(&mut renderer, &scene).report().particle_2d_order.is_empty());
     scene.particle_draws_2d = frame;
-    let session = FrozenFrameSession::capture(FrameCaptureInput { gpu: &gpu, renderer: &mut renderer, overlay_renderer: None, overlay: None,
-        scene: &scene, canvas: CanvasDraw::default(), target: FrameDebugTarget::GameView, size: [SIDE; 2], format: target.format }).unwrap();
-    let events: Vec<_> = session.report().events.iter().filter(|event| !event.quad_sources.is_empty()).collect();
+    let session = capture(&mut renderer, &scene);
+    let report = session.report();
+    let events: Vec<_> = report.events.iter().filter(|event| !event.quad_sources.is_empty()).collect();
     assert_eq!(events.len(), 3);
+    let expected_draws = [(events[0].event_id, 0), (events[0].event_id, 1), (events[0].event_id, 2), (events[0].event_id, 3),
+        (events[1].event_id, 4), (events[1].event_id, 5), (events[2].event_id, 6)];
+    for (i, particle) in report.particle_2d_order.iter().enumerate() {
+        let (event_id, start) = expected_draws[i];
+        assert_eq!((particle.event_id, particle.instances), (event_id, (start, start + 1)));
+        assert_eq!((particle.emitter_entity_bits, particle.sort_key), (entity.to_bits(), Some(key)));
+        assert_eq!((particle.ordinal, particle.frame_index), (ordinals[i], Some(indices[i])));
+    }
+    assert_eq!(report.particle_2d_order.len(), samples.len());
     for (event, expected) in events.into_iter().zip([
         vec![("Sprite", Some(a), a_slice), ("Solid", None, 0), ("Sprite", Some(a), a_slice), ("Missing", Some(a), a_slice)],
         vec![("Sprite", Some(b), b_slice), ("Missing", Some(a), a_slice)],
@@ -336,6 +353,17 @@ fn particle_flipbook_keeps_binding_runs_and_reports_each_used_slot() {
         assert_eq!(event.quad_sources.iter().map(|s| (s.kind.as_str(), s.sprite_guid, s.sprite_slice_id)).collect::<Vec<_>>(), expected);
         assert!(event.quad_sources.iter().all(|s| s.entity_bits == entity.to_bits() && s.sprite_sort_key == Some(key)));
     }
+    let single = ParticleSystem2D { sprite_guid: Some(a), sprite_path: SOURCE.into(), sprite_slice_id: a_slice, ..Default::default() };
+    let single_samples = [geometry([1.0; 4]), ParticleQuad2D { ordinal: 1, ..geometry([0.0; 4]) },
+        ParticleQuad2D { ordinal: 2, ..geometry([1.0; 4]) }];
+    scene.particle_draws_2d = ParticleDrawFrame2D::prepare_preview(order, &single, &single_samples, &mut renderer, &mut assets, project).unwrap();
+    let session = capture(&mut renderer, &scene);
+    let report = session.report();
+    assert_eq!(report.particle_2d_order.iter().map(|p| (p.ordinal, p.frame_index, p.instances)).collect::<Vec<_>>(),
+        [(0, None, (0, 1)), (2, None, (1, 2))]);
+    let event_id = report.particle_2d_order[0].event_id;
+    assert_eq!(report.particle_2d_order[1].event_id, event_id);
+    assert_eq!(report.events[event_id as usize].kind, FrameEventKind::Draw { vertices: (0, 4), instances: (0, 2) });
     let warnings = renderer.take_particle_sprite_warnings();
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("frames[3]") && warnings[0].contains("identity conflict"));

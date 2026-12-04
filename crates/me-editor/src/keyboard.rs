@@ -21,6 +21,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
     if crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
@@ -79,6 +80,7 @@ impl EditorInputController {
         let alt = self.modifiers.alt_key();
         if crate::script_debug_ui::guard_key(state, &input, self.modifiers) { return; }
         if crate::inspector_panel::prefab::apply::key(code, pressed, repeat, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
+        if crate::inspector_panel::nested_asset::key(&input, [ctrl || self.modifiers.super_key(), shift, alt], state, app) { return; }
         if matches!(code, Some(KeyCode::AltLeft | KeyCode::AltRight)) { state.canvas_nav.alt = pressed && !state.game_capture_owned(); }
         let modifiers = me_platform::Modifiers { ctrl, shift, alt, super_key: self.modifiers.super_key() };
         if let Some(code) = code {
@@ -135,6 +137,7 @@ impl EditorInputController {
                 if !clean.is_empty() && trail::insert_keyboard_text(state, app, &clean) { return; }
             }
         }
+        if pressed && let Some(code) = code && crate::inspector_particle_3d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_particle_2d::curve_open(state)
             && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && !modifiers.super_key && let Some(code) = code && (crate::inspector_2d::text_overflow::key(code, shift, state, app) || crate::inspector_tilemap::key(code, shift, state, app)) {
@@ -154,12 +157,15 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(code);
             return;
         }
+        if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
+            && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
         if pressed && let Some(code) = particle_focus_key && crate::inspector_particle_2d::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = particle_focus_key && crate::inspector_skin2d::brush::inspector_key(code, shift, state, app) { return; }
         if pressed && state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
+        if pressed && crate::inspector_virtual_camera_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_stack_2d::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt, repeat) { return; }
         if pressed && !state.lod_inspector.has_focus() && crate::inspector_lod_group::key(state, app, code, text, ctrl || modifiers.super_key, shift, alt) { return; }
         if pressed && crate::inspector_camera_follow_2d::input::key(state, app, code, text, ctrl, shift, alt) { return; }
@@ -219,10 +225,13 @@ impl EditorInputController {
         if pressed && let Some(code) = code && crate::tile_palette::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::script_input::key(state, app, code, ctrl, shift, alt) { return; }
 
+        if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_canvas_sprite_swap::key(code, shift, state, app) { return; }
         if pressed && code == Some(KeyCode::Tab) && self.mask_softness_drag() { self.cancel_canvas_field_drag(state, app); }
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::inspector_particle_2d::collision::popup::key(code, shift, state, app) || crate::inspector_components::physics_3d::navigate(code, shift, state, app) || crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
 
+        if pressed && !ctrl && !alt && let Some(code) = code
+            && crate::inspector_anim2d::blend::navigate(state, app, code, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && crate::inspector_skin2d::tab(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
@@ -510,6 +519,7 @@ impl EditorInputController {
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
+        if crate::inspector_anim2d::blend::escape(state) { return true; }
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
@@ -573,6 +583,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     crate::state::audio::input::finish_number(state, app, false);
     if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
+    if crate::inspector_particle_3d::finish(state, app, false) { return; }
     if crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {

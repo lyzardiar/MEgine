@@ -27,18 +27,26 @@ impl EditorState {
         self.prefab_asset_focus = false;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         if self.selected != entity {
+            self.particle_preview.reset_3d_context(app, self.selected);
+            self.particle_preview.reset_3d_context(app, entity);
             self.skin2d.brush.cancel();
             self.clear_lod_scene_preview();
             self.composite_scene.clear_authored_source();
             crate::inspector_sprite_mask::cancel_authoring(self);
             crate::inspector_camera_stack_2d::cancel(self);
+            crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
+            crate::inspector_particle_3d::discard(self);
             self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            if self.open_menu == crate::state::OpenMenu::CanvasPicker
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_canvas_sprite_swap::tab_control) { self.close_menus(); }
+            self.canvas_swap.inspect(entity);
+            crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
@@ -181,15 +189,18 @@ impl EditorState {
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::reset(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
         self.lod_inspector.cancel();
         me_scene::skinning_3d::replace_skinning_document(&mut app.world, &self.project_root);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_panel::prefab::apply::reset_scene(self);
+        crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.replace_scene();
         crate::inspector_particle_2d::discard(self);
+        crate::inspector_particle_3d::discard(self);
         self.particle_inspector = Default::default();
         self.particle_preview.reset();
         me_vfx::reset_particle_simulation_2d(&mut app.world);

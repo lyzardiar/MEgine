@@ -1,0 +1,289 @@
+use super::*;
+use crate::{control_actions::handle_unity_command, controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput,
+    workspace::{build_editor_ui_tree, find_rect}};
+use me_scene::TransactionLog;
+use me_ui::{UiStyle, WidgetKind};
+use me_vfx::{ParticleColorKey, ParticleSizeKey};
+use std::{fs, path::{Path, PathBuf}};
+
+struct Editor { app: App, state: EditorState, input: EditorInputController }
+
+impl Editor {
+    fn new(mut state: EditorState) -> Self {
+        let mut app = crate::build_editor_app(true);
+        state.apply_layout(crate::state::EditorLayout::Default);
+        state.new_2d_scene(&mut app);
+        Self { app, state, input: EditorInputController::default() }
+    }
+
+    fn tree(&mut self) -> UiTree {
+        build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut self.app, &self.state, 1600.0, 900.0)
+    }
+
+    fn command(&mut self, id: &str) {
+        assert!(handle_unity_command(id, &mut self.state, &mut self.app, None), "{id}");
+    }
+
+    fn click(&mut self, id: &str) {
+        let (tree, point) = self.center(id);
+        self.mouse(&tree, point, ElementState::Pressed);
+        self.mouse(&tree, point, ElementState::Released);
+    }
+
+    fn center(&mut self, id: &str) -> (UiTree, [f32; 2]) {
+        let mut tree = self.tree();
+        let mut rect = find_rect(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
+        if let Some(body) = find_rect(&tree, "InspectorBody")
+            && crate::controls_ctx::region_at(&tree, rect.x + rect.width * 0.5, body.y + 2.0, &["InspectorBody"]).is_some()
+            && !id.starts_with("Particle3DCurve") && !id.starts_with("Particle3DField_key.") && !id.starts_with("CanvasPick_")
+            && (rect.y < body.y || rect.y + rect.height > body.y + body.height) {
+            self.state.insp_scroll = (self.state.insp_scroll + rect.y - body.y - body.height * 0.5).max(0.0);
+            tree = self.tree();
+            rect = find_rect(&tree, id).unwrap();
+        }
+        let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        assert_eq!(hover_name(&tree, point[0], point[1]), id, "{id} at {rect:?}");
+        (tree, point)
+    }
+
+    fn mouse(&mut self, tree: &UiTree, [x, y]: [f32; 2], event: ElementState) {
+        self.input.handle_cursor_moved(x, y, Some(tree), &mut self.state, &mut self.app);
+        self.input.handle_mouse_button(MouseButton::Left, event, tree, &mut self.state, &mut self.app, None);
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        self.input.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, &mut self.state, &mut self.app, None);
+    }
+
+    fn group(&mut self, entries: &[(&str, &str)]) {
+        for (field, value) in entries {
+            self.click(&format!("{}{field}", fields::PREFIX));
+            self.input.handle_ime_commit(value, &mut self.state);
+        }
+        self.key(KeyCode::Enter);
+    }
+
+    fn value(&self) -> &ParticleSystem3D { settings(&self.state, &self.app).unwrap() }
+    fn history(&self) -> (usize, usize) {
+        let log = self.app.world.resource::<TransactionLog>();
+        (log.undo_len(), log.redo_len())
+    }
+}
+
+struct Project(PathBuf);
+impl Drop for Project {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
+fn project_editor() -> (Editor, PathBuf, Project) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = repo.join("tmp/docs-artifacts/subtask_ea37396e").join(format!("{}-{nonce}", std::process::id()));
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let sprite = root.join("assets/RuleSwatches.png");
+    let from = repo.join("assets/tilemap-rule-tile/Textures/RuleSwatches.png");
+    fs::copy(&from, &sprite).unwrap();
+    fs::copy(me_asset::AssetMeta::sidecar_path(&from), me_asset::AssetMeta::sidecar_path(&sprite)).unwrap();
+    let state = EditorState::for_project(root.clone(), root.join("assets"));
+    (Editor::new(state), sprite, Project(root))
+}
+
+#[test]
+fn particle_3d_inspector_author_and_scene_roundtrip() {
+    let (mut editor, sprite, _project) = project_editor();
+    editor.click("OpenAddCompBtn");
+    editor.click("MenuSub_comp-effects");
+    editor.click(ADD_INSP);
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    assert_eq!(editor.history(), (1, 0));
+
+    for id in ["Particle3DEnabled", "Particle3DAwake", "Particle3DLoop"] { editor.click(id); }
+    editor.group(&[("duration", "2.5")]);
+    editor.group(&[("seed", "0")]);
+    editor.group(&[("direction[0]", "1"), ("direction[1]", "0"), ("direction[2]", "-0.5")]);
+    editor.group(&[("start_speed[0]", "2"), ("start_speed[1]", "3")]);
+    editor.group(&[("lifetime[0]", "2"), ("lifetime[1]", "4")]);
+    editor.group(&[("start_size[0]", "0.5"), ("start_size[1]", "0.75")]);
+    editor.group(&[("rate_per_second", "14")]);
+    editor.click("Particle3DAddBurst");
+    editor.group(&[("bursts[0].time_seconds", "1.25"), ("bursts[0].count", "5")]);
+    editor.click("Particle3DAddBurst");
+    editor.click("Particle3DDeleteBurst_1");
+    editor.group(&[("max_particles", "300")]);
+    editor.click(BLEND);
+    editor.click(&format!("CanvasPick_{BLEND}_1"));
+    let index = editor.state.asset_index.iter().position(|entry| entry.path == sprite).unwrap();
+    editor.click(TEXTURE);
+    editor.click(&format!("CanvasPick_{TEXTURE}_{index}-1"));
+
+    editor.click("Particle3DFoldOverLifetime");
+    editor.click("Particle3DSizeCurve");
+    editor.group(&[("key.multiplier", "0.5")]);
+    let before_apply = editor.history().0;
+    editor.click("Particle3DCurveApply");
+    assert_eq!(editor.history().0, before_apply + 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Edit Particle Size Curve"));
+    assert_eq!(editor.value().size_curve[0].value, 1.0);
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Edit Particle Size Curve"));
+    editor.click("Particle3DColorCurve");
+    editor.group(&[("key.rgba[0]", "0.25"), ("key.rgba[1]", "0.5"), ("key.rgba[2]", "0.75"), ("key.rgba[3]", "0.8")]);
+    editor.click("Particle3DCurveApply");
+
+    let expected = ParticleSystem3D { enabled: false, play_on_awake: false, looping: false, duration: 2.5, seed: 0, rate_per_second: 14.0,
+        bursts: vec![ParticleBurst { time_seconds: 1.25, count: 5 }], direction: [1.0, 0.0, -0.5], start_speed: [2.0, 3.0], lifetime: [2.0, 4.0],
+        start_size: [0.5, 0.75], color_gradient: vec![ParticleColorKey { t: 0.0, value: [0.25, 0.5, 0.75, 0.8] }, ParticleColorKey { t: 1.0, value: [1.0; 4] }],
+        size_curve: vec![ParticleSizeKey { t: 0.0, value: 0.5 }, ParticleSizeKey { t: 1.0, value: 1.0 }], sprite_guid: crate::canvas_preview::asset_meta(&sprite).map(|meta| meta.guid),
+        sprite_path: "assets/RuleSwatches.png".into(), sprite_slice_id: 1, blend_mode: ParticleBlendMode::Additive, max_particles: 300 };
+    assert_eq!(editor.value(), &expected);
+    editor.click(MENU);
+    editor.click("Particle3DRemove");
+    assert!(settings(&editor.state, &editor.app).is_none());
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Remove Particle System 3D"));
+    assert_eq!(editor.value(), &expected);
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Remove Particle System 3D"));
+    assert!(settings(&editor.state, &editor.app).is_none());
+    editor.state.undo(&mut editor.app).unwrap();
+
+    for extension in ["ron", "bin"] {
+        let path = editor.state.assets_root.join(format!("scenes/Author.mscene.{extension}"));
+        editor.state.active_scene_path = Some(path.clone());
+        editor.command("SaveSceneBtn");
+        assert!(!editor.state.scene_dirty && path.is_file());
+        editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+        let (entity, actual) = editor.app.world.query::<(Entity, &ParticleSystem3D)>().single(&editor.app.world).unwrap();
+        assert_eq!(actual, &expected, "{extension}");
+        editor.state.select_entity(Some(entity), &editor.app);
+    }
+}
+
+#[test]
+fn particle_3d_inspector_drag_rejection_cancel_and_dual_selector() {
+    let mut editor = Editor::new(EditorState::default());
+    let entity = editor.state.selected.unwrap();
+    editor.app.world.entity_mut(entity).insert(ParticleSystem2D::default());
+    editor.command(ADD_INSP);
+    editor.state.scene_dirty = false;
+    let before = editor.history();
+    assert_eq!(selected_kind(&editor.state, &editor.app, entity), Some(PreviewKind::TwoD));
+    assert_eq!(editor.tree().iter().filter(|(_, node)| node.name == PREVIEW).count(), 1);
+    editor.click(PREVIEW);
+    editor.click(&format!("CanvasPick_{PREVIEW}_1"));
+    assert_eq!(selected_kind(&editor.state, &editor.app, entity), Some(PreviewKind::ThreeD));
+
+    editor.group(&[("direction[1]", "0")]);
+    assert_eq!(fields::current(&editor.state), Some("direction[1]"));
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "direction");
+    editor.key(KeyCode::Escape);
+    editor.group(&[("lifetime[0]", "3")]);
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "lifetime[1]");
+    editor.click("Particle3DFoldOverLifetime");
+    assert!(fields::current(&editor.state).is_none());
+    editor.click("Particle3DSizeCurve");
+    assert!(editor.state.particle_3d_inspector.curve.as_ref().is_some_and(|curve| !curve.can_delete()));
+    editor.group(&[("key.multiplier", "3")]);
+    editor.click("Particle3DCurveCancel");
+    editor.group(&[("seed", "1")]);
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    assert_eq!(editor.history(), before);
+    assert!(!editor.state.scene_dirty);
+
+    let (tree, [x, y]) = editor.center("Particle3DField_rate_per_second");
+    editor.mouse(&tree, [x, y], ElementState::Pressed);
+    editor.input.handle_cursor_moved(x + 30.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.key(KeyCode::Escape);
+    editor.mouse(&tree, [x + 30.0, y], ElementState::Released);
+    assert_eq!(editor.value().rate_per_second, 10.0);
+    assert_eq!(editor.history(), before);
+    assert!(!editor.state.scene_dirty);
+
+    let (tree, [x, y]) = editor.center("Particle3DField_rate_per_second");
+    editor.mouse(&tree, [x, y], ElementState::Pressed);
+    editor.input.handle_cursor_moved(x + 12.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.input.handle_cursor_moved(x + 60.0, y, Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.history(), before);
+    editor.mouse(&tree, [x + 60.0, y], ElementState::Released);
+    assert_eq!(editor.value().rate_per_second, 10.2);
+    assert_eq!(editor.history().0, before.0 + 1);
+    editor.input.modifiers = winit::keyboard::ModifiersState::CONTROL;
+    editor.key(KeyCode::KeyZ);
+    assert_eq!(editor.value().rate_per_second, 10.0);
+    editor.key(KeyCode::KeyY);
+    assert_eq!(editor.value().rate_per_second, 10.2);
+
+    editor.input.modifiers = winit::keyboard::ModifiersState::empty();
+    crate::particle_preview::sync(&mut editor.state, &mut editor.app, std::time::Instant::now());
+    let overlay = crate::particle_preview::input::ROOT;
+    let (tree, start) = editor.center("Particle3DField_rate_per_second");
+    let rect = find_rect(&tree, overlay).unwrap();
+    let end = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert!(crate::controls_ctx::region_at(&tree, end[0], end[1], &[overlay]).is_some());
+    let expected = 10.2 + ((end[0] - start[0]) as f64 / 3.0).round() * 0.01;
+    let before_release = editor.history();
+    editor.mouse(&tree, start, ElementState::Pressed);
+    editor.mouse(&tree, end, ElementState::Released);
+    assert!((f64::from(editor.value().rate_per_second) - expected).abs() < 0.0001);
+    assert_eq!(editor.history().0, before_release.0 + 1);
+    assert_eq!(editor.state.selected, Some(entity));
+    assert_eq!(editor.state.particle_preview.playback(), crate::particle_preview::Playback::Ready);
+}
+
+#[test]
+fn particle_3d_inspector_widths_warning_and_hit_rectangles() {
+    let mut editor = Editor::new(EditorState::default());
+    editor.command(ADD_INSP);
+    editor.command("Particle3DAddBurst");
+    let entity = editor.state.selected.unwrap();
+    editor.app.world.get_mut::<ParticleSystem3D>(entity).unwrap().sprite_path = "assets/missing-long-texture-reference.png".into();
+    for width in [300.0, 299.0, 260.0, 259.0, 200.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("TestInspector", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
+        build(&mut tree, &editor.app, &editor.state, root, entity, width);
+        tree.set_root(root);
+        tree.compute_layout(width, 1800.0);
+        for id in ["Particle3DField_direction[0]", "Particle3DField_direction[2]", "Particle3DField_bursts[0].time_seconds",
+            "Particle3DField_bursts[0].count", "Particle3DDeleteBurst_0", TEXTURE, "Particle3DLocateTexture", "Particle3DField_max_particles"] {
+            let rect = find_rect(&tree, id).unwrap();
+            assert!(rect.width >= 24.0 && rect.height >= 24.0 && rect.x >= 0.0 && rect.x + rect.width <= width + 0.1, "{width} {id}: {rect:?}");
+            assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+        }
+        assert_eq!(find_rect(&tree, "Particle3DField_direction[0]").unwrap().y == find_rect(&tree, "Particle3DField_direction[2]").unwrap().y, width >= 299.0);
+        assert!(tree.iter().any(|(_, node)| node.name.starts_with("Particle3DTexture::warning")));
+    }
+    let before = editor.history();
+    editor.command("Particle3DRevealTexture");
+    assert_eq!(editor.state.particle_3d_inspector.focus.as_deref(), Some(TEXTURE));
+    editor.command("Particle3DLocateTexture");
+    assert_eq!(editor.state.canvas_picker.as_deref(), Some(TEXTURE));
+    assert_eq!(editor.history(), before);
+    editor.command(&format!("CanvasPick_{TEXTURE}_none"));
+    assert!(sprite_ref(editor.value()).is_empty());
+    assert!(!editor.tree().iter().any(|(_, node)| node.name.starts_with("Particle3DTexture::warning")));
+}
+
+#[test]
+fn particle_3d_inspector_curve_scroll_and_keyboard_focus() {
+    let mut editor = Editor::new(EditorState::default());
+    editor.command(ADD_INSP);
+    editor.command("Particle3DColorCurve");
+    let layout = |editor: &mut Editor| build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, 260.0, 180.0);
+    let tree = layout(&mut editor);
+    let scroll = find_rect(&tree, "Particle3DCurveScroll").unwrap();
+    for name in ["Particle3DCurveApply", "Particle3DCurveCancel"] {
+        let rect = find_rect(&tree, name).unwrap();
+        assert!(rect.y >= scroll.y + scroll.height && rect.y + rect.height <= 180.0, "{name}: {rect:?}");
+        assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), name);
+    }
+    let order = editor.state.particle_3d_inspector.order.borrow().iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+    let last_channel = order.iter().position(|name| name == "Particle3DField_key.rgba[3]").unwrap();
+    editor.state.particle_3d_inspector.focus = Some(order[last_channel + 1].clone());
+    editor.input.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    editor.key(KeyCode::Tab);
+    let tree = layout(&mut editor);
+    assert_eq!(fields::current(&editor.state), Some("key.rgba[3]"));
+    let field = find_rect(&tree, &order[last_channel]).unwrap();
+    assert!(field.y >= scroll.y && field.y + field.height <= scroll.y + scroll.height + 0.1, "{field:?} in {scroll:?}");
+    editor.input.modifiers = winit::keyboard::ModifiersState::empty();
+    editor.key(KeyCode::Tab);
+    assert_eq!(editor.state.particle_3d_inspector.focus.as_ref(), Some(&order[last_channel + 1]));
+}

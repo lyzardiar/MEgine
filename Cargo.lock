@@ -2058,6 +2058,7 @@ dependencies = [
  "me-gpu",
  "me-jobs",
  "me-physics",
+ "me-platform",
  "me-project",
  "me-render",
  "me-scene",

@@ -1,6 +1,6 @@
 //! Synchronize the selected editor emitter and expose its last completed Scene draw.
 
-use super::{SessionSeeds, Target, input};
+use super::{Config, PreviewKind, SessionSeeds, Target, input, three_d};
 use crate::state::{ActiveModal, EditorState, FocusPanel};
 use me_app::{App, Time};
 use me_base::Mat4;
@@ -12,7 +12,7 @@ use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
 use me_physics::ParticleQuerySnapshot2D;
-use me_vfx::{EmitterInput2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSystem2D};
+use me_vfx::{EmitterInput2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSimulation3D, ParticleSystem2D, ParticleSystem3D};
 use std::borrow::Cow;
 use std::time::Instant;
 
@@ -82,14 +82,14 @@ fn input<'a>(target: &Target, config: &'a ParticleSystem2D) -> EmitterInput2D<'a
     EmitterInput2D { key: EMITTER, hierarchy_order: target.order, hierarchy_active: target.active, config, world_transform: target.pose }
 }
 
-fn validate(target: &Target) -> Option<String> {
-    if let Err(error) = target.config.validate() { return Some(format!("Invalid particle settings · {error}")); }
-    if !target.config.enabled { return Some("Particle System 2D is disabled.".into()); }
+fn validate(target: &Target, config: &ParticleSystem2D) -> Option<String> {
+    if let Err(error) = config.validate() { return Some(format!("Invalid particle settings · {error}")); }
+    if !config.enabled { return Some("Particle System 2D is disabled.".into()); }
     if !target.active { return Some("Emitter is inactive in the Hierarchy.".into()); }
     if !target.has_pose { return Some("Emitter has no world transform.".into()); }
     match ParticleSimulation2D::with_seed_source(target.dt, || 0) {
         Ok(mut simulation) => {
-            let config = ParticleSystem2D { play_on_awake: false, ..target.config.clone() };
+            let config = ParticleSystem2D { play_on_awake: false, ..config.clone() };
             simulation.sync_inputs([input(target, &config)]);
             simulation.emitter(EMITTER).and_then(|emitter| emitter.diagnostic).map(|diagnostic| diagnostic.to_string())
         }
@@ -97,14 +97,14 @@ fn validate(target: &Target) -> Option<String> {
     }
 }
 
-pub(super) fn simulation(target: &Target, seeds: SessionSeeds) -> ParticleSimulation2D {
+pub(super) fn simulation(target: &Target, config: &ParticleSystem2D, seeds: SessionSeeds) -> ParticleSimulation2D {
     let mut children = seeds.children.into_iter();
-    let parent_is_trigger_only = target.config.trigger_only;
+    let parent_is_trigger_only = config.trigger_only;
     let mut simulation = ParticleSimulation2D::with_seed_sources(target.dt, move || seeds.parent, move || {
         if parent_is_trigger_only { seeds.parent } else { children.next().expect("at most two preview targets") }
     })
         .expect("validated preview step");
-    let config = ParticleSystem2D { play_on_awake: false, ..target.config.clone() };
+    let config = ParticleSystem2D { play_on_awake: false, ..config.clone() };
     let mut inputs = vec![(target.entity, input(target, &config))];
     inputs.extend(target.references.iter().enumerate().filter_map(|(index, reference)| reference.input(index, target.entity)));
     inputs.sort_unstable_by_key(|(entity, input)| (input.hierarchy_order, entity.to_bits()));
@@ -126,36 +126,68 @@ pub(super) fn step(simulation: &mut ParticleSimulation2D, snapshot: Option<&Part
     if let Some(snapshot) = snapshot { simulation.step_with_collision(snapshot); } else { simulation.step(); }
 }
 
+pub(crate) fn selected_kind(state: &EditorState, app: &App, entity: Entity) -> Option<PreviewKind> {
+    let two_d = app.world.get::<ParticleSystem2D>(entity).is_some();
+    let three_d = app.world.get::<ParticleSystem3D>(entity).is_some();
+    match (two_d, three_d) {
+        (true, true) => Some(state.particle_preview.kinds.get(&entity).copied().unwrap_or(PreviewKind::TwoD)),
+        (true, false) => Some(PreviewKind::TwoD),
+        (false, true) => Some(PreviewKind::ThreeD),
+        (false, false) => None,
+    }
+}
+
+pub(crate) fn select_kind(state: &mut EditorState, app: &App, entity: Entity, kind: PreviewKind) -> bool {
+    let exists = match kind {
+        PreviewKind::TwoD => app.world.get::<ParticleSystem2D>(entity).is_some(),
+        PreviewKind::ThreeD => app.world.get::<ParticleSystem3D>(entity).is_some(),
+    };
+    if state.is_playing || !exists { return false; }
+    if state.selected == Some(entity) && selected_kind(state, app, entity) != Some(kind) {
+        state.particle_preview.reset_session();
+    }
+    state.particle_preview.kinds.insert(entity, kind);
+    true
+}
+
 pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
     if state.is_playing { return; }
     let time = app.world.resource::<Time>();
     let (dt, max_steps) = (time.fixed_step_seconds(), time.max_fixed_substeps);
     let collision_draft = crate::inspector_particle_2d::collision::preview_override(state);
     let current = state.selected.and_then(|entity| {
-        let config = app.world.get::<ParticleSystem2D>(entity)?;
+        let kind = selected_kind(state, app, entity)?;
         let name = app.world.get::<SceneName>(entity).map_or("Emitter", |name| name.0.as_str());
         let transform = app.world.get::<WorldTransform>(entity);
         let pose = transform.map_or(Mat4::IDENTITY, WorldTransform::to_mat4);
         let active = EditorState::is_entity_active(app, entity);
-        let draft = collision_draft.map(|collision| ParticleSystem2D { collision, ..config.clone() });
-        Some((entity, config, draft, name, pose, transform.is_some(), active))
+        Some((entity, kind, name, pose, transform.is_some(), active))
     });
     let preview = &mut state.particle_preview;
     match current {
-        Some((entity, config, draft, name, pose, has_pose, active)) => {
-            let config = draft.as_ref().unwrap_or(config);
-            let references = references(app, config);
+        Some((entity, kind, name, pose, has_pose, active)) => {
+            if let Some(remembered) = preview.kinds.get_mut(&entity) { *remembered = kind; }
+            let two_d = (kind == PreviewKind::TwoD).then(|| app.world.get::<ParticleSystem2D>(entity).unwrap());
+            let draft = two_d.zip(collision_draft).map(|(config, collision)| ParticleSystem2D { collision, ..config.clone() });
+            let two_d = draft.as_ref().or(two_d);
+            let three_d = (kind == PreviewKind::ThreeD).then(|| app.world.get::<ParticleSystem3D>(entity).unwrap());
+            let references = two_d.map_or_else(Vec::new, |config| references(app, config));
             let record_id = app.world.get::<SceneRecordId>(entity).map(|record| record.0);
             let order = app.world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0);
             let previous = preview.target.as_mut();
-            if let Some(target) = previous && target.same_inputs(entity, config, pose, has_pose, active, dt)
+            if let Some(target) = previous && target.same_context(entity, pose, has_pose, active, dt)
+                && target.config.two_d() == two_d && same_3d_config(target.config.three_d(), three_d)
                 && target.references == references && (references.is_empty() || target.order == order) {
                 if target.name != name { target.name = name.to_owned(); }
                 target.record_id = record_id;
             } else {
-                let mut target = Target { entity, name: name.to_owned(), config: config.clone(), pose, has_pose, dt, active, error: None,
+                let config = two_d.map_or_else(|| Config::ThreeD(three_d.unwrap().clone()), |config| Config::TwoD(config.clone()));
+                let mut target = Target { entity, name: name.to_owned(), config, pose, has_pose, dt, active, error: None,
                     order, record_id, references: references.into_iter().map(Reference::into_owned).collect() };
-                target.error = validate(&target);
+                target.error = match &target.config {
+                    Config::TwoD(config) => validate(&target, config),
+                    Config::ThreeD(config) => three_d::validate(&target, config),
+                };
                 let invalid = target.error.as_deref().filter(|error| error.starts_with("Invalid particle settings"));
                 let warning = match invalid {
                     Some(error) if preview.invalid_settings.get(&entity).is_none_or(|prior| prior != error) => {
@@ -174,12 +206,16 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
                 if let Some(warning) = warning { state.log("WARN", warning); }
             }
         }
-        None => preview.replace_target(None),
+        None => {
+            if let Some(entity) = state.selected { preview.kinds.remove(&entity); }
+            preview.replace_target(None);
+        }
     }
+    three_d::locate(state, app);
     let visible = state.dock.is_tab_active("scene_view") && !state.tools.frame_dbg.frozen(0);
     let preview = &mut state.particle_preview;
     let refresh_after_stop = std::mem::take(&mut preview.refresh_after_stop);
-    if preview.target.as_ref().is_some_and(|target| target.config.collision.enabled || target.references.iter().any(|reference| {
+    if preview.target.as_ref().is_some_and(|target| target.config.two_d().is_some_and(|config| config.collision.enabled) || target.references.iter().any(|reference| {
         reference.awake_config(target.entity).is_some_and(|config| config.collision.enabled)
     })) {
         if refresh_after_stop { preview.collision_query = None; }
@@ -197,6 +233,20 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
         input::blur(preview);
     }
     preview.update(now, visible, max_steps);
+}
+
+fn same_3d_config(old: Option<&ParticleSystem3D>, new: Option<&ParticleSystem3D>) -> bool {
+    old == new || old.zip(new).is_some_and(|(old, new)| old.validate().is_err() && new.validate().is_err()
+        && ron::to_string(old).is_ok_and(|old| ron::to_string(new).is_ok_and(|new| old == new)))
+}
+
+pub(crate) fn scene_simulation_3d<'a>(state: &'a EditorState, app: &App, view_id: u32) -> Option<&'a ParticleSimulation3D> {
+    let preview = &state.particle_preview;
+    let target = preview.playable_target()?;
+    if view_id != 0 || state.is_playing || state.tools.frame_dbg.frozen(0) || !state.dock.is_tab_active("scene_view")
+        || Some(target.entity) != state.selected || state.hidden_entities.contains(&target.entity.to_bits())
+        || selected_kind(state, app, target.entity) != Some(PreviewKind::ThreeD) { return None; }
+    preview.completed.as_ref()?.simulation.three_d()
 }
 
 pub(crate) struct SceneQuads<'a> {
@@ -223,8 +273,8 @@ pub(crate) fn scene_batches<'a>(state: &'a EditorState, app: &'a App, view_id: u
     let preview = &state.particle_preview;
     let target = preview.playable_target().filter(|target| view_id == 0 && !state.is_playing && !state.tools.frame_dbg.frozen(0)
         && Some(target.entity) == state.selected && !state.hidden_entities.contains(&target.entity.to_bits()));
-    target.into_iter().flat_map(|target| {
-        let parent = std::iter::once((target.entity, input(target, &target.config)));
+    target.into_iter().filter_map(|target| Some((target, target.config.two_d()?))).flat_map(|(target, config)| {
+        let parent = std::iter::once((target.entity, input(target, config)));
         parent.chain(target.references.iter().enumerate().filter_map(|(index, reference)| reference.input(index, target.entity)))
     }).filter_map(move |(entity, input)| {
         if state.hidden_entities.contains(&entity.to_bits()) { return None; }

@@ -46,6 +46,8 @@ use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 #[path = "inspector_prefab.rs"]
 pub(crate) mod prefab;
+#[path = "inspector_prefab_nested_asset.rs"]
+pub(crate) mod nested_asset;
 
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
 use me_ui::icons::lucide as ic;
@@ -60,6 +62,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if state.script_debug.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
+        && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_skin2d::asset(tree, state, path, w, h);
     }
@@ -77,6 +81,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     {
         return panel;
     }
+    if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
     if state.script_debug.paused.is_none() && !state.inspector_locked
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset
@@ -311,15 +316,18 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     crate::inspector_camera_stack_2d::build(tree, app, state, content, e, w);
+    crate::inspector_virtual_camera_2d::build(tree, app, state, content, e, w);
     crate::inspector_camera_follow_2d::build(tree, app, state, content, e, w);
     crate::inspector_lod_group::build(tree, app, state, content, e, w);
     crate::inspector_anim2d::build(tree, app, state, content, e, w);
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
+    crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
+    crate::inspector_skin2d::swap::root(tree, state, app, content, e, w);
     crate::inspector_skin2d::component(tree, app, state, content, e, w);
     build_extended_components(tree, app, state, content, e);
     crate::state::audio::ui::build(tree, app, state, content, e, w);

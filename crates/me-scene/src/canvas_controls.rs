@@ -385,6 +385,12 @@ pub struct UiToggleData<B: Send + Sync + 'static> {
     pub focused_color: [f32; 4],
     pub disabled_color: [f32; 4],
     pub on_value_changed: BoolValueBinding,
+    #[serde(skip_serializing_if = "crate::SelectableTransition::is_default")]
+    pub transition: crate::SelectableTransition,
+    #[serde(skip_serializing_if = "crate::CanvasSpriteSlots::is_empty")]
+    pub sprites: crate::CanvasSpriteSlots,
+    #[serde(skip_serializing_if = "crate::CanvasSpriteSlots::is_empty")]
+    pub on_sprites: crate::CanvasSpriteSlots,
 }
 
 impl<B: Default + Send + Sync + 'static> Default for UiToggleData<B> {
@@ -401,6 +407,7 @@ impl<B: Default + Send + Sync + 'static> Default for UiToggleData<B> {
             focused_color: crate::canvas_navigation::default_focused_color(),
             disabled_color: [0.55, 0.55, 0.58, 0.65],
             on_value_changed: BoolValueBinding::None,
+            transition: Default::default(), sprites: Default::default(), on_sprites: Default::default(),
         }
     }
 }
@@ -419,6 +426,7 @@ impl<B: Send + Sync + 'static> UiToggleData<B> {
             focused_color: self.focused_color,
             disabled_color: self.disabled_color,
             on_value_changed: self.on_value_changed,
+            transition: self.transition, sprites: self.sprites, on_sprites: self.on_sprites,
         }
     }
 }

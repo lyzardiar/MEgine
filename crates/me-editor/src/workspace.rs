@@ -113,6 +113,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::tile_palette::attach_create_dialog(&mut tree, root, state, width, height);
     crate::rule_tile_ui::attach_create(&mut tree, root, state, width, height);
     crate::inspector_particle_2d::attach(&mut tree, root, state, [width, height]);
+    crate::inspector_particle_3d::attach(&mut tree, root, state, [width, height]);
     tree.set_root(root);
     tree.compute_layout(width, height);
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
@@ -125,8 +126,14 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
+    if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
+    let prefab_reveal = if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
+        crate::inspector_panel::nested_asset::place_focus(&mut tree, state)
+    } else { crate::inspector_panel::prefab::place_focus(&mut tree, app, state) };
+    if prefab_reveal { tree.compute_layout(width, height); }
+    if crate::inspector_anim2d::blend::layout(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") { state.lighting_view_origin.set([rect.x, rect.y]); }
     crate::inspector_components::physics_3d::register_focus(&mut tree, state);
@@ -143,7 +150,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
             if !settings && (node.name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_tilemap::tab_control(&node.name) && !node.style.hit_test_transparent) && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name)) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
+                return Some((node.name.clone(), node.computed_rect));
+            }
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_skin2d::swap::tab_control(&node.name) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
@@ -181,6 +191,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
     let lighting_tooltip = state.open_menu == OpenMenu::None && crate::lighting_2d_panel::attach_tooltip(&mut tree, root, app, state, width, height);
+    let animator_tooltip = crate::inspector_anim2d::blend::tooltip(&mut tree, root, state, [width, height]);
     let tile_tooltip = crate::inspector_panel::tile_inspector_ui::attach_tooltip(&mut tree, root, state, [width, height]);
     let audio_tooltip = state.open_menu == OpenMenu::None && crate::state::audio::importer_ui::tooltip(&mut tree, root, app, state, [width, height]);
     let rule_tooltip = crate::rule_tile_ui::attach_tooltip(&mut tree, root, state, [width, height]);
@@ -189,7 +200,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
     let camera_stack_feedback = crate::inspector_camera_stack_2d::decorate(&mut tree, root, app, state, [width, height]);
     if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
-        || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
+        || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
     }
@@ -199,6 +210,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);
+    crate::inspector_particle_3d::register_focus(&mut tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     tree

@@ -106,6 +106,22 @@ export interface ScriptHingeJoint3D extends ScriptJoint3DState {
 }
 export type ScriptHingeJointLimits3D = ScriptHingeJointLimits2D;
 export type ScriptHingeJointMotor3D = ScriptHingeJointMotor2D;
+export interface ScriptBoxCastOptions2D {
+  layerMask?: number;
+  includeSensors?: boolean;
+  includeSolids?: boolean;
+  excludeSelf?: boolean;
+  excludeEntity?: EntityId | null;
+}
+
+export type ScriptBoxCastHit2D = Readonly<{
+  entity: Readonly<EntityId>;
+  distance: number;
+  center: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  isSensor: boolean;
+}>;
+
 export interface ScriptRayOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
@@ -167,6 +183,7 @@ export interface ScriptHostApi {
   readonly audio: ScriptAudioApi;
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
+  boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
   setCollisionMask3D(target: EntityId | null, mask: number): void;
