@@ -1,0 +1,26 @@
+(
+    schema_version: 51,
+    name: "Legacy audio buses",
+    entities: [
+        (
+            stable_id: 1,
+            name: "Explicit Bgm",
+            tag: "",
+            parent_id: None,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            audio_source: Some((bus: Bgm)),
+        ),
+        (
+            stable_id: 2,
+            name: "Implicit Sfx",
+            tag: "",
+            parent_id: None,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            audio_source: Some(()),
+        ),
+    ],
+)

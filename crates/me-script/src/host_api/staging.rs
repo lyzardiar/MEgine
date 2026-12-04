@@ -111,21 +111,26 @@ pub(super) enum StagedOp {
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
     Runtime(Entity, ScriptRuntimeCommand),
+    #[cfg(not(target_arch = "wasm32"))]
+    Audio(crate::ScriptAudioCommand),
     RequestSceneSwitch(crate::SceneSwitchTarget),
 }
 
 impl StagedOp {
-    pub(super) fn target(&self) -> Entity {
+    pub(super) fn target(&self) -> Option<Entity> {
         match self {
-            Self::RequestSceneSwitch(_) => Entity::PLACEHOLDER,
-            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) => *entity,
-            Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
+            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(_) => None,
+            Self::RequestSceneSwitch(_) => None,
         }
     }
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(command) => adapter.apply_audio_command(world, command),
             Self::RequestSceneSwitch(address) => {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
             }
@@ -360,7 +365,7 @@ impl HostBridge {
                     None => {}
                 }
             } else {
-                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
+                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()?));
                 outcome.active_changed |= op.commit(world, adapter, entity, layout_changed.as_mut().filter(|changed| !**changed));
             }
         }

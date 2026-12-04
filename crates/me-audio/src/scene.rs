@@ -1,6 +1,6 @@
 use crate::{
     AudioBus, AudioDeviceStatus, AudioEngine, AudioError, AudioSessionMode, AudioSource, AudioListener, BusState, BusTelemetry,
-    PlaybackState, VoiceParams, compute_spatial_gain_pan, mixer::Mixer, sanitize_gain,
+    PlaybackState, VoiceParams, compute_spatial_gain_pan, mixer_graph::Mixer, mixer_snapshot::duration_frames, sanitize_gain,
 };
 use me_app::{App, Plugin, Stage, Time};
 use me_base::Vec3;
@@ -41,46 +41,46 @@ impl AudioEngine {
         let error = self.mixer.poll_error();
         let simulated = std::mem::take(&mut self.device_loss);
         if (error.is_none() && !simulated) || self.device_status() == AudioDeviceStatus::DeviceLost { return false; }
-        tracing::warn!(?error, "Audio output device lost; switched to 48 kHz MockBackend at current playback cursors");
-        self.switch_mixer(Mixer::mock(AudioDeviceStatus::DeviceLost, &self.buses, self.editor_mute));
+        tracing::warn!(?error, "Audio output device lost; switched to 48 kHz headless audio at current playback cursors");
+        let mixer = Mixer::new(AudioDeviceStatus::DeviceLost, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)).unwrap();
+        self.switch_mixer(mixer);
         self.totals.device_fallback_count += 1;
         true
     }
 
     pub fn retry_audio_device(&mut self) -> Result<(), AudioError> {
-        let buses = self.buses;
-        let muted = self.editor_mute;
-        self.retry_device_using(|| Mixer::hardware(&buses, muted))
+        if !self.is_headless() { return Ok(()); }
+        self.totals.device_retry_count += 1;
+        let mixer = Mixer::new(AudioDeviceStatus::Hardware, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)).map_err(AudioError::PlayFailed)?;
+        self.switch_mixer(mixer);
+        self.start_audio_worker_if_needed()
     }
 
     pub fn simulate_device_retry_failure(&mut self, reason: impl ToString) -> Result<(), AudioError> {
-        self.retry_device_using(|| Err(reason.to_string()))
-    }
-
-    fn retry_device_using(&mut self, open: impl FnOnce() -> Result<Mixer, String>) -> Result<(), AudioError> {
         if !self.is_headless() { return Ok(()); }
         self.totals.device_retry_count += 1;
-        let mixer = open().map_err(AudioError::PlayFailed)?;
-        self.switch_mixer(mixer);
+        Err(AudioError::PlayFailed(reason.to_string()))
+    }
+
+    pub(crate) fn start_audio_worker_if_needed(&mut self) -> Result<(), AudioError> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(error) = self.streams.start_worker() {
-            let error = error.to_string();
-            self.switch_mixer(Mixer::mock(AudioDeviceStatus::NoDevice, &self.buses, self.editor_mute));
+        if !self.is_headless() && let Err(error) = self.streams.start_worker() {
+            let mixer = Mixer::new(AudioDeviceStatus::NoDevice, self.mixer.asset.clone(), self.editor_mute, Some(&self.mixer)).unwrap();
+            self.switch_mixer(mixer);
             self.totals.device_fallback_count += 1;
-            return Err(AudioError::PlayFailed(error));
+            return Err(AudioError::PlayFailed(error.to_string()));
         }
         Ok(())
     }
 
     pub fn set_bus_state(&mut self, bus: AudioBus, mut state: BusState) {
         state.volume = sanitize_gain(state.volume);
-        if self.buses[bus as usize] != state {
-            self.buses[bus as usize] = state;
-            self.mixer.set_bus(bus, state);
+        if self.bus_state(bus) != state {
+            self.mixer.set_group(bus.into(), Some(state.volume), Some(state.muted), 240).expect("built-in mixer group");
         }
     }
 
-    pub fn bus_state(&self, bus: AudioBus) -> BusState { self.buses[bus as usize] }
+    pub fn bus_state(&self, bus: AudioBus) -> BusState { self.mixer.group_target(bus.into()).expect("built-in mixer group") }
 
     pub fn bus_telemetry(&self, bus: AudioBus) -> BusTelemetry {
         let state = self.bus_state(bus);
@@ -105,8 +105,10 @@ impl AudioEngine {
     pub fn set_listener_record_id(&mut self, entity: Entity, record_id: u64) { self.record_ids.insert(entity, record_id); }
 
     pub fn begin_play_session(&mut self) {
+        self.backup_author_mixer();
         self.stop_preview();
-        self.stop_all_scene_voices();
+        self.reset_mixer_for_scene(Some(self.mixer.asset.default_snapshot)).expect("validated startup snapshot");
+        self.mixer.set_paused(false);
         self.session = AudioSessionMode::Play;
         self.session_paused = false;
         self.session_stepping = false;
@@ -115,6 +117,8 @@ impl AudioEngine {
     pub fn end_play_session(&mut self) {
         self.stop_all_voices();
         self.stop_all_scene_voices();
+        self.mixer.set_paused(false);
+        self.restore_author_mixer();
         self.session = AudioSessionMode::Edit;
         self.session_paused = false;
         self.session_stepping = false;
@@ -123,8 +127,9 @@ impl AudioEngine {
     pub fn pause_session(&mut self) {
         if self.session != AudioSessionMode::Play || self.session_paused { return; }
         self.session_paused = true;
+        self.mixer.set_paused(true);
         for voice in self.voices.values_mut().filter(|voice| !voice.preview() && voice.state() == PlaybackState::Playing) {
-            voice.paused_by_editor_session = true;
+            voice.set_session_suspended(true);
             voice.pause();
         }
     }
@@ -133,8 +138,9 @@ impl AudioEngine {
         if !self.session_paused { return; }
         self.session_paused = false;
         self.session_stepping = false;
+        self.mixer.set_paused(false);
         for voice in self.voices.values_mut().filter(|voice| voice.paused_by_editor_session) {
-            voice.paused_by_editor_session = false;
+            voice.set_session_suspended(false);
             voice.resume();
         }
     }
@@ -143,14 +149,17 @@ impl AudioEngine {
     pub fn begin_session_step(&mut self) {
         if !self.session_paused || self.session_stepping { return; }
         self.session_stepping = true;
+        if !self.is_headless() { return; }
+        self.mixer.set_paused(false);
         for voice in self.voices.values().filter(|voice| voice.paused_by_editor_session) { voice.resume(); }
     }
 
     pub fn finish_session_step(&mut self) {
         if !self.session_stepping { return; }
         self.session_stepping = false;
+        self.mixer.set_paused(true);
         for voice in self.voices.values_mut().filter(|voice| !voice.preview() && voice.state() == PlaybackState::Playing) {
-            voice.paused_by_editor_session = true;
+            voice.set_session_suspended(true);
             voice.pause();
         }
     }
@@ -158,8 +167,20 @@ impl AudioEngine {
     pub fn step_session(&mut self, fixed_seconds: f64) -> u64 {
         if !self.session_paused || self.session_stepping { return 0; }
         self.begin_session_step();
-        let frames = self.advance_mock(fixed_seconds);
+        let frames = self.advance_audio_tick(fixed_seconds);
         self.finish_session_step();
+        frames
+    }
+
+    fn advance_audio_tick(&mut self, seconds: f64) -> u64 {
+        if self.is_headless() { return self.advance_mock(seconds); }
+        if !self.session_stepping { return 0; }
+        let frames = duration_frames(seconds);
+        if frames > 0 {
+            self.streams.pump_for_session_step();
+            self.mixer.flush();
+            self.mixer.request_step(frames);
+        }
         frames
     }
 
@@ -260,16 +281,17 @@ pub fn sync_audio_sources_system(
             if let Some(frame) = command.seek {
                 if let Err(error) = audio.seek_voice(id, frame) { tracing::warn!(?entity, %error, "failed to seek AudioSource"); }
             }
-            if let Err(error) = audio.update_voice(id, VoiceParams::from_source(&source, gain * source.volume, pan)) {
+            if let Err(error) = audio.update_bound_voice(id, VoiceParams::from_source(&source, gain * source.volume, pan), source.output_group.as_ref()) {
                 tracing::warn!(?entity, %error, "failed to update AudioSource");
             }
         }
     }
+    audio.mixer.flush();
     if audio.last_app_frame != time.frame_count {
         audio.last_app_frame = time.frame_count;
         if !audio.session_paused || audio.session_stepping {
             let dt = if audio.session_stepping || time.delta_seconds == time.fixed_dt { time.fixed_step_seconds() } else { f64::from(time.delta_seconds) };
-            audio.advance_mock(dt);
+            audio.advance_audio_tick(dt);
         }
     }
 }

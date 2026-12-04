@@ -1,4 +1,4 @@
-((call, checkAsync) => {
+((call, checkAsync, mixerAudio) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     if (checkAsync) {
@@ -44,6 +44,22 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            ...(mixerAudio ? { audio: freeze({
+                getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
+                isGroupMuted: (group) => call(token, "audio.isGroupMuted", group),
+                setGroupVolume: (group, volume, fadeSeconds) => call(token, "audio.setGroupVolume", group, volume, fadeSeconds),
+                setGroupMuted: (group, muted, fadeSeconds) => call(token, "audio.setGroupMuted", group, muted, fadeSeconds),
+                getActiveSnapshot: () => call(token, "audio.getActiveSnapshot"),
+                getActiveSnapshotId: () => call(token, "audio.getActiveSnapshotId"),
+                isSnapshotTransitioning: () => call(token, "audio.isSnapshotTransitioning"),
+                transitionToSnapshot: (snapshot, durationSeconds, curve) => call(token, "audio.transitionToSnapshot", snapshot, durationSeconds, curve),
+                getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
+                setSourceOutputGroup(...args) {
+                    if (args.length === 1) return call(token, "audio.setSourceOutputGroup", undefined, args[0]);
+                    if (args.length === 2) return call(token, "audio.setSourceOutputGroup", args[0], args[1]);
+                    return false;
+                },
+            }) } : {}),
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),

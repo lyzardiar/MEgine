@@ -23,7 +23,7 @@ use crate::{kit, state::{CompKind, EditorState, FocusPanel, OpenMenu}, theme_ext
 use me_app::App;
 use me_ecs::{Entity, HierarchyOrder, ParentEntity};
 use me_scene::{EntityRecord, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneName, prefab_diff::PrefabFieldId, prefab_instance::{PrefabVariantSourceFailure, RegisteredPrefabSource, RegisteredPrefabVariant}};
-use me_scene::prefab_instance::nested::scene_position;
+use me_scene::prefab_instance::nested::{NestedPrefabFailure, scene_position};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 use std::path::{Component, Path, PathBuf};
@@ -51,6 +51,10 @@ fn stable_id(app: &App, entity: Entity) -> u64 {
 
 fn registered_source<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a RegisteredPrefabSource> {
     app.world.get_resource::<PrefabSourceRegistry>()?.get(&node.source)
+}
+
+fn has_nested_source(app: &App, node: &PrefabInstanceNode) -> bool {
+    registered_source(app, node).is_some_and(|source| source.nested.is_some() || source.nested_issue.is_some())
 }
 
 fn source_record<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a EntityRecord> {
@@ -195,6 +199,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let issue = entry.and_then(|source| source.variant_issue.as_ref());
     let is_variant = variant.is_some() || issue.is_some();
     let (title, tint, upgraded) = match &node.source_state {
+        _ if nested_issue.is_some() => (file.into(), pk::ERR, None),
         PrefabSourceState::Resolved { .. } if is_variant => ("Prefab Variant".into(), pk::PREFAB_BLUE, None),
         _ if issue.is_some() => ("Prefab Variant Unavailable".into(), pk::ERR, None),
         PrefabSourceState::Resolved { source_schema_version, .. } => {
@@ -207,20 +212,24 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         PrefabSourceState::InvalidAsset { .. } => (format!("Corrupt Prefab: {file}"), pk::ERR, None),
         PrefabSourceState::UnsupportedVersion { found_version, max_supported } => (format!("Newer Schema (v{found_version} > v{max_supported})"), pk::WARN, None),
     };
+    if nested_issue.is_some() {
+        wrapped_notice(tree, banner, "PrefabNestedUnavailable", "Nested dependency unavailable", pk::ERR, width, pad);
+    }
     let source = kit::row(tree, "PrefabSourceRow", 22.0, 4.0, [pad; 2]);
     tree.add_child(banner, source);
     let icon = kit::icon(tree, "PrefabSourceRow::ic", if resolved(node) { ic::PACKAGE } else { ic::TRIANGLE_ALERT }, 13.0, tint);
     tree.add_child(source, icon);
     label(tree, source, "PrefabSourceRow::lbl", &title, tint);
-    let nested_parent = nested_issue.is_some() || app.world.get_resource::<PrefabSourceRegistry>()
-        .is_some_and(|registry| registry.nested_document(&node.source).is_some());
+    let nested_parent = has_nested_source(app, node);
     let (select, icon, select_width) = if nested_parent { ("Select P", None, 53.0) }
         else if narrow { ("", Some(ic::LINK), 22.0) } else { ("Select", None, 48.0) };
     button(tree, state, source, "PrefabSelectAssetBtn", select, icon, [select_width, 20.0], prefab_ops::source_path(state, node).is_some(), false);
     if let Some(text) = upgraded { notice(tree, banner, "InspPrefabBanner::upgraded", &text, pk::MUTED, pad); }
     if !resolved(node) {
         let text = "Stored scene values · Revert & Apply disabled";
-        if is_variant { wrapped_notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, width, pad); }
+        if nested_issue.is_some() {
+            wrapped_notice(tree, banner, "InspPrefabBanner::stored", "Stored scene values · Revert & Apply disabled while the nested dependency is unavailable", pk::MUTED, width, pad);
+        } else if is_variant { wrapped_notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, width, pad); }
         else { notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, pad); }
     }
     if !is_variant && nested_issue.is_none() && let PrefabSourceState::InvalidAsset { reason } = &node.source_state {
@@ -260,6 +269,10 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], !state.is_playing, false);
     if (is_variant || nested_parent) && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
+    if let Some(issue) = nested_issue {
+        wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {}", issue.position, nested_failure_label(&issue.failure)), pk::ERR, width, pad);
+        wrapped_notice(tree, banner, "PrefabNestedIssueChild", &format!("C: {}", issue.child.path), pk::MUTED, width, pad);
+    }
     if is_variant {
         wrapped_notice(tree, banner, "PrefabVariantPath", &format!("Variant: {path}"), pk::MUTED, width, pad);
         let base = issue.map(|issue| issue.base.clone()).or_else(|| variant.map(|variant| PrefabSourceRef::from(&variant.base)));
@@ -305,11 +318,24 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     } else if nested_parent {
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);
     }
-    if let Some(issue) = nested_issue {
-        wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {:?} · C: {}", issue.position, issue.failure, issue.child.path), pk::ERR, width, pad);
-    }
     let divider = kit::hline(tree, "InspPrefabBanner::divider");
     tree.add_child(banner, divider);
+}
+
+fn nested_failure_label(failure: &NestedPrefabFailure) -> &'static str {
+    match failure {
+        NestedPrefabFailure::Missing => "Child Prefab missing",
+        NestedPrefabFailure::Cycle(_) => "Dependency cycle",
+        NestedPrefabFailure::Depth => "Nesting depth exceeded",
+        NestedPrefabFailure::UnsupportedType => "Unsupported Prefab type",
+        NestedPrefabFailure::GuidConflict(_) => "Child GUID conflict",
+        NestedPrefabFailure::InvalidPath(_) => "Invalid child path",
+        NestedPrefabFailure::Corrupt(_) => "Child Prefab is corrupt",
+        NestedPrefabFailure::UnsupportedVersion(_) => "Unsupported child schema",
+        NestedPrefabFailure::Mapping(_) => "Invalid member mapping",
+        NestedPrefabFailure::Topology(_) => "Nested topology mismatch",
+        NestedPrefabFailure::Reference(_) => "Invalid nested reference",
+    }
 }
 
 pub(crate) fn hover_status(app: &App, state: &EditorState) -> Option<String> {

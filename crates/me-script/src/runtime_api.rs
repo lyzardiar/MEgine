@@ -244,3 +244,22 @@ fn joint_number<'js>(ctx: &Ctx<'js>, value: &Object<'js>, key: &str, message: &s
     value.get::<_, Value>(key)?.as_number().filter(|number| (*number as f32).is_finite())
         .ok_or_else(|| Exception::throw_range(ctx, message))
 }
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptAudioGroup {
+    pub id: me_base::AssetGuid,
+    pub name: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptAudioCurve { Linear, SmoothStep, EqualPower }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScriptAudioCommand {
+    SetVolume(me_base::AssetGuid, f32, f64),
+    SetMute(me_base::AssetGuid, bool, f64),
+    Transition(me_base::AssetGuid, f64, ScriptAudioCurve),
+    SetSourceGroup(Entity, Option<ScriptAudioGroup>),
+}

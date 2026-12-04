@@ -2,7 +2,9 @@
 
 use crate::format::SceneAsset;
 use me_asset::AudioAssetIndex;
-use me_audio::{AudioBus, AudioClipRef, AudioSource};
+use bevy_ecs::prelude::Resource;
+use me_audio::{AudioBus, AudioClipRef, AudioSource, MixerGroupRef};
+use me_project::audio_mixer::{AudioMixerAsset, MixerSnapshotId};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +13,8 @@ use serde::{Deserialize, Serialize};
 pub struct SerializedAudioSource {
     pub clip: AudioClipRef,
     pub bus: AudioBus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_group: Option<MixerGroupRef>,
     pub volume: f32,
     pub pitch: f32,
     pub looping: bool,
@@ -29,7 +33,7 @@ impl Default for SerializedAudioSource {
 impl From<&AudioSource> for SerializedAudioSource {
     fn from(source: &AudioSource) -> Self {
         Self {
-            clip: source.clip.clone(), bus: source.bus, volume: source.volume, pitch: source.pitch as f32,
+            clip: source.clip.clone(), bus: source.bus, output_group: source.output_group.clone(), volume: source.volume, pitch: source.pitch as f32,
             looping: source.looping, loop_region: source.loop_region, priority: source.priority,
             play_on_awake: source.play_on_awake, spatial: source.spatial,
             min_distance: source.min_distance, max_distance: source.max_distance,
@@ -40,7 +44,7 @@ impl From<&AudioSource> for SerializedAudioSource {
 impl From<&SerializedAudioSource> for AudioSource {
     fn from(source: &SerializedAudioSource) -> Self {
         Self {
-            clip: source.clip.clone(), bus: source.bus, volume: source.volume, pitch: f64::from(source.pitch),
+            clip: source.clip.clone(), bus: source.bus, output_group: source.output_group.clone(), volume: source.volume, pitch: f64::from(source.pitch),
             looping: source.looping, loop_region: source.loop_region, priority: source.priority,
             play_on_awake: source.play_on_awake, spatial: source.spatial,
             min_distance: source.min_distance, max_distance: source.max_distance,
@@ -52,7 +56,24 @@ impl From<&SerializedAudioSource> for AudioSource {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct SerializedAudioListener;
 
+/// Authored startup override for the current scene. Absence selects the project default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Resource)]
+pub struct SceneStartupSnapshot(pub MixerSnapshotId);
+
 impl SceneAsset {
+    /// Refresh display hints on the save document using the authored mixer. Unresolved bindings are retained.
+    pub fn refresh_audio_group_name_hints(&mut self, mixer: &AudioMixerAsset) -> usize {
+        let mut changed = 0;
+        for reference in self.entities.iter_mut().filter_map(|row| row.audio_source.as_mut()?.output_group.as_mut()) {
+            let Some(group) = mixer.groups.iter().find(|group| group.id == reference.id) else { continue };
+            if reference.name_hint != group.name {
+                reference.name_hint.clone_from(&group.name);
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     /// Refresh path hints before saving with the project's audio asset index. Keep unresolved references intact.
     pub fn refresh_audio_clip_paths(&mut self, assets: &AudioAssetIndex) -> usize {
         let mut changed = 0;
