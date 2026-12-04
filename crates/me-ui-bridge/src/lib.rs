@@ -292,3 +292,6 @@ mod tests {
         assert_eq!(hit["hit"]["name"], json!("PlayButton"));
     }
 }
+
+#[cfg(test)]
+mod ss03_reference_tests;
