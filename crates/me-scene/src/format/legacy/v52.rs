@@ -98,7 +98,6 @@ struct ParticleSceneV52 {
 }
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
 struct MixerSceneV52 {
     schema_version: u32,
     name: String,
