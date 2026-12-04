@@ -1,23 +1,27 @@
 use crate::extract_lighting_2d::LightingDiagnostics2D;
 use crate::lighting_frame_2d::{Lighting2DPreview, Lighting2DStats, LightingPlan2D, LitQuadRange, rank_bit};
 use crate::lighting_frame_debug::{LightMapTrace, StoppingLightMapObserver};
-use crate::extract::{CameraClearFlags, CameraProjection, ExtractedScene};
+use crate::extract::ExtractedScene;
 use crate::frame_camera::FrameCamera;
 use crate::pbr_pipeline::SceneRenderer;
-use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, DebugStencilAttachment, FrameDebug3d, FrameDebugFeatures, elapsed_us, record_clear};
+use crate::pbr_pipeline::frame_debug_3d::{DebugStencilAttachment, FrameDebug3d, FrameDebugFeatures};
 use crate::pixel_perfect::PixelPerfectRenderer;
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
-use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dDrawKind, World2dOrder};
+use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dOrder};
 use crate::LightMode2D;
 use crate::sprite_mask::{MaskAssets, WorldMaskPass, WorldMaskRenderer};
 use me_asset::{CookedTexture, SpriteImportSettings};
 use me_base::AssetGuid;
-use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
+use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
 use me_gpu::{CanvasEffectStats, CanvasMaskStencil, LightMap2DObserver, LightMap2DRenderer};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
+mod pass_helpers;
 pub(crate) mod sprite_normals;
+
+pub(crate) use pass_helpers::{bypasses_3d_graph, camera_clear_color, color_pass, ordered_pass, requires_srgb_world, stopped};
+use pass_helpers::{clear_target, stack_camera_start};
 
 pub struct FrameTarget<'a> {
     pub color: &'a wgpu::TextureView,
@@ -104,6 +108,7 @@ pub(crate) struct Frame2d {
     pub(crate) sprite_debug_lease: std::sync::Arc<()>,
     pub(crate) retired_sprite_slots: Vec<u16>,
     pub(crate) scene_sprite_warmup: Option<crate::sprite_assets::scene_warmup::Warmup>,
+    pub(crate) sprite_shapes: crate::sprite_shape_pass::ShapeCache,
     pub(crate) particle_sprite_warnings: crate::particle_2d_frame::ParticleSpriteWarnings,
     standalone_slots: HashMap<AssetGuid, u16>,
     world_quads: Vec<OrderedQuad>,
@@ -226,12 +231,6 @@ impl SceneRenderer {
             combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
             &combined
         } else { external };
-        let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
-        let has_world_stream = !scene.trails_2d.is_empty() || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
-            || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
-        let srgb_world = (requires_srgb_world(target.format, external) || (!scene.trails_2d.is_empty() && needs_srgb_encoding(target.format)))
-            .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
-        let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
         let pixel_layout = match scene.pixel_perfect_layout(target.size, max_texture_side) {
             Ok(layout) => layout,
@@ -242,6 +241,16 @@ impl SceneRenderer {
                 None
             }
         };
+        let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
+            else { scene.frame_projection(target.size, pixel_layout) };
+        let view_proj = frame.view_proj();
+        let shapes = self.frame_2d.sprite_shapes.project(&scene.sprite_shapes_2d, view_proj, &self.frame_2d.sprite_slot_generations, debug.as_ref().is_some_and(|trace| !trace.features().contains(FrameDebugFeatures::GEOMETRY_ONLY)));
+        let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
+        let has_world_stream = !shapes.is_empty() || !scene.trails_2d.is_empty() || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
+            || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
+        let srgb_world = (requires_srgb_world(target.format, external) || ((!scene.trails_2d.is_empty() || !shapes.is_empty()) && needs_srgb_encoding(target.format)))
+            .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
+        let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
         let mask_target = has_mask_receivers.then(|| self.frame_2d.world_masks.world_target(&self.gpu,
             pixel_layout.map_or(target.size, |layout| layout.reference_resolution), world_format));
         let presented_world_color = world_color;
@@ -266,15 +275,13 @@ impl SceneRenderer {
         }
         if geometry_only { debug = None; }
 
-        let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
-            else { scene.frame_projection(target.size, pixel_layout) };
         let state = &mut self.frame_2d;
-        let view_proj = frame.view_proj();
         let trails: Vec<_> = scene.trails_2d.iter().map(|trail| (trail.order, trail.project(view_proj))).collect();
         let combined;
-        let external = if trails.is_empty() { external } else {
+        let external = if trails.is_empty() && shapes.is_empty() { external } else {
             combined = external.iter().copied().chain(trails.iter().map(|(order, geometry)| World2dDraw::new(*order,
-                OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit))).collect::<Vec<_>>();
+                OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit)))
+                .chain(shapes.iter().map(crate::sprite_shape_pass::ProjectedShapeChannel::draw)).collect::<Vec<_>>();
             &combined
         };
         let effective_masks = state.mask_assets.prepare(&scene.sprite_masks, frame.grid, debug.is_none());
@@ -429,86 +436,4 @@ impl Frame2d {
         }
         (draws, effects)
     }
-}
-
-fn stack_camera_start(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, target: &FrameTarget<'_>, load: wgpu::LoadOp<wgpu::Color>) {
-    let label = "camera_stack_target_2d";
-    let mut info = color_pass(label, "target_color", target.color, load);
-    let depth_ops = wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store };
-    info.depth = target.depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None, ops: depth_ops });
-    let start = me_gpu::time::Instant::now();
-    let debug_info = debug.is_some().then_some(&info);
-    let pass = crate::pbr_pipeline::frame_debug_3d::begin_pass(encoder, debug, wgpu::RenderPassDescriptor {
-        label: Some(label), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target.color, depth_slice: None, resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
-        depth_stencil_attachment: target.depth.map(|view| wgpu::RenderPassDepthStencilAttachment { view, depth_ops: Some(depth_ops), stencil_ops: None }),
-        timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
-    }, debug_info);
-    crate::pbr_pipeline::frame_debug_3d::close_pass(pass, debug_info);
-    if target.depth.is_some() || matches!(load, wgpu::LoadOp::Clear(_)) { record_clear(debug, label, elapsed_us(Some(start))); }
-    if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }
-}
-
-pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dDraw<'_>]) -> bool {
-    needs_srgb_encoding(format) && draws.iter().any(|item| item.order.kind() == World2dDrawKind::Particle && !item.draw.is_empty())
-}
-
-pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
-    scene.camera.projection == CameraProjection::Orthographic
-        && scene.camera.clear_flags == CameraClearFlags::SolidColor && !scene.has_3d_draws()
-}
-
-pub(crate) fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }
-
-pub(crate) fn color_pass<'a>(label: &'static str, name: &'static str, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> DebugPass<'a> {
-    DebugPass { label, graph: None, depth: None, stencil: None, sampled_lightmap: false, directional_colors: None, color: Some(DebugAttachment { name, view, array_layer: None,
-        ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } }) }
-}
-
-fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, label: &'static str,
-    view: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>,
-) {
-    if debug.is_none() {
-        OrderedQuadRenderer::clear_target(encoder, view, color, depth);
-        return;
-    }
-    let name = if label == "clear_pixel_perfect_ref" { "pixel-perfect reference color" } else { "target_color" };
-    let mut info = color_pass(label, name, view, wgpu::LoadOp::Clear(color));
-    info.depth = depth.map(|view| DebugAttachment { name: "target_depth", view, array_layer: None,
-        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store } });
-    let writes = debug.as_deref_mut().and_then(|debug| debug.begin_pass(&info));
-    let started = me_gpu::time::Instant::now();
-    OrderedQuadRenderer::clear_target_with_timing(encoder, view, color, depth, label, writes);
-    record_clear(debug, label, elapsed_us(Some(started)));
-    if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }
-}
-
-struct QuadTrace<'a> { debug: &'a mut dyn FrameDebug3d, stage: &'static str }
-
-impl OrderedDrawObserver for QuadTrace<'_> {
-    fn draw(&mut self, draw: OrderedDrawInfo) -> bool {
-        self.debug.ordered_draw(self.stage, draw);
-        self.debug.stopped()
-    }
-}
-
-pub(crate) fn ordered_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, info: &DebugPass<'_>,
-    stage: &'static str, run: &mut dyn for<'a> FnMut(&mut wgpu::CommandEncoder, Option<OrderedPassTrace<'a>>) -> OrderedQuadStats,
-) -> OrderedQuadStats {
-    let Some(debug) = debug.as_deref_mut() else { return run(encoder, None); };
-    let query = debug.begin_pass(info).map(|writes| (writes.query_set.clone(), writes.beginning_of_pass_write_index, writes.end_of_pass_write_index));
-    let writes = query.as_ref().map(|(query_set, begin, end)| wgpu::RenderPassTimestampWrites {
-        query_set, beginning_of_pass_write_index: *begin, end_of_pass_write_index: *end,
-    });
-    let stats = run(encoder, Some(OrderedPassTrace { label: info.label, writes, draws: &mut QuadTrace { debug, stage } }));
-    debug.end_pass(gpu, encoder, info);
-    stats
-}
-
-pub(crate) fn camera_clear_color(color: [f32; 4], format: wgpu::TextureFormat) -> wgpu::Color {
-    let [r, g, b, a] = color.map(|c| f64::from(c.clamp(0.0, 1.0)));
-    let [r, g, b] = if needs_srgb_encoding(format) { [r, g, b] } else {
-        [r, g, b].map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) })
-    };
-    wgpu::Color { r, g, b, a }
 }

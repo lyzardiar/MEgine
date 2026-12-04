@@ -122,6 +122,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
     if is_scene_view {
         scene.debug_mode = app.world.resource::<ExtractedScene>().debug_mode;
         scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
+        scene.sprite_shapes_2d.retain(|shape| !state.hidden_entities.contains(&shape.entity().to_bits()));
         for layer in &mut scene.tilemaps.layers {
             if state.hidden_entities.contains(&layer.entity.to_bits()) || layer.grid_entity.is_some_and(|grid| state.hidden_entities.contains(&grid.to_bits())) {
                 layer.visible = false;
