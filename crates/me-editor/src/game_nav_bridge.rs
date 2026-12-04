@@ -6,6 +6,8 @@ use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_platform::{GamepadButton, GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
+use me_ui_bridge::canvas_replay::{CanvasEvent, KeyPhase};
+use me_ui_bridge::input_actions::CanvasActionFeedback;
 use me_ui_bridge::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput, CanvasRuntime};
 use winit::keyboard::KeyCode as NativeKey;
 use winit::window::Window;
@@ -14,7 +16,13 @@ impl EditorInputController {
     pub(crate) fn route_captured_game_key(&mut self, input: EditorKeyInput<'_>, modifiers: Modifiers, state: &mut EditorState, app: &mut App) -> bool {
         let EditorKeyInput { code, pressed, repeat, .. } = input;
         let Modifiers { ctrl, shift, alt, super_key } = modifiers;
+        state.sync_game_action_gate(app);
         let game_owned = state.game_capture_owned();
+        let phase = if !pressed { KeyPhase::Up } else if repeat { KeyPhase::Repeat } else { KeyPhase::Down };
+        let event = code.map(|code| CanvasEvent::Key { key: KeyCode::from_winit(code), phase, modifiers });
+        if !game_owned && let Some(code) = code {
+            state.game_input.actions.event(&mut app.world, CanvasEvent::Key { key: KeyCode::from_winit(code), phase, modifiers }, true, |_, _| CanvasActionFeedback::default());
+        }
         if let Some(code) = code {
             let was_game_key = state.game_input.held_keys.contains(&code);
             if !pressed || !repeat { state.game_input.held_keys.remove(&code); }
@@ -22,27 +30,42 @@ impl EditorInputController {
         }
         if game_owned {
             let editing = state.game_editing(app);
+            let listening = state.game_input.actions.listening(&app.world);
             if pressed && !repeat && let Some(code) = code {
                 let playback = ctrl && code == NativeKey::KeyP;
                 let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
-                let maximize = shift && !ctrl && !alt && !super_key && code == NativeKey::Space && !editing;
+                let maximize = shift && !ctrl && !alt && !super_key && code == NativeKey::Space && !editing && !listening;
                 if playback || panel || maximize {
+                    if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| CanvasActionFeedback::default()); }
                     if playback && editing { state.end_game_editing(app); }
                     self.handle_global_shortcut(code, state, app);
                     self.editor_shortcut_keys.insert(code);
+                    state.sync_game_lifecycle(app);
                     return true;
                 }
-                if code == NativeKey::Escape && !editing && self.dismiss_editor_escape(state, app) {
+                if code == NativeKey::Escape && !editing && !listening && self.dismiss_editor_escape(state, app) {
                     self.editor_shortcut_keys.insert(code);
                     return true;
                 }
                 state.game_input.held_keys.insert(code);
             }
+            if listening || !state.game_captured() {
+                if let Some(event) = event {
+                    state.game_input.actions.event(&mut app.world, event, false, |_, _| CanvasActionFeedback::default());
+                }
+                return true;
+            }
             if state.game_captured() {
+                if editing && pressed && code == Some(NativeKey::Escape) && !state.game_input.platform.ime.committed.is_empty() {
+                    // Keep the commit delivered before Escape and return keyboard focus to Game.
+                    state.publish_game_input(app, 0.0, true, None, |_, _, _, _| {});
+                    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.set_input_focus(world, None));
+                    if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default()); }
+                    self.editor_shortcut_keys.insert(NativeKey::Escape);
+                    return true;
+                }
+                if let Some(event) = event.filter(|_| state.game_input.actions.running()) { state.game_input.actions.pending_keys.push(event); }
                 state.game_input.record_key(input, modifiers, editing);
-            } else if !pressed && let Some(code) = code {
-                state.game_input.platform.set_key(KeyCode::from_winit(code), false);
-                state.game_input.platform.begin_frame();
             }
             return true;
         }
@@ -58,7 +81,30 @@ impl EditorState {
     pub(crate) fn game_capture_owned(&self) -> bool { self.game_input.captured && self.focus_panel == FocusPanel::Game }
 
     pub(crate) fn game_editing(&self, app: &App) -> bool {
-        self.game_captured() && app.world.resource::<CanvasRuntime>().focused_input().is_some()
+        let canvas = app.world.resource::<CanvasRuntime>();
+        self.game_captured() && (canvas.focused_input().is_some() || canvas.input_is_composing())
+    }
+
+    pub(crate) fn sync_game_action_gate(&mut self, app: &mut App) {
+        let captured = self.game_captured();
+        self.game_input.actions.set_enabled(&mut app.world, captured);
+    }
+
+    pub(crate) fn flush_game_action_save(&mut self, app: &mut App) {
+        if let Err(error) = crate::game_actions::flush_save(app) { self.log("WARN", error.to_string()); }
+    }
+
+    pub(crate) fn game_modifiers(&mut self, app: &mut App, modifiers: Modifiers) {
+        self.game_input.actions.modifiers = modifiers;
+        if self.game_capture_owned() { self.game_input.platform.modifiers = modifiers; }
+        let event = CanvasEvent::Modifiers(modifiers);
+        if !self.game_input.actions.pending_keys.is_empty() {
+            self.game_input.actions.pending_keys.push(event);
+            return;
+        }
+        self.game_input.actions.event(&mut app.world, event, false, |world, _| {
+            CanvasActionFeedback::from_canvas(world.resource::<CanvasRuntime>(), false, Default::default())
+        });
     }
 
     pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
@@ -72,6 +118,7 @@ impl EditorState {
             self.game_input.frozen = frozen;
             set_nav_paused(app, frozen);
         }
+        self.sync_game_action_gate(app);
     }
 
     pub(crate) fn end_game_editing(&mut self, app: &mut App) {
@@ -92,6 +139,7 @@ impl EditorState {
         self.game_input.gamepads.extend_from_slice(pads);
         self.flush_game_pointer(app);
         self.publish_game_input(app, dt, self.game_captured(), window, dispatch);
+        self.game_input.actions.finish();
     }
 
     pub(crate) fn flush_game_step(&mut self, app: &mut App, dt: f32) {
@@ -100,9 +148,10 @@ impl EditorState {
         if captured { set_nav_paused(app, false); }
         self.publish_game_input(app, dt, captured, None, |_, _, _, _| {});
         if captured { set_nav_paused(app, true); }
+        self.game_input.actions.finish();
     }
 
-    fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>,
+    pub(crate) fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>,
         dispatch: impl FnOnce(&Self, &mut CanvasRuntime, &mut me_ecs::World, &CanvasNavOutput),
     ) {
         let mut snapshot = GameInputState::default();
@@ -118,9 +167,17 @@ impl EditorState {
             {
                 input.clipboard = window.and_then(|(window, _)| me_platform::clipboard::read(window));
             }
+            let editing = self.game_editing(app);
+            let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
             let output = app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
-                canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output))
+                let output = canvas.route_nav_input_with_a11y(world, &input, |canvas, world, output| dispatch(self, canvas, world, output));
+                if escape && editing && output.cancel_consumed && canvas.focused_input().is_none() { canvas.set_input_focus(world, None); }
+                output
             });
+            let mut feedback = CanvasActionFeedback::from_canvas(app.world.resource::<CanvasRuntime>(), false, output.consumption.clone());
+            feedback.text_editing |= editing;
+            if output.canvas_cancel == Some(CanvasCancelSource::Escape) { feedback.nav.keys.insert(KeyCode::Escape); }
+            self.game_input.actions.finish_keys(&mut app.world, &feedback);
             self.log_canvas_diagnostics(app);
             for click in output.clicks.iter().copied() { self.log_canvas_click(app, click); }
             if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
@@ -209,7 +266,7 @@ impl GameInput {
     }
 
     fn filtered_snapshot(&self, consumed: &CanvasNavConsumption) -> GameInputState {
-        let mut platform = self.copy_buttons(|key| !consumed.consumes_key(key), |_| true, self.hide_left_release);
+        let mut platform = self.copy_buttons(|key| !consumed.consumes_key(key), |button| !self.hidden_mouse_releases.contains(&button) || self.platform.is_mouse_down(button));
         platform.cursor_delta = self.platform.cursor_delta;
         platform.scroll_delta = self.platform.scroll_delta;
         if !consumed.typed_chars {
@@ -233,7 +290,7 @@ impl GameInput {
     }
 
     fn clear_frozen_input(&mut self) {
-        self.platform = self.copy_buttons(|_| true, |_| false, false);
+        self.platform.clear_all_holds();
         self.finish_input_frame();
         self.pointer.retain(|(action, _, _)| *action == me_ui::pointer::PointerAction::Cancel);
         self.last_hit = None;
@@ -244,16 +301,15 @@ impl GameInput {
         self.key_presses.clear();
         self.key_modifiers = None;
         self.typed_samples.clear();
-        self.hide_left_release = false;
+        self.hidden_mouse_releases.clear();
         self.clear_pending_text();
         for (_, pad) in &mut self.gamepads { pad.begin_frame(); }
     }
 
     /// Recreate only the admitted controls, preserving both edges of a within-frame tap.
-    fn copy_buttons(&self, keep_key: impl Fn(KeyCode) -> bool, keep_mouse: impl Fn(MouseButton) -> bool, hide_left_release: bool) -> InputState {
+    fn copy_buttons(&self, keep_key: impl Fn(KeyCode) -> bool, mouse_edge: impl Fn(MouseButton) -> bool) -> InputState {
         let raw = &self.platform;
         let keys = raw.keys_down().chain(raw.keys_just_released()).filter(|&key| keep_key(key));
-        let mouse_edge = |button| keep_mouse(button) && !(button == MouseButton::Left && hide_left_release && !raw.is_mouse_down(button));
         let mouse = raw.mouse_buttons_down().chain(raw.mouse_buttons_just_released()).filter(|&button| mouse_edge(button));
         let mut state = InputState::default();
         state.cursor_position = raw.cursor_position;

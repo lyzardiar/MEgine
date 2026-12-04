@@ -25,6 +25,12 @@ impl EditorInputController {
             if crate::inspector_particle_3d::scroll(state, self.cursor_px, scroll) { return; }
             if crate::inspector_components::physics_3d::scroll(state, tree, self.cursor_px, scroll) || crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
+            if crate::controls_ctx::region_at(tree, x, y, &["AudioMixerPane"]).is_some() {
+                if let (Some(view), Some(content)) = (crate::controls_ctx::find_named_rect(tree, "AudioMixerPane"), crate::controls_ctx::find_named_rect(tree, "AudioMixerPane::Body")) {
+                    state.mixer_scroll = (state.mixer_scroll - scroll * 36.0).clamp(0.0, (content.height - view.height).max(0.0));
+                }
+                return;
+            }
             if crate::controls_ctx::region_at(tree, x, y, &["TilePalette"]).is_some() {
                 crate::tile_palette::scroll(state, scroll);
                 return;

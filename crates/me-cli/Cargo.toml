@@ -23,6 +23,7 @@ me-script          = { workspace = true }
 me-physics         = { workspace = true }
 me-audio           = { workspace = true }
 me-anim            = { workspace = true }
+me-platform.workspace = true
 blake3             = { workspace = true }
 image              = { workspace = true }
 serde              = { workspace = true }
@@ -33,6 +34,3 @@ tracing            = { workspace = true }
 tracing-subscriber = { workspace = true }
 tree-sitter = "=0.24.7"
 tree-sitter-javascript = "=0.23.1"
-
-[dev-dependencies]
-me-platform.workspace = true

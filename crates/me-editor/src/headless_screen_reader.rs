@@ -306,7 +306,7 @@ impl Replay<'_> {
                 if !down && self.pads.pressed.contains(button) { self.pads.just_released.insert(button); self.pads.pressed.remove(button); }
             }
             CanvasEvent::GamepadStick(axes) => { self.pads.connected = true; self.pads.left_stick = me_base::Vec2::from_array(axes); }
-            CanvasEvent::Resize(..) | CanvasEvent::Dpi(_) | CanvasEvent::StepMs(_) | CanvasEvent::FocusLost => {}
+            CanvasEvent::Resize(..) | CanvasEvent::Dpi(_) | CanvasEvent::StepMs(_) | CanvasEvent::FocusLost | CanvasEvent::FocusGained => {}
         }
     }
 

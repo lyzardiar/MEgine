@@ -101,12 +101,21 @@ impl AudioEngine {
         self.play(Owner::Detached, clip, params, None)
     }
 
-    pub fn play_preview(&mut self, clip: &AudioClipRef, mut params: VoiceParams) -> Result<VoiceId, AudioError> {
+    pub fn play_preview(&mut self, clip: &AudioClipRef, params: VoiceParams) -> Result<VoiceId, AudioError> {
+        self.play_preview_routed(clip, params, None)
+    }
+
+    /// Replace the Edit session's preview voice and mix it through the given group.
+    pub fn play_group_preview(&mut self, clip: &AudioClipRef, params: VoiceParams, group: MixerGroupRef) -> Result<VoiceId, AudioError> {
+        self.play_preview_routed(clip, params, Some(group))
+    }
+
+    fn play_preview_routed(&mut self, clip: &AudioClipRef, mut params: VoiceParams, binding: Option<MixerGroupRef>) -> Result<VoiceId, AudioError> {
         self.stop_preview();
         if self.session != AudioSessionMode::Edit { return Err(AudioError::InvalidSession); }
         params.bus = AudioBus::Master;
         let clip = self.resolve(clip, "")?;
-        self.play(Owner::Preview, clip, params, None)
+        self.play(Owner::Preview, clip, params, binding)
     }
 
     pub fn preview_slot(&self) -> Option<VoiceId> { self.preview_slot }
@@ -182,7 +191,8 @@ impl AudioEngine {
         let sound = VoiceSound { shared: shared.clone(), input, rate: clip.sample_rate(), total: clip.frames(), region, initial: (params.volume, params.pan, params.pitch), crossfade: restart.crossfade };
         let pcm = Arc::new(Mutex::new(sound.into_render()));
         let group = self.resolve_source_group(params.bus, binding.as_ref());
-        let route = ActiveRoute::new(&self.mixer, pcm, group, binding, owner == Owner::Preview);
+        let direct_preview = owner == Owner::Preview && binding.is_none();
+        let route = ActiveRoute::new(&self.mixer, pcm, group, binding, direct_preview);
         if let Err(error) = route.attach(&mut self.mixer) {
             if let Some(stream) = stream { self.streams.close(stream); }
             return Err(error);
@@ -245,7 +255,7 @@ impl AudioEngine {
         self.recent.push_back((telemetry, owner));
     }
 
-    pub fn stop_preview(&mut self) { if let Some(id) = self.preview_slot { self.stop_voice(id); } }
+    pub fn stop_preview(&mut self) { if let Some(id) = self.preview_slot { self.stop(id, false); } }
     pub fn stop_entity_voice(&mut self, entity: Entity) { if let Some(id) = self.entity_voice(entity) { self.stop_voice(id); } }
 
     pub fn stop_all_voices(&mut self) {
@@ -463,7 +473,8 @@ impl Voice {
     fn restore_route(&mut self, mixer: &mut Mixer, group: MixerGroupId) -> Result<(), AudioError> {
         let previous = self.route.group;
         let initial = if mixer.slot(previous).is_some() { previous } else { group };
-        let route = ActiveRoute::new(mixer, self.route.pcm.clone(), initial, self.route.binding.clone(), self.preview());
+        let direct_preview = self.preview() && self.route.binding.is_none();
+        let route = ActiveRoute::new(mixer, self.route.pcm.clone(), initial, self.route.binding.clone(), direct_preview);
         route.attach(mixer)?;
         self.route = route;
         if initial != group { self.route.select(mixer, group, 480)?; }
