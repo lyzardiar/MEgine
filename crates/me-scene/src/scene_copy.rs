@@ -90,8 +90,10 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             external_targets.insert(id, target);
             external_binding_ids.insert(id, record_id(world, target));
         }
-        for row in record.camera_stack_2d.iter().flat_map(|stack| &stack.overlays) {
-            if let SceneEntityBinding::Entity(id) = row.camera && !ids.contains(&id) {
+        let cameras = record.camera_stack_2d.iter().flat_map(|stack| stack.overlays.iter().map(|row| row.camera))
+            .chain(record.virtual_camera_rig_2d.iter().flat_map(|rig| rig.cameras));
+        for binding in cameras {
+            if let SceneEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
                 external_targets.insert(id, target);
                 external_binding_ids.insert(id, record_id(world, target));

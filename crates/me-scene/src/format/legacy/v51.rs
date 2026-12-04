@@ -175,6 +175,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
         }).collect(),
     })
 }

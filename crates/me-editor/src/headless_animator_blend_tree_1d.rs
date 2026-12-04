@@ -16,7 +16,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
         let output = value(args, index)?;
         let option = |flag| args.iter().position(|arg| arg == flag).map(|index| value(args, index)).transpose();
         let project = Path::new(option("--project")?.unwrap_or(".")).canonicalize().map_err(|error| error.to_string())?;
-        if args[index] == SIDEBAR { return sidebar::run(&project, Path::new(output)); }
+        if args[index] == SIDEBAR {
+            return std::thread::scope(|scope| {
+                std::thread::Builder::new().name("animator-blend-tree-sidebar".into()).stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, || sidebar::run(&project, Path::new(output))).map_err(|error| error.to_string())?
+                    .join().map_err(|_| "Animator blend tree sidebar replay panicked".to_owned())?
+            });
+        }
         let selected = option("--scene")?;
         for relative in selected.as_ref().map_or(SCENES, std::slice::from_ref) {
             let replays = Replay::for_scene(Path::new(relative))?;

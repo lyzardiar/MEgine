@@ -74,6 +74,8 @@ mod canvas_tests;
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 pub mod canvas_stack_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod virtual_camera_2d_replay;
 pub mod canvas_aspect_ratio_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_rect_mask_softness_probe;

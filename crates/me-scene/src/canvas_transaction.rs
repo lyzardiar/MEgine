@@ -395,6 +395,10 @@ impl CommittedTransaction {
                     rebind_bits(entity_bits);
                     crate::format::camera_follow::rebind(follow, entities);
                 }
+                SceneOp::SetVirtualCamera2D { entity_bits, rig, .. } => {
+                    rebind_bits(entity_bits);
+                    if let Some(rig) = rig { crate::format::virtual_camera::rebind(rig, entities); }
+                }
                 SceneOp::SetCameraStack2D { entity_bits, stack } => {
                     rebind_bits(entity_bits);
                     if let Some(stack) = stack { crate::format::camera_stack::rebind(stack, entities); }
@@ -488,6 +492,10 @@ impl InverseOp {
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }
+            }
+            Self::RestoreVirtualCamera(entity, _, rig) => {
+                rebind(entity);
+                if let Some(rig) = rig { crate::format::virtual_camera::rebind(rig, entities); }
             }
             Self::RestoreCameraStack(entity, stack) => {
                 rebind(entity);

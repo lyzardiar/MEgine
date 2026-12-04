@@ -2,7 +2,7 @@
 
 use crate::{CanvasFrame, CanvasSprite, canvas_toggle::visual_target};
 use bevy_ecs::prelude::*;
-use me_render::{SceneRenderer, sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference}};
+use me_render::{SceneRenderer, sprite_assets::{CanvasSwapAssetIssue, LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference}};
 use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, UiButton, UiImage, UiToggle};
 use me_ui::SelectableVisualState;
 use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}, time::Duration};
@@ -44,6 +44,16 @@ impl<'a> CanvasSpriteSwap<'a> {
     pub fn for_toggle(world: &'a World, frame: &CanvasFrame, owner: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
         let canvas = frame.node(owner)?.canvas;
         let target = visual_target(world, frame, owner, canvas, toggle.target_graphic)?;
+        Self::with_toggle_target(world, target, toggle, is_on)
+    }
+
+    /// Resolve the authored target without requiring a running Canvas view.
+    pub fn for_toggle_binding(world: &'a World, owner: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
+        let target = me_scene::CanvasBindingSlot::ToggleTargetGraphic.resolve(world, owner).ok()?;
+        Self::with_toggle_target(world, target, toggle, is_on)
+    }
+
+    fn with_toggle_target(world: &'a World, target: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
         Some(Self { target, image: world.get::<UiImage>(target)?, on: is_on.then_some(&toggle.on_sprites), shared: &toggle.sprites })
     }
 
@@ -91,7 +101,7 @@ impl<'a> CanvasSpriteSwap<'a> {
 /// Shape and Alpha Hit continue to resolve the authored image through their existing caches.
 #[derive(Default, Resource)]
 pub struct CanvasSpriteSwapAssets {
-    samples: HashMap<SpriteReference, Result<LoadedSprite, String>>,
+    samples: HashMap<SpriteReference, Result<LoadedSprite, CanvasSwapAssetIssue>>,
     native: Option<NativePublication>,
 }
 
@@ -142,7 +152,7 @@ impl CanvasSpriteSwapAssets {
         let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
         let mut bindings = HashMap::new();
         let samples = Self::load_samples(references, |reference| {
-            let (sprite, binding) = assets.as_mut().map_err(|error| error.clone())?.resolve_canvas_swap_with_binding(renderer, reference)?;
+            let (sprite, binding) = assets.as_mut().map_err(|_| CanvasSwapAssetIssue::NotReady)?.resolve_canvas_swap_with_binding(renderer, reference)?;
             if let Some(binding) = binding { bindings.insert(reference.clone(), binding); }
             renderer.bind_sprite_asset(sprite);
             Ok(sprite)
@@ -152,19 +162,19 @@ impl CanvasSpriteSwapAssets {
     }
 
     pub fn sync_with(world: &mut World, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, String>) {
-        let samples = Self::load_samples(Self::references(world), &mut resolve);
+        let samples = Self::load_samples(Self::references(world), |reference| resolve(reference).map_err(|_| CanvasSwapAssetIssue::NotReady));
         world.insert_resource(Self { samples, native: None });
     }
 
-    fn load_samples(references: BTreeSet<SpriteReference>, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, String>) -> HashMap<SpriteReference, Result<LoadedSprite, String>> {
+    fn load_samples(references: BTreeSet<SpriteReference>, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, CanvasSwapAssetIssue>) -> HashMap<SpriteReference, Result<LoadedSprite, CanvasSwapAssetIssue>> {
         references.into_iter().map(|reference| {
             let sample = resolve(&reference);
             (reference, sample)
         }).collect()
     }
 
-    pub fn sample(&self, reference: &SpriteReference) -> Option<Result<LoadedSprite, &str>> {
-        self.samples.get(reference).map(|result| result.as_ref().copied().map_err(String::as_str))
+    pub fn sample(&self, reference: &SpriteReference) -> Option<Result<LoadedSprite, CanvasSwapAssetIssue>> {
+        self.samples.get(reference).copied()
     }
 
     pub(crate) fn binding(&self, reference: &SpriteReference) -> Option<&SpriteAtlasBinding> {

@@ -41,8 +41,13 @@ pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> {
     let mut details = Vec::new();
     let mut line = |text: &str, color| details.extend(wrap(text, width).into_iter().map(|text| (text, color)));
-    line("Write target · Ctrl+C to copy", pk::MUTED);
+    line(if session.nested.is_some() { "Write target P · Ctrl+C to copy" } else { "Write target · Ctrl+C to copy" }, pk::MUTED);
     line(&session.source.path, pk::HI);
+    if let Some((id, name, child)) = &session.nested {
+        line(&format!("{name} · Position #{id}"), pk::HI);
+        line("Inherited source C", pk::MUTED);
+        line(&child.path, pk::HI);
+    }
     if let Some(base) = &session.base {
         line("Base path", pk::MUTED);
         line(&base.path, pk::HI);
@@ -90,7 +95,7 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
         for (entity, key) in &impact.removed_sibling_overrides {
             line(&format!("Removed on member #{entity} · {}", title(key)), pk::WARN);
         }
-        if preview.is_variant() {
+        if preview.is_variant() || preview.nested_position().is_some() {
             line(&format!("{} linked instances in this scene", preview.affected_instances().len()), pk::HI);
             for (id, name) in preview.affected_instances() { line(&format!("{name} · #{id}"), pk::TEXT); }
         }
@@ -101,7 +106,8 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
 
 pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, session: &Session, width: f32, x: f32, banner: UiRect, window_height: f32) {
     let inner = (width - 12.0).max(1.0);
-    let submit = if session.is_variant_revert() { "Revert to Base" } else if session.base.is_some() { "Apply to Variant" } else { "Apply to Prefab" };
+    let submit = if session.is_variant_revert() { "Revert to Base" } else if session.base.is_some() { "Apply to Variant" }
+        else if session.nested.is_some() { "Apply to P" } else { "Apply to Prefab" };
     let (feedback, color, recover) = match &session.phase {
         Phase::Ready => (None, pk::HI, Some((CONFIRM, submit))),
         Phase::Writing => (Some(if session.is_variant_revert() { "Reverting…".into() } else { "Applying…".into() }), pk::MUTED, Some((CONFIRM, submit))),

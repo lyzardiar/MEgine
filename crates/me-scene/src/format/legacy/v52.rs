@@ -175,6 +175,7 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: None,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
         }).collect(),
     })
@@ -224,7 +225,7 @@ fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
     let ron = ron::to_string(&legacy).unwrap();
     assert_eq!(crate::format::decode_scene_ron(&ron).unwrap(), legacy);
     let bin = crate::format::encode_scene_bin(&legacy).unwrap();
-    assert!(bin.starts_with(b"MSCENE54"));
+    assert!(bin.starts_with(super::super::SCENE_BIN_MAGIC));
     assert_eq!(crate::format::decode_scene_bin(&bin).unwrap(), legacy);
 
     if let Some(path) = std::env::var_os("ME_TEST_SPRITE_SWAP_LEGACY_BIN") {
@@ -268,6 +269,6 @@ fn mscene52_preserves_3d_particles_and_independent_sprite_rig() {
     assert_eq!(skin.rig_path, "assets/Old.spriterig.ron");
     assert!(skin.shared_member.is_none());
     let rewritten = super::super::encode_scene_bin(&decoded).unwrap();
-    assert!(rewritten.starts_with(b"MSCENE54"));
+    assert!(rewritten.starts_with(super::super::SCENE_BIN_MAGIC));
     assert_eq!(super::super::decode_scene_bin(&rewritten).unwrap(), decoded);
 }

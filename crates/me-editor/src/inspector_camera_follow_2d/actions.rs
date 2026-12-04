@@ -17,7 +17,7 @@ pub(super) const FIELDS: [&str; 11] = ["CamFollow2DOffsetX", "CamFollow2DOffsetY
 pub(crate) fn add_reason(state: &EditorState, world: &World, entity: Option<Entity>) -> &'static str {
     let Some(entity) = entity.filter(|e| world.get_entity(*e).is_ok()) else { return "Select a GameObject"; };
     if state.is_playing { "Read-only while playing" }
-    else if world.get::<Camera3D>(entity).is_none() { "Requires a Camera component" }
+    else if world.get::<Camera3D>(entity).is_none() && world.get::<me_render::VirtualCamera2D>(entity).is_none() { "Requires a Camera component" }
     else if world.get::<CameraFollow2D>(entity).is_some() { "Already added" }
     else if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
     else { "" }
@@ -29,7 +29,7 @@ pub(crate) fn entry(state: &EditorState, app: &App, entity: Option<Entity>) -> M
 }
 
 pub(crate) fn camera_remove_reason(state: &EditorState, app: &App, kind: crate::state::CompKind) -> &'static str {
-    if matches!(kind, crate::state::CompKind::Camera) && state.inspected_entity().is_some_and(|e| app.world.get::<CameraFollow2D>(e).is_some()) {
+    if matches!(kind, crate::state::CompKind::Camera) && state.inspected_entity().is_some_and(|e| app.world.get::<CameraFollow2D>(e).is_some() && app.world.get::<me_render::VirtualCamera2D>(e).is_none()) {
         "Cannot remove Camera while Camera Follow 2D depends on it"
     } else { "" }
 }

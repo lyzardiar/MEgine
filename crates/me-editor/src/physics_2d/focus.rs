@@ -31,7 +31,7 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
             name == "InspLayerPick" || area::is_control(name) || name == area::ADD_COMPONENT && area_entry
                 || name.starts_with("CanvasEdit_") && !read_only || button && super::composite::is_control(name) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
-                && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name)) || matches!(name,
+                && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
                 "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
@@ -118,7 +118,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         } else {
             state.insp_scroll = (state.insp_scroll + offset).max(0.0);
         }
-        state.canvas_controls.focus = (is_check(&name) || name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_standard_control_actions::is_scrollbar_control(&name)).then_some(name.clone());
+        state.canvas_controls.focus = (is_check(&name) || name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_standard_control_actions::is_scrollbar_control(&name) || crate::inspector_canvas_sprite_swap::tab_control(&name)).then_some(name.clone());
         state.physics_ui.keyboard_target = Some(name.clone());
         if !super::begin_field(&name, state, app) && (name.starts_with("CanvasEdit_") || crate::inspector_canvas_control_actions::is_field(&name)) {
             crate::inspector_2d_actions::handle_command(&name, state, app);

@@ -60,8 +60,9 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_image.fill.clockwise", &[crate::inspector_image_fill_actions::CLOCKWISE]),
     (crate::inspector_image_fill_actions::alpha::OVERRIDE, &[crate::inspector_image_fill_actions::alpha::PICK, crate::inspector_image_fill_actions::alpha::NUMBER]),
     ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
-    ("ui_navigation.select_on_up", &["UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavSelectDownBtn"]),
-    ("ui_navigation.select_on_left", &["UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavSelectRightBtn"]),
+    ("ui_navigation.select_on_up", &["UiNavUpPickBtn", "UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn", "UiNavSelectDownBtn"]),
+    ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
+    ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
     ("rigid_body_2d.enabled", &["P2BodyEnabled"]), ("collider_2d.enabled", &["P2ColliderEnabled"]),
     ("tilemap.enabled", &["TilemapEnabledToggle"]), ("tilemap.cells", &["TilemapCellsOverrideRow"]),
 ];
@@ -91,6 +92,8 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
     match name {
         "PrefabSelectAssetBtn" => super::prefab_ops::source_path(state, node).is_some(),
         "PrefabSelectBaseBtn" => super::base_path(app, state, node).is_some(),
+        "PrefabSelectNestedChildBtn" => super::scene_position(&app.world, entity).is_some_and(|position| super::prefab_ops::nested_child_path(state, &position).is_some()),
+        "PrefabRevertNestedPositionBtn" => revertible(state, node),
         "PrefabUnpackBtn" | "PrefabRescanSourceBtn" => !state.is_playing,
         "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => revertible(state, node),
         _ if name.starts_with("Revert") => revertible(state, node),
@@ -243,6 +246,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if is_variant { attach_origin(tree, state, header, &key, origin_label(app, entity, &key), false, width); }
     }
     for key in ["is_static", "tag", "layer", "transform.translation", "rect_transform.anchored_position"] {
+        if super::prefab_ops::nested_placement_locked(app, entity, key) { continue; }
         decorate_field(tree, state, node, entity, width, key);
     }
     for key in &node.overridden_fields {
@@ -371,7 +375,7 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
         tree.add_child(row, icon);
         let text = if is_variant { title(&key) } else { format!("{} (Removed from Prefab)", title(&key)) };
         label(tree, row, &format!("{id}::lbl"), &text, pk::MUTED);
-        button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], !state.is_playing && resolved(node), false);
+        button(tree, state, row, &format!("RevertRemovedComp_{key}"), "Revert", None, [52.0, 20.0], revertible(state, node), false);
         let menu = super::apply::ghost_menu(&key);
         state.prefab_ui.menu_hits.borrow_mut().push((menu.clone(), key.clone()));
         button(tree, state, row, &menu, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
