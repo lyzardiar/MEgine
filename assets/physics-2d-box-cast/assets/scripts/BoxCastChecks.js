@@ -20,7 +20,7 @@ function expectHit(ctx, hit, entity, distance, center, normal = [-1, 0], isSenso
     }
     requireThat(hit.isSensor === isSensor, `wrong sensor flag on ${entity}`);
     requireThat(Object.isFrozen(hit) && Object.isFrozen(hit.entity) && Object.isFrozen(hit.center) && Object.isFrozen(hit.normal), "hit must be read-only");
-    return { entity, distance: hit.distance, center: hit.center, normal: hit.normal, isSensor: hit.isSensor };
+    return { entity, entity_handle: [hit.entity.lo, hit.entity.hi], distance: hit.distance, center: hit.center, normal: hit.normal, isSensor: hit.isSensor };
 }
 
 function runCase(ctx, id, run) {
