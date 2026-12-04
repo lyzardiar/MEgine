@@ -89,7 +89,7 @@ fn prepare_project(output: &Path) -> Result<(PathBuf, Value)> {
         fs::copy(source.join("meproject.ron"), project.join("meproject.ron"))?;
     } else {
         let manifest = me_project::ProjectManifest { schema_version: me_project::SCHEMA_VERSION, name: "Cavern Lantern".into(),
-            engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: MAIN.into(), script_entry: String::new() };
+            engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: MAIN.into(), script_entry: String::new(), scenes: None };
         fs::write(project.join("meproject.ron"), ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())?)?;
     }
     me_asset::bake_sprite_atlases(&project, false)?;

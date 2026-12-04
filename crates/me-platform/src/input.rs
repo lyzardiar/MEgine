@@ -1,9 +1,10 @@
 //! Unified keyboard, pointer, and IME composition input state.
 
 use me_base::Vec2;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 pub enum KeyCode {
     A, B, C, D, E, F, G, H, I, J, K, L, M,
     N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
@@ -16,13 +17,19 @@ pub enum KeyCode {
     Other(u32),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 pub enum MouseButton {
     Left,
     Right,
     Middle,
     Back,
     Forward,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InputEdge {
+    Key { key: KeyCode, pressed: bool },
+    Mouse { button: MouseButton, pressed: bool },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -49,6 +56,7 @@ pub struct ImeState {
 
 #[derive(Clone, Debug, Default)]
 pub struct InputState {
+    edges: Vec<InputEdge>,
     pressed_keys: HashSet<KeyCode>,
     just_pressed_keys: HashSet<KeyCode>,
     just_released_keys: HashSet<KeyCode>,
@@ -65,6 +73,7 @@ pub struct InputState {
 
 impl InputState {
     pub fn begin_frame(&mut self) {
+        self.edges.clear();
         self.just_pressed_keys.clear();
         self.just_released_keys.clear();
         self.just_pressed_mouse.clear();
@@ -87,6 +96,10 @@ impl InputState {
     pub fn keys_down(&self) -> impl Iterator<Item = KeyCode> + '_ {
         self.pressed_keys.iter().copied()
     }
+
+    /// Physical edges in arrival order. Ups are retained after a focus clear so
+    /// consumers can distinguish physical neutral from synthetic hold cleanup.
+    pub fn edges(&self) -> &[InputEdge] { &self.edges }
 
     pub fn keys_just_pressed(&self) -> impl Iterator<Item = KeyCode> + '_ {
         self.just_pressed_keys.iter().copied()
@@ -119,9 +132,11 @@ impl InputState {
         if pressed {
             if self.pressed_keys.insert(key) {
                 self.just_pressed_keys.insert(key);
+                self.edges.push(InputEdge::Key { key, pressed });
             }
-        } else if self.pressed_keys.remove(&key) {
-            self.just_released_keys.insert(key);
+        } else {
+            if self.pressed_keys.remove(&key) { self.just_released_keys.insert(key); }
+            self.edges.push(InputEdge::Key { key, pressed });
         }
     }
 
@@ -129,9 +144,11 @@ impl InputState {
         if pressed {
             if self.pressed_mouse.insert(button) {
                 self.just_pressed_mouse.insert(button);
+                self.edges.push(InputEdge::Mouse { button, pressed });
             }
-        } else if self.pressed_mouse.remove(&button) {
-            self.just_released_mouse.insert(button);
+        } else {
+            if self.pressed_mouse.remove(&button) { self.just_released_mouse.insert(button); }
+            self.edges.push(InputEdge::Mouse { button, pressed });
         }
     }
 

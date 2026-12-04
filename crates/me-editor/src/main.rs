@@ -137,6 +137,7 @@ mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
 mod scene_ops;
+mod play_scene_switch;
 mod script_debug_ui;
 mod script_hot_reload;
 mod headless_script_hot_reload;
@@ -225,6 +226,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     tile_anim_scene_preview::register_runtime(&mut app);
+    app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
     use me_ecs::IntoScheduleConfigs;
     state::audio::production::install(&mut app, headless_audio);
     app.add_systems(me_app::Stage::PostUpdate, state::audio::production::sync_listeners.before(me_audio::sync_audio_sources_system));
@@ -362,7 +364,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         if let Some(path) = self.startup_scene.take() {
             if let Err(err) = self.editor_state.try_load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer)) {
                 if self.startup_reporter.requested() {
-                    return self.fail_startup(event_loop, me_project::ProjectError::at("SceneLoadFailed", &path, err));
+                    return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
                 }
                 self.editor_state.log("ERR", err);
             }
@@ -550,6 +552,9 @@ impl NativeEditorRunner {
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
                     let cpu_t0 = Instant::now();
+                    if self.editor_state.game_live() {
+                        comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
+                    }
                     font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
@@ -660,6 +665,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = play_scene_switch::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("ProjectSceneListVerificationFailed: {error}"); std::process::exit(1); }
+        return;
+    }
     if args_os.len() == 1 && args_os[0] == "--engine-info" {
         me_project::print_engine_info(me_project::Role::Editor);
         return;
@@ -814,7 +823,7 @@ fn main() {
     }
     if let Err(err) = run_editor(&args_os) {
         eprintln!("me-editor: {err}");
-        std::process::exit(if err.is_activity_conflict() { 5 } else { 1 });
+        std::process::exit(if err.is_activity_conflict() { 5 } else if err.code == "NoEnabledStartupScene" { 3 } else { 1 });
     }
 }
 
@@ -826,7 +835,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         let mut app = build_editor_app(true);
         if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
         if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
-            let err = me_project::ProjectError::at("SceneLoadFailed", &path, err);
+            let err = me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err);
             if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
             return Err(err);
         }

@@ -32,6 +32,8 @@ pub(super) struct Snapshot {
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
+    pub(super) scene: Option<crate::ActiveRuntimeScene>,
+    pub(super) scene_error: Option<(String, String)>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
@@ -61,6 +63,10 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
+            snapshot.scene = Some(queue.current.clone());
+            snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
+        }
         let mut ordered_names = HashMap::new();
         for (entity, order) in &query {
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
@@ -105,19 +111,29 @@ pub(super) enum StagedOp {
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
     Runtime(Entity, ScriptRuntimeCommand),
+    #[cfg(not(target_arch = "wasm32"))]
+    Audio(crate::ScriptAudioCommand),
+    RequestSceneSwitch(crate::SceneSwitchTarget),
 }
 
 impl StagedOp {
-    pub(super) fn target(&self) -> Entity {
+    pub(super) fn target(&self) -> Option<Entity> {
         match self {
-            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) => *entity,
-            Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
-            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => *entity,
+            Self::CanvasGroup(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(_) => None,
+            Self::RequestSceneSwitch(_) => None,
         }
     }
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Audio(command) => adapter.apply_audio_command(world, command),
+            Self::RequestSceneSwitch(address) => {
+                if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
+            }
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::ImageFill(entity, patch) => {
                 if adapter.apply_image_fill(world, entity, patch) == Some(true) {
@@ -349,7 +365,7 @@ impl HostBridge {
                     None => {}
                 }
             } else {
-                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()));
+                let entity = cached.as_deref_mut().and_then(|snapshot| snapshot.entities.get_mut(&op.target()?));
                 outcome.active_changed |= op.commit(world, adapter, entity, layout_changed.as_mut().filter(|changed| !**changed));
             }
         }

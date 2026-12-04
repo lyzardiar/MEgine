@@ -1,0 +1,22 @@
+CanvasAcceptance(
+    frames: [
+        (input: "[KeyDown(Space)]", checks: [(id: "F01", action_events: [("Gameplay/Jump", "Started")], pressed_actions: ["Gameplay/Jump"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[KeyRepeat(Space)]", checks: [(id: "F02", action_events: [], pressed_actions: ["Gameplay/Jump"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[KeyUp(Space)]", checks: [(id: "F03", action_events: [("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([KeyDown(ShiftLeft), KeyDown(E)])]", checks: [(id: "F04", action_events: [("Gameplay/SpecialInteract", "Started")], pressed_actions: ["Gameplay/SpecialInteract"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[KeyUp(ShiftLeft)]", checks: [(id: "F05", action_events: [], pressed_actions: ["Gameplay/SpecialInteract"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[KeyUp(E)]", checks: [(id: "F06", action_events: [("Gameplay/SpecialInteract", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(900.0, 360.0), Release(900.0, 360.0)])]", checks: [(id: "F07", action_events: [("Gameplay/PrimaryFire", "Started"), ("Gameplay/PrimaryFire", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(130.0, 132.0), Release(130.0, 132.0)])]", checks: [(id: "F08", action_events: [], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[KeyDown(D)]", checks: [(id: "F09", action_events: [("Gameplay/MoveRight", "Started")], pressed_actions: ["Gameplay/MoveRight"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(200.0, 62.0), Release(200.0, 62.0)])]", checks: [(id: "F10", action_events: [("Gameplay/MoveRight", "Canceled")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Key(Space), Text(\" \"), ImePreedit(\"ni\", Some((0, 2))), ImeCommit(\"你好\"), Key(Escape)])]", checks: [(id: "F11", action_events: [], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([KeyUp(D), KeyDown(Space)])]", checks: [(id: "F12", action_events: [("Gameplay/Jump", "Started")], pressed_actions: ["Gameplay/Jump"], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[FocusLost]", checks: [(id: "F13", action_events: [("Gameplay/Jump", "Canceled")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(130.0, 190.0), Release(130.0, 190.0), Key(Escape)])]", checks: [(id: "F14", action_events: [], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(130.0, 190.0), Release(130.0, 190.0), KeyDown(E), KeyUp(E)])]", checks: [(id: "F15", action_events: [], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+        (input: "[Frame([Press(130.0, 190.0), Release(130.0, 190.0), KeyDown(K)])]", checks: [(id: "F16", action_events: [], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "K")])]),
+        (input: "[Frame([KeyUp(K), Key(Space), Key(K)])]", checks: [(id: "F17", action_events: [("Gameplay/Jump", "Started"), ("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "K")])]),
+        (input: "[Frame([Press(530.0, 190.0), Release(530.0, 190.0), Key(K), Key(Space)])]", checks: [(id: "F18", action_events: [("Gameplay/Jump", "Started"), ("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "Space")])]),
+    ],
+)

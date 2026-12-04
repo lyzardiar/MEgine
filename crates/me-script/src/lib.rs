@@ -89,6 +89,8 @@ pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
 pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 pub use runtime_api::{ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
@@ -96,6 +98,7 @@ pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSc
 pub use schema::{ScriptSchemaCache, query_script_schema};
 pub use session::{ScriptPreflightError, ScriptSessionMode, ScriptSessionOptions, ScriptSessionStartError, begin_play_session, call_canvas_action, call_canvas_input, call_canvas_entity_click, call_canvas_entity_value, call_canvas_global_callback, call_canvas_global_input, call_canvas_global_value, dispatch_canvas_click, drain_canvas_value_events, end_play_session, preflight, sync_canvas_value_session, sync_play_session};
 pub use session::dispatch_canvas_link_click;
+pub use session::{PreparedPlaySession, prepare_play_session};
 pub use sourcemap::{SourceMapError, SourceMapV3};
 #[cfg(not(target_arch = "wasm32"))]
 pub use vm::QuickJsVm;
@@ -361,3 +364,5 @@ mod tests {
         assert!(dts.contains("export interface EntityId"));
     }
 }
+mod scene_switch;
+pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};

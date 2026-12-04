@@ -7,7 +7,7 @@
 pub mod animation_2d;
 pub mod sprite_parts_2d;
 mod audio;
-pub use audio::{SerializedAudioListener, SerializedAudioSource};
+pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
@@ -20,6 +20,8 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 pub mod format;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scene_switch;
 pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;

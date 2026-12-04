@@ -65,7 +65,7 @@ struct EntityV53 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<super::common::AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -100,6 +100,7 @@ pub(in crate::format) fn decode_bin_v53(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV53, rkyv::rancor::Error>(payload).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
     if scene.schema_version != 53 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
@@ -166,7 +167,7 @@ impl From<EntityV53> for EntityRecord {
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,

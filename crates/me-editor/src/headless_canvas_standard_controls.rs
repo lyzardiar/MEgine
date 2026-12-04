@@ -15,20 +15,19 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-pub(super) fn sprite_swap_with_worker(paths: &[String]) -> Result<(), String> {
+pub(super) fn sprite_swap_with_worker(paths: &[String], size: [u32; 2]) -> Result<(), String> {
     std::thread::scope(|scope| {
         std::thread::Builder::new().name("canvas-sprite-swap".into()).stack_size(8 * 1024 * 1024)
-            .spawn_scoped(scope, || sprite_swap(paths).map_err(|error| error.to_string())).map_err(|error| error.to_string())?
+            .spawn_scoped(scope, || sprite_swap(paths, size).map_err(|error| error.to_string())).map_err(|error| error.to_string())?
             .join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
 }
 
-fn sprite_swap(paths: &[String]) -> VerifyResult {
+fn sprite_swap(paths: &[String], size: [u32; 2]) -> VerifyResult {
     let [project, scene, script, output] = paths else { return Err("expected four paths".into()); };
     let output = Path::new(output);
     fs::create_dir_all(output)?;
     me_asset::bake_sprite_atlases(Path::new(project), false)?;
-    let size = [320, 180];
     let mut editor = Verification::with_dimensions(Path::new(project), size)?;
     let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
     editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });

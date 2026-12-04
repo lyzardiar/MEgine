@@ -157,7 +157,42 @@ export type ScriptTriggerEvent3D = Readonly<{
   other: EntityId;
 }>;
 
+export type ScriptAudioCurve = "linear" | "smoothstep" | "equalpower";
+
+/** QuickJS mixer API. Getters read committed state. Writes commit in call order after a successful callback. */
+export interface ScriptAudioApi {
+  getGroupVolume(group: string): number | null;
+  isGroupMuted(group: string): boolean | null;
+  /** Volume is in [0, 2]. The default fade is 0.005 seconds. */
+  setGroupVolume(group: string, volume: number, fadeSeconds?: number): boolean;
+  /** The default fade is 0.005 seconds. */
+  setGroupMuted(group: string, muted: boolean, fadeSeconds?: number): boolean;
+  getActiveSnapshot(): string;
+  getActiveSnapshotId(): string;
+  isSnapshotTransitioning(): boolean;
+  /** Defaults to an immediate, linear transition. */
+  transitionToSnapshot(snapshot: string, durationSeconds?: number, curve?: ScriptAudioCurve): boolean;
+  /** Returns the explicitly bound stable group ID. The omitted target is the callback entity. */
+  getSourceOutputGroup(target?: EntityId | null): string | null;
+  /** A null group clears the explicit route. The one-argument form targets the callback entity. */
+  setSourceOutputGroup(group: string | null): boolean;
+  setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
+}
+
+export interface ActiveRuntimeScene {
+  readonly name: string;
+  readonly path: string;
+  readonly buildIndex: number | null;
+  readonly enabledCount: number;
+}
 export interface ScriptHostApi {
+  readonly audio: ScriptAudioApi;
+  readonly scene: {
+    load(pathOrUniqueName: string): boolean;
+    loadByIndex(buildIndex: number): boolean;
+    current(): ActiveRuntimeScene | null;
+    lastError(): { readonly code: string; readonly message: string } | null;
+  };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
@@ -352,4 +387,5 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const me: ScriptHostApi;
 }

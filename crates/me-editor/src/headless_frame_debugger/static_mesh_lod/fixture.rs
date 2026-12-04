@@ -103,7 +103,7 @@ pub(super) fn stage(editor: &mut Editor, counts: bool) -> Result<Value> {
     light.rotation = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::from_array(script.main_light.direction).normalize()).to_array();
     light.dir_light = Some(SerializedDirLight { color: [1.0; 3], intensity: 3.0, cast_shadows: script.main_light.cast_shadows });
     entities.push(light);
-    let mut scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Static Mesh LOD Authoring".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities };
+    let mut scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Static Mesh LOD Authoring".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities };
     if counts { stage_count_scene(&project, &scene)?; }
     let mut spare = entity(SPARE, "LOD Spare", Some(GROUP))?;
     spare.mesh = scene.entities[1].mesh.clone();
@@ -137,6 +137,6 @@ fn stage_count_scene(project: &Path, fixture: &SceneAsset) -> Result {
     scene.entities.push(local);
     crate::scene_document::save_scene_document(&project.join(COUNT_SOURCE), COUNT_SOURCE, &scene)?;
     let manifest = me_project::ProjectManifest { schema_version: me_project::SCHEMA_VERSION, name: scene.name,
-        engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: COUNT_SOURCE.into(), script_entry: String::new() };
+        engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: COUNT_SOURCE.into(), script_entry: String::new(), scenes: None };
     super::super::write_ron(&project.join(me_project::PROJECT_FILE), &manifest)
 }

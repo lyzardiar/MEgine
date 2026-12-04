@@ -6427,6 +6427,38 @@ CLI 测试以 `MENGINE_QA_CLI` 指向冻结 CLI。每端另验 14 个原文件�
 
 **整单发布验收不通过。** Windows、双端动画和六项 Editor 离屏门禁通过。WebGPU 与 Android 两项 P1 退回程序修复。冻结 Editor 和逐项 UE 回执留给 `task_4a474137` 复用。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-2b0d06e/`，保留首轮失败、构建和运行命令、各包及资源指纹和逐项日志。总回执 `receipt.json` SHA-256 `49a4d50b3f824b308b28a9cdcd6fd64c568f9692dd8d1b9dc6168a8092211614`。
 
+### 返工复验（e52d668）
+
+保留 `2b0d06e` 的首轮结果。平台本地已合并台账，最新远端 `rewrite/v2` 提交 `59977ba` 为本分支祖先，`git merge-tree --write-tree refs/remotes/origin/rewrite/v2 HEAD` 退出 0。将本单记录放在动画事件夹具联合审查之后，以便其他验收继续在台账末尾追加。签收规格 §5.5～5.6 已补齐，§5.3 已订正为 F42→T12。
+
+原 WebGPU 证据来自 `1bfcbeb`，Android Debug 证据来自 `e52d668`。因版本或构建配置不同，本轮固定 Release 从 `e52d6680d750028ceadd7d401d5714524198d6c8` 的 Git 快照取源，排除上游检出的未提交修改。共享 `target/` 执行 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli`，退出 0。Windows x64 MSVC，Rust／Cargo 1.100.1，三程序 `--engine-info` 均退出 0 且内嵌完整提交。
+
+同源 Release 执行 `scripts/run-animation-event-verification.py` 和 `--nographics --verify-animation-events`，13 个运行检查点、Edit 零派发及 UE-AE-01～06 通过。证据根 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/release-e52d668/`，冻结程序位于 `target/animation-events-release-e52d668/bin/`。
+
+- Windows 九场景独立包导出、包内冻结 Player 的 F60 真值对账及历史 MSCENE24 原字节导出均退出 0。候选正常写出同期 MSCENE30。WebGPU 首轮因绑定工具未登记退出 4。设置已签收的 wasm-bindgen 0.2.130 后，生产 WebGPU Release 共 10/10 通过。ForwardOnce 浏览器回执为 Ready，F0～F61 采样和事件证据已保存，另 9 个预检与容错用例见 `web-final/receipt.json`。
+- Windows 固定 CLI 补测矩阵 6/9。启用的非启动场景缺控制器或控制器可达剪辑时，`build --target windows` 错误退出 0 且生成发布目录，合并为一项 P1。缺源 Sprite 阻断发布，退出 1，与规格要求的 3 不符，登记 P2。三种容错输入均退出 0。将 `AnimatorSwitch` 设为启动场景的 2/2 对照均正确退出 3 且无输出目录，定位至 `crates/me-cli/src/sprite_normals/authored.rs` 的 Windows 场景收集。逐项证据见 `windows-preflight.json` 与 `windows-startup-control/windows-preflight.json`。
+- Android AGP 8.7.2 缓存补齐命令退出 0，固定 CLI 的六个缺件或损坏用例均退出 3，未创建发布目录，详见 `android-preflight-final/receipt.json`。上游后续提交 `bddd0f4` 的 Debug APK 模拟器回执停在 Booting，`f4444eb` 补交 Vulkan 调试标签调整，尚待同候选的完成回执。同源 Release 的两个 Android ABI 已编译，正例首次打包在 Gradle 组装阶段缺少离线 `com.android.tools.lint:lint-gradle:31.7.2`，退出 5 且无发布目录，见 `android-forward-final/receipt.json`。用已安装 Build-Tools 35.0.0 完成独立 `assembleRelease` 缓存预热，退出 0。固定 CLI 复跑 `build <隔离工程> --target android-apk --release --abi arm64-v8a,x86_64 --out <隔离输出>`，Gradle 因 Manifest 显式设置 `android:debuggable` 触发 `HardcodedDebugMode`，CLI 退出 5 且无发布目录，登记 P1。APK 内部校验、Android 容错正例和模拟器运行因正例构建失败未执行。完整命令及日志见 `android-forward-warm/receipt.json`、`android-forward-warm/forward.log`。
+- 构建、复算和逐项证据见同目录 `candidate.json`、`replay/verification.json`、`ue/ue-animation-events.txt`、`exports.json`、`web-bindgen/forward/`。冻结清单 SHA-256 `09dd05be4e5e390d7e0ea7c6ea55e32af5d0a14e76c6171d9e1586fac7b41ef5`。
+
+跨包定向回归 47 项通过，分别为 `me-anim --lib anim2d` 37 项、`me-scene --lib clip_event` 5 项、`me-script --lib anim_events_tests` 4 项、Editor 同值保存 v1 片段及侧车 1 项。实际命令及退出码见 `cross-commands.json`、`cross-final.json`。同一 Editor 进程连续两轮故障场景 Play→F15→Stop 仍未覆盖。
+
+**本轮整体发布不通过。** 同源双端、Windows 正例和生产 WebGPU 正例已通过。Windows 启用场景收集 P1 与 Android Release Manifest P1 退回修复。总回执 `final-receipt.json` SHA-256 `2cc5831074105aa0637d386e7b8e3b6e1c6d6678720fbb82582d415a5d4c4b42`。
+
+### 冻结候选留存复核（e52d668）
+
+远端 `rewrite/v2` 仍为 `59977ba`，当前分支再次执行 `git merge --no-edit refs/remotes/origin/rewrite/v2` 已同步，`git merge-tree --write-tree refs/remotes/origin/rewrite/v2 HEAD` 退出 0。上一轮总回执文件已不在原证据目录，保留此前台账与回执哈希，以下为新取证。
+
+- 使用 `e52d668` 固定提交的 Git 资产与脚本快照，复算 Cargo.lock、Windows x64 Release 三程序 SHA-256 和内嵌提交，均与原记录一致。复用冻结产物，双端 `scripts/run-animation-event-verification.py` 与 Editor `--nographics --verify-animation-events` 分别退出 0，13 个检查点、Edit 零派发及 UE-AE-01～06 全过。
+- 受管冻结 CLI 重新执行 Windows 五个最小复现实例。启用的非启动场景缺控制器或可达剪辑均退出 0 并出包，P1 仍成立。将该场景设为启动场景后两个对照均退出 3，无输出目录。缺源 Sprite 退出 1，无输出目录，P2 仍成立。
+- Android 保留的 Release lint 中间报告确认 `HardcodedDebugMode`，归档 Manifest 为 `android:debuggable="false"`，暂存目录无 APK。Android P1 仍成立。本轮为原始中间证据复核，Android 未重建，模拟器未运行。WebGPU 10/10 和跨包 47 项沿用上一轮已记录结果。
+- 复核证据位于 `tmp/docs-artifacts/testing-batches/animation-clip-events/task_51e958a6/recheck-e52d668-retained/`，含冻结身份、逐项命令、退出码及原始 lint 摘要。总回执 `receipt.json` SHA-256 `19793d69a26685b142251259c209e2b52a17fc15b146a4f3adc49496161ffe33`。发布不通过，两项 P1 需提交修复候选后再复验。
+
+### 固定 Release 收口复验（79a0539）
+
+- 同提交冻结 Editor／Player／CLI。复跑九场景 13 个检查点，Edit 派发、Play VM 实例化、作者写入均为 0，UE-AE-01～06 全过。同 PID `26156` 两轮 Play → F15 → Stop 均记录故障槽 `ROLLBACK ops=2`、健康槽 `COMMIT ops=1`、零事件告警与作者恢复。
+- Windows 正式扫描与出包矩阵 13/13 通过。启用次场景与启动场景的八条拒绝输入均退出 3，无发布目录。正常出包核对 18 项闭包。独立包 Player 指纹匹配，实际启动生成 320×180 画面，原始夹具 F0 派发一次。WebGPU Release 矩阵 10/10 通过，无头浏览器正例达到 Ready，F0 和 F60 对账通过。
+- Android 生产负例六项均退出 3，无发布目录。解决主机 libclang 和 NDK 资源头配置后，冻结 CLI 生产双 ABI Release APK 退出 0，Release lint、v2 签名、16 KB 对齐及 26 项索引载荷通过。宿主 GLES 在同一 APK 上通过可见首帧、F0／F1 和同 PID 恢复。宿主 Vulkan 停于 `frame_submit`，SwANGLE 达到 Ready 并派发、恢复，但应用前台黑帧。整单暂不放行。历史重组 Release 和 x86_64 Debug 的设备证据分别保留。逐项命令、指纹及发布覆盖见 [独立验收记录](test-records/task_51e958a6.md)。
+
 ## task_1b5490a4 · Canvas 图像遮罩夹具返工复核
 
 静态验收通过。复核远端和干净源码 `417b4afb39c5002bdbc0d087a9a5ffa55f7e4e91`。制作人签收的 `docs/designs/canvas-image-mask.md` §6 与该候选 §6 正文一致。原 P1 缺件已关闭，保留 `6bde89a` 和 `tmp/docs-artifacts/testing-batches/canvas-image-mask/task_1b5490a4/review.json`。

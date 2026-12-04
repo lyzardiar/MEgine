@@ -25,6 +25,9 @@ impl HostBridge {
                 return if op == "boxCast2D" { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity) }
                     else { raycast_scope.dispatch(&ctx, request, entity) };
             }
+            if let Some(op) = op.strip_prefix("audio.") {
+                return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);
+            }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
@@ -36,8 +39,10 @@ impl HostBridge {
             Ok(())
         })?;
         let factory: Function = ctx.eval(include_str!("../host_api.js"))?;
-        let bridge: Object = factory.call((call, check_async))?;
-        ctx.globals().prop("ME", Property::from(bridge.get::<_, Object>("global")?))?;
+        let bridge: Object = factory.call((call, check_async, true))?;
+        let global = bridge.get::<_, Object>("global")?;
+        ctx.globals().prop("ME", Property::from(global.clone()))?;
+        ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))
     }
 

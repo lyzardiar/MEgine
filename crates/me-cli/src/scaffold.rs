@@ -53,11 +53,10 @@ type ScaffoldResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn generate(dir: &Path, name: &str, template: ProjectTemplate) -> ScaffoldResult<()> {
     let script_entry = if template == ProjectTemplate::Empty { "" } else { SCRIPT };
     fs::create_dir_all(dir.join("assets/scenes"))?;
-    let manifest = ProjectManifest {
+    let mut manifest = ProjectManifest {
         schema_version: SCHEMA_VERSION, name: name.into(), engine_version: ENGINE_VERSION.into(), engine_build: Some(BUILD_ID.into()),
-        template: Some(template), startup_scene: STARTUP.into(), script_entry: script_entry.into(),
+        template: Some(template), startup_scene: STARTUP.into(), script_entry: script_entry.into(), scenes: None,
     };
-    atomic_ron(&dir.join(PROJECT_FILE), &manifest, false)?;
     let seed = unique_id()?;
     let mut app = App::new();
     if !script_entry.is_empty() {
@@ -80,7 +79,9 @@ fn generate(dir: &Path, name: &str, template: ProjectTemplate) -> ScaffoldResult
     } else {
         AssetMeta::for_path(STARTUP, ImporterKind::Scene)
     };
-    write_resalted_meta(&scene_path, STARTUP, &seed, meta, ImporterKind::Scene)?;
+    let guid = write_resalted_meta(&scene_path, STARTUP, &seed, meta, ImporterKind::Scene)?;
+    manifest.scenes = Some(vec![me_project::ProjectSceneEntry { guid, path: STARTUP.into(), enabled: true }]);
+    atomic_ron(&dir.join(PROJECT_FILE), &manifest, false)?;
     if !script_entry.is_empty() { write_starter_scripts(dir, &app)?; }
 
     let project = Project::open(dir)?;
