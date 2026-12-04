@@ -138,13 +138,16 @@ fn split(axis: SplitAxis, ratio: f32, first: Box<DockNode>, second: Box<DockNode
 }
 
 pub(super) fn layout(editor: &mut Verification, inspector: f32, side_by_side: bool, tray: &str) {
-    let width = editor.dimensions[0] as f32 - 3.0;
+    let divider = crate::dock_host::DOCK_SPLIT_PX;
+    let width = editor.dimensions[0] as f32 - divider;
+    let hierarchy_ratio = (100.0 / width).clamp(0.10, 0.90);
+    let hierarchy_width = (width * hierarchy_ratio).floor().max(80.0);
     let views = if side_by_side { split(SplitAxis::Horizontal, 0.5, tabs(&["scene_view"]), tabs(&["game_view"])) }
         else { tabs(&["scene_view", "game_view"]) };
     let work = split(SplitAxis::Vertical, 0.53, views, tabs(&[tray, if tray == "project" { "timeline" } else { "project" }]));
-    let rest = width - 103.0;
+    let rest = width - hierarchy_width - divider;
     let center = split(SplitAxis::Horizontal, (rest - inspector) / rest, work, tabs(&["inspector"]));
-    editor.state.dock.main = *split(SplitAxis::Horizontal, 100.0 / width, tabs(&["hierarchy"]), center);
+    editor.state.dock.main = *split(SplitAxis::Horizontal, hierarchy_ratio, tabs(&["hierarchy"]), center);
     editor.state.dock.maximized = None;
     editor.state.show_activity_bar = false;
 }
