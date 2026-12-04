@@ -121,6 +121,8 @@ pub(super) use v51::decode_bin_v51;
 pub(super) use v51::encode_v51_for_test;
 mod v52;
 pub(super) use v52::decode_bin_v52;
+mod v53;
+pub(super) use v53::decode_bin_v53;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]
