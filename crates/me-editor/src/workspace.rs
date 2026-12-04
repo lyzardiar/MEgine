@@ -34,6 +34,12 @@ pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, widt
     build_workspace(app, state, width, height, true, true)
 }
 
+pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut build: impl FnMut(&mut App, &EditorState) -> UiTree) -> UiTree {
+    crate::inspector_virtual_camera_2d::sync_preview_focus(app, state);
+    let tree = build(app, state);
+    if crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) { build(app, state) } else { tree }
+}
+
 /// Lay out view-only input against the current publication without advancing the Edit preview.
 pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
     build_workspace(app, state, width, height, false, false)
