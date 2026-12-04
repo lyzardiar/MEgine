@@ -11,6 +11,13 @@ import subprocess
 ROOT = Path.cwd()
 SOURCE = ROOT / 'assets/canvas-sprite-swap'
 ROIS = {'button': [600, 180, 960, 260], 'toggle_target': [84, 500, 108, 524], 'toggle_check': [89, 505, 103, 519]}
+# Event schedule frozen from the pre-SpriteSwap 14-prefix legacy replay.
+EVENT_TRUTH = {
+    3: ['Canvas click: button="Under_Popup_Btn" count=1'],
+    7: ['Canvas toggle: entity="Mute_Toggle" is_on=true count=1'],
+    8: ['Canvas toggle: entity="Mute_Toggle" is_on=false count=2'],
+    11: ['Canvas toggle: entity="Toggle_Low" is_on=false count=1', 'Canvas toggle: entity="Toggle_High" is_on=true count=1'],
+}
 parser = argparse.ArgumentParser()
 parser.add_argument('--player', type=Path, required=True)
 parser.add_argument('--project', type=Path, required=True)
@@ -36,6 +43,10 @@ for step in range(len(events) + 1):
     if result.returncode:
         raise RuntimeError(f'step {step}: player exit {result.returncode}; see log')
     image = Image.open(png).convert('RGBA')
-    rows.append({'step': step, 'event': events[step - 1] if step else 'initial', 'events': [line for line in result.stdout.splitlines() if line.startswith(('Canvas click:', 'Canvas toggle:'))], 'roi': {name: {'box': box, 'rgba_sha256': hashlib.sha256(image.crop(box).tobytes()).hexdigest()} for name, box in ROIS.items()}})
+    actual_events = [line for line in result.stdout.splitlines() if line.startswith(('Canvas click:', 'Canvas toggle:'))]
+    expected_events = [event for checkpoint, values in EVENT_TRUTH.items() if checkpoint <= step for event in values]
+    if actual_events != expected_events:
+        raise RuntimeError(f'step {step}: event mismatch; expected {expected_events!r}, actual {actual_events!r}; see log')
+    rows.append({'step': step, 'event': events[step - 1] if step else 'initial', 'events': actual_events, 'roi': {name: {'box': box, 'rgba_sha256': hashlib.sha256(image.crop(box).tobytes()).hexdigest()} for name, box in ROIS.items()}})
 (output / 'observations.json').write_text(json.dumps({'player_sha256': hashlib.sha256(player.read_bytes()).hexdigest(), 'scene_sha256': hashlib.sha256((SOURCE / 'States.mscene.ron').read_bytes()).hexdigest(), 'rows': rows}, indent=2) + '\n', encoding='utf-8')
-print(f'Captured {len(rows)} SpriteSwap steps; observations require independent truth comparison')
+print(f'Captured {len(rows)} SpriteSwap steps; event truth passed; ROI observations require independent truth comparison')

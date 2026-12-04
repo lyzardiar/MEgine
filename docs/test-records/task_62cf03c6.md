@@ -44,3 +44,9 @@
 - `scripts/check-sprite-swap-source-truth.py` 独立固定 Button、Toggle Off、Toggle On 各五态的切片编号及源 RGBA，核对场景槽位、图集条目、导入矩形和每个切片的全部源像素。`python -B scripts/check-sprite-swap-source-truth.py` 退出 0，15 项通过。
 - 场景目标图使用作者颜色和圆角，源 RGBA 不是屏幕 ROI 真值。此检查不覆盖回放步、交互事件或渲染结果；五态逐步真值和 §7 的专项场景仍须完成，不能据此交付完整候选验收。
 - 重试 `cargo test -q -p me-ui-bridge --lib ss03_ --message-format=short` 时显示受管构建队列等待；会话中断后进程句柄已失效，未取得退出码或测试结果。不得记为通过。
+
+## 旧版逐步事件真值接入
+
+- `scripts/capture-canvas-sprite-swap-states.py` 新增 0–13 步的累计事件断言，固定步骤 3 的 Button 点击、7/8 的 Mute 开关、11 的互斥组 Low/High 事件及其顺序；其余步骤要求不增加事件。期望来自变更前旧版 14 步回执，不从本次候选帧回填。
+- Python AST 读取脚本中的 `EVENT_TRUTH` 并对照 `tmp/docs-artifacts/sprite-swap-legacy/legacy-comparison.json` 全部 14 个历史前缀：退出 0，`PASS: 14 legacy event prefixes`；`python -B -m py_compile scripts/capture-canvas-sprite-swap-states.py` 退出 0。命令示例：`python -B -c "import ast,json; from pathlib import Path; m=ast.parse(Path('scripts/capture-canvas-sprite-swap-states.py').read_text()); d=ast.literal_eval(next(n.value for n in m.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='EVENT_TRUTH' for t in n.targets))); rows=json.loads(Path('tmp/docs-artifacts/sprite-swap-legacy/legacy-comparison.json').read_text()); assert len(rows)==14 and all(r['logs']==[v for k,vs in d.items() if k<=r['step'] for v in vs] for r in rows)"`。
+- 此次未运行候选 Player；14 步只提供事件真值，不构成五态覆盖、实际引用或独立渲染 ROI 真值。禁用态、回退与恢复、图集重打包、遮罩／Alpha Hit、Inspector 事务及 Camera／World 仍待补齐，整体验收未通过。
