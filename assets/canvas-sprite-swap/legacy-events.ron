@@ -1,0 +1,17 @@
+// 1280x720; scene assets/canvas-standard-controls/scenes/Main.mscene.ron.
+// Each entry is one input frame; capture prefix lengths 0..13 individually.
+[
+    Move(910.0, 220.0), // 1 Button hover
+    Press(910.0, 220.0), // 2 Button press + hover + focus
+    Release(910.0, 220.0), // 3 Button release
+    Move(1000.0, 300.0), // 4 Button focus without hover
+    Move(150.0, 512.0), // 5 Toggle hover
+    Press(150.0, 512.0), // 6 Toggle press
+    Release(150.0, 512.0), // 7 Toggle On
+    KeyDown(Space), // 8 keyboard confirm down
+    KeyUp(Space), // 9 keyboard confirm up
+    Press(150.0, 444.0), // 10 group High press
+    Release(150.0, 444.0), // 11 group arbitration
+    Press(150.0, 512.0), // 12 capture
+    FocusLost, // 13 cancel capture
+]
