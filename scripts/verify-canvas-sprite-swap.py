@@ -236,6 +236,18 @@ def events(path):
     return rows
 
 
+def comparable_controls(controls):
+    comparable = []
+    for row in controls:
+        selected = row.get("resolved")
+        if selected and selected["source"] == "Authored":
+            # The Editor can draw an authored mask from its dedicated source texture.
+            # Each host must still match its own extracted draw and report its physical binding.
+            row = {**row, "resolved": {key: value for key, value in selected.items() if key not in ("atlas", "uv")}}
+        comparable.append(row)
+    return comparable
+
+
 def replay(output, label, editor, player, cli, mode, variant, steps, expectations, callbacks=None, *, reuse=None):
     out = output / label
     out.mkdir()
@@ -274,7 +286,7 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
             failures.append(f"{step}: callbacks differ from host or fixed truth")
         if (e["backend"], e["adapter"]) != (p["backend"], p["adapter"]):
             failures.append(f"{step}: adapter mismatch")
-        if e["controls"] != p["controls"]:
+        if comparable_controls(e["controls"]) != comparable_controls(p["controls"]):
             failures.append(f"{step}: control extraction mismatch")
         images = {host: Image.open(out / host / f"{key}.png").convert("RGBA") for host in observations}
         controls = {host: {row["owner"]: row for row in obs["controls"]} for host, obs in observations.items()}

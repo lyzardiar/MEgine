@@ -26,4 +26,10 @@ crew-build -- python scripts/verify-canvas-sprite-swap.py --editor <Editor.exe> 
 - Overlay 另外对账 30 个检查点的 36 个固定 ROI，差异像素 0。使用 `player-prefix-truth/verified-summary.json` 和同目录逐步命令、日志与 PNG。
 - SS-03 Player 源项目六次离屏运行退出 0。坏 GUID、失效切片、On 同态共用槽、无有效目标、资源缺失及恢复覆盖 8 个固定 ROI，差异像素 0。原始证据在 `player-reference-smoke/`，其 `summary.json` SHA-256 为 `2f79453cd8e760881ace07bed3217b7882fdefa07f299897ba48af8091406444`。
 
+## Debug 双端取证
+
+- Editor、Player、CLI 三个定向 Debug 构建均退出 0。三端可执行文件冻结在 `bins/`，分别为 `me-editor.exe`、`me-player-report.exe`、`me-cli.exe`。
+- 源项目矩阵 42 步退出 0，336 组双端 ROI 和 248 次固定真值比较的差异像素与最大通道差均为 0。原始证据在 `source-debug-verified/`，`report.json` SHA-256 为 `a6aca6de6449ba25ab102f95ebadf4638345a3c5286f577ece1591d092cb54c1`。Editor 的作者遮罩可使用独立纹理，Player 使用图集页，两端报告各自实际物理绑定并核对绘制提取。状态槽继续严格对账图集绑定和 UV。
+- 同一组取证程序运行 `--case fallback` 退出 0，5 步、15 组双端 ROI、12 次固定真值比较均为零差异。原始证据在 `fallback-candidate/`，`report.json` SHA-256 为 `38536c153306d49818c5f845395679edc23162734472288fead7739a71b0c994`。
+
 正式冻结 Release 候选的双端对账留待任务 `task_62cf03c6`。
