@@ -1,0 +1,38 @@
+(
+    schema_version: 50, name: "Swap", entities: [
+        (
+            stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Orthographic, orthographic_size: 4.5, clear_flags: SolidColor,
+                fov_y_degrees: 60.0, near: 0.1, far: 100.0, clear_color: (0.0, 0.0, 0.0, 1.0), active: true, pixel_perfect_2d: None)),
+        ),
+        (
+            stable_id: 2, name: "Swap Root", tag: "", parent_id: None, sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            shared_sprite_skeleton_2d: Some((library_guid: ((56, 31, 242, 34, 41, 93, 86, 151, 149, 240, 69, 113, 50, 78, 17, 149)), library_path: "assets/sprite-skinning-2d-swap/Rigs/Swap.spriteparts.ron")),
+            animation_player_2d: Some((
+                driver: Timeline((guid: ((186, 169, 178, 114, 48, 38, 94, 163, 175, 94, 231, 104, 48, 151, 190, 194)), path: "assets/sprite-skinning-2d-swap/Animations/SwapBend.anim2d.ron")),
+                enabled: true, play_on_awake: true, speed: 1.0,
+                bindings: [(slot: 1, target: Entity(2))],
+            )),
+        ),
+        (
+            stable_id: 3, name: "Badge", tag: "", parent_id: Some(2), sibling_index: 1, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((21, 92, 208, 78, 49, 231, 92, 98, 170, 137, 249, 147, 17, 3, 88, 72))), sprite_path: "assets/sprite-skinning-2d-swap/Sprites/Green.png", sprite_slice_id: 1,
+                draw_mode: Simple, light_mode: Unlit, color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Gameplay", order_in_layer: 0,
+            )),
+            sprite_skin_2d: Some((enabled: true, shared_member: Some((group_root_id: 2, category_id: 10, part_id: 101)))),
+        ),
+        (
+            stable_id: 4, name: "Sleeve", tag: "", parent_id: Some(2), sibling_index: 2, active: true,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((230, 134, 117, 94, 190, 9, 89, 147, 175, 106, 162, 172, 128, 150, 184, 147))), sprite_path: "assets/sprite-skinning-2d-swap/Sprites/Cyan.png", sprite_slice_id: 1,
+                draw_mode: Simple, light_mode: Unlit, color: (1.0, 1.0, 1.0, 1.0), sorting_layer: "Gameplay", order_in_layer: 0,
+            )),
+            sprite_skin_2d: Some((enabled: true, shared_member: Some((group_root_id: 2, category_id: 20, part_id: 201)))),
+        ),
+    ],
+)
