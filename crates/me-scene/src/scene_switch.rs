@@ -1,9 +1,23 @@
-use crate::{SceneAsset, animation_2d::{AnimationAssets2D, AnimationRuntime2D}, format::try_restore_scene_snapshot};
+use crate::{SceneAsset, animation_2d::{AnimationAssets2D, AnimationRuntime2D}};
 use me_app::Time;
-use me_ecs::{World, bevy_ecs::system::RunSystemOnce};
-use me_project::{ProjectError, RuntimeSceneCatalog, SceneAddress, contained_file, scene_short_name};
-use me_script::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
-use std::path::Path;
+use me_ecs::{Entity, World, bevy_ecs::system::RunSystemOnce};
+use me_project::{ProjectError, RuntimeSceneCatalog, SceneAddress, SceneEntry, contained_file, scene_short_name};
+use me_script::{ActiveRuntimeScene, PreparedPlaySession, SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
+use std::{collections::HashSet, path::Path};
+
+mod instances;
+mod resources;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+pub use instances::{SceneInstance, target_entities};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SceneChangeKind { Single, AdditiveLoad, AdditiveUnload }
+
+struct AdditiveScene {
+    entry: SceneEntry,
+    generation: u64,
+}
 
 pub mod verify;
 pub mod verify_additive;
@@ -12,17 +26,22 @@ struct RuntimeScenes {
     catalog: RuntimeSceneCatalog,
     scripts: ScriptSessionOptions,
     asset_revision: u64,
+    additive: Option<AdditiveScene>,
 }
 
 pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, scripts: ScriptSessionOptions, asset_revision: u64) {
+    let generation = instances::next_generation(world);
+    instances::mark_main(world, generation);
     world.insert_resource(SceneSwitchQueue::new(active_scene(&catalog, path)));
-    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision });
+    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, additive: None });
 }
 
 fn active_scene(catalog: &RuntimeSceneCatalog, path: &str) -> ActiveRuntimeScene {
+    let path = path.replace('\\', "/");
     ActiveRuntimeScene {
-        name: scene_short_name(path).into(), path: path.into(),
-        build_index: catalog.active_entry(path).and_then(|entry| entry.build_index),
+        name: scene_short_name(&path).into(),
+        build_index: catalog.active_entry(&path).and_then(|entry| entry.build_index),
+        path,
         enabled_count: catalog.enabled().len() as u32,
     }
 }
@@ -85,50 +104,177 @@ pub fn apply_pending(
     teardown: impl FnOnce(&mut World),
     ready: impl FnOnce(&mut World, &Path),
 ) -> bool {
-    let Some(request) = world.get_resource_mut::<SceneSwitchQueue>().and_then(|mut queue| queue.take_request()) else { return false; };
-    let Some(runtime) = world.get_non_send::<RuntimeScenes>() else { return false; };
-    let prepared = (|| {
-        let address = match request {
-            SceneSwitchTarget::Index(index) => SceneAddress::Index(index),
-            SceneSwitchTarget::PathOrName(path) => SceneAddress::PathOrName(path),
-            SceneSwitchTarget::Guid(guid) => SceneAddress::Guid(guid),
-        };
-        let target = runtime.catalog.resolve(&address)?;
-        let relative = Path::new(target.load_path());
-        let project = &runtime.scripts.project_root;
-        let scene = read_target(project, relative)?;
-        let mut scratch = World::new();
-        try_restore_scene_snapshot(&mut scratch, &scene)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        let animations = AnimationAssets2D::load(&mut scratch, project)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        let sprite_references = animations.scene_sprite_references(&mut scratch);
-        preflight_sprites(&mut scratch, project, sprite_references)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        crate::skinning_3d::preflight_skinning_3d(&mut scratch, project, None)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        preflight(&mut scratch, project, relative)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        let scripts = me_script::prepare_play_session(&mut scratch, runtime.scripts.clone(), true)
-            .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        Ok::<_, ProjectError>((scene, animations, target.path.clone(), project.clone(), scripts, runtime.asset_revision))
-    })();
-    let (scene, animations, path, project, scripts, asset_revision) = match prepared {
-        Ok(prepared) => prepared,
+    apply_pending_with(world, |scratch, project, scene, _| preflight(scratch, project, scene),
+        |world, kind| { if kind == SceneChangeKind::Single { teardown(world); } },
+        |world, project, kind| { if kind == SceneChangeKind::Single { ready(world, project); } }).is_some()
+}
+
+enum Change {
+    Single { scene: instances::PreparedScene, animations: AnimationAssets2D, scripts: PreparedPlaySession, active: ActiveRuntimeScene },
+    Load { scene: instances::PreparedScene, animations: AnimationAssets2D, entry: SceneEntry, active: ActiveRuntimeScene },
+    Unload { entities: HashSet<Entity> },
+}
+
+struct PendingChange {
+    project: std::path::PathBuf,
+    asset_revision: u64,
+    change: Change,
+}
+
+fn prepare_change(
+    world: &mut World, request: SceneSwitchTarget,
+    preflight: impl FnOnce(&mut World, &Path, &Path, SceneChangeKind) -> Result<(), String>,
+) -> me_project::Result<Option<PendingChange>> {
+    let runtime = world.get_non_send::<RuntimeScenes>().expect("scene switch requires an active runtime");
+    let catalog = runtime.catalog.clone();
+    let options = runtime.scripts.clone();
+    let asset_revision = runtime.asset_revision;
+    let project = options.project_root.clone();
+    let (address, kind) = match request {
+        SceneSwitchTarget::Index(index) => (SceneAddress::Index(index), SceneChangeKind::Single),
+        SceneSwitchTarget::PathOrName(path) => (SceneAddress::PathOrName(path), SceneChangeKind::Single),
+        SceneSwitchTarget::Guid(guid) => (SceneAddress::Guid(guid), SceneChangeKind::Single),
+        SceneSwitchTarget::AdditivePathOrName(path) => (SceneAddress::PathOrName(path), SceneChangeKind::AdditiveLoad),
+        SceneSwitchTarget::AdditiveIndex(index) => (SceneAddress::Index(index), SceneChangeKind::AdditiveLoad),
+        SceneSwitchTarget::UnloadAdditive => {
+            let Some(additive) = &runtime.additive else { return Ok(None); };
+            let scene = additive.entry.load_path().to_owned();
+            let generation = additive.generation;
+            let relative = Path::new(&scene);
+            let kind = SceneChangeKind::AdditiveUnload;
+            let entities = instances::owned_entities(world, generation);
+            let mut scratch = World::new();
+            instances::append_survivors(world, &mut scratch, &entities).and_then(|()| preflight(&mut scratch, &project, relative, kind))
+                .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
+            return Ok(Some(PendingChange { project, asset_revision, change: Change::Unload { entities } }));
+        }
+    };
+
+    let target = catalog.resolve(&address)?;
+    let relative = Path::new(target.load_path());
+    let is_additive = kind == SceneChangeKind::AdditiveLoad;
+    if is_additive {
+        let current = &world.resource::<SceneSwitchQueue>().current;
+        if catalog.active_entry(&current.path).is_some_and(|main| main.guid == target.guid) {
+            return Err(ProjectError::at("AdditiveTargetIsMain", relative, "target is the main scene"));
+        }
+        if let Some(existing) = &runtime.additive {
+            if existing.entry.guid == target.guid { return Ok(None); }
+            return Err(ProjectError::at("AdditiveSlotOccupied", relative, "unload the current additive scene first"));
+        }
+    }
+    let corrupt = |error: &dyn std::fmt::Display| ProjectError::at("SceneCorruptOrUnsupported", relative, error);
+    let source = read_target(&project, relative)?;
+    let scene = instances::PreparedScene::new(world, source, is_additive).map_err(|error| corrupt(&error))?;
+    let mut scratch = World::new();
+    scene.spawn(&mut scratch);
+    let animations = AnimationAssets2D::load(&mut scratch, &project).map_err(|error| corrupt(&error))?;
+    if is_additive { animations.validate_packaged_motions().map_err(|error| corrupt(&error))?; }
+    let sprite_references = animations.scene_sprite_references(&mut scratch);
+    preflight_sprites(&mut scratch, &project, sprite_references).map_err(|error| corrupt(&error))?;
+    crate::skinning_3d::preflight_skinning_3d(&mut scratch, &project, None).map_err(|error| corrupt(&error))?;
+    let active = active_scene(&catalog, &target.path);
+    let change = if is_additive {
+        let mut slot_options = options;
+        slot_options.script_entry = None;
+        me_script::preflight(&mut scratch, &slot_options).map_err(|error| corrupt(&error))?;
+        instances::append_survivors(world, &mut scratch, &HashSet::new()).map_err(|error| corrupt(&error))?;
+        preflight(&mut scratch, &project, relative, kind).map_err(|error| corrupt(&error))?;
+        Change::Load { scene, animations, entry: target.clone(), active }
+    } else {
+        let scripts = me_script::prepare_play_session(&mut scratch, options, true).map_err(|error| corrupt(&error))?;
+        preflight(&mut scratch, &project, relative, kind).map_err(|error| corrupt(&error))?;
+        Change::Single { scene, animations, scripts, active }
+    };
+    Ok(Some(PendingChange { project, asset_revision, change }))
+}
+
+/// Consume the frame's request. The preflight world describes the post-commit entity
+/// set, including survivors on additive changes. Publish staged host resources in ready.
+pub fn apply_pending_with(
+    world: &mut World,
+    preflight: impl FnOnce(&mut World, &Path, &Path, SceneChangeKind) -> Result<(), String>,
+    teardown: impl FnOnce(&mut World, SceneChangeKind),
+    ready: impl FnOnce(&mut World, &Path, SceneChangeKind),
+) -> Option<SceneChangeKind> {
+    let request = world.get_resource_mut::<SceneSwitchQueue>()?.take_request()?;
+    world.get_non_send::<RuntimeScenes>()?;
+    let PendingChange { project, asset_revision, change } = match prepare_change(world, request, preflight) {
+        Ok(prepared) => prepared?,
         Err(error) => {
             tracing::warn!(%error, "scene switch preflight failed");
             world.resource_mut::<SceneSwitchQueue>().last_error = Some(error);
-            return false;
+            return None;
         }
     };
-    let old_time = world.get_resource::<Time>().copied();
+
     stop_requests(world);
-    me_script::end_play_session(world);
-    teardown(world);
+    let (kind, added) = match change {
+        Change::Single { scene, animations, scripts, active } => {
+            remove_additive_for_teardown(world);
+            me_script::end_play_session(world);
+            teardown(world, SceneChangeKind::Single);
+            replace_scene(world, scene, animations, scripts, active, &project, asset_revision);
+            (SceneChangeKind::Single, None)
+        }
+        Change::Load { scene, animations, entry, active } => {
+            teardown(world, SceneChangeKind::AdditiveLoad);
+            let generation = instances::next_generation(world);
+            let entities = scene.append(world, generation);
+            world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").additive = Some(AdditiveScene { entry, generation });
+            let mut queue = world.resource_mut::<SceneSwitchQueue>();
+            queue.set_additive(Some(active));
+            queue.set_tearing_down(false);
+            resources::add_scene(world, &project, animations, &entities);
+            me_script::activate_scene_entities(world, &entities);
+            resources::synchronize(world);
+            (SceneChangeKind::AdditiveLoad, Some(entities))
+        }
+        Change::Unload { entities } => {
+            me_script::destroy_scene_entities(world, &entities);
+            teardown(world, SceneChangeKind::AdditiveUnload);
+            finish_unload(world, &entities);
+            (SceneChangeKind::AdditiveUnload, None)
+        }
+    };
+    world.resource_mut::<SceneSwitchQueue>().set_tearing_down(false);
+    ready(world, &project, kind);
+    if kind == SceneChangeKind::Single {
+        AnimationRuntime2D::dispatch_initial_events(world);
+        crate::camera_follow_2d::begin_play_camera_follow_2d(world);
+    }
+    if let Some(entities) = added { AnimationRuntime2D::dispatch_scene_initial_events(world, &entities); }
+    Some(kind)
+}
+
+/// Stop discards the additive scene before the host stops the main Play session.
+pub fn unload_additive_for_stop(world: &mut World) {
+    stop_requests(world);
+    remove_additive_for_teardown(world);
+}
+
+fn remove_additive_for_teardown(world: &mut World) {
+    let Some(generation) = world.get_non_send::<RuntimeScenes>().and_then(|runtime| runtime.additive.as_ref()).map(|scene| scene.generation) else { return; };
+    let entities = instances::owned_entities(world, generation);
+    me_script::destroy_scene_entities(world, &entities);
+    finish_unload(world, &entities);
+}
+
+fn finish_unload(world: &mut World, entities: &HashSet<Entity>) {
+    resources::remove_scene(world, entities);
+    world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").additive = None;
+    world.resource_mut::<SceneSwitchQueue>().set_additive(None);
+}
+
+fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations: AnimationAssets2D, scripts: PreparedPlaySession,
+    active: ActiveRuntimeScene, project: &Path, asset_revision: u64) {
+    let old_time = world.get_resource::<Time>().copied();
     crate::camera_follow_2d::end_play_camera_follow_2d(world);
     me_render::tilemap::reset_tile_animation_clock(world);
     me_render::TrailRuntime2D::end_session(world);
-    try_restore_scene_snapshot(world, &scene).expect("scene records were validated before teardown");
+    scene.replace(world);
+    let generation = instances::next_generation(world);
+    instances::mark_main(world, generation);
     if let Some(mut history) = world.get_resource_mut::<crate::TransactionLog>() { history.clear_scene_history(); }
     if let Some(old) = old_time {
         let mut time = world.resource_mut::<Time>();
@@ -140,25 +286,20 @@ pub fn apply_pending(
         time.fixed_accumulator = 0.0;
     }
     if let Some(mut extracted) = world.get_resource_mut::<me_render::ExtractedScene>() { *extracted = Default::default(); }
-    let runtime = world.remove_non_send::<RuntimeScenes>().expect("active scene runtime");
-    world.resource_mut::<SceneSwitchQueue>().set_current(active_scene(&runtime.catalog, &path));
-    world.resource_mut::<SceneSwitchQueue>().set_tearing_down(false);
-    world.insert_non_send(runtime);
-    crate::tilemap_physics::set_tilemap_physics_project(world, &project, asset_revision);
-    crate::skinning_3d::restart_skinning_3d(world, &project);
-    crate::sprite_parts_2d::SpritePartRuntime2D::prepare(world, &project);
+    let mut queue = world.resource_mut::<SceneSwitchQueue>();
+    queue.set_current(active);
+    queue.set_tearing_down(false);
+    crate::tilemap_physics::set_tilemap_physics_project(world, project, asset_revision);
+    crate::skinning_3d::restart_skinning_3d(world, project);
+    crate::sprite_parts_2d::SpritePartRuntime2D::prepare(world, project);
     me_render::TrailRuntime2D::begin_session(world);
     AnimationRuntime2D::begin(world, animations);
-    if let Err(error) = scripts.install(world) {
-        tracing::error!(%error, "could not initialize replacement scene scripts");
-    }
+    if let Err(error) = scripts.install(world) { tracing::error!(%error, "could not initialize replacement scene scripts"); }
     let _ = world.run_system_once(me_ecs::propagate_transforms_system);
-    me_physics::sync_bodies_and_colliders_2d(world);
-    me_physics::sync_bodies_and_colliders_3d(world);
-    if let Err(error) = me_vfx::initialize_particle_simulation_2d(world) { tracing::error!(%error); }
-    if let Err(error) = me_vfx::initialize_particle_simulation_3d(world) { tracing::error!(%error); }
-    ready(world, &project);
-    AnimationRuntime2D::dispatch_initial_events(world);
-    crate::camera_follow_2d::begin_play_camera_follow_2d(world);
-    true
+    if world.contains_resource::<me_physics::PhysicsWorld2D>() { me_physics::sync_bodies_and_colliders_2d(world); }
+    if world.contains_resource::<me_physics::PhysicsWorld3D>() { me_physics::sync_bodies_and_colliders_3d(world); }
+    if world.contains_resource::<Time>() {
+        if let Err(error) = me_vfx::initialize_particle_simulation_2d(world) { tracing::error!(%error); }
+        if let Err(error) = me_vfx::initialize_particle_simulation_3d(world) { tracing::error!(%error); }
+    }
 }
