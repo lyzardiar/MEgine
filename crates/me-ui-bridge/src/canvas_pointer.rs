@@ -40,7 +40,10 @@ impl CanvasRuntime {
         }
         let mut pointer = self.pointers.remove(&sample.pointer_id).unwrap_or_default();
         if sample.action.cancels_capture() {
-            if sample.action == PointerAction::Cancel { self.nav.submit = None; }
+            if sample.action == PointerAction::Cancel {
+                self.nav.submit = None;
+                self.nav.toggle_confirmed = None;
+            }
             let mut event = pointer.cancel(view_id, sample, CanvasCancelReason::Host);
             if sample.action != PointerAction::Cancel { event.consumed = false; }
             return event;
@@ -82,6 +85,7 @@ impl CanvasRuntime {
         pointer.link.move_to(enabled_link.filter(|_| !pointer.scroll.consumes_pointer()));
         if press {
             self.nav.submit = None;
+            self.nav.toggle_confirmed = None;
             let same_input = input.is_some_and(|receiver| self.focused_input() == Some(receiver.entity));
             if !same_input {
                 self.pointer_ended_edit |= self.focused_input().is_some();

@@ -112,6 +112,7 @@ pub(super) use v49::decode_bin_v49;
 pub(super) use v49::encode_v49_for_test;
 mod v50;
 pub(super) use v50::decode_bin_v50;
+mod canvas_sprite_swap;
 #[cfg(test)]
 pub(super) use v50::encode_v50_for_test;
 mod v51;
@@ -120,6 +121,8 @@ pub(super) use v51::decode_bin_v51;
 pub(super) use v51::encode_v51_for_test;
 mod v52;
 pub(super) use v52::decode_bin_v52;
+mod v53;
+pub(super) use v53::decode_bin_v53;
 pub(super) use v46::{decode_bin_v46, decode_bin_v47};
 
 #[cfg(test)]

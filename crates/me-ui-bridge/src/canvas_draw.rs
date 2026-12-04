@@ -2,6 +2,7 @@
 
 use crate::{CanvasFrame, CanvasInlineSpriteAssets, CanvasNode, CanvasRuntime};
 use crate::canvas_font::CanvasTextGeometry;
+use crate::canvas_sprite_swap::{CanvasSpriteSwap, CanvasSpriteSwapAssets};
 use crate::canvas_input_field::{InputVisual, input_text_opacity};
 use crate::canvas_image_fill::filled_image;
 use crate::canvas_projection::mat4_from_2d;
@@ -12,7 +13,7 @@ use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSo
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
 use me_render::sprite_assets::InlineSpriteState;
-use me_scene::{InputContentType, UiButton, UiImage, UiInputField, UiText};
+use me_scene::{InputContentType, SelectableTransition, UiButton, UiImage, UiInputField, UiText};
 use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
 use me_ui::{CanvasRichTextItem, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
@@ -118,6 +119,7 @@ impl CanvasRuntime {
     ) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
         let visuals = world.get_resource::<QuadVisualOverrides2D>();
+        let swap_assets = world.get_resource::<CanvasSpriteSwapAssets>();
         let slider_tints = crate::canvas_slider::slider_tints(self.frame(), world, |entity, _| self.selectable_visual_state(world, entity));
         let toggles = crate::canvas_toggle::ToggleVisuals::collect(world, self.frame(), |entity| self.selectable_visual_state(world, entity));
         let dropdowns = self.standard.dropdown.visual_overrides(self.frame(), world, |entity| self.selectable_visual_state(world, entity));
@@ -139,20 +141,33 @@ impl CanvasRuntime {
             use crate::canvas_dropdown::DropdownCaptionImage;
             let caption_image = dropdown.and_then(|value| value.image.as_ref());
             let mask = self.frame().masks.source(node);
+            let button_swap = button.filter(|button| button.transition == SelectableTransition::SpriteSwap);
+            let swap = toggles.sprite_swap(node.entity).or_else(|| button_swap
+                .and_then(|button| CanvasSpriteSwap::for_button(world, node.entity, button)).map(|swap| (swap, state)));
             if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| {
                 !(replace_scrollbar_images && scrollbar::replaces_image(self.frame(), node.entity))
                     && mask.map_or(!matches!(caption_image, Some(DropdownCaptionImage::Hidden)), |shape| shape.show_graphic)
             }) {
+                let replacement = swap.and_then(|(swap, state)| swap.replacement(state, |reference| {
+                    if let Some(assets) = swap_assets {
+                        assets.sample(&reference.into()).and_then(Result::ok).map(|loaded| loaded.texture)
+                    } else { resolve_sprite(reference.guid, &reference.path, reference.slice_id) }
+                }));
                 let override_image;
-                let image = if mask.is_none() && let Some(DropdownCaptionImage::Sprite(option)) = caption_image {
+                let image = if let Some((reference, _)) = replacement {
+                    override_image = UiImage { sprite_guid: reference.guid, sprite_path: reference.path.clone(), sprite_slice_id: reference.slice_id, ..image.clone() };
+                    &override_image
+                } else if swap.is_none() && mask.is_none() && let Some(DropdownCaptionImage::Sprite(option)) = caption_image {
                     override_image = me_scene::UiImage { sprite_guid: option.sprite_guid, sprite_path: option.sprite_path.clone(), sprite_slice_id: option.sprite_slice_id, ..image.clone() };
                     &override_image
                 } else { image };
                 let has_reference = image.sprite_guid.is_some() || !image.sprite_path.is_empty() || image.sprite_slice_id != 0;
-                let missing = visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
-                let sprite = if mask.is_none() && has_reference && !missing { resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id) } else { None };
+                let missing = swap.is_none() && visuals.is_some_and(|visuals| visuals.missing_frame(node.entity, QuadChannel2D::Image).is_some());
+                let sprite = replacement.map(|(_, sprite)| sprite).or_else(|| {
+                    (mask.is_none() && has_reference && !missing).then(|| resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).flatten()
+                });
                 // Existing components supply their authored palette. Translate the two previous stock tokens.
-                let tint = if let Some(field) = field {
+                let tint = if swap.is_some() { [1.0; 4] } else if let Some(field) = field {
                     match state {
                         SelectableVisualState::Disabled => field.disabled_color,
                         SelectableVisualState::Pressed => [0.78, 0.82, 0.90, 1.0],
@@ -169,19 +184,21 @@ impl CanvasRuntime {
                     SelectableVisualState::Pressed => button.pressed_color,
                     SelectableVisualState::Disabled => button.disabled_color,
                 }) };
-                let image_color = visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color));
+                let image_color = if swap.is_some() { image.color }
+                    else { visuals.map_or(image.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Image, image.color)) };
                 let slider_tint = slider_tints.get(&node.entity).copied().unwrap_or([1.0; 4]);
                 let toggle_tint = toggles.color_multiplier(node.entity);
                 let dropdown_tint = dropdown.and_then(|value| value.tint).unwrap_or([1.0; 4]);
-                let color = with_alpha(std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]), alpha);
-                if let Some(mask) = mask {
+                let color = with_alpha(if swap.is_some() { image_color }
+                    else { std::array::from_fn(|i| image_color[i] * tint[i] * slider_tint[i] * toggle_tint[i] * dropdown_tint[i]) }, alpha);
+                if let Some(mask) = mask.filter(|_| replacement.is_none()) {
                     for region in &mask.regions {
                         let rect = region_rect(region);
                         let primitive = CanvasPrimitive::SpriteTile { sprite: mask.sprite, source: region.source, sample: region.sample };
                         commands.push(CanvasDrawCommand { image_source: true, entity: node.entity, rect, clip, color, primitive, projected, sectors: None, mask_source: true,
                             text_source: None, authored_font_size: None, sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id });
                     }
-                } else if let Some(arrow) = dropdown.and_then(|value| value.arrow) {
+                } else if let Some(arrow) = dropdown.filter(|_| swap.is_none()).and_then(|value| value.arrow) {
                     if coverage { continue; }
                     let layout = me_ui::CanvasTextLayout { line_height_scale: 1.0, vertical: me_ui::TextAlignV::Middle, wrap: false, pixel_perfect: node.pixel_perfect };
                     let primitive = CanvasPrimitive::Text { text: arrow, font_size: rect.height, horizontal: TextAlign::Center, layout, rich: None };

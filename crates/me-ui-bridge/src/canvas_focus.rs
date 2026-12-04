@@ -79,11 +79,13 @@ impl CanvasRuntime {
         self.focus.snapshot = None;
         self.focus.pointer_edit = false;
         self.nav.submit = None;
+        self.nav.toggle_confirmed = None;
         self.inputs.blur();
     }
 
     pub(crate) fn pointer_focus(&mut self, world: &World, entity: Entity, editing: bool) {
         self.nav.submit = None;
+        self.nav.toggle_confirmed = None;
         let candidate = candidate(self.frame(), world, entity, !editing);
         self.focus.snapshot = candidate.map(|candidate| snapshot(self.frame(), world, candidate));
         self.focus.pointer_edit = editing && self.focus.snapshot.is_some();

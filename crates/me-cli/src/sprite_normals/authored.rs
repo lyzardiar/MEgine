@@ -56,6 +56,7 @@ impl AuthoredSprites {
                 }
                 authored.collect_sprite_mask(sprites, path, record)?;
                 authored.collect_inline_sprites(sprites, path, record)?;
+                authored.collect_sprite_swaps(sprites, path, record);
                 if let Some(player) = &record.animation_player_2d && player.driver != AnimationDriver2D::Unassigned {
                     world.spawn(player.resolve(|_| None));
                     drivers.push(player.driver.clone());
@@ -85,6 +86,7 @@ impl AuthoredSprites {
                     for record in &template.entities {
                         authored.collect_sprite_mask(sprites, relative, record)?;
                         authored.collect_inline_sprites(sprites, relative, record)?;
+                        authored.collect_sprite_swaps(sprites, relative, record);
                         authored.collect_tiles(relative, record);
                     }
                 }
@@ -120,6 +122,19 @@ impl AuthoredSprites {
                     let cell = me_ecs::tilemap::CellCoord::from_chunk_index(chunk.coord, cell.index).expect("validated Tilemap cell");
                     format!("{}: Tilemap entity {} ({}) cell ({},{})", path.display(), record.stable_id, record.name, cell.x, cell.y)
                 });
+            }
+        }
+    }
+
+    fn collect_sprite_swaps(&mut self, sprites: &SpriteAssetIndex, scene: &Path, record: &EntityRecord) {
+        let button = record.ui_button.iter().flat_map(|button| button.sprites.references());
+        let toggle = record.ui_toggle.iter().flat_map(|toggle| toggle.sprites.references().chain(toggle.on_sprites.references()));
+        for slot in button.chain(toggle) {
+            if SpriteReference::from(slot).is_empty() { continue; }
+            let result = sprites.resolve(slot.guid, &slot.path).map_err(|error| error.to_string())
+                .and_then(|source| self.add(sprites, source, slot.slice_id));
+            if let Err(error) = result {
+                tracing::warn!(scene = %scene.display(), entity = record.stable_id, path = %slot.path, slice = slot.slice_id, %error, "Canvas SpriteSwap uses its same-state fallback");
             }
         }
     }
