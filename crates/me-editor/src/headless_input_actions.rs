@@ -73,12 +73,14 @@ fn verify(output: &Path) -> VerifyResult {
                 "F16" => {
                     editor.check_text("Txt_JumpBinding", "K")?;
                     editor.check_text("Txt_RebindState", "Completed")?;
-                    require(UserInputOverrides::load(&overrides)?.overrides.len() == 1, "F16 did not save the rebind override")?;
+                    let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
+                    require(saved.overrides.len() == 1, "F16 did not save the rebind override")?;
                     fs::copy(&overrides, run.join("input_overrides-f16.ron"))?;
                 }
                 "F18" => {
                     editor.check_text("Txt_JumpBinding", "Space")?;
-                    require(UserInputOverrides::load(&overrides)?.overrides.is_empty(), "F18 retained an override after reset")?;
+                    let saved: UserInputOverrides = ron::from_str(&fs::read_to_string(&overrides)?)?;
+                    require(saved.overrides.is_empty(), "F18 retained an override after reset")?;
                 }
                 _ => {}
             }
