@@ -1,6 +1,6 @@
 //! Frozen MSCENE53 layout from rewrite/v2 with shared sprite skeletons.
 
-use super::{Archive, Deserialize, canvas_sprite_swap::{ButtonV52, ToggleV52}};
+use super::{Archive, Deserialize, common::AudioSourceV51, canvas_sprite_swap::{ButtonV52, ToggleV52}};
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
