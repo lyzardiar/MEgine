@@ -36,3 +36,9 @@
 - 本任务日志、退出码及复现脚本位于 `tmp/docs-artifacts/task_80dfeacd/`。场景定向日志 `verified-scene-audio.log` SHA-256 为 `9f02420b8aea5dc9740e36729c8b5f1505e51c1cdcb7e1e49eb415424bbfb363`，Player 捕获日志 `verified-player-capture.log` SHA-256 为 `f9136cfce5aca66faa07bee3ff20ac5a8871d1747c5200d0f889d9797f1b7a93`。
 - 从保留的旧 CLI 对 `assets/particles-3d/` 临时副本运行 `me-cli build <project> --target windows --out <dir>`，退出 0，得到 6 份 MSCENE52。本单固定读档夹具为 `crates/me-scene/src/format/fixtures/particles_3d_legacy_v52.bin`，来源为 `particle-archived/assets/scenes/FixedStep.mscene.bin`。夹具 SHA-256 为 `80af6f81f37cd794c76ec3dd226795fd93e16a791a1c12741b09c11c3e5e940f`，旧 CLI 指纹见 `baseline-cli.sha256`。
 - 旧工具导出的其余 5 个归档仅核对文件头。混音候选原 Player 测试的临时包随测试清理，本任务用原写入布局重建该输入。
+
+## af8fe2c 返工候选
+
+- 保留冲突处理提交 `2ec1ba9` 与平台同步提交 `1328903`。修复 MSCENE50 测试写入器的旧音源转换。MSCENE52 保留两种已知布局，MSCENE53 以发布主线的共享骨架与旧音源布局读取。新增混音写盘使用 MSCENE55，MSCENE54 预留给在途 Canvas SpriteSwap。
+- 变更覆盖 `crates/me-scene/src/format.rs` 与 `format/{binary.rs,legacy.rs,legacy/v50.rs,legacy/v52.rs,legacy/v52/tests.rs,legacy/v53.rs,audio_tests.rs,fixtures/audio_legacy_v51.ron}`。`crates/me-cli/src/sprite_normals/authored/shared_sprite_parts/tests.rs` 跟随当前格式版本。
+- 本候选待执行三条指定定向命令及混音边界验证，随后补记结果。无头取证输出位于 `tmp/docs-artifacts/task_80dfeacd/rework/`。

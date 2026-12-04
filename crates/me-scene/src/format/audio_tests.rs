@@ -85,6 +85,21 @@ fn audio_scene_authoring_and_restore_contract() {
 }
 
 #[test]
+fn audio_scene_reads_legacy_ron_bus_defaults() {
+    let ron = include_str!("fixtures/audio_legacy_v51.ron");
+    let scene = decode_scene_ron(ron).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(scene.audio_startup_snapshot.is_none());
+    for (row, (bus, group)) in scene.entities.iter().zip([(AudioBus::Music, MixerGroupId::MUSIC), (AudioBus::Sfx, MixerGroupId::SFX)]) {
+        let source = row.audio_source.as_ref().unwrap();
+        assert_eq!(source.bus, bus);
+        assert!(source.output_group.is_none());
+        assert_eq!(MixerGroupId::from(source.bus), group);
+    }
+    assert_eq!(scene.entities.len(), 2);
+}
+
+#[test]
 fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     let files = AudioArtifacts::named("mixer-archive");
     let older = SerializedAudioSource {
@@ -92,9 +107,6 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
         bus: AudioBus::Music, volume: 0.375, pitch: 1.25, looping: true, loop_region: Some([11, 29]), priority: 93,
         play_on_awake: false, spatial: true, min_distance: 2.0, max_distance: 75.0, output_group: None,
     };
-    let legacy_ron = ron::from_str::<SerializedAudioSource>("(bus: Bgm)").unwrap();
-    assert_eq!(legacy_ron.bus, AudioBus::Music);
-    assert!(legacy_ron.output_group.is_none());
     assert_eq!(AudioSource::default().bus, AudioBus::Sfx);
     assert!(AudioSource::default().output_group.is_none());
 
@@ -109,6 +121,8 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     assert_eq!(scene.entities[0].audio_listener, Some(SerializedAudioListener));
     assert!(scene.entities[0].sorting_group.is_some());
     assert!(scene.entities[1].audio_source.is_none());
+    let v50 = binary::decode_scene_bin(&legacy::encode_v50_for_test(scene.clone())).unwrap();
+    assert_eq!(v50, scene);
     let v49 = binary::decode_scene_bin(&legacy::encode_v49_for_test(scene.clone())).unwrap();
     assert_eq!(v49, scene);
 
@@ -134,7 +148,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE53"));
+    assert!(bin.starts_with(b"MSCENE55"));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);

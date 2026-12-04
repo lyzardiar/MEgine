@@ -37,18 +37,15 @@ fn audio_scene_reads_mixer_candidate_mscene52() {
     let source = SerializedAudioSource { output_group: Some(orphan.clone()), ..Default::default() };
     let particles = SerializedParticleSystem3D { max_particles: 67, ..Default::default() };
     for startup in [None, Some(snapshot)] {
-        let mut authored = SceneAsset {
+        let archived = MixerSceneV52 {
             schema_version: 52, name: "Mixer candidate".into(), physics_2d: Default::default(), physics_3d: Default::default(),
             audio_startup_snapshot: startup,
             entities: vec![EntityV52 {
                 stable_id: 12, name: "Orphan source".into(), audio_source: Some(source.clone()), particle_system_3d: Some(particles.clone()), ..Default::default()
-            }.into()],
+            }],
         };
-        // The current rkyv types match the 4562b39 writer; only the version and magic changed.
-        let candidate_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&authored).unwrap();
-        let decoded = decode_v52(candidate_bytes);
-        authored.schema_version = SCENE_SCHEMA_VERSION;
-        assert_eq!(decoded, authored);
+        let decoded = decode_v52(rkyv::to_bytes::<rkyv::rancor::Error>(&archived).unwrap());
+        assert_eq!(decoded.name, archived.name);
         assert_eq!(decoded.schema_version, SCENE_SCHEMA_VERSION);
         assert_eq!(decoded.audio_startup_snapshot, startup);
         assert_eq!(decoded.entities[0].particle_system_3d.as_ref(), Some(&particles));
