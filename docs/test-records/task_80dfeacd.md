@@ -13,7 +13,7 @@
 - MSCENE51：保留旧 Music 音源的音量、音高、循环区间、优先级和空间参数，场景初始快照及显式输出组均为 `None`。读档保持原文件内容和修改时间。
 - MSCENE52 粒子版：从旧 CLI Windows 归档取出的 `FixedStep.mscene.bin` 可读回。实体 1010／1020 的发射器容量均为 2，循环值分别为 `false`／`true`。带旧 Music 音源及父子关系的冻结布局也通过读回。
 - MSCENE52 混音版：按 `4562b39` 的 rkyv 根和实体布局序列化的测试归档可读回，覆盖场景初始快照有值和空值。孤儿分组 UUID 和名称提示保留，运行时解析回退 `Master`。
-- MSCENE53：RON／二进制往返保持启动快照和输出组；恢复场景、事务撤销与重抓快照保留作者引用。
+- 初版候选的 MSCENE53 往返保持启动快照和输出组。返工候选将这套布局迁至 MSCENE55，MSCENE53 读回按发布版布局冻结。
 
 ## 定向验证
 
@@ -37,8 +37,35 @@
 - 从保留的旧 CLI 对 `assets/particles-3d/` 临时副本运行 `me-cli build <project> --target windows --out <dir>`，退出 0，得到 6 份 MSCENE52。本单固定读档夹具为 `crates/me-scene/src/format/fixtures/particles_3d_legacy_v52.bin`，来源为 `particle-archived/assets/scenes/FixedStep.mscene.bin`。夹具 SHA-256 为 `80af6f81f37cd794c76ec3dd226795fd93e16a791a1c12741b09c11c3e5e940f`，旧 CLI 指纹见 `baseline-cli.sha256`。
 - 旧工具导出的其余 5 个归档仅核对文件头。混音候选原 Player 测试的临时包随测试清理，本任务用原写入布局重建该输入。
 
-## af8fe2c 返工候选
+## 返工候选与定向验证
 
 - 保留冲突处理提交 `2ec1ba9` 与平台同步提交 `1328903`。修复 MSCENE50 测试写入器的旧音源转换。MSCENE52 保留两种已知布局，MSCENE53 以发布主线的共享骨架与旧音源布局读取。新增混音写盘使用 MSCENE55，MSCENE54 预留给在途 Canvas SpriteSwap。
-- 变更覆盖 `crates/me-scene/src/format.rs` 与 `format/{binary.rs,legacy.rs,legacy/v50.rs,legacy/v52.rs,legacy/v52/tests.rs,legacy/v53.rs,audio_tests.rs,fixtures/audio_legacy_v51.ron}`。`crates/me-cli/src/sprite_normals/authored/shared_sprite_parts/tests.rs` 跟随当前格式版本。
-- 本候选待执行三条指定定向命令及混音边界验证，随后补记结果。无头取证输出位于 `tmp/docs-artifacts/task_80dfeacd/rework/`。
+- `78eda96` 合入 `rewrite/v2` 的 `af5fca8`，同时保留 Player 粒子参数和脚本宿主的 Animator／物理查询。代码候选为 `1330cef39445b1804ff7ddca5346e7daa280fb6f`。针对 `af8fe2c` 和 `af5fca8` 执行 `git merge-tree --write-tree --name-only -X ignore-cr-at-eol <base> HEAD`，两次退出 0，合入树均为 `a73023989596bb84ccabb319d40f0cac6af3825b`。
+- 变更覆盖 `crates/me-scene/src/format.rs` 与 `format/{binary.rs,legacy.rs,legacy/v50.rs,legacy/v52.rs,legacy/v52/tests.rs,legacy/v53.rs,audio_tests.rs,fixtures/audio_legacy_v51.ron}`。`crates/me-cli/src/sprite_normals/authored/shared_sprite_parts/tests.rs` 跟随当前格式版本。核对在途 Canvas 提交 `168320e` 已将 SpriteSwap 分配为 MSCENE54，并冻结旧 Button／Toggle 嵌套结构。Canvas 合流时须保留两侧兼容读取并验证 MSCENE54／55。
+
+| 候选 `1330cef` 执行命令 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| `cargo check -p me-player --locked --tests --message-format=short` | 编译检查通过，3 条既有离屏粒子验证模块未使用项警告 | 0 |
+| `cargo test --locked -p me-scene --lib audio_scene_ -- --test-threads=1` | 8 通过、0 失败、340 过滤 | 0 |
+| `cargo test --locked -p me-player --bin me-player cooked_startup_captures_twelve_production_steps -- --test-threads=1` | 1 通过、0 失败、53 过滤。12 步、9,600 帧、76,844 字节。切场景前后首帧为 0.25／0.32 和 0.50／0.10 | 0 |
+| `cargo test --locked -q -p me-player --bin me-player args::tests -- --test-threads=1` | 16 通过、0 失败、38 过滤 | 0 |
+| `cargo test --locked -q -p me-audio --lib mixer_runtime -- --test-threads=1` | 9 通过、0 失败、13 过滤，覆盖层级增益、静音及快照打断与完成行为 | 0 |
+
+- 历史 RON 使用与 `556c58d` 同一 blob 的 `assets/audio-streaming-mvp/scenes/Main.mscene.ron`（SHA-256 `287ecde83779fc1cc1c5bafb7d849517145ac8603a778234aa5fc155c7c71a9f`）。保留 Music／Sfx／Ui 和监听器。首轮 7 通过、1 失败（退出 101），定位到 schema 19 读回时迁移器清除了已保存音频组件。`1330cef` 修复后复跑通过。附加兼容夹具校验 `Bgm → Music`、未填 bus 默认 `Sfx`，并映射内置组。
+- 真实旧写入器的 `particles_3d_legacy_v51.bin` 与同期 RON 读回一致，BIN SHA-256 为 `89a4a0d6818f5c87164d79250946e5203577041942d120b3965227730b165bce`。真实旧 CLI 的 MSCENE52 粒子包验证通过，指纹见上节。MSCENE52 混音候选按冻结布局构造并验证启动快照、孤儿组 ID 和名称提示。MSCENE55 往返及事务撤销保留孤儿引用，运行时路由回退 Master。
+- 原版 MSCENE53 由 `af5fca8423fb0a61023013ddc4941bc0e0907afa` 的 `audio_scene_authoring_and_restore_contract` 测试写入。单包定位编译退出 0，原版测试 1 通过、0 失败、340 过滤，退出 0。在原版测试清理临时文件前取出 BIN／RON，提交为 `crates/me-scene/src/format/fixtures/audio_released_v53.{bin,ron}`。BIN 为 4,208 字节，SHA-256 为 `483daae84b0f8fb2cf3239503adedd0f18e125cb564ebc339a394c07aaca2c06`。RON 原文件 SHA-256 为 `d65b615d3cbe946dfdce3ee2cb6ca3a6137e5e47317b13383f52f7fb8237737e`，提交的 RON 统一为 LF 后 SHA-256 为 `3d83a53d6deced1edf0bc2a9f4f1f276316e02c4ec80aee002780ff5912e056c`。原始取证命令为 `crew-build -- python -B tmp/docs-artifacts/task_80dfeacd/rework/historical53/produce.py`。
+- 原始复测命令与结果位于 `tmp/docs-artifacts/task_80dfeacd/rework/final/`。`scene-audio.log` SHA-256 为 `36ed3e0444c5678b7d83c3e68cef491495ef1eded332f58a9a98232a7d329de4`，`player-capture.log` SHA-256 为 `d1c72893d948d3aca939e25bdb6eba5c101d4aee2d7ef3c77787df29dbae5e2`。
+
+## 最终代码候选
+
+`c30812d65a1bfb35e7688e4f710825185afa0921` 在 `1330cef` 上增加原版 MSCENE53 夹具与读回断言。原版 BIN 与同期 RON 读回对象相同，验证 Music、音量 0.375、音高 1.25、循环区间 600～1,200、监听器、无显式输出组和 Music 内置路由，场景初始快照为空。
+
+| 指定命令 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| `cargo check -p me-player --locked --tests --message-format=short` | 编译检查通过，3 条既有离屏验证模块未使用项警告 | 0 |
+| `cargo test --locked -p me-scene --lib audio_scene_ -- --test-threads=1` | 9 通过、0 失败、340 过滤，包括原版 MSCENE53 写入器归档读回 | 0 |
+| `cargo test --locked -p me-player --bin me-player cooked_startup_captures_twelve_production_steps -- --test-threads=1` | 1 通过、0 失败、53 过滤，保留 12 步 WAV 采样、脚本回调和切场景语音退役断言 | 0 |
+
+- 复现命令为 `crew-build -- python -B tmp/docs-artifacts/task_80dfeacd/rework/fixture/verify.py player-check scene-audio player-capture`。同目录保留 `verified-head.txt`、退出码和原始日志。`scene-audio.log` SHA-256 为 `7a9e18202af13fba2988162bf091f30ac4ab7df4f67147bf027fdb91c00a496a`，`player-capture.log` SHA-256 为 `3724a426a88fcbc65d5a86aba41edf40e11e3c1b9cc9faf3b44afb171e9141b3`。
+- 对 `af8fe2c` 和当时远端 `rewrite/v2` 的 `af5fca8` 重跑合入预检，两次退出 0，代码候选合入树均为 `39582865a68b2484757d4511df58f94236d3943c`。`git diff --check af5fca8` 退出 0。最终回执提交仅更新本分片。
+- 技术验证已完成，供制作人复审后放行 `task_5513687f`。Editor 作者入口与回放由该任务接续，Release Cook、双端 MX-01～MX-08 和 Canvas 归档合流回归纳入后续批次。
