@@ -186,6 +186,10 @@ impl Form<'_> {
         let group = self.standard_slot(3, "Group");
         let graphic = self.standard_slot(4, "Graphic");
         let _ = self.standard_slot(5, "Target Graphic");
+        if value.transition == me_scene::SelectableTransition::SpriteSwap
+            && let Some(issue) = crate::inspector_canvas_sprite_swap::target_issue(&self.app.world, self.e) {
+            self.caption("SwapToggleTargetBindingIssue", issue, AMBER);
+        }
         if matches!(group, Err(CanvasBindingError::Missing(_) | CanvasBindingError::InvalidTarget)) {
             self.caption("Lbl_ToggleInvalidGroup", "InvalidToggleGroup: assign a Toggle Group on the same Canvas.", AMBER);
             if actions::group_repair_target(&self.app.world, self.e).is_some() {
@@ -193,7 +197,9 @@ impl Form<'_> {
             } else { self.buttons(&[("Btn_ToggleClearGroup", "Unbind Group")]); }
         }
         if graphic.is_err() { self.buttons(&[("Btn_ToggleRebuildGraphic", "Rebuild Graphic")]); }
-        self.standard_colors(Kind::Toggle);
+        if !crate::inspector_canvas_sprite_swap::build(self, crate::inspector_canvas_sprite_swap::Control::Toggle) {
+            self.standard_colors(Kind::Toggle);
+        }
         self.standard_pick("Drop_ToggleOnChanged", "On Value Changed (Boolean)", actions::enum_labels("Drop_ToggleOnChanged").unwrap()[actions::bool_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
             Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { self.field(id, label); },
