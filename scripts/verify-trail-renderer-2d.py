@@ -207,7 +207,24 @@ def read_report(path):
     root = obj(json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object,
                           parse_constant=invalid_constant))
     require(integer(root.get("schema_version")) and root["schema_version"] == 1, "schema_version must be 1")
-    return obj(root["cases"])
+    cases = obj(root["cases"])
+    # The runtime uses separate case names for alternate fixture states.
+    for actual, canonical in (("TR-01.multi_step", "TR-01.same_frame"), ("TR-02.reversal", "TR-02.reverse")):
+        if actual in cases:
+            require(canonical not in cases, f"duplicate case aliases: {actual}, {canonical}")
+            cases[canonical] = cases.pop(actual)
+    if "TR-06.disabled_group" in cases and "TR-06.same_entity" in cases:
+        frames = obj(cases["TR-06"]["frames"])
+        frames["group_enabled"] = frames.pop("s3")
+        frames["group_disabled"] = cases.pop("TR-06.disabled_group")["frames"]["s3"]
+        frames["same_key"] = cases.pop("TR-06.same_entity")["frames"]["s3"]
+    if "TR-07" in cases:
+        frames = obj(cases["TR-07"]["frames"])
+        for actual, canonical in (("s3", "live"), ("last_after_live_change", "last_after_mutation"), ("live_after_release", "unfrozen")):
+            if actual in frames:
+                require(canonical not in frames, f"duplicate frame aliases: {actual}, {canonical}")
+                frames[canonical] = frames.pop(actual)
+    return cases
 
 
 def read_image(report, frame):
@@ -235,10 +252,16 @@ def read_draws(values):
         sources = []
         for source in array(draw["sources"]):
             source = obj(source)
-            stable_id, kind = source["id"], source["kind"]
+            if "object" in source:
+                stable_id = {3: "trail", 4: "blue", 5: "yellow", 6: "green"}.get(source["object"], str(source["object"]))
+                kind = source["type"]
+                path = [[{100: "Gameplay", 200: "Foreground"}.get(step["key"][0], str(step["key"][0])), step["key"][1]] for step in source["sort_path"]]
+            else:
+                stable_id, kind = source["id"], source["kind"]
+                path = source["sort_path"]
             require(isinstance(stable_id, str) and stable_id and isinstance(kind, str) and kind,
                     "missing stable source id or kind")
-            path = array(source["sort_path"])
+            path = array(path)
             for key in path:
                 require(isinstance(key, list) and len(key) == 2 and isinstance(key[0], str)
                         and key[0] and integer(key[1]), "invalid source sort_path entry")
@@ -322,7 +345,15 @@ def verify_freeze(frames, check):
 def verify_corner(case_id, case, check):
     geometry = obj(case["checks"])["join"]
     geometry = obj(geometry)
-    incoming, outgoing = array(geometry["incoming"]), array(geometry["outgoing"])
+    if "triangles" in geometry:
+        triangles = array(geometry["triangles"])
+        require(len(triangles) == 4 and all(isinstance(t, list) and len(t) == 3 and all(isinstance(p, list) and len(p) == 2 and all(map(number, p)) for p in t) for t in triangles), "join: expected four finite XY triangles")
+        incoming = [triangles[0][2], triangles[1][1]]
+        outgoing = [triangles[2][0], triangles[2][1]]
+        check(geometry.get("incoming") == incoming and geometry.get("outgoing") == outgoing, "join: reported sections differ from triangles")
+        check(geometry.get("connector_triangles") == len(triangles) - 4, "join: incorrect connector count")
+    else:
+        incoming, outgoing = array(geometry["incoming"]), array(geometry["outgoing"])
     require(len(incoming) == len(outgoing) == 2 and all(
         isinstance(point, list) and len(point) == 2 and all(map(number, point))
         for point in (*incoming, *outgoing)

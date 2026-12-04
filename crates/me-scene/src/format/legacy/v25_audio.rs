@@ -87,7 +87,7 @@ pub(in crate::format) fn decode_bin_v25_audio(payload: &[u8]) -> Result<SceneAss
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 audio layout".into())); }
     Ok(SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(),
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,

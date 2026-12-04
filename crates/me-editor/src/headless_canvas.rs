@@ -50,6 +50,7 @@ mod controls;
 #[path = "headless_canvas_standard_controls.rs"]
 mod standard_controls;
 mod narrow;
+mod sprite_swap;
 mod focus_nav;
 mod legacy_composite;
 mod modes;
@@ -138,6 +139,16 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         }
         return true;
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-sprite-swap") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-sprite-swap requires --nographics");
+        let paths = args.get(index + 1..index + 5).expect("SpriteSwap replay requires project, scene, replay and output paths");
+        let size = args.iter().position(|arg| arg == "--canvas-sprite-swap-size").map_or([320, 180], |pos| {
+            let dimensions = args.get(pos + 1..pos + 3).expect("SpriteSwap replay size requires width and height");
+            [dimensions[0].parse().expect("SpriteSwap replay width"), dimensions[1].parse().expect("SpriteSwap replay height")]
+        });
+        standard_controls::sprite_swap_with_worker(paths, size).expect("Canvas SpriteSwap Editor replay");
+        return true;
+    }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-standard-controls") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-standard-controls requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-standard-controls requires an output directory");
@@ -148,6 +159,14 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
         let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
         focus_nav::verify(Path::new(output)).expect("Canvas focus verification");
+        return true;
+    }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-sprite-swap-inspector") {
+        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-sprite-swap-inspector requires --nographics");
+        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("expected an output directory");
+        std::thread::Builder::new().name("ss-04".into()).stack_size(8 * 1024 * 1024)
+            .spawn({ let output = PathBuf::from(output); move || sprite_swap::verify(&output).expect("SS-04 Inspector replay") })
+            .expect("spawn SS-04 Inspector replay").join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         return true;
     }
     if tilemap_verification::run_if_requested(args) { return true; }
@@ -554,6 +573,7 @@ impl Verification {
     fn refresh_tree_inputs(&mut self) {
         crate::timeline_2d_actions::sync(&mut self.state, &self.app);
         crate::timeline_2d_actions::refresh_diagnostics(&mut self.state, &mut self.app);
+        self.compositor.canvas.sync_swap_inspector(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer);
     }
 
     fn build_tree(&mut self) -> UiTree {
@@ -654,6 +674,15 @@ impl Verification {
         image.save(path)?;
         Ok(image)
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "targeted SS-04 offscreen Inspector replay"]
+fn canvas_sprite_swap_inspector_offscreen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = root.join("tmp/docs-artifacts/task_2db4d08c").join(me_project::unique_id().unwrap());
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || sprite_swap::verify(&output).expect("SS-04 Inspector replay")).unwrap().join().unwrap();
 }
 
 #[cfg(test)]

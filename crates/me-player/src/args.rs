@@ -25,6 +25,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
        me-player --nographics --project DIR --particle-2d-noise-report REPORT.json
        me-player --nographics --project DIR --canvas-image-alpha-hit-report DIR
@@ -63,6 +64,7 @@ pub struct Options {
     pub capture: Option<PathBuf>,
     pub animator_blend_tree_1d_trace: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
+    pub canvas_sprite_swap_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
     pub static_mesh_lod_plan: Option<PathBuf>,
     pub replay_step: Option<u32>,
@@ -119,6 +121,7 @@ impl Options {
             capture: None,
             animator_blend_tree_1d_trace: None,
             sprite_skin_report: None,
+            canvas_sprite_swap_report: None,
             frame_debug_capture: None,
             static_mesh_lod_plan: None,
             replay_step: None,
@@ -192,6 +195,7 @@ impl Options {
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
                 "--animator-blend-tree-1d-trace" => {
                     let dir = value()?;
                     if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
@@ -415,6 +419,15 @@ impl Options {
             if options.benchmark.is_some() {
                 return Err("--physics-2d-joints-state conflicts with benchmark mode".into());
             }
+        }
+        if let Some(report) = &options.canvas_sprite_swap_report {
+            if options.capture.is_none() || options.event_script.is_none() || frames.is_some_and(|count| count != 0) {
+                return Err("--canvas-sprite-swap-report requires --headless-capture, --canvas-event-script and --frames 0".into());
+            }
+            if options.capture.as_ref() == Some(report) {
+                return Err("--canvas-sprite-swap-report requires a directory distinct from --headless-capture".into());
+            }
+            frames = Some(0);
         }
         if let Some(report) = &options.sprite_skin_report {
             let png = options.capture.as_ref().ok_or("--sprite-skin-report requires --headless-capture")?;

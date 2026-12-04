@@ -13,7 +13,7 @@ use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3, Vec4};
 use me_ecs::transform::RuntimeDisplayTransforms;
-use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
+use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, Without, World, WorldTransform};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u32)]
@@ -240,7 +240,7 @@ impl ExtractedCamera {
         }
     }
 
-    pub(crate) fn from_component(cam: &Camera3D, wt: &WorldTransform, aspect: f32, camera_follow_bounds: Option<me_base::camera_follow_2d::FollowBounds2D>) -> Self {
+    pub fn from_component(cam: &Camera3D, wt: &WorldTransform, aspect: f32, camera_follow_bounds: Option<me_base::camera_follow_2d::FollowBounds2D>) -> Self {
         let m = wt.to_mat4();
         let pos = m.w_axis.truncate();
         let forward = -m.z_axis.truncate().normalize_or_zero();
@@ -561,7 +561,7 @@ pub struct SceneQueries<'w, 's> {
     trails: crate::trail_2d::TrailQuery<'w, 's>,
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
-    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>)>,
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), Without<crate::VirtualCamera2D>>,
     dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
     point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
     meshes: MeshQueries<'w, 's>,

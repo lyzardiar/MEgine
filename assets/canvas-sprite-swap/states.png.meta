@@ -1,0 +1,17 @@
+(schema_version: 2, guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), importer: Sprite, sprite: (filter_mode: Nearest, srgb: true, mode: Multiple, next_slice_id: 16, slices: [
+            (id: 1, name: "ButtonNormal", rect_px: (0, 0, 16, 16)),
+            (id: 2, name: "ButtonHovered", rect_px: (16, 0, 16, 16)),
+            (id: 3, name: "ButtonFocused", rect_px: (32, 0, 16, 16)),
+            (id: 4, name: "ButtonPressed", rect_px: (48, 0, 16, 16)),
+            (id: 5, name: "ButtonDisabled", rect_px: (64, 0, 16, 16)),
+            (id: 6, name: "OffNormal", rect_px: (80, 0, 16, 16)),
+            (id: 7, name: "OffHovered", rect_px: (96, 0, 16, 16)),
+            (id: 8, name: "OffFocused", rect_px: (112, 0, 16, 16)),
+            (id: 9, name: "OffPressed", rect_px: (128, 0, 16, 16)),
+            (id: 10, name: "OffDisabled", rect_px: (144, 0, 16, 16)),
+            (id: 11, name: "OnNormal", rect_px: (160, 0, 16, 16)),
+            (id: 12, name: "OnHovered", rect_px: (176, 0, 16, 16)),
+            (id: 13, name: "OnFocused", rect_px: (192, 0, 16, 16)),
+            (id: 14, name: "OnPressed", rect_px: (208, 0, 16, 16)),
+            (id: 15, name: "OnDisabled", rect_px: (224, 0, 16, 16)),
+]))

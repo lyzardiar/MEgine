@@ -158,6 +158,23 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     }
     let scripted = options.event_script.is_some();
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
+    let sprite_swap = |app: &mut App, canvas: &PlayerCanvas, presentation: &mut Presentation, step| -> Result<(), String> {
+        let Some(output) = &options.canvas_sprite_swap_report else { return Ok(()); };
+        std::fs::create_dir_all(output).map_err(|error| error.to_string())?;
+        let [width, height] = canvas.target_size();
+        let (rgba, _) = presentation.capture(app, &gpu, width, height)?;
+        write_png(&output.join(format!("step-{step:02}.png")), &rgba, width, height)?;
+        let controls = me_ui_bridge::canvas_sprite_swap_probe::observe(&app.world, |reference| {
+            presentation.sprite_sample(reference.guid, &reference.path, reference.slice_id).map(|sample| (sample.sprite.texture, sample.atlas.clone()))
+        });
+        let adapter = gpu.adapter.get_info();
+        platformer_capture::write_json(&output.join(format!("step-{step:02}.json")), &serde_json::json!({
+            "step": step, "adapter": adapter.name, "backend": format!("{:?}", adapter.backend), "controls": controls
+        }))?;
+        println!("SpriteSwap checkpoint: {step}");
+        Ok(())
+    };
+    sprite_swap(app, &canvas, &mut presentation, 0)?;
     let mut aspect_frames = Vec::new();
     for (index, mut frame) in frames.into_iter().enumerate() {
         let old_size = canvas.target_size();
@@ -184,6 +201,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
+        sprite_swap(app, &canvas, &mut presentation, index + 1)?;
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     let [width, height] = canvas.target_size();

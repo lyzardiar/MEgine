@@ -75,8 +75,15 @@ fn polygon_collider_legacy_fields_and_prefab_overrides_keep_values() {
     assert_eq!(link.overridden_fields, std::collections::BTreeSet::from(["collider_2d.offset".to_owned(), "collider_2d.shape".to_owned()]));
     assert_eq!(binary::decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap(), scene);
 
-    let mut prefab: PrefabAsset = ron::from_str(FIELDS_RON).unwrap();
-    prefab.entities.truncate(1);
+    let prefab: PrefabAsset = ron::from_str(r#"(
+        schema_version: 33, name: "Collider base",
+        entities: [(
+            stable_id: 1, name: "Box", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            collider_2d: Some((enabled: true, shape: Cuboid(half_extents: (0.5, 0.5)), offset: (0.125, -0.25),
+                friction: 0.125, restitution: 0.0, density: 0.5, is_sensor: true, collision_mask: 1)),
+        )],
+    )"#).unwrap();
     let base = upgrade_prefab(prefab.clone()).unwrap();
     assert_eq!(base.entities[0].collider_2d, scene.entities[0].collider_2d);
     let variant = PrefabVariantDocument::from_ron(r#"(

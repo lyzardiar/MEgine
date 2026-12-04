@@ -2,7 +2,7 @@
 
 use crate::{CanvasFrame, CanvasSprite, canvas_toggle::visual_target};
 use bevy_ecs::prelude::*;
-use me_render::{SceneRenderer, sprite_assets::{LoadedSprite, SpriteAssets, SpriteReference}};
+use me_render::{SceneRenderer, sprite_assets::{CanvasSwapAssetIssue, LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteReference}};
 use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, UiButton, UiImage, UiToggle};
 use me_ui::SelectableVisualState;
 use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}, time::Duration};
@@ -44,6 +44,16 @@ impl<'a> CanvasSpriteSwap<'a> {
     pub fn for_toggle(world: &'a World, frame: &CanvasFrame, owner: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
         let canvas = frame.node(owner)?.canvas;
         let target = visual_target(world, frame, owner, canvas, toggle.target_graphic)?;
+        Self::with_toggle_target(world, target, toggle, is_on)
+    }
+
+    /// Resolve the authored target without requiring a running Canvas view.
+    pub fn for_toggle_binding(world: &'a World, owner: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
+        let target = me_scene::CanvasBindingSlot::ToggleTargetGraphic.resolve(world, owner).ok()?;
+        Self::with_toggle_target(world, target, toggle, is_on)
+    }
+
+    fn with_toggle_target(world: &'a World, target: Entity, toggle: &'a UiToggle, is_on: bool) -> Option<Self> {
         Some(Self { target, image: world.get::<UiImage>(target)?, on: is_on.then_some(&toggle.on_sprites), shared: &toggle.sprites })
     }
 
@@ -91,11 +101,12 @@ impl<'a> CanvasSpriteSwap<'a> {
 /// Shape and Alpha Hit continue to resolve the authored image through their existing caches.
 #[derive(Default, Resource)]
 pub struct CanvasSpriteSwapAssets {
-    samples: HashMap<SpriteReference, Result<LoadedSprite, String>>,
+    samples: HashMap<SpriteReference, Result<LoadedSprite, CanvasSwapAssetIssue>>,
     native: Option<NativePublication>,
 }
 
 struct NativePublication {
+    bindings: HashMap<SpriteReference, SpriteAtlasBinding>,
     project: PathBuf,
     host_epoch: Option<u64>,
     refresh_generation: Option<u64>,
@@ -139,29 +150,35 @@ impl CanvasSpriteSwapAssets {
             *assets = None;
         }
         let assets = assets.get_or_insert_with(|| SpriteAssets::open(project));
+        let mut bindings = HashMap::new();
         let samples = Self::load_samples(references, |reference| {
-            let sprite = assets.as_mut().map_err(|error| error.clone())?.resolve_canvas_swap(renderer, reference)?;
+            let (sprite, binding) = assets.as_mut().map_err(|_| CanvasSwapAssetIssue::NotReady)?.resolve_canvas_swap_with_binding(renderer, reference)?;
+            if let Some(binding) = binding { bindings.insert(reference.clone(), binding); }
             renderer.bind_sprite_asset(sprite);
             Ok(sprite)
         });
         let refresh_generation = assets.as_ref().ok().map(SpriteAssets::refresh_generation);
-        world.insert_resource(Self { samples, native: Some(NativePublication { project: project.into(), host_epoch, refresh_generation, last_scan: now }) });
+        world.insert_resource(Self { samples, native: Some(NativePublication { bindings, project: project.into(), host_epoch, refresh_generation, last_scan: now }) });
     }
 
     pub fn sync_with(world: &mut World, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, String>) {
-        let samples = Self::load_samples(Self::references(world), &mut resolve);
+        let samples = Self::load_samples(Self::references(world), |reference| resolve(reference).map_err(|_| CanvasSwapAssetIssue::NotReady));
         world.insert_resource(Self { samples, native: None });
     }
 
-    fn load_samples(references: BTreeSet<SpriteReference>, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, String>) -> HashMap<SpriteReference, Result<LoadedSprite, String>> {
+    fn load_samples(references: BTreeSet<SpriteReference>, mut resolve: impl FnMut(&SpriteReference) -> Result<LoadedSprite, CanvasSwapAssetIssue>) -> HashMap<SpriteReference, Result<LoadedSprite, CanvasSwapAssetIssue>> {
         references.into_iter().map(|reference| {
             let sample = resolve(&reference);
             (reference, sample)
         }).collect()
     }
 
-    pub fn sample(&self, reference: &SpriteReference) -> Option<Result<LoadedSprite, &str>> {
-        self.samples.get(reference).map(|result| result.as_ref().copied().map_err(String::as_str))
+    pub fn sample(&self, reference: &SpriteReference) -> Option<Result<LoadedSprite, CanvasSwapAssetIssue>> {
+        self.samples.get(reference).copied()
+    }
+
+    pub(crate) fn binding(&self, reference: &SpriteReference) -> Option<&SpriteAtlasBinding> {
+        self.native.as_ref()?.bindings.get(reference)
     }
 }
 
@@ -183,6 +200,34 @@ mod tests {
 
     fn draw<'a>(runtime: &'a CanvasRuntime, world: &'a World, atlas: CanvasSprite) -> Vec<crate::CanvasDrawCommand<'a>> {
         runtime.draw_commands(world, |_, path, slice| (path == "author.png" || [1, 5, 15].contains(&slice)).then_some(atlas))
+    }
+
+    #[test]
+    fn canvas_sprite_swap_replays_publication_recovery_without_recreating_controls() {
+        let mut world = World::new();
+        let canvas = world.spawn(UiCanvas::default()).id();
+        let owner = world.spawn((ParentEntity(canvas), UiToggle::default())).id();
+        let author = UiImage { sprite_path: "author.png".into(), sprite_slice_id: 77, ..Default::default() };
+        let target = world.spawn((ParentEntity(owner), author.clone())).id();
+        world.entity_mut(owner).insert(UiToggle {
+            transition: SelectableTransition::SpriteSwap, is_on: true, target_graphic: RuntimeCanvasEntityBinding::bind(target),
+            sprites: slots(6), on_sprites: slots(11), ..Default::default()
+        });
+        let mut runtime = CanvasRuntime::default();
+        runtime.layout_frame(&mut world, CanvasViewport::from_target(640, 360, 1.0));
+        let atlas = CanvasSprite { texture_size: [32, 16], rect_px: [16, 0, 16, 16], ..Default::default() };
+        for (publication, expected) in [(None, 77), (Some(6), 6), (Some(11), 11)] {
+            CanvasSpriteSwapAssets::sync_with(&mut world, |reference| {
+                if Some(reference.slice_id) != publication { return Err("slice not ready".into()); }
+                Ok(LoadedSprite { key: me_asset::SpriteKey { guid: Default::default(), slice_id: reference.slice_id }, texture: atlas })
+            });
+            let commands = draw(&runtime, &world, atlas);
+            let command = commands.iter().find(|command| command.entity == target).unwrap();
+            assert_eq!(command.debug_source().sprite_slice_id, expected);
+            assert!(matches!(command.primitive, CanvasPrimitive::Sprite(sprite) if sprite.uv_rect() == atlas.uv_rect()));
+            assert_eq!(world.get::<UiImage>(target), Some(&author));
+            assert_eq!(world.get::<UiToggle>(owner).unwrap().on_sprites.normal, slot(11));
+        }
     }
 
     #[test]

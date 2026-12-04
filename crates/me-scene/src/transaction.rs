@@ -6,6 +6,8 @@
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
 mod dry_run;
+mod reverse;
+use reverse::reverse_ops;
 #[path = "audio_transaction.rs"]
 mod audio_transaction;
 #[path = "particle_2d_transaction.rs"]
@@ -173,6 +175,8 @@ pub enum TxError {
     InvalidCameraFollowPosition,
     #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
     CameraFollowBlocksCameraRemoval,
+    #[error("Invalid virtual camera authoring: {0}")]
+    InvalidVirtualCamera(&'static str),
     #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
     CameraStackRequiresOrthographic(u64),
     #[error("{0}")]
@@ -268,6 +272,8 @@ pub enum SceneOp {
     SpawnCameraFollow2D { parent: Option<Entity>, position: [f32; 2], sibling_index: u32 },
     RemoveCamera3D { entity_bits: u64 },
     #[serde(skip)]
+    SetVirtualCamera2D { entity_bits: u64, camera: Option<me_render::VirtualCamera2D>, rig: Option<me_render::VirtualCameraRig2D> },
+    #[serde(skip)]
     SetCameraStack2D { entity_bits: u64, stack: Option<CameraStack2D> },
     #[serde(skip)]
     SetLodGroup { entity_bits: u64, group: me_render::LodGroup },
@@ -334,6 +340,7 @@ enum InverseOp {
     Noop,
     DespawnCanvas(Vec<Entity>),
     RestoreCameraFollow(Entity, CameraFollowBefore),
+    RestoreVirtualCamera(Entity, Option<me_render::VirtualCamera2D>, Option<me_render::VirtualCameraRig2D>),
     RestoreCameraStack(Entity, Option<CameraStack2D>),
     RestoreLodGroup(Entity, Option<me_render::LodGroup>),
     RestoreCamera3D(Entity, Camera3D),
@@ -461,7 +468,9 @@ impl TransactionLog {
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned_entities);
         lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
-        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities) { crate::record_keys::assign_document_ids(world); }
+        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned_entities)
+            || batch.ops.iter().any(|op| matches!(op, SceneOp::SetVirtualCamera2D { camera: Some(_), .. } | SceneOp::SetVirtualCamera2D { rig: Some(_), .. }))
+        { crate::record_keys::assign_document_ids(world); }
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
@@ -584,6 +593,7 @@ impl TransactionLog {
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
             camera_stack::rebind_world(world, &remapped);
+            crate::format::virtual_camera::rebind_world(world, &remapped);
             crate::format::lod_group::rebind_world(world, &remapped);
             crate::format::composite_2d::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
@@ -680,6 +690,12 @@ fn apply_single_op(
         SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
+        SceneOp::SetVirtualCamera2D { entity_bits, camera, rig } => {
+            let (entity, before) = crate::virtual_camera_2d::validate_author(world, *entity_bits, *camera, *rig)?;
+            if before == (*camera, *rig) { return Ok(InverseOp::Noop); }
+            crate::virtual_camera_2d::restore_author(world, entity, *camera, *rig);
+            Ok(InverseOp::RestoreVirtualCamera(entity, before.0, before.1))
+        }
         SceneOp::SetCameraStack2D { entity_bits, stack } => camera_stack_transaction::apply(world, *entity_bits, stack.as_ref()),
         SceneOp::SetLodGroup { entity_bits, group } => lod_group_transaction::apply(world, *entity_bits, group),
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
@@ -862,37 +878,6 @@ fn apply_single_op(
     }
 }
 
-fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
-    let mut remapped = HashMap::new();
-    let mut stable_ids = HashMap::new();
-    let mut pending: Vec<_> = inverses.into_iter().collect();
-    while let Some(mut inverse) = pending.pop() {
-        if let InverseOp::RestorePrefabInstance(instance) = inverse {
-            pending.extend(instance.operations);
-            continue;
-        }
-        inverse.rebind(&remapped, &stable_ids);
-        if let InverseOp::PatchTileCells(entity, edits) = inverse {
-            if let Some(effects) = &mut effects {
-                effects.write_inverse(world, entity, &edits).expect("preflighted inverse Tilemap patch");
-            }
-            continue;
-        }
-        if let Some((before, restored)) = apply_inverse_op(world, inverse, effects.is_none()) {
-            remapped.insert(before.to_bits(), restored);
-            stable_ids.insert(record_id(world, restored), restored);
-        }
-    }
-    stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
-    joint_bindings::rebind_world(world, &remapped, &stable_ids);
-    script_transaction::rebind_world_scripts(world, &remapped);
-    camera_follow::rebind_world(world, &remapped);
-    camera_stack::rebind_world(world, &remapped);
-    crate::format::lod_group::rebind_world(world, &remapped);
-    crate::format::composite_2d::rebind_world(world, &remapped);
-    remapped
-}
-
 fn restored_stable_ids(world: &World, handles: &HashMap<u64, Entity>) -> HashMap<u64, Entity> {
     handles.values().copied().filter(|&entity| world.get_entity(entity).is_ok()).map(|entity| (record_id(world, entity), entity)).collect()
 }
@@ -933,6 +918,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
         InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
         InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => {
