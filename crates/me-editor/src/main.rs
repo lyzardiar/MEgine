@@ -39,7 +39,9 @@ mod font_settings_ui;
 mod font_watcher;
 mod headless_font_assets;
 mod inspector_font_ui;
+mod game_actions;
 mod game_input;
+pub mod input_actions_ops;
 mod game_nav_bridge;
 mod screen_reader;
 mod headless_screen_reader;
@@ -47,6 +49,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
+mod headless_input_actions;
 mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
@@ -97,6 +100,7 @@ mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
+mod input_actions_panel;
 mod inspector_skinned_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
@@ -455,7 +459,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.controls.modifiers = mods.state();
-                if self.editor_state.game_capture_owned() { self.editor_state.game_input.platform.modifiers = me_platform::Modifiers::from_winit(mods.state()); }
+                self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
@@ -524,6 +528,7 @@ impl NativeEditorRunner {
                     return;
                 }
                 if let Some(tree) = &self.last_tree {
+                    self.editor_state.track_uncaptured_game_mouse(&mut self.app, tree, self.controls.cursor_px, button, state.is_pressed());
                     let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                     self.controls.handle_mouse_button(button, state, tree, &mut self.editor_state, &mut self.app, renderer);
                 }
@@ -581,6 +586,7 @@ impl NativeEditorRunner {
                         self.last_frame_instant = Instant::now();
                         self.controls.active_drag = None;
                     }
+                    self.editor_state.flush_game_action_save(&mut self.app);
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
@@ -793,6 +799,13 @@ fn main() {
     if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Animation Event Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_input_actions::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Editor input actions verification failed: {error}");
             std::process::exit(1);
         }
         return;

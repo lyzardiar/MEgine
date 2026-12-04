@@ -2,7 +2,7 @@
 
 use super::{Verification, VerifyResult, skinning_2d::{click, game, key, layout, rect, reveal, seek, select, slot, undo_len}};
 use me_render::{RenderPipelineAsset, SpriteSkin2D};
-use me_scene::{TransactionLog, sprite_parts_2d::SpritePartRuntime2D, sprite_swap_replay as replay};
+use me_scene::{TransactionLog, sprite_parts_2d::{SpritePartFault2D, SpritePartRuntime2D}, sprite_swap_replay as replay};
 use me_ui::{WidgetKind, paint::{PaintOutput, ViewportSlotRect}};
 use serde_json::{Value, json};
 use std::{fs::{self, File}, path::Path};
@@ -99,6 +99,7 @@ fn authoring(editor: &mut Verification, path: &Path, output: &Path, log: &mut Fi
     if inspect {
         inspector(editor, output, log, "edit-member")?;
         fold(editor, "Fold_SpriteSkin2D", AUTHOR);
+        root_navigation(editor, output, log)?;
     }
     let undo = undo_len(editor);
     reveal(editor, AUTHOR);
@@ -143,6 +144,35 @@ fn authoring(editor: &mut Verification, path: &Path, output: &Path, log: &mut Fi
         assert!(editor.state.scene_dirty && history(editor).1 > 0);
         play(editor, output, log, false)?;
     }
+    Ok(())
+}
+
+fn root_navigation(editor: &mut Verification, output: &Path, log: &mut File) -> VerifyResult {
+    const ROOT: &str = "SkinSwapGroupRoot";
+    const NAV: &str = "SkinSwapSelectRoot";
+    reveal(editor, ROOT);
+    click(editor, ROOT);
+    key(editor, KeyCode::Escape, EMPTY);
+    key(editor, KeyCode::Tab, EMPTY);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(NAV));
+    key(editor, KeyCode::Tab, EMPTY);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("SkinSwapCategory"));
+    key(editor, KeyCode::Tab, ModifiersState::SHIFT);
+    assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(NAV));
+
+    let tree = editor.tree();
+    let (_, label) = tree.iter().find(|(_, node)| node.name == "SkinSwapSelectRoot::lbl").expect("Select Root label");
+    let WidgetKind::Label { text, font_size } = &label.kind else { panic!("missing Select Root text") };
+    let bounds = rect(&tree, "InspectorBody");
+    let r = label.computed_rect;
+    assert_eq!(text, "Select Root");
+    assert!(r.width >= crate::kit::measure(text, *font_size, label.style.font), "Select Root label is truncated");
+    assert!(r.x >= bounds.x && r.x + r.width <= bounds.x + bounds.width && r.y >= bounds.y && r.y + r.height <= bounds.y + bounds.height,
+        "keyboard focus did not reveal Select Root inside InspectorBody");
+    inspector(editor, output, log, "select-root-focus")?;
+    key(editor, KeyCode::Enter, EMPTY);
+    assert_eq!(editor.state.inspected_entity(), Some(editor.entity("Swap Root")));
+    select(editor, "Sleeve");
     Ok(())
 }
 
@@ -264,6 +294,7 @@ fn faults(editor: &mut Verification, output: &Path, log: &mut File) -> VerifyRes
     let (scene, _, _) = game_slot.ok_or("fault Game viewport unavailable")?;
     let runtime = editor.app.world.get_resource::<SpritePartRuntime2D>().ok_or("fault runtime did not load the scene")?;
     let faults = runtime.binding_faults();
+    let missing_slice = faults.iter().any(|fault| matches!(fault.reason, SpritePartFault2D::MissingSlice(_)));
     let mut members = Vec::new();
     for id in [3, 4] {
         let draw = scene.sprites.iter().find(|draw| me_scene::scene_record_id(&editor.app.world, draw.entity) == Some(id)).ok_or("missing fallback Sprite draw")?;
@@ -282,6 +313,7 @@ fn faults(editor: &mut Verification, output: &Path, log: &mut File) -> VerifyRes
         key(editor, KeyCode::Escape, EMPTY);
     }
     select(editor, "Swap Root");
+    if missing_slice { reveal(editor, "SkinSwap::Category10"); }
     inspector(editor, output, log, "fault-root")
 }
 

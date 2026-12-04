@@ -1,4 +1,4 @@
-((call, checkAsync, mixerAudio) => {
+((call, checkAsync, nativeHost) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     if (checkAsync) {
@@ -15,6 +15,24 @@
         guard(globalThis, "queueMicrotask");
         guard(globalThis.FinalizationRegistry?.prototype, "register");
     }
+    const actionInput = (token) => {
+        const invoke = (op) => (...args) => call(token, "input." + op, args);
+        return freeze({
+            isActionPressed: invoke("isActionPressed"),
+            wasActionJustPressed: invoke("wasActionJustPressed"),
+            wasActionJustReleased: invoke("wasActionJustReleased"),
+            wasActionJustCanceled: invoke("wasActionJustCanceled"),
+            isActionMapEnabled: invoke("isActionMapEnabled"),
+            getActionBindingLabel: invoke("getActionBindingLabel"),
+            getRebindState: () => freeze(call(token, "input.getRebindState", [])),
+            setActionMapEnabled: invoke("setActionMapEnabled"),
+            startInteractiveRebind: invoke("startInteractiveRebind"),
+            cancelInteractiveRebind: invoke("cancelInteractiveRebind"),
+            bindAction: invoke("bindAction"),
+            resetActionBindings: invoke("resetActionBindings"),
+            saveInputOverrides: invoke("saveInputOverrides"),
+        });
+    };
     const methods = (token, entity) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -44,7 +62,8 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
-            ...(mixerAudio ? { audio: freeze({
+            ...(nativeHost ? { input: actionInput(token) } : {}),
+            ...(nativeHost ? { audio: freeze({
                 getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
                 isGroupMuted: (group) => call(token, "audio.isGroupMuted", group),
                 setGroupVolume: (group, volume, fadeSeconds) => call(token, "audio.setGroupVolume", group, volume, fadeSeconds),

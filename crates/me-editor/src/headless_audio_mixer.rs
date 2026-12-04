@@ -18,6 +18,8 @@ const MUSIC: MixerGroupId = MixerGroupId::MUSIC;
 
 #[path = "headless_audio_mixer_audition.rs"]
 mod audition;
+#[path = "headless_audio_mixer_capture.rs"]
+mod capture;
 #[path = "headless_audio_mixer_stream.rs"]
 mod stream;
 
@@ -69,7 +71,12 @@ fn verify(project: &Path, output: &Path) -> Result {
     let report = json!({"schema": 1, "host": "editor", "sample_rate": 48000, "frames_per_step": STEP, "checks": checks});
     fs::write(output.join("audio-mixer-editor.json"), serde_json::to_vec_pretty(&report).map_err(err)?).map_err(err)?;
     println!("Audio Mixer Editor: {} passed, {failures} failed", 11 - failures);
-    require(failures == 0, "see audio-mixer-editor.json")
+    let captures = capture::run(&source.root, &output);
+    match (failures, captures) {
+        (0, result) => result,
+        (_, Ok(())) => Err("see audio-mixer-editor.json".into()),
+        (_, Err(error)) => Err(format!("see audio-mixer-editor.json; production capture failed: {error}")),
+    }
 }
 
 struct Editor {

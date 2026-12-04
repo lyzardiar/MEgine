@@ -19,7 +19,7 @@ pub struct NativeCanvasInput {
     modifiers: Modifiers,
     focus: Option<Entity>,
     ime: ImeSession<Entity>,
-    pending: Vec<CanvasEvent>,
+    pending: Vec<(CanvasEvent, Option<String>)>,
     gamepads: NativeGamepads,
     focused: bool,
     reset_gamepads: bool,
@@ -29,16 +29,22 @@ pub struct NativeCanvasInput {
 }
 
 impl NativeCanvasInput {
-    pub fn attach(&mut self, window: &Window) { self.focused = window.has_focus(); }
+    pub fn attach(&mut self, window: &Window) {
+        self.focused = window.has_focus();
+        if !self.focused { self.pending.push((CanvasEvent::FocusLost, None)); }
+    }
 
     fn change_focus(&mut self, canvas: &mut PlayerCanvas, app: &mut App, focused: bool) -> Result<(), String> {
         self.focused = focused;
-        if !focused {
+        if focused {
+            self.pending.retain(|(event, _)| !matches!(event, CanvasEvent::FocusLost));
+            canvas.focus_gained(app);
+        } else {
             self.modifiers = Modifiers::default();
             self.cursor = None;
             self.reset_gamepads = true;
-            self.pending.push(CanvasEvent::FocusLost);
-            canvas.apply_frame(app, std::mem::take(&mut self.pending), 0.0, &[], None)?;
+            self.pending.push((CanvasEvent::FocusLost, None));
+            canvas.apply_native_frame(app, std::mem::take(&mut self.pending), 0.0, &[], None, |_, _| {})?;
         }
         Ok(())
     }
@@ -68,14 +74,15 @@ impl NativeCanvasInput {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state.is_pressed();
-                match button {
-                    NativeButton::Left => CanvasEvent::left(self.cursor, pressed),
-                    NativeButton::Right => CanvasEvent::MouseButton(MouseButton::Right, pressed),
-                    NativeButton::Middle => CanvasEvent::MouseButton(MouseButton::Middle, pressed),
-                    NativeButton::Back => CanvasEvent::MouseButton(MouseButton::Back, pressed),
-                    NativeButton::Forward => CanvasEvent::MouseButton(MouseButton::Forward, pressed),
+                let button = match button {
+                    NativeButton::Left => MouseButton::Left,
+                    NativeButton::Right => MouseButton::Right,
+                    NativeButton::Middle => MouseButton::Middle,
+                    NativeButton::Back => MouseButton::Back,
+                    NativeButton::Forward => MouseButton::Forward,
                     NativeButton::Other(_) => return Ok(()),
-                }
+                };
+                CanvasEvent::Pointer(if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) }, self.cursor)
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let Some(position) = self.cursor else { return Ok(()); };
@@ -91,12 +98,12 @@ impl NativeCanvasInput {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let pressed = event.state.is_pressed();
+                let text = pressed.then(|| printable_text(event.text.as_deref(), self.modifiers)).flatten();
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let phase = if !pressed { KeyPhase::Up } else if event.repeat { KeyPhase::Repeat } else { KeyPhase::Down };
-                    self.pending.push(CanvasEvent::Key { key: KeyCode::from_winit(key), phase, modifiers: self.modifiers });
-                }
-                if pressed && let Some(text) = printable_text(event.text.as_deref(), self.modifiers) {
-                    self.pending.push(CanvasEvent::Text(text));
+                    self.pending.push((CanvasEvent::Key { key: KeyCode::from_winit(key), phase, modifiers: self.modifiers }, text));
+                } else if let Some(text) = text {
+                    self.pending.push((CanvasEvent::Text(text), None));
                 }
                 return Ok(());
             }
@@ -110,16 +117,15 @@ impl NativeCanvasInput {
             }
             _ => return Ok(()),
         };
-        self.pending.push(event);
+        self.pending.push((event, None));
         Ok(())
     }
 
     pub fn flush_frame(&mut self, window: &Window, canvas: &mut PlayerCanvas, app: &mut App, dt: f32,
         dispatch: impl FnOnce(&mut CanvasRuntime, &mut World)) -> Result<(), String>
     {
-        if !self.focused && self.pending.is_empty() { return Ok(()); }
         let events = std::mem::take(&mut self.pending);
-        let paste = events.iter().any(|event| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
+        let paste = events.iter().any(|(event, _)| matches!(event, CanvasEvent::Key { key: KeyCode::V, phase: KeyPhase::Down, modifiers }
             if modifiers.ctrl && !modifiers.alt && !modifiers.super_key)).then(|| clipboard::read(window)).flatten();
         let mut pads = Vec::new();
         if self.focused {
@@ -131,7 +137,7 @@ impl NativeCanvasInput {
             pads.extend(samples.iter().copied().filter(|(id, _)| !self.awaiting_neutral.contains(id)));
             self.awaiting_neutral.retain(|id| samples.iter().any(|(present, state)| present == id && state.connected && !neutral(state)));
         }
-        if let Some(text) = canvas.apply_frame_with_a11y(app, events, dt, &pads, paste, dispatch)? { clipboard::write(window, &text); }
+        if let Some(text) = canvas.apply_native_frame(app, events, dt, &pads, paste, dispatch)? { clipboard::write(window, &text); }
         self.sync_window(window, app);
         Ok(())
     }
@@ -196,7 +202,8 @@ mod tests {
         let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
         canvas.refresh(&mut app);
         let pos = Some([150.0, 90.0]);
-        let mut input = NativeCanvasInput { focused: true, pending: vec![CanvasEvent::left(pos, true), CanvasEvent::left(pos, false), CanvasEvent::left(pos, true)], ..Default::default() };
+        let pending = [true, false, true].into_iter().map(|pressed| (CanvasEvent::left(pos, pressed), None)).collect();
+        let mut input = NativeCanvasInput { focused: true, pending, ..Default::default() };
         input.change_focus(&mut canvas, &mut app, false).unwrap();
         assert!(!input.focused && input.pending.is_empty());
         assert_eq!(app.world.resource::<CanvasRuntime>().click_count(button), 1);
