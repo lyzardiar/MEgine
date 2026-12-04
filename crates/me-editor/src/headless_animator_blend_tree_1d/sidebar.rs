@@ -120,6 +120,7 @@ fn author(capture: &mut Capture, state: &mut EditorState, app: &mut App, graph: 
 fn play(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result<(), String> {
     let replay = Replay::Weights;
     let initial = start(replay, state, app)?;
+    command("Win_Animator", state, app)?;
     let output = capture.output.clone();
     let mut step = 0;
     replay.record(app, initial, &output, |app| {
@@ -144,6 +145,7 @@ fn play(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result
         Ok(())
     })?;
     command("StopButton", state, app)?;
+    command("Win_Animator", state, app)?;
     command("AnimState_0", state, app)?;
     capture.frame("stop", state, app)?;
     if state.is_playing || state.is_paused || !state.animator2d.blend.has_tab_stops() { return Err("Stop did not restore the authoring sidebar".into()); }
