@@ -171,6 +171,12 @@ impl EditorState {
         self.audio.number = None;
         audio::importer::invalidate_preview(self, app);
         audio::lifecycle(app, Lifecycle::SceneChanging);
+        self.mixer_group_picker = None;
+        if self.mixer.asset.scene_load_policy == me_project::audio_mixer::SceneLoadMixerPolicy::ResetToStartupSnapshot {
+            self.mixer.selected = self.mixer.asset.default_snapshot;
+            self.mixer.solo.clear();
+            if let Err(error) = self.mixer.sync(app) { self.log("WARN", error); }
+        }
         self.audio.draft = None;
     }
 
@@ -300,6 +306,7 @@ impl EditorState {
         let mut snapshot = capture_scene_document(&mut app.world, title);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
+        crate::inspector_audio_routing::update_name_hints(&self.mixer, &mut snapshot);
         if let Ok(index) = me_asset::ScriptAssetIndex::scan(&self.project_root) { snapshot.refresh_script_paths(&index); }
         if let Some(registry) = app.world.get_resource::<PrefabSourceRegistry>() {
             registry.refresh_document_links(&mut snapshot);
