@@ -4,6 +4,7 @@ mod apply;
 mod canvas;
 mod editor;
 mod inspector;
+mod nested;
 mod pixels;
 mod variants;
 mod walkthrough;
@@ -30,6 +31,7 @@ const IDS: &[&str] = &[
 ];
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if args.iter().any(|arg| arg == "--verify-prefab-nested") { return Some(nested::run(args)); }
     if args.iter().any(|arg| arg == "--verify-prefab-variants") { return Some(variants::run(args)); }
     let index = args.iter().position(|arg| arg == "--verify-prefab-overrides")?;
     Some((|| {
