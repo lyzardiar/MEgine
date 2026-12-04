@@ -32,11 +32,12 @@ FLIPBOOK_LINE_LIMITS = {
     "crates/me-editor/src/headless_particles_2d_flipbook.rs": 450,
 }
 
-ECS_FORBIDDEN_CRATES = {"me-base", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}
+ECS_FORBIDDEN_CRATES = {"me-base", "me-nav", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-hub"}
 ECS_CRATES = {"me-ecs", "me-app"}
 
 NO_SERDE_JSON_CRATES = {
     "me-base",
+    "me-nav",
     "me-jobs",
     "me-ecs",
     "me-app",
@@ -153,7 +154,7 @@ def main() -> int:
             rel = rs_file.relative_to(ROOT).as_posix()
             text = rs_file.read_text(encoding="utf-8", errors="replace")
             line_count = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-            hard_limit = FLIPBOOK_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
+            hard_limit = 280 if name == "me-nav" else FLIPBOOK_LINE_LIMITS.get(rel, HARD_LINE_LIMIT)
             if line_count > hard_limit:
                 errors.append(f"[file-size] `{rel}` has {line_count} lines (hard limit {hard_limit})")
             elif line_count > SOFT_LINE_LIMIT:
