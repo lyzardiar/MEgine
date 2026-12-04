@@ -16,6 +16,9 @@ const MASTER: MixerGroupId = MixerGroupId::MASTER;
 const SFX: MixerGroupId = MixerGroupId::SFX;
 const MUSIC: MixerGroupId = MixerGroupId::MUSIC;
 
+#[path = "headless_audio_mixer_audition.rs"]
+mod audition;
+
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     let index = args.iter().position(|arg| arg == "--verify-audio-mixer")?;
     Some((|| {
@@ -103,7 +106,7 @@ impl Editor {
         require(crate::control_actions::handle_unity_command(name, &mut self.state, &mut self.app, None), format!("unknown command {name}"))?;
         self.state.mixer.notice.clone().map_or(Ok(()), Err)
     }
-    fn source(&self, name: &str) -> Result<Entity> {
+    fn source(&mut self, name: &str) -> Result<Entity> {
         self.app.world.query::<(Entity, &me_scene::SceneName)>().iter(&self.app.world)
             .find_map(|(entity, label)| (label.0 == name).then_some(entity)).ok_or_else(|| format!("missing entity {name}"))
     }
@@ -244,26 +247,6 @@ impl Editor {
         self.mute(SFX)?;
         let second = constant(&self.step(1)?, [0.25, 0.0])?;
         Ok(json!({"mx": "MX-03", "relinked": true, "undo_reconnected": true, "binding_saved_and_reopened": true, "max_abs_error": [first, second]}))
-    }
-    fn transport(&mut self) -> Result<Value> {
-        self.command("MixerAuditionPlayBtn")?;
-        require(self.app.world.get_non_send::<AudioEngine>().unwrap().preview_slot().is_some(), "audition did not start")?;
-        self.snapshot("CombatFocus", 1)?;
-        require(!self.state.mixer.dirty() && !self.state.mixer.can_undo() && !self.state.scene_dirty, "audition changed authoring state")?;
-        self.play()?;
-        require(self.app.world.get_non_send::<AudioEngine>().unwrap().preview_slot().is_none(), "Play retained preview")?;
-        self.step(1)?;
-        let entity = self.source("Weapons")?;
-        let cursor = |app: &App| app.world.get_non_send::<AudioEngine>().unwrap().entity_voice_telemetry(entity).unwrap().cursor;
-        self.snapshot("CombatFocus", 1)?;
-        self.state.toggle_audio_pause(&mut self.app);
-        let frozen = cursor(&self.app);
-        self.app.tick_edit_only();
-        require(cursor(&self.app) == frozen, "Pause advanced a voice")?;
-        self.state.step_play_frame(&mut self.app);
-        require(cursor(&self.app) == frozen + STEP as u64, "Step did not advance 800 frames")?;
-        self.state.exit_play_mode(&mut self.app);
-        Ok(json!({"preview_cleared": true, "paused_cursor": frozen, "step_frames": STEP, "author_dirty": self.state.mixer.dirty()}))
     }
     fn snapshots(&mut self) -> Result<Value> {
         self.command("Btn_MixerAddSnapshot")?;

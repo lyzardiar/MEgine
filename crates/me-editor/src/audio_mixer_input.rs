@@ -2,7 +2,7 @@
 
 use crate::{audio_mixer_actions::{self as actions, builtin, group_id, snapshot_id}, audio_mixer_panel::{CURVES, DURATIONS}, keyboard::EditorKeyInput, state::{ActiveModal, EditorState, FocusPanel, SettingsCategory}};
 use me_app::App;
-use me_audio::{AudioClipRef, AudioEngine, MixerCurve, VoiceParams};
+use me_audio::{AudioClipRef, AudioEngine, MixerCurve, MixerGroupRef, VoiceParams};
 use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
 use winit::keyboard::KeyCode;
 
@@ -114,9 +114,12 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
         "MixerAuditionClipPick" => { mix.audition = 1 - mix.audition; return Ok(()); }
         "MixerAuditionPlayBtn" if !playing => {
             crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
+            state.audio.preview_owner = None;
+            state.audio.preview_cursor = 0;
             if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
                 let clip = AudioClipRef::BuiltIn(["chime", "beep"][mix.audition].into());
-                audio.play_preview(&clip, VoiceParams { looping: true, ..Default::default() }).map_err(|error| error.to_string())?;
+                let group = MixerGroupRef { id: mix.group, name_hint: mix.group(mix.group).map_or_else(String::new, |group| group.name.clone()) };
+                audio.play_group_preview(&clip, VoiceParams { looping: true, ..Default::default() }, group).map_err(|error| error.to_string())?;
             }
             return Ok(());
         }

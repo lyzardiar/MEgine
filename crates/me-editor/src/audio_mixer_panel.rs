@@ -1,6 +1,6 @@
 //! Dockable mixer, shared with Project Settings.
 
-use crate::{audio_mixer_actions::{MixerEditor, builtin}, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
+use crate::{audio_mixer_actions::builtin, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
 use me_app::App;
 use me_audio::AudioEngine;
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId, MixerSnapshotId, MAX_MIXER_SNAPSHOTS, SceneLoadMixerPolicy};

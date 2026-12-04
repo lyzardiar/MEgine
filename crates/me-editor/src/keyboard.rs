@@ -13,6 +13,7 @@ use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+#[derive(Clone, Copy)]
 pub(crate) struct EditorKeyInput<'a> {
     pub code: Option<KeyCode>,
     pub pressed: bool,

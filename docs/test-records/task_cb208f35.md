@@ -21,7 +21,11 @@
 
 ## 待批次验证与已知限制
 
-- 集成共享运行时及场景迁移后重跑单包检查。上游候选与当前 Editor 工作树的合入涉及 Player、场景迁移等范围，由上游合流处理。
 - 使用同一冻结候选运行 `target/release/me-editor.exe --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_cb208f35/editor`。预期产物为该目录中的 `audio-mixer-editor.json` 和 `editor-audio.wav`，本次尚未生成。QA 对账 Editor 与 Player 的 9600 帧立体声采样，并执行 Cook 写锁和视觉走查。
-- 上游 `AudioEngine::play_preview` 固定将唯一试听槽路由到 Master。按所选分组或音源绑定发声需要共享运行时暴露保留试听槽语义的分组入口。
 - 当前面板显示过渡目标、实时增益和暂停状态。逐样本过渡进度、完整键盘滚动及最窄布局需在集成候选核验。
+
+## 返工交接 `task_5513687f`
+
+- 保留 `b8e2bcd`。在已合流的共享运行时 `crates/me-audio/src/voice.rs` 提供 `play_group_preview`，用同一个 Edit 试听槽替换当前发声。分组试听经过生产混音图，Project 资产仍使用既有 Master 直通入口。
+- `crates/me-editor/src/{audio_mixer_input,editor_audio_host,scene_ops}.rs` 接通 Mixer 当前所选组和 Inspector 音源绑定。旧音源沿用原总线，孤儿绑定由共享解析器回退 Master。将 Play 音频初始化集中至现有 Audio Host，保持原执行顺序。
+- `crates/me-editor/src/headless_audio_mixer_audition.rs` 由既有 `headless_audio_mixer.rs` 的 AMX-05 调用，校验快照过渡实际 PCM、所选组增益、Solo 静音、双向抢占、Play 清槽、Pause/Step 和零历史／零脏标。
