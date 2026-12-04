@@ -29,6 +29,7 @@ pub(super) struct RemovedEntity {
     referencing_canvases: Vec<(Entity, u64)>,
     camera_follows: RemovedCameraFollows,
     camera_stacks: RemovedCameraStacks,
+    virtual_camera_rig: Option<me_render::VirtualCameraRig2D>,
     lod_group: RemovedLodGroup,
     composite_member: Option<CompositeMember2D>,
     composite_members: DetachedMembers,
@@ -110,12 +111,13 @@ impl RemovedEntity {
         let sync = joint_bindings::mark_targets_removed(world, &[entity]);
         let camera_follows = RemovedCameraFollows::detach(world, entity);
         let camera_stacks = RemovedCameraStacks::detach(world, entity);
+        let virtual_camera_rig = world.get::<me_render::VirtualCameraRig2D>(entity).copied();
         let lod_group = RemovedLodGroup::detach(world, entity);
         let composite_member = world.get::<CompositeMember2D>(entity).copied();
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, scrollbar, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, canvas, navigation, referencing_canvases, camera_follows, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, slider, scrollbar, toggle, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
@@ -148,6 +150,7 @@ impl RemovedEntity {
         self.joints_3d.insert(&mut world.entity_mut(restored));
         self.camera_follows.restore(world, restored);
         self.camera_stacks.restore(world, restored);
+        if let Some(rig) = self.virtual_camera_rig { world.entity_mut(restored).insert(rig); }
         self.lod_group.restore(world, restored);
         if let Some(member) = self.composite_member { world.entity_mut(restored).insert(member); }
         self.composite_members.restore(world, restored);
@@ -225,6 +228,7 @@ impl RemovedEntity {
         }
         self.camera_follows.rebind(entities);
         self.camera_stacks.rebind(entities);
+        if let Some(rig) = &mut self.virtual_camera_rig { crate::format::virtual_camera::rebind(rig, entities); }
         self.lod_group.rebind(entities);
         if let Some(member) = &mut self.composite_member { rebind_member(member, entities); }
         self.composite_members.rebind(entities);

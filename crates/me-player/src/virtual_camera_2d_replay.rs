@@ -77,6 +77,7 @@ fn run(scenario_path: &Path, output: &Path) -> Result<(), String> {
         let presented = app.world.get_resource::<crate::canvas::PlayerScreenPlan>().and_then(|plan| plan.0.clone());
         let mut sample = evidence.sample(&mut app.world, index, steps, extent, last_extent, limit, presented.as_deref());
         sample["capture"] = serde_json::json!(capture);
+        if let Some(slot) = edits.take_slot_reuse() { sample["slot_reuse"] = slot; }
         samples.push(sample);
     }
     replay::write(output, "player", &scenario.case_id, scenario_path, scene_sha, samples)

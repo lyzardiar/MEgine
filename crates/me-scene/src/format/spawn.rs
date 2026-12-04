@@ -112,7 +112,6 @@ pub(super) fn spawn_prepared_records(
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
-        if let Some(camera) = rec.virtual_camera_2d { owner.insert(camera); }
         if let Some(rig) = virtual_rig { owner.insert(rig); }
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }
@@ -151,6 +150,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
     }
+    if let Some(camera) = rec.virtual_camera_2d { cmd.insert(camera); }
     if let Some(l) = &rec.dir_light {
         cmd.insert(DirectionalLight {
             color: l.color,

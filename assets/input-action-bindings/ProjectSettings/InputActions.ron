@@ -1,0 +1,12 @@
+(schema_version: 1, maps: [
+    (name: "Gameplay", default_enabled: true, actions: [
+            (name: "MoveRight", bindings: ((trigger: Key(D)), (trigger: Key(ArrowRight)))),
+            (name: "Jump", bindings: ((trigger: Key(Space)), (trigger: Unbound))),
+            (name: "SpecialInteract", bindings: ((trigger: Key(E), modifiers: (shift: true)), (trigger: Unbound))),
+            (name: "Interact", bindings: ((trigger: Key(E)), (trigger: Unbound))),
+            (name: "PrimaryFire", bindings: ((trigger: Mouse(Left)), (trigger: Key(J)))),
+    ]),
+    (name: "UI", default_enabled: true, actions: [
+            (name: "Pause", bindings: ((trigger: Key(Escape)), (trigger: Key(P)))),
+    ]),
+])
