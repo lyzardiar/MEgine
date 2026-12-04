@@ -45,7 +45,7 @@ pub(super) fn stage(project: &Path) -> Result<SavedScene> {
         record.sprite = Some(ron::from_str(&format!("(color: ({r:.1},{g:.1},{b:.1},{a:.1}), size: Some((3.0,3.0)), light_mode: Unlit)"))?);
         entities.push(record);
     }
-    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Camera Stack 2D Inspector".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities };
+    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Camera Stack 2D Inspector".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities };
     let path = project.join(SOURCE);
     crate::scene_document::save_scene_document(&path, SOURCE, &scene)?;
     verify_saved(&path, SOURCE, &stack, Some(AB))

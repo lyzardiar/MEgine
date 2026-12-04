@@ -101,6 +101,7 @@ fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
     };
     AudioSource {
         clip, clip_id, bus: audio_bus(value.bus), play_on_awake: value.awake, looping: value.looping,
+        output_group: previous.and_then(|source| source.output_group.clone()),
         loop_region: value.region, priority: value.priority, volume: value.volume, pitch: f64::from(value.pitch),
         spatial: value.spatial, min_distance: value.min, max_distance: value.max,
         play_requested: previous.is_some_and(|source| source.play_requested),

@@ -41,6 +41,21 @@ impl Replay<'_> {
             .map(|(_, widget)| label(widget)).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
     }
 
+    pub(super) fn visible_text(&mut self, container: &str, prefixes: &[&str]) -> Result<String> {
+        let tree = self.editor.tree();
+        let bounds = node(&tree, container)?.computed_rect;
+        let mut lines = Vec::new();
+        for (_, widget) in tree.iter().filter(|(_, widget)| prefixes.iter().any(|prefix| widget.name.starts_with(prefix))) {
+            let me_ui::WidgetKind::Label { text, font_size } = &widget.kind else { continue; };
+            let rect = widget.computed_rect;
+            let width = crate::kit::measure(text, *font_size, widget.style.font);
+            require(width <= rect.width + 0.1 && rect.x >= bounds.x - 0.1 && rect.x + width <= bounds.x + bounds.width + 0.1
+                && rect.y >= bounds.y - 0.1 && rect.y + rect.height <= bounds.y + bounds.height + 0.1, format!("{} is clipped in {container}: {text}", widget.name))?;
+            lines.push(text.as_str());
+        }
+        Ok(lines.join(" "))
+    }
+
     pub(super) fn frame(&mut self, step: &str, size: [u32; 2], width: f32) -> Result {
         let tree = self.editor.tree();
         let actual = node(&tree, "InspectorOuter")?.computed_rect.width;
@@ -147,7 +162,7 @@ pub(super) fn roundtrip(replay: &mut Replay<'_>) -> Result {
     let expected = replay.project.join("assets").join("Prefabs").join(format!("{}.prefab.ron", root.name));
     let authoring = replay.project.join("NestedAuthoring.mscene.ron");
     let document = SceneAsset { schema_version: source.schema_version, name: "NestedAuthoring".into(),
-        physics_2d: Default::default(), physics_3d: Default::default(), entities: source.entities.clone() };
+        physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: source.entities.clone() };
     me_scene::save_scene_ron(&authoring, &document)?;
     replay.editor.open_path(&authoring)?;
     let root_entity = replay.editor.select(root_id)?;
@@ -443,6 +458,34 @@ pub(super) fn feedback(replay: &mut Replay<'_>) -> Result {
         let revert = replay.text(&["PrefabRevertNestedPositionBtn"]);
         replay.note("scene-revert-target", json!({"text": revert, "width": width}));
         if !revert.contains("Overrides to P") { errors.push(format!("{width} px Inspector omitted the scene Revert target")); }
+        let original = replay.editor.scene();
+        for (trigger, action, container, prefixes, frame) in [
+            (POPUP, "PrefabPopupRevertAllBtn", "PrefabOverridesPopup", &["PrefabOverridesPopup::revert_scope", "PrefabPopupRevertAllBtn::lbl"][..], "instance-overrides"),
+            ("PrefabRevertMenuBtn", "PrefabRevertWithOriginItem", "ActivePopoverMenu", &["ActivePopoverMenu_0::lbl", "ActivePopoverMenu_0::key"][..], "instance-revert-menu"),
+        ] {
+            replay.click(trigger)?;
+            replay.frame(frame, size, width)?;
+            let text = replay.visible_text(container, prefixes)?;
+            replay.note("instance-revert-scope", json!({"width": width, "action": action, "text": text}));
+            require(text.to_lowercase().contains("p's effective values") && text.contains("Clears current scene instance overrides")
+                && (trigger == POPUP || text.contains("Reset Outer Root Name & Origin")), format!("{width} px {frame} omitted Revert scope: {text}"))?;
+            let before = replay.editor.history();
+            replay.click(action)?;
+            replay.editor.history_is(before[0] + 1, 0, true)?;
+            replay.color_key(2, false)?;
+            let changed = replay.editor.scene();
+            let target = replay.image(2)?;
+            let expected = replay.image(0)?;
+            require(row(&changed.entities, target)?.ui_image == row(&original.entities, expected)?.ui_image, "instance Revert did not restore P's effective image")?;
+            let root = replay.truth.slots[2].parent_root;
+            let anchor = |scene: &SceneAsset| -> Result<[f32; 2]> {
+                Ok(row(&scene.entities, root)?.rect_transform.ok_or("outer root has no RectTransform")?.anchored_position)
+            };
+            let expected_anchor = if trigger == POPUP { anchor(&original)? } else { [0.0; 2] };
+            require(anchor(&changed)? == expected_anchor, "instance Revert applied the wrong outer root placement")?;
+            replay.history(KeyCode::KeyZ)?;
+            require(replay.editor.scene() == original, "instance Revert did not undo atomically")?;
+        }
         if find(&replay.editor.tree(), "PrefabSelectNestedChildBtn").is_some() {
             replay.click("PrefabSelectNestedChildBtn")?;
             require(replay.editor.state.selected_asset.as_deref() == Some(replay.asset_path("C").as_path()), "Select C picked the wrong asset")?;

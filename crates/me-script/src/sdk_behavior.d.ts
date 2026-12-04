@@ -157,6 +157,28 @@ export type ScriptTriggerEvent3D = Readonly<{
   other: EntityId;
 }>;
 
+export type ScriptAudioCurve = "linear" | "smoothstep" | "equalpower";
+
+/** QuickJS mixer API. Getters read committed state. Writes commit in call order after a successful callback. */
+export interface ScriptAudioApi {
+  getGroupVolume(group: string): number | null;
+  isGroupMuted(group: string): boolean | null;
+  /** Volume is in [0, 2]. The default fade is 0.005 seconds. */
+  setGroupVolume(group: string, volume: number, fadeSeconds?: number): boolean;
+  /** The default fade is 0.005 seconds. */
+  setGroupMuted(group: string, muted: boolean, fadeSeconds?: number): boolean;
+  getActiveSnapshot(): string;
+  getActiveSnapshotId(): string;
+  isSnapshotTransitioning(): boolean;
+  /** Defaults to an immediate, linear transition. */
+  transitionToSnapshot(snapshot: string, durationSeconds?: number, curve?: ScriptAudioCurve): boolean;
+  /** Returns the explicitly bound stable group ID. The omitted target is the callback entity. */
+  getSourceOutputGroup(target?: EntityId | null): string | null;
+  /** A null group clears the explicit route. The one-argument form targets the callback entity. */
+  setSourceOutputGroup(group: string | null): boolean;
+  setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
+}
+
 export interface ActiveRuntimeScene {
   readonly name: string;
   readonly path: string;
@@ -164,6 +186,7 @@ export interface ActiveRuntimeScene {
   readonly enabledCount: number;
 }
 export interface ScriptHostApi {
+  readonly audio: ScriptAudioApi;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
