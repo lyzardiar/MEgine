@@ -16,6 +16,11 @@ struct Motions<T> {
 }
 
 impl<T> Motions<T> {
+    fn extend(&mut self, added: Self) {
+        for (guid, motion) in added.by_guid { self.by_guid.entry(guid).or_insert(motion); }
+        for (guid, errors) in added.reference_errors { self.reference_errors.entry(guid).or_default().extend(errors); }
+    }
+
     fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, read: impl FnOnce(&Path) -> Result<String, String>, parse: impl FnOnce(&str) -> Result<T, String>) {
         match index.resolve(guid, hint, importer) {
             Ok(path) => {
@@ -50,6 +55,38 @@ pub fn sprite_reference_2d(frame: &SpriteFrameRef) -> SpriteReference {
 }
 
 impl AnimationAssets2D {
+    pub(super) fn extend(&mut self, added: Self) {
+        self.clips.extend(added.clips);
+        self.controllers.extend(added.controllers);
+        self.sprite_references.extend(added.sprite_references);
+        self.sprite_faults.extend(added.sprite_faults);
+        self.tree_sprite_origins.extend(added.tree_sprite_origins);
+    }
+
+    pub(super) fn retain_scene_motions(&mut self, world: &mut World) {
+        let mut controllers = BTreeSet::new();
+        let mut clips = BTreeSet::new();
+        for player in world.query::<&AnimationPlayer2D>().iter(world) {
+            match &player.driver {
+                AnimationDriver2D::Timeline(reference) => { clips.insert(reference.guid); }
+                AnimationDriver2D::Animator(reference) => {
+                    controllers.insert(reference.guid);
+                    if let Ok(controller) = self.controller(reference) { clips.extend(reachable_clips(controller).into_iter().map(|clip| clip.guid)); }
+                }
+                AnimationDriver2D::Unassigned => {}
+            }
+        }
+        self.clips.by_guid.retain(|guid, _| clips.contains(guid));
+        self.clips.reference_errors.retain(|guid, _| clips.contains(guid));
+        self.controllers.by_guid.retain(|guid, _| controllers.contains(guid));
+        self.controllers.reference_errors.retain(|guid, _| controllers.contains(guid));
+        self.sprite_references = self.clips.by_guid.values().filter_map(|clip| clip.as_ref().ok())
+            .flat_map(|clip| clip.sprite_frames()).map(sprite_reference_2d).collect();
+        self.sprite_faults.retain(|reference, _| self.sprite_references.contains(reference));
+        self.tree_sprite_origins.clear();
+        self.collect_tree_sprite_origins();
+    }
+
     /// Load every configured motion and all states reachable from the default state. Asset
     /// failures remain attached to the frozen session so other motions can still run.
     pub fn load(world: &mut World, project: &Path) -> Result<Self, String> {

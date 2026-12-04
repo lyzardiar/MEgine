@@ -13,6 +13,7 @@ use std::{collections::HashSet, fmt};
 pub(super) struct PendingAnimationEvents2D {
     markers: Vec<PendingEvent>,
     capped: Vec<(Entity, AssetGuid)>,
+    scene: Option<HashSet<Entity>>,
 }
 
 struct PendingEvent {
@@ -27,6 +28,10 @@ struct PendingEvent {
 }
 
 impl PendingAnimationEvents2D {
+    pub fn for_scene(scene: HashSet<Entity>) -> Self { Self { scene: Some(scene), ..Self::default() } }
+
+    pub fn includes(&self, entity: Entity) -> bool { self.scene.as_ref().is_none_or(|scene| scene.contains(&entity)) }
+
     pub fn player<'a>(&'a mut self, player: Entity, world: &'a World) -> PlayerSweep<'a> {
         PlayerSweep { player, world, remaining: MAX_EVENTS_PER_STEP_PER_PLAYER, queue: self }
     }
@@ -98,6 +103,14 @@ pub(super) struct EventTrace {
     pub delivered: Vec<AnimationEventDelivery2D>,
     faults: HashSet<FaultKey>,
     capped: HashSet<(Entity, AssetGuid)>,
+}
+
+impl EventTrace {
+    pub fn remove_scene(&mut self, entities: &HashSet<Entity>) {
+        self.delivered.retain(|event| !entities.contains(&event.player));
+        self.faults.retain(|fault| !entities.contains(&fault.player));
+        self.capped.retain(|(entity, _)| !entities.contains(entity));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
