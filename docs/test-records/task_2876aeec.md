@@ -84,3 +84,11 @@ python "$proof/audit-cs01-captures.py"
 - `crew-build -- powershell -NoProfile -ExecutionPolicy Bypass -File G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/freeze-f0c138e.ps1`：冻结脚本在计算锁文件哈希时因 Windows PowerShell 无 `Get-FileHash` 退出，未开始构建。
 - 改用 `crew-build -- pwsh -NoProfile -File G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/freeze-f0c138e.ps1` 后受管队列长时间排队，尚未开始构建，本次停止排队。未产出 `f0c138e/candidate.json` 或新双端指纹。
 - 待补交：冻结匹配候选；执行正式 VC-01～05、CS-01/03/05/06 并登记逐项退出码、像素、输入及 Inspector 原图；通过后交同候选与证据给 task_fba18cd8。本轮无修复后双端运行结果，不能判定通过或失败。
+
+### 本轮续验（2026-12-04）
+
+- 集成提交 `d703df5aae7e05babfa952c47e8a08500e8c3816` 已包含修复 `82cedb56bd6f0b8c9cfaf78bf4c67a9e1267f980`，并合入当时的 `rewrite/v2` `2c74c87deb260b8a4d72bda22036146550ceb2f5`。共享候选目录逐个比较 `crates`、`assets`、`.cargo`、Cargo 清单与锁文件、`third_party` 和正式驱动，未发现匹配候选。
+- `python -B scripts/verify-virtual-camera-2d.py --preflight --output G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35`：退出 0；回执 `run-1e591efbe15a/receipt.json`，SHA-256 `aec96f02cb252a9cc5b2cf8f7e677c2fe5580ae348f447f4e3db513f693d6e3f`。
+- `crew-build -- pwsh -NoProfile -File G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/freeze-d703df5.ps1`：受管队列等待超过四分钟，未进入编译，人工终止排队，进程退出 1；不是编译失败。未产生候选清单或双端指纹。此前 `9223c99` 构建也在等待时终止，原因是主干新增资产。
+- 本轮 VC-01～05 和 CS-01／03／05／06 均未执行，不能推断通过；原 `f7377eb` 的 VC-02／03 与相机栈结果、失败细节及证据保持上文记录。Inspector 原图与输入记录尚未在新候选生成，未交 task_fba18cd8。
+- 续跑：核对最新主干与共享候选；无匹配时在干净集成提交上按 `freeze-d703df5.ps1` 模板更新预期 SHA、目录及构建日志名后，运行受管冻结命令。冻结成功后执行上文正式 VC 驱动及相机栈回归，逐项登记实际退出码、双端指纹、原图与输入记录。
