@@ -110,6 +110,9 @@ pub struct GameUiCanvas {
     pub visible: bool,
 }
 
+#[cfg(test)]
+mod ss03_reference_tests;
+
 pub struct GameUiBridgePlugin;
 
 impl Plugin for GameUiBridgePlugin {

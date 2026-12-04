@@ -31,3 +31,10 @@
 - `assets/canvas-sprite-swap/States.mscene.ron` 基于旧场景按 `466d32b` 字段配置 Button 切片 1–5、Toggle Off 6–10、On 11–15；`scripts/capture-canvas-sprite-swap-states.py` 可用指定 Player、项目和输出目录逐前缀抓取既有 0–13 步的 ROI 哈希与事件观察值。场景及脚本静态语法和槽位编号检查通过；观察值不是独立真值，场景尚未完成候选运行预检。
 - 在 `task_3036e1d3` 工作树执行 `cargo build -p me-player --message-format=short`，等待受管构建队列期间手动中止，退出码 1；无构建及运行结论。
 - 仍待：完整五态逐步实际引用、事件与独立输出真值，资源失败与恢复、重新打包、Alpha Hit／遮罩、Inspector 事务、Camera／World 样本及正式双端比较。已有状态场景和回放不可作为完整 SS-02～05 验收夹具。
+
+## SS-03 探针接入及复核
+
+- 从子单提交 `7312166fa2a4c20950544a3d69b2583a6051e111` 接入 `crates/me-ui-bridge/src/ss03_reference_tests.rs` 和 `scripts/ss03-replay.py`，在 `lib.rs` 注册测试。探针覆盖 On 空槽按同态共用槽回退、共用槽不可用时作者图回退、资源恢复和无效目标；离屏脚本的作者图对照只有在可用槽阳性对照通过时才有效。它们均不替代独立输出 RGBA 真值或完整 SS-03 验收。
+- `python -B -m py_compile scripts/ss03-replay.py` 退出 0。`cargo test -q -p me-ui-bridge --lib ss03_ --message-format=short` 在受管队列等待超过 4 分钟后主动中止，退出 1；未进入编译，未得到测试结果。复现直接运行上述命令。
+- 当前共享 `target/release/me-editor.exe` SHA-256 `7e0ee6fd3e806d531f0b51e12b3652312ee283711e8a9c7b73efcbacb46a4bb0`，Player 为 `7d3b68d4e39b96acaf6907e9132c54a9438743b1a0d969249a10bac99f196fd3`，均不同于旧基线指纹；旧 Editor 禁用态对应真值尚未修正或复跑。此前 `tmp/docs-artifacts/sprite-swap-legacy-disabled-bin/` 的六 ROI 零差异是旧 Player 结果，不能替代 Editor 回放通过。
+- 仍需补充 SS-02～05 的可执行五态、故障及恢复、重打包、遮罩／Alpha Hit、Camera／World 和 Inspector 事务样本及逐步独立引用／事件／RGBA 真值；SS-04 入口尚未合入，`python -B scripts/ss04_preflight.py` 在 `5ec302b` 退出 1，`inspector_entry_tracked: FAIL`。当前无冻结双端候选，不得标记完整验收通过。原始已有证据路径见前文；本轮未生成运行抓帧。
