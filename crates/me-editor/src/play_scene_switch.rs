@@ -73,6 +73,7 @@ fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevic
     state.open_scene_document(&scene.absolute, &mut app)?;
     state.enter_play_mode(&mut app);
     check(state.is_playing, "Editor did not enter Play")?;
+    app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     let compositor = crate::compositor::EditorCompositor::new(gpu.clone(), me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
     let [width, height] = render::SIZE;
     let slot = me_ui::UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
@@ -84,6 +85,7 @@ fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevic
         Ok(switched)
     }, |(compositor, state), app| {
         let image = compositor.capture_game(app, state, slot)?;
+        check(image.dimensions() == (width, height), "Editor capture size does not match the Single fixture")?;
         Ok(Frame { image, resident_slots: compositor.scene_renderer.resident_sprite_slots() })
     }, me_ui_bridge::canvas_replay::verify_scene_list_click);
     host.1.exit_play_mode(&mut app);
