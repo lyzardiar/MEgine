@@ -256,8 +256,10 @@ impl Editor {
         self.start("LegacySfx")?;
         self.start("MissingGroup")?;
         let first = constant(&self.step(1)?, [0.10, 0.20])?;
+        self.app.world.get_non_send_mut::<AudioEngine>().unwrap().stop_all_voices();
         let clip = self.app.world.get::<AudioSource>(weapons).unwrap().clip.clone();
         self.app.world.get_mut::<AudioSource>(entity).unwrap().clip = clip;
+        self.start("LegacySfx")?;
         self.start("MissingGroup")?;
         self.mute(SFX)?;
         let second = constant(&self.step(1)?, [0.25, 0.0])?;
@@ -393,7 +395,6 @@ impl Editor {
         Ok(json!({"width": 200, "net_width": 184, "mixer_buttons": mixer, "inspector_buttons": inspector, "keyboard": ["Tab", "ArrowDown", "Space", "ArrowRight"]}))
     }
 }
-
 #[derive(Clone, Default)]
 struct MixerOrphanWarnings(Arc<AtomicUsize>);
 impl tracing::Subscriber for MixerOrphanWarnings {
@@ -418,7 +419,6 @@ fn geometry(tree: &UiTree, width: f32) -> Result<usize> {
     }
     Ok(buttons.len())
 }
-
 fn overlaps(a: UiRect, b: UiRect) -> bool {
     a.x + a.width > b.x + 0.01 && b.x + b.width > a.x + 0.01 && a.y + a.height > b.y + 0.01 && b.y + b.height > a.y + 0.01
 }

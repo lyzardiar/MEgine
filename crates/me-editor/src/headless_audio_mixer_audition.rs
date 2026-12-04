@@ -21,7 +21,12 @@ impl Editor {
             (log.undo_len(), log.redo_len())
         };
         let scene_history = history(self);
-        self.state.selected = Some(self.source("Weapons")?);
+        let entity = self.source("Weapons")?;
+        let me_audio::AudioClipRef::Asset { guid, .. } = self.app.world.get::<me_audio::AudioSource>(entity).ok_or("missing audition source")?.clip else { return Err("expected an audition asset".into()); };
+        let host = crate::state::audio::host(&self.app).ok_or("Audio Host unavailable")?;
+        let path = host.resolve(&self.app, &self.root, guid).ok_or("missing audition source asset")?;
+        host.inspect_asset(&mut self.app, &self.root, &path).map_err(|error| error.message)?;
+        self.state.selected = Some(entity);
         self.command("AudioSrcPreviewPlayPauseBtn")?;
         let inspector_slot = audio(&self.app).preview_slot().ok_or("Inspector audition did not start")?;
         let initial_error = constant(&self.audition_pcm(STEP)?, [0.25, 0.0])?;

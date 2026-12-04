@@ -10,6 +10,8 @@ impl Editor {
         const FADE_FRAMES: usize = 240;
         self.disable_fixture_autoplay()?;
         self.play()?;
+        // Play prepares all scene clips, including unrelated preloaded WAVs.
+        self.app.world.get_non_send_mut::<AudioEngine>().unwrap().trim_unused_clips();
         let entity = self.start("StreamingMusic")?;
         let original = self.app.world.get::<AudioSource>(entity).ok_or("missing stream source")?.clone();
         let w1 = rms(&self.step(WINDOW_STEPS)?[9600 * 2..]);
@@ -30,10 +32,11 @@ impl Editor {
         let after = audio.entity_voice_telemetry(entity).ok_or("stream voice vanished after migration")?;
         let cached = audio.cached_bytes();
         require(before.cursor == (2 * WINDOW_STEPS * STEP) as u64 && after.id == before.id && after.cursor == before.cursor + STEP as u64 && audio.played_count() == played, "route change advanced the wrong number of frames or restarted the voice")?;
-        require(cached == 0 && before.underrun_count == 0 && after.underrun_count == 0, "stream cached data or underrun")?;
+        require(cached == 0 && before.underrun_count == 0 && after.underrun_count == 0, format!("stream cached bytes {cached}, underruns {} before and {} after migration", before.underrun_count, after.underrun_count))?;
 
         // Replay the same PCM span at settled Music gain 0.25. Weapons has
         // gain 1.0 in CombatFocus, so the expected multiplier is 1 → 4.
+        self.app.world.get_non_send_mut::<AudioEngine>().unwrap().stop_all_voices();
         self.app.world.entity_mut(entity).insert(original);
         self.start("StreamingMusic")?;
         let reference = self.step(2 * WINDOW_STEPS + 1)?;
