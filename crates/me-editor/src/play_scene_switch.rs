@@ -1,6 +1,19 @@
 use me_ecs::World;
 use me_ui_bridge::CanvasRuntime;
 
+pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, project: &me_project::Project, scripts: &me_script::ScriptSessionOptions) {
+    match project.scene_list() {
+        Ok(list) => {
+            let mut runtime_scripts = scripts.clone();
+            runtime_scripts.project_root = project.root.clone();
+            let path = state.active_scene_path.as_ref().and_then(|path| path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&state.project_root)).ok())
+                .map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            me_scene::scene_switch::begin(world, list.catalog, &path, runtime_scripts, state.asset_index_revision);
+        }
+        Err(error) => state.log("ERR", error.to_string()),
+    }
+}
+
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
     let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
     Some((|| {
@@ -19,12 +32,17 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
         let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
         state.enter_play_mode(&mut app);
         check(state.is_playing, "Editor did not enter Play")?;
-        run(&mut app, &project, me_app::App::tick_fixed_once)?;
+        let edit_path = state.active_scene_path.clone();
+        run(&mut app, &project, output, me_app::App::tick_fixed_once, me_ui_bridge::canvas_replay::verify_scene_list_click)?;
         state.exit_play_mode(&mut app);
         check(!state.is_playing && state.scene_dirty, "Stop lost the unsaved edit state")?;
+        check(state.active_scene_path == edit_path, "Stop changed the active edit document")?;
         check(app.world.resource::<me_scene::TransactionLog>().undo_len() == history, "Stop changed Undo history")?;
         check(state.selected.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).is_some_and(|entry| entry.0 == name), "Stop lost the selected edit object")?;
         check(!app.world.query::<&me_scene::SceneName>().iter(&app.world).any(|entry| entry.0 == "Sanctum"), "Stop retained runtime content")?;
+        std::fs::write(output.join("editor-stop.json"), serde_json::to_vec_pretty(&serde_json::json!({
+            "edit_document": edit_path, "dirty": state.scene_dirty, "undo_depth": history, "selected": name, "sanctum_remaining": false
+        }))?)?;
         check_legacy(output, &project, me_project::Role::Editor, |legacy, path| {
             let mut app = crate::build_editor_app(true);
             let mut state = crate::state::EditorState::for_project(legacy.root.clone(), legacy.assets.clone());

@@ -1,8 +1,8 @@
 use crate::{SceneAsset, animation_2d::{AnimationAssets2D, AnimationRuntime2D}, format::try_restore_scene_snapshot};
 use me_app::Time;
 use me_ecs::{World, bevy_ecs::system::RunSystemOnce};
-use me_project::{ProjectError, RuntimeSceneCatalog, contained_file};
-use me_script::{SceneSwitchQueue, ScriptSessionOptions};
+use me_project::{ProjectError, RuntimeSceneCatalog, SceneAddress, contained_file, scene_short_name};
+use me_script::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
 use std::path::Path;
 
 pub mod verify;
@@ -15,8 +15,16 @@ struct RuntimeScenes {
 }
 
 pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, scripts: ScriptSessionOptions, asset_revision: u64) {
-    world.insert_resource(SceneSwitchQueue::new(&catalog, path));
+    world.insert_resource(SceneSwitchQueue::new(active_scene(&catalog, path)));
     world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, switched_before_input: false });
+}
+
+fn active_scene(catalog: &RuntimeSceneCatalog, path: &str) -> ActiveRuntimeScene {
+    ActiveRuntimeScene {
+        name: scene_short_name(path).into(), path: path.into(),
+        build_index: catalog.active_entry(path).and_then(|entry| entry.build_index),
+        enabled_count: catalog.enabled().len() as u32,
+    }
 }
 
 pub fn mark_switched_before_input(world: &mut World) {
@@ -74,7 +82,12 @@ pub fn apply_pending(
     let Some(request) = world.get_resource_mut::<SceneSwitchQueue>().and_then(|mut queue| queue.take_request()) else { return false; };
     let Some(runtime) = world.get_non_send::<RuntimeScenes>() else { return false; };
     let prepared = (|| {
-        let target = runtime.catalog.resolve(&request)?;
+        let address = match request {
+            SceneSwitchTarget::Index(index) => SceneAddress::Index(index),
+            SceneSwitchTarget::PathOrName(path) => SceneAddress::PathOrName(path),
+            SceneSwitchTarget::Guid(guid) => SceneAddress::Guid(guid),
+        };
+        let target = runtime.catalog.resolve(&address)?;
         let relative = Path::new(target.load_path());
         let project = &runtime.scripts.project_root;
         let scene = read_target(project, relative)?;
@@ -83,7 +96,8 @@ pub fn apply_pending(
             .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
         let animations = AnimationAssets2D::load(&mut scratch, project)
             .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-        preflight_sprites(&mut scratch, project, animations.sprite_references().clone())
+        let sprite_references = animations.scene_sprite_references(&mut scratch);
+        preflight_sprites(&mut scratch, project, sprite_references)
             .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
         crate::skinning_3d::preflight_skinning_3d(&mut scratch, project, None)
             .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
@@ -121,11 +135,12 @@ pub fn apply_pending(
     }
     if let Some(mut extracted) = world.get_resource_mut::<me_render::ExtractedScene>() { *extracted = Default::default(); }
     let runtime = world.remove_non_send::<RuntimeScenes>().expect("active scene runtime");
-    world.resource_mut::<SceneSwitchQueue>().set_current(&runtime.catalog, &path);
+    world.resource_mut::<SceneSwitchQueue>().set_current(active_scene(&runtime.catalog, &path));
     world.resource_mut::<SceneSwitchQueue>().set_tearing_down(false);
     world.insert_non_send(runtime);
     crate::tilemap_physics::set_tilemap_physics_project(world, &project, asset_revision);
     crate::skinning_3d::restart_skinning_3d(world, &project);
+    crate::sprite_parts_2d::SpritePartRuntime2D::prepare(world, &project);
     me_render::TrailRuntime2D::begin_session(world);
     AnimationRuntime2D::begin(world, animations);
     if let Err(error) = scripts.install(world) {

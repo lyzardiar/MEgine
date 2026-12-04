@@ -363,4 +363,4 @@ mod tests {
     }
 }
 mod scene_switch;
-pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue};
+pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};

@@ -158,16 +158,7 @@ impl EditorState {
         };
         let scripts = self.script_debug.configure(me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost));
         if let Ok(project) = project {
-            match project.scene_list() {
-                Ok(list) => {
-                    let mut runtime_scripts = scripts.clone();
-                    runtime_scripts.project_root = project.root.clone();
-                    let path = self.active_scene_path.as_ref().and_then(|path| path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&self.project_root)).ok())
-                        .map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-                    me_scene::scene_switch::begin(&mut app.world, list.catalog, &path, runtime_scripts, self.asset_index_revision);
-                }
-                Err(error) => self.log("ERR", error.to_string()),
-            }
+            crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;

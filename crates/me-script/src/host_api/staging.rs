@@ -111,7 +111,7 @@ pub(super) enum StagedOp {
     Active(Entity, bool),
     Canvas(Entity, CanvasControlCommand, bool),
     Runtime(Entity, ScriptRuntimeCommand),
-    RequestSceneSwitch(me_project::SceneAddress),
+    RequestSceneSwitch(crate::SceneSwitchTarget),
 }
 
 impl StagedOp {

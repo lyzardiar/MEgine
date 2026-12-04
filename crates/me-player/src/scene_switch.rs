@@ -15,7 +15,7 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
         let scripts = me_script::ScriptSessionOptions::player(&project.root, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
         me_scene::scene_switch::begin(&mut app.world, project.scene_list()?.catalog, OUTPOST, scripts, 0);
         crate::begin_player_session(&mut app, &project.root, script_entry)?;
-        let result = run(&mut app, &project, me_app::App::tick_fixed_once);
+        let result = run(&mut app, &project, output, me_app::App::tick_fixed_once, me_ui_bridge::canvas_replay::verify_scene_list_click);
         crate::end_player_session(&mut app);
         result?;
         check_legacy(output, &project, me_project::Role::Player, |legacy, path| {
@@ -43,6 +43,7 @@ pub(crate) fn before_input(world: &mut World) -> bool {
 pub(crate) fn advance(world: &mut World) -> bool {
     me_scene::scene_switch::apply_pending(world, |world, project, scene| {
         crate::tilemap_capture::preflight(project, scene, world)?;
+        crate::presentation::prepare_shared_sprite_parts(world, project)?;
         me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)
             .map_err(|errors| format!("SpriteSkin2D preflight failed: {errors:?}"))
     }, |world| {

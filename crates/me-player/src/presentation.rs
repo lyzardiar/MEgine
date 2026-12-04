@@ -58,7 +58,10 @@ pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &P
 impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
-        if let Some(path) = legacy { crate::legacy_scene::load(app, &mut renderer, path)?; }
+        if let Some(path) = legacy {
+            crate::legacy_scene::load(app, &mut renderer, path)?;
+            prepare_shared_sprite_parts(&mut app.world, project)?;
+        }
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
@@ -78,7 +81,7 @@ impl Presentation {
             let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
             format!("SpriteSkin2D preflight failed: {details}")
         })?;
-        if legacy.is_some() || !app.world.contains_resource::<SpritePartRuntime2D>() { prepare_shared_sprite_parts(&mut app.world, project)?; }
+        if !app.world.contains_resource::<SpritePartRuntime2D>() { prepare_shared_sprite_parts(&mut app.world, project)?; }
         let part_runtime = app.world.resource::<SpritePartRuntime2D>();
         let part_refs = part_runtime.sprite_references();
         let author_part_refs = part_runtime.author_sprite_references();

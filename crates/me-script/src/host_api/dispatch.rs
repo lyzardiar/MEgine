@@ -142,7 +142,7 @@ pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
-    use me_project::SceneAddress;
+    use crate::SceneSwitchTarget;
     match op {
         "scene.current" => {
             let Some(scene) = &snapshot.scene else { return Ok(Value::new_null(ctx.clone())); };
@@ -167,10 +167,10 @@ fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &st
             let address = if op == "scene.load" {
                 let Ok(path) = String::from_js(ctx, value) else { return false.into_js(ctx); };
                 if path.len() > MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return false.into_js(ctx); }
-                SceneAddress::PathOrName(path)
+                SceneSwitchTarget::PathOrName(path)
             } else {
                 let Some(index) = value.as_number().filter(|index| *index >= 0.0 && *index <= f64::from(u32::MAX) && index.fract() == 0.0) else { return false.into_js(ctx); };
-                SceneAddress::Index(index as u32)
+                SceneSwitchTarget::Index(index as u32)
             };
             invocation.ops.push(StagedOp::RequestSceneSwitch(address));
             true.into_js(ctx)

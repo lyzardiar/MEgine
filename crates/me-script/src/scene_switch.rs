@@ -1,6 +1,13 @@
 use me_base::AssetGuid;
 use me_ecs::Resource;
-use me_project::{ProjectError, RuntimeSceneCatalog, SceneAddress, scene_short_name};
+use me_project::ProjectError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SceneSwitchTarget {
+    Index(u32),
+    PathOrName(String),
+    Guid(AssetGuid),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveRuntimeScene {
@@ -14,22 +21,17 @@ pub struct ActiveRuntimeScene {
 pub struct SceneSwitchQueue {
     pub current: ActiveRuntimeScene,
     pub last_error: Option<ProjectError>,
-    pending: Option<SceneAddress>,
+    pending: Option<SceneSwitchTarget>,
     tearing_down: bool,
     pub revision: u64,
 }
 
 impl SceneSwitchQueue {
-    pub fn new(catalog: &RuntimeSceneCatalog, path: &str) -> Self {
-        let mut queue = Self {
-            current: ActiveRuntimeScene { name: String::new(), path: String::new(), build_index: None, enabled_count: 0 },
-            last_error: None, pending: None, tearing_down: false, revision: 0,
-        };
-        queue.set_current(catalog, path);
-        queue
+    pub fn new(current: ActiveRuntimeScene) -> Self {
+        Self { current, last_error: None, pending: None, tearing_down: false, revision: 1 }
     }
 
-    pub fn request(&mut self, address: SceneAddress) -> bool {
+    pub fn request(&mut self, address: SceneSwitchTarget) -> bool {
         if self.tearing_down {
             tracing::warn!("SceneSwitchIgnoredDuringTeardown");
             return false;
@@ -38,18 +40,14 @@ impl SceneSwitchQueue {
         true
     }
 
-    pub fn load_by_guid(&mut self, guid: AssetGuid) -> bool { self.request(SceneAddress::Guid(guid)) }
+    pub fn load_by_guid(&mut self, guid: AssetGuid) -> bool { self.request(SceneSwitchTarget::Guid(guid)) }
 
-    pub fn take_request(&mut self) -> Option<SceneAddress> { self.pending.take() }
+    pub fn take_request(&mut self) -> Option<SceneSwitchTarget> { self.pending.take() }
 
     pub fn set_tearing_down(&mut self, active: bool) { self.tearing_down = active; }
 
-    pub fn set_current(&mut self, catalog: &RuntimeSceneCatalog, path: &str) {
-        self.current = ActiveRuntimeScene {
-            name: scene_short_name(path).into(), path: path.into(),
-            build_index: catalog.active_entry(path).and_then(|entry| entry.build_index),
-            enabled_count: catalog.enabled().len() as u32,
-        };
+    pub fn set_current(&mut self, current: ActiveRuntimeScene) {
+        self.current = current;
         self.last_error = None;
         self.revision += 1;
     }
