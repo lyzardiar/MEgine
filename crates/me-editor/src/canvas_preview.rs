@@ -53,6 +53,7 @@ pub(crate) struct CanvasPreview {
     normal_preview: ImporterNormalPreview,
     project_root: PathBuf,
     play_scene_revision: Option<u64>,
+    play_scene_changed: bool,
 }
 
 mod normal_orbit;
@@ -176,25 +177,37 @@ impl CanvasPreview {
     }
 
     pub(crate) fn advance_scene(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) -> bool {
+        self.advance_scene_with(app, state, renderer, || Ok(()))
+    }
+
+    pub(crate) fn advance_scene_with(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer, check_staged: impl FnOnce() -> Result<(), String>) -> bool {
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        if self.project_root != state.project_root { self.refresh_assets_if_changed(state, renderer); }
         let mut prepared = None;
-        let switched = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
+        let changed = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
+            // The scratch world contains every scene that will remain resident after commit.
             prepared = Some(renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
-                me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)
+                me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)?;
+                check_staged()
             })?);
             Ok(())
         });
-        if switched {
+        if let Some(kind) = changed {
             self.assets = renderer.commit_sprite_scene(prepared.expect("scene resources prepared before commit"));
-            self.reset_scene_bindings(app, state);
+            self.reset_scene_bindings(app, state, kind == me_scene::scene_switch::SceneChangeKind::Single);
             self.play_scene_revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
+            self.play_scene_changed = true;
             self.sync_mask_assets(app, state, renderer);
         }
-        switched
+        changed.is_some()
     }
 
-    fn reset_scene_bindings(&mut self, app: &mut App, state: &mut EditorState) {
+    fn reset_scene_bindings(&mut self, app: &mut App, state: &mut EditorState, reset_canvas: bool) {
         state.close_frame_debugger(Some("Runtime scene changed"));
+        self.views.clear();
+        self.canvas_primitives.clear();
+        self.game_screen = None;
+        self.game_spans.clear();
         self.sprite_assets_epoch += 1;
         self.textures.clear();
         self.source_previews.clear();
@@ -203,17 +216,20 @@ impl CanvasPreview {
         self.sprite_masks = SpriteMaskAssets::default();
         state.sprite_normal_runtime.clear();
         state.particle_inspector.frame_assets.clear();
-        app.world.remove_resource::<CanvasInlineSpriteAssets>();
-        app.world.remove_resource::<CanvasMaskAssets>();
-        app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+        if reset_canvas {
+            app.world.remove_resource::<CanvasInlineSpriteAssets>();
+            app.world.remove_resource::<CanvasMaskAssets>();
+            app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+        }
     }
 
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         let revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
-        if self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
+        let stopped_after_change = !state.is_playing && std::mem::take(&mut self.play_scene_changed);
+        if stopped_after_change || self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
             renderer.reset_sprite_assets();
             self.assets = None;
-            self.reset_scene_bindings(app, state);
+            self.reset_scene_bindings(app, state, true);
         }
         self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);

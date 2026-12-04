@@ -27,7 +27,7 @@ pub(crate) fn spawn_records(
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
-pub(super) fn spawn_prepared_records(
+pub(crate) fn spawn_prepared_records(
     world: &mut World,
     records: &[EntityRecord],
     schema_version: u32,

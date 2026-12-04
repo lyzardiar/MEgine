@@ -85,7 +85,7 @@ mod sprite_mask_tests;
 mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
-use spawn::spawn_prepared_records;
+pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
 use upgrade::upgrade_scene;
@@ -681,6 +681,10 @@ pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatE
 
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
     let tilemaps = tilemap::prepare_records(&scene.entities)?;
+    Ok(restore_prepared_scene(world, scene, tilemaps))
+}
+
+pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>>) -> HashMap<u64, Entity> {
     for err in scene.entities.iter().flat_map(particle_record_errors) {
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
@@ -713,7 +717,11 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
     } else {
         set_physics_settings_3d(world, scene.physics_3d);
     }
-    Ok(spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps))
+    spawn_prepared_records(world, &scene.entities, scene.schema_version, None, None, None, None, tilemaps)
+}
+
+pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
+    tilemap::prepare_records(&scene.entities)
 }
 
 pub fn instantiate_prefab(

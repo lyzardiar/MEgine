@@ -671,6 +671,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = play_scene_switch::verify_additive::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("AdditiveSceneVerificationFailed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = play_scene_switch::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("ProjectSceneListVerificationFailed: {error}"); std::process::exit(1); }
         return;

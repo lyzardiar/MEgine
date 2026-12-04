@@ -217,7 +217,11 @@ export interface ScriptHostApi {
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAdditive(pathOrUniqueName: string): boolean;
+    loadAdditiveByIndex(buildIndex: number): boolean;
+    unloadAdditive(): boolean;
     current(): ActiveRuntimeScene | null;
+    additive(): ActiveRuntimeScene | null;
     lastError(): { readonly code: string; readonly message: string } | null;
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
