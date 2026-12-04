@@ -277,6 +277,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "sprite_editor" => FocusPanel::SpriteEditor,
         "timeline" => FocusPanel::Timeline,
         "animator" => FocusPanel::Animator,
+        "audio_mixer" => FocusPanel::AudioMixer,
         "frame_debugger" => FocusPanel::FrameDebugger,
         crate::tile_palette::ID => FocusPanel::TilePalette,
         crate::state::input_actions_editor::ID => FocusPanel::InputActions,

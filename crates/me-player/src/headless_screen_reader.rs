@@ -169,6 +169,7 @@ impl PlayerHost<'_> {
 
     fn focus(&mut self, focused: bool) {
         if self.focused && !focused { self.canvas.focus_lost(self.app); }
+        if !self.focused && focused { self.canvas.focus_gained(self.app); }
         self.focused = focused;
     }
 
@@ -191,6 +192,7 @@ impl PlayerHost<'_> {
                 self.canvas.focus_lost(self.app);
                 restore_player_scene(self.app, self.project, &path, &scene)?;
                 begin_player_session(self.app, self.project, self.script_entry.clone())?;
+                if self.focused { self.canvas.focus_gained(self.app); }
                 self.presentation = Presentation::new(self.app, Arc::clone(&self.gpu), HEADLESS_FORMAT, self.project, None)?;
                 me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
                 begin_play_camera_follow_2d(&mut self.app.world);

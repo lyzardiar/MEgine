@@ -22,15 +22,20 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         component_header(tree, state, parent, "Fold_AudioLst", Some((ic::BELL, pk::IC_AUDIO)), "Audio Listener", !state.audio.fold_listener, Some(("CompMenu_AudioLst", ic::MORE_VERTICAL)));
         if !state.audio.fold_listener { build_listener(tree, app, state, parent, entity, width); }
     }
-    component_header(tree, state, parent, "Fold_AudioMixer", Some((ic::ACTIVITY, pk::IC_AUDIO)), "Audio Mixer (4 Buses)", state.audio.mixer_open, None);
+    component_header(tree, state, parent, "Fold_AudioMixer", Some((ic::ACTIVITY, pk::IC_AUDIO)), "Audio Mixer", state.audio.mixer_open, None);
     state.audio.focus_order.borrow_mut().push("Fold_AudioMixer".into());
-    if state.audio.mixer_open { build_mixer(tree, app, state, parent, width); }
+    if state.audio.mixer_open {
+        let body = ui::column(tree, "AudioMixerSummary", width, 8.0);
+        tree.add_child(parent, body);
+        ui::text(tree, body, "AudioMixerSummary::Counts", &format!("{} Groups · {} Snapshots", state.mixer.asset.groups.len(), state.mixer.asset.snapshots.len()), pk::IC_AUDIO, false);
+        ui::button(tree, state, body, "OpenMixerPanelBtn", None, "Open Mixer ↗", width - 16.0, pk::TEXT, true, false);
+    }
 }
 
 fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, source: &Source, width: f32) {
-    let body = ui::column(tree, "InspAudioBody", width, 10.0);
+    let body = ui::column(tree, "InspAudioBody", width, 8.0);
     tree.add_child(parent, body);
-    let w = width - 20.0;
+    let w = width - 16.0;
     let narrow = width < 260.0;
     let clip = actions::clip_view(app, state, &source.clip);
     let has_clip = source.clip != Clip::None;
@@ -51,19 +56,7 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
         ui::button(tree, state, body, "AudioRebindClipBtn", Some(ic::LOCATE_FIXED), "Rebind Clip…", 112.0, pk::TEXT, true, false);
     }
 
-    let muted = host(app).is_some_and(|host| host.bus(app, source.bus).muted || host.bus(app, Bus::Master).muted);
-    let bus_row = if narrow {
-        ui::text(tree, body, "AudioBusLabel", "Output Bus", pk::TEXT, false);
-        body
-    } else {
-        let row = kit::row(tree, "AudioBusRow", 24.0, 6.0, [0.0; 2]);
-        ui::text(tree, row, "AudioBusLabel", "Output Bus", pk::TEXT, false);
-        tree.add_child(body, row);
-        row
-    };
-    let bus = if source.bus == Bus::Sfx { "Sfx (Default)" } else { source.bus.label() };
-    let bus_label = if muted { format!("{bus} · Bus Muted") } else { bus.into() };
-    ui::picker(tree, state, bus_row, "AudioBusPickBtn", None, &bus_label, if narrow { w } else { w * 0.65 }, state.open_menu == OpenMenu::AudioBusPick, muted.then_some(pk::WARN));
+    crate::inspector_audio_routing::build(tree, app, state, body, entity, w);
     ui::toggle(tree, state, body, "AudioPlayOnAwakeToggle", "Play On Awake", w, source.awake, true);
     let loop_row = kit::row(tree, "AudioLoopRow", 24.0, 4.0, [0.0; 2]);
     ui::toggle(tree, state, loop_row, "AudioLoopToggle", "Loop", 61.0, source.looping, true);

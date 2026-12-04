@@ -8,7 +8,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersSta
 #[path = "input_actions_editor_checks.rs"]
 pub(crate) mod checks;
 
-use crate::{controls_ctx::{hover_name, region_at}, input_actions_panel::{self as panel, InputActionsPanelState, PanelCommand, RuntimeCommand}, keyboard::EditorKeyInput, kit, state::{ActiveModal, EditorState, FocusPanel, OpenMenu, SettingsCategory}, theme_ext::pk};
+use crate::{controls_ctx::{hover_name, region_at}, input_actions_panel::{self as panel, InputActionsPanelState, PanelCommand}, keyboard::EditorKeyInput, kit, state::{ActiveModal, EditorState, FocusPanel, OpenMenu, SettingsCategory}, theme_ext::pk};
 use crate::modal_windows::SETTINGS_NAV;
 
 pub(crate) const ID: &str = "input_actions";
@@ -35,7 +35,6 @@ pub(crate) struct EditorInputActions {
     sizes: [Cell<[f32; 2]>; 3],
     layout: Cell<Option<Surface>>,
     keys: HashSet<KeyCode>,
-    runtime_commands: Vec<RuntimeCommand>,
     pub(crate) settings_nav: Option<usize>,
 }
 
@@ -43,11 +42,17 @@ impl EditorInputActions {
     pub(crate) fn new(root: &Path) -> Self {
         let mut panel = InputActionsPanelState::default();
         panel.open_project(root);
-        Self { panel: RefCell::new(panel), sizes: Default::default(), layout: Cell::new(None), keys: HashSet::new(), runtime_commands: Vec::new(), settings_nav: None }
+        Self { panel: RefCell::new(panel), sizes: Default::default(), layout: Cell::new(None), keys: HashSet::new(), settings_nav: None }
     }
 
-    pub(crate) fn drain_runtime_commands(&mut self) -> impl Iterator<Item = RuntimeCommand> + '_ {
-        self.runtime_commands.drain(..)
+    pub(crate) fn sync_runtime(&self, app: &App) {
+        let mut panel = self.panel.borrow_mut();
+        let evaluator = app.world.get_resource::<me_script::ScriptActionState>().map(me_script::ScriptActionState::evaluator);
+        panel.set_runtime(evaluator.map(|eval| eval.bindings()), evaluator.is_some());
+        if let Some(evaluator) = evaluator {
+            let ids = evaluator.bindings().effective().maps.iter().flat_map(|map| map.actions.iter().map(|action| format!("{}/{}", map.name, action.name)));
+            panel.set_runtime_phases(ids.filter_map(|id| evaluator.state(&id).map(|phase| (id, phase))));
+        }
     }
 
     pub(crate) fn consume_owned_key(&mut self, input: &EditorKeyInput<'_>) -> bool {
@@ -73,6 +78,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, surface: 
     let host = tree.spawn(surface.node(), WidgetKind::Panel, UiStyle {
         width: Some(w), height: Some(h), direction: FlexDir::Column, clip_children: true, flex_shrink: 0.0, ..Default::default()
     });
+    state.input_actions.sync_runtime(app);
     state.input_actions.panel.borrow_mut().tick(state.started_at.elapsed().as_secs_f64());
     let state = &state.input_actions;
     state.sizes[surface as usize].set([w, h]);
@@ -150,9 +156,9 @@ fn mask(modifiers: Modifiers) -> ModifierMask {
     ModifierMask { ctrl: modifiers.ctrl, shift: modifiers.shift, alt: modifiers.alt }
 }
 
-fn finish(state: &mut EditorState) {
-    let mut input_actions = state.input_actions.panel.borrow_mut();
-    for command in input_actions.drain_commands() {
+fn finish(state: &mut EditorState, app: &mut App) {
+    let commands: Vec<_> = state.input_actions.panel.get_mut().drain_commands().collect();
+    for command in commands {
         match command {
             PanelCommand::Close => {
                 if state.active_modal == ActiveModal::ProjectSettings {
@@ -164,8 +170,19 @@ fn finish(state: &mut EditorState) {
                 state.clipboard_text = value;
                 crate::inspector_panel::script_console::copy_clipboard(&state.clipboard_text);
             }
-            PanelCommand::Runtime(command) => state.input_actions.runtime_commands.push(command),
-            PanelCommand::CaptureStarted => {}
+            PanelCommand::Runtime(command) => {
+                let result = app.world.get_resource_mut::<me_script::ScriptActionState>().map(|runtime| {
+                    let runtime = runtime.into_inner();
+                    let path = runtime.override_path.clone();
+                    command.apply(runtime.evaluator_mut(), path.as_deref())
+                });
+                state.input_actions.sync_runtime(app);
+                if let Some(Err(error)) = result { state.input_actions.panel.get_mut().report_runtime_error(error); }
+            }
+            PanelCommand::CaptureStarted => {
+                state.game_input.actions.begin(&mut app.world);
+                if let Some(mut runtime) = app.world.get_resource_mut::<me_script::ScriptActionState>() { runtime.evaluator_mut().interrupt(); }
+            }
         }
     }
 }
@@ -180,14 +197,14 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, edge:
     if pressed && button == me_platform::MouseButton::Left && name == "Btn_CancelRebind" && let Some(surface) = hit {
         state.input_actions.layout_for(app, surface);
         if panel::control(&mut state.input_actions.panel.borrow_mut(), &name, Some(button)) {
-            finish(state);
+            finish(state, app);
             return true;
         }
     }
     if let Some(surface) = active.filter(|_| !pressed || state.input_actions.panel.borrow().is_listening()) {
         state.input_actions.layout_for(app, surface);
         let handled = panel::physical(&mut state.input_actions.panel.borrow_mut(), InputEdge::Mouse { button, pressed }, false, mask(Modifiers::from_winit(modifiers)));
-        finish(state);
+        finish(state, app);
         if handled { return true; }
     }
     let Some(surface) = hit else {
@@ -209,7 +226,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, edge:
     if button == me_platform::MouseButton::Left {
         panel::control(&mut state.input_actions.panel.borrow_mut(), &name, Some(button));
     }
-    finish(state);
+    finish(state, app);
     true
 }
 
@@ -274,14 +291,14 @@ pub(crate) fn key(input: &EditorKeyInput<'_>, modifiers: Modifiers, state: &mut 
     let local = ctrl && !modifiers.alt && matches!(input.code, Some(KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyS))
         || !ctrl && !modifiers.alt && matches!(input.code, Some(KeyCode::Delete | KeyCode::Backspace));
     if (handled || typed || local) && input.pressed && let Some(code) = input.code { state.input_actions.keys.insert(code); }
-    finish(state);
+    finish(state, app);
     previously_consumed || handled || typed || local
 }
 
-pub(crate) fn close_settings(state: &mut EditorState, app: &App) -> bool {
+pub(crate) fn close_settings(state: &mut EditorState, app: &mut App) -> bool {
     if !settings_active(state) { return false; }
     state.input_actions.layout_for(app, Surface::Settings);
     state.input_actions.panel.borrow_mut().request_close();
-    finish(state);
+    finish(state, app);
     true
 }

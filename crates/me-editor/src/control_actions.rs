@@ -110,6 +110,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
+    if crate::audio_mixer_input::set_fader(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
@@ -136,6 +137,8 @@ pub fn handle_unity_command(
     if crate::inspector_panel::prefab::prefab_ops::click(name, state, app) { return true; }
     if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if !state.is_playing && name.starts_with("Load") && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
+    if crate::audio_mixer_input::leave_command(name, state, app) { return true; }
+    if crate::audio_mixer_input::command(name, state, app) { return true; }
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
     if crate::state::input_actions_editor::command(name, state, app) { return true; }
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
@@ -148,7 +151,7 @@ pub fn handle_unity_command(
         || crate::inspector_anim2d::blend::command(name, state, app)
         || crate::inspector_anim2d::events::command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
-        || handle_dock_widget_command(name, state)
+        || handle_dock_widget_command(name, state, app)
         || handle_inspector_command(name, state, app, renderer.as_deref_mut())
         || crate::sprite_importer::handle_command(name, state, app)
         || crate::sprite_atlas_ui::handle_command(name, state)
@@ -449,11 +452,17 @@ pub fn handle_unity_command(
     true
 }
 
-fn handle_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
+fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     let closing = name.starts_with("DockClose_") || name.starts_with("FloatClose_") || name == "DockCtx_Close";
     let target = if name == "DockCtx_Close" { state.context_dock_target.clone() }
         else if let Some(window) = name.strip_prefix("FloatClose_") { Some((format!("f{window}_r"), 0)) }
         else { parse_dock_tab_id(name, "DockClose_") };
+    if let Some((path, index)) = &target
+        && state.dock.get_tab(path, *index).is_some_and(|tab| tab.id == "audio_mixer")
+    {
+        if crate::audio_mixer_actions::request_leave(state, app, crate::audio_mixer_actions::MixerLeave::Tab(path.clone(), *index)) { return true; }
+        audio::lifecycle(app, audio::Lifecycle::StopPreview);
+    }
     if let Some((path, index)) = target && state.dock.get_tab(&path, index).is_some_and(|tab| tab.id == "sprite_editor") {
         use crate::sprite_authoring_ui::leave::{self, Leave};
         leave::request(state, Leave::Close);
@@ -509,6 +518,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             crate::state::input_actions_editor::ID => crate::state::input_actions_editor::TITLE,
             "lighting" => "Lighting",
             "profiler" => "Profiler",
+            "audio_mixer" => "Audio Mixer",
             "timeline" => "Timeline",
             "animator" => "Animator",
             "copilot" => "AI Chat",

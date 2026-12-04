@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "scene": "assets/static-navmesh-3d/NavObstacleCourse.mscene.ron",
+  "color_space": "sRGB",
+  "sample_size": [3, 3],
+  "sample_origin": "top-left",
+  "game_player_mae_max": 0.002,
+  "predicates": {
+    "red_wall": "R >= B + 80 && R >= G + 70",
+    "green_agent": "G >= R + 55 && G >= B + 45",
+    "slate_ground": "abs(R - G) <= 15 && abs(B - R) <= 12",
+    "blue_overlay": "B >= R + 35 && B >= 95",
+    "no_blue_overlay": "abs(B - R) <= 12"
+  },
+  "probes": [
+    {
+      "id": "P1_Wall_Top_Red",
+      "world": [0.0, 2.5, 0.0],
+      "pixels": { "1280x720": [640, 347], "1024x768": [512, 370] },
+      "scene_f0": "red_wall",
+      "game_and_player": { "F0..F190": "red_wall" }
+    },
+    {
+      "id": "P2_Agent_F0_West",
+      "world": [-4.0, 1.0, 0.0],
+      "pixels": { "1280x720": [444, 369], "1024x768": [303, 394] },
+      "scene_f0": "green_agent",
+      "game_and_player": { "F0": "green_agent", "F90..F190": "slate_ground" }
+    },
+    {
+      "id": "P3_Agent_F90_Apex",
+      "world": [-0.25, 1.7, -3.6],
+      "pixels": { "1280x720": [628, 194], "1024x768": [499, 207] },
+      "scene_f0": "!green_agent",
+      "scene_f0_visual": "blue-tinted walkable ground",
+      "game_and_player": { "F0,F190": "!green_agent", "F90": "green_agent" }
+    },
+    {
+      "id": "P4_Agent_F150_East",
+      "world": [2.77, 1.0, -1.41],
+      "pixels": { "1280x720": [773, 304], "1024x768": [654, 325] },
+      "scene_f0": "!green_agent",
+      "game_and_player": { "F0,F90,F190": "slate_ground", "F150": "green_agent" }
+    },
+    {
+      "id": "P5_Agent_F190_Goal",
+      "world": [3.93, 1.0, -0.08],
+      "pixels": { "1280x720": [833, 366], "1024x768": [718, 390] },
+      "scene_f0": "!green_agent",
+      "game_and_player": { "F0..F150": "slate_ground", "F190": "green_agent" }
+    },
+    {
+      "id": "P6_Ground_Slate_Ref",
+      "world": [-3.0, 0.0, 3.2],
+      "pixels": { "1280x720": [493, 533], "1024x768": [355, 569] },
+      "scene_f0": "blue_overlay",
+      "game_and_player": { "F0..F190": "no_blue_overlay" }
+    }
+  ]
+}

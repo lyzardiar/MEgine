@@ -342,6 +342,7 @@ pub enum FocusedInput {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FocusPanel {
+    AudioMixer,
     #[default]
     Hierarchy,
     Assets,

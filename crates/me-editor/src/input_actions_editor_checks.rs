@@ -236,14 +236,29 @@ pub(crate) fn iab_12(project: &Path) -> Check<String> {
     editor.key(KeyCode::Escape, code);
     require(editor.state.input_actions.panel.borrow().focus_id() == Some(id), "Escape did not restore conflict slot focus")?;
 
-    let mut bindings = me_platform::action_model::ActionBindings::new(editor.asset()?).map_err(|err| err.to_string())?;
-    bindings.bind_action("UI/Pause", 0, InputBinding::new(InputTrigger::Key(Key::F8)), me_platform::action_model::ConflictPolicy::Reject).map_err(|err| err.to_string())?;
-    editor.state.input_actions.panel.borrow_mut().set_runtime(Some(&bindings), true);
+    let tree = editor.narrow();
+    editor.click(&tree, id)?;
+    editor.key(KeyCode::KeyQ, code);
+    let baseline = fs::read(&editor.path).map_err(|err| err.to_string())?;
+    editor.state.enter_play_mode(&mut editor.app);
+    let tree = editor.narrow();
+    require(find_rect(&tree, "InputPlaySandboxBanner").is_some(), "Play sandbox banner missing")?;
+    editor.click(&tree, id)?;
+    editor.key(KeyCode::F8, code);
+    let binding = |app: &App| app.world.get_resource::<me_script::ScriptActionState>().and_then(|state| state.evaluator().binding_label("UI/Pause", 0));
+    require(binding(&editor.app).as_deref() == Some("F8"), "panel rebind did not reach the live evaluator")?;
     let tree = editor.narrow();
     let mark = tree.iter().find_map(|(_, n)| (n.name == format!("{id}::ovr_bar")).then_some(n)).ok_or("override stripe missing")?;
     require(mark.computed_rect.width <= 4.0 && mark.style.corner_radius == 0.0, "override stripe must have square corners")?;
     assert_hit_geometry(&tree)?;
-    Ok("IAB-12 PASS 200px/122px capture geometry, hit centers, conflict card, override stripe, Enter/Space edges swallowed, following J saved".into())
+    editor.click(&tree, "Btn_ResetSlot_1_0_0")?;
+    require(binding(&editor.app).as_deref() == Some("J"), "panel reset did not restore the live evaluator")?;
+    editor.state.exit_play_mode(&mut editor.app);
+    let tree = editor.narrow();
+    require(binding(&editor.app).is_none() && button_label(&tree, id)? == "Q", "Stop did not clear the runtime view and restore the authoring draft")?;
+    require(fs::read(&editor.path).map_err(|err| err.to_string())? == baseline
+        && !project.join(me_platform::action_model::INPUT_OVERRIDES_PATH).exists(), "Play modified project or override files")?;
+    Ok("IAB-12 PASS 200px/122px capture geometry, hit centers, conflict card, override stripe, Enter/Space activation, Play rebind/reset and Stop sandbox isolation".into())
 }
 
 fn assert_hit_geometry(tree: &UiTree) -> Check {
