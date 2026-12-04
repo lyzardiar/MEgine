@@ -1,0 +1,182 @@
+use super::*;
+use me_platform::{
+    KeyCode,
+    action_eval::ActionEvaluator,
+    action_model::{ActionBindings, InputActionAsset, InputBinding, InputTrigger},
+    action_rebind::RebindStatus,
+};
+use std::time::Duration;
+
+fn evaluator() -> ActionEvaluator {
+    ActionEvaluator::new(ActionBindings::new(InputActionAsset::builtin_default()).unwrap())
+}
+
+#[test]
+fn action_input_canvas_callbacks_share_commits_and_flush_latest_overrides() {
+    let project = Project::new();
+    let path = project.root().join("Save/input_overrides.ron");
+    project.write("scripts/main.js", r#"
+        globalThis.beginRebind = () => {
+            const input = ME.input;
+            const jump = "Gameplay/Jump";
+            if (!input.isActionPressed(jump) || !input.wasActionJustPressed(jump)) throw Error("missing input edge");
+            if (input.bindAction(jump, 0, "KeyD")) throw Error("conflict accepted");
+            if (input.getActionBindingLabel(jump, 0) !== "Space") throw Error("conflict changed binding");
+            if (!input.bindAction(jump, 0, "Shift+KeyK")) throw Error("bind rejected");
+            if (input.getActionBindingLabel(jump, 0) !== "Shift + K") throw Error("missing staged binding");
+            input.startInteractiveRebind(jump, 1);
+            input.saveInputOverrides();
+        };
+    "#);
+    project.write("assets/action.js", r#"
+        export default { onCanvasClick(ctx, count) {
+            const input = ctx.input;
+            const jump = "Gameplay/Jump";
+            if (count === 1) {
+                const state = input.getRebindState();
+                if (!Object.isFrozen(state) || state.status !== "Listening" || state.actionId !== jump || state.slot !== 1) throw Error("missing listening snapshot");
+                if (!input.wasActionJustCanceled(jump) || input.wasActionJustReleased(jump) || input.isActionPressed(jump)) throw Error("wrong cancellation flags");
+                if (input.getActionBindingLabel(jump, 0) !== "Shift + K") throw Error("uncommitted binding");
+                if (input.getActionBindingLabel("Missing/Action", 1) !== null || input.isActionPressed("Missing/Action")) throw Error("wrong unknown action result");
+            } else {
+                const state = input.getRebindState();
+                if (state.status !== "Completed" || state.candidateLabel !== "B") throw Error("missing completed capture");
+                input.resetActionBindings(jump);
+                if (input.getActionBindingLabel(jump, 0) !== "Space" || input.getActionBindingLabel(jump, 1) !== "Unbound") throw Error("restore failed");
+                input.saveInputOverrides();
+            }
+            ctx.log.info("verified:" + count);
+        } };
+    "#);
+    let mut app = app();
+    let mut actions = evaluator();
+    actions.begin_frame(1, Duration::ZERO);
+    actions.key_event(KeyCode::Space, true, false, false);
+    app.world.insert_resource(ScriptActionState::new(actions, Some(path.clone())));
+    let entity = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/action.js")], 2)).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), Some("scripts/main.js".into()))).unwrap();
+
+    dispatch_canvas_click(&mut app.world, entity, 1, Some("beginRebind")).unwrap();
+    let actions = app.world.resource_mut::<ScriptActionState>().into_inner().evaluator_mut();
+    assert!(actions.rebind_owns_input());
+    actions.key_event(KeyCode::B, true, false, false);
+    assert_eq!(actions.effective_binding("Gameplay/Jump", 1), Some(InputBinding::new(InputTrigger::Key(KeyCode::B))));
+    dispatch_canvas_click(&mut app.world, entity, 2, None).unwrap();
+    assert_eq!(trace(&mut app.world), ["verified:1", "verified:2"]);
+    assert!(!path.exists(), "save must wait for frame end");
+    app.world.resource_mut::<ScriptActionState>().flush_save().unwrap();
+    let restored = ActionBindings::load(&project.root().join("ProjectSettings/InputActions.ron"), Some(&path)).unwrap();
+    assert!(path.is_file());
+    assert!(restored.overrides().overrides.is_empty());
+}
+
+#[test]
+fn action_input_canvas_fault_and_timeout_discard_all_mutations() {
+    let project = Project::new();
+    let path = project.root().join("Save/input_overrides.ron");
+    project.write("assets/fault.js", r#"
+        export default { onCanvasClick(ctx) {
+            ctx.input.bindAction("Gameplay/Jump", 0, "KeyB");
+            ctx.input.setActionMapEnabled("Gameplay", false);
+            ctx.input.startInteractiveRebind("Gameplay/Jump", 1);
+            ctx.input.saveInputOverrides();
+            throw Error("rollback input actions");
+        } };
+    "#);
+    project.write("assets/timeout.js", r#"
+        export default { onCanvasClick(ctx) {
+            ctx.input.bindAction("Gameplay/Jump", 1, "MouseRight", "Swap");
+            ctx.input.setActionMapEnabled("Gameplay", false);
+            ctx.input.startInteractiveRebind("Gameplay/Jump", 0);
+            ctx.input.saveInputOverrides();
+            while (true) {}
+        } };
+    "#);
+    project.write("assets/verify.js", r#"
+        export default { onCanvasClick(ctx) {
+            const input = ctx.input;
+            const jump = "Gameplay/Jump";
+            if (!input.isActionMapEnabled("Gameplay") || !input.isActionPressed(jump) || input.wasActionJustCanceled(jump)) throw Error("leaked map changes");
+            if (input.getRebindState().status !== "Idle" || input.getActionBindingLabel(jump, 0) !== "Space" || input.getActionBindingLabel(jump, 1) !== "Unbound") throw Error("leaked rebinding");
+            function expectError(kind, call) {
+                try { call(); } catch (error) { if (error instanceof kind) return; throw error; }
+                throw Error("missing parameter exception");
+            }
+            expectError(TypeError, () => input.setActionMapEnabled("Gameplay", 1));
+            expectError(TypeError, () => input.bindAction(jump, 0, {}));
+            expectError(RangeError, () => input.setActionMapEnabled("Missing", true));
+            expectError(RangeError, () => input.startInteractiveRebind("Gameplay/Missing", 0));
+            expectError(RangeError, () => input.startInteractiveRebind(jump, 0.5));
+            expectError(RangeError, () => input.bindAction(jump, 1, "NotAKey"));
+            expectError(RangeError, () => input.bindAction(jump, 1, "KeyB", "Unknown"));
+            ctx.log.info("input validated");
+        } };
+    "#);
+    let mut app = app();
+    let mut actions = evaluator();
+    actions.begin_frame(1, Duration::ZERO);
+    actions.key_event(KeyCode::Space, true, false, false);
+    app.world.insert_resource(ScriptActionState::new(actions, Some(path.clone())));
+    let entity = app.world.spawn(ScriptComponents::from_slots(vec![
+        slot(1, "assets/fault.js"), slot(2, "assets/timeout.js"), slot(3, "assets/verify.js"),
+    ], 4)).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+
+    dispatch_canvas_click(&mut app.world, entity, 1, None).unwrap();
+    let entries = logs(&mut app.world);
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert_eq!(entries[0].fault_kind, Some(ScriptFaultKind::RuntimeException));
+    assert!(entries[0].message.contains("rollback input actions"));
+    assert_eq!(entries[1].fault_kind, Some(ScriptFaultKind::ExecutionTimeout));
+    assert_eq!(entries[2].message, "input validated");
+    let mut state = app.world.resource_mut::<ScriptActionState>();
+    assert_eq!(state.evaluator().rebind_status(), &RebindStatus::Idle);
+    state.flush_save().unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn action_input_memory_saves_preserve_session_overrides() {
+    let project = Project::new();
+    project.write("assets/memory.js", r#"
+        export default { onCanvasClick(ctx, count) {
+            const input = ctx.input;
+            const jump = "Gameplay/Jump";
+            if (count === 1) {
+                if (!input.wasActionJustReleased(jump) || input.wasActionJustCanceled(jump)) throw Error("wrong release flags");
+                input.startInteractiveRebind(jump, 0);
+                input.cancelInteractiveRebind();
+                if (input.getRebindState().reason !== "Explicit") throw Error("missing cancellation reason");
+                if (!input.bindAction(jump, 0, "MouseRight", "UnbindExisting")) throw Error("replace rejected");
+                if (input.getActionBindingLabel("Gameplay/SecondaryAction", 0) !== "Unbound") throw Error("replace left a conflict");
+                input.setActionMapEnabled("Gameplay", false);
+                input.saveInputOverrides();
+            } else {
+                if (input.isActionMapEnabled("Gameplay") || input.getActionBindingLabel(jump, 0) !== "Mouse Right") throw Error("session overrides lost");
+                input.resetActionBindings(jump, 0);
+                if (input.getActionBindingLabel(jump, 0) !== "Space") throw Error("slot restore failed");
+                input.resetActionBindings();
+                if (input.getActionBindingLabel("Gameplay/SecondaryAction", 0) !== "Mouse Right") throw Error("global restore failed");
+                input.setActionMapEnabled("Gameplay", true);
+            }
+            ctx.log.info("memory:" + count);
+        } };
+    "#);
+    let mut app = app();
+    let mut actions = evaluator();
+    actions.begin_frame(1, Duration::ZERO);
+    actions.key_event(KeyCode::Space, true, false, false);
+    actions.key_event(KeyCode::Space, false, false, false);
+    app.world.insert_resource(ScriptActionState::new(actions, None));
+    let entity = app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/memory.js")], 2)).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+
+    dispatch_canvas_click(&mut app.world, entity, 1, None).unwrap();
+    let mut state = app.world.resource_mut::<ScriptActionState>();
+    state.flush_save().unwrap();
+    assert_eq!(state.evaluator().bindings().overrides().overrides.len(), 2);
+    dispatch_canvas_click(&mut app.world, entity, 2, None).unwrap();
+    assert_eq!(trace(&mut app.world), ["memory:1", "memory:2"]);
+    assert!(app.world.resource::<ScriptActionState>().evaluator().bindings().overrides().overrides.is_empty());
+    assert!(!project.root().join("Save").exists());
+}

@@ -70,7 +70,6 @@ pub struct ActionEvaluator {
     awaiting_neutral: HashSet<InputTrigger>,
     focused: bool,
     rebind: RebindSession,
-    rebind_owns_frame: bool,
     frame: u64,
     now: Duration,
     events: Vec<ActionEvent>,
@@ -87,7 +86,7 @@ impl ActionEvaluator {
             }).collect(),
         }).collect();
         Self { bindings, maps, held: HashSet::new(), awaiting_neutral: HashSet::new(), focused: true,
-            rebind: RebindSession::default(), rebind_owns_frame: false, frame: 0, now: Duration::ZERO,
+            rebind: RebindSession::default(), frame: 0, now: Duration::ZERO,
             events: Vec::new(), unknown_ids: Mutex::default() }
     }
 
@@ -96,7 +95,7 @@ impl ActionEvaluator {
     pub fn rebind_status(&self) -> &RebindStatus { self.rebind.status() }
 
     /// Hosts check this before routing any remaining keyboard/mouse edges to Canvas.
-    pub fn rebind_owns_input(&self) -> bool { self.rebind_owns_frame }
+    pub fn rebind_owns_input(&self) -> bool { self.rebind.is_listening() }
 
     /// `now` is monotonic session time supplied by the host (or replay clock).
     pub fn begin_frame(&mut self, frame: u64, now: Duration) {
@@ -107,11 +106,19 @@ impl ActionEvaluator {
             action.state = ActionState { is_pressed: action.state.is_pressed, ..ActionState::default() };
         }
         self.rebind.tick(now);
-        self.rebind_owns_frame = self.rebind.is_listening();
     }
 
     /// Ordered transitions only. `is_pressed` exposes the continuous Pressed phase.
     pub fn events(&self) -> &[ActionEvent] { &self.events }
+
+    /// Current pressed actions in asset declaration order.
+    pub fn pressed_actions(&self) -> impl Iterator<Item = &str> {
+        self.maps.iter().flat_map(|map| &map.actions).filter(|action| action.state.is_pressed).map(|action| action.id.as_str())
+    }
+
+    pub fn binding_label(&self, action_id: &str, slot: usize) -> Option<String> {
+        self.effective_binding(action_id, slot).map(InputBinding::label)
+    }
 
     pub fn state(&self, action_id: &str) -> Option<ActionState> {
         match self.bindings.slot_key(action_id, 0) {
@@ -171,7 +178,6 @@ impl ActionEvaluator {
             return Ok(());
         }
         self.cancel_where(|_| true);
-        self.rebind_owns_frame = true;
         Ok(())
     }
 
@@ -185,6 +191,11 @@ impl ActionEvaluator {
     /// Feed raw edges in order even if an upstream layer consumed them, so the physical
     /// hold tracker can detect neutral. `consumed` applies to L0 and Canvas ownership.
     pub fn process_edge(&mut self, edge: InputEdge, consumed: bool) {
+        self.process_edge_with_modifiers(edge, consumed, ModifierMask::NONE);
+    }
+
+    /// Supplement tracked physical modifier edges with the host's hardware sample.
+    pub fn process_edge_with_modifiers(&mut self, edge: InputEdge, consumed: bool, hardware: ModifierMask) {
         let (trigger, pressed) = match edge {
             InputEdge::Key { key, pressed } => (InputTrigger::Key(key), pressed),
             InputEdge::Mouse { button, pressed } => (InputTrigger::Mouse(button), pressed),
@@ -193,14 +204,15 @@ impl ActionEvaluator {
             if pressed { self.awaiting_neutral.insert(trigger); } else { self.awaiting_neutral.remove(&trigger); }
             return;
         }
-        if consumed && !self.rebind_owns_frame { self.cancel_where(|active| active == trigger); }
+        if consumed && !self.rebind.is_listening() { self.cancel_where(|active| active == trigger); }
         if pressed {
             if self.awaiting_neutral.contains(&trigger) || !self.held.insert(trigger) { return; }
         } else if self.awaiting_neutral.remove(&trigger) || !self.held.remove(&trigger) {
             return;
         }
-        let modifiers = self.modifiers();
-        if self.rebind_owns_frame {
+        let held = self.modifiers();
+        let modifiers = ModifierMask { ctrl: held.ctrl || hardware.ctrl, shift: held.shift || hardware.shift, alt: held.alt || hardware.alt };
+        if self.rebind.is_listening() {
             if let Some(candidate) = self.rebind.capture(trigger, pressed, consumed, self.held.len(), modifiers) {
                 self.rebind.complete(candidate, |id, slot, binding, policy| self.bindings.bind_action(id, slot, binding, policy));
                 self.sync_bindings();

@@ -223,6 +223,8 @@ pub(crate) struct Invocation {
     pub(super) ops: Vec<StagedOp>,
     pub(super) invalid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) actions: super::actions::ActionTransaction,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) reload: Option<super::reload::ReloadAccess>,
     pub logs: Vec<(ScriptLogLevel, String)>,
 }
@@ -305,7 +307,10 @@ impl HostBridge {
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
         let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
-        self.begin_snapshot(snapshot, entity)
+        let token = self.begin_snapshot(snapshot, entity);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.capture_actions(world);
+        token
     }
 
     pub(super) fn begin_snapshot(&mut self, snapshot: Rc<Snapshot>, entity: Option<Entity>) -> u32 {
@@ -313,6 +318,8 @@ impl HostBridge {
         self.next_token = token;
         let invocation = Invocation {
             token, entity, snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            actions: super::actions::ActionTransaction::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reload: None,
         };
@@ -322,6 +329,8 @@ impl HostBridge {
     }
 
     pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter, slot_key: Option<(u64, u32)>) -> CommitOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        invocation.actions.commit(world);
         let Invocation { snapshot, ops, .. } = invocation;
         drop(snapshot);
         if ops.is_empty() { return CommitOutcome::default(); }
@@ -374,5 +383,12 @@ impl HostBridge {
 
     pub fn finish(&self) -> Invocation {
         self.current.borrow_mut().take().expect("script invocation was started")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn capture_actions(&self, world: &World) {
+        if let Some(state) = world.get_resource::<crate::ScriptActionState>() {
+            self.current.borrow_mut().as_mut().expect("active invocation").actions.capture(state);
+        }
     }
 }

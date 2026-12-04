@@ -1,4 +1,4 @@
-((call, checkAsync) => {
+((call, checkAsync, hasActionInput) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     if (checkAsync) {
@@ -15,6 +15,24 @@
         guard(globalThis, "queueMicrotask");
         guard(globalThis.FinalizationRegistry?.prototype, "register");
     }
+    const actionInput = (token) => {
+        const invoke = (op) => (...args) => call(token, "input." + op, args);
+        return freeze({
+            isActionPressed: invoke("isActionPressed"),
+            wasActionJustPressed: invoke("wasActionJustPressed"),
+            wasActionJustReleased: invoke("wasActionJustReleased"),
+            wasActionJustCanceled: invoke("wasActionJustCanceled"),
+            isActionMapEnabled: invoke("isActionMapEnabled"),
+            getActionBindingLabel: invoke("getActionBindingLabel"),
+            getRebindState: () => freeze(call(token, "input.getRebindState", [])),
+            setActionMapEnabled: invoke("setActionMapEnabled"),
+            startInteractiveRebind: invoke("startInteractiveRebind"),
+            cancelInteractiveRebind: invoke("cancelInteractiveRebind"),
+            bindAction: invoke("bindAction"),
+            resetActionBindings: invoke("resetActionBindings"),
+            saveInputOverrides: invoke("saveInputOverrides"),
+        });
+    };
     const methods = (token, entity) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -44,6 +62,7 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            ...(hasActionInput ? { input: actionInput(token) } : {}),
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),

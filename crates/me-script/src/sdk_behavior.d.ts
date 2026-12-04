@@ -163,7 +163,34 @@ export interface ActiveRuntimeScene {
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export type ScriptActionSlot = 0 | 1;
+export type ScriptRebindPolicy = "Reject" | "Swap" | "UnbindExisting";
+export interface ScriptRebindState {
+  readonly status: "Idle" | "Listening" | "Completed" | "Canceled" | "Conflict";
+  readonly actionId?: string;
+  readonly slot?: ScriptActionSlot;
+  readonly candidateLabel?: string;
+  readonly conflictingAction?: string;
+  readonly reason?: string;
+}
+export interface ScriptActionInput {
+  isActionPressed(actionId: string): boolean;
+  wasActionJustPressed(actionId: string): boolean;
+  wasActionJustReleased(actionId: string): boolean;
+  wasActionJustCanceled(actionId: string): boolean;
+  isActionMapEnabled(mapName: string): boolean;
+  getActionBindingLabel(actionId: string, slot: ScriptActionSlot): string | null;
+  getRebindState(): ScriptRebindState;
+  setActionMapEnabled(mapName: string, enabled: boolean): void;
+  startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
+  cancelInteractiveRebind(): void;
+  bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
+  resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
+  saveInputOverrides(): void;
+}
 export interface ScriptHostApi {
+  /** Action mapping for the QuickJS runtime. */
+  readonly input: ScriptActionInput;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;

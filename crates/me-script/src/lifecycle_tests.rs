@@ -5,6 +5,9 @@ use me_base::AssetGuid;
 use me_ecs::{Component, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
+#[path = "action_input_tests.rs"]
+mod action_input_tests;
+
 #[path = "anim_events_tests.rs"]
 mod anim_events_tests;
 
