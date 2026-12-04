@@ -214,7 +214,13 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
             editor.app.tick_edit_only();
             game(editor, replay::SIZE)?.save(output.join("pause-f14.png"))?;
             replay::record(log, "paused", step(editor, root)?)?;
-            if inspect { inspector(editor, output, log, "pause-f14-queued")?; }
+            if inspect {
+                inspector(editor, output, log, "pause-f14-queued")?;
+                select(editor, "Swap Root");
+                reveal_suffix(editor, "::Queued");
+                inspector(editor, output, log, "pause-f14-root")?;
+                select(editor, "Sleeve");
+            }
         }
         if frame == 16 {
             assert!(crate::inspector_skin2d::swap::queue_request(&mut editor.state, &mut editor.app, replay::ROOT, replay::SLEEVE, 101));
@@ -225,8 +231,10 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
         if replay::FRAMES.contains(&frame) { game(editor, replay::SIZE)?.save(output.join(format!("f{frame}.png")))?; }
         replay::record(log, if frame <= 30 { "frame" } else { "queue-check" }, step(editor, root)?)?;
         if inspect && [0, 15, 16].contains(&frame) {
+            if frame == 16 { reveal_suffix(editor, "::Result"); }
             inspector(editor, output, log, &format!("play-f{frame}-member"))?;
             select(editor, "Swap Root");
+            if frame == 16 { reveal_suffix(editor, "::Result"); }
             inspector(editor, output, log, &format!("play-f{frame}-root"))?;
             select(editor, "Sleeve");
         }
@@ -255,9 +263,21 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
     let root = replay::root(&mut editor.app.world)?;
     let frame = step(editor, root)?;
     replay::record(log, "restart", frame)?;
+    if inspect {
+        inspector(editor, output, log, "restart-f0-root")?;
+        select(editor, "Sleeve");
+        inspector(editor, output, log, "restart-f0-member")?;
+    }
     replay::record(log, "stop", json!({"selected_id": replay::ROOT, "author": 201, "edit_tick": restored.tick, "undo": saved.0, "redo": saved.1, "dirty": saved.2}))?;
     click(editor, "PlayButton");
     Ok(())
+}
+
+fn reveal_suffix(editor: &mut Verification, suffix: &str) {
+    let tree = editor.tree();
+    let id = tree.iter().find(|(_, node)| node.name.starts_with("SkinSwap::") && node.name.ends_with(suffix))
+        .unwrap_or_else(|| panic!("missing status {suffix}")).1.name.clone();
+    reveal(editor, &id);
 }
 
 fn inspector(editor: &mut Verification, output: &Path, log: &mut File, checkpoint: &str) -> VerifyResult {
