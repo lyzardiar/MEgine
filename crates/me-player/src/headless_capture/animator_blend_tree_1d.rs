@@ -17,10 +17,10 @@ pub(super) fn run(app: &mut App, project: &Path, scene: &Path, script_entry: Opt
             *app = fresh;
         }
         let mut initial = None;
-        let (canvas, mut presentation) = begin_offscreen_session_with(app, project, None, script_entry.clone(), options, &gpu, |app| {
+        let (canvas, mut presentation) = begin_offscreen_session_with(app, project, None, script_entry.clone(), options, &gpu, (None, |app| {
             initial = Some(replay.initialize(app)?);
             Ok(())
-        })?;
+        }))?;
         let initial = initial.ok_or("Player did not initialize the Animator fixture before F0")?;
         replay.record(app, initial, output, |app| {
             let stepped = canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); });

@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -41,6 +41,8 @@ def asset_kind(relative):
             return 'tile'
         if name.endswith('.prefab.ron'):
             return 'prefab'
+        if name.endswith('.loctable.ron'):
+            return 'string-table'
         kind = IMPORTERS.get(path.suffix.lower().lstrip('.'))
         return kind if kind in {'script', 'font'} else None
     return IMPORTERS.get(path.suffix.lower().lstrip('.'))
@@ -106,7 +108,7 @@ def check(root, write=False):
                         validate_metadata(raw)
                     elif not raw.strip():
                         raise ValueError(f'empty {native_type} sidecar')
-                    elif native_type == 'RuleTileVariant':
+                    elif native_type in {'RuleTileVariant', 'StringTable'}:
                         importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
                         if not importer or importer[1] != native_type:
                             raise ValueError(f'expected {native_type} sidecar importer')

@@ -55,6 +55,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         item("AssetCreate_Script", Some(ic::FILE_CODE_2), "JS Script (.js)", ""),
         item_ex("AssetCreate_TsScript", Some(ic::FILE_CODE_2), "TS Script (.ts)", "", !is_playing, false),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
+        submenu("assets-create-localization", Some(ic::GLOBE), "Localization", vec![item_ex("Menu_CreateStringTable", Some(ic::GLOBE), "String Table", "", !is_playing, false)]),
         item("AssetCreate_Shader", Some(ic::SPARKLES), "PBR Shader (.wgsl)", ""),
         MenuEntry::Separator,
         item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),

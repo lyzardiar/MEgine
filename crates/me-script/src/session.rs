@@ -11,7 +11,7 @@ use me_ecs::{Entity, World};
 use crate::ScriptDebugHook;
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
-use std::{collections::{HashMap, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::{HashMap, HashSet, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
 use crate::canvas_group::missing_group_message;
 
 const LEGACY_PATH: &str = "mengine:legacy";
@@ -237,6 +237,22 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
 /// Apply runtime field edits and reconcile activation immediately at an external mutation boundary.
 pub fn sync_play_session(world: &mut World) {
     with_host(world, synchronize);
+}
+
+/// Initialize the selected scene slots in the current play session before they tick.
+pub fn activate_scene_entities(world: &mut World, entities: &HashSet<Entity>) {
+    if entities.is_empty() { return; }
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.activate_entities(world, &mut host.vm, &mut host.diagnostics, entities); }
+    });
+}
+
+/// Teardown the selected slots before their entities are despawned by the scene host.
+pub fn destroy_scene_entities(world: &mut World, entities: &HashSet<Entity>) {
+    if entities.is_empty() { return; }
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session { session.destroy_entities(world, &mut host.vm, &mut host.diagnostics, entities); }
+    });
 }
 
 /// Like `sync_play_session`, preserving cascade depth for lifecycle hooks triggered by a

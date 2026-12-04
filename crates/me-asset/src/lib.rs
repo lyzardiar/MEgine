@@ -36,6 +36,7 @@ pub mod sprite_atlas;
 mod sprite_index;
 pub mod sprite_rig;
 pub mod sprite_parts;
+pub mod string_table;
 pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, SpritePartsAssetIndex, SpriteSkeleton2DAsset};
 mod tile;
 
@@ -69,6 +70,8 @@ pub use tile::{TileAnimation, TileAnimationClock, TileAnimationFrame, TileAnimat
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
+    #[error(transparent)]
+    Localization(#[from] string_table::LocalizationImportError),
     #[error(transparent)]
     AudioImport(#[from] AudioImportError),
     #[error(transparent)]

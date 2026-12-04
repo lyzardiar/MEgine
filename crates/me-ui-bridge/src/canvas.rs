@@ -374,6 +374,7 @@ impl CanvasFrame {
     }
 
     pub(crate) fn rebuild(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>) {
+        crate::canvas_localization::refresh(world);
         if self.view.is_some_and(|previous| previous.id != view.id) {
             self.fitted_scrolls.clear();
             self.scrollbar_legacy_layouts.clear();

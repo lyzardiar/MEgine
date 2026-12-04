@@ -27,7 +27,7 @@ pub(crate) fn spawn_records(
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
-pub(super) fn spawn_prepared_records(
+pub(crate) fn spawn_prepared_records(
     world: &mut World,
     records: &[EntityRecord],
     schema_version: u32,
@@ -185,6 +185,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
     if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
+    if let Some(binding) = &rec.localized_text { cmd.insert(binding.clone()); }
     if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
     if let Some(shadow) = rec.ui_shadow { cmd.insert(shadow.normalized()); }
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }

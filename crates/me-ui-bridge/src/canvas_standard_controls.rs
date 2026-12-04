@@ -174,7 +174,7 @@ impl StandardControls {
 }
 
 fn set_text(world: &mut World, name: &str, text: String) {
-    if let Some(target) = named_target::<UiText>(world, name) { world.get_mut::<UiText>(target).unwrap().text = text; }
+    if let Some(target) = named_target::<UiText>(world, name) { me_scene::localization::set_literal_text(world, target, text); }
 }
 
 fn apply_binding(world: &mut World, event: &CanvasValueEvent) {

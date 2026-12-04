@@ -1,5 +1,8 @@
 use me_ecs::World;
+use me_scene::scene_switch::{self, SceneChangeKind};
 use me_ui_bridge::CanvasRuntime;
+
+pub(crate) mod verify_additive;
 
 pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, project: &me_project::Project, scripts: &me_script::ScriptSessionOptions) {
     match project.scene_list() {
@@ -98,11 +101,12 @@ pub(crate) fn frame_boundary(world: &mut World) {
     if !world.contains_resource::<me_scene::scene_switch::RenderDrivenSceneSwitch>() { advance_with(world, |_, _| Ok(())); }
 }
 
-pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> bool {
-    me_scene::scene_switch::apply_pending(world, |scratch, project, _| preflight(scratch, project), |world, _, _| {
-        world.resource_mut::<CanvasRuntime>().reset_interaction();
+pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
+    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, kind, _, _| {
+        if kind == SceneChangeKind::Single { world.resource_mut::<CanvasRuntime>().reset_interaction(); }
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
-    }, |world, _| {
+    }, |world, _, kind| {
+        if kind != SceneChangeKind::Single { return; }
         world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
         for mut timeline in world.query::<&mut me_anim::TimelinePlayer>().iter_mut(world) { timeline.playing = true; }
     })

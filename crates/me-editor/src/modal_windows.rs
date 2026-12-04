@@ -97,10 +97,11 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
-pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 8] = [
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 9] = [
     ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
     ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
     ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
+    ("SettingsCat_Localization", ic::GLOBE, "Localization", SettingsCategory::Localization),
     ("SettingsCat_Input", ic::GAMEPAD_2, "Input Actions", SettingsCategory::InputActions),
     ("SettingsCat_AudioMixer", ic::MUSIC, "Audio Mixer", SettingsCategory::AudioMixer),
     ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
@@ -177,6 +178,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             tree.add_child(pane, mixer);
         }
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
+        SettingsCategory::Localization => crate::localization_settings_ui::build(tree, pane, app, state),
         SettingsCategory::QualityUrp => {
             crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
         }

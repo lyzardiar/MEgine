@@ -34,6 +34,12 @@ pub(crate) fn build_live_editor_ui_tree(app: &mut App, state: &EditorState, widt
     build_workspace(app, state, width, height, true, true)
 }
 
+pub(crate) fn layout_inspector_focus(app: &mut App, state: &mut EditorState, mut build: impl FnMut(&mut App, &EditorState) -> UiTree) -> UiTree {
+    crate::inspector_virtual_camera_2d::sync_preview_focus(app, state);
+    let tree = build(app, state);
+    if crate::inspector_virtual_camera_2d::reveal_focus(&tree, state) { build(app, state) } else { tree }
+}
+
 /// Lay out view-only input against the current publication without advancing the Edit preview.
 pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, width: f32, height: f32) -> UiTree {
     build_workspace(app, state, width, height, false, false)
@@ -199,9 +205,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let atlas_tooltip = crate::sprite_atlas_ui::attach_tooltip(&mut tree, root, state, [width, height]);
     let palette_tooltip = crate::tile_palette::attach_tooltip(&mut tree, root, state, [width, height]);
     let canvas_tooltip = crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, app, state, [width, height]);
+    let locale_tooltip = crate::localization_preview::tooltip(&mut tree, root, state, [width, height]);
     let camera_stack_feedback = crate::inspector_camera_stack_2d::decorate(&mut tree, root, app, state, [width, height]);
     if crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
-        || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
+        || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         tree.compute_layout(width, height);
     }
