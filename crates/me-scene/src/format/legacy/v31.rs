@@ -150,7 +150,7 @@ fn into_current_with_colliders<M, P: Into<SerializedParticleSystem2D>, C>(scene:
     collider: impl Fn(C) -> Option<Collider2D>) -> SceneAsset {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, area_directional_force_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,
             tag: row.tag,

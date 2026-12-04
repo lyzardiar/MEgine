@@ -34,6 +34,7 @@ impl EditorState {
             self.composite_scene.clear_authored_source();
             crate::inspector_sprite_mask::cancel_authoring(self);
             crate::inspector_camera_stack_2d::cancel(self);
+            crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
@@ -184,6 +185,7 @@ impl EditorState {
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::reset(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
         self.lod_inspector.cancel();

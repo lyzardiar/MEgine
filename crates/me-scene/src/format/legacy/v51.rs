@@ -172,7 +172,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             area_directional_force_2d: row.area_directional_force_2d,
-            particle_system_3d: None,
+            particle_system_3d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None,
         }).collect(),
     })
 }

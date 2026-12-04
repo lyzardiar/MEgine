@@ -311,6 +311,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     crate::inspector_camera_stack_2d::build(tree, app, state, content, e, w);
+    crate::inspector_virtual_camera_2d::build(tree, app, state, content, e, w);
     crate::inspector_camera_follow_2d::build(tree, app, state, content, e, w);
     crate::inspector_lod_group::build(tree, app, state, content, e, w);
     crate::inspector_anim2d::build(tree, app, state, content, e, w);

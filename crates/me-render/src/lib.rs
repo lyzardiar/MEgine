@@ -1,5 +1,7 @@
 //! MEngine v2 Layer-3 Scene Renderer built cleanly on `me-gpu::RenderGraph` + `me-ecs`.
 
+mod virtual_camera_2d;
+pub use virtual_camera_2d::*;
 mod camera_follow;
 mod camera_follow_data;
 mod camera_stack_2d;

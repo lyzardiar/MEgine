@@ -24,6 +24,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
+       me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
        me-player --nographics --project DIR --particle-2d-noise-report REPORT.json
        me-player --nographics --project DIR --canvas-image-alpha-hit-report DIR
