@@ -15,6 +15,48 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+pub(super) fn sprite_swap_with_worker(paths: &[String]) -> Result<(), String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().name("canvas-sprite-swap".into()).stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || sprite_swap(paths).map_err(|error| error.to_string())).map_err(|error| error.to_string())?
+            .join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn sprite_swap(paths: &[String]) -> VerifyResult {
+    let [project, scene, script, output] = paths else { return Err("expected four paths".into()); };
+    let output = Path::new(output);
+    fs::create_dir_all(output)?;
+    me_asset::bake_sprite_atlases(Path::new(project), false)?;
+    let size = [320, 180];
+    let mut editor = Verification::with_dimensions(Path::new(project), size)?;
+    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
+    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
+    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.state.open_scene_document(Path::new(scene), &mut editor.app)?;
+    editor.state.console_logs.clear();
+    let mut game = game::Replay::play(&mut editor, size);
+    game.frame(&mut editor, Vec::new())?;
+    let record = |step, editor: &mut Verification, game: &game::Replay| -> VerifyResult {
+        game.capture(editor)?.save(output.join(format!("step-{step:02}.png")))?;
+        let rows = me_ui_bridge::canvas_sprite_swap_probe::observe(&editor.app.world, |reference| {
+            editor.compositor.resolved_sprite(reference).map(|sprite| (sprite.texture, editor.compositor.sprite_atlas_binding(reference).cloned()))
+        });
+        let events = fixture_logs(editor);
+        let adapter = editor.gpu.adapter.get_info();
+        fs::write(output.join(format!("step-{step:02}.json")), serde_json::to_vec_pretty(&json!({
+            "step": step, "adapter": adapter.name, "backend": format!("{:?}", adapter.backend), "controls": rows, "events": events
+        }))?)?;
+        Ok(())
+    };
+    record(0, &mut editor, &game)?;
+    for (index, events) in load_event_script(Path::new(script))?.into_iter().enumerate() {
+        game.frame(&mut editor, events)?;
+        record(index + 1, &mut editor, &game)?;
+    }
+    Ok(())
+}
+
 const PACK: &str = "assets/canvas-standard-controls";
 const SCENE: &str = "assets/canvas-standard-controls/scenes/Main.mscene.ron";
 const WIDE: [u32; 2] = [1280, 720];

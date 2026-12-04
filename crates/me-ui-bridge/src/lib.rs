@@ -33,6 +33,8 @@ mod canvas_text_links;
 mod canvas_text_links_verify;
 pub mod canvas_toggle;
 pub mod canvas_sprite_swap;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_sprite_swap_probe;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
