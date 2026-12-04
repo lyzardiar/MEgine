@@ -169,6 +169,7 @@ impl PlayerCanvas {
                     self.focus_lost(app);
                     focus_lost = true;
                 }
+                CanvasEvent::FocusGained => focus_lost = false,
             }
         }
         if focus_lost {
