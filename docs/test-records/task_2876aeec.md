@@ -75,3 +75,12 @@ python "$proof/audit-cs01-captures.py"
 | `cs-regression-232fa5d0/cs01-audit.json` | `ede0ee449666a41b1e09cba08d3bb9081b24139d2544022213df7b9f80b3d8a8` |
 
 本任务提交路径为 `docs/test-records/task_2876aeec.md`。失败项目与原输入保留，待程序及夹具修复后以新冻结候选复验。
+
+## 修复合入后的复验进度（2026-12-04）
+
+当前集成提交 `f0c138efc51ac6b23af1b2facb529628fe937e9c` 含修复 `82cedb56bd6f0b8c9cfaf78bf4c67a9e1267f980`；验收源码、资产、锁文件及驱动与主干 `9b6f6a211bfecb6846af99f6588188fac8fb09c8` 无差异。检查共享候选未发现匹配上述输入的清单，旧 `f7377eb` 结果保留，不能作为本次修复后通过证据。
+
+- `python -B scripts/verify-virtual-camera-2d.py --preflight --output G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35`：退出码 0；`run-8902a348b3a8/receipt.json` SHA-256 `aec96f02cb252a9cc5b2cf8f7e677c2fe5580ae348f447f4e3db513f693d6e3f`。
+- `crew-build -- powershell -NoProfile -ExecutionPolicy Bypass -File G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/freeze-f0c138e.ps1`：冻结脚本在计算锁文件哈希时因 Windows PowerShell 无 `Get-FileHash` 退出，未开始构建。
+- 改用 `crew-build -- pwsh -NoProfile -File G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35/freeze-f0c138e.ps1` 后受管队列长时间排队，尚未开始构建，本次停止排队。未产出 `f0c138e/candidate.json` 或新双端指纹。
+- 待补交：冻结匹配候选；执行正式 VC-01～05、CS-01/03/05/06 并登记逐项退出码、像素、输入及 Inspector 原图；通过后交同候选与证据给 task_fba18cd8。本轮无修复后双端运行结果，不能判定通过或失败。
