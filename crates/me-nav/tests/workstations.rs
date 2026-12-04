@@ -86,6 +86,8 @@ fn n1_and_n4_paths_match_archive_reload_bit_for_bit() {
     let loaded = NavMesh3D::from_archive(decode_navmesh(&bytes).unwrap());
     for (start, goal, partial) in [
         ([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], false),
+        ([-15.0, 0.0, -4.0], [-21.0, 0.0, -4.0], false),
+        ([-45.8, 0.0, 4.0], [-45.8, 2.0, -3.0], false),
         ([-4.0, 0.0, 0.0], [16.0, 0.0, 0.0], false),
         ([4.0, 0.0, 0.0], [16.0, 0.0, 0.0], true),
     ] {

@@ -115,7 +115,7 @@ impl NavMesh3D {
             return NavPathResult3D { status, waypoints: vec![start.position, end.position], start_poly, end_poly: Some(end.poly) };
         }
         let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
-        let mut points = funnel::pull(start, end, &portals);
+        let mut points = funnel::pull(&portals, start, end);
         if points.len() > MAX_PATH_WAYPOINTS {
             points.truncate(MAX_PATH_WAYPOINTS);
             status = Partial;
