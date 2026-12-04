@@ -9,8 +9,6 @@ mod instances;
 mod resources;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-pub mod verify;
-pub mod verify_additive;
 pub use instances::{SceneInstance, target_entities};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +18,9 @@ struct AdditiveScene {
     entry: SceneEntry,
     generation: u64,
 }
+
+pub mod verify;
+pub mod verify_additive;
 
 struct RuntimeScenes {
     catalog: RuntimeSceneCatalog,
