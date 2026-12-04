@@ -2168,6 +2168,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-nav"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "blake3",
+ "me-base",
+ "rkyv",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "me-physics"
 version = "2.0.0-alpha.0"
 dependencies = [

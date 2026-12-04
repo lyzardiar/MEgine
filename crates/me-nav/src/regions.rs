@@ -88,32 +88,40 @@ fn neighbor(spans: &[WalkSpan], id: usize, dir: usize) -> Option<usize> {
     spans[next].active.then_some(next)
 }
 
-// Traverse the tiny connected component at a grid corner. Either route around
-// its four cells may contribute; disconnected floors never raise its height.
-fn corner_height(spans: &[WalkSpan], id: usize, a: usize, b: usize) -> u32 {
-    let mut height = spans[id].y;
-    for (first, second) in [(a, b), (b, a)] {
-        if let Some(next) = neighbor(spans, id, first) {
-            height = height.max(spans[next].y);
-            if let Some(diagonal) = neighbor(spans, next, second) {
-                height = height.max(spans[diagonal].y);
-                if let Some(last) = neighbor(spans, diagonal, (first + 2) % 4) {
-                    height = height.max(spans[last].y);
+fn root(parent: &mut [u32], mut i: usize) -> usize {
+    while parent[i] as usize != i {
+        parent[i] = parent[parent[i] as usize];
+        i = parent[i] as usize;
+    }
+    i
+}
+
+// Unify the endpoints of every surviving edge before tracing. Only edge-
+// connected spans contribute, including at stacked or diagonal junctions.
+fn shared_heights(spans: &[WalkSpan]) -> Vec<[u32; 4]> {
+    let mut parent: Vec<_> = (0..4 * spans.len() as u32).collect();
+    let mut height: Vec<_> = spans.iter().flat_map(|s| [s.y; 4]).collect();
+    for i in (0..spans.len()).filter(|&i| spans[i].active) {
+        for dir in [1, 2] {
+            if let Some(j) = neighbor(spans, i, dir) {
+                for (a, b) in [(dir, (dir + 3) % 4), ((dir + 1) % 4, (dir + 2) % 4)] {
+                    let a = root(&mut parent, 4 * i + a);
+                    let b = root(&mut parent, 4 * j + b);
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    parent[hi] = lo as u32;
+                    height[lo] = height[lo].max(height[hi]);
                 }
             }
         }
     }
-    height
+    (0..spans.len()).map(|i| std::array::from_fn(|j| height[root(&mut parent, 4 * i + j)])).collect()
 }
 
-fn surface(spans: &[WalkSpan], id: usize) -> ([u32; 4], Option<Plane>) {
-    let heights = [(0, 3), (0, 1), (2, 1), (2, 3)].map(|(a, b)| corner_height(spans, id, a, b));
+fn surface(span: &WalkSpan, heights: [u32; 4]) -> Option<Plane> {
     let [a, b, c, d] = heights.map(|h| h as i32);
     let dx = d - a;
     let dz = b - a;
-    let span = &spans[id];
-    let plane = (a + c == b + d).then_some(Plane { dx, dz, offset: a - dx * span.x as i32 - dz * span.z as i32 });
-    (heights, plane)
+    (a + c == b + d).then_some(Plane { dx, dz, offset: a - dx * span.x as i32 - dz * span.z as i32 })
 }
 
 #[derive(Default)]
@@ -140,8 +148,8 @@ struct Run {
 pub(crate) fn partition(spans: &mut [WalkSpan], settings: NavBakeSettings3D) -> Regions {
     remove_small_components(spans, ceil_ratio(settings.min_region_area, settings.cell_size * settings.cell_size));
     let basins = watershed(spans);
-    let (heights, planes): (Vec<_>, Vec<_>) = (0..spans.len())
-        .map(|i| if spans[i].active { surface(spans, i) } else { ([0; 4], None) }).unzip();
+    let heights = shared_heights(spans);
+    let planes: Vec<_> = spans.iter().zip(&heights).map(|(span, &corners)| surface(span, corners)).collect();
     let compatible = |a: usize, b: usize| planes[a].is_some() && planes[a] == planes[b] && basins[a] == basins[b];
 
     // Within each basin, split each row into planar runs. Continue a region
