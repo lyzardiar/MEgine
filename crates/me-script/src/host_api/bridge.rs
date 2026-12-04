@@ -18,10 +18,12 @@ impl HostBridge {
             if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
             }
-            if op == "raycast3D" {
+            if matches!(op.as_str(), "raycast3D" | "boxCast2D") {
                 let entity = valid_invocation(current.borrow().as_ref(), token)
                     .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?.entity;
-                return raycast_scope.dispatch(&ctx, a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone())), entity);
+                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                return if op == "boxCast2D" { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity) }
+                    else { raycast_scope.dispatch(&ctx, request, entity) };
             }
             dispatch(&ctx, &current, token, &op, a.0, b.0, notify.0)
         })?;
