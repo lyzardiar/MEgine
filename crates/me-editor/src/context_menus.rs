@@ -236,6 +236,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("DockAdd_inspector", Some(ic::SETTINGS), "Inspector", ""),
         item("DockAdd_lighting", Some(ic::SUN), "Lighting", ""),
         item("DockAdd_profiler", Some(ic::ACTIVITY), "Profiler", ""),
+        item("DockAdd_audio_mixer", Some(ic::MUSIC), "Audio Mixer", ""),
         item("DockAdd_timeline", Some(ic::HISTORY), "Timeline", ""),
         item("DockAdd_animator", Some(ic::GIT_BRANCH), "Animator", ""),
         item("DockAdd_copilot", Some(ic::SPARKLES), "AI Chat", ""),

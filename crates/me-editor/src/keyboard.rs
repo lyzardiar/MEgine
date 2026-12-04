@@ -13,6 +13,7 @@ use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+#[derive(Clone, Copy)]
 pub(crate) struct EditorKeyInput<'a> {
     pub code: Option<KeyCode>,
     pub pressed: bool,
@@ -91,6 +92,12 @@ impl EditorInputController {
                 if !pressed && was_editor_key { return; }
             }
         }
+        if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
+            state.mixer.finish_drag(true, app, state.is_playing);
+            self.active_drag = None;
+            return;
+        }
+        if !alt && !state.game_capture_owned() && crate::audio_mixer_input::key(input, ctrl, shift, state, app) { return; }
         if crate::state::audio::input::key(state, app, EditorKeyInput { code, pressed, repeat, text }, [ctrl, shift, alt]) { return; }
         if self.route_captured_game_key(input, modifiers, state, app) { return; }
         if crate::physics_2d::popup::area_popup_panel(state).is_some() {

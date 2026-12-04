@@ -99,7 +99,7 @@ pub(crate) fn frame_boundary(world: &mut World) {
 }
 
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> bool {
-    me_scene::scene_switch::apply_pending(world, |scratch, project, _| preflight(scratch, project), |world| {
+    me_scene::scene_switch::apply_pending(world, |scratch, project, _| preflight(scratch, project), |world, _, _| {
         world.resource_mut::<CanvasRuntime>().reset_interaction();
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
     }, |world, _| {
