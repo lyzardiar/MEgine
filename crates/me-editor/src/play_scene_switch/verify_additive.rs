@@ -1,6 +1,7 @@
 use crate::{compositor::EditorCompositor, state::EditorState};
 use me_app::App;
 use me_scene::scene_switch::{verify::{Result, check, render::SIZE}, verify_additive::{self, Host}};
+use me_script::{SceneSwitchQueue, SceneSwitchTarget};
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::Path};
 
@@ -22,14 +23,16 @@ fn run(output: &Path) -> Result {
     state.select_entity(Some(selected), &app);
     let edit_before = edit_state(&mut app, &state)?;
     check(state.scene_dirty, "expected an unsaved edit before Play")?;
+    app.world.insert_resource(crate::script_ui::AdditiveProbeReadsScriptLogs);
     state.enter_play_mode(&mut app);
     check(state.is_playing, "Editor did not enter Play")?;
     app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
     let compositor = EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
-    let mut host = EditorHost { app, state, compositor, edit_before };
+    let mut host = EditorHost { app, state, compositor, edit_before, rollback: None };
     let result = verify_additive::run(&mut host, "editor", &project, output);
     if host.state.is_playing { host.state.exit_play_mode(&mut host.app); }
+    std::fs::write(output.join("editor-additive-rollback.json"), serde_json::to_vec_pretty(&host.rollback)?)?;
     result?;
     println!("Editor additive scene checks passed");
     Ok(())
@@ -40,6 +43,7 @@ struct EditorHost {
     state: EditorState,
     compositor: EditorCompositor,
     edit_before: Value,
+    rollback: Option<Value>,
 }
 
 impl EditorHost {
@@ -50,23 +54,30 @@ impl EditorHost {
         check(image.dimensions() == (width, height), "Editor additive capture size mismatch")?;
         Ok(image)
     }
+
+    fn reject_staged_change(&mut self) -> Result<Vec<(u16, u64)>> {
+        let image = self.capture()?;
+        let slots = self.compositor.scene_renderer.resident_sprite_slots();
+        let mut injected = false;
+        let changed = self.compositor.canvas.advance_scene_with(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer, || {
+            injected = true;
+            Err("injected Editor additive staged texture failure".into())
+        });
+        check(injected && !changed, "Editor did not reject the staged scene transaction")?;
+        check(image == self.capture()?, "failed preflight changed the live composite frame")?;
+        check(slots == self.compositor.scene_renderer.resident_sprite_slots(), "failed preflight changed live GPU texture handles")?;
+        Ok(slots)
+    }
 }
 
 impl Host for EditorHost {
     fn app(&mut self) -> &mut App { &mut self.app }
 
     fn step(&mut self, inject_preflight_failure: bool) -> Result {
-        let before = if inject_preflight_failure { Some((self.capture()?, self.compositor.scene_renderer.resident_sprite_slots())) } else { None };
-        let mut injected = false;
-        let changed = self.compositor.canvas.advance_scene_with(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer, || {
-            if !inject_preflight_failure { return Ok(()); }
-            injected = true;
-            Err("injected Editor additive staged texture failure".into())
-        });
-        if let Some((image, slots)) = before {
-            check(injected && !changed, "Editor did not reject the staged scene transaction")?;
-            check(slots == self.compositor.scene_renderer.resident_sprite_slots(), "failed preflight changed live GPU texture handles")?;
-            check(image == self.capture()?, "failed preflight changed the live composite frame")?;
+        if inject_preflight_failure {
+            self.reject_staged_change()?;
+        } else {
+            self.compositor.canvas.advance_scene(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer);
         }
         self.app.tick_fixed_once();
         Ok(())
@@ -78,10 +89,20 @@ impl Host for EditorHost {
     }
 
     fn stop(&mut self) -> Result<Option<Value>> {
+        let mut queue = self.app.world.resource_mut::<SceneSwitchQueue>();
+        let main_path = queue.current.path.clone();
+        let additive_path = queue.additive.as_ref().ok_or("missing additive scene before Stop")?.path.clone();
+        check(queue.request(SceneSwitchTarget::UnloadAdditive), "Editor did not accept the rollback probe request")?;
+        let runtime_slots = self.reject_staged_change()?;
+        let queue = self.app.world.resource::<SceneSwitchQueue>();
+        check(queue.current.path == main_path && queue.additive.as_ref().is_some_and(|scene| scene.path == additive_path), "failed unload changed the active scenes")?;
+        let diagnostic = queue.last_error.as_ref().ok_or("missing staged unload diagnostic")?;
+        check(diagnostic.code == "SceneCorruptOrUnsupported", "staged unload returned an unexpected diagnostic")?;
+        self.rollback = Some(json!({ "case": "A4", "main": main_path, "additive": additive_path,
+            "diagnostic": diagnostic.code, "identicalFrame": true, "preservedSlots": runtime_slots }));
         let runtime_entities: Vec<_> = self.app.world.query_filtered::<me_ecs::Entity, me_ecs::With<me_ecs::LocalTransform>>().iter(&self.app.world).collect();
-        let runtime_slots = self.compositor.scene_renderer.resident_sprite_slots();
         self.state.exit_play_mode(&mut self.app);
-        check(!self.state.is_playing && !self.app.world.contains_resource::<me_script::SceneSwitchQueue>(), "Stop retained the Play scene session")?;
+        check(!self.state.is_playing && !self.app.world.contains_resource::<SceneSwitchQueue>(), "Stop retained the Play scene session")?;
         check(runtime_entities.into_iter().all(|entity| self.app.world.get_entity(entity).is_err()), "Stop retained runtime entities")?;
         self.compositor.canvas.sync_mask_assets(&mut self.app, &mut self.state, &mut self.compositor.scene_renderer);
         check(self.compositor.scene_renderer.resident_sprite_slots().iter().all(|slot| !runtime_slots.contains(slot)), "Stop retained runtime texture handles")?;
