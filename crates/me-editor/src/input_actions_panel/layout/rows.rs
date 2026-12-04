@@ -1,4 +1,5 @@
 use me_platform::action_model::{ActionDef, ActionMapDef};
+use me_ui::icons::lucide as ic;
 use super::*;
 
 impl View<'_> {
@@ -99,7 +100,7 @@ impl View<'_> {
             else { local.inset(rect.w - 20.0, 20.0) };
         if overridden {
             let node = self.button(format!("Btn_ResetAction_{m}_{a}"), if tail.w > 32.0 { "Reset" } else { "↺" }, tail, Some(Control::ResetAction(m, a)), pk::INFO);
-            if tail.w <= 32.0 { self.icon(node, me_ui::icons::ROTATE_CCW); }
+            if tail.w <= 32.0 { self.icon(node, ic::ROTATE_CCW); }
             self.tip(node, format!("Restore both slots for {action_id}"));
         }
         if authoring { self.button(format!("Btn_ActionDelete_{m}_{a}"), "×", tail, Some(Control::DeleteAction(m, a)), pk::WARN); }
@@ -130,7 +131,8 @@ impl View<'_> {
         } else if cleared {
             format!("Unbound (was {})", picker::label(baseline))
         } else if binding.trigger == InputTrigger::Unbound { "— Unbound".into() } else { picker::label(binding) };
-        let color = if overridden || listen.is_some() { pk::HI } else if binding.trigger == InputTrigger::Unbound { pk::DIM } else { pk::TEXT };
+        let color = if listen.is_some() { pk::HI } else if self.state.is_listening() { pk::DIM } else if overridden { pk::HI }
+            else if binding.trigger == InputTrigger::Unbound { pk::DIM } else { pk::TEXT };
         let available = self.state.can_bind() && self.state.listen.is_none();
         if lead > 4.0 { self.label(format!("{id}::slot"), if slot.index == 0 { "P" } else { "S" }, Box2::new(6.0, 0.0, 10.0, ROW), pk::MUTED); }
         if overridden { self.mark(format!("{id}::ovr_bar"), Box2::new(if lead > 4.0 { 2.0 } else { 0.0 }, 1.0, 3.0, ROW - 2.0), pk::INFO); }
@@ -148,7 +150,8 @@ impl View<'_> {
             if let Some(node) = self.tree.get_mut(button) {
                 if listen.is_some() {
                     node.style.border_width = 1.5;
-                    node.style.border_color = pk::PINK;
+                    let pulse = (self.state.now * std::f64::consts::TAU).cos() as f32;
+                    node.style.border_color = crate::theme_ext::with_alpha(pk::PINK, 0.86 + 0.14 * pulse);
                     node.style.fill_color = pk::SEL;
                 } else if let Some(color) = feedback { node.style.border_color = color; }
             }
@@ -185,7 +188,7 @@ impl View<'_> {
         if overridden {
             let node = self.button(format!("Btn_ResetSlot_{suffix}"), "↺", Box2::new(rect.w - 18.0, 1.0, 18.0, 20.0),
                 self.state.listen.is_none().then_some(Control::ResetSlot(slot)), pk::INFO);
-            self.icon(node, me_ui::icons::ROTATE_CCW);
+            self.icon(node, ic::ROTATE_CCW);
             self.tip(node, format!("Restore project default: {}", picker::label(baseline)));
         }
         self.parent = parent;

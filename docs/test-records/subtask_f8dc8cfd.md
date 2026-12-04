@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Rust 语法 | `rustfmt --edition 2024 --emit stdout crates/me-editor/src/input_actions_panel.rs` | 退出码 0 |
 | 差异检查 | `git diff --cached --check` | 退出码 0。文档暂存区只包含本单记录 |
-| 编辑器类型检查 | `cargo check -p me-editor --message-format=short` | 正在等待受管构建队列 |
+| 编辑器类型检查 | `cargo check -p me-editor --message-format=short` | 首次退出码 1，恢复按钮的 Lucide 图标引用少了子模块。已更正为 `me_ui::icons::lucide::ROTATE_CCW`，等待面板定向测试重新编译 |
 | IAB-12 与面板行为 | `cargo test -q -p me-editor --bin me-editor input_actions_panel::tests -- --nocapture` | 正在等待受管构建队列。原始回执位于 `tmp/docs-artifacts/subtask_f8dc8cfd/iab12-cargo-test.log` |
 
 ## 批次联调

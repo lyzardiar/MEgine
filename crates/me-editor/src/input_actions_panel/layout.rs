@@ -68,7 +68,7 @@ impl View<'_> {
         let focused = enabled && self.state.focus_id() == Some(&id) && self.state.layer() == self.layer;
         let node = self.node(id.clone(), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, rect, UiStyle {
             fill_color: if focused { pk::SEL } else { pk::INPUT }, border_color: if focused { pk::PINK } else { pk::INPUT_BORDER }, border_width: 1.0,
-            corner_radius: 3.0, hit_test_transparent: !enabled, ..Default::default()
+            corner_radius: 3.0, ..Default::default()
         });
         if self.visible {
             let parent = std::mem::replace(&mut self.parent, node);
@@ -84,11 +84,10 @@ impl View<'_> {
         let invalid = self.state.draft.name_error.is_some() && self.state.edit_text.as_ref().is_some_and(|(name, _)| name == &id);
         let value = self.state.edit_text.as_ref().filter(|(name, _)| name == &id).map_or_else(|| value.into(), |(_, value)| value.clone());
         let focused = control.is_some() && self.state.focus_id() == Some(&id) && self.state.layer() == self.layer;
-        let enabled = control.is_some();
         if let Some(control) = control { self.register(id.clone(), control); }
         self.node(id, WidgetKind::TextInput { value, placeholder: String::new(), focused, ime_preedit: String::new() }, rect, UiStyle {
             text_align_left: true, ellipsis: true, font_size: 11.0, fill_color: pk::INPUT, text_color: pk::TEXT, corner_radius: 3.0,
-            border_width: 1.0, border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { pk::INPUT_BORDER }, hit_test_transparent: !enabled, ..Default::default()
+            border_width: 1.0, border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { pk::INPUT_BORDER }, ..Default::default()
         });
     }
 
