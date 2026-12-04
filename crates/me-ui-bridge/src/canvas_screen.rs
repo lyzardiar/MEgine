@@ -61,17 +61,7 @@ impl CanvasScreenPlan {
     pub(crate) fn is_presented_auxiliary(&self, entity: Entity) -> bool { self.presented_auxiliary.contains(&entity) }
 }
 
-/// Target classification supplied by the auxiliary producer before main-screen planning.
-#[derive(Resource, Default)]
-pub struct ScreenCameraTargets2D(HashMap<Entity, ScreenCameraTarget2D>);
-
-impl ScreenCameraTargets2D {
-    pub fn target(&self, entity: Entity) -> ScreenCameraTarget2D { self.0.get(&entity).copied().unwrap_or_default() }
-
-    pub fn set(&mut self, entity: Entity, target: ScreenCameraTarget2D) {
-        if target == ScreenCameraTarget2D::Screen { self.0.remove(&entity); } else { self.0.insert(entity, target); }
-    }
-}
+pub use me_render::ScreenCameraTargets2D;
 
 /// One shared plan and layer snapshot used by the screen router and the renderer.
 pub struct CanvasScreenPresentation {
@@ -86,7 +76,7 @@ struct ScreenDiagnostics(CameraStackDiagnostics2D);
 impl CanvasScreenPresentation {
     pub fn is_configured(world: &mut World) -> bool {
         world.query::<&CameraStack2D>().iter(world).next().is_some()
-            || world.get_resource::<ScreenCameraTargets2D>().is_some_and(|targets| targets.0.keys().any(|&entity| world.get::<Camera3D>(entity).is_some()))
+            || world.get_resource::<ScreenCameraTargets2D>().is_some_and(|targets| targets.entities().any(|entity| world.get::<Camera3D>(entity).is_some()))
     }
 
     /// Return the legacy path when there is no stack or auxiliary classification.
@@ -113,9 +103,10 @@ impl CanvasScreenPresentation {
         };
         let mut seen = HashSet::new();
         let candidates: Vec<_> = cameras.iter(world).map(|(entity, ..)| entity).chain(extra.iter(world)).chain(references)
-            .filter(|&entity| world.get_entity(entity).is_ok() && seen.insert(entity)).map(candidate).collect();
+            .filter(|&entity| world.get_entity(entity).is_ok() && world.get::<me_render::VirtualCamera2D>(entity).is_none() && seen.insert(entity)).map(candidate).collect();
         let presented_auxiliary = candidates.iter().filter(|candidate| candidate.target == ScreenCameraTarget2D::AuxiliaryPresented).map(|candidate| candidate.entity);
-        let plan = CameraStackPlan2D::build(scene, &candidates, target);
+        let mut plan = CameraStackPlan2D::build(scene, &candidates, target);
+        if let Some(output) = display.and_then(|_| world.get_resource::<me_render::VirtualCameraOutput2D>()) { plan.apply_virtual_camera(*output, scene); }
         let cameras = plan.members().iter().map(|member| CanvasScreenCamera { entity: member.entity(), frame: member.frame, layer_mask: member.layer_mask });
         let canvas = Arc::new(CanvasScreenPlan::new(plan.target().size, plan.mode() == CameraStackMode2D::Stacked, scene.uses_runtime_display, cameras, presented_auxiliary));
         let layers = layer_query.iter(world).filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, layer.0)).collect();

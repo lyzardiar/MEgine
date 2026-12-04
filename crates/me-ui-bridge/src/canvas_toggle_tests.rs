@@ -3,7 +3,7 @@ use me_ecs::SiblingIndex;
 use me_scene::{UiCanvas, UiToggleGroup};
 use crate::{CanvasViewport, layout_frame};
 use me_ecs::{HierarchyOrder, LocalTransform, SceneActive};
-use me_scene::{RectTransform, UiText};
+use me_scene::{RectTransform, UiImage, UiText};
 
 fn group(world: &mut World, canvas: Entity) -> Entity {
     world.spawn((ParentEntity(canvas), LocalTransform::default(), UiToggleGroup::default())).id()
@@ -184,8 +184,7 @@ fn toggle_checkmark_and_color_are_frame_overrides() {
     world.entity_mut(control).insert(UiToggle { graphic: RuntimeCanvasEntityBinding::bind(mark), target_graphic: RuntimeCanvasEntityBinding::bind(background), ..Default::default() });
     let frame = layout_frame(&mut world, CanvasViewport::from_target(640, 360, 1.0).into());
     assert!(frame.node(mark).is_some());
-    let extract = |world: &World| ToggleVisuals::collect(world, &frame, |_| SelectableVisualState::Focused);
-    let unchecked = extract(&world);
+    let unchecked = ToggleVisuals::collect(&world, &frame, |_| SelectableVisualState::Focused);
     assert!(unchecked.is_suppressed(mark));
     assert!(!unchecked.is_suppressed(background));
     assert_eq!(unchecked.color_multiplier(background), [0.88, 0.94, 1.0, 1.0]);
@@ -194,7 +193,7 @@ fn toggle_checkmark_and_color_are_frame_overrides() {
 
     set_toggle_on(&mut world, control, true, false);
     world.get_mut::<UiToggle>(control).unwrap().interactable = false;
-    let disabled = extract(&world);
+    let disabled = ToggleVisuals::collect(&world, &frame, |_| SelectableVisualState::Focused);
     assert!(!disabled.is_suppressed(mark));
     assert_eq!(disabled.color_multiplier(mark), [0.55, 0.55, 0.58, 0.65]);
     assert_eq!(disabled.color_multiplier(background), [0.55, 0.55, 0.58, 0.65]);

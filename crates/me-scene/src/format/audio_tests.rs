@@ -180,7 +180,7 @@ fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     save_scene_ron(&ron_path, &scene).unwrap();
     let bin = fs::read(&bin_path).unwrap();
     let ron = fs::read(&ron_path).unwrap();
-    assert!(bin.starts_with(b"MSCENE55"));
+    assert!(bin.starts_with(b"MSCENE56"));
     assert_eq!(load_scene_bin(&bin_path).unwrap(), scene);
     let reopened = load_scene_ron(&ron_path).unwrap();
     assert_eq!(reopened, scene);

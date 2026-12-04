@@ -30,7 +30,7 @@ struct EntityV52<A> {
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
-    ui_button: Option<SerializedUiButton>,
+    ui_button: Option<super::canvas_sprite_swap::ButtonV52>,
     rigid_body_2d: Option<RigidBody2D>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
@@ -53,7 +53,7 @@ struct EntityV52<A> {
     particle_system_3d: Option<SerializedParticleSystem3D>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
-    ui_toggle: Option<SerializedUiToggle>,
+    ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
     ui_dropdown: Option<SerializedUiDropdown>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
@@ -162,7 +162,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_button: row.ui_button,
+            ui_button: row.ui_button.map(Into::into),
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d,
             tilemap_collider_2d: row.tilemap_collider_2d,
@@ -184,7 +184,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             particle_system_3d: row.particle_system_3d,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
-            ui_toggle: row.ui_toggle,
+            ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
             ui_dropdown: row.ui_dropdown,
             ui_canvas_group: row.ui_canvas_group,
@@ -213,6 +213,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: None,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
         }
     }
@@ -220,6 +221,65 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
+    use crate::{CanvasEntityBinding, CanvasSpriteRef, SelectableTransition};
+    let mut legacy = crate::format::decode_scene_ron(r#"(
+        schema_version: 52, name: "SpriteSwap migration",
+        entities: [(stable_id: 1, name: "Controls", tag: "", parent_id: None,
+            translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0),
+            ui_button: Some((on_click: ScriptCallback(fn_name: "click"))),
+            ui_toggle: Some((is_on: true, target_graphic: Entity(2), focused_color: (0.1,0.2,0.3,0.4))),
+        ), (stable_id: 2, name: "Target", tag: "", parent_id: Some(1),
+            translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0), ui_image: Some(()),
+        )],
+    )"#).unwrap();
+    let row = &legacy.entities[0];
+    let button = row.ui_button.clone().unwrap();
+    let toggle = row.ui_toggle.clone().unwrap();
+    assert_eq!(button.transition, SelectableTransition::ColorTint);
+    assert_eq!(toggle.transition, SelectableTransition::ColorTint);
+    let old = ParticleSceneV52 {
+        schema_version: 52, name: legacy.name.clone(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![
+            EntityV52 { stable_id: 1, ui_button: Some(button.clone().into()), ui_toggle: Some(toggle.clone().into()), ..Default::default() },
+            EntityV52 { stable_id: 2, parent_id: Some(1), ui_image: legacy.entities[1].ui_image.clone(), ..Default::default() },
+        ],
+    };
+    let mut bytes = b"MSCENE52".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let migrated = crate::format::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(migrated.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(migrated.entities[0].ui_button.as_ref(), Some(&button));
+    assert_eq!(migrated.entities[0].ui_toggle.as_ref(), Some(&toggle));
+    assert_eq!(toggle.target_graphic, CanvasEntityBinding::Entity(2));
+
+    let reference = CanvasSpriteRef { path: "assets/Atlas.png".into(), slice_id: 17, ..Default::default() };
+    let row = &mut legacy.entities[0];
+    row.ui_button.as_mut().unwrap().sprites.hovered = Some(reference.clone());
+    let toggle = row.ui_toggle.as_mut().unwrap();
+    toggle.transition = SelectableTransition::SpriteSwap;
+    toggle.sprites.disabled = Some(reference.clone());
+    toggle.on_sprites.pressed = Some(reference);
+    let ron = ron::to_string(&legacy).unwrap();
+    assert_eq!(crate::format::decode_scene_ron(&ron).unwrap(), legacy);
+    let bin = crate::format::encode_scene_bin(&legacy).unwrap();
+    assert!(bin.starts_with(super::super::SCENE_BIN_MAGIC));
+    assert_eq!(crate::format::decode_scene_bin(&bin).unwrap(), legacy);
+
+    if let Some(path) = std::env::var_os("ME_TEST_SPRITE_SWAP_LEGACY_BIN") {
+        let bytes = std::fs::read(path).unwrap();
+        assert!(bytes.starts_with(b"MSCENE52"));
+        let scene = crate::format::decode_scene_bin(&bytes).unwrap();
+        let buttons: Vec<_> = scene.entities.iter().filter_map(|row| row.ui_button.as_ref()).collect();
+        let toggles: Vec<_> = scene.entities.iter().filter_map(|row| row.ui_toggle.as_ref()).collect();
+        assert!(!buttons.is_empty() && !toggles.is_empty());
+        assert!(buttons.iter().all(|button| button.transition == SelectableTransition::ColorTint && button.sprites.is_empty()));
+        assert!(toggles.iter().all(|toggle| toggle.transition == SelectableTransition::ColorTint && toggle.sprites.is_empty() && toggle.on_sprites.is_empty()));
+    }
+}
 
 #[cfg(test)]
 #[test]

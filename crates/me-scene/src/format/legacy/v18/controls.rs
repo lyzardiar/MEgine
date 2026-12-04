@@ -57,6 +57,7 @@ impl From<ButtonV18> for UiButton {
         Self {
             interactable: button.interactable, normal_color: button.normal_color, hovered_color: button.hovered_color,
             focused_color: button.focused_color, pressed_color: button.pressed_color, disabled_color: button.disabled_color, on_click,
+            ..Self::default()
         }
     }
 }
@@ -177,6 +178,7 @@ impl From<ToggleV18> for SerializedUiToggle {
             focused_color: old.focused_color,
             disabled_color: old.disabled_color,
             on_value_changed: old.on_value_changed.into(),
+            ..Self::default()
         }
     }
 }

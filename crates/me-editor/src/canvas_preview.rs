@@ -178,6 +178,7 @@ impl CanvasPreview {
         self.refresh_assets_if_changed(state, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {
@@ -430,6 +431,37 @@ impl CanvasPreview {
                 Some(Ok(assets)) => if let Err(error) = assets.refresh() { self.assets = Some(Err(error)); },
                 Some(Err(_)) | None => self.assets = None,
             }
+        }
+    }
+
+    pub(crate) fn sync_swap_inspector(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        use crate::inspector_canvas_sprite_swap as swap;
+        swap::sync_preview(state, app);
+        let kinds = [swap::Control::Button, swap::Control::Toggle];
+        let Some(owner) = state.inspected_entity() else { return; };
+        if !kinds.iter().any(|kind| kind.read(&app.world, owner).is_some_and(|(mode, _, _)| mode == me_scene::SelectableTransition::SpriteSwap)) { return; }
+        self.refresh_assets_if_changed(state, renderer);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
+        for kind in kinds {
+            state.canvas_swap.authored[kind as usize] = swap::authored_reference(state, app, kind).map(|reference| {
+                self.sync_sprite(state, renderer, reference.clone(), false);
+                let sample = self.resolved_sprite(&reference);
+                (reference, sample)
+            });
+        }
+    }
+
+    pub(crate) fn prepare_swap_thumbnails(&mut self, app: &App, state: &EditorState, paint: &PaintOutput) {
+        use crate::inspector_canvas_sprite_swap as swap;
+        for kind in [swap::Control::Button, swap::Control::Toggle] {
+            let view_id = kind.view_id();
+            let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == view_id) else { continue; };
+            let Some((sprite, color)) = swap::thumbnail(state, app, kind) else { continue; };
+            let rect = [0.0, 0.0, slot.rect.width, slot.rect.height];
+            let texture = sprite.texture;
+            let source = texture.source_rect();
+            let quad = OrderedQuad::sprite(rect, texture.uv_rect(), color, texture.texture, texture.filter, None);
+            self.views.entry(view_id).or_default().push(texture.isolate_sampling(quad, source, source));
         }
     }
 

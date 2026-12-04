@@ -1,10 +1,10 @@
-//! Frozen MSCENE53 layout from rewrite/v2 with shared sprite skeletons and legacy audio buses.
+//! Frozen MSCENE53 layout from rewrite/v2 with shared sprite skeletons.
 
-use super::{Archive, Deserialize, common::AudioSourceV51};
+use super::{Archive, Deserialize, canvas_sprite_swap::{ButtonV52, ToggleV52}};
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize, Default))]
+#[cfg_attr(test, derive(Default, rkyv::Serialize))]
 struct EntityV53 {
     stable_id: u64,
     name: String,
@@ -30,7 +30,7 @@ struct EntityV53 {
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
-    ui_button: Option<SerializedUiButton>,
+    ui_button: Option<ButtonV52>,
     rigid_body_2d: Option<RigidBody2D>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
@@ -53,7 +53,7 @@ struct EntityV53 {
     particle_system_3d: Option<SerializedParticleSystem3D>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
-    ui_toggle: Option<SerializedUiToggle>,
+    ui_toggle: Option<ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
     ui_dropdown: Option<SerializedUiDropdown>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
@@ -102,8 +102,8 @@ pub(in crate::format) fn decode_bin_v53(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV53, rkyv::rancor::Error>(payload).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
     if scene.schema_version != 53 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
-        audio_startup_snapshot: None, entities: scene.entities.into_iter().map(Into::into).collect(),
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
+        entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }
 
@@ -133,7 +133,7 @@ impl From<EntityV53> for EntityRecord {
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_button: row.ui_button,
+            ui_button: row.ui_button.map(Into::into),
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d,
             tilemap_collider_2d: row.tilemap_collider_2d,
@@ -155,7 +155,7 @@ impl From<EntityV53> for EntityRecord {
             particle_system_3d: row.particle_system_3d,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
-            ui_toggle: row.ui_toggle,
+            ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
             ui_dropdown: row.ui_dropdown,
             ui_canvas_group: row.ui_canvas_group,
@@ -184,9 +184,33 @@ impl From<EntityV53> for EntityRecord {
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn canvas_sprite_swap_reads_published_v53_shared_parts() {
+    let Some(path) = std::env::var_os("ME_TEST_SPRITE_SWAP_V53_BIN") else { return };
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.starts_with(b"MSCENE53"));
+    let scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    let root = scene.entities.iter().find(|row| row.stable_id == 2).unwrap();
+    let skeleton = root.shared_sprite_skeleton_2d.as_ref().unwrap();
+    assert_eq!(skeleton.library_guid, me_base::AssetGuid([56, 31, 242, 34, 41, 93, 86, 151, 149, 240, 69, 113, 50, 78, 17, 149]));
+    assert_eq!(skeleton.library_path, "assets/sprite-skinning-2d-swap/Rigs/Swap.spriteparts.ron");
+    for (id, category_id, part_id) in [(3, 10, 101), (4, 20, 201)] {
+        let row = scene.entities.iter().find(|row| row.stable_id == id).unwrap();
+        assert_eq!(row.parent_id, Some(2));
+        let member = row.sprite_skin_2d.as_ref().unwrap().shared_member.unwrap();
+        assert_eq!((member.group_root_id, member.category_id, member.part_id), (2, category_id, part_id));
+    }
+    let rewritten = encode_scene_bin(&scene).unwrap();
+    assert!(rewritten.starts_with(super::super::SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&rewritten).unwrap(), scene);
 }
 
 #[cfg(test)]

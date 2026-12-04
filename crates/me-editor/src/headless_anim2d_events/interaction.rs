@@ -131,6 +131,37 @@ pub(super) fn play_f15_worker(project: &Path) -> Result {
     require(!probe.state.is_playing, "F15 worker failed to Stop")
 }
 
+pub(super) fn fault_isolation_worker(project: &Path) -> Result {
+    let mut probe = Probe::open(project, "FaultIsolation", false)?;
+    let author = probe.scene();
+    let history = probe.history();
+    let document = probe.document()?;
+    let clip = fs::read(&probe.clip)?;
+    let scene_path = project.join(scene_path("FaultIsolation"));
+    let scene = fs::read(&scene_path)?;
+    let pid = std::process::id();
+    for round in 1..=2 {
+        println!("FaultIsolation begin round={round} pid={pid}");
+        probe.click("PlayButton")?;
+        require(probe.state.is_playing && probe.app.world.get_non_send::<ScriptHost>().is_some_and(|host| host.enabled), "Play did not start script session")?;
+        for _ in 0..15 { probe.state.step_play_frame(&mut probe.app); }
+        let steps = probe.app.world.get_resource::<me_scene::animation_2d::AnimationRuntime2D>().map(|runtime| runtime.steps());
+        require(steps == Some(15), format!("round {round} wanted F15, observed {steps:?}"))?;
+        let state = probe.scene();
+        let guard = state.entities.iter().find(|entity| entity.name == "Guard_StatusText").ok_or("guard missing at F15")?;
+        let status = state.entities.iter().find(|entity| entity.name == "Status_EventText").ok_or("status missing at F15")?;
+        require(guard.translation == [0.0; 3] && guard.ui_text.as_ref().is_some_and(|value| value.text == "Guard:CleanInit"), "faulty slot leaked author mutations")?;
+        require(status.ui_text.as_ref().is_some_and(|value| value.text == "Slot1:OK#1@T15:impact"), "healthy slot did not commit or its counter did not reset")?;
+        println!("FaultIsolation state round={round} pid={pid} guard=Guard:CleanInit xyz=0,0,0 healthy=Slot1:OK#1@T15:impact");
+        probe.click("PlayButton")?;
+        require(!probe.state.is_playing && probe.app.world.get_non_send::<ScriptHost>().is_none_or(|host| !host.enabled), "Stop left an active Play session")?;
+        require(probe.scene() == author && probe.history() == history && probe.document()? == document
+            && fs::read(&probe.clip)? == clip && fs::read(&scene_path)? == scene, "Stop did not restore the author snapshot, histories, and disk files")?;
+        println!("FaultIsolation restored round={round} pid={pid}");
+    }
+    Ok(())
+}
+
 fn change_kind(probe: &mut Probe, kind: &str) -> Result {
     probe.click(PARAM_PICK)?;
     probe.click(&format!("Anim2dEventParam_{kind}"))?;

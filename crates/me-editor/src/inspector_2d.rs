@@ -151,11 +151,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && let Some(body) = section(tree, state, parent, FOLDS[6], "UI Button", ic::MOUSE_POINTER_2, pk::PINK)
     {
         checkbox_row(tree, body, "UiBtnInteractableToggle", "Interactable", button.interactable);
-        for (id, name, rgba) in [
-            ("OpenColor_BtnNormal", "Normal", button.normal_color), ("OpenColor_BtnHover", "Hovered", button.hovered_color),
-            ("OpenColor_BtnFocus", "Focused", state.canvas_nav.focus_color.filter(|(owner, _)| *owner == entity).map_or(button.focused_color, |(_, color)| color)),
-            ("OpenColor_BtnPress", "Pressed", button.pressed_color), ("OpenColor_BtnDisabled", "Disabled", button.disabled_color),
-        ] { swatch(tree, state, body, id, name, rgba); }
+        let width = crate::insp_widgets::inspector_available_width(tree, parent);
+        let form = &mut crate::inspector_canvas_controls::Form { tree, app, state, e: entity, body, width };
+        if !crate::inspector_canvas_sprite_swap::build(form, crate::inspector_canvas_sprite_swap::Control::Button) {
+            for (id, name, rgba) in [
+                ("OpenColor_BtnNormal", "Normal", button.normal_color), ("OpenColor_BtnHover", "Hovered", button.hovered_color),
+                ("OpenColor_BtnFocus", "Focused", state.canvas_nav.focus_color.filter(|(owner, _)| *owner == entity).map_or(button.focused_color, |(_, color)| color)),
+                ("OpenColor_BtnPress", "Pressed", button.pressed_color), ("OpenColor_BtnDisabled", "Disabled", button.disabled_color),
+            ] { swatch(tree, state, body, id, name, rgba); }
+        }
         let name = crate::inspector_2d_actions::binding_name(&button.on_click);
         picker(tree, state, body, "UiBtnActionPickBtn", "On Click ()", name);
         match &button.on_click {
