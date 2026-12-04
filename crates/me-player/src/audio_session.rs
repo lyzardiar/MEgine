@@ -33,6 +33,16 @@ pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) -> Re
     if let Some(startup) = world.get_resource::<me_scene::SceneStartupSnapshot>().map(|snapshot| snapshot.0) {
         engine_mut(world).reset_mixer_for_scene(Some(startup)).map_err(|error| error.to_string())?;
     }
+    mount_scene(world, project, copy_to)
+}
+
+pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Path>) -> Result<(), String> {
+    let startup = world.get_resource::<me_scene::SceneStartupSnapshot>().map(|snapshot| snapshot.0);
+    reset_for_scene(world, project, startup)?;
+    mount_scene(world, project, copy_to)
+}
+
+fn mount_scene(world: &mut World, project: &Path, copy_to: Option<&Path>) -> Result<(), String> {
     let refs = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, path } => Some((*guid, path.clone())),
         _ => None,
@@ -88,6 +98,11 @@ pub(crate) fn reset_for_scene(world: &mut World, project: &Path, startup: Option
     unmount(world);
     load_project_mixer(world, project)?;
     engine_mut(world).reset_mixer_for_scene(startup).map_err(|error| error.to_string())
+}
+
+pub(crate) fn release_scene(world: &mut World) {
+    me_audio::stop_all_scene_voices(world);
+    unmount(world);
 }
 
 fn unmount(world: &mut World) {

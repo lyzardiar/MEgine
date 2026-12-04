@@ -51,17 +51,21 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
         if args[index] == WORKER {
             return match &args[index + 2..] {
                 [mode] if mode == "f15" => interaction::play_f15_worker(Path::new(dir)),
+                [mode] if mode == "fault-isolation" => interaction::fault_isolation_worker(Path::new(dir)),
                 [mode] if mode == "edit" => interaction::edit_worker(Path::new(dir)),
                 [mode, scene, steps] if mode == "replay" => {
                     let steps: u32 = steps.parse().map_err(|_| "replay requires a u32 fixed-step count")?;
                     replay(Path::new(dir), Path::new(scene), steps)
                 }
                 [mode, scene] if mode == "prepare-g1" => prepare_g1(Path::new(dir), Path::new(scene)),
-                _ => Err("expected worker mode f15, edit, replay <scene> <steps>, or prepare-g1 <scene>".into()),
+                _ => Err("expected worker mode f15, fault-isolation, edit, replay <scene> <steps>, or prepare-g1 <scene>".into()),
             };
         }
         if args.get(index + 2).is_some_and(|arg| arg == "--edit-only") {
             return verify_edit(Path::new(dir));
+        }
+        if args.get(index + 2).is_some_and(|arg| arg == "--fault-only") {
+            return verify_fault_isolation(Path::new(dir));
         }
         verify(Path::new(dir))
     })())
@@ -127,6 +131,31 @@ fn verify_edit(output: &Path) -> Result {
     let scratch = Scratch::new(&output.canonicalize()?, "edit-only")?;
     crate::headless_canvas::copy_fixture(&std::env::current_dir()?.join(PACK), &scratch.path.join(PACK))?;
     interaction::edit_worker(&scratch.path)
+}
+
+fn verify_fault_isolation(output: &Path) -> Result {
+    fs::create_dir_all(output)?;
+    let output = output.canonicalize()?;
+    let scratch = Scratch::new(&output, "fault-isolation")?;
+    crate::headless_canvas::copy_fixture(&std::env::current_dir()?.join(PACK), &scratch.path.join(PACK))?;
+    let trace = run_worker(&scratch.path, &output, "fault-isolation")?;
+    let mut worker = None;
+    for round in 1..=2 {
+        let begin = format!("FaultIsolation begin round={round} pid=");
+        let (_, trace) = trace.split_once(&begin).ok_or("missing round start")?;
+        let (pid, trace) = trace.split_once('\n').ok_or("missing worker PID")?;
+        let pid = pid.trim().parse::<u32>()?;
+        require(worker.replace(pid).is_none_or(|first| first == pid), "rounds ran in different Editor processes")?;
+        let end = format!("FaultIsolation restored round={round} pid={pid}");
+        let (trace, _) = trace.split_once(&end).ok_or("missing author restoration witness")?;
+        let slots: Vec<_> = trace.lines().filter(|line| line.starts_with("AnimEventSlot2D ")).collect();
+        let has = |line: &str, fields: &[&str]| fields.iter().all(|field| line.split_whitespace().any(|word| word == *field));
+        require(slots.len() == 2 && has(slots[0], &["step=15", "status=ROLLBACK", "ops=2"]) && slots[0].contains("Slot0EventBoom")
+            && has(slots[1], &["step=15", "status=COMMIT", "ops=1"]), format!("F15 round {round} slot receipts differ: {slots:?}"))?;
+        require(!trace.lines().any(|line| line.starts_with("AnimEventWarn2D ")), format!("round {round} had an unexpected event warning"))?;
+        println!("FaultIsolation PASS round={round} pid={pid} rollback=1 commit=1 warnings=0 author_restored=true");
+    }
+    Ok(())
 }
 
 fn verify(output: &Path) -> Result {

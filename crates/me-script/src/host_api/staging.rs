@@ -32,6 +32,8 @@ pub(super) struct Snapshot {
     pub(super) names: HashMap<String, Entity>,
     pub(super) input: ScriptInputSample,
     pub(super) entities: HashMap<Entity, EntitySnapshot>,
+    pub(super) scene: Option<crate::ActiveRuntimeScene>,
+    pub(super) scene_error: Option<(String, String)>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
@@ -61,6 +63,10 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
+            snapshot.scene = Some(queue.current.clone());
+            snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
+        }
         let mut ordered_names = HashMap::new();
         for (entity, order) in &query {
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
@@ -107,6 +113,7 @@ pub(super) enum StagedOp {
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
+    RequestSceneSwitch(crate::SceneSwitchTarget),
 }
 
 impl StagedOp {
@@ -116,6 +123,7 @@ impl StagedOp {
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
+            Self::RequestSceneSwitch(_) => None,
         }
     }
 
@@ -123,6 +131,9 @@ impl StagedOp {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(command) => adapter.apply_audio_command(world, command),
+            Self::RequestSceneSwitch(address) => {
+                if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
+            }
             Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
             Self::ImageFill(entity, patch) => {
                 if adapter.apply_image_fill(world, entity, patch) == Some(true) {

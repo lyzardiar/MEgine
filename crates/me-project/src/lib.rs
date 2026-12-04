@@ -12,10 +12,12 @@ mod cache_tests;
 pub mod font_settings;
 mod paths;
 mod publish;
+mod scene_list;
 mod startup;
 
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
+pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
 #[cfg(any(windows, unix))]
 pub use paths::same_directory;
 pub use publish::{StagingDir, atomic_ron, atomic_ron_in, rename_exclusive, unique_id};

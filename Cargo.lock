@@ -2336,6 +2336,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-platform",
+ "me-project",
  "rkyv",
  "ron",
  "rquickjs",
