@@ -372,8 +372,8 @@ pub(crate) fn click(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     state.prefab_asset_focus = true;
     let mut focus = id.to_owned();
     if id == RETURN {
-        if let Some(parent) = state.nested_prefab_asset.session.as_ref().filter(|session| session.project == state.project_root) {
-            crate::control_actions::inspect_asset(state, parent.path.clone());
+        if let Some(path) = state.nested_prefab_asset.session.as_ref().filter(|session| session.project == state.project_root).map(|session| session.path.clone()) {
+            crate::control_actions::inspect_asset(state, path);
             focus = RESCAN.into();
         }
     } else if let Some(root) = id.strip_prefix(LOCATE).and_then(|root| root.parse().ok()) {

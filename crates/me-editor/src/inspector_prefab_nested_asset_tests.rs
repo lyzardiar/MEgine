@@ -27,7 +27,8 @@ fn staged() -> (StagingDir, EditorState, App) {
 
 fn inspect(state: &mut EditorState, path: &str) {
     state.focus_panel = FocusPanel::Project;
-    crate::control_actions::inspect_asset(state, state.project_root.join(path));
+    let path = state.project_root.join(path);
+    crate::control_actions::inspect_asset(state, path);
 }
 
 fn layout(state: &EditorState, app: &App) -> UiTree {
