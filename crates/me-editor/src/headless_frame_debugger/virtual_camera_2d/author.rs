@@ -90,14 +90,16 @@ impl AuthorReplay {
             }
             "legacy" => {
                 let mut scene = format::load_scene_ron(&saved)?;
-                scene.schema_version = 1;
+                // MSCENE52 predates virtual cameras and is still accepted by the RON loader.
+                scene.schema_version = 52;
                 for row in &mut scene.entities { row.virtual_camera_2d = None; row.virtual_camera_rig_2d = None; }
                 let path = output.join("author-legacy.mscene.ron");
                 std::fs::write(&path, ron::to_string(&scene)?)?;
                 let mut world = World::new();
                 let map = format::try_restore_scene_snapshot(&mut world, &format::load_scene_ron(&path)?)?;
                 let base = *map.get(&base).ok_or("legacy scene has no Base")?;
-                extra = json!({"legacy_has_rig": world.get::<VirtualCameraRig2D>(base).is_some(), "legacy_pose": me_scene::virtual_camera_2d::base_view(&world, base, false)});
+                extra = json!({"legacy_source_version": scene.schema_version, "legacy_has_rig": world.get::<VirtualCameraRig2D>(base).is_some(),
+                    "legacy_has_virtual_camera": world.query::<&VirtualCamera2D>().iter(&world).next().is_some(), "legacy_pose": me_scene::virtual_camera_2d::base_view(&world, base, false)});
             }
             "prefab_copy" => extra = remap(document(editor), base, ids)?,
             _ => return Err(format!("unknown Inspector operation {operation}").into()),

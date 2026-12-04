@@ -95,7 +95,7 @@ impl<'a> Replay<'a> {
         let manifest = ProjectManifest { schema_version: SCHEMA_VERSION, name: name.into(),
             engine_version: self.engine.map_or(me_project::ENGINE_VERSION, |install| &install.manifest.engine_version).into(),
             engine_build: self.engine.map(|install| install.manifest.build_id.clone()), template: Some(ProjectTemplate::Canvas2D),
-            startup_scene: "Main.mscene.ron".into(), script_entry: String::new() };
+            startup_scene: "Main.mscene.ron".into(), script_entry: String::new(), scenes: None };
         atomic_ron(&path.join(PROJECT_FILE), &manifest, false)?;
         fs::write(path.join("Main.mscene.ron"), br#"(schema_version: 24, name: "Hub Cache Fixture", entities: [])"#)?;
         let project = Project::open(&path)?;

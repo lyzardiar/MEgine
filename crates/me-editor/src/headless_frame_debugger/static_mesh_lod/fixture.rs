@@ -137,6 +137,6 @@ fn stage_count_scene(project: &Path, fixture: &SceneAsset) -> Result {
     scene.entities.push(local);
     crate::scene_document::save_scene_document(&project.join(COUNT_SOURCE), COUNT_SOURCE, &scene)?;
     let manifest = me_project::ProjectManifest { schema_version: me_project::SCHEMA_VERSION, name: scene.name,
-        engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: COUNT_SOURCE.into(), script_entry: String::new() };
+        engine_version: me_project::ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: COUNT_SOURCE.into(), script_entry: String::new(), scenes: None };
     super::super::write_ron(&project.join(me_project::PROJECT_FILE), &manifest)
 }

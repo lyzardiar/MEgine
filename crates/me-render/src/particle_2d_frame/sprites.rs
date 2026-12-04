@@ -92,7 +92,13 @@ impl<'a> SpriteFrameResolver<'a> {
 pub fn preflight_particle_sprites<'a>(renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
     emitters: impl IntoIterator<Item = (Entity, &'a ParticleSystem2D)>,
 ) -> Result<(), ParticleSpriteError> {
-    let mut resolver = SpriteFrameResolver::new(renderer, assets, project, ParticleSpritePolicy::Player);
+    warm_particle_sprites(renderer, assets, project, emitters, ParticleSpritePolicy::Player)
+}
+
+pub fn warm_particle_sprites<'a>(renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path,
+    emitters: impl IntoIterator<Item = (Entity, &'a ParticleSystem2D)>, policy: ParticleSpritePolicy,
+) -> Result<(), ParticleSpriteError> {
+    let mut resolver = SpriteFrameResolver::new(renderer, assets, project, policy);
     for (entity, emitter) in emitters {
         if emitter.validate().is_err() { continue; }
         match ParticleSprites::from(emitter) {

@@ -1,0 +1,17 @@
+(schema_version: 1, max_page_size: 256, padding_px: 2, entries: [
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 1),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 2),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 3),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 4),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 5),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 6),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 7),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 8),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 9),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 10),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 11),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 12),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 13),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 14),
+    Sprite(guid: ((178, 41, 95, 22, 90, 203, 79, 213, 150, 64, 81, 212, 23, 159, 83, 70)), path: "assets/canvas-sprite-swap/states.png", slice_id: 15),
+])

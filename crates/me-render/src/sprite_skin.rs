@@ -75,6 +75,15 @@ impl SpriteRigAssets2D {
         world.resource::<Self>().preflight()
     }
 
+    pub fn install_prepared(mut self, world: &mut World, stable_id: impl Fn(&World, Entity) -> Option<u64>) {
+        let mut bindings = world.query::<SkinBindings>();
+        self.stable_ids = bindings.iter(world).filter_map(|(entity, ..)| stable_id(world, entity).map(|id| (entity, id))).collect();
+        self.active.clear();
+        self.diagnostics.clear();
+        self.update_diagnostics(bindings.iter(world), false);
+        world.insert_resource(self);
+    }
+
     fn sync_world(world: &mut World, project: &Path, stable_id: impl Fn(&World, Entity) -> Option<u64>, log_rig_faults: bool) {
         let mut bindings = world.query::<SkinBindings>();
         let mut assets = world.remove_resource::<Self>().unwrap_or_default();

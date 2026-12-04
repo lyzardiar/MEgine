@@ -142,7 +142,11 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-sprite-swap") {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-sprite-swap requires --nographics");
         let paths = args.get(index + 1..index + 5).expect("SpriteSwap replay requires project, scene, replay and output paths");
-        standard_controls::sprite_swap_with_worker(paths).expect("Canvas SpriteSwap Editor replay");
+        let size = args.iter().position(|arg| arg == "--canvas-sprite-swap-size").map_or([320, 180], |pos| {
+            let dimensions = args.get(pos + 1..pos + 3).expect("SpriteSwap replay size requires width and height");
+            [dimensions[0].parse().expect("SpriteSwap replay width"), dimensions[1].parse().expect("SpriteSwap replay height")]
+        });
+        standard_controls::sprite_swap_with_worker(paths, size).expect("Canvas SpriteSwap Editor replay");
         return true;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-standard-controls") {
