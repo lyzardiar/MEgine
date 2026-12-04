@@ -15,7 +15,9 @@
 | `git diff --cached --check` | 暂存差异检查通过 | 0 |
 | 提交钩子 `python scripts/check-arch.py` | 初次发现 `controls.rs` 超 1000 行。将推子输入移到混音输入模块后重检通过 | 0 |
 | `git grep -n 'pub fn transition_to_snapshot' 2791561 -- crates/me-audio/src` 和 `git grep -n 'pub output_group:' 2791561 -- crates/me-audio/src crates/me-scene/src` | 当前任务基线缺少需要的运行时方法和场景字段。接口来自上游候选 `4562b3939598d9511cf8752dc16fc68b35a4c6cc` | 两项均 1 |
-| `cargo check -p me-editor --message-format=short` | 已提交受管队列，交付时尚无编译回执 | 待回执 |
+| `cargo check -p me-editor --message-format=short` | 受管检查在 `windows-link v0.2.1` 写入共享 `target/debug/build/windows-link/.../out/*.d` 时失败，Windows 返回路径不存在（os error 3）。尚未检查到 `me-editor` | 1 |
+
+实现提交为 `b8e2bcd`，已推送至 `origin/agentcrew/task_cb208f35`。静态证据不包含采样或功能通过结论。
 
 ## 待批次验证与已知限制
 
