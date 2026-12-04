@@ -95,6 +95,16 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 7] = [
+    ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
+    ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
+    ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
+    ("SettingsCat_Input", ic::GAMEPAD_2, "Input Actions", SettingsCategory::InputActions),
+    ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
+    ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
+    ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
+];
+
 fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
     let split = tree.spawn(
         "SettingsSplit",
@@ -107,15 +117,9 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(nav_w), height: Some(h), gap: 3.0, pad: Some([8.0, 10.0, 8.0, 10.0]), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
     );
-    for (id, glyph, lbl, cat) in [
-        ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
-        ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
-        ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
-        ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
-        ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
-        ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
-    ] {
+    for (index, (id, glyph, lbl, cat)) in SETTINGS_NAV.into_iter().enumerate() {
         let active = state.settings_category == cat;
+        let focused = state.settings_category == SettingsCategory::InputActions && state.input_actions.settings_nav == Some(index);
         let b = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -125,8 +129,8 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
                 gap: 8.0,
                 pad: Some([10.0, 0.0, 8.0, 0.0]),
                 corner_radius: 5.0,
-                border_width: if active { 1.0 } else { 0.0 },
-                border_color: pk::SEL_BORDER,
+                border_width: if active || focused { 1.0 } else { 0.0 },
+                border_color: if focused { pk::PINK } else { pk::SEL_BORDER },
                 fill_color: if active { pk::SEL } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
@@ -160,6 +164,11 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
+        SettingsCategory::InputActions => {
+            use crate::state::input_actions_editor::{Surface, build};
+            let body = build(tree, app, state, Surface::Settings, (mw - nav_w - 37.0).max(144.0), (h - 28.0).max(0.0));
+            tree.add_child(pane, body);
+        }
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
         SettingsCategory::QualityUrp => {
             crate::urp_settings::build_urp_project_settings(tree, pane, app, state);

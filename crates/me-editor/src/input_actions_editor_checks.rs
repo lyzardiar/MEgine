@@ -1,0 +1,289 @@
+use std::{fs, path::{Path, PathBuf}};
+
+use me_platform::{KeyCode as Key, MouseButton as Mouse, action_model::{InputActionAsset, InputBinding, InputTrigger}};
+use me_scene::transaction::TransactionLog;
+use me_ui::{UiRect, UiTree, WidgetKind};
+use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
+
+use super::*;
+use crate::{control_actions::handle_unity_command, controls::EditorInputController, workspace::{find_rect, layout_published_workspace}};
+
+struct Editor {
+    app: App,
+    state: EditorState,
+    input: EditorInputController,
+    path: PathBuf,
+}
+
+type Check<T = ()> = Result<T, String>;
+
+impl Editor {
+    fn new(project: &Path) -> Check<Self> {
+        let assets = project.join("assets");
+        fs::create_dir_all(&assets).map_err(|err| err.to_string())?;
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::for_project(project.to_path_buf(), assets);
+        state.new_2d_scene(&mut app);
+        Ok(Self { app, state, input: EditorInputController::default(), path: project.join(INPUT_ACTIONS_PATH) })
+    }
+
+    fn tree(&mut self) -> UiTree { layout_published_workspace(&mut self.app, &self.state, 1600.0, 1050.0) }
+
+    fn narrow(&mut self) -> UiTree {
+        let mut tree = UiTree::new();
+        let root = crate::dock_host::build_panel_content(&mut tree, &mut self.app, &self.state, ID, 200.0, 840.0);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 840.0);
+        tree
+    }
+
+    fn command(&mut self, id: &str) -> Check {
+        require(handle_unity_command(id, &mut self.state, &mut self.app, None), format!("unhandled command {id}"))
+    }
+
+    fn click(&mut self, tree: &UiTree, id: &str) -> Check {
+        let rect = find_rect(tree, id).ok_or_else(|| format!("{id} missing"))?;
+        let point = center(rect);
+        require(hover_name(tree, point[0], point[1]) == id, format!("{id} center is not hit-testable"))?;
+        self.pointer(tree, point, MouseButton::Left);
+        Ok(())
+    }
+
+    fn pointer(&mut self, tree: &UiTree, [x, y]: [f32; 2], button: MouseButton) {
+        self.input.handle_cursor_moved(x, y, Some(tree), &mut self.state, &mut self.app);
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            self.input.handle_mouse_button(button, edge, tree, &mut self.state, &mut self.app, None);
+        }
+    }
+
+    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        self.input.modifiers = modifiers;
+        for pressed in [true, false] {
+            self.input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut self.state, &mut self.app, None);
+        }
+        self.input.modifiers = ModifiersState::empty();
+    }
+
+    fn insert(&mut self, value: &str) {
+        self.input.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(value) }, &mut self.state, &mut self.app, None);
+    }
+
+    fn overwrite(&mut self, n: usize, value: &str) {
+        for _ in 0..n { self.key(KeyCode::Backspace, ModifiersState::empty()); }
+        self.insert(value);
+    }
+
+    fn scene(&self) -> (bool, usize, usize) {
+        let history = self.app.world.resource::<TransactionLog>();
+        (self.state.scene_dirty, history.undo_len(), history.redo_len())
+    }
+
+    fn asset(&self) -> Check<InputActionAsset> { InputActionAsset::load(&self.path).map_err(|err| err.to_string()) }
+}
+
+fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
+
+fn require(ok: bool, message: impl Into<String>) -> Check {
+    if ok { Ok(()) } else { Err(message.into()) }
+}
+
+fn host(tree: &UiTree, surface: Surface) -> Check {
+    require(find_rect(tree, surface.node()).is_some(), format!("{surface:?} host missing"))
+}
+
+fn field<'a>(tree: &'a UiTree, id: &str) -> Check<(&'a str, [f32; 4])> {
+    tree.iter().find_map(|(_, n)| match &n.kind {
+        WidgetKind::TextInput { value, .. } if n.name == id => Some((value.as_str(), n.style.border_color)),
+        _ => None,
+    }).ok_or_else(|| format!("missing field {id}"))
+}
+
+fn button_label<'a>(tree: &'a UiTree, name: &str) -> Check<&'a str> {
+    let label = format!("{name}::lbl");
+    tree.iter().find_map(|(_, n)| match &n.kind {
+        WidgetKind::Label { text, .. } if n.name == label => Some(text.as_str()),
+        _ => None,
+    }).ok_or_else(|| format!("{name} label missing"))
+}
+
+fn option_id(tree: &UiTree, label: &str) -> Check<String> {
+    tree.iter().find_map(|(_, n)| match &n.kind {
+        WidgetKind::Label { text, .. } if text == label => n.parent.and_then(|id| tree.get(id)).map(|button| button.name.clone()),
+        _ => None,
+    }).ok_or_else(|| format!("missing picker option {label}"))
+}
+
+/// Reusable by the single Editor --verify-input-actions runner. Pass a fresh project directory.
+pub(crate) fn iab_01(project: &Path) -> Check<String> {
+    let mut editor = Editor::new(project)?;
+    editor.command("CreateEmptyBtn")?;
+    editor.state.scene_dirty = false;
+    let scene = editor.scene();
+    require(scene.1 > 0, "the scene undo sentinel was not created")?;
+
+    editor.command("OpenProjectSettingsBtn")?;
+    let tree = editor.tree();
+    editor.click(&tree, "SettingsCat_Input")?;
+    let tree = editor.tree();
+    host(&tree, Surface::Settings)?;
+    require(find_rect(&tree, "InputLegacyBanner").is_some() && !project.join("ProjectSettings").exists(), "legacy preview must be read-only")?;
+    for _ in 0..4 { editor.key(KeyCode::Tab, ModifiersState::empty()); }
+    require(editor.state.input_actions.panel.borrow().focus_id() == Some("Btn_CreateInputActions"), "SettingsNav did not advance to Create")?;
+    editor.key(KeyCode::Tab, ModifiersState::SHIFT);
+    require(editor.state.input_actions.settings_nav == Some(SETTINGS_NAV.len() - 1), "Shift+Tab did not return to SettingsNav")?;
+    editor.key(KeyCode::Tab, ModifiersState::empty());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    let baseline = fs::read(&editor.path).map_err(|err| err.to_string())?;
+    require(editor.asset()?.maps.iter().map(|map| map.actions.len()).eq([10, 2]), "Create must persist 12 built-in actions")?;
+    require(editor.scene() == scene, "Create changed scene history or dirty flag")?;
+    editor.command("CloseModalBtn")?;
+
+    editor.command("Win_InputActions")?;
+    let tree = editor.tree();
+    host(&tree, Surface::Dock)?;
+    select_map(&mut editor, tree, 1, false)?;
+    let tree = editor.tree();
+    editor.click(&tree, "Btn_InputAddAction_1")?;
+    let tree = editor.tree();
+    let id = "Inp_ActionName_1_2";
+    let initial = field(&tree, id)?.0.chars().count();
+    editor.overwrite(initial, "Jump/2");
+    let tree = editor.tree();
+    require(field(&tree, id)? == ("Jump/2", pk::ERR), "invalid action name must be outlined")?;
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    require(fs::read(&editor.path).map_err(|err| err.to_string())? == baseline, "invalid save changed the project file")?;
+    editor.overwrite("Jump/2".len(), "Dash");
+    let tree = editor.tree();
+    editor.click(&tree, PROJECT_ROW)?;
+    let tree = editor.tree();
+    host(&tree, Surface::Inspector)?;
+    require(field(&tree, id)?.0 == "Dash", "Inspector did not inherit the unsaved Dock draft")?;
+    editor.state.open_project_assets_dir(project.to_owned());
+    require(!editor.state.asset_index.iter().any(|entry| entry.path == editor.path), "configuration appeared in the asset index")?;
+
+    let tree = editor.tree();
+    editor.click(&tree, PROJECT_ROW)?;
+    let tree = editor.tree();
+    editor.click(&tree, "Btn_BindSlot_1_2_0")?;
+    editor.key(KeyCode::ShiftLeft, ModifiersState::SHIFT);
+    let tree = editor.tree();
+    editor.click(&tree, "Btn_SlotDropdown_1_2_1")?;
+    let tree = editor.tree();
+    let option = option_id(&tree, "Mouse Right")?;
+    editor.click(&tree, &option)?;
+    editor.command("OpenProjectSettingsBtn")?;
+    let tree = editor.tree();
+    host(&tree, Surface::Settings)?;
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
+    let tree = editor.tree();
+    require(button_label(&tree, "Btn_BindSlot_1_2_1")?.contains("Unbound"), "undo did not clear Mouse Right in the Settings draft")?;
+    editor.key(KeyCode::KeyY, ModifiersState::CONTROL);
+    let tree = editor.tree();
+    require(button_label(&tree, "Btn_BindSlot_1_2_1")? == "Mouse Right", "redo did not restore Mouse Right in the Settings draft")?;
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+
+    let asset = editor.asset()?;
+    let bindings = asset.action("UI/Dash").ok_or("saved Dash missing")?.bindings;
+    require(bindings == [
+        InputBinding::new(InputTrigger::Key(Key::ShiftLeft)), InputBinding::new(InputTrigger::Mouse(Mouse::Right)),
+    ], format!("unexpected saved slots: {bindings:?}"))?;
+    require(!editor.path.with_extension("ron.meta").exists() && editor.scene() == scene, "sidecar, scene dirty or scene history changed")?;
+    Ok("IAB-01 PASS three hosts, SettingsNav, legacy/Create, invalid name, ShiftLeft/Mouse Right, local undo/redo/save, scene and sidecar isolation".into())
+}
+
+fn select_map(editor: &mut Editor, mut tree: UiTree, map: usize, narrow: bool) -> Check {
+    if find_rect(&tree, "Btn_InputMapDropdown").is_some() {
+        editor.click(&tree, "Btn_InputMapDropdown")?;
+        tree = if narrow { editor.narrow() } else { editor.tree() };
+    }
+    editor.click(&tree, &format!("MapRow_{map}"))
+}
+
+/// Reusable by the shared runner. Exercises the real native keyboard route at 200 logical pixels.
+pub(crate) fn iab_12(project: &Path) -> Check<String> {
+    let mut editor = Editor::new(project)?;
+    editor.command("Win_InputActions")?;
+    let tree = editor.narrow();
+    editor.click(&tree, "Btn_CreateInputActions")?;
+    let tree = editor.narrow();
+    select_map(&mut editor, tree, 1, true)?;
+    let id = "Btn_BindSlot_1_0_0";
+    let code = ModifiersState::empty();
+    for activation in [KeyCode::Enter, KeyCode::Space] {
+        let tree = editor.narrow();
+        let rect = find_rect(&tree, id).ok_or("primary capture button missing at 200px")?;
+        require((rect.width - 122.0).abs() < 0.01 && rect.x >= 0.0 && rect.x + rect.width <= 200.01, format!("invalid capture button rect: {rect:?}"))?;
+        let mut found = false;
+        for _ in 0..48 {
+            editor.key(KeyCode::Tab, code);
+            if editor.state.input_actions.panel.borrow().focus_id() == Some(id) { found = true; break; }
+        }
+        require(found, "Tab never reached the primary capture button")?;
+        editor.key(activation, code);
+        require(editor.state.input_actions.panel.borrow().is_listening(), format!("{activation:?} self-recorded"))?;
+        editor.key(KeyCode::KeyJ, code);
+        require(!editor.state.input_actions.panel.borrow().is_listening(), "J did not finish capture")?;
+        editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        require(editor.asset()?.action("UI/Pause").is_some_and(|action| action.bindings[0] == InputBinding::new(InputTrigger::Key(Key::J))), "J was not saved")?;
+    }
+    let tree = editor.narrow();
+    editor.click(&tree, id)?;
+    editor.key(KeyCode::KeyI, code);
+    let tree = editor.narrow();
+    let card = find_rect(&tree, "InputConflictCard").ok_or("same-map conflict card missing at 200px")?;
+    require(card.x >= 0.0 && card.x + card.width <= 200.01, "conflict card crossed its 200px parent")?;
+    assert_hit_geometry(&tree)?;
+    editor.key(KeyCode::Escape, code);
+    require(editor.state.input_actions.panel.borrow().focus_id() == Some(id), "Escape did not restore conflict slot focus")?;
+
+    let mut bindings = me_platform::action_model::ActionBindings::new(editor.asset()?).map_err(|err| err.to_string())?;
+    bindings.bind_action("UI/Pause", 0, InputBinding::new(InputTrigger::Key(Key::F8)), me_platform::action_model::ConflictPolicy::Reject).map_err(|err| err.to_string())?;
+    editor.state.input_actions.panel.borrow_mut().set_runtime(Some(&bindings), true);
+    let tree = editor.narrow();
+    let mark = tree.iter().find_map(|(_, n)| (n.name == format!("{id}::ovr_bar")).then_some(n)).ok_or("override stripe missing")?;
+    require(mark.computed_rect.width <= 4.0 && mark.style.corner_radius == 0.0, "override stripe must have square corners")?;
+    assert_hit_geometry(&tree)?;
+    Ok("IAB-12 PASS 200px/122px capture geometry, hit centers, conflict card, override stripe, Enter/Space edges swallowed, following J saved".into())
+}
+
+fn assert_hit_geometry(tree: &UiTree) -> Check {
+    let mut buttons = Vec::<(&str, UiRect)>::new();
+    for (_, node) in tree.iter() {
+        let rect = node.computed_rect;
+        let [x, y] = center(rect);
+        if !matches!(node.kind, WidgetKind::Button { .. }) || node.style.hit_test_transparent { continue; }
+        let parent = node.parent.and_then(|id| tree.get(id)).ok_or_else(|| format!("missing parent for {}", node.name))?.computed_rect;
+        require(rect.x >= parent.x - 0.01 && rect.x + rect.width <= parent.x + parent.width + 0.01 && rect.x + rect.width <= 200.01, format!("{} overflows parent", node.name))?;
+        require(hover_name(tree, x, y) == node.name, format!("{} center is obscured", node.name))?;
+        for &(name, other) in &buttons {
+            let overlap_x = (rect.x + rect.width).min(other.x + other.width) - rect.x.max(other.x);
+            let overlap_y = (rect.y + rect.height).min(other.y + other.height) - rect.y.max(other.y);
+            require(overlap_x <= 0.01 || overlap_y <= 0.01, format!("{} overlaps {name}", node.name))?;
+        }
+        buttons.push((&node.name, rect));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(name: &str, check: impl FnOnce(&Path) -> Check<String>) {
+        let evidence_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_1dc5b1e7");
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let project = evidence_dir.join(format!("{name}-{stamp}"));
+        fs::create_dir_all(&project).expect("create IAB fixture path");
+        let report = check(&project);
+        let evidence = match &report { Ok(line) => line.clone(), Err(error) => format!("{name} FAIL {error}") };
+        fs::write(evidence_dir.join(format!("{name}.txt")), format!("{evidence}\nfixture={}\n", project.display())).expect("write IAB evidence");
+        println!("{evidence}");
+        report.expect("IAB check");
+    }
+
+    #[test]
+    fn iab_01_three_editor_entries() { run("iab_01", iab_01); }
+
+    #[test]
+    fn iab_12_keyboard_activation_edges() { run("iab_12", iab_12); }
+}

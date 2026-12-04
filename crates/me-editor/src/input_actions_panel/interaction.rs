@@ -84,13 +84,23 @@ impl InputActionsPanelState {
         self.request_close();
     }
 
-    fn tab(&mut self, backward: bool) {
+    pub(crate) fn settings_tab(&mut self, backward: bool) -> bool {
+        self.navigate_tab(backward, self.layer() != Layer::Main)
+    }
+
+    pub(crate) fn clear_settings_focus(&mut self) { self.set_focus(None); }
+
+    fn tab(&mut self, backward: bool) { self.navigate_tab(backward, true); }
+
+    fn navigate_tab(&mut self, backward: bool, wrap: bool) -> bool {
         let layer = self.layer();
         let mut entries: Vec<_> = self.controls.iter().filter(|entry| entry.layer == layer).collect();
         if backward { entries.reverse(); }
-        if entries.is_empty() { return; }
-        let next = entries.iter().position(|entry| Some(entry.name.as_str()) == self.focus_id()).map_or(0, |i| (i + 1) % entries.len());
-        let entry = entries[next];
+        let next = entries.iter().position(|entry| Some(entry.name.as_str()) == self.focus_id()).map_or(0, |i| i + 1);
+        let Some(entry) = entries.get(next).or_else(|| wrap.then(|| entries.first()).flatten()) else {
+            self.set_focus(None);
+            return wrap;
+        };
         let (name, row, control) = (entry.name.clone(), entry.row, entry.control.clone());
         self.set_focus(Some(name));
         self.reveal_row = row;
@@ -99,6 +109,7 @@ impl InputActionsPanelState {
             let index = picker::options(&picker.query).iter().position(|item| item.trigger == trigger).unwrap_or_default();
             if index < picker.scroll { picker.scroll = index; }
         }
+        true
     }
 
     pub(super) fn activate_id(&mut self, id: &str, activation: Option<InputTrigger>) -> bool {

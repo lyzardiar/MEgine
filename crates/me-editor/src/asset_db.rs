@@ -166,13 +166,14 @@ impl EditorState {
         }
     }
 
-    fn read_dir_entries(dir: &Path) -> Vec<DiskAssetEntry> {
+    fn read_dir_entries(&self, dir: &Path) -> Vec<DiskAssetEntry> {
+        let config = self.project_root.join(me_platform::action_model::INPUT_ACTIONS_PATH);
         let mut out = Vec::new();
         let Ok(rd) = std::fs::read_dir(dir) else { return out };
         for entry in rd.flatten() {
             let p = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            if !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
+            if p == config || !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
                 continue;
             }
             let is_dir = p.is_dir();
@@ -187,7 +188,7 @@ impl EditorState {
         if let Some(v) = self.dir_cache.get(dir) {
             return v.clone();
         }
-        let v = Self::read_dir_entries(dir);
+        let v = self.read_dir_entries(dir);
         self.dir_cache.insert(dir.to_path_buf(), v.clone());
         v
     }
@@ -202,7 +203,7 @@ impl EditorState {
         let mut stack = vec![self.assets_root.clone()];
         while let Some(d) = stack.pop() {
             let mut kids = Vec::new();
-            for e in Self::read_dir_entries(&d) {
+            for e in self.read_dir_entries(&d) {
                 if e.is_dir {
                     stack.push(e.path.clone());
                 }
