@@ -53,6 +53,51 @@ fn write_scene(root: &Path, path: &str, scene: &SceneAsset) -> AssetGuid {
 }
 
 #[test]
+fn canvas_sprite_swap_cook_includes_dormant_source_slices() {
+    use me_scene::{CanvasSpriteRef, SelectableTransition, UiButton};
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_3036e1d3");
+    fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let project = temp.path().join("project");
+    let output = temp.path().join("package");
+    let button = write_sprite(&project, COIN);
+    let off = write_sprite(&project, OLD_COIN);
+    let on = write_sprite(&project, BADGE);
+    let mut scene = document(1, "InactiveControl", Vec::new());
+    let row = &mut scene.entities[0];
+    row.ui_text = None;
+    row.ui_button = Some(UiButton::default());
+    let control = row.ui_button.as_mut().unwrap();
+    assert_eq!(control.transition, SelectableTransition::ColorTint);
+    control.sprites.pressed = Some(CanvasSpriteRef { guid: Some(button.guid), path: OLD_COIN.into(), slice_id: button.slice_id });
+    let toggle = row.ui_toggle.insert(Default::default());
+    toggle.transition = SelectableTransition::SpriteSwap;
+    toggle.sprites.disabled = Some(CanvasSpriteRef { guid: None, path: OLD_COIN.into(), slice_id: off.slice_id });
+    toggle.on_sprites.focused = Some(CanvasSpriteRef { guid: Some(on.guid), path: String::new(), slice_id: on.slice_id });
+    toggle.on_sprites.pressed = Some(CanvasSpriteRef { guid: Some(on.guid), path: BADGE.into(), slice_id: 999 });
+    write_scene(&project, SCENE, &scene);
+    fs::write(project.join(me_project::PROJECT_FILE), format!(r#"(name: "SpriteSwap", engine_version: "2.0.0-alpha.0", startup_scene: {SCENE:?})"#)).unwrap();
+
+    let atlas = SpriteAtlas { entries: [button, off, on].into_iter().zip([COIN, OLD_COIN, BADGE]).map(|(key, path)| SpriteAtlasEntry::Sprite {
+        guid: key.guid, path: path.into(), slice_id: key.slice_id,
+    }).collect(), ..Default::default() };
+    atlas.write(&project.join(ATLAS)).unwrap();
+    AssetMeta::for_path(ATLAS, ImporterKind::SpriteAtlas).write(&project.join(ATLAS)).unwrap();
+    let scenes = PackageScenes::read(&project, true).unwrap();
+    let (summary, payload) = SpritePayload::cook_for_windows(&project, &scenes).unwrap();
+    assert_eq!(payload.authored.keys, [button, off, on].into_iter().collect());
+    payload.stage(&project, &output, &summary).unwrap();
+    let index = SpriteAssetIndex::scan(&output).unwrap();
+    let catalog = SpriteAtlasCatalog::open(&output, &index).unwrap();
+    for key in [button, off, on] {
+        let (manifest, entry) = catalog.lookup(key).unwrap();
+        assert_eq!(entry.source_size_px, [2, 2]);
+        assert!(catalog.load_page(manifest, entry.page_index).is_ok());
+        assert!(index.resolve(Some(key.guid), "").is_ok());
+    }
+}
+
+#[test]
 fn canvas_inline_sprite_cook_stages_atlas_metadata_and_source_closure() {
     let temp = stage();
     let project = temp.path().join("project");

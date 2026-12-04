@@ -102,6 +102,7 @@ impl Presentation {
         }
         CanvasInlineSpriteAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
         CanvasMaskAssets::sync(&mut app.world, &mut renderer, &mut assets, project);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, &mut renderer, &mut assets, project, None);
         particles::preflight(app, &mut renderer, &mut assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(&mut renderer, assets, normal_keys); }
         if !app.world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(&mut app.world, animations); }
@@ -216,9 +217,11 @@ impl Presentation {
     }
 
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
-        // Inline republishing changes paint only. The return value requests a mask layout rebuild.
+        // Inline and state Sprites change paint only. The return value requests a mask layout rebuild.
         CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
-        CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project)
+        let masks_changed = CanvasMaskAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
+        masks_changed
     }
 
     pub(crate) fn tilemap_chunk_stats(&self) -> &[TilemapChunkStats] { self.renderer.tilemap_chunk_stats() }

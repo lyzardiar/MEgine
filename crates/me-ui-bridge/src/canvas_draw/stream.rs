@@ -99,6 +99,10 @@ impl CanvasRuntime {
                         continue;
                     };
                     append_effect(out, image_effect, &paint, parent_depth);
+                    let replacement = commands.iter().copied().filter(|command| command.is_image_source() && !command.mask_source);
+                    self.emit_quads(world, replacement, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                        paint.draw(command, quad, parent_depth, out);
+                    });
                     out.push(push);
                     pops.push(Some(pop));
                 } else {
@@ -106,7 +110,7 @@ impl CanvasRuntime {
                 }
                 let depth = node.stencil_depth;
                 if let Some(scrollbar) = scrollbar { scrollbar.append(node, &paint, gpu, atlas, engine, &mut glyphs, out); }
-                let commands = commands.iter().copied().filter(|command| !command.mask_source);
+                let commands = commands.iter().copied().filter(|command| !command.mask_source && !(mask.is_some() && command.is_image_source()));
                 self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }
                     paint.draw(command, quad, depth, out);

@@ -25,7 +25,7 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
     references.extend(animation_refs.iter().cloned());
     references.retain(|reference| !reference.is_empty());
-    if references.is_empty() { return Ok(SpriteSamples::default()); }
+    if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(SpriteSamples::default()); }
 
     let textures = paths.iter().filter_map(|path| {
         let sidecar = format!("{path}.meta");
@@ -44,6 +44,11 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
         renderer.bind_sprite_asset(sprite);
         samples.0.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, sprite.texture);
     }
+    me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync_with(world, |reference| {
+        let sprite = assets.resolve(renderer, reference)?;
+        renderer.bind_sprite_asset(sprite);
+        Ok(sprite)
+    });
     Ok(samples)
 }
 

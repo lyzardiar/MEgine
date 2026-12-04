@@ -12,6 +12,8 @@ mod canvas_group;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_sprite_swap;
+pub use canvas_sprite_swap::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
 mod canvas_navigation;
 mod control_bindings;
 #[cfg(test)]

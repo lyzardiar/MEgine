@@ -114,6 +114,7 @@ impl From<ButtonV13> for UiButton {
         Self {
             interactable: button.interactable, normal_color: button.normal_color, hovered_color: button.hovered_color,
             focused_color: button.focused_color, pressed_color: button.pressed_color, disabled_color: button.disabled_color, on_click,
+            ..Self::default()
         }
     }
 }
