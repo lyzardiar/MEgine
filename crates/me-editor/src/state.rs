@@ -63,7 +63,11 @@ pub struct DockDragPreview {
 #[path = "editor_audio.rs"]
 pub(crate) mod audio;
 
+#[path = "input_actions_editor.rs"]
+pub(crate) mod input_actions_editor;
+
 pub struct EditorState {
+    pub(crate) input_actions: input_actions_editor::EditorInputActions,
     pub(crate) audio: audio::input::AudioEditorState,
     pub(crate) font_import: crate::font_importer::FontImporter,
     pub(crate) font_settings: crate::font_settings_ui::Settings,
@@ -517,6 +521,7 @@ impl EditorState {
             hier_drag_entity: None,
             hier_drop_target: None,
             visible_hier_order: RefCell::new(Vec::new()),
+            input_actions: input_actions_editor::EditorInputActions::new(&root),
             project_root: root,
             current_dir: assets_root.clone(),
             assets_root,
@@ -631,6 +636,7 @@ impl EditorState {
             FocusPanel::Timeline => ("timeline", "Timeline"),
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::InputActions => (input_actions_editor::ID, input_actions_editor::TITLE),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };
         self.dock.toggle_maximize(DockTab::new(id, title, id != "scene_view"));

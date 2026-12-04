@@ -137,6 +137,7 @@ pub fn handle_unity_command(
     if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     if !state.is_playing && name.starts_with("Load") && audio::importer::guard(state, audio::importer::Deferred::Command(name.into())) { return true; }
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
+    if crate::state::input_actions_editor::command(name, state, app) { return true; }
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
     if crate::inspector_particle_3d::handle(name, state, app) { return true; }
@@ -505,6 +506,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             "project" => "Project",
             "console" => "Console",
             "inspector" => "Inspector",
+            crate::state::input_actions_editor::ID => crate::state::input_actions_editor::TITLE,
             "lighting" => "Lighting",
             "profiler" => "Profiler",
             "timeline" => "Timeline",

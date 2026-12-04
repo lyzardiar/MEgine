@@ -279,6 +279,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "animator" => FocusPanel::Animator,
         "frame_debugger" => FocusPanel::FrameDebugger,
         crate::tile_palette::ID => FocusPanel::TilePalette,
+        crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,
     };
 }
@@ -407,6 +408,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
+    if tree.is_some_and(|tree| crate::state::input_actions_editor::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_anim2d::blend::picker_wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_stack_2d::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_font_ui::wheel(tree, state, app, cursor_px, lines)) { return; }

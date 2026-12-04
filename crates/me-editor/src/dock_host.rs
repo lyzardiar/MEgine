@@ -32,6 +32,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
     match id {
         "scene_view" => (ic::GLOBE, pk::PINK),
         "game_view" => (ic::GAMEPAD_2, pk::OK),
+        crate::state::input_actions_editor::ID => (ic::GAMEPAD_2, pk::OK),
         "hierarchy" => (ic::LIST, pk::HI),
         "project" => (ic::FOLDER, pk::IC_FOLDER),
         "console" => (ic::TERMINAL, pk::INFO),
@@ -452,6 +453,7 @@ pub fn build_panel_content(
         "timeline" => build_timeline_body(tree, app, state, w, h),
         "animator" => build_animator_body(tree, app, state, w, h),
         "inspector" => build_inspector(tree, app, state, w, h),
+        crate::state::input_actions_editor::ID => crate::state::input_actions_editor::build(tree, app, state, crate::state::input_actions_editor::Surface::Dock, w, h),
         "sprite_editor" => crate::sprite_importer::build_editor(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),
         "copilot" => build_chat_panel(tree, state, w, h),

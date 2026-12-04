@@ -356,6 +356,7 @@ pub enum FocusPanel {
     Animator,
     FrameDebugger,
     TilePalette,
+    InputActions,
 }
 
 #[path = "frame_debugger_actions.rs"]
