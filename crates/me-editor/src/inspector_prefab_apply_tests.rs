@@ -56,6 +56,151 @@ fn narrow_actions(tree: &UiTree, controls: &[&str]) {
     }
 }
 
+const NESTED_PARENT: &str = "Prefabs/P.prefab.ron";
+const NESTED_CHILD: &str = "Prefabs/C.prefab.ron";
+const NESTED_SCENE: &str = "scenes/TwoInstances.mscene.ron";
+const NESTED_COLOR: &str = "ui_image.color";
+const YELLOW: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+
+fn nested_inspector() -> Inspector {
+    let project = super::Project::stage_fixture("assets/prefab-nested-instances", &[NESTED_PARENT, NESTED_CHILD, NESTED_SCENE]);
+    let mut editor = Inspector::open(project, NESTED_SCENE);
+    let child = editor.project.asset(NESTED_CHILD);
+    let source = fs::read_to_string(&child).unwrap();
+    assert!(source.contains("color: (1.0, 0.0, 0.0, 1.0)"));
+    fs::write(&child, source.replace("color: (1.0, 0.0, 0.0, 1.0)", "color: (0.0, 0.0, 1.0, 1.0)")).unwrap();
+    prefab_ops::rescan_sources(&mut editor.state, &mut editor.app);
+    editor.select(221);
+    if find_rect(&editor.tree(WIDTH), "OpenColor_UiImage").is_none() { nested_click(&mut editor, "Fold_UiImage"); }
+    editor
+}
+
+fn nested_click(editor: &mut Inspector, id: &str) {
+    crate::inspector_panel::prefab::focus(&mut editor.state, id.into());
+    click(editor, id);
+}
+
+fn nested_colors(editor: &Inspector) -> [[f32; 4]; 4] {
+    [121, 131, 221, 231].map(|id| editor.app.world.get::<me_scene::UiImage>(editor.entity(id)).unwrap().color)
+}
+
+#[test]
+fn prefab_nested_scene_revert_and_rescan_at_200px() {
+    let mut editor = nested_inspector();
+    let unchanged = [GREEN, BLUE, YELLOW, BLUE];
+    let reverted = [GREEN, BLUE, GREEN, BLUE];
+    let scene_ids = [121, 131, 221, 231].map(|id| editor.entity(id));
+    let tree = editor.tree(WIDTH);
+    assert!(text(&tree, "PrefabNestedOrigin::").contains("C → P → Scene"));
+    assert!(text(&tree, "PrefabNestedPosition::").contains("Position #20"));
+    editor.click(&tree, "PrefabSelectAssetBtn", MouseButton::Left);
+    assert_eq!(editor.state.focus_panel, FocusPanel::Project);
+    assert_eq!(editor.state.selected_asset, Some(editor.project.asset(NESTED_PARENT)));
+    editor.select(221);
+    nested_click(&mut editor, "PrefabSelectNestedChildBtn");
+    assert_eq!(editor.state.selected_asset, Some(editor.project.asset(NESTED_CHILD)));
+    editor.select(221);
+
+    let color = "OpenColor_UiImage";
+    crate::inspector_panel::prefab::focus(&mut editor.state, color.into());
+    let tree = editor.tree(WIDTH);
+    editor.click(&tree, color, MouseButton::Right);
+    click(&mut editor, "FieldCtx_RevertField");
+    assert_eq!(nested_colors(&editor), reverted);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(nested_colors(&editor), unchanged);
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(nested_colors(&editor), reverted);
+    editor.state.undo(&mut editor.app).unwrap();
+
+    let entries = crate::inspector_panel::prefab::inspector_prefab_popup::component_entries(&editor.app, &editor.state, scene_ids[2], "ui_image");
+    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
+        if id == apply::COMPONENT && shortcut.contains("Use Apply Field"))));
+    let history = editor.undo_len();
+    nested_click(&mut editor, "CompMenu_UiImage");
+    click(&mut editor, "CompCtx_RevertComp");
+    assert_eq!(editor.undo_len(), history + 1);
+    assert_eq!(nested_colors(&editor), reverted);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(nested_colors(&editor), unchanged);
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(nested_colors(&editor), reverted);
+    editor.state.undo(&mut editor.app).unwrap();
+    nested_click(&mut editor, "PrefabOverridesBtn");
+    assert!(text(&editor.tree(WIDTH), "PrefabOverridesPopup::apply_reason").contains("Use Apply Field"));
+    editor.press(KeyCode::Escape);
+
+    editor.field(231, NESTED_COLOR, &YELLOW);
+    let placement = editor.app.world.get::<me_scene::RectTransform>(editor.entity(220)).unwrap().anchored_position;
+    for (action, result) in [("PrefabRevertNestedPositionBtn", [GREEN, BLUE, GREEN, YELLOW]), ("PrefabRevertAllBtn", reverted)] {
+        let history = editor.undo_len();
+        nested_click(&mut editor, action);
+        assert_eq!(editor.undo_len(), history + 1);
+        assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(action));
+        assert_eq!(nested_colors(&editor), result);
+        assert_eq!(editor.app.world.get::<me_scene::RectTransform>(editor.entity(220)).unwrap().anchored_position, placement);
+        editor.state.undo(&mut editor.app).unwrap();
+        assert_eq!(nested_colors(&editor), [GREEN, BLUE, YELLOW, YELLOW]);
+        editor.state.redo(&mut editor.app).unwrap();
+        assert_eq!(nested_colors(&editor), result);
+        editor.state.undo(&mut editor.app).unwrap();
+    }
+    editor.state.undo(&mut editor.app).unwrap();
+
+    let child = editor.project.asset(NESTED_CHILD);
+    let bytes = fs::read(&child).unwrap();
+    fs::remove_file(&child).unwrap();
+    prefab_ops::rescan_sources(&mut editor.state, &mut editor.app);
+    let broken = editor.tree(WIDTH);
+    assert!(text(&broken, "PrefabOverridesBtn").contains("Stored (1)"));
+    assert!(text(&broken, "PrefabNestedIssue::").contains("Position #20"));
+    assert_eq!(nested_colors(&editor), unchanged);
+    fs::write(&child, &bytes).unwrap();
+    nested_click(&mut editor, "PrefabRescanSourceBtn");
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some("PrefabOverridesBtn"));
+    assert!(matches!(editor.node(221).source_state, me_scene::PrefabSourceState::Resolved { .. }));
+    for (image, control) in scene_ids.into_iter().zip([122, 132, 222, 232]) {
+        assert_eq!(editor.app.world.get::<me_scene::UiSlider>(editor.entity(control)).unwrap().target_graphic.target(), Some(image));
+    }
+}
+
+#[test]
+fn prefab_nested_scene_confirmation_binds_both_sources_at_200px() {
+    let mut editor = nested_inspector();
+    let parent = editor.project.asset(NESTED_PARENT);
+    let child = editor.project.asset(NESTED_CHILD);
+    let scene = editor.project.asset(NESTED_SCENE);
+    let scene_bytes = fs::read(&scene).unwrap();
+    let history = editor.undo_len();
+    let snapshot = me_scene::capture_scene_document(&mut editor.app.world, "");
+    field(&mut editor, "OpenColor_UiImage");
+    let card = editor.tree(WIDTH);
+    narrow_actions(&card, &[apply::CANCEL, apply::CONFIRM]);
+    let details = text(&card, "PrefabApplyDetails::");
+    assert!(details.contains("Write target P") && details.contains("Position #20") && details.contains("Inherited source C"));
+
+    for changed in [&parent, &child] {
+        let mut bytes = fs::read(changed).unwrap();
+        bytes.push(b'\n');
+        fs::write(changed, bytes).unwrap();
+        let before = [&parent, &child].map(|path| fs::read(path).unwrap());
+        confirm(&mut editor);
+        assert_eq!([&parent, &child].map(|path| fs::read(path).unwrap()), before);
+        assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), snapshot);
+        assert_eq!(editor.undo_len(), history);
+        assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+        click(&mut editor, apply::REVIEW);
+    }
+    let child_bytes = fs::read(&child).unwrap();
+    let parent_bytes = fs::read(&parent).unwrap();
+    confirm(&mut editor);
+    assert_eq!(nested_colors(&editor), [YELLOW, BLUE, YELLOW, BLUE]);
+    assert!(!editor.node(221).overridden_fields.contains(NESTED_COLOR));
+    assert_ne!(fs::read(&parent).unwrap(), parent_bytes);
+    assert_eq!(fs::read(&child).unwrap(), child_bytes);
+    assert_eq!(fs::read(&scene).unwrap(), scene_bytes);
+}
+
 #[test]
 fn prefab_apply_field_confirmation_is_scoped_and_safe_by_default() {
     let mut editor = changed_instances();

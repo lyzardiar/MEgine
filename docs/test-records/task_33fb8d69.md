@@ -27,3 +27,10 @@ MSCENE52 冻结解码记录的 74 个字段已与基线写入类型和顺序逐�
 
 - 使用冻结候选执行 VC-01～VC-05。Editor 使用 `--nographics --verify-virtual-camera-2d <scenario.json> <output-dir>`，Player 使用 `--verify-virtual-camera-2d <scenario.json> <output-dir>`。
 - 核对投影与离屏像素、Canvas 叠层和捕获取消、Editor 预览焦点和事务计数、归档往返及 Prefab／复制重映射。保留逐帧 JSON、Game PNG 和 Inspector PNG 在 `tmp/docs-artifacts/`。
+
+## 合入预检返工
+
+- 合入 `rewrite/v2` 的 `35a0493`，解决原预检报告中的 47 个冲突。随后合入 `e769d1a` 的 Prefab Editor 更新，自动合并通过。Player 保留基线回放入口，并注册虚拟相机入口。
+- 最终场景写入使用 `MSCENE55`。`format/legacy/v53.rs` 保留已发布的共享骨架格式，新增 `format/legacy/v54.rs` 冻结 Canvas SpriteSwap 格式。逐项对照了 `MSCENE54` 的 75 个实体字段和归档顺序，并增加迁移到 `MSCENE55` 的回归用例。上文的 `MSCENE53` 为初版候选的写入版本。
+- `cargo check -p me-player --message-format=short` 退出 0，3 条未使用项警告。后续 Prefab 合并只变更 Editor 和文档，Player 检查结果继续适用。
+- `python -B scripts/verify-virtual-camera-2d.py --preflight --output tmp/docs-artifacts/task_33fb8d69/merge` 退出 0，21 个用例、134 帧。回执为 `tmp/docs-artifacts/task_33fb8d69/merge/run-5c6703fef77c/receipt.json`，SHA-256 为 `1d4a049094ac43d11571408e21f049610d16dfb8e73b7188a11315f1953f9507`。

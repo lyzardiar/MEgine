@@ -66,6 +66,7 @@ pub(super) struct Session {
     scope: PrefabApplyScope,
     pub source: PrefabSourceRef,
     pub base: Option<PrefabSourceRef>,
+    pub nested: Option<(u64, String, PrefabSourceRef)>,
     pub preview: Option<PrefabApplyPreview>,
     pub phase: Phase,
     blurred: bool,
@@ -153,7 +154,7 @@ pub(crate) fn fail_next_refresh_after_write(state: &mut EditorState, reason: imp
     state.prefab_ui.apply.fail_next_refresh = Some(reason.into());
 }
 
-pub(super) fn disabled(state: &EditorState, node: &PrefabInstanceNode, has_changes: bool) -> Option<&'static str> {
+fn disabled(state: &EditorState, node: &PrefabInstanceNode, has_changes: bool) -> Option<&'static str> {
     if state.is_playing { return Some("Apply disabled in Play Mode"); }
     if pending_reason(state, node).is_some() { return Some("Prefab saved. Re-scan before applying."); }
     if writing(state) { return Some("Applying…"); }
@@ -177,7 +178,20 @@ fn has_changes(app: &App, entity: Entity, node: &PrefabInstanceNode, scope: &Pre
 
 pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope) -> Option<&'static str> {
     let Some(node) = linked(app, entity) else { return Some("Prefab source unresolved") };
-    disabled(state, node, has_changes(app, entity, node, scope))
+    let reason = disabled(state, node, has_changes(app, entity, node, scope));
+    if !super::resolved(node) || state.is_playing || pending_reason(state, node).is_some() || writing(state) { return reason; }
+    let nested_member = |entity| linked(app, entity).is_some_and(|member| {
+        super::registered_source(app, member).and_then(|source| source.nested.as_ref())
+            .is_some_and(|nested| nested.position_of(member.source_entity_id).is_some())
+    });
+    match scope {
+        PrefabApplyScope::Component(_) if nested_member(entity) => Some("Use Apply Field for nested overrides"),
+        PrefabApplyScope::Instance if super::members(app, node.instance_root).into_iter().any(|member| {
+            linked(app, member).is_some_and(|node| !node.overridden_fields.is_empty()) && nested_member(member)
+        }) => Some("Use Apply Field for nested overrides"),
+        PrefabApplyScope::Field(field) if prefab_ops::nested_placement_locked(app, entity, field.as_str()) => Some("Nested placement is locked in the scene"),
+        _ => reason,
+    }
 }
 
 fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<(), PrefabApplyError> {
@@ -189,6 +203,10 @@ fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<
     let next = if next.is_variant() && let Some(path) = &state.active_scene_path { next.with_scene_file(path)? } else { next };
     session.source = next.source().clone();
     session.base = next.is_variant().then(|| next.base_source().clone());
+    if let (Some(id), Target::Instance { owner, .. }) = (next.nested_position(), &session.target) {
+        let name = super::scene_position(&app.world, *owner).map_or_else(|| format!("#{id}"), |position| position.name);
+        session.nested = Some((id, name, next.base_source().clone()));
+    }
     session.preview = Some(next);
     Ok(())
 }
@@ -198,7 +216,7 @@ pub(super) fn open(state: &mut EditorState, app: &mut App, owner: Entity, scope:
     if let Some(reason) = scope_reason(app, state, owner, &scope) { state.status_message = reason.into(); return; }
     let source = node.source_state.resolved_source().unwrap_or_else(|| node.source.clone());
     let base = prefab_ops::variant_base(app, node);
-    let session = Session { target: Target::Instance { owner, root: node.instance_root }, scope, source, base, preview: None, phase: Phase::Ready, blurred: false };
+    let session = Session { target: Target::Instance { owner, root: node.instance_root }, scope, source, base, nested: None, preview: None, phase: Phase::Ready, blurred: false };
     open_session(state, app, session);
 }
 
@@ -213,7 +231,7 @@ pub(crate) fn open_variant_revert(state: &mut EditorState, app: &mut App, source
     }
     let base = prefab_ops::variant_base_ref(app, &source);
     let return_focus = state.prefab_ui.keyboard.clone().filter(|id| id.starts_with("PrefabVariantAsset")).unwrap_or_else(|| state.hovered.clone());
-    let session = Session { target: Target::Variant { asset, member, return_focus }, scope, source, base, preview: None, phase: Phase::Ready, blurred: false };
+    let session = Session { target: Target::Variant { asset, member, return_focus }, scope, source, base, nested: None, preview: None, phase: Phase::Ready, blurred: false };
     open_session(state, app, session);
 }
 
