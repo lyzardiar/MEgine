@@ -99,13 +99,19 @@ impl RaycastScope {
         run()
     }
 
-    pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
+    pub(crate) fn read<R>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> R) -> Option<R> {
         // SAFETY: run installs a pointer to its live view for one synchronous call on
         // this VM's thread. Restore clears it even during unwinding. The adapter
-        // borrows the world immutably and only an owned hit leaves this function.
+        // borrows the world immutably. The returned value cannot borrow the view.
         let view = unsafe { self.0.get()?.cast::<RaycastView<'_>>().as_ref() };
-        let (entity, hit) = read(view.world, view.adapter)?;
-        view.world.get_entity(entity).ok().map(|_| hit)
+        Some(read(view.world, view.adapter))
+    }
+
+    pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
+        self.read(|world, adapter| {
+            let (entity, hit) = read(world, adapter)?;
+            world.get_entity(entity).ok().map(|_| hit)
+        }).flatten()
     }
 
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {

@@ -147,7 +147,7 @@ pub(super) fn roundtrip(replay: &mut Replay<'_>) -> Result {
     let expected = replay.project.join("assets").join("Prefabs").join(format!("{}.prefab.ron", root.name));
     let authoring = replay.project.join("NestedAuthoring.mscene.ron");
     let document = SceneAsset { schema_version: source.schema_version, name: "NestedAuthoring".into(),
-        physics_2d: Default::default(), physics_3d: Default::default(), entities: source.entities.clone() };
+        physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: source.entities.clone() };
     me_scene::save_scene_ron(&authoring, &document)?;
     replay.editor.open_path(&authoring)?;
     let root_entity = replay.editor.select(root_id)?;

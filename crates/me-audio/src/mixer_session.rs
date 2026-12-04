@@ -1,0 +1,127 @@
+use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerGroupId, MixerGroupRef, MixerSnapshotId, mixer_graph::Mixer};
+use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MAX_MIXER_GROUPS, SceneLoadMixerPolicy, validate_mixer_graph};
+use std::{collections::BTreeSet, path::{Path, PathBuf}};
+
+#[derive(Default)]
+pub(crate) struct MixerDiagnostics {
+    pub orphans: BTreeSet<(MixerGroupId, String)>,
+    pub snapshots: BTreeSet<String>,
+    files: BTreeSet<(PathBuf, String)>,
+}
+
+pub(crate) struct MixerBackup {
+    asset: AudioMixerAsset,
+    states: [BusState; MAX_MIXER_GROUPS],
+    snapshot: usize,
+    solo: BTreeSet<MixerGroupId>,
+}
+
+impl AudioEngine {
+    /// Load the project-root mixer. Missing or blocked files use the built-in graph without writing to disk.
+    pub fn load_project_mixer(&mut self, project: &Path) -> Result<(), AudioError> {
+        self.apply_mixer_load_state(AudioMixerAsset::load_state(project))
+    }
+
+    /// Shared entry for loose projects and a Player's mounted package.
+    pub fn apply_mixer_load_state(&mut self, source: AudioMixerLoadState) -> Result<(), AudioError> {
+        let newer = match &source { AudioMixerLoadState::BlockedNewerSchema { version, .. } => Some(*version), _ => None };
+        let (asset, error) = source.for_runtime();
+        if let Some(error) = error {
+            let key = newer.map_or_else(|| error.code.clone(), |version| format!("schema {version}"));
+            if self.mixer_diagnostics.files.insert((error.path.unwrap_or_default(), key)) {
+                if let Some(version) = newer { tracing::warn!(version, detail = %error.message, "audio mixer uses a newer schema; using built-in mixer"); }
+                else { tracing::error!(code = %error.code, detail = %error.message, "invalid audio mixer file; using built-in mixer"); }
+            }
+        }
+        self.apply_mixer_asset(asset)
+    }
+
+    /// Apply a validated authoring graph without mutating loose or packaged assets.
+    pub fn apply_mixer_asset(&mut self, asset: AudioMixerAsset) -> Result<(), AudioError> {
+        validate_mixer_graph(&asset).map_err(|error| AudioError::InvalidMixer(error.message))?;
+        if self.mixer.asset == asset { return Ok(()); }
+        let status = self.device_status();
+        let mut mixer = match Mixer::new(status, asset.clone(), self.editor_mute, None) {
+            Ok(mixer) => mixer,
+            Err(error) => {
+                tracing::warn!(%error, "audio device unavailable while applying mixer graph; using headless output");
+                self.totals.device_fallback_count += 1;
+                Mixer::new(AudioDeviceStatus::NoDevice, asset, self.editor_mute, None).unwrap()
+            }
+        };
+        mixer.solo = self.mixer.solo.iter().copied().filter(|id| mixer.slot(*id).is_some()).collect();
+        mixer.apply_solo();
+        mixer.set_paused(self.session_paused && !self.session_stepping);
+        self.switch_mixer(mixer);
+        self.start_audio_worker_if_needed()?;
+        Ok(())
+    }
+
+    pub fn reset_mixer_for_scene(&mut self, startup: Option<MixerSnapshotId>) -> Result<(), AudioError> {
+        self.stop_all_scene_voices();
+        self.mixer.clear_steps();
+        if startup.is_none() && self.mixer.asset.scene_load_policy == SceneLoadMixerPolicy::KeepCurrentSnapshot { return Ok(()); }
+        self.mixer.solo.clear();
+        self.mixer.apply_solo();
+        let asset = &self.mixer.asset;
+        let target = startup.filter(|id| asset.snapshots.iter().any(|snapshot| snapshot.id == *id)).unwrap_or(asset.default_snapshot);
+        self.mixer.snapshot = asset.snapshots.iter().position(|snapshot| snapshot.id == target).unwrap();
+        self.mixer.queue_snapshot(0, MixerCurve::LinearAmplitude);
+        self.mixer.flush();
+        Ok(())
+    }
+
+    /// Resolve a stable ID, a slash-delimited path, or an unambiguous leaf name.
+    pub fn mixer_group(&self, name: &str) -> Option<MixerGroupRef> {
+        let groups = &self.mixer.asset.groups;
+        if matches!(name.len(), 32 | 36) && let Ok(guid) = name.parse::<me_base::AssetGuid>() && let Some(slot) = self.mixer.slot(MixerGroupId(guid)) {
+            let group = &groups[slot];
+            return Some(MixerGroupRef { id: group.id, name_hint: group.name.clone() });
+        }
+        let mut matches = groups.iter().filter(|group| {
+            if !name.contains('/') { return group.name.eq_ignore_ascii_case(name); }
+            let mut cursor = Some(group.id);
+            for part in name.rsplit('/') {
+                let Some(id) = cursor else { return false; };
+                let parent = &groups[self.mixer.slot(id).unwrap()];
+                if !parent.name.eq_ignore_ascii_case(part) { return false; }
+                cursor = parent.output;
+            }
+            cursor.is_none() || cursor == Some(MixerGroupId::MASTER)
+        });
+        let group = matches.next()?;
+        if matches.next().is_some() { return None; }
+        Some(MixerGroupRef { id: group.id, name_hint: group.name.clone() })
+    }
+
+    pub fn mixer_group_solo(&self, id: MixerGroupId) -> Option<bool> { self.mixer.slot(id).map(|_| self.mixer.solo.contains(&id)) }
+
+    pub fn set_mixer_group_solo(&mut self, id: MixerGroupId, solo: bool) -> Result<(), AudioError> { self.mixer.set_solo(id, solo) }
+
+    pub(crate) fn resolve_source_group(&mut self, bus: AudioBus, reference: Option<&MixerGroupRef>) -> MixerGroupId {
+        let Some(reference) = reference.filter(|reference| !reference.id.0.is_zero()) else { return bus.into(); };
+        if self.mixer.slot(reference.id).is_some() { return reference.id; }
+        if self.mixer_diagnostics.orphans.insert((reference.id, reference.name_hint.clone())) {
+            tracing::warn!(group = ?reference.id, name = %reference.name_hint, "missing audio mixer group; routing to Master");
+        }
+        MixerGroupId::MASTER
+    }
+
+    pub(crate) fn backup_author_mixer(&mut self) {
+        if self.mixer_backup.is_some() { return; }
+        self.mixer_backup = Some(MixerBackup {
+            asset: self.mixer.asset.clone(), states: self.mixer.author_states(),
+            snapshot: self.mixer.snapshot, solo: self.mixer.solo.clone(),
+        });
+    }
+
+    pub(crate) fn restore_author_mixer(&mut self) {
+        let Some(backup) = self.mixer_backup.take() else { return; };
+        if let Err(error) = self.apply_mixer_asset(backup.asset) { tracing::error!(%error, "could not restore the authoring audio mixer"); }
+        self.mixer.snapshot = backup.snapshot;
+        self.mixer.solo = backup.solo;
+        self.mixer.apply_solo();
+        self.mixer.queue_states(backup.states, 0, MixerCurve::LinearAmplitude);
+        self.mixer.flush();
+    }
+}

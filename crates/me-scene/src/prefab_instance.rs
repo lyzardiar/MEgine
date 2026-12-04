@@ -191,7 +191,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     crate::particle_references::validate_prefab_closure(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
-    let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), entities: prefab.entities };
+    let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
     let mut scene = scene_for_save(&scene)?.into_owned();
     // Retain authored sibling order, including migrated v2 ordering.
     scene.entities.sort_by_key(|record| record.sibling_index);
