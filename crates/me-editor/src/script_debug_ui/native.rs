@@ -116,7 +116,10 @@ impl NativePauseFrame<'_> {
                 }));
             }
             if request == PlayRequest::Step && state.script_debug.action != Some(DebugAction::Stop) {
-                state.step_play_frame_with(app, |state, app| self.run(state, || app.tick_fixed_once()));
+                state.step_play_frame_with(app, |state, app| {
+                    self.compositor.canvas.advance_scene(app, state, &mut self.compositor.scene_renderer);
+                    self.run(state, || app.tick_fixed_once());
+                });
             }
         } else if state.game_live() {
             if let Some(last) = state.play_clock.replace(now) {

@@ -33,6 +33,11 @@ pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) -> Re
     if let Some(startup) = world.get_resource::<me_scene::SceneStartupSnapshot>().map(|snapshot| snapshot.0) {
         engine_mut(world).reset_mixer_for_scene(Some(startup)).map_err(|error| error.to_string())?;
     }
+    mount(world, project, copy_to);
+    Ok(())
+}
+
+pub(crate) fn mount(world: &mut World, project: &Path, copy_to: Option<&Path>) {
     let refs = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, path } => Some((*guid, path.clone())),
         _ => None,
@@ -57,7 +62,6 @@ pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) -> Re
     let audio = engine_mut(world);
     for (entity, id) in hosts { audio.set_listener_record_id(entity, id); }
     world.insert_resource(mounted);
-    Ok(())
 }
 
 fn backing(project: &Path, index: &mut Option<AudioAssetIndex>, guid: AssetGuid, hint: &str) -> Result<CookedAudioClip, String> {

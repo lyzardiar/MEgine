@@ -6,6 +6,17 @@ use serde::Deserialize;
 use std::path::Path;
 pub use crate::canvas_a11y::replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame};
 
+pub fn verify_scene_list_click(world: &mut me_ecs::World, point: [f32; 2], title: &str) -> Result<(), String> {
+    let click = world.resource_scope(|world, mut runtime: me_ecs::Mut<crate::CanvasRuntime>| {
+        runtime.layout_frame(world, me_ui::rect_layout::CanvasViewport::from_target(320, 180, 1.0));
+        runtime.handle_pointer(world, Some(point), PointerAction::Press(MouseButton::Left));
+        runtime.handle_pointer(world, Some(point), PointerAction::Release(MouseButton::Left))
+    });
+    let expected = format!("Button {title}");
+    if click.and_then(|click| world.get::<me_scene::SceneName>(click.button)).is_some_and(|name| name.0 == expected) { return Ok(()); }
+    Err(format!("Canvas replay did not click {expected} at {point:?}"))
+}
+
 pub enum CanvasEvent {
     Resize(u32, u32),
     Dpi(f32),

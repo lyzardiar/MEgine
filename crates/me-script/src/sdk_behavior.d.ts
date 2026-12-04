@@ -179,8 +179,20 @@ export interface ScriptAudioApi {
   setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
 }
 
+export interface ActiveRuntimeScene {
+  readonly name: string;
+  readonly path: string;
+  readonly buildIndex: number | null;
+  readonly enabledCount: number;
+}
 export interface ScriptHostApi {
   readonly audio: ScriptAudioApi;
+  readonly scene: {
+    load(pathOrUniqueName: string): boolean;
+    loadByIndex(buildIndex: number): boolean;
+    current(): ActiveRuntimeScene | null;
+    lastError(): { readonly code: string; readonly message: string } | null;
+  };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
@@ -375,4 +387,5 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const me: ScriptHostApi;
 }

@@ -1,6 +1,6 @@
 //! Scene selection and the browser package's ordered integrity index.
 
-use crate::{font_pack::FontPack, package_scenes::{SceneSettings, is_scene, read_scene}, toolchain_check::{BINDINGS_JS, BINDINGS_WASM}, web_build::{Profile, WebBuildError}};
+use crate::{font_pack::FontPack, package_scenes::{is_scene, read_scene}, toolchain_check::{BINDINGS_JS, BINDINGS_WASM}, web_build::{Profile, WebBuildError}};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_project::{ENGINE_VERSION, PROJECT_FILE, Project, ProjectManifest, SCHEMA_VERSION, contained_file, relative_path};
@@ -35,16 +35,16 @@ impl ScenePlan {
         if android && fs::symlink_metadata(&manifest).is_ok() { contained_file(root, Path::new(PROJECT_FILE), "ProjectManifestInvalid").map_err(path_error)?; }
         let (mut project, settings) = if manifest.is_file() {
             let project = Project::open(root).map_err(scene_error)?;
-            let text = fs::read_to_string(&manifest).map_err(scene_error)?;
-            let settings: SceneSettings = ron::from_str(&text).map_err(scene_error)?;
-            (project.manifest, settings.scenes)
+            let mut manifest = project.manifest;
+            let scenes = manifest.scenes.take();
+            (manifest, scenes)
         } else {
             let mount = me_project::asset_mount(root);
             let mut startup = mount.strip_prefix(root).expect("asset mount in root").join("scenes/Main.mscene.ron");
             if !root.join(&startup).is_file() { startup.set_extension("bin"); }
             let project = ProjectManifest { schema_version: SCHEMA_VERSION, name: root.file_name().unwrap_or_default().to_string_lossy().into(),
                 engine_version: ENGINE_VERSION.into(), engine_build: None, template: None, startup_scene: slash(&startup),
-                script_entry: if android { me_project::conventional_script_entry(root).unwrap_or_default() } else { String::new() } };
+                script_entry: if android { me_project::conventional_script_entry(root).unwrap_or_default() } else { String::new() }, scenes: None };
             (project, None)
         };
         if !project.script_entry.is_empty() {
