@@ -340,3 +340,50 @@ impl Drop for AudioArtifacts {
         let _ = fs::remove_dir(&self.0);
     }
 }
+
+#[test]
+fn audio_scene_reads_original_mscene54_and_mscene55_and_rewrites_mscene56() {
+    use crate::SelectableTransition;
+    use me_render::{SceneEntityBinding, VirtualCamera2D};
+
+    for (magic, bytes, ron) in [
+        (b"MSCENE54", include_bytes!("fixtures/audio_released_v54.bin").as_slice(), include_str!("fixtures/audio_released_v54.ron")),
+        (b"MSCENE55", include_bytes!("fixtures/audio_released_v55.bin").as_slice(), include_str!("fixtures/audio_released_v55.ron")),
+    ] {
+        assert_eq!(&bytes[..8], magic);
+        let mut scene = binary::decode_scene_bin(bytes).unwrap();
+        assert_eq!(scene, decode_scene_ron(ron).unwrap());
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        assert!(scene.audio_startup_snapshot.is_none());
+        let [controls, camera] = scene.entities.as_mut_slice() else { panic!("expected the two historical scene records"); };
+        assert_eq!((controls.stable_id, camera.stable_id), (101, 102));
+        let button = controls.ui_button.as_ref().unwrap();
+        let toggle = controls.ui_toggle.as_ref().unwrap();
+        assert_eq!((button.transition, toggle.transition), (SelectableTransition::SpriteSwap, SelectableTransition::SpriteSwap));
+        assert!(toggle.is_on);
+        for sprite in [&button.sprites.hovered, &toggle.sprites.disabled, &toggle.on_sprites.pressed] {
+            let sprite = sprite.as_ref().unwrap();
+            assert_eq!((sprite.path.as_str(), sprite.slice_id), ("assets/Probe.png", 17));
+        }
+        if magic == b"MSCENE55" {
+            assert_eq!(camera.virtual_camera_2d, Some(VirtualCamera2D { enabled: true, priority: 19, orthographic_size: 7.5 }));
+            assert_eq!(controls.virtual_camera_rig_2d, Some(SerializedVirtualCameraRig2D {
+                enabled: true, cameras: [SceneEntityBinding::Entity(102), SceneEntityBinding::Missing(103)], blend_ticks: 23,
+            }));
+        } else {
+            assert!(camera.virtual_camera_2d.is_none() && controls.virtual_camera_rig_2d.is_none());
+        }
+        let source = controls.audio_source.as_mut().unwrap();
+        assert_eq!((source.bus, source.volume, source.output_group.as_ref()), (AudioBus::Music, 0.375, None));
+        let orphan = MixerGroupRef { id: MixerGroupId(AssetGuid::from_hash(b"archive-orphan")), name_hint: "Removed group".into() };
+        source.output_group = Some(orphan.clone());
+        scene.audio_startup_snapshot = Some(MixerSnapshotId(AssetGuid::from_hash(b"archive-startup")));
+        let cooked = binary::encode_scene_bin(&scene).unwrap();
+        assert!(cooked.starts_with(b"MSCENE56"));
+        let reopened = binary::decode_scene_bin(&cooked).unwrap();
+        assert_eq!(reopened, scene);
+        let route = reopened.entities[0].audio_source.as_ref().unwrap().output_group.as_ref().unwrap();
+        assert_eq!(route, &orphan);
+        assert_eq!(AudioMixerAsset::builtin_default().resolve_group(route), MixerGroupId::MASTER);
+    }
+}
