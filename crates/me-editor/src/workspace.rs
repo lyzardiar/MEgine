@@ -150,6 +150,9 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_skin2d::swap::tab_control(&node.name) {
+                return Some((node.name.clone(), node.computed_rect));
+            }
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
             if field == crate::inspector_image_fill_actions::alpha::FIELD && !matches!(node.kind, WidgetKind::Button { .. }) { return None; }
             if node.style.hit_test_transparent && (field == "UiText" || field.starts_with("InlineSprite")) { return None; }

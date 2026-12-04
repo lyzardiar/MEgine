@@ -413,7 +413,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     if graphic_effect || trail_control { crate::keyboard::finish_text_focus(state, app); }
     let text_control = text_overflow::tab_control(&field);
     let grid_control = crate::inspector_tilemap::tab_control(&field);
-    let direct = grid_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
+    let swap_control = crate::inspector_skin2d::swap::tab_control(&field);
+    let direct = grid_control || swap_control || field == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_field(&field) || controls::is_check(&field) || fills::is_control(&field);
     let command = if direct { field.clone() } else { format!("CanvasEdit_{field}") };
     if state.focused_input == FocusedInput::InspectorCanvas && !crate::physics_2d::same_draft_group(state, &command) {
         if !aspect::cancel_ratio(state) && !controls::cancel_softness_draft(state) && !fills::finish_draft(state, app, false) { commit_field(state, app); }
@@ -422,7 +423,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     let offset = if rect.y < body.y { rect.y - body.y } else { (rect.y + rect.height - body.y - body.height).max(0.0) };
     if field.starts_with("P2_Gravity_") { state.physics_ui.settings_scroll = (state.physics_ui.settings_scroll + offset).max(0.0); }
     else { state.insp_scroll = (state.insp_scroll + offset).max(0.0); }
-    state.canvas_controls.focus = (grid_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
+    state.canvas_controls.focus = (grid_control || swap_control || command == aspect::PICK || text_control || graphic_effect || trail_control || scrollbar_control || controls::is_check(&command) || fills::is_control(&command)).then_some(command.clone());
     if state.canvas_controls.focus.is_none() && !crate::inspector_tilemap::command(&command, state, app) && !crate::physics_2d::begin_field(&command, state, app) { handle_command(&command, state, app); }
     true
 }

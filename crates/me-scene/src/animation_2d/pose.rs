@@ -1,7 +1,7 @@
 //! Pure sampling and diagnostics, usable with the author world shared read-only.
 
 use super::{AnimationChannel2D, AnimationPlayer2D, AnimationValue2D, SpriteFaults2D};
-use crate::{SceneActive, UiCanvas};
+use crate::{SceneActive, UiCanvas, sprite_parts_2d::SpritePartRuntime2D};
 use bevy_ecs::prelude::*;
 use me_anim::anim2d::{AnimationClip2D, TrackProperty2D, TrackSample2D};
 use me_base::AssetGuid;
@@ -21,6 +21,7 @@ pub enum AnimationFaultKind2D {
     MotionMissing,
     Overridden,
     UnknownJointTrack,
+    SharedSpriteTrackIgnored,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -51,6 +52,13 @@ impl AnimationDiagnostic2D {
             key.player = target;
             key.target_id = Some(target.to_bits());
             key.slot = None;
+        }
+        if key.kind == AnimationFaultKind2D::SharedSpriteTrackIgnored && let Some(target) = self.target {
+            key.player = target;
+            key.asset = AssetGuid::default();
+            key.target_id = Some(target.to_bits());
+            key.slot = None;
+            if matches!(key.property, Some(TrackProperty2D::BonePose2D(_))) { key.property = Some(TrackProperty2D::BonePose2D(0)); }
         }
         key
     }
@@ -193,6 +201,8 @@ impl AnimationPose2D {
                 Err(kind) => {
                     let detail = match (kind, sample.property) {
                         (AnimationFaultKind2D::UnknownJointTrack, TrackProperty2D::BonePose2D(joint_id)) => format!("joint #{joint_id} is missing in the target sprite rig"),
+                        (AnimationFaultKind2D::SharedSpriteTrackIgnored, TrackProperty2D::SpriteFrame) => "shared Sprite member uses the selected part's source slice".into(),
+                        (AnimationFaultKind2D::SharedSpriteTrackIgnored, _) => "shared Sprite bone tracks must target the group root".into(),
                         _ => String::new(),
                     };
                     self.record_fault(fault(kind, None, None, detail));
@@ -230,7 +240,17 @@ pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: 
     let (active, canvas) = ancestry(world, target);
     if !active { return Err(TargetInactive); }
     let channel = AnimationChannel2D { target, property };
+    let shared_member = world.get::<SpriteSkin2D>(target).is_some_and(|skin| skin.shared_member.is_some());
+    if property == SpriteFrame && shared_member { return Err(SharedSpriteTrackIgnored); }
     if let BonePose2D(joint_id) = property {
+        if world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(target).is_some() {
+            return match SpritePartRuntime2D::group_has_joint(world, target, joint_id) {
+                Some(true) => Ok(Some(channel)),
+                Some(false) => Err(UnknownJointTrack),
+                None => Ok(None),
+            };
+        }
+        if shared_member { return Err(SharedSpriteTrackIgnored); }
         let skin = world.get::<SpriteSkin2D>(target).ok_or(ComponentMissing)?;
         if !skin.enabled { return Err(TargetInactive); }
         // Unresolved rigs are diagnosed by the shared render asset loader.

@@ -4,7 +4,7 @@ use crate::cook::CookSummary;
 use crate::font_pack::{is_loose_font, regular_source, reparse};
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, StagingDir, relative_path};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub(crate) fn stage_package(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), String>) -> Result<(CookSummary, PathBuf), String> {
     assemble(output, publish, false)
@@ -163,8 +163,13 @@ struct PreviousPayload {
     #[serde(default)]
     rule_tile_payload: BTreeMap<String, String>,
     #[serde(default)]
+    shared_sprite_payload: BTreeMap<String, String>,
+    #[serde(default)]
     audio_mixer_hash: Option<String>,
 }
+
+#[derive(Clone, Copy)]
+enum PayloadKind { Font, RuleTile, SharedSprite }
 
 fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<Vec<PathBuf>, String> {
     let Some(previous) = regular_source(output, manifest)? else { return Ok(Vec::new()); };
@@ -175,37 +180,37 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
     } else {
         ron::from_str(&text).map_err(|err| error(err.to_string()))?
     };
-    let mut obsolete = Vec::new();
+    let mut obsolete = BTreeSet::new();
     if let Some(hash) = old.audio_mixer_hash.filter(|_| desktop) {
         let relative = Path::new(me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH);
         if !stage.join(relative).is_file() && let Some(path) = regular_source(output, relative)? {
             if hash_payload_file(&path)? != hash {
                 return Err(format!("AudioMixerPackageFileChanged: {}", path.display()));
             }
-            obsolete.push(path);
+            obsolete.insert(path);
         }
     }
-    let fonts = old.font_payload.into_iter().map(|entry| (entry, false));
-    let rules = old.rule_tile_payload.into_iter().filter(|_| desktop).map(|entry| (entry, true));
-    for ((path, hash), rule) in fonts.chain(rules) {
+    let fonts = old.font_payload.into_iter().map(|entry| (entry, PayloadKind::Font));
+    let rules = old.rule_tile_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::RuleTile));
+    let shared = old.shared_sprite_payload.into_iter().filter(|_| desktop).map(|entry| (entry, PayloadKind::SharedSprite));
+    for ((path, hash), kind) in fonts.chain(rules).chain(shared) {
         let relative = relative_path(Path::new(&path)).map_err(|err| error(err.to_string()))?;
-        if rule {
-            let source = Path::new(path.strip_suffix(".meta").unwrap_or(&path));
-            let is_tile = me_asset::RuleTileAsset::is_asset_path(source) || me_asset::RuleTileVariantAsset::is_asset_path(source);
-            let is_sprite = source.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "webp"));
-            if !relative.starts_with("assets") || !(is_tile || is_sprite) { return Err(error(format!("unexpected RuleTile payload path {path:?}"))); }
-        } else if path != PROJECT_FONT_SETTINGS_REL_PATH && !is_loose_font(&relative) {
-            return Err(error(format!("unexpected font payload path {path:?}")));
-        }
+        let source = Path::new(path.strip_suffix(".meta").unwrap_or(&path));
+        let is_sprite = || source.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "tga" | "webp"));
+        let (valid, label, code) = match kind {
+            PayloadKind::Font => (path == PROJECT_FONT_SETTINGS_REL_PATH || is_loose_font(&relative), "font", "FontPackageFileChanged"),
+            PayloadKind::RuleTile => (relative.starts_with("assets") &&
+                (me_asset::RuleTileAsset::is_asset_path(source) || me_asset::RuleTileVariantAsset::is_asset_path(source) || is_sprite()), "RuleTile", "RuleTilePackageFileChanged"),
+            PayloadKind::SharedSprite => (me_asset::SpriteSkeleton2DAsset::is_asset_path(source) ||
+                me_asset::SpriteParts2DAsset::is_asset_path(source) || is_sprite(), "shared Sprite", "SharedSpritePackageFileChanged"),
+        };
+        if !valid { return Err(error(format!("unexpected {label} payload path {path:?}"))); }
         if stage.join(&relative).is_file() { continue; }
         let Some(path) = regular_source(output, &relative)? else { continue; };
-        if hash_payload_file(&path)? != hash {
-            let code = if rule { "RuleTilePackageFileChanged" } else { "FontPackageFileChanged" };
-            return Err(format!("{code}: {}", path.display()));
-        }
-        obsolete.push(path);
+        if hash_payload_file(&path)? != hash { return Err(format!("{code}: {}", path.display())); }
+        obsolete.insert(path);
     }
-    Ok(obsolete)
+    Ok(obsolete.into_iter().collect())
 }
 
 pub(crate) fn hash_payload_file(path: &Path) -> Result<String, String> {
