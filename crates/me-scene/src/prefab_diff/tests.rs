@@ -121,7 +121,7 @@ fn prefab_reconcile_offline_recovery_topology_and_fill() {
     let original_source = ron::to_string(&prefab).unwrap();
     let asset = me_asset::create_prefab_asset(&dir.0, "assets/Test.prefab.ron", original_source.as_bytes()).unwrap();
     let author = PrefabSourceRef::from(&asset);
-    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Prefabs".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: Vec::new() };
+    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Prefabs".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: Vec::new() };
     for (id, child, pos) in [(100, 101, -5.0), (200, 201, 8.0)] {
         let mut local = root.clone();
         local.stable_id = id;
@@ -220,7 +220,7 @@ fn prefab_reconcile_same_value_metadata_is_clean() {
     root.stable_id = 100;
     linked(&mut root, &source, 100, 10);
     root.prefab_link.as_mut().unwrap().overridden_fields.insert("ui_image.fill.amount".into());
-    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Same".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: vec![root] };
+    let mut scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Same".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![root] };
     let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
     assert!(!report.has_effective_change && report.has_link_change);
     assert!(keys(&scene.entities[0]).is_empty());

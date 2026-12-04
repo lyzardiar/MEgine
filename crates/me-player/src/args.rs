@@ -24,6 +24,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--platformer-state-report JSON] [--camera-follow-report JSON [--camera-follow-lifecycle-check]]
                  [--audio-report JSON]
                  [--warmup-frames N --bench-frames N]
+       me-player --project DIR [--scene PATH] --headless-audio-capture WAV [--frames N]
        me-player --project DIR --nographics --out DIR [--frames N] [--canvas-event-script RON]
        me-player --verify-virtual-camera-2d SCENARIO.json OUTPUT_DIR
        me-player --nographics --verify-canvas-text-links REPORT.ron
@@ -86,6 +87,7 @@ pub struct Options {
     pub particle_2d_subemitter_actions: Option<PathBuf>,
     pub particle_2d_budgets: Budgets,
     pub audio_report: Option<PathBuf>,
+    pub audio_capture: Option<PathBuf>,
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
@@ -143,6 +145,7 @@ impl Options {
             particle_2d_subemitter_actions: None,
             particle_2d_budgets: Budgets::default(),
             audio_report,
+            audio_capture: None,
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
@@ -202,6 +205,13 @@ impl Options {
                     options.animator_blend_tree_1d_trace = Some(dir.into());
                 }
                 "--audio-report" => options.audio_report = Some(value()?.into()),
+                "--headless-audio-capture" => {
+                    let path = PathBuf::from(value()?);
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+                        return Err(format!("{flag} requires a WAV output file"));
+                    }
+                    options.audio_capture = Some(path);
+                }
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
                 ACTIONS => {
@@ -322,6 +332,14 @@ impl Options {
             frames = Some(crate::animated_tiles_report::LAST_STEP);
             output_dir = None;
         }
+        if options.audio_capture.is_some() && (options.has_replay_output() || output_dir.is_some() || explicit_viewport
+            || warmup.is_some() || samples.is_some() || options.replay_step.is_some() || options.no_gpu_timestamps
+            || options.event_script.is_some() || !options.clicks.is_empty() || options.camera_follow_lifecycle_check
+            || options.static_mesh_lod_plan.is_some() || options.particle_2d_subemitter_actions.is_some() || !options.particle_2d_budgets.is_default()
+            || [&options.sprite_skin_report, &options.physics_2d_joints_state, &options.canvas_aspect_report,
+                &options.canvas_rect_mask_softness_report, &options.canvas_text_overflow_report].into_iter().any(Option::is_some)) {
+            return Err("--headless-audio-capture requires its own fixed-step run without graphics or input replay".into());
+        }
         if let Some(report) = &options.particles_3d_report {
             if options.capture.is_none() { return Err("--particles-3d-report requires --headless-capture".into()); }
             if options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some()
@@ -348,7 +366,7 @@ impl Options {
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
                 && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
-                && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() && options.audio_capture.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -533,7 +551,9 @@ impl Options {
         else { None }
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
+    fn has_replay_output(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
+
+    pub fn is_headless(&self) -> bool { self.audio_capture.is_some() || self.has_replay_output() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {
@@ -561,6 +581,24 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)
+    }
+
+    #[test]
+    fn headless_audio_capture_selects_audio_only_mode() {
+        let options = parse(&["--headless-audio-capture", "out/take.WAV", "--frames", "12"]).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.frames, 12);
+        assert_eq!(options.audio_capture, Some(PathBuf::from("out/take.WAV")));
+        assert!(parse(&["--nographics", "--headless-audio-capture", "take.wav"]).is_ok());
+        for args in [
+            &["--headless-audio-capture", "--frames", "1"][..],
+            &["--headless-audio-capture", "take.png"],
+            &["--headless-audio-capture", "take.wav", "--frames", "-1"],
+            &["--headless-audio-capture", "take.wav", "--headless-capture"],
+            &["--headless-audio-capture", "take.wav", "--audio-report", "report.json"],
+        ] {
+            assert!(parse(args).is_err(), "accepted {args:?}");
+        }
     }
 
     #[test]

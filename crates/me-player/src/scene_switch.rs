@@ -83,6 +83,8 @@ pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World,
         crate::audio_session::release_scene(world);
     }, |world, project| {
         world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
-        crate::audio_session::begin_world(world, project, None);
+        if let Err(error) = crate::audio_session::begin_world(world, project, None) {
+            tracing::warn!(%error, "Player could not initialize the scene mixer");
+        }
     })
 }
