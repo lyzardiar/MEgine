@@ -92,6 +92,7 @@ mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
+mod input_actions_panel;
 mod inspector_skinned_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
