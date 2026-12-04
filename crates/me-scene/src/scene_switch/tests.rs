@@ -52,8 +52,7 @@ fn additive_transaction_isolates_instances_and_preserves_single_atomicity() {
     let overlay_entry = catalog.resolve(&SceneAddress::Index(1)).unwrap();
     save_scene_ron(&root.join(overlay_entry.load_path()), &overlay_scene).unwrap();
     let options = ScriptSessionOptions::player(&root, None);
-    let mut world = World::new();
-    world.insert_resource(Time::default());
+    let mut world = me_app::App::new().world;
     me_physics::reset_physics_2d(&mut world, main_scene.physics_2d);
     let main = restore_scene_snapshot(&mut world, &main_scene)[&1];
     begin(&mut world, catalog, verify::OUTPOST, options.clone(), 0);

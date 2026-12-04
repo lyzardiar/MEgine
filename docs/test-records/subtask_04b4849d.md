@@ -18,7 +18,12 @@
 | `cargo test -q -p me-scene --lib scene_switch::tests::additive_transaction_isolates_instances_and_preserves_single_atomicity`（首轮） | 缓存读到旧接口，Sprite Parts 测试漏传参数，旧探针访问私有字段。已更新辅助调用、使用修正探针并在队列锁内刷新依赖 | 101 |
 | 同上（第二轮） | 编译通过，夹具根路径未规范化导致 `PathOutsideRoot`，实测 0 通过、1 失败。已规范化夹具根路径 | 101 |
 | 同上（第三轮） | 叠加、回滚、卸载与重载断言已执行。首次提交 Single 时裸 `World` 缺少宿主的 `Time`，实测 0 通过、1 失败。已补齐夹具时钟 | 101 |
-| 同上（第四轮） | 已进入共享构建队列，待运行 | — |
+| 同上（第四轮） | 共享 `target/debug/build` 的 `smallvec` 和 `proc-macro2` 依赖输出路径缺失，Rust 编译器报 Windows 错误 3，未运行用例 | 101 |
+| 同上（第五轮） | 恢复联编并运行用例。Single 触发 Bevy 并行系统，裸测试世界缺少 `ComputeTaskPool`。已换用宿主的 `me_app::App` 初始化时钟和任务池 | 101 |
+| 同上（最终轮） | 1 通过、0 失败、347 筛除。覆盖同本地 ID 与脚本／父子引用、重复加载和空卸载、错误回滚、旧实体与物理句柄失效、主场景速度保留、重载代次、Single 拆卸顺序及 Stop | 0 |
+| `git merge-tree --write-tree agentcrew/task_480c1742 HEAD` | 调整探针声明位置后整树合入预检通过 | 0 |
+
+提交门禁检查了 25 个 crate，架构检查通过，并报告 44 条文件长度软限制提示。资产配对检查为 92 项、零错误。
 
 ## 待批次验证
 
