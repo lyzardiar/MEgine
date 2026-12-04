@@ -26,6 +26,7 @@ mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
 mod area_force_2d_replay;
+mod box_cast_2d_replay;
 mod physics_3d_capture;
 mod physics_3d_joints_replay;
 mod physics_2d_mvp_report;
@@ -35,6 +36,7 @@ mod particle_noise_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
+mod sprite_swap_replay;
 mod trail_evidence;
 mod script_execution_priority;
 mod tilemap_capture;
@@ -106,6 +108,7 @@ fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_s
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
+    presentation::prepare_shared_sprite_parts(&mut app.world, project)?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
     Ok(())
 }
@@ -117,10 +120,12 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
+    me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
+    sync_bodies_and_colliders_2d(&mut app.world);
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
-    me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
+    // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
     if app.world.query_filtered::<me_ecs::Entity, Or<(me_ecs::With<me_vfx::ParticleSystem2D>, me_ecs::With<me_vfx::ParticleSystem3D>)>>().iter(&app.world).next().is_some() {
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
@@ -451,6 +456,9 @@ fn run() -> me_project::Result<()> {
     if let Some(result) = virtual_camera_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("VirtualCamera2DVerificationFailed", error));
     }
+    if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }
@@ -482,6 +490,9 @@ fn run() -> me_project::Result<()> {
     }
     if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
+    }
+    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
+        return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));
     }
     if let Some(result) = particle_noise_replay::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));

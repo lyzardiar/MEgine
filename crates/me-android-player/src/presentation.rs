@@ -152,7 +152,7 @@ fn load_sprites(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, 
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
     references.extend(world.resource::<AnimationRuntime2D>().assets().sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
-    if references.is_empty() { return Ok(BTreeMap::new()); }
+    if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(BTreeMap::new()); }
 
     let mut textures = BTreeMap::new();
     for path in paths {
@@ -166,6 +166,11 @@ fn load_sprites(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, 
         }
     }
     let mut assets = VfsSpriteAssets::from_vfs(vfs, textures, decode_texture)?;
+    me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync_with(world, |reference| {
+        let sprite = assets.resolve(renderer, reference)?;
+        renderer.bind_sprite_asset(sprite);
+        Ok(sprite)
+    });
     references.into_iter().map(|reference| {
         let sprite = assets.resolve(renderer, &reference)?;
         renderer.bind_sprite_asset(sprite);

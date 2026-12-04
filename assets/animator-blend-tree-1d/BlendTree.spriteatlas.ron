@@ -1,0 +1,11 @@
+(
+    schema_version: 1,
+    max_page_size: 2048,
+    padding_px: 2,
+    entries: [
+        Sprite(guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", slice_id: 1),
+        Sprite(guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", slice_id: 2),
+        Sprite(guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", slice_id: 3),
+        Sprite(guid: ((153, 176, 66, 207, 56, 57, 81, 78, 135, 77, 49, 125, 135, 79, 177, 184)), path: "assets/animator-blend-tree-1d/Textures/BlendTreeFrames.png", slice_id: 4),
+    ],
+)

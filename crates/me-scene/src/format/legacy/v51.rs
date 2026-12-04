@@ -1,9 +1,10 @@
-//! Frozen MSCENE51 rkyv layout, including isometric grids and 2D particle references.
+//! Frozen MSCENE51 rkyv layout with isometric grids, before 3D particles and shared Sprite bindings.
 
 use super::{Archive, Deserialize};
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
 struct EntityV51 {
     stable_id: u64,
     name: String,
@@ -28,7 +29,7 @@ struct EntityV51 {
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
-    ui_button: Option<SerializedUiButton>,
+    ui_button: Option<super::canvas_sprite_swap::ButtonV52>,
     rigid_body_2d: Option<RigidBody2D>,
     collider_2d: Option<Collider2D>,
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
@@ -49,14 +50,14 @@ struct EntityV51 {
     particle_system_2d: Option<SerializedParticleSystem2D>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
-    ui_toggle: Option<SerializedUiToggle>,
+    ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
     ui_toggle_group: Option<UiToggleGroup>,
     ui_dropdown: Option<SerializedUiDropdown>,
     ui_canvas_group: Option<SerializedCanvasGroup>,
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
@@ -122,7 +123,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
-            ui_button: row.ui_button,
+            ui_button: row.ui_button.map(Into::into),
             rigid_body_2d: row.rigid_body_2d,
             collider_2d: row.collider_2d,
             tilemap_collider_2d: row.tilemap_collider_2d,
@@ -141,16 +142,17 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d,
+            particle_system_3d: None,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
-            ui_toggle: row.ui_toggle,
+            ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group,
             ui_dropdown: row.ui_dropdown,
             ui_canvas_group: row.ui_canvas_group,
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d,
+            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
             camera_follow_2d: row.camera_follow_2d,
             rigid_body_3d: row.rigid_body_3d,
             collider_3d: row.collider_3d,
@@ -171,8 +173,39 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
+            shared_sprite_skeleton_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
-            particle_system_3d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
         }).collect(),
     })
+}
+
+#[cfg(test)]
+pub(in crate::format) fn encode_v51_for_test(scene: SceneAsset) -> Vec<u8> {
+    let legacy = SceneV51 {
+        schema_version: 51,
+        name: scene.name,
+        physics_2d: scene.physics_2d,
+        physics_3d: scene.physics_3d,
+        entities: scene.entities.into_iter().map(|row| EntityV51 {
+            stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, layer: row.layer,
+            is_static: row.is_static, parent_id: row.parent_id, sibling_index: row.sibling_index, translation: row.translation, rotation: row.rotation,
+            scale: row.scale, mesh: row.mesh, camera: row.camera, dir_light: row.dir_light, point_light: row.point_light,
+            sprite: row.sprite, rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler, ui_image: row.ui_image,
+            ui_text: row.ui_text, ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into), rigid_body_2d: row.rigid_body_2d,
+            collider_2d: row.collider_2d, tilemap_collider_2d: row.tilemap_collider_2d, animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
+            grid_2d: row.grid_2d, tilemap: row.tilemap, ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect, ui_scrollbar: row.ui_scrollbar,
+            ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation, scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
+            shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into),
+            ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
+            skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(|skin| super::SpriteSkinV49 { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path }), camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
+            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source, audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
+            prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d,
+            aspect_ratio_fitter: row.aspect_ratio_fitter, lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
+            trail_renderer_2d: row.trail_renderer_2d, sorting_group: row.sorting_group, area_directional_force_2d: row.area_directional_force_2d,
+        }).collect(),
+    };
+    let mut bytes = b"MSCENE51".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).unwrap());
+    bytes
 }

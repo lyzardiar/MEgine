@@ -34,7 +34,7 @@ mod lighting_transaction;
 #[path = "lighting_transaction_tests.rs"]
 mod lighting_2d_transaction_tests;
 #[path = "prefab_transaction.rs"]
-mod prefab_transaction;
+pub(crate) mod prefab_transaction;
 pub use prefab_transaction::{preview_live_prefab_field, read_live_prefab_field, reconcile_live_prefabs, reconcile_live_prefabs_after_apply};
 pub use prefab_transaction::apply::{PrefabApplyCommit, PrefabApplyError, PrefabApplyImpact, PrefabApplyItem, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 #[path = "removed_entity.rs"]
@@ -285,6 +285,7 @@ pub enum SceneOp {
     RemoveShadowCaster2D { entity_bits: u64 },
     SetSpriteLightMode { entity_bits: u64, light_mode: LightMode2D },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
+    SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
     SetSpriteSkin2D { entity_bits: u64, value: Option<SerializedSpriteSkin2D> },
     SetAudioSource { entity_bits: u64, value: Option<crate::SerializedAudioSource> },
     SetAudioListener { entity_bits: u64, present: bool },
@@ -356,6 +357,7 @@ enum InverseOp {
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
+    RestoreSharedSpriteSkeleton2D(Entity, Option<me_render::sprite_skin::SharedSpriteSkeleton2D>),
     RestoreAudioSource(Entity, Option<crate::SerializedAudioSource>),
     RestoreAudioListener(Entity, bool),
     DespawnSpawned(Entity),
@@ -410,13 +412,9 @@ impl TransactionLog {
         }
     }
 
-    pub fn undo_len(&self) -> usize {
-        self.undo_stack.len()
-    }
+    pub fn undo_len(&self) -> usize { self.undo_stack.len() }
 
-    pub fn redo_len(&self) -> usize {
-        self.redo_stack.len()
-    }
+    pub fn redo_len(&self) -> usize { self.redo_stack.len() }
 
     pub fn last_undo_label(&self) -> Option<&str> {
         self.undo_stack.last().map(|t| t.label.as_str())
@@ -718,6 +716,7 @@ fn apply_single_op(
         SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
         | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
         | SceneOp::SetSpriteLightMode { .. } => LightingOp::from_scene_op(op).apply(world),
+        SceneOp::SetSharedSpriteSkeleton2D { entity_bits, value } => sprite_skin_2d_transaction::apply_shared(world, *entity_bits, value.as_ref()),
         SceneOp::SetSpriteSkin2D { entity_bits, value } => sprite_skin_2d_transaction::apply(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioSource { entity_bits, value } => audio_transaction::apply_source(world, *entity_bits, value.as_ref()),
         SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),
@@ -935,6 +934,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         }
         InverseOp::RestoreAudioSource(entity, value) => audio_transaction::restore_source(world, entity, value.as_ref()),
         InverseOp::RestoreAudioListener(entity, present) => audio_transaction::restore_listener(world, entity, present),
+        InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
         InverseOp::RestoreSpriteSkin2D(entity, value) => sprite_skin_2d_transaction::restore(world, entity, value.as_ref()),
         InverseOp::RestorePhysicsSettings2D(settings) => set_physics_settings_2d(world, settings),
         InverseOp::RestorePhysics3D(before) => before.restore(world),

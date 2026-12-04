@@ -60,6 +60,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if state.script_debug.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
+        && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
     if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_skin2d::asset(tree, state, path, w, h);
     }
@@ -322,6 +324,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     trail::build(tree, app, state, content, e, w);
     crate::inspector_tilemap::build(tree, app, state, content, e, w);
     crate::physics_2d::build_inspector(tree, app, state, content, e, w);
+    crate::inspector_skin2d::swap::root(tree, state, app, content, e, w);
     crate::inspector_skin2d::component(tree, app, state, content, e, w);
     build_extended_components(tree, app, state, content, e);
     crate::state::audio::ui::build(tree, app, state, content, e, w);

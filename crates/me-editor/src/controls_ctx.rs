@@ -407,6 +407,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
     };
+    if tree.is_some_and(|tree| crate::inspector_anim2d::blend::picker_wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_camera_stack_2d::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::inspector_font_ui::wheel(tree, state, app, cursor_px, lines)) { return; }
     if tree.is_some_and(|tree| crate::rule_tile_variant::wheel(tree, state, cursor_px, lines)) { return; }
@@ -418,7 +419,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -433,6 +434,10 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("InspectorBody") => {
             let scroll = state.rule_tile.variant.reveal_scroll.take().or(state.prefab_ui.reveal_scroll.take()).or(state.script_ui.reveal_scroll.take()).unwrap_or(state.insp_scroll);
             state.insp_scroll = (scroll - step).clamp(0.0, max[3]);
+        }
+        Some("AnimatorSidebar") => {
+            let blend = &state.animator2d.blend;
+            blend.scroll.set((blend.scroll.get() - step).clamp(0.0, blend.scroll_max.get()));
         }
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),

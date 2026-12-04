@@ -18,13 +18,24 @@ pub struct PrefabReconcileReport {
 #[derive(Debug, thiserror::Error)]
 pub enum PrefabVariantMaterializationError {
     #[error(transparent)]
+    Nested(#[from] Box<crate::prefab_instance::nested::NestedPrefabIssue>),
+    #[error(transparent)]
     Unavailable(#[from] Box<PrefabVariantSourceIssue>),
-    #[error("could not reconcile Prefab variant sources {identities:?}: {source}")]
+    #[error("could not reconcile Prefab sources {identities:?}: {source}")]
     Reconcile { identities: Vec<(PrefabSourceRef, PrefabSourceRef)>, source: Error },
 }
 
 /// Cook only author-scene instances linked to variants. Keep the document intact on failure.
 pub fn materialize_scene_variants(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
+    materialize_linked_sources(scene, registry, false)
+}
+
+/// Cook enabled author scenes using the same effective sources as live scene reconciliation.
+pub fn materialize_scene_prefabs(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
+    materialize_linked_sources(scene, registry, true)
+}
+
+fn materialize_linked_sources(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, include_nested: bool) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
     let root_links: HashMap<_, _> = scene.entities.iter().filter_map(|record| {
         record.prefab_link.as_ref().filter(|link| record.stable_id == link.instance_root_id).map(|link| (record.stable_id, &link.source))
     }).collect();
@@ -34,6 +45,24 @@ pub fn materialize_scene_variants(scene: &mut SceneAsset, registry: &mut PrefabS
     for link in scene.entities.iter().filter_map(|record| record.prefab_link.as_ref()) {
         let entry = registry.register(&link.source);
         if let Some(issue) = &entry.variant_issue { return Err(Box::new(issue.clone()).into()); }
+        if include_nested {
+            if let Some(issue) = &entry.nested_issue { return Err(Box::new(issue.clone()).into()); }
+            if let Some(nested) = &entry.nested {
+                let parent = nested.parent.clone();
+                let (position, child) = crate::prefab_instance::nested::first_position(&nested.authored);
+                let matches_root = root_links.get(&link.instance_root_id).is_some_and(|root_source| {
+                    registry.register(root_source).nested.as_ref().is_some_and(|nested| nested.parent == parent)
+                });
+                if !matches_root {
+                    use crate::prefab_instance::nested::{NestedPrefabFailure, NestedPrefabIssue};
+                    let failure = NestedPrefabFailure::Mapping(format!("missing or mismatched scene instance root {}", link.instance_root_id));
+                    return Err(Box::new(NestedPrefabIssue { parent, position, child, failure }).into());
+                }
+                roots.insert(link.instance_root_id);
+                if seen.insert(parent.clone()) { identities.push((parent, child)); }
+                continue;
+            }
+        }
         let Some(variant) = &entry.variant else { continue; };
         let source = PrefabSourceRef::from(&variant.source);
         let base = variant.document.base.clone();

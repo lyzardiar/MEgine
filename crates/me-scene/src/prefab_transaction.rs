@@ -10,7 +10,7 @@ use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::Tilemap};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "prefab_transaction/apply.rs"]
-pub(super) mod apply;
+pub(crate) mod apply;
 
 #[derive(Clone, Debug)]
 pub(super) struct PrefabNodeSnapshot {
@@ -79,6 +79,29 @@ fn source_ids(world: &World, root: Entity) -> HashMap<u64, u64> {
 }
 
 pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<Entity>) -> Result<(), TxError> {
+    let placement = match op {
+        SceneOp::SetTransform { entity_bits, translation, .. } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            world.get::<LocalTransform>(entity).is_some_and(|before| before.translation != *translation).then_some(*entity_bits)
+        },
+        SceneOp::SetPrefabField { entity_bits, field_key, .. } if matches!(field_key.as_str(), "transform.translation" | "rect_transform.anchored_position") => Some(*entity_bits),
+        SceneOp::SetCanvasComponent { entity_bits, component } if matches!(component.as_ref(), CanvasComponentEdit::Rect(_)) => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let CanvasComponentEdit::Rect(after) = component.as_ref() else { unreachable!() };
+            let before = world.get::<crate::RectTransform>(entity).map(|rect| rect.anchored_position);
+            (before != after.as_ref().map(|rect| rect.anchored_position)).then_some(*entity_bits)
+        }
+        _ => None,
+    };
+    if let Some(bits) = placement {
+        let entity = entity_from_bits(bits)?;
+        if let Some(node) = world.get::<PrefabInstanceNode>(entity)
+            && !unpacked.contains(&node.instance_root)
+            && crate::prefab_instance::nested::scene_position(world, entity).is_some_and(|position| position.scene_root == entity)
+        {
+            return Err(TxError::PrefabTopologyLocked(bits));
+        }
+    }
     let (bits, deleting, sibling, parent) = match op {
         SceneOp::SetPrefabField { entity_bits, field_key, .. } if matches!(field_key.as_str(), "parent_id" | "sibling_index") => {
             let (entity, node) = node(world, *entity_bits)?;
@@ -110,6 +133,12 @@ pub(super) fn validate_command(world: &World, op: &SceneOp) -> Result<(), TxErro
             let key = field_key.parse::<PrefabFieldId>()?;
             if matches!(op, SceneOp::RevertPrefabComponent { .. }) && key.component_key() != Some(key.as_str()) {
                 return Err(TxError::InvalidPrefabComponent(field_key.clone()));
+            }
+            if key.is_root_placement(true)
+                && crate::prefab_instance::nested::scene_position(world, entity_from_bits(*entity_bits)?)
+                    .is_some_and(|position| position.scene_root.to_bits() == *entity_bits)
+            {
+                return Err(TxError::PrefabTopologyLocked(*entity_bits));
             }
             let template = source(world, node).ok_or(TxError::PrefabSourceUnavailable(*entity_bits))?;
             if !template.entities.iter().any(|record| record.stable_id == node.source_entity_id) { return Err(TxError::PrefabSourceUnavailable(*entity_bits)); }

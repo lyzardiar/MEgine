@@ -169,6 +169,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(trail) = &rec.trail_renderer_2d { cmd.insert(trail.clone()); }
     if let Some(group) = &rec.sorting_group { cmd.insert(group.clone()); }
     if let Some(mask) = &rec.sprite_mask_2d { cmd.insert(mask.clone()); }
+    if let Some(root) = &rec.shared_sprite_skeleton_2d { cmd.insert(root.clone()); }
     if let Some(skin) = &rec.sprite_skin_2d { cmd.insert(SpriteSkin2D::from(skin)); }
     if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
     if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }

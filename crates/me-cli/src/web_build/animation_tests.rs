@@ -1,12 +1,13 @@
 use super::{WebBuildError, run_with_bindings};
 use crate::toolchain_check::{BINDINGS_JS, BINDINGS_WASM};
-use me_anim::{anim2d::{ClipRef, ControllerRef}, controller::{AnimatorController, AnimatorTransition}};
+use me_anim::{anim2d::{ClipRef, ControllerRef}, controller::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorTransition, BlendTree1D, BlendTreeChild1D}};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
+use me_platform::{MemoryMount, Vfs};
 use me_project::StagingDir;
-use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, animation_2d::{AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D}, save_scene_ron};
+use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D}, save_scene_ron};
 use serde::Deserialize;
-use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}, sync::Arc};
 
 const STARTUP: &str = "assets/scenes/Main.mscene.ron";
 const CONTROLLER: &str = "assets/motions/Main.controller.ron";
@@ -117,7 +118,7 @@ impl Fixture {
 }
 
 #[derive(Deserialize)]
-struct IndexedFiles { files: Vec<IndexedFile> }
+struct IndexedFiles { files: Vec<IndexedFile>, startup_scene: String, sprite_payload: BTreeMap<String, String> }
 
 #[derive(Deserialize)]
 struct IndexedFile { path: String, bytes: u64, blake3: String, required: bool, vfs: bool }
@@ -213,5 +214,85 @@ fn web_animation_closure_preflight_and_manifest() {
         assert!(output.join("mengine-web-manifest.json").is_file());
         fs::write(path, original).unwrap();
         println!("{case}: {} before staging", error.exit);
+    }
+}
+
+#[test]
+fn web_animation_blend_tree_cooks_zero_weight_clip_and_rejects_invalid_reachable_dependencies() {
+    const LOW: &str = "assets/motions/Low.anim2d.ron";
+    const ZERO: &str = "assets/motions/ZeroWeight.anim2d.ron";
+    const ZERO_SPRITE: &str = "assets/frames/ZeroWeight.png";
+    const FALLBACK_SPRITE: &str = "assets/frames/Fallback.png";
+    let fixture = Fixture::new();
+    let low = fixture.clip(LOW, None, "");
+    let zero = fixture.clip(ZERO, Some(ZERO_SPRITE), "");
+    let fallback = fixture.clip(ENTRY, Some(FALLBACK_SPRITE), "");
+    let controller_file = fixture.project.join(CONTROLLER);
+    let mut controller: AnimatorController = ron::from_str(&fs::read_to_string(&controller_file).unwrap()).unwrap();
+    controller.controller_name = "Cook tree".into();
+    controller.parameters.push(AnimatorParam { name: "Blend".into(), value: AnimatorParamValue::Float(0.0) });
+    let tree = BlendTree1D { parameter: "Blend".into(), children: vec![
+        BlendTreeChild1D { threshold: 0.0, clip: low.clone() }, BlendTreeChild1D { threshold: 1.0, clip: zero.clone() },
+    ] };
+    assert_eq!(tree.weights(tree.validate(&controller.parameters).unwrap()).weight(1), 0.0);
+    controller.states[0].blend_tree_1d = Some(tree.clone());
+    controller.states[3].blend_tree_1d = Some(BlendTree1D { parameter: "Missing".into(), ..tree });
+    let save = |controller: &AnimatorController| fs::write(&controller_file, ron::to_string(controller).unwrap()).unwrap();
+    save(&controller);
+
+    let output = fixture.stage.path().join("cooked-tree");
+    run_with_bindings(&args(&fixture, &output), |_| Ok(staged_bindings)).unwrap();
+    let indexed: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    for path in files([LOW, ZERO, ZERO_SPRITE, ENTRY, FALLBACK_SPRITE]) {
+        assert!(indexed.files.iter().any(|file| file.required && file.vfs && file.path == path), "missing packaged {path}");
+    }
+    let paths: Vec<_> = indexed.files.into_iter().filter(|file| file.required && file.vfs).map(|file| file.path).collect();
+    assert!(!paths.iter().any(|path| path == DORMANT || path == DORMANT_SPRITE));
+
+    let mount = Arc::new(MemoryMount::new());
+    for path in &paths { mount.insert(path, fs::read(output.join(path)).unwrap()).unwrap(); }
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let mut world = me_ecs::World::new();
+    me_scene::restore_scene_from_vfs(&mut world, &vfs, &indexed.startup_scene).unwrap();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &paths).unwrap();
+    assets.validate_packaged_motions().unwrap();
+    for (clip, sprite) in [(&zero, ZERO_SPRITE), (&fallback, FALLBACK_SPRITE)] {
+        let frame = assets.clip(clip).unwrap().sprite_frames().next().unwrap();
+        assert_eq!(frame.sprite_path, sprite);
+        assert!(assets.sprite_references().contains(&me_scene::animation_2d::sprite_reference_2d(frame)));
+        assert_eq!(image::load_from_memory(&vfs.read_bytes(sprite).unwrap()).unwrap().width(), 4);
+        let cooked = me_asset::decode_cooked_texture_bytes(&vfs.read_bytes(&indexed.sprite_payload[sprite]).unwrap()).unwrap();
+        assert_eq!((cooked.width, cooked.height), (4, 4));
+    }
+    let incomplete: Vec<_> = paths.into_iter().filter(|path| path != ZERO).collect();
+    let assets = AnimationAssets2D::load_from_vfs(&mut world, &vfs, &incomplete).unwrap();
+    let error = assets.validate_packaged_motions().unwrap_err();
+    assert!(error.contains("Cook tree") && error.contains("Entry") && error.contains("children[1].clip"), "{error}");
+
+    let rejects = |case: &str, context: &str, reason: &str| {
+        let rejected = fixture.stage.path().join(case);
+        let error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(&args(&fixture, &rejected), |_| panic!("compiler ran for {case}")).unwrap_err();
+        let detail = error.to_string();
+        assert_eq!(error.exit, 3, "{case}: {detail}");
+        assert!(!rejected.exists() && detail.contains("Cook tree") && detail.contains("Entry") && detail.contains(context) && detail.contains(reason), "{case}: {detail}");
+        let legacy_error = crate::cook::cook_project(&fixture.project, false).unwrap_err();
+        assert!(legacy_error.contains("Cook tree") && legacy_error.contains("Entry") && legacy_error.contains(context) && legacy_error.contains(reason), "{case}: {legacy_error}");
+    };
+    controller.states[0].blend_tree_1d.as_mut().unwrap().children[1].threshold = 0.0;
+    save(&controller);
+    rejects("duplicate-threshold", "children[1].threshold", "duplicated");
+    controller.states[0].blend_tree_1d.as_mut().unwrap().children[1].threshold = 1.0;
+    save(&controller);
+    for (case, path, context, reason) in [
+        ("missing-zero-weight-clip", ZERO, "children[1].clip", "missing 2D motion"),
+        ("missing-zero-weight-sprite", ZERO_SPRITE, "children[1].clip", "2D animation Sprite"),
+        ("missing-tree-fallback", ENTRY, "motion_2d", "missing 2D motion"),
+    ] {
+        let path = fixture.project.join(path);
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        rejects(case, context, reason);
+        fs::write(path, bytes).unwrap();
     }
 }

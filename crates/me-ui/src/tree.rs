@@ -137,6 +137,7 @@ pub enum WidgetKind {
 
 pub struct UiNode {
     pub name: String,
+    pub accessible_label: Option<String>,
     pub kind: WidgetKind,
     pub style: UiStyle,
     pub parent: Option<UiNodeId>,
@@ -186,6 +187,7 @@ impl UiTree {
         let taffy_node = self.taffy.new_leaf(t_style).expect("taffy new_leaf");
         self.nodes.insert(UiNode {
             name: name.into(),
+            accessible_label: None,
             kind,
             style,
             parent: None,

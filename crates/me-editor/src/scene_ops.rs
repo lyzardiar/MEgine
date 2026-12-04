@@ -109,6 +109,7 @@ impl EditorState {
         if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
             crate::keyboard::finish_text_focus(self, app);
         }
+        crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
         self.tile_preview_clock.hold();
@@ -176,6 +177,7 @@ impl EditorState {
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
@@ -234,6 +236,7 @@ impl EditorState {
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
+        crate::inspector_skin2d::swap::observe(self, app);
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
 
@@ -282,6 +285,7 @@ impl EditorState {
         }
         self.remap_scene_selection(&id_map);
         self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::end_play(self, &id_map);
         let restored_sel = self
             .tools
@@ -307,14 +311,19 @@ impl EditorState {
         if self.pre_play_viewport_tab == ViewportTab::Scene && !self.dock.is_tab_active("scene_view") {
             self.open_dock_panel("scene_view", "Scene", &["game_view"]);
         }
+        let same_selection = self.selected.and_then(|entity| id_map.get(&entity.to_bits()).copied()) == restored_sel;
+        let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));
         self.selected = None;
         self.select_entity(restored_sel, app);
+        if same_selection && self.focus_panel == crate::state::FocusPanel::Inspector && part_focus.is_some() { self.canvas_controls.focus = part_focus; }
+        crate::inspector_skin2d::swap::end_session(self, same_selection);
         self.rule_tile.show_inspector = self.rule_tile.play_inspector;
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
         self.particle_preview.restore(&id_map);
         self.insp_scroll = self.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
+        crate::timeline_2d_actions::refresh_shared_parts(self, app);
         app.tick_edit_only();
         crate::particle_preview::sync(self, app, std::time::Instant::now());
         self.particle_preview.reset_clock();
