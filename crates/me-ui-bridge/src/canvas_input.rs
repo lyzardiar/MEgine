@@ -686,7 +686,9 @@ impl CanvasRuntime {
                     || hovered && pointer.standard_press.is_some_and(|(receiver, _)| receiver.entity == entity);
                 (pressed, hovered)
             });
-            return SelectableVisualState::resolve(enabled, pressed, focused, hovered);
+            let confirmed = focused && self.nav.toggle_confirmed == Some(entity) && world.get::<me_scene::UiToggle>(entity)
+                .is_some_and(|toggle| toggle.transition == me_scene::SelectableTransition::SpriteSwap);
+            return SelectableVisualState::resolve(enabled, pressed || confirmed, focused, hovered);
         }
         let enabled = world.get::<UiButton>(entity).is_none_or(|button| button.interactable);
         if let (Some(pointer), Some(&canvas)) = (self.pointers.get(&MOUSE_POINTER_ID), self.frame.owners.get(&entity)) {

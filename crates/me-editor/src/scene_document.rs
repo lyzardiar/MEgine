@@ -34,6 +34,7 @@ impl EditorState {
             self.composite_scene.clear_authored_source();
             crate::inspector_sprite_mask::cancel_authoring(self);
             crate::inspector_camera_stack_2d::cancel(self);
+            crate::inspector_virtual_camera_2d::reset(self);
             crate::polygon_vertices::close(self);
             crate::inspector_graphic_effects::cancel(self);
             crate::inspector_particle_2d::on_selection(self);
@@ -42,6 +43,9 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            if self.open_menu == crate::state::OpenMenu::CanvasPicker
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_canvas_sprite_swap::tab_control) { self.close_menus(); }
+            self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);
@@ -185,6 +189,7 @@ impl EditorState {
         self.lod_views = Default::default();
         crate::inspector_sprite_mask::cancel_authoring(self);
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::reset(self);
         crate::polygon_vertices::close(self);
         crate::inspector_graphic_effects::cancel(self);
         self.lod_inspector.cancel();

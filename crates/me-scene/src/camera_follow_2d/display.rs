@@ -11,7 +11,7 @@ use std::collections::HashMap;
 type FollowTarget = (Entity, Option<(Entity, u64)>);
 
 #[derive(Clone, Copy)]
-pub(super) struct TargetPose {
+pub(crate) struct TargetPose {
     pub entity: Entity,
     pub affine: Affine3A,
     pub boundary: Option<(Entity, u64)>,
@@ -65,7 +65,7 @@ fn display_body(physics: &PhysicsWorld2D, entity: Entity, sample: BodyDisplaySam
     RuntimeDisplayBody2D { position: pose.position, angle_delta: pose.angle - current_angle, interpolating }
 }
 
-pub(super) fn committed_pose(world: &World, entity: Entity, remaining: usize) -> Option<TargetPose> {
+pub(crate) fn committed_pose(world: &World, entity: Entity, remaining: usize) -> Option<TargetPose> {
     let local = world.get::<LocalTransform>(entity)?.to_affine();
     if let Some((physics, _, sample)) = committed_body(world, entity) {
         let raw = Mat4::from(live_pose(world, entity, remaining)?);
@@ -88,15 +88,19 @@ pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
         Some((entity, display_body(physics, entity, sample, transform.to_mat4(), fraction, interpolating)))
     }).collect();
     let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
-    let mut cameras = world.query::<(Entity, &Camera3D, &CameraFollow2D, &CameraCenterHistory)>();
+    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory)>();
     let viewport = *world.resource::<CameraFollowViewport2D>();
-    let has_bounds = cameras.iter(world).any(|(_, _, follow, _)| follow.bounds_enabled);
+    let virtual_viewport = crate::virtual_camera_2d::follow_viewport(world, viewport);
+    let has_bounds = cameras.iter(world).any(|(_, _, _, follow, _)| follow.bounds_enabled);
     let has_draws = has_bounds && scene_has_3d_draws(world);
-    let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, follow, history)| {
+    let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history)| {
+        let camera = virtual_camera.map(|camera| camera.follow_camera()).or(camera.copied())?;
+        let camera = &camera;
         if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }
         let mut center = history.center(&tree, latest, follow.target);
         if follow.bounds_enabled {
             let pose = Affine3A::from_mat4(tree.get(entity)?.to_mat4());
+            let viewport = if virtual_camera.is_some() { virtual_viewport } else { viewport };
             let half = viewport.half_extents(camera, pose, has_draws)?;
             center = FollowBounds2D::from_authored(follow.bounds_min, follow.bounds_max).0.clamp_center(center, half);
         }

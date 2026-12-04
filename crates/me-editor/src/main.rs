@@ -42,6 +42,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
+mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
 mod headless_frame_debugger;
@@ -52,6 +53,7 @@ mod headless_physics_3d;
 mod headless_polygon_collider_2d;
 mod headless_composite_collider_2d;
 mod headless_area_force_2d;
+mod headless_box_cast_2d;
 mod headless_joints_3d;
 mod headless_prefab_overrides;
 mod headless_particles_2d;
@@ -79,6 +81,7 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_sprite_mask;
 mod inspector_canvas_controls;
+mod inspector_canvas_sprite_swap;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
@@ -106,6 +109,7 @@ mod headless_trail_renderer_2d;
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
 mod inspector_camera_stack_2d;
+mod inspector_virtual_camera_2d;
 mod inspector_lod_group;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
@@ -574,6 +578,7 @@ impl NativeEditorRunner {
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
+                    comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
@@ -650,6 +655,10 @@ fn main() {
     }
     if let Some(result) = headless_area_force_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Area Directional Force 2D verification failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args_os, headless_box_cast_2d::run) {
+        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
         return;
     }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -760,6 +769,13 @@ fn main() {
     if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Animation Event Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_animator_blend_tree_1d::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Animator 1D Editor verification failed: {error}");
             std::process::exit(1);
         }
         return;

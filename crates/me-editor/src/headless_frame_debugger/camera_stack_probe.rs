@@ -87,7 +87,7 @@ fn run(editor: &mut Editor, size: [u32; 2], script: &Path, output: &Path, debug:
     Ok(())
 }
 
-fn start_game(editor: &mut Editor, size: [u32; 2]) -> Result<(UiRect, UiTree)> {
+pub(super) fn start_game(editor: &mut Editor, size: [u32; 2]) -> Result<(UiRect, UiTree)> {
     editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     editor.state.enter_play_mode(&mut editor.app);
     require(editor.state.is_playing, "Editor Game replay could not enter Play")?;

@@ -103,6 +103,7 @@ impl PrefabVariantDocument {
 
     /// Apply presence before fields and keep authored keys even when the base has the same value.
     pub fn materialize(&self, base: &PrefabAsset) -> Result<MaterializedPrefabVariant, PrefabVariantError> {
+        if crate::prefab_instance::nested::has_links(base) { return Err(invalid("A Prefab with nested instances cannot be a Variant base")); }
         let mut document = self.clone();
         document.sort_and_validate()?;
         let mut template = upgrade_prefab(base.clone()).map_err(|error| invalid(error.to_string()))?;
@@ -235,6 +236,14 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
             let levels: Vec<crate::SerializedLodLevel> = value.decode()?;
             levels.into_iter().flat_map(|level| level.members).find_map(|member| match member {
                 crate::SerializedLodMemberRef::Entity(id) if !ids.contains(&id) => Some((id, false)),
+                _ => None,
+            })
+        }
+        "virtual_camera_rig_2d.cameras" => {
+            let cameras: [SceneEntityBinding; 2] = value.decode()?;
+            cameras.into_iter().find_map(|binding| match binding {
+                SceneEntityBinding::Entity(id) if !ids.contains(&id) => Some((id, false)),
+                SceneEntityBinding::Missing(id) => Some((id, true)),
                 _ => None,
             })
         }

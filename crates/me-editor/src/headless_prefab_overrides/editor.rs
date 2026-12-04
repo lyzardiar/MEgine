@@ -91,7 +91,8 @@ impl Editor {
                 let down = bottom(target) + 2.0 - bottom(body);
                 let up = target.y - body.y - 2.0;
                 if down > 0.0 || up < 0.0 {
-                    self.state.insp_scroll = (self.state.insp_scroll + down.max(0.0) + up.min(0.0)).max(0.0);
+                    let scroll = self.state.prefab_ui.reveal_scroll.take().unwrap_or(self.state.insp_scroll);
+                    self.state.insp_scroll = (scroll + down.max(0.0) + up.min(0.0)).max(0.0);
                     return Ok(self.tree());
                 }
                 break;

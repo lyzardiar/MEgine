@@ -171,6 +171,38 @@ class ComparatorTests(unittest.TestCase):
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False)
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
 
+    def test_runtime_aliases_and_sort_sources(self):
+        self.write()
+        data = self.editor
+        cases = data["cases"]
+        cases["TR-01.multi_step"] = cases.pop("TR-01.same_frame")
+        cases["TR-02.reversal"] = cases.pop("TR-02.reverse")
+        frames = cases["TR-06"]["frames"]
+        frames["s3"] = frames.pop("group_enabled")
+        cases["TR-06.disabled_group"] = {"frames": {"s3": frames.pop("group_disabled")}}
+        cases["TR-06.same_entity"] = {"frames": {"s3": frames.pop("same_key")}}
+        frames = cases["TR-07"]["frames"]
+        for canonical, actual in (("live", "s3"), ("last_after_mutation", "last_after_live_change"), ("unfrozen", "live_after_release")):
+            frames[actual] = frames.pop(canonical)
+        self.editor_path.write_text(json.dumps(data), encoding="utf-8")
+        normalized = VERIFY.read_report(self.editor_path)
+        self.assertIn("TR-01.same_frame", normalized)
+        self.assertIn("TR-02.reverse", normalized)
+        self.assertIn("group_disabled", normalized["TR-06"]["frames"])
+        self.assertIn("unfrozen", normalized["TR-07"]["frames"])
+        draws = VERIFY.read_draws([{"event_id": 0, "sources": [{"object": 3, "type": "Trail", "sort_path": [{"key": [100, 0, 0, 0]}], "geometry_range": [0, 6]}]}])
+        self.assertEqual(VERIFY.flat(draws), [("trail", "Trail", (("Gameplay", 0),))])
+
+    def test_corner_is_recomputed_from_raw_triangles(self):
+        geometry = self.editor["cases"]["TR-02"]["checks"]["join"]
+        geometry["triangles"] = [[[0, 0], [0, 0], [2, 2]], [[0, 0], [6, -2], [2, 2]], [[2, 2], [6, -2], [0, 0]], [[6, -2], [0, 0], [0, 0]]]
+        check = VERIFY.Differences()
+        VERIFY.verify_corner("TR-02", self.editor["cases"]["TR-02"], check)
+        self.assertEqual(check.items, [])
+        geometry["triangles"][0][2] = [3, 2]
+        VERIFY.verify_corner("TR-02", self.editor["cases"]["TR-02"], check)
+        self.assertTrue(check.items)
+
     def test_rejects_expired_sample_on_both_ends(self):
         for report in (self.editor, self.player):
             steps = report["cases"]["TR-04"]["steps"]

@@ -193,6 +193,8 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let projected = GuideProjection { frame: &frame, node, viewport: vp, camera_plane };
         let access = projected.access();
         let handle = projected_handle_at(projected, start, access, state, &app.world)?;
+        if crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "rect_transform.anchored_position")
+            && matches!(handle, RectHandle::Move | RectHandle::Resize(..) | RectHandle::Recover(_) | RectHandle::Pivot) { return None; }
         let (cursor, _) = scene_cursor(camera_plane, cursor)?;
         let start = frame.window_to_parent(entity, cursor)?.into();
         let pivot = node.plane_from_parent.try_inverse()?.transform_point2(node.plane_from_local.transform_point2(Vec2::ZERO));
@@ -207,6 +209,7 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let initial = *app.world.get::<LocalTransform>(entity)?;
         let (area, size) = sprite_rect(app, state, entity, vp)?;
         let handle = handle_at(area, None, start, [false; 2])?;
+        if handle == RectHandle::Move && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation") { return None; }
         Some(RectDrag::Sprite { entity, initial, size, units: ortho_height(state) / vp.height.max(1.0), start, handle })
     }
 }

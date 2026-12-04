@@ -32,6 +32,9 @@ mod canvas_standard_controls;
 mod canvas_text_links;
 mod canvas_text_links_verify;
 pub mod canvas_toggle;
+pub mod canvas_sprite_swap;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod canvas_sprite_swap_probe;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
 mod canvas_group;
@@ -71,6 +74,8 @@ mod canvas_tests;
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 pub mod canvas_stack_probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod virtual_camera_2d_replay;
 pub mod canvas_aspect_ratio_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_rect_mask_softness_probe;
@@ -108,6 +113,9 @@ pub struct GameUiCanvas {
     pub title: String,
     pub visible: bool,
 }
+
+#[cfg(test)]
+mod ss03_reference_tests;
 
 pub struct GameUiBridgePlugin;
 

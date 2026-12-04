@@ -5,8 +5,8 @@ use crate::state::FocusedInput;
 use me_app::Time;
 use me_base::Vec2;
 use me_ecs::{Entity, LocalTransform, World};
-use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsEventKind as Event, PhysicsEvents2D, PhysicsWorld2D, QueryFilter2D, RigidBody2D};
-use me_scene::{SceneActive, TransactionLog};
+use me_physics::{BodyKind, Collider2D, ColliderShape2D, PhysicsEventKind as Event, PhysicsEvents2D, PhysicsWorld2D, QueryFilter2D, RigidBody2D, sample_physics_2d, sync_bodies_and_colliders_2d};
+use me_scene::{SceneActive, SceneLayer, TransactionLog};
 use std::path::Path;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -19,8 +19,7 @@ pub(super) fn verify(editor: &mut Verification, output: &Path) -> VerifyResult {
     editor.click("PlayButton");
     editor.click("PauseButton");
     assert!(editor.state.is_playing && editor.state.is_paused);
-    assert_eq!(editor.app.world.resource::<Time>().frame_count, 0);
-    verify_queries(&editor.app.world, floor, gate, falling);
+    verify_queries(&mut editor.app.world, floor, gate, falling);
     let tree = editor.tree();
     let game = super::region(&tree, "game_view");
     assert!(super::outlines(&tree).iter().all(|(r, _)| !game.contains(r.x, r.y)));
@@ -139,10 +138,13 @@ fn cleanup_step(editor: &mut Verification, sensor: Entity, other: Entity, expect
     assert_eq!(events.iter().filter(|event| (event.sensor, event.other, event.kind) == (sensor, other, expected)).count(), 1);
 }
 
-fn verify_queries(world: &World, floor: Entity, gate: Entity, falling: Entity) {
+fn verify_queries(world: &mut World, floor: Entity, gate: Entity, falling: Entity) {
+    assert_query_frame_zero(world);
     let physics = world.resource::<PhysicsWorld2D>();
     assert_eq!((physics.rigid_body_count(), physics.collider_count()), (5, 6));
     let origin = Vec2::new(-3.0, 4.5);
+    let nearest = physics.raycast(origin, Vec2::NEG_Y, 10.0, true, QueryFilter2D::default()).expect("F0 default ray should hit Dynamic_Crate");
+    assert_eq!((nearest.entity, nearest.toi, nearest.is_sensor), (falling, 1.0, false));
     let hits = physics.raycast_all(origin, Vec2::NEG_Y, 10.0, true, QueryFilter2D::default());
     assert_eq!(hits.iter().map(|h| (h.entity, h.toi)).collect::<Vec<_>>(), [(falling, 1.0), (floor, 7.5)]);
     let hit = physics.raycast(origin, Vec2::NEG_Y, 10.0, true, QueryFilter2D { include_sensors: true, exclude_entity: Some(falling), ..Default::default() }).unwrap();
@@ -152,7 +154,35 @@ fn verify_queries(world: &World, floor: Entity, gate: Entity, falling: Entity) {
     assert_eq!((hit.entity, hit.toi, hit.normal), (falling, 0.0, Vec2::Y));
     let hit = physics.raycast(inside, Vec2::NEG_Y, 10.0, false, QueryFilter2D::default()).unwrap();
     assert_eq!((hit.entity, hit.toi), (falling, 0.5));
-    println!("Step 0: 5 rigid bodies / 6 colliders; floor, sensor, and inside-origin ray queries passed");
+    assert_eq!(physics.intersect_point(inside, QueryFilter2D::default()), [falling]);
+    let sensor_center = Vec2::new(-3.0, 0.5);
+    assert!(physics.intersect_point(sensor_center, QueryFilter2D::default()).is_empty());
+    assert_eq!(physics.intersect_point(sensor_center, QueryFilter2D { include_sensors: true, ..Default::default() }), [gate]);
+    assert!(physics.intersect_point(origin, QueryFilter2D::default()).is_empty());
+
+    let original_layer = world.get::<SceneLayer>(falling).copied();
+    world.entity_mut(falling).insert(SceneLayer(2));
+    sync_bodies_and_colliders_2d(world);
+    let physics = world.resource::<PhysicsWorld2D>();
+    let layer_2 = 1 << 2;
+    assert_eq!(physics.intersect_point(inside, QueryFilter2D { layer_mask: layer_2, ..Default::default() }), [falling]);
+    let exclude_layer_2 = QueryFilter2D { layer_mask: !layer_2, ..Default::default() };
+    let masked = physics.raycast(origin, Vec2::NEG_Y, 10.0, true, exclude_layer_2).expect("F0 ray excluding Layer 2 should hit Static_Floor");
+    assert_eq!((masked.entity, masked.toi, masked.is_sensor), (floor, 7.5, false));
+    assert!(physics.intersect_point(inside, exclude_layer_2).is_empty());
+
+    if let Some(layer) = original_layer { world.entity_mut(falling).insert(layer); }
+    else { world.entity_mut(falling).remove::<SceneLayer>(); }
+    sync_bodies_and_colliders_2d(world);
+    assert_query_frame_zero(world);
+    let restored = world.resource::<PhysicsWorld2D>().raycast(origin, Vec2::NEG_Y, 10.0, true, exclude_layer_2).expect("F0 ray should hit Dynamic_Crate after restoring its layer");
+    assert_eq!((restored.entity, restored.toi), (falling, nearest.toi));
+    println!("Frame 0 / fixed step 0: default ray Dynamic_Crate toi={}, excluding Layer 2 Static_Floor toi={}, restored ray Dynamic_Crate toi={}; crate, sensor, and empty point queries passed", nearest.toi, masked.toi, restored.toi);
+}
+
+fn assert_query_frame_zero(world: &World) {
+    assert_eq!(world.resource::<Time>().frame_count, 0);
+    assert_eq!(sample_physics_2d(world, &[], &[], &[]).fixed_step, 0);
 }
 
 fn verify_external_target(editor: &mut Verification) {

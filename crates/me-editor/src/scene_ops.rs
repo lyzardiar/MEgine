@@ -91,6 +91,7 @@ impl EditorState {
         crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);
@@ -176,6 +177,7 @@ impl EditorState {
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { return 0.0; }
@@ -283,6 +285,7 @@ impl EditorState {
         }
         self.remap_scene_selection(&id_map);
         self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
+        crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::end_play(self, &id_map);
         let restored_sel = self
             .tools
@@ -617,10 +620,18 @@ impl EditorState {
             Ok(saved) => saved,
             Err(error) => { self.log("ERR", format!("Save Prefab {relative} failed: {error}")); return; }
         };
+        let nested_parent = saved.links.iter().any(|(member, _)| app.world.get::<me_scene::PrefabInstanceNode>(*member).is_some());
         let batch = TransactionBatch { label: "Save As Prefab".into(), ops: vec![SceneOp::SetPrefabLinks(saved.links)] };
         if self.commit_tx(app, batch).is_none() { return; }
         self.refresh_assets();
-        self.selected_asset = Some(saved.asset.path);
+        if nested_parent {
+            crate::control_actions::inspect_asset(self, saved.asset.path);
+            self.focus_panel = crate::state::FocusPanel::Inspector;
+            self.prefab_asset_focus = true;
+            self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+        } else {
+            self.selected_asset = Some(saved.asset.path);
+        }
         self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 

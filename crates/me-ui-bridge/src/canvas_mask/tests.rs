@@ -64,6 +64,25 @@ impl Fixture {
 }
 
 #[test]
+fn canvas_sprite_swap_preserves_mask_source_and_replaces_visible_graphic() {
+    use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
+    let mut f = Fixture::new();
+    f.world.get_mut::<UiMask>(f.host).unwrap().show_mask_graphic = true;
+    f.world.entity_mut(f.host).insert(UiButton { transition: SelectableTransition::SpriteSwap,
+        sprites: CanvasSpriteSlots { normal: Some(CanvasSpriteRef { path: "flat".into(), slice_id: 5, ..Default::default() }), ..Default::default() },
+        ..Default::default() });
+    f.layout();
+    let node = f.runtime.frame().node(f.host).unwrap();
+    assert_eq!(f.runtime.frame().masks.source(node).unwrap().sprite.rect_px, [0, 0, 3, 1]);
+    assert_eq!(f.winner(HOLE), f.under);
+    let replacement = CanvasSprite { texture_size: [4, 4], rect_px: [1, 1, 2, 2], ..Default::default() };
+    let commands = f.runtime.draw_commands(&f.world, |_, path, slice| (path == "flat" && slice == 5).then_some(replacement));
+    let image = commands.iter().find(|cmd| cmd.entity == f.host).unwrap();
+    assert_eq!(image.debug_source().sprite_slice_id, 5);
+    assert!(matches!(image.primitive, crate::CanvasPrimitive::Sprite(sprite) if sprite == replacement));
+}
+
+#[test]
 fn image_mask_ninth_layer_and_missing_binding_fail_closed_then_recover() {
     let mut f = Fixture::new();
     let mut layers = vec![f.host];
