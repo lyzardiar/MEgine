@@ -98,6 +98,33 @@ fn image_alpha_hit_threshold_equality_transparent_zero_and_rectangle() {
 }
 
 #[test]
+fn canvas_sprite_swap_keeps_authored_alpha_hit_through_hover_press_and_cancel() {
+    use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
+    use me_ui::SelectableVisualState;
+    let mut f = Fixture::new(SpriteDrawMode::Simple, [50.0; 2]);
+    let slot = |slice_id| Some(CanvasSpriteRef { path: "replacement".into(), slice_id, ..Default::default() });
+    let mut button = f.world.get_mut::<UiButton>(f.top).unwrap();
+    button.transition = SelectableTransition::SpriteSwap;
+    button.sprites = CanvasSpriteSlots { hovered: slot(1), focused: slot(2), pressed: slot(3), ..Default::default() };
+    f.layout();
+    let opaque = [5.0, 25.0];
+    let hole = [15.0, 25.0];
+    f.route(opaque, PointerAction::Move);
+    let slice = |f: &Fixture| f.runtime.draw_commands(&f.world, |_, _, _| Some(sprite(QuadFilter::Nearest)))
+        .into_iter().find(|cmd| cmd.entity == f.top).unwrap().debug_source().sprite_slice_id;
+    assert_eq!(f.runtime.selectable_visual_state(&f.world, f.top), SelectableVisualState::Hovered);
+    assert_eq!(slice(&f), 1);
+    assert_eq!(f.winner(hole), f.under);
+    f.route(opaque, PointerAction::Press(Left));
+    assert_eq!(slice(&f), 3);
+    f.route(opaque, PointerAction::Cancel);
+    assert_ne!(slice(&f), 3);
+    assert_eq!(f.counts(), [0, 0]);
+    assert_eq!(f.winner(opaque), f.top);
+    assert_eq!(f.winner(hole), f.under);
+}
+
+#[test]
 fn image_alpha_hit_tiled_tail_and_quad_limit_match_draw_geometry() {
     let mut f = Fixture::new(SpriteDrawMode::Tiled, [9.5, 5.0]);
     f.layout();

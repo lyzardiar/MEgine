@@ -190,11 +190,7 @@ impl AnimationPose2D {
     pub(super) fn sample(&mut self, world: &World, owner: Entity, player: &AnimationPlayer2D, asset: AssetGuid, samples: impl Iterator<Item = TrackSample2D>, sprite_faults: &SpriteFaults2D) {
         for sample in samples {
             let value = AnimationValue2D::from(sample.value);
-            let (target, target_id) = if sample.slot == 0 {
-                (Some(owner), Some(owner.to_bits()))
-            } else {
-                player.bindings().get(&sample.slot).map_or((None, None), |target| (target.target(world), Some(target.stable_id())))
-            };
+            let (target, target_id) = track_target(world, owner, player, sample.slot);
             let key = |kind| AnimationFaultKey2D {
                 player: owner, asset, slot: Some(sample.slot), target_id, property: Some(sample.property), kind,
             };
@@ -232,7 +228,12 @@ pub fn sample_animation_preview_2d(world: &World, player: Entity, clip_guid: Ass
     pose
 }
 
-fn resolve_channel(world: &World, target: Option<Entity>, target_id: Option<u64>, property: TrackProperty2D) -> Result<Option<AnimationChannel2D>, AnimationFaultKind2D> {
+pub(super) fn track_target(world: &World, owner: Entity, player: &AnimationPlayer2D, slot: u32) -> (Option<Entity>, Option<u64>) {
+    if slot == 0 { (Some(owner), Some(owner.to_bits())) }
+    else { player.bindings().get(&slot).map_or((None, None), |target| (target.target(world), Some(target.stable_id()))) }
+}
+
+pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: Option<u64>, property: TrackProperty2D) -> Result<Option<AnimationChannel2D>, AnimationFaultKind2D> {
     use AnimationFaultKind2D::*;
     use TrackProperty2D::*;
     let target = target.ok_or(if target_id.is_some() { TargetMissing } else { BindingMissing })?;
