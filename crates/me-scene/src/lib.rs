@@ -24,12 +24,12 @@ pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
-pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_variants};
+pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_prefabs, materialize_scene_variants};
 pub mod prefab_instance;
 pub mod prefab_variant;
 pub use prefab_instance::{
     PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
-    capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
+    capture_nested_prefab_subtree, capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
 };
 pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;

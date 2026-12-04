@@ -93,6 +93,7 @@ impl EditorState {
         let inspected = self.inspect_prefab_asset(path);
         let Some(entry) = &inspected.entry else { return Some("Prefab source unavailable"); };
         if entry.variant.is_some() { return Some("A Prefab Variant cannot be a parent"); }
+        if entry.nested.is_some() { return Some("A Prefab with nested instances cannot be a Variant base"); }
         if entry.template.is_none() { return Some("Prefab source unavailable"); }
         if entry.state.resolved_source().and_then(|source| source.guid).is_none() { return Some("Base needs a Prefab asset GUID"); }
         None
@@ -109,6 +110,7 @@ impl EditorState {
         let mut registry = PrefabSourceRegistry::scan(&self.project_root).map_err(|error| error.to_string())?;
         let entry = registry.register(&identity);
         if entry.variant.is_some() { return Err("A Prefab Variant cannot be a parent".into()); }
+        if entry.nested.is_some() { return Err("A Prefab with nested instances cannot be a Variant base".into()); }
         if entry.template.is_none() || entry.state.resolved_source() != Some(identity.clone()) {
             return Err(entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", identity.path, entry.state), ToString::to_string));
         }
