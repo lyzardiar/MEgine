@@ -20,6 +20,11 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
         use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};
         let output = args.get(flag + 1).ok_or("expected an output directory")?;
         let output = std::path::Path::new(output);
+        if args.iter().any(|arg| arg == "--verify-single-render-residency") {
+            let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
+            verify_render(&output.join("render/base"), &gpu, false)?;
+            return verify_render(&output.join("render/shared"), &gpu, true);
+        }
         let project = me_project::Project::open(&prepare(output)?)?;
         let scene = project.scene(None, me_project::Role::Editor, true)?;
         check(scene.relative.to_string_lossy().replace('\\', "/") == OUTPOST, "Editor startup did not use index 0")?;
@@ -57,16 +62,42 @@ pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::
     })())
 }
 
+fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool) -> me_scene::scene_switch::verify::Result {
+    use me_scene::scene_switch::verify::{check, render::{self, Frame}};
+    let project = render::prepare_fixture(output, gpu.device.limits().max_texture_dimension_2d, include_shared)?;
+    let scene = project.scene(None, me_project::Role::Editor, true)?;
+    let catalog = project.scene_list()?.catalog;
+    let failure = include_shared.then(|| catalog.resolve(&me_project::SceneAddress::PathOrName("UploadFailure".into())).map(|target| target.guid)).transpose()?;
+    let mut app = crate::build_editor_app(true);
+    let mut state = crate::state::EditorState::for_project(project.root.clone(), project.assets.clone());
+    state.open_scene_document(&scene.absolute, &mut app)?;
+    state.enter_play_mode(&mut app);
+    check(state.is_playing, "Editor did not enter Play")?;
+    let compositor = crate::compositor::EditorCompositor::new(gpu.clone(), me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let [width, height] = render::SIZE;
+    let slot = me_ui::UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
+    let mut host = (compositor, state);
+    app.tick_fixed_once();
+    let result = render::run_gpu(&mut app, &mut host, output, failure, |(compositor, state), app| {
+        let switched = compositor.canvas.advance_scene(app, state, &mut compositor.scene_renderer);
+        app.tick_fixed_once();
+        Ok(switched)
+    }, |(compositor, state), app| {
+        let image = compositor.capture_game(app, state, slot)?;
+        Ok(Frame { image, resident_slots: compositor.scene_renderer.resident_sprite_slots() })
+    }, me_ui_bridge::canvas_replay::verify_scene_list_click);
+    host.1.exit_play_mode(&mut app);
+    result?;
+    println!("Editor Single render residency checks passed");
+    Ok(())
+}
+
 pub(crate) fn frame_boundary(world: &mut World) {
-    if !me_scene::scene_switch::take_switched_before_input(world) { advance(world); }
+    if !world.contains_resource::<me_scene::scene_switch::RenderDrivenSceneSwitch>() { advance_with(world, |_, _| Ok(())); }
 }
 
-pub(crate) fn before_input(world: &mut World) {
-    if advance(world) { me_scene::scene_switch::mark_switched_before_input(world); }
-}
-
-fn advance(world: &mut World) -> bool {
-    me_scene::scene_switch::apply_pending(world, |_, _, _| Ok(()), |world| {
+pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> bool {
+    me_scene::scene_switch::apply_pending(world, |scratch, project, _| preflight(scratch, project), |world| {
         world.resource_mut::<CanvasRuntime>().reset_interaction();
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
     }, |world, _| {

@@ -367,13 +367,14 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                 {
                     let now = Instant::now();
                     let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
-                    if scene_switch::before_input(&mut self.app.world) {
-                        if let Err(error) = presentation.sync_replaced_scene(&mut self.app) {
+                    match presentation.advance_scene(&mut self.app) {
+                        Ok(true) => canvas.refresh(&mut self.app),
+                        Ok(false) => {}
+                        Err(error) => {
                             self.error = Some(error);
                             event_loop.exit();
                             return;
                         }
-                        canvas.refresh(&mut self.app);
                     }
                     #[cfg(windows)]
                     let reader = &mut self.screen_reader;

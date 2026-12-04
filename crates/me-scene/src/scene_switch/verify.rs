@@ -1,3 +1,6 @@
+#[path = "verify_render.rs"]
+pub mod render;
+
 use crate::{ButtonClickBinding, CanvasScaler, RectTransform, SceneName, UiButton, UiCanvas, UiImage, UiText, capture_scene_snapshot, save_scene_ron};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};

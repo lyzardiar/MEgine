@@ -102,7 +102,9 @@ pub struct SpriteAtlasBinding {
     pub page: u32,
 }
 
-#[derive(Default)]
+pub mod scene_warmup;
+
+#[derive(Clone, Default)]
 struct ResidentTextures {
     source_slots: HashMap<AssetGuid, u16>,
     page_slots: HashMap<(AssetGuid, u32), u16>,
@@ -111,13 +113,15 @@ struct ResidentTextures {
     pages: HashMap<(AssetGuid, u32), ResidentPage>,
 }
 
+#[derive(Clone)]
 struct ResidentSource {
     path: PathBuf,
-    stamp: Option<FileStamp>,
+    stamp: (Option<FileStamp>, Option<FileStamp>),
     srgb: bool,
     image: ResidentImage,
 }
 
+#[derive(Clone)]
 struct ResidentImage {
     gpu: AtlasPageTexture,
     alpha: Arc<[u8]>,
@@ -136,6 +140,7 @@ impl ResidentImage {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FileStamp(SystemTime, u64);
 
+#[derive(Clone)]
 struct ResidentPage {
     path: Option<PathBuf>,
     modified: Option<FileStamp>,
@@ -467,12 +472,13 @@ fn refresh_mask_binding(renderer: &mut SceneRenderer, reference: &SpriteReferenc
 impl ResidentTextures {
     fn load_source(&mut self, project: &Path, cache: &mut Option<CookCache>, source: &SpriteAssetSource, renderer: &mut SceneRenderer, linear_size: Option<[u32; 2]>) -> Result<AtlasPageTexture, String> {
         let guid = source.meta.guid;
-        let stamp = file_stamp(&source.path);
+        let stamp = sprite_source_stamp(&source.path);
         let srgb = source.meta.sprite.srgb;
         if let Some(resident) = self.sources.get(&guid)
             && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
             && linear_size.is_none_or(|size| !srgb && resident.image.gpu.size == size)
         {
+            renderer.mark_scene_sprite_used(resident.image.gpu.texture);
             return Ok(resident.image.gpu);
         }
         let cooked = cook_source(project, cache, &source.path, &source.meta.sprite)?;
@@ -509,7 +515,12 @@ fn open_catalog(project: &Path, index: &SpriteAssetIndex) -> (SpriteAtlasCatalog
 
 fn load_page(atlas: &SpriteAtlasCatalog, manifest: &SpriteAtlasManifest, page_index: u32, resident: &mut ResidentTextures, renderer: &mut SceneRenderer) -> Result<AtlasPageTexture, String> {
     let page_key = (manifest.atlas_guid, page_index);
-    if let Some(page) = resident.pages.get(&page_key) { return page.image.as_ref().map(|image| image.gpu).map_err(Clone::clone); }
+    if let Some(page) = resident.pages.get(&page_key) {
+        return page.image.as_ref().map(|image| {
+            renderer.mark_scene_sprite_used(image.gpu.texture);
+            image.gpu
+        }).map_err(Clone::clone);
+    }
     let path = atlas.page_path(manifest, page_index);
     let modified = path.as_deref().and_then(file_stamp);
     let image = atlas.load_page(manifest, page_index).map_err(|err| err.to_string())
@@ -546,6 +557,17 @@ impl SceneRenderer {
     }
 
     pub fn upload_sprite_page(&mut self, previous: Option<u16>, cooked: &CookedTexture) -> Result<AtlasPageTexture, String> {
+        let result = self.upload_sprite_page_inner(previous, cooked);
+        if let Some(warmup) = &mut self.frame_2d.scene_sprite_warmup {
+            match &result {
+                Ok(page) => { warmup.used.insert(page.texture); }
+                Err(error) => { warmup.upload_error.get_or_insert_with(|| error.clone()); }
+            }
+        }
+        result
+    }
+
+    fn upload_sprite_page_inner(&mut self, previous: Option<u16>, cooked: &CookedTexture) -> Result<AtlasPageTexture, String> {
         let limit = self.gpu.device.limits().max_texture_dimension_2d;
         if cooked.width == 0 || cooked.height == 0 || cooked.width.max(cooked.height) > limit {
             return Err(format!("Sprite texture {}x{} exceeds device bounds 1..={limit}", cooked.width, cooked.height));

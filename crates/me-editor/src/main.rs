@@ -541,8 +541,8 @@ impl NativeEditorRunner {
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
                     let cpu_t0 = Instant::now();
-                    if self.editor_state.game_live() && self.editor_state.play_clock.is_some() && self.editor_state.script_debug.port().is_none() {
-                        play_scene_switch::before_input(&mut self.app.world);
+                    if self.editor_state.game_live() {
+                        comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     }
                     font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);

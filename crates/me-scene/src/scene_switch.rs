@@ -11,12 +11,11 @@ struct RuntimeScenes {
     catalog: RuntimeSceneCatalog,
     scripts: ScriptSessionOptions,
     asset_revision: u64,
-    switched_before_input: bool,
 }
 
 pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, scripts: ScriptSessionOptions, asset_revision: u64) {
     world.insert_resource(SceneSwitchQueue::new(active_scene(&catalog, path)));
-    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, switched_before_input: false });
+    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision });
 }
 
 fn active_scene(catalog: &RuntimeSceneCatalog, path: &str) -> ActiveRuntimeScene {
@@ -27,13 +26,10 @@ fn active_scene(catalog: &RuntimeSceneCatalog, path: &str) -> ActiveRuntimeScene
     }
 }
 
-pub fn mark_switched_before_input(world: &mut World) {
-    if let Some(mut scenes) = world.get_non_send_mut::<RuntimeScenes>() { scenes.switched_before_input = true; }
-}
-
-pub fn take_switched_before_input(world: &mut World) -> bool {
-    world.get_non_send_mut::<RuntimeScenes>().is_some_and(|mut scenes| std::mem::take(&mut scenes.switched_before_input))
-}
+/// Windowed and offscreen hosts advance at their render/input boundary, where
+/// they can keep the current GPU resources alive until the target is ready.
+#[derive(me_ecs::Resource)]
+pub struct RenderDrivenSceneSwitch;
 
 pub fn stop_requests(world: &mut World) {
     if let Some(mut queue) = world.get_resource_mut::<SceneSwitchQueue>() { queue.set_tearing_down(true); }
@@ -42,6 +38,7 @@ pub fn stop_requests(world: &mut World) {
 pub fn clear(world: &mut World) {
     world.remove_non_send::<RuntimeScenes>();
     world.remove_resource::<SceneSwitchQueue>();
+    world.remove_resource::<RenderDrivenSceneSwitch>();
 }
 
 pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneAsset> {
@@ -71,6 +68,14 @@ fn preflight_sprites(world: &mut World, project: &Path, mut references: std::col
     let mut assets = SpriteAssets::open(project)?;
     for reference in &references { assets.validate_source(reference)?; }
     Ok(())
+}
+
+pub fn preflight_particle_textures(world: &mut World, renderer: &mut me_render::SceneRenderer,
+    assets: &mut Option<Result<me_render::sprite_assets::SpriteAssets, String>>, project: &Path) -> Result<(), String> {
+    let mut query = world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem2D)>();
+    let emitters = query.iter(world);
+    me_render::particle_2d_frame::warm_particle_sprites(renderer, assets, project, emitters,
+        me_render::particle_2d_assets::ParticleSpritePolicy::Editor).map_err(|error| error.to_string())
 }
 
 pub fn apply_pending(

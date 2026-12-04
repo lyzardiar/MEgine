@@ -175,23 +175,45 @@ impl CanvasPreview {
         frame
     }
 
+    pub(crate) fn advance_scene(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) -> bool {
+        app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        let mut prepared = None;
+        let switched = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
+            prepared = Some(renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
+                me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)
+            })?);
+            Ok(())
+        });
+        if switched {
+            self.assets = renderer.commit_sprite_scene(prepared.expect("scene resources prepared before commit"));
+            self.reset_scene_bindings(app, state);
+            self.play_scene_revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
+            self.sync_mask_assets(app, state, renderer);
+        }
+        switched
+    }
+
+    fn reset_scene_bindings(&mut self, app: &mut App, state: &mut EditorState) {
+        state.close_frame_debugger(Some("Runtime scene changed"));
+        self.sprite_assets_epoch += 1;
+        self.textures.clear();
+        self.source_previews.clear();
+        self.normal_preview.clear();
+        self.tiles = TileAssets::default();
+        self.sprite_masks = SpriteMaskAssets::default();
+        state.sprite_normal_runtime.clear();
+        state.particle_inspector.frame_assets.clear();
+        app.world.remove_resource::<CanvasInlineSpriteAssets>();
+        app.world.remove_resource::<CanvasMaskAssets>();
+        app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+    }
+
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
         let revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
         if self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
             renderer.reset_sprite_assets();
-            state.close_frame_debugger(Some("Runtime scene changed"));
-            self.sprite_assets_epoch += 1;
-            self.textures.clear();
-            self.source_previews.clear();
-            self.normal_preview.clear();
             self.assets = None;
-            self.tiles = TileAssets::default();
-            self.sprite_masks = SpriteMaskAssets::default();
-            state.sprite_normal_runtime.clear();
-            state.particle_inspector.frame_assets.clear();
-            app.world.remove_resource::<CanvasInlineSpriteAssets>();
-            app.world.remove_resource::<CanvasMaskAssets>();
-            app.world.remove_resource::<me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets>();
+            self.reset_scene_bindings(app, state);
         }
         self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);

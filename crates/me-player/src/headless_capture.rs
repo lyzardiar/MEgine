@@ -142,6 +142,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     } else { None };
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
     for step in 1..=options.frames {
+        if presentation.advance_scene(app)? { canvas.refresh(app); }
         if let Some(lifecycle) = follow_lifecycle.as_mut() { lifecycle.before_step(app, step)?; }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
         sample_follow(app, &canvas)?;
@@ -160,10 +161,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     let mut aspect_frames = Vec::new();
     for (index, mut frame) in frames.into_iter().enumerate() {
-        if crate::scene_switch::before_input(&mut app.world) {
-            presentation.sync_replaced_scene(app)?;
-            canvas.refresh(app);
-        }
+        if presentation.advance_scene(app)? { canvas.refresh(app); }
         let old_size = canvas.target_size();
         if let Some(aspect) = &mut frame.aspect {
             aspect.replay(app, &mut canvas, &mut presentation)?;
@@ -190,6 +188,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
+    if presentation.advance_scene(app)? { canvas.refresh(app); }
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
