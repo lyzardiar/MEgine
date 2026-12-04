@@ -107,6 +107,7 @@ fn audio_scene_reads_legacy_ron_bus_defaults() {
         assert_eq!(source.bus, bus);
         assert!(source.output_group.is_none());
     }
+    assert!(scene.entities.iter().find(|row| row.stable_id == 4).unwrap().audio_listener.is_some());
     let v51 = include_bytes!("fixtures/particles_3d_legacy_v51.bin");
     let v51_ron = include_str!("fixtures/particles_3d_legacy_v51.ron");
     assert_eq!(&v51[..8], b"MSCENE51");
