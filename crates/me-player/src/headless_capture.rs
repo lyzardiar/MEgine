@@ -3,6 +3,7 @@
 mod text_overflow;
 mod rect_mask_softness;
 mod static_mesh_lod;
+mod animator_blend_tree_1d;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
@@ -18,18 +19,28 @@ use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTP
 use std::{path::Path, sync::Arc};
 
 pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>) -> Result<(PlayerCanvas, Presentation), String> {
+    begin_offscreen_session_with(app, project, legacy, script_entry, options, gpu, |_| Ok(()))
+}
+
+fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
+    before_initial_events: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(PlayerCanvas, Presentation), String> {
     let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     begin_player_session(app, project, script_entry)?;
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
     let presentation = Presentation::new(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy)?;
+    before_initial_events(app)?;
     me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     begin_play_camera_follow_2d(&mut app.world);
     Ok((canvas, presentation))
 }
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    if let Some(output) = &options.animator_blend_tree_1d_trace {
+        let scene = scene.ok_or("Animator blend tree trace requires a fixture scene")?;
+        return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);
+    }
     if let Some(plan) = &options.static_mesh_lod_plan { return static_mesh_lod::run(project, plan, options); }
     if let Some(path) = &options.particles_3d_report { particles_3d_report::prepare_output(path)?; }
     let mut subemitter_actions = options.particle_2d_subemitter_actions.as_deref()

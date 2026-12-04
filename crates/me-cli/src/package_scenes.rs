@@ -3,7 +3,7 @@
 use crate::font_pack::{is_loose_font, reparse};
 use crate::build_cmd::BuildError;
 use me_project::{PROJECT_FILE, Project, ProjectError, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
-use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_variants, save_scene_bin};
+use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_prefabs, save_scene_bin};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 pub(crate) struct PackageScenes {
@@ -115,7 +115,8 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
         } else if kind.is_file() && !is_loose_font(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
-            ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta"]
+            ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
+            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))
         {
             fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -132,7 +133,7 @@ pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &
         if registry.is_none() {
             *registry = Some(PrefabSourceRegistry::scan(project).map_err(|error| format!("{}: {error}", path.display()))?);
         }
-        materialize_scene_variants(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
+        materialize_scene_prefabs(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(scene)

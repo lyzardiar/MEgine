@@ -31,6 +31,7 @@ impl AuthoredSprites {
                     let controller = assets.controller(reference).map_err(|error| format!("2D animation controller {} ({}): {error}", reference.guid, reference.path))?;
                     if !controllers.insert(relative(reference.guid, &reference.path, ImporterKind::AnimatorController)?) { continue; }
 
+                    assets.validate_controller_blend_trees(reference.guid, controller)?;
                     for clip in reachable_clips(controller) { include_clip(&clip)?; }
                 }
             }
@@ -39,8 +40,12 @@ impl AuthoredSprites {
         self.animation_sources = motions.clone();
         self.motions = motions;
 
+        self.collect_motion_sprites(sprites, &assets)
+    }
+
+    pub(super) fn collect_motion_sprites(&mut self, sprites: &SpriteAssetIndex, assets: &AnimationAssets2D) -> Result<(), String> {
         for reference in assets.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
+            let context = |error| assets.sprite_preflight_error(reference, error);
             let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
             self.add(sprites, source, reference.slice_id).map_err(context)?;
             if self.animation_sources.insert(source.relative.clone()) {

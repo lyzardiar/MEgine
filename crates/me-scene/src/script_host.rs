@@ -222,6 +222,14 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn prepare_physics_3d(&self, world: &mut World) { crate::joint_bindings::sync_runtime_3d(world); }
 
+    fn box_cast_2d(&self, world: &World, query: me_script::ScriptBoxCastQuery2D) -> Option<me_script::ScriptBoxCastHit2D> {
+        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
+            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+        let hit = world.get_resource::<me_physics::PhysicsWorld2D>()?.box_cast(query.origin.into(), query.size.into(), query.angle_degrees,
+            query.direction.into(), query.max_distance, filter)?;
+        Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+    }
+
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
 
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }

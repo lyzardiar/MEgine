@@ -103,6 +103,7 @@ impl PrefabVariantDocument {
 
     /// Apply presence before fields and keep authored keys even when the base has the same value.
     pub fn materialize(&self, base: &PrefabAsset) -> Result<MaterializedPrefabVariant, PrefabVariantError> {
+        if crate::prefab_instance::nested::has_links(base) { return Err(invalid("A Prefab with nested instances cannot be a Variant base")); }
         let mut document = self.clone();
         document.sort_and_validate()?;
         let mut template = upgrade_prefab(base.clone()).map_err(|error| invalid(error.to_string()))?;

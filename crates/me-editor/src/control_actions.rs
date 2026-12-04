@@ -144,6 +144,7 @@ pub fn handle_unity_command(
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
+        || crate::inspector_anim2d::blend::command(name, state, app)
         || crate::inspector_anim2d::events::command(name, state, app)
         || crate::timeline_2d_actions::command(name, state, app)
         || handle_dock_widget_command(name, state)

@@ -35,7 +35,7 @@ impl SourceRevision {
 }
 
 /// In-process serialization covers dependency validation through the target's atomic replacement.
-pub(super) fn publication_lock() -> Result<MutexGuard<'static, ()>, PrefabApplyError> {
+pub(crate) fn publication_lock() -> Result<MutexGuard<'static, ()>, PrefabApplyError> {
     static WRITES: Mutex<()> = Mutex::new(());
     WRITES.lock().map_err(|_| PrefabApplyError::Unsupported("Prefab publication lock is poisoned".into()))
 }
@@ -178,15 +178,16 @@ impl PrefabSourceEdit {
     }
 
     fn record(self, world: &mut World, confirmed: &PrefabApplyPreview) {
-        if confirmed.base.is_some() {
-            let label = if confirmed.entity.is_some() { "Apply Prefab Variant Overrides" } else { "Revert Prefab Variant Overrides" };
+        if confirmed.is_variant() || confirmed.nested_position().is_some() {
+            let label = if confirmed.nested_position().is_some() { "Apply Nested Prefab Field" }
+                else if confirmed.entity.is_some() { "Apply Prefab Variant Overrides" } else { "Revert Prefab Variant Overrides" };
             world.get_resource_or_insert_with(TransactionLog::default).record_prefab_source_edit(label.into(), self);
         }
     }
 }
 
 fn refresh_registered_sources(project: &Path, registry: &mut PrefabSourceRegistry, entries: &[(PrefabSourceRef, RegisteredPrefabSource)]) -> Result<(), String> {
-    if entries.iter().all(|(_, entry)| entry.variant.is_none()) {
+    if entries.iter().all(|(_, entry)| entry.variant.is_none() && entry.nested.is_none()) {
         for (source, entry) in entries { remember_template(registry, source, entry); }
         return Ok(());
     }
@@ -200,7 +201,12 @@ fn refresh_registered_sources(project: &Path, registry: &mut PrefabSourceRegistr
             (Some(current), Some(expected)) => current.source_revision == expected.source_revision && current.base_revision == expected.base_revision,
             _ => false,
         };
-        if !revisions_match || current.state != expected.state || current.template != expected.template {
+        let nested_match = match (&current.nested, &expected.nested) {
+            (None, None) => true,
+            (Some(current), Some(expected)) => current.authored == expected.authored && current.dependencies == expected.dependencies,
+            _ => false,
+        };
+        if !revisions_match || !nested_match || current.state != expected.state || current.template != expected.template {
             return Err(format!("{} changed during Prefab refresh", source.path));
         }
     }
@@ -208,7 +214,7 @@ fn refresh_registered_sources(project: &Path, registry: &mut PrefabSourceRegistr
 }
 
 fn remember_template(registry: &mut PrefabSourceRegistry, source: &PrefabSourceRef, entry: &RegisteredPrefabSource) {
-    registry.remember(source.clone(), entry.state.clone(), entry.template.clone().expect("prepared source template"));
+    registry.remember_entry(source.clone(), entry.clone());
 }
 
 fn without_link(mut record: EntityRecord) -> EntityRecord {

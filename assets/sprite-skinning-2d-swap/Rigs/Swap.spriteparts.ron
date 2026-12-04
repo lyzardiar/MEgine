@@ -1,0 +1,57 @@
+(
+    version: 1,
+    skeleton_guid: ((160, 173, 207, 3, 69, 129, 86, 123, 154, 186, 141, 74, 147, 168, 32, 46)),
+    skeleton_path: "assets/sprite-skinning-2d-swap/Rigs/Swap.spriteskeleton.ron",
+    next_category_id: 21,
+    categories: [
+        (id: 10, name: "Badge", next_part_id: 102, parts: [
+            (
+                id: 101, name: "Green", skeleton_guid: ((160, 173, 207, 3, 69, 129, 86, 123, 154, 186, 141, 74, 147, 168, 32, 46)), bind_origin: (0.0, 0.0),
+                mesh: (
+                    source_sprite_guid: ((21, 92, 208, 78, 49, 231, 92, 98, 170, 137, 249, 147, 17, 3, 88, 72)),
+                    source_sprite_path: "assets/sprite-skinning-2d-swap/Sprites/Green.png",
+                    source_sprite_slice_id: 1, reference_size_px: (8, 4),
+                    vertices: [
+                        (pos_px: (0.0, 0.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 0.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 4.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (0.0, 4.0), influences: [(joint_id: 1, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                    ],
+                    indices: [0, 3, 2, 0, 2, 1],
+                ),
+            ),
+        ]),
+        (id: 20, name: "Sleeve", next_part_id: 203, parts: [
+            (
+                id: 201, name: "Cyan", skeleton_guid: ((160, 173, 207, 3, 69, 129, 86, 123, 154, 186, 141, 74, 147, 168, 32, 46)), bind_origin: (1.0, 0.0),
+                mesh: (
+                    source_sprite_guid: ((230, 134, 117, 94, 190, 9, 89, 147, 175, 106, 162, 172, 128, 150, 184, 147)),
+                    source_sprite_path: "assets/sprite-skinning-2d-swap/Sprites/Cyan.png",
+                    source_sprite_slice_id: 1, reference_size_px: (8, 4),
+                    vertices: [
+                        (pos_px: (0.0, 0.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 0.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 4.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (0.0, 4.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                    ],
+                    indices: [0, 3, 2, 0, 2, 1],
+                ),
+            ),
+            (
+                id: 202, name: "Amber", skeleton_guid: ((160, 173, 207, 3, 69, 129, 86, 123, 154, 186, 141, 74, 147, 168, 32, 46)), bind_origin: (1.0, 0.0),
+                mesh: (
+                    source_sprite_guid: ((147, 12, 212, 83, 55, 95, 90, 112, 135, 114, 123, 231, 56, 44, 200, 78)),
+                    source_sprite_path: "assets/sprite-skinning-2d-swap/Sprites/Amber.png",
+                    source_sprite_slice_id: 1, reference_size_px: (8, 8),
+                    vertices: [
+                        (pos_px: (0.0, 0.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 0.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (8.0, 8.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                        (pos_px: (0.0, 8.0), influences: [(joint_id: 2, weight: 1.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0), (joint_id: 0, weight: 0.0)]),
+                    ],
+                    indices: [0, 3, 2, 0, 2, 1],
+                ),
+            ),
+        ]),
+    ],
+)

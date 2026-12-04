@@ -94,7 +94,7 @@ fn ron_and_binary_round_trip_all_3d_author_fields_and_texture() {
     assert!(scene.entities[0].particle_system_2d.is_some());
     let ron = prepare_scene_ron_save(Path::new("unused.mscene.ron"), &scene).unwrap().unwrap();
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE52");
+    assert!(bytes.starts_with(SCENE_BIN_MAGIC));
     for decoded in [decode_scene_ron(&ron).unwrap(), binary::decode_scene_bin(&bytes).unwrap()] {
         assert_eq!(decoded, scene);
         let mut reopened = World::new();
