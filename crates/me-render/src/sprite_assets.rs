@@ -336,7 +336,17 @@ impl SpriteAssets {
 
     /// Resolve an optional Canvas state Sprite through the current source and atlas publication.
     pub fn resolve_canvas_swap(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, CanvasSwapAssetIssue> {
-        self.resolve_sample(renderer, reference, SamplingUse::CanvasSwap).map(|(sprite, _, _)| sprite).map_err(|error| error.issue)
+        self.resolve_canvas_swap_with_binding(renderer, reference).map(|(sprite, _)| sprite)
+    }
+
+    pub fn resolve_canvas_swap_with_binding(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, Option<SpriteAtlasBinding>), CanvasSwapAssetIssue> {
+        self.resolve_sample(renderer, reference, SamplingUse::CanvasSwap).map(|(sprite, sampling, _)| {
+            let binding = match sampling {
+                SpriteSampling::Atlas(atlas) => Some(SpriteAtlasBinding { guid: atlas.guid, generation: atlas.content_key, page: atlas.page }),
+                _ => None,
+            };
+            (sprite, binding)
+        }).map_err(|error| error.issue)
     }
 
     /// Resolve through the draw path and share the exact pixels uploaded for that binding.
