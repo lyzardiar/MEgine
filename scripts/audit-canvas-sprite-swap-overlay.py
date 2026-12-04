@@ -66,6 +66,18 @@ def rgba(index):
     return (*COLORS[index], 255)
 
 
+def disabled_check_truth():
+    # ordered_quad.wgsl decodes tint and sprite to linear before straight-alpha
+    # blending; the sRGB target encodes the white check over opaque slice 15.
+    def decode(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    def encode(c):
+        return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+    tint, alpha, background = (0.55, 0.55, 0.58), 0.65, COLORS[15]
+    return tuple(round(255 * encode(decode(t) * alpha + decode(b / 255) * (1 - alpha)))
+                 for t, b in zip(tint, background)) + (255,)
+
+
 def matrix_truth():
     result = {}
     for line in ROWS.strip().splitlines():
@@ -75,7 +87,7 @@ def matrix_truth():
         # white when on and otherwise reveals the target underneath.
         # Separate disabled graphic uses the authored default disabled tint
         # (0.55, 0.55, 0.58, 0.65), alpha-composited over slice 15.
-        disabled_check = (136, 180, 185, 255)
+        disabled_check = disabled_check_truth()
         result[step] = {'Button':rgba(button), 'Toggle':rgba(toggle),
                         'ToggleCheck':disabled_check if on and toggle == 15 else WHITE if on else rgba(toggle),
                         'RadioOld':rgba(11) if old_on else BLACK,
@@ -104,6 +116,9 @@ def audit(root, missing_path):
         failures.append('missing list does not match the replay report')
     if len(targets) != 207 or len(set(targets)) != 207:
         failures.append('missing list must contain exactly 207 distinct groups')
+    for target in targets:
+        if target not in expected_keys:
+            failures.append(f'{target[0]}/{target[1]}/{target[2]}: no independent truth')
     # Audit every matrix ROI as well: notably keyboard/Toggle already had a
     # fixed comparison and must remain a real failure in the resulting report.
     matrix_targets = [('matrix', step, roi) for step, rois in truth.items() for roi in rois]
@@ -127,7 +142,7 @@ def audit(root, missing_path):
                     failures.append(f'{case}/{step}/{roi}/{host}: {count} pixels differ, max delta {delta}')
                 checked.append({'case':case, 'step':step, 'roi':roi, 'box':box, 'host':host,
                                 'expected_rgba':expected, 'different_pixels':count, 'max_channel_delta':delta,
-                                'source':'fixture slice/visibility, replay state and ROI rules'})
+                                'source': ('scripts/verify-canvas-sprite-swap.py fixture and replay; scripts/audit-canvas-sprite-swap-overlay.py ROWS/COLORS/BOXES; crates/me-gpu/src/ordered_quad.wgsl linear blend' if case == 'matrix' else 'scripts/audit-canvas-sprite-swap-fallback.py TRUTH/BOXES')})
             except (OSError, ValueError) as error:
                 failures.append(f'{case}/{step}/{roi}/{host}: {error}')
     return {'missing_groups':len(targets), 'truth_groups':len(set(targets) & expected_keys),
