@@ -45,6 +45,7 @@ pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
 pub mod sprite_swap_replay;
+pub mod box_cast_2d_probe;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;
