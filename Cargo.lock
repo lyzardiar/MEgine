@@ -2191,6 +2191,8 @@ dependencies = [
  "me-base",
  "ndk",
  "parking_lot",
+ "ron",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
  "winit",
