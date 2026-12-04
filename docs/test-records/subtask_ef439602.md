@@ -22,11 +22,13 @@
 | `python scripts/check-arch.py` | 退出 0，25 个 crate，44 条软告警 | `arch.log` |
 | 夹具目录内执行 `python scripts/check-input-action-truth.py` | 退出 0，18 个帧断言，0 条真实运行回执 | `fixture-contract.log` |
 | 夹具目录内执行 `python scripts/test-input-action-driver.py` | 退出 0，模拟进程覆盖隔离和预期失败检测 | `driver-mock.log` |
+| `Get-FileHash -Algorithm SHA256` 核对三项固定夹具 | 退出 0，哈希与上表一致 | `fixture-sha256.log` |
 | 13 个变更 Rust 文件执行 `rustfmt --edition 2024 --config skip_children=true --emit stdout <file>` | 退出 0，语法解析通过 | 控制台 |
 | `cargo test -q -p me-cli --lib package_input_actions_preserves_bytes_and_accepts_missing_baseline` | 退出 0，匹配 0 个用例。该用例位于 CLI 二进制目标 | 控制台 |
-| `cargo test -q -p me-cli --bin me-cli package_input_actions_preserves_bytes_and_accepts_missing_baseline` | 集成候选首次编译因 `me-script` 需要 `ActionEvaluator: Clone` 及 `is_action_map_enabled` 失败，已补齐接口 | `cli-test.log` |
+| `cargo test -q -p me-cli --bin me-cli package_input_actions_preserves_bytes_and_accepts_missing_baseline` | 集成候选首次编译退出 101，`me-script` 需要 `ActionEvaluator: Clone` 及 `is_action_map_enabled`，已补齐接口 | `cli-test.log` |
 | `cargo check -p me-player --tests --message-format=short` | 独立候选 `332ced6` 退出 101，缺少共享路由与脚本 API，随后在 `8438fcd` 合入依赖 | `player-check.log` |
 | `git diff --cached --check` 和文档暂存审查 | 退出 0，文档区仅新增本任务回执 | 控制台 |
+| 修复后的定向 CLI 测试、Player 快检和重开单测 | 截至交付检查仍在受管队列，尚无退出码 | `cli-integrated-test.log`、`player-integrated-check.log`、`player-reopen-unit.log` |
 
 ## 集成验证
 
@@ -39,4 +41,14 @@ $evidence = 'tmp/docs-artifacts/subtask_ef439602'
 python "$evidence/upstream-01f33850/scripts/run-input-action-truth.py" --player "$env:CARGO_TARGET_DIR/debug/me-player.exe" --out "$evidence/player-truth"
 ```
 
-回放要求使用含本单、共享路由 `9610786` 与脚本会话 API `1b7515d` 的同一候选。驱动先写 `f16-live.ron`，复制到 `f16-snapshot.ron`，使用独立的 `full-overrides.ron` 回放至 F18，再新起 Player 检查 K 标签和 `Started`、`Released`，核验源基线和快照哈希。固定 F18 同帧点击 Reset 后按 Space，须核验 Reset 按钮的 Canvas 提交键消费是否影响按键断言。正式双端 Release 回归由 `task_f22d7740` 执行。
+真实回放截至交付检查尚未开始。回放要求使用含本单、共享路由 `9610786` 与脚本会话 API `1b7515d` 的同一候选。驱动先写 `f16-live.ron`，复制到 `f16-snapshot.ron`，使用独立的 `full-overrides.ron` 回放至 F18，再新起 Player 检查 K 标签和 `Started`、`Released`，核验源基线和快照哈希。固定 F18 同帧点击 Reset 后按 Space，须核验 Reset 按钮的 Canvas 提交键消费是否影响按键断言。正式双端 Release 回归由 `task_f22d7740` 执行。
+
+若 F18 失败且先前的 F16 已产生快照，可在离屏进程中独立复现重开检查，并对比运行前后的 SHA-256。
+
+```powershell
+$run = "$evidence/player-truth"
+$paths = @("$run/project/ProjectSettings/InputActions.ron", "$run/f16-snapshot.ron")
+Get-FileHash -LiteralPath $paths
+& "$env:CARGO_TARGET_DIR/debug/me-player.exe" --project "$run/project" --scene assets/input-action-bindings/scenes/ActionArena.mscene.ron --width 1280 --height 720 --event-script "$run/reopen-k.ron" --input-overrides "$run/f16-snapshot.ron" --headless-capture "$run/reopen.png"
+Get-FileHash -LiteralPath $paths
+```
