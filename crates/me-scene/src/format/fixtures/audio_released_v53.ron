@@ -1,0 +1,46 @@
+(
+    schema_version: 53,
+    name: "Audio",
+    physics_2d: (
+        gravity: (0.0, -9.81),
+    ),
+    physics_3d: (
+        gravity: (0.0, -9.81, 0.0),
+    ),
+    entities: [
+        (
+            stable_id: 4294967294,
+            name: "Entity_1",
+            tag: "",
+            active: true,
+            layer: 0,
+            is_static: false,
+            parent_id: None,
+            sibling_index: 1,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            mesh: None,
+            camera: None,
+            dir_light: None,
+            point_light: None,
+            audio_source: Some((
+                clip: Asset(
+                    guid: ((86, 128, 227, 180, 54, 103, 77, 40, 151, 93, 94, 84, 208, 231, 95, 60)),
+                    path: "assets/missing.ogg",
+                ),
+                bus: Music,
+                volume: 0.375,
+                pitch: 1.25,
+                looping: true,
+                loop_region: Some((600, 1200)),
+                priority: 93,
+                play_on_awake: true,
+                spatial: false,
+                min_distance: 2.0,
+                max_distance: 75.0,
+            )),
+            audio_listener: Some(()),
+        ),
+    ],
+)

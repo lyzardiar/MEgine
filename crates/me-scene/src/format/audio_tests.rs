@@ -115,6 +115,23 @@ fn audio_scene_reads_legacy_ron_bus_defaults() {
 }
 
 #[test]
+fn audio_scene_reads_original_mscene53_writer_archive() {
+    let bytes = include_bytes!("fixtures/audio_released_v53.bin");
+    let ron = include_str!("fixtures/audio_released_v53.ron");
+    assert_eq!(&bytes[..8], b"MSCENE53");
+    let scene = binary::decode_scene_bin(bytes).unwrap();
+    assert_eq!(scene, decode_scene_ron(ron).unwrap());
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(scene.audio_startup_snapshot.is_none());
+    let [row] = scene.entities.as_slice() else { panic!("expected the historical audio scene record"); };
+    assert_eq!(row.audio_listener, Some(SerializedAudioListener));
+    let source = row.audio_source.as_ref().unwrap();
+    assert_eq!((source.bus, source.volume, source.pitch, source.loop_region), (AudioBus::Music, 0.375, 1.25, Some([600, 1_200])));
+    assert!(source.output_group.is_none());
+    assert_eq!(MixerGroupId::from(source.bus), MixerGroupId::MUSIC);
+}
+
+#[test]
 fn audio_scene_mixer_archive_migrates_legacy_and_preserves_authored_routing() {
     let files = AudioArtifacts::named("mixer-archive");
     let older = SerializedAudioSource {
