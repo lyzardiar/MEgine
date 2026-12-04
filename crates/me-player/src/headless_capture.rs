@@ -177,6 +177,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     };
     sprite_swap(app, &canvas, &mut presentation, 0)?;
     let mut aspect_frames = Vec::new();
+    let mut replay_focus_lost = false;
     for (index, mut frame) in frames.into_iter().enumerate() {
         if presentation.advance_scene(app)? { canvas.refresh(app); }
         let old_size = canvas.target_size();
@@ -186,6 +187,17 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             if !frame.before.is_empty() {
                 for edit in frame.before { edit.apply(&mut app.world)?; }
                 canvas.refresh(app);
+            }
+            // A legacy FocusLost replay entry interrupts one sample. Replay can also supply an explicit gain.
+            if replay_focus_lost && !frame.events.iter().any(|event| matches!(event, CanvasEvent::FocusGained | CanvasEvent::FocusLost)) {
+                frame.events.insert(0, CanvasEvent::FocusGained);
+            }
+            for event in &frame.events {
+                match event {
+                    CanvasEvent::FocusLost => replay_focus_lost = true,
+                    CanvasEvent::FocusGained => replay_focus_lost = false,
+                    _ => {}
+                }
             }
             canvas.apply_frame(app, frame.events, 0.0, &[], None)?;
         }
@@ -199,6 +211,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             println!("Canvas resize: {old_width}x{old_height} -> {width}x{height}");
         }
         fixed_steps += u64::from(canvas.tick_fixed_preparing_canvas(app, |app| { presentation.sync_canvas_mask_assets(app); }));
+        crate::action_input::flush(&mut app.world)?;
         if let Some(aspect) = &frame.aspect { aspect_frames.push(aspect.sample(app, &canvas, &mut presentation, &gpu, options, index + 1)?); }
         sample_follow(app, &canvas)?;
         sample_particles(app, fixed_steps)?;
@@ -207,6 +220,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
     if presentation.advance_scene(app)? { canvas.refresh(app); }
+    crate::action_input::flush(&mut app.world)?;
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
