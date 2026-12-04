@@ -155,7 +155,7 @@ def track_steps():
         ("off-hover", "Move(100,36)"), ("off-press", "Press(100,36)"),
         ("off-focus", "Release(78,36)"), ("turn-on-press", "Press(100,36)"),
         ("turn-on", "Release(100,36)"), ("on-focus-away", "Move(8,10)"),
-        ("other-focus", "Press(30,36)"), ("other-release", "Release(30,36)"),
+        ("other-press", "Press(30,36)"), ("other-release", "Release(30,36)"),
         ("on-pointer-hover", "Move(100,36)"), ("on-press", "Press(100,36)"),
         ("on-focus", "Release(78,36)"), ("on-disable-press", "Press(100,94)"),
         ("on-disabled", "Release(100,94)"), ("enable-press", "Press(160,94)"),
@@ -184,7 +184,8 @@ def truth():
         "off-press": {"Toggle": ("Pressed", 9)},
         "off-focus": {"Toggle": ("Focused", 8)},
         "turn-on": {"Toggle": ("Focused", 13)},
-        "other-focus": {"Toggle": ("Normal", 11)},
+        "other-press": {"Button": ("Pressed", 4), "Toggle": ("Focused", 13)},
+        "other-release": {"Toggle": ("Normal", 11)},
         "on-pointer-hover": {"Toggle": ("Hovered", 12)},
         "on-press": {"Toggle": ("Pressed", 14)},
         "on-focus": {"Toggle": ("Focused", 13)},
@@ -292,8 +293,20 @@ def replay(output, label, editor, player, cli, mode, variant, steps, expectation
                     wanted_source = wanted_sources.get((step, owner))
                     if wanted_source and selected.get("source") != wanted_source:
                         failures.append(f"{step}/{host}/{owner}: expected source {wanted_source}")
+                    fallbacks = {
+                        ("initial", "Button"): ["Shared:Unavailable"], ("invalid-slice", "Button"): ["Shared:Unavailable"],
+                        ("shared", "Toggle"): ["On:Empty"], ("no-cross-state", "Toggle"): ["On:Empty", "Shared:Empty", "Authored:Empty"],
+                    }
+                    expected_fallbacks = fallbacks.get((step, owner))
+                    if expected_fallbacks and row.get("failures") != expected_fallbacks:
+                        failures.append(f"{step}/{host}/{owner}: expected reference failures {expected_fallbacks}")
                     if owner == "NoTarget" and "target" in row:
                         failures.append(f"{step}/{host}/{owner}: invalid target became a swap target")
+                if variant == "recovery":
+                    if step == "unavailable" and row.get("failures") != ["Shared:Unavailable", "Authored:Empty"]:
+                        failures.append(f"{step}/{host}/{owner}: recovery reference was not reported unavailable")
+                    if step == "available" and selected.get("path") != "assets/Recovery.png":
+                        failures.append(f"{step}/{host}/{owner}: did not draw the restored reference")
             for owner, row in sampled.items():
                 selected = row.get("resolved")
                 if selected and row["drawn"] and not selected["matches_draw"]:
@@ -385,7 +398,9 @@ def main():
                    {"initial": {"Button": ("Normal", 1)}, "button-hover": {"Button": ("Hovered", 2)}}, {}, package_cli),
     }
     for label, (mode, variant, steps, expected, expected_events, cook) in cases.items():
-        if args.case not in (None, label):
+        if args.case == "repack" and label == "matrix":
+            steps = steps[:2]
+        elif args.case not in (None, label):
             continue
         try:
             result = replay(out, label, editor, player, cook, mode, variant, steps, expected, expected_events)
@@ -421,6 +436,16 @@ def main():
         except (IndexError, KeyError, StopIteration, TypeError):
             report["cases"]["repack"]["failures"].append("missing paired atlas evidence")
     report["binary_changes"] = [path for path, digest in fingerprints.items() if sha(Path(path)) != digest]
+    rows = [step for case in report["cases"].values() for step in case["steps"]]
+    regions = [region for step in rows for region in step["roi"].values()]
+    fixed = [comparison for region in regions for comparison in region.get("truth", {}).values()]
+    report["summary"] = {
+        "steps": len(rows), "paired_rois": len(regions), "fixed_roi_comparisons": len(fixed),
+        "host_different_pixels": sum(region["hosts"]["different_pixels"] for region in regions),
+        "host_max_channel_delta": max((region["hosts"]["max_channel_delta"] for region in regions), default=None),
+        "fixed_different_pixels": sum(item["different_pixels"] for item in fixed),
+        "fixed_max_channel_delta": max((item["max_channel_delta"] for item in fixed), default=None),
+    }
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return int(bool(report["binary_changes"] or any(case["failures"] for case in report["cases"].values())))
 

@@ -23,5 +23,7 @@ crew-build -- python scripts/verify-canvas-sprite-swap.py --editor <Editor.exe> 
 - Player 定向 Debug 构建退出 0。源项目矩阵回放退出 0，13 条回调与固定顺序吻合。日志在 `player-smoke/matrix-player.log`。
 - Camera、World 各两次 Player 离屏运行均退出 0。两种模式在同一 ROI 的有效状态为 `(255,0,0,255)`，空槽回退为 `(255,255,255,255)`。原始 PNG、日志与命令在 `camera-smoke/`、`world-smoke/`。
 - 源项目 Overlay 的八个前缀均退出 0。离屏帧确认禁用、组仲裁、遮罩左侧保留子图、右侧对换图保持裁剪、透明位置按压无回调。原始证据在 `player-smoke/`。
+- Overlay 另外对账 30 个检查点的 36 个固定 ROI，差异像素 0。使用 `player-prefix-truth/verified-summary.json` 和同目录逐步命令、日志与 PNG。
+- SS-03 Player 源项目六次离屏运行退出 0。坏 GUID、失效切片、On 同态共用槽、无有效目标、资源缺失及恢复覆盖 8 个固定 ROI，差异像素 0。原始证据在 `player-reference-smoke/`，其 `summary.json` SHA-256 为 `2f79453cd8e760881ace07bed3217b7882fdefa07f299897ba48af8091406444`。
 
 正式冻结 Release 候选的双端对账留待任务 `task_62cf03c6`。
