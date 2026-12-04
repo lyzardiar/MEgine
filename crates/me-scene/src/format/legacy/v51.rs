@@ -1,4 +1,5 @@
-//! Frozen MSCENE51 rkyv layout with isometric grids and 2D particle references, before explicit mixer routing.
+//! Frozen MSCENE51 rkyv layout with isometric grids, before 3D particles and shared Sprite bindings.
+
 use super::{Archive, Deserialize};
 use super::common::AudioSourceV51;
 use crate::format::*;

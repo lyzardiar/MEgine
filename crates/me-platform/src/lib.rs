@@ -3,6 +3,9 @@
 //! Provides unified input & IME state, multi-window surface descriptors (supporting
 //! floating dock windows in M2.5), and a sandboxed overlay Virtual Filesystem (`Vfs`).
 
+pub mod action_eval;
+pub mod action_model;
+pub mod action_rebind;
 pub mod clipboard;
 pub mod gamepad;
 pub mod input;
