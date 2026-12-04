@@ -1,11 +1,12 @@
 //! Persistent ordered quads retain GPU page runs and CPU draw identities.
 
-use super::{OrderedQuad, OrderedQuadStats, QuadBlend, QuadInstance, QuadMaterial, needs_srgb_encoding};
+use super::{OrderedPassTrace, OrderedQuad, OrderedQuadDraw, OrderedQuadRenderer, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadInstance, QuadMaterial,
+    needs_srgb_encoding, trace_parts};
 use super::normal::NormalPages;
-use crate::quad_batch::{quad_instances, quad_primitive};
+use crate::quad_batch::{begin_quad_pass_with_debug, quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangleInstance;
 use crate::draw_truncate::OrderedQuadDebugSource;
-use crate::{BindlessTextureTable, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind};
+use crate::{BindlessTextureTable, GpuDevice, LightMap2D, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind};
 use bytemuck::Pod;
 use std::sync::Arc;
 
@@ -36,6 +37,71 @@ impl OrderedQuadBuffer {
     pub fn is_compatible(&self, textures: &BindlessTextureTable) -> bool {
         Arc::ptr_eq(&self.texture_table, &textures.identity)
             && self.normal_format_revision.is_none_or(|revision| revision == textures.normal_format_revision)
+    }
+}
+
+impl OrderedQuadRenderer {
+    /// Draw streamed geometry and persistent buffers in slice order. Consecutive transient
+    /// slices with the same blend state share uploads and page runs. A persistent buffer keeps its own page runs.
+    ///
+    /// # Panics
+    /// A nonempty cached buffer refers to a different texture table or stale normal formats.
+    pub fn render_stream(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>) -> OrderedQuadStats {
+        self.render_stream_with_trace(gpu, encoder, textures, frame, None)
+    }
+
+    pub fn render_stream_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>,
+        trace: Option<OrderedPassTrace<'_>>,
+    ) -> OrderedQuadStats {
+        self.render_stream_lit_with_trace(gpu, encoder, textures, frame, None, trace)
+    }
+
+    pub fn render_stream_lit_with_trace(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedQuadStreamPass<'_>,
+        lightmap: Option<&LightMap2D>, trace: Option<OrderedPassTrace<'_>>,
+    ) -> OrderedQuadStats {
+        let mut draws = frame.draws.iter().copied().filter(|draw| !draw.is_empty()).peekable();
+        if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
+        for draw in frame.draws {
+            if let OrderedQuadDraw::Cached(buffer) = draw {
+                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads require upload for this texture table or normal format revision");
+            }
+        }
+        let (label, writes, mut observer) = trace_parts(trace);
+        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
+        if draws.peek().is_none() { return OrderedQuadStats::default(); }
+        if observer.is_some() { pass.push_debug_group(label); }
+        let shared = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
+        let normals = shared.normals;
+        let mut stats = OrderedQuadStats::default();
+        while let Some(draw) = draws.next() {
+            if let Some((first, blend)) = draw.streamed() {
+                let pipeline = match blend {
+                    QuadBlend::Alpha => &self.pipeline,
+                    QuadBlend::Additive => self.additive_pipeline.get_or_init(|| create_ordered_pipeline(gpu, &self.shader, &self.layout, self.format, false, blend)),
+                };
+                pass.set_pipeline(pipeline);
+                let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
+                let quads = first.iter().chain(rest.flat_map(|draw| draw.streamed().expect("compatible stream").0));
+                if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
+            } else if let OrderedQuadDraw::Projected(first) = draw {
+                pass.set_pipeline(&self.projected_pipeline);
+                let rest = std::iter::from_fn(|| match draws.next_if(|draw| matches!(draw, OrderedQuadDraw::Projected(_))) {
+                    Some(OrderedQuadDraw::Projected(triangles)) => Some(triangles),
+                    _ => None,
+                });
+                let triangles = first.iter().chain(rest.flatten()).map(|triangle| (triangle.0.instance, true, triangle.0.source));
+                if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 3, triangles, |triangle| &mut triangle.material, &mut observer) { break; }
+            } else if let OrderedQuadDraw::Cached(buffer) = draw {
+                pass.set_pipeline(&self.pipeline);
+                if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
+            } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
+                && self.draw_primitives(gpu, textures, &mut pass, &mut stats, &shared, primitives, light_slice, false, &mut observer)
+            {
+                break;
+            }
+        }
+        if observer.is_some() { pass.pop_debug_group(); }
+        stats
     }
 }
 
