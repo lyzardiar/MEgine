@@ -225,6 +225,7 @@ impl EditorInputController {
         if pressed && let Some(code) = code && crate::tile_palette::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && let Some(code) = code && crate::inspector_panel::script_input::key(state, app, code, ctrl, shift, alt) { return; }
 
+        if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_canvas_sprite_swap::key(code, shift, state, app) { return; }
         if pressed && code == Some(KeyCode::Tab) && self.mask_softness_drag() { self.cancel_canvas_field_drag(state, app); }
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::inspector_particle_2d::collision::popup::key(code, shift, state, app) || crate::inspector_components::physics_3d::navigate(code, shift, state, app) || crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }

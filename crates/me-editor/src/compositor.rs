@@ -168,9 +168,11 @@ impl EditorCompositor {
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
-        let presented = if preview { self.animation_preview.as_mut().unwrap() } else { app };
+        let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks)
+        let views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
+        self.canvas.prepare_swap_thumbnails(app, state, paint);
+        views
     }
 
     pub(crate) fn resolved_sprite(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<me_render::sprite_assets::LoadedSprite> {
@@ -429,7 +431,8 @@ impl EditorCompositor {
             }
         }
         let mut rendered = std::collections::HashSet::new();
-        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | crate::inspector_panel::tile_inspector_actions::preview::VIEW_ID) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
+        use crate::inspector_canvas_sprite_swap::{BUTTON_VIEW_ID, TOGGLE_VIEW_ID};
+        for slot in paint.viewports.iter().filter(|slot| matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_importer::EDITOR_VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | crate::inspector_panel::tile_inspector_actions::preview::VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID) || slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL) {
             let id = slot.view_id;
             let size = [slot.rect.width.round().max(1.0) as u32, slot.rect.height.round().max(1.0) as u32];
             if !rendered.insert(id) { continue; }
@@ -517,7 +520,7 @@ impl EditorCompositor {
                     ],
                     corner_radius: 0.0,
                 };
-                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID)
+                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID)
                     .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
                 if let Some((_, clip)) = clip {
                     let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };

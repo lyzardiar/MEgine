@@ -43,6 +43,9 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            if self.open_menu == crate::state::OpenMenu::CanvasPicker
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_canvas_sprite_swap::tab_control) { self.close_menus(); }
+            self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
             crate::inspector_canvas_control_actions::cancel_softness_draft(self);

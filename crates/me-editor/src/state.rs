@@ -135,6 +135,7 @@ pub struct EditorState {
     pub submenu_id: Option<String>,
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
+    pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
     pub(crate) text_overflow_picker_owner: Option<Entity>,
     pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
@@ -392,6 +393,7 @@ impl EditorState {
             submenu_id: None,
             nested_submenu_id: None,
             canvas_picker: None,
+            canvas_swap: Default::default(),
             canvas_picker_page: 0,
             text_overflow_picker_owner: None,
             inline_sprite_inspector: Default::default(),
@@ -647,6 +649,7 @@ impl EditorState {
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
+        crate::inspector_canvas_sprite_swap::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }

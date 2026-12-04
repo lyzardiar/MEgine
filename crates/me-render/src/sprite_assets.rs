@@ -76,6 +76,25 @@ impl std::fmt::Display for SpriteSourceAlphaError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasSwapAssetIssue { MissingSprite, MissingSlice, AtlasUnavailable, NotReady }
+
+struct SpriteResolveError {
+    issue: CanvasSwapAssetIssue,
+    reason: String,
+}
+
+impl From<SpriteSourceAlphaError> for SpriteResolveError {
+    fn from(error: SpriteSourceAlphaError) -> Self {
+        let issue = match error {
+            SpriteSourceAlphaError::MissingSource(_) => CanvasSwapAssetIssue::MissingSprite,
+            SpriteSourceAlphaError::InvalidSlice(_) => CanvasSwapAssetIssue::MissingSlice,
+            SpriteSourceAlphaError::UnreadableAlpha(_) => CanvasSwapAssetIssue::NotReady,
+        };
+        Self { issue, reason: error.to_string() }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SpriteAtlasBinding {
     pub guid: AssetGuid,
@@ -307,12 +326,12 @@ impl SpriteAssets {
     }
 
     pub(crate) fn resolve_tile_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling, [u32; 2]), String> {
-        self.resolve_sample(renderer, reference, SamplingUse::Scene)
+        self.resolve_sample(renderer, reference, SamplingUse::Scene).map_err(|error| error.reason)
     }
 
     /// Resolve an optional Canvas state Sprite through the current source and atlas publication.
-    pub fn resolve_canvas_swap(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {
-        self.resolve_sample(renderer, reference, SamplingUse::CanvasSwap).map(|(sprite, _, _)| sprite)
+    pub fn resolve_canvas_swap(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, CanvasSwapAssetIssue> {
+        self.resolve_sample(renderer, reference, SamplingUse::CanvasSwap).map(|(sprite, _, _)| sprite).map_err(|error| error.issue)
     }
 
     /// Resolve through the draw path and share the exact pixels uploaded for that binding.
@@ -327,7 +346,7 @@ impl SpriteAssets {
             return Err(SpriteSourceAlphaError::MissingSource("Sprite reference has a zero GUID".into()));
         }
         let (key, source, _) = self.source_region(reference, SamplingUse::SourceAlpha)?;
-        let (sprite, sampling) = self.resolve_color_sample(renderer, reference, key, source, SamplingUse::SourceAlpha).map_err(SpriteSourceAlphaError::UnreadableAlpha)?;
+        let (sprite, sampling) = self.resolve_color_sample(renderer, reference, key, source, SamplingUse::SourceAlpha).map_err(|error| SpriteSourceAlphaError::UnreadableAlpha(error.reason))?;
         let binding = self.resident_alpha(sprite, sampling).map_err(SpriteSourceAlphaError::UnreadableAlpha)?;
         Ok(LoadedSpriteSourceAlpha { source, binding })
     }
@@ -347,17 +366,17 @@ impl SpriteAssets {
 
     /// Resolve an authored frame using the same strict identity and refresh rules as particle drawing.
     pub fn resolve_flipbook_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<(LoadedSprite, SpriteSampling), String> {
-        self.resolve_sample(renderer, reference, SamplingUse::Flipbook).map(|(sprite, sampling, _)| (sprite, sampling))
+        self.resolve_sample(renderer, reference, SamplingUse::Flipbook).map(|(sprite, sampling, _)| (sprite, sampling)).map_err(|error| error.reason)
     }
 
-    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling, [u32; 2]), String> {
+    fn resolve_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling, [u32; 2]), SpriteResolveError> {
         let (key, region, source) = match self.source_region(reference, usage) {
             Ok(resolved) => resolved,
             Err(error) => {
                 if usage == SamplingUse::Scene && let Some(guid) = reference.guid.or_else(|| self.index.resolve(None, &reference.path).ok().map(|source| source.meta.guid)) {
                     self.normals.record_albedo(SpriteKey { guid, slice_id: reference.slice_id }, false);
                 }
-                return Err(error.to_string());
+                return Err(error.into());
             }
         };
         let paired = usage == SamplingUse::Scene && !source.meta.sprite.is_normal_unpaired();
@@ -371,7 +390,7 @@ impl SpriteAssets {
         result.map(|(sprite, sampling)| (sprite, sampling, [region.rect_px[2], region.rect_px[3]]))
     }
 
-    fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), String> {
+    fn resolve_color_sample(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference, key: SpriteKey, region: SpriteRegion, usage: SamplingUse) -> Result<(LoadedSprite, SpriteSampling), SpriteResolveError> {
         let fallback = if let Some((manifest, entry)) = self.atlas.lookup(key) {
             let rect = entry.content_rect_px;
             let atlas = AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index);
@@ -396,20 +415,22 @@ impl SpriteAssets {
         };
 
         if usage == SamplingUse::CanvasSwap && let Some((atlas, reason)) = &fallback {
-            return Err(format!("atlas {} page {}: {reason}", atlas.guid, atlas.page));
+            return Err(SpriteResolveError { issue: CanvasSwapAssetIssue::AtlasUnavailable, reason: format!("atlas {} page {}: {reason}", atlas.guid, atlas.page) });
         }
-        let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
+        let source = self.index.resolve(reference.guid, &reference.path).map_err(|error| SpriteResolveError {
+            issue: CanvasSwapAssetIssue::MissingSprite, reason: error.to_string(),
+        })?;
         let image = self.resident.load_source(&self.project, &mut self.cache, source, renderer, None).map_err(|error| {
-            if usage == SamplingUse::SourceAlpha && let Some((atlas, reason)) = &fallback {
-                return format!("atlas {} page {}: {reason}; source: {error}", atlas.guid, atlas.page);
-            }
-            error
+            let reason = if usage == SamplingUse::SourceAlpha && let Some((atlas, reason)) = &fallback {
+                format!("atlas {} page {}: {reason}; source: {error}", atlas.guid, atlas.page)
+            } else { error };
+            SpriteResolveError { issue: CanvasSwapAssetIssue::NotReady, reason }
         })?;
         let rect = region.rect_px;
         let [x, y, w, h] = rect;
         let [width, height] = image.size;
         if x.checked_add(w).is_none_or(|end| end > width) || y.checked_add(h).is_none_or(|end| end > height) {
-            return Err(format!("Sprite {} changed dimensions while loading slice {}", source.relative, key.slice_id));
+            return Err(SpriteResolveError { issue: CanvasSwapAssetIssue::NotReady, reason: format!("Sprite {} changed dimensions while loading slice {}", source.relative, key.slice_id) });
         }
         let texture = describe(image, region, rect);
         tracing::debug!(source_guid = %key.guid, slice = key.slice_id, source = %source.relative, slot = image.texture, rect = ?rect, uv = ?texture.uv_rect(), "Sprite source binding");
