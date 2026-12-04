@@ -2,8 +2,10 @@
 
 use me_platform::{GamepadButton, KeyCode, Modifiers, MouseButton};
 use crate::{CanvasWheelDelta, PointerAction};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::{EnumAccess, IntoDeserializer, VariantAccess, Visitor}};
 use std::path::Path;
+mod actions;
+pub use actions::{ActionAcceptanceFrame, ActionCheckpoint, ActionObservation, load_action_acceptance, parse_action_acceptance};
 pub use crate::canvas_a11y::replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame};
 
 pub fn verify_scene_list_click(world: &mut me_ecs::World, point: [f32; 2], title: &str) -> Result<(), String> {
@@ -31,6 +33,7 @@ pub enum CanvasEvent {
     GamepadStick([f32; 2]),
     StepMs(u32),
     FocusLost,
+    FocusGained,
 }
 
 impl CanvasEvent {
@@ -56,6 +59,8 @@ enum ScriptEvent {
     Move(f32, f32),
     Press(f32, f32),
     Release(f32, f32),
+    MousePress(MouseButton, f32, f32),
+    MouseRelease(MouseButton, f32, f32),
     Wheel(f32, f32, f32, f32),
     Key(ScriptKey),
     KeyDown(ScriptKey),
@@ -69,13 +74,54 @@ enum ScriptEvent {
     StepMs(u32),
     Frame(Vec<ScriptEvent>),
     FocusLost,
+    FocusGained,
     A11y(CanvasA11yReplayEvent),
 }
 
-#[derive(Clone, Copy, Deserialize)]
-enum ScriptKey {
-    Tab, ShiftTab, Enter, NumpadEnter, Space, Escape, ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
-    Backspace, Delete, Home, End, A, B, D, I, P, W,
+#[derive(Clone, Copy)]
+enum ScriptKey { Physical(KeyCode), ShiftTab }
+
+impl<'de> Deserialize<'de> for ScriptKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = ScriptKey;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a physical KeyCode or ShiftTab")
+            }
+
+            fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<ScriptKey, A::Error> {
+                let (VariantName(name), payload) = data.variant()?;
+                match name {
+                    "Other" => payload.newtype_variant().map(|code| ScriptKey::Physical(KeyCode::Other(code))),
+                    "ShiftTab" => { payload.unit_variant()?; Ok(ScriptKey::ShiftTab) }
+                    _ => { payload.unit_variant()?; KeyCode::deserialize(name.into_deserializer()).map(ScriptKey::Physical) }
+                }
+            }
+        }
+
+        deserializer.deserialize_enum("ScriptKey", &[], KeyVisitor)
+    }
+}
+
+struct VariantName<'a>(&'a str);
+
+impl<'de> Deserialize<'de> for VariantName<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NameVisitor;
+        impl<'de> Visitor<'de> for NameVisitor {
+            type Value = VariantName<'de>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an enum variant name")
+            }
+
+            fn visit_borrowed_str<E: serde::de::Error>(self, name: &'de str) -> Result<Self::Value, E> { Ok(VariantName(name)) }
+        }
+
+        deserializer.deserialize_identifier(NameVisitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -118,6 +164,8 @@ impl ScriptEvent {
             Self::Move(x, y) => CanvasEvent::Pointer(PointerAction::Move, Some(finite_pair(x, y)?)),
             Self::Press(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), true),
             Self::Release(x, y) => CanvasEvent::left(Some(finite_pair(x, y)?), false),
+            Self::MousePress(button, x, y) => CanvasEvent::Pointer(PointerAction::Press(button), Some(finite_pair(x, y)?)),
+            Self::MouseRelease(button, x, y) => CanvasEvent::Pointer(PointerAction::Release(button), Some(finite_pair(x, y)?)),
             Self::Wheel(x, y, dx, dy) => CanvasEvent::Wheel { position: finite_pair(x, y)?, delta: CanvasWheelDelta::Lines(finite_pair(dx, dy)?), shift: false },
             Self::Key(key) => key.event(KeyPhase::Tap, &mut frame.input),
             Self::KeyDown(key) => key.event(KeyPhase::Down, &mut frame.input),
@@ -130,6 +178,7 @@ impl ScriptEvent {
             Self::GamepadStick(x, y) => CanvasEvent::GamepadStick(finite_pair(x, y)?),
             Self::StepMs(ms) => CanvasEvent::StepMs(ms),
             Self::FocusLost => CanvasEvent::FocusLost,
+            Self::FocusGained => CanvasEvent::FocusGained,
             Self::A11y(event) if a11y => {
                 frame.accessibility.push(event);
                 return Ok(());
@@ -151,28 +200,10 @@ fn finite_pair(x: f32, y: f32) -> Result<[f32; 2], &'static str> {
 
 impl ScriptKey {
     fn event(self, phase: KeyPhase, frame: &mut Vec<CanvasEvent>) -> CanvasEvent {
-        let key = match self {
-            Self::Tab | Self::ShiftTab => KeyCode::Tab,
-            Self::Enter => KeyCode::Enter,
-            Self::NumpadEnter => KeyCode::NumpadEnter,
-            Self::Space => KeyCode::Space,
-            Self::Escape => KeyCode::Escape,
-            Self::Backspace => KeyCode::Backspace,
-            Self::Delete => KeyCode::Delete,
-            Self::ArrowUp => KeyCode::ArrowUp,
-            Self::ArrowDown => KeyCode::ArrowDown,
-            Self::ArrowLeft => KeyCode::ArrowLeft,
-            Self::ArrowRight => KeyCode::ArrowRight,
-            Self::Home => KeyCode::Home,
-            Self::End => KeyCode::End,
-            Self::A => KeyCode::A,
-            Self::B => KeyCode::B,
-            Self::D => KeyCode::D,
-            Self::I => KeyCode::I,
-            Self::P => KeyCode::P,
-            Self::W => KeyCode::W,
+        let (key, shift) = match self {
+            Self::Physical(key) => (key, false),
+            Self::ShiftTab => (KeyCode::Tab, true),
         };
-        let shift = matches!(self, Self::ShiftTab);
         if shift && matches!(phase, KeyPhase::Down | KeyPhase::Up) {
             frame.push(CanvasEvent::Modifiers(Modifiers { shift: phase == KeyPhase::Down, ..Default::default() }));
         }

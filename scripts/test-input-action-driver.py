@@ -30,6 +30,14 @@ with tempfile.TemporaryDirectory() as temp:
     def bad_process(command, **kwargs): return SimpleNamespace(returncode=0, stdout='Canvas checkpoint F01 PASS\n', stderr='')
     with patch.object(driver.subprocess, 'run', bad_process), patch.object(sys, 'argv', ['driver', '--player', str(binary), '--out', str(root / 'negative')]):
         assert driver.main() == 1
+    def write_project_baseline(command, **kwargs):
+        result = fake_process(command, **kwargs)
+        project = Path(command[command.index('--project') + 1])
+        (project / 'ProjectSettings/InputActions.ron').write_text('mutated', encoding='utf-8')
+        return result
+    with patch.object(driver.subprocess, 'run', side_effect=write_project_baseline) as process, patch.object(sys, 'argv', ['driver', '--player', str(binary), '--out', str(root / 'mutated-baseline')]):
+        assert driver.main() == 1
+        process.assert_called_once()
     receipt = root / 'error.log'
     receipt.write_text('\n'.join(f'Canvas checkpoint F{i:02} PASS' for i in range(1, 17)) + '\nERROR: bad checkpoint\n', encoding='utf-8')
     try:
@@ -37,4 +45,4 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError('error receipt accepted')
     except ValueError:
         pass
-    print('PASS: mocked candidate preserved F16, reopened K, rejected missing and error receipts')
+    print('PASS: mocked candidate preserved F16, reopened K, rejected missing and error receipts and runtime baseline writes')

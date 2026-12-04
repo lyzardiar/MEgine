@@ -89,7 +89,12 @@ impl EditorInputController {
             if repeat && self.editor_shortcut_keys.contains(&code) { return; }
             if !repeat {
                 let was_editor_key = self.editor_shortcut_keys.remove(&code);
-                if !pressed && was_editor_key { return; }
+                if !pressed && was_editor_key {
+                    let event = me_ui_bridge::canvas_replay::CanvasEvent::Key { key: me_platform::KeyCode::from_winit(code),
+                        phase: me_ui_bridge::canvas_replay::KeyPhase::Up, modifiers };
+                    state.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
+                    return;
+                }
             }
         }
         if pressed && code == Some(KeyCode::Escape) && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Slider { ref id, .. }) if id.starts_with("MixerFader_")) {
