@@ -99,18 +99,21 @@ impl RaycastScope {
         run()
     }
 
-    fn cast(&self, query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> {
+    pub(crate) fn read<R>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> R) -> Option<R> {
         // SAFETY: run installs a pointer to its live view for one synchronous call on
         // this VM's thread. Restore clears it even during unwinding. The adapter
-        // borrows the world immutably and only an owned hit leaves this function.
+        // borrows the world immutably. The returned value cannot borrow the view.
         let view = unsafe { self.0.get()?.cast::<RaycastView<'_>>().as_ref() };
-        let hit = view.adapter.raycast_3d(view.world, query)?;
-        view.world.get_entity(hit.entity).ok().map(|_| hit)
+        Some(read(view.world, view.adapter))
     }
 
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {
         let query = parse_ray(ctx, value, owner)?;
-        let Some(hit) = self.cast(query) else { return Ok(Value::new_null(ctx.clone())); };
+        let hit = self.read(|world, adapter| {
+            let hit = adapter.raycast_3d(world, query)?;
+            world.get_entity(hit.entity).ok().map(|_| hit)
+        }).flatten();
+        let Some(hit) = hit else { return Ok(Value::new_null(ctx.clone())); };
         let object = Object::new(ctx.clone())?;
         object.set("entity", entity_object(ctx, hit.entity)?)?;
         object.set("toi", hit.toi)?;

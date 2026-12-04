@@ -1,0 +1,248 @@
+use crate::{
+    AudioBus, AudioError, BusState, MixerCurve, MixerGroupId,
+    headless_backend::{HeadlessAudioBackend, MIX_BLOCK},
+    mixer_snapshot::{GroupCommand, LinearGainEffect, MixBatch, RenderControl, RenderMix, snapshot_states},
+    voice_routing::{RouteSound, VoicePcm, VoiceRouting},
+};
+use kira::{AudioManager, AudioManagerSettings, Capacities, backend::{Backend, cpal::CpalBackend}, command::{CommandWriter, command_writer_and_reader}, track::{MainTrackBuilder, TrackBuilder, TrackHandle}};
+use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
+use std::{collections::{BTreeMap, BTreeSet}, sync::{Arc, Mutex, atomic::Ordering::Relaxed}};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioDeviceStatus { Hardware, Headless, NoDevice, DeviceLost }
+
+impl AudioDeviceStatus {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Hardware => "Audio Device",
+            Self::Headless => "Mock 48kHz",
+            Self::NoDevice => "Mock 48kHz (No Device)",
+            Self::DeviceLost => "Mock 48kHz (Device Lost)",
+        }
+    }
+}
+
+impl From<AudioBus> for MixerGroupId {
+    fn from(bus: AudioBus) -> Self {
+        match bus { AudioBus::Master => Self::MASTER, AudioBus::Music => Self::MUSIC, AudioBus::Sfx => Self::SFX, AudioBus::Ui => Self::UI }
+    }
+}
+
+enum Output {
+    Hardware(Box<AudioManager<CpalBackend>>),
+    Headless(Box<AudioManager<HeadlessAudioBackend>>),
+}
+
+pub(crate) struct Mixer {
+    scene: TrackHandle,
+    tracks: BTreeMap<MixerGroupId, TrackHandle>,
+    output: Output,
+    pub asset: AudioMixerAsset,
+    pub status: AudioDeviceStatus,
+    pub snapshot: usize,
+    pub solo: BTreeSet<MixerGroupId>,
+    render: Arc<Mutex<RenderMix>>,
+    control: Arc<RenderControl>,
+    slots: BTreeMap<MixerGroupId, usize>,
+    writer: CommandWriter<MixBatch>,
+    commands: MixBatch,
+    dirty: bool,
+    serial: u64,
+}
+
+fn settings<B: Backend>(backend_settings: B::Settings, effect: LinearGainEffect) -> AudioManagerSettings<B> {
+    AudioManagerSettings {
+        backend_settings,
+        internal_buffer_size: MIX_BLOCK,
+        main_track_builder: MainTrackBuilder::new().sound_capacity(64).with_effect(effect),
+        capacities: Capacities { sub_track_capacity: 128, ..Default::default() },
+    }
+}
+
+fn tracks<B: Backend>(
+    manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>,
+) -> (TrackHandle, BTreeMap<MixerGroupId, TrackHandle>) {
+    let mut tracks = BTreeMap::<_, TrackHandle>::new();
+    let mut ordered = asset.topological_order().expect("validated mixer graph");
+    // Keep the original Music, Sfx, Ui sibling summation order.
+    ordered.sort_by_key(|&id| {
+        let mut depth = 0;
+        let mut cursor = id;
+        while let Some(parent) = asset.groups[slots[&cursor]].output { depth += 1; cursor = parent; }
+        (depth, AudioBus::ALL.iter().position(|&bus| MixerGroupId::from(bus) == id).unwrap_or(4))
+    });
+    for id in ordered.into_iter().filter(|id| *id != MixerGroupId::MASTER) {
+        let slot = slots[&id];
+        let parent = asset.groups[slot].output.unwrap();
+        let children = asset.groups.iter().filter(|group| group.output == Some(id)).count();
+        let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
+            .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None });
+        let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
+        tracks.insert(id, track.expect("validated mixer track capacity"));
+    }
+    // Master-direct scene voices sum after the built-in buses, as in the
+    // legacy mixer. The main track also receives previews, outside the scene gate.
+    let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
+        .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None }))
+        .expect("Master direct scene track capacity");
+    (scene, tracks)
+}
+
+impl Mixer {
+    pub fn new(status: AudioDeviceStatus, asset: AudioMixerAsset, editor_mute: bool, resume: Option<&Self>) -> Result<Self, String> {
+        let slots: BTreeMap<_, _> = asset.groups.iter().enumerate().map(|(index, group)| (group.id, index)).collect();
+        let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap(), |old| old.snapshot);
+        let states = snapshot_states(&asset, snapshot);
+        let render = resume.map_or_else(|| RenderMix::new(&states), |old| old.render.clone());
+        let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
+        let (writer, reader) = command_writer_and_reader();
+        let effect = LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader) };
+        let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
+            let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control);
+            (scene, tracks, Output::Hardware(manager))
+        } else {
+            let mut manager = Box::new(AudioManager::<HeadlessAudioBackend>::new(settings((), effect)).unwrap());
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control);
+            (scene, tracks, Output::Headless(manager))
+        };
+        Ok(Self {
+            scene, tracks, output, asset, status, snapshot, render, control, slots, writer,
+            solo: resume.map_or_else(BTreeSet::new, |old| old.solo.clone()),
+            commands: resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands),
+            serial: resume.map_or(0, |old| old.serial), dirty: true,
+        })
+    }
+
+    pub fn same_render_state(&self, other: &Self) -> bool { Arc::ptr_eq(&self.control, &other.control) }
+
+    pub fn slot(&self, id: MixerGroupId) -> Option<usize> { self.slots.get(&id).copied() }
+
+    pub fn group_state(&self, id: MixerGroupId) -> Option<BusState> {
+        let slot = self.slot(id)?;
+        let render = &self.control;
+        let current = render.meter(slot);
+        let cmd = self.commands[slot];
+        if render.applied(slot) == cmd.serial { return Some(current); }
+        let instant = cmd.snapshot_frames.max(cmd.volume_frames).max(cmd.mute_frames) == 0;
+        Some(if instant { BusState { volume: cmd.volume.unwrap_or(current.volume), muted: cmd.muted.unwrap_or(current.muted) } } else { current })
+    }
+
+    pub fn group_target(&self, id: MixerGroupId) -> Option<BusState> {
+        let slot = self.slot(id)?;
+        let render = &self.control;
+        let current = render.meter(slot);
+        let cmd = self.commands[slot];
+        Some(BusState { volume: cmd.volume.unwrap_or(current.volume), muted: cmd.muted.unwrap_or(current.muted) })
+    }
+
+    pub fn transitioning(&self) -> bool {
+        let render = &self.control;
+        self.commands.iter().enumerate().any(|(slot, cmd)| {
+            if render.applied(slot) == cmd.serial { render.transitioning(slot) } else { cmd.snapshot && cmd.snapshot_frames != 0 }
+        })
+    }
+
+    fn next_serial(&mut self) -> u64 { self.serial += 1; self.dirty = true; self.serial }
+
+    pub fn set_group(&mut self, id: MixerGroupId, volume: Option<f32>, muted: Option<bool>, frames: u64) -> Result<(), AudioError> {
+        let slot = self.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let old = self.commands[slot];
+        let outstanding = self.control.applied(slot) != old.serial;
+        let mut cmd = if outstanding { old } else { GroupCommand::default() };
+        if cmd.snapshot {
+            cmd.volume_frames = frames;
+            cmd.mute_frames = frames;
+        }
+        cmd.snapshot = false;
+        cmd.snapshot_frames = 0;
+        cmd.curve = MixerCurve::default();
+        if volume.is_some() { cmd.volume = volume; cmd.volume_frames = frames; }
+        if muted.is_some() { cmd.muted = muted; cmd.mute_frames = frames; }
+        cmd.serial = self.next_serial();
+        self.commands[slot] = cmd;
+        Ok(())
+    }
+
+    pub fn queue_snapshot(&mut self, frames: u64, curve: MixerCurve) {
+        self.queue_states(snapshot_states(&self.asset, self.snapshot), frames, curve);
+    }
+
+    pub fn queue_states(&mut self, states: [BusState; MAX_MIXER_GROUPS], frames: u64, curve: MixerCurve) {
+        let serial = self.next_serial();
+        for (slot, state) in states.into_iter().take(self.slots.len()).enumerate() {
+            self.commands[slot] = GroupCommand { serial, volume: Some(state.volume), muted: Some(state.muted), snapshot_frames: frames, curve, snapshot: true, ..Default::default() };
+        }
+    }
+
+    pub fn author_states(&self) -> [BusState; MAX_MIXER_GROUPS] {
+        let mut states = [BusState::default(); MAX_MIXER_GROUPS];
+        for (&id, &slot) in &self.slots { states[slot] = self.group_target(id).unwrap(); }
+        states
+    }
+
+    pub fn set_solo(&mut self, id: MixerGroupId, solo: bool) -> Result<(), AudioError> {
+        if self.slot(id).is_none() { return Err(AudioError::MixerGroupNotFound(id)); }
+        if id != MixerGroupId::MASTER {
+            if solo { self.solo.insert(id); } else { self.solo.remove(&id); }
+            self.apply_solo();
+        }
+        Ok(())
+    }
+
+    pub fn apply_solo(&self) {
+        let mask = if self.solo.is_empty() { u64::MAX } else {
+            self.asset.groups.iter().enumerate().fold(0, |mask, (slot, group)| {
+                let mut cursor = Some(group.id);
+                while let Some(id) = cursor {
+                    if self.solo.contains(&id) { return mask | (1 << slot); }
+                    cursor = self.asset.groups[self.slots[&id]].output;
+                }
+                mask
+            })
+        };
+        self.control.solo_mask.store(mask, Relaxed);
+    }
+
+    pub fn clear_steps(&self) { self.control.clear_steps(); }
+
+    pub fn mute_scene(&self, muted: bool) { self.control.editor_mute.store(muted, Relaxed); }
+    pub fn set_paused(&self, paused: bool) { self.control.set_paused(paused); }
+    pub fn request_step(&self, frames: u64) { self.control.request_step(frames); }
+
+    pub fn routing(&self, pcm: VoicePcm, slot: usize, preview: bool) -> Arc<VoiceRouting> {
+        VoiceRouting::new(self.control.clone(), pcm, slot, preview)
+    }
+
+    pub fn play(&mut self, id: MixerGroupId, preview: bool, sound: RouteSound) -> Result<(), AudioError> {
+        let result = if preview {
+            match &mut self.output {
+                Output::Hardware(manager) => manager.play(sound),
+                Output::Headless(manager) => manager.play(sound),
+            }
+        } else if id == MixerGroupId::MASTER {
+            self.scene.play(sound)
+        } else {
+            self.tracks.get_mut(&id).ok_or(AudioError::MixerGroupNotFound(id))?.play(sound)
+        };
+        result.map_err(|_| AudioError::BackendCommandOverflow { operation: "play" })
+    }
+
+    pub fn poll_error(&mut self) -> Option<String> {
+        match &mut self.output {
+            #[cfg(not(target_arch = "wasm32"))]
+            Output::Hardware(manager) => manager.backend_mut().pop_error().map(|e| e.to_string()),
+            #[cfg(target_arch = "wasm32")]
+            Output::Hardware(_) => None,
+            Output::Headless(_) => None,
+        }
+    }
+
+    pub fn headless(&mut self) -> Option<&mut HeadlessAudioBackend> {
+        if let Output::Headless(manager) = &mut self.output { Some(manager.backend_mut()) } else { None }
+    }
+
+    pub fn flush(&mut self) {
+        if std::mem::take(&mut self.dirty) { self.writer.write(self.commands); }
+    }
+}

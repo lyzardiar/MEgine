@@ -4,6 +4,7 @@
 mod animation_capture;
 mod animated_tiles_report;
 mod args;
+mod audio_capture;
 mod audio_report;
 mod audio_session;
 mod canvas;
@@ -101,7 +102,7 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
 }
 
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
-    audio_session::release_scene(&mut app.world);
+    audio_session::reset_for_scene(&mut app.world, project, scene.audio_startup_snapshot)?;
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
@@ -116,6 +117,7 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
+    audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_script::begin_play_session(&mut app.world, scripts).map_err(|error| error.to_string())?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
@@ -126,7 +128,6 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
     }
     me_vfx::initialize_particle_simulation_2d(&mut app.world).map_err(|error| error.to_string())?;
     me_vfx::initialize_particle_simulation_3d(&mut app.world).map_err(|error| error.to_string())?;
-    audio_session::begin(app, project, audio_copy);
     Ok(())
 }
 
@@ -506,7 +507,8 @@ fn run() -> me_project::Result<()> {
             let selected = options.scene.as_deref().unwrap_or(Path::new(&project.manifest.startup_scene));
             // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
             let role = if legacy_scene::is_legacy(selected) { Role::Editor } else { Role::Player };
-            let scene = project.scene(options.scene.as_deref(), role, false)?;
+            let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, options.scene.as_deref())? }
+                else { project.scene(options.scene.as_deref(), role, false)? };
             if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
                 return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
             }
@@ -515,10 +517,13 @@ fn run() -> me_project::Result<()> {
         } else {
             let scene = options.scene.clone().or_else(|| {
                 let default = PathBuf::from("scenes/Main.mscene.ron");
-                ((options.nographics || options.audio_report.is_some()) && project.join(&default).is_file()).then_some(default)
+                ((options.nographics || options.audio_report.is_some() || options.audio_capture.is_some()) && project.join(&default).is_file()).then_some(default)
             });
             (scene, me_project::conventional_script_entry(&project))
         };
+        if options.audio_capture.is_some() && scene.as_deref().is_none_or(legacy_scene::is_legacy) {
+            return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
+        }
         reporter.acquire_project_activity(&project)?;
         let app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneLoadFailed", err))?;
         let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
@@ -528,6 +533,14 @@ fn run() -> me_project::Result<()> {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
+    if let Some(output) = &options.audio_capture {
+        let result = audio_capture::run(&mut app, &project, script_entry, output, options.frames);
+        end_player_session(&mut app);
+        return match result {
+            Ok(()) => reporter.ready(),
+            Err(error) => publish_failure(&mut reporter, ProjectError::new("AudioCaptureFailed", error)),
+        };
+    }
     if let Some(output) = &options.audio_report {
         let result = audio_report::run(&mut app, &project, scene.as_deref(), script_entry, output, [options.width, options.height]);
         end_player_session(&mut app);

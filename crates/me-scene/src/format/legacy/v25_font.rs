@@ -84,7 +84,7 @@ pub(in crate::format) fn decode_bin_v25_font(payload: &[u8]) -> Result<SceneAsse
     let encoded = rkyv::to_bytes::<Error>(&scene).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE25 Canvas font layout".into())); }
     Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(),
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, area_directional_force_2d: None,
             stable_id: row.stable_id,
             name: row.name,

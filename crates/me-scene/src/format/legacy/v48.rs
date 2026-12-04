@@ -1,4 +1,5 @@
 //! Frozen rkyv layout of the last scene archive before world trails.
+use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{Archive, Deserialize};
 use crate::format::*;
@@ -63,7 +64,7 @@ struct EntityV48 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
@@ -95,7 +96,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
         schema_version: scene.schema_version,
         name: scene.name,
         physics_2d: scene.physics_2d,
-        physics_3d: scene.physics_3d,
+        physics_3d: scene.physics_3d, audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
             stable_id: row.stable_id,
             name: row.name,
@@ -155,7 +156,7 @@ pub(in crate::format) fn decode_bin_v48(payload: &[u8]) -> Result<SceneAsset, Sc
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,

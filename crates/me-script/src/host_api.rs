@@ -3,6 +3,10 @@ use crate::runtime_api::{ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoin
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
 use me_ecs::{Entity, World};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::{ScriptAudioCommand, ScriptAudioGroup};
+#[cfg(not(target_arch = "wasm32"))]
+use me_base::AssetGuid;
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Error, Exception, Object, object::Property};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, rc::Rc};
@@ -26,12 +30,28 @@ pub(crate) const LOGS_PER_FRAME: usize = 64;
 #[cfg(not(target_arch = "wasm32"))]
 mod bridge;
 #[cfg(not(target_arch = "wasm32"))]
+mod audio_mixer;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use bridge::context_object;
 
 /// Implemented by the scene/render integration. Reads must be side-effect free.
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_audio_group(&self, _world: &World, _key: &str) -> Option<ScriptAudioGroup> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_group_state(&self, _world: &World, _id: AssetGuid) -> Option<(f32, bool)> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn resolve_audio_snapshot(&self, _world: &World, _key: &str) -> Option<AssetGuid> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn active_audio_snapshot(&self, _world: &World) -> Option<(String, AssetGuid, bool)> { None }
+    /// `None` means no AudioSource; `Some(None)` means its explicit route is clear.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_source_group(&self, _world: &World, _entity: Entity) -> Option<Option<AssetGuid>> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_audio_command(&self, _world: &mut World, _command: ScriptAudioCommand) {}
+
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }

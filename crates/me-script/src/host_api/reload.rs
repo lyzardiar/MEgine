@@ -41,7 +41,7 @@ impl Overlay {
     }
 
     pub(super) fn stage(&mut self, op: &StagedOp, snapshot: &Snapshot) -> Result<(), &'static str> {
-        let target = op.target();
+        let target = op.target().ok_or("reload write requires a live entity target")?;
         let baseline = snapshot.entities.get(&target).ok_or("reload write target no longer exists")?;
         let bytes = match op {
             StagedOp::Position(..) | StagedOp::Transform(..) if baseline.transform.is_some() => 0,
@@ -82,6 +82,7 @@ impl ReloadAccess {
 
     pub(super) fn check(&self, op: &str, write: bool) -> Result<(), &'static str> {
         if op == "raycast3D" { return Err("reload callbacks require snapshot reads; live raycasts are unavailable"); }
+        if op.starts_with("audio.") && !write { return Err("live audio reads are unavailable during hot reload"); }
         let log = matches!(op, "info" | "warn" | "error");
         if !write && !log { return Ok(()); }
         match self {
