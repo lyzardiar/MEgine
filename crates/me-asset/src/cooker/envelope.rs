@@ -6,13 +6,13 @@ pub(super) const NATIVE_MAGIC: &[u8; 8] = b"MECOOK02";
 const RAW_MAGIC: &[u8; 8] = b"MECOOK2R";
 const PREFIX_LEN: usize = 44;
 
-pub(super) struct Parts<'a> {
+pub(crate) struct Parts<'a> {
     pub header: &'a [u8],
     pub payload: Cow<'a, [u8]>,
     pub raw: bool,
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
     let prefix = bytes.get(..PREFIX_LEN).ok_or_else(|| corrupt("truncated cooked header"))?;
     let raw = match &prefix[..8] {
         magic if magic == RAW_MAGIC => true,
@@ -31,7 +31,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
     Ok(Parts { header, payload, raw })
 }
 
-pub(super) fn aligned_header(bytes: &[u8]) -> AlignedVec {
+pub(crate) fn aligned_header(bytes: &[u8]) -> AlignedVec {
     let mut aligned = AlignedVec::with_capacity(bytes.len());
     aligned.extend_from_slice(bytes);
     aligned
@@ -42,12 +42,12 @@ pub(super) fn encode_raw(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Asset
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub(super) fn encode_native(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+pub(crate) fn encode_native(header: &[u8], payload: &[u8]) -> Result<Vec<u8>, AssetError> {
     encode(NATIVE_MAGIC, header, &zstd::stream::encode_all(payload, 3)?)
 }
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-pub(super) fn encode_native(_header: &[u8], _payload: &[u8]) -> Result<Vec<u8>, AssetError> {
+pub(crate) fn encode_native(_header: &[u8], _payload: &[u8]) -> Result<Vec<u8>, AssetError> {
     unsupported("desktop Cook is unavailable on this target")
 }
 
@@ -83,4 +83,4 @@ fn unsupported<T>(message: &str) -> Result<T, AssetError> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, message).into())
 }
 
-pub(super) fn corrupt(reason: impl ToString) -> AssetError { AssetError::CorruptCooked(reason.to_string()) }
+pub(crate) fn corrupt(reason: impl ToString) -> AssetError { AssetError::CorruptCooked(reason.to_string()) }

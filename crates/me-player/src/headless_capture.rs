@@ -19,13 +19,14 @@ use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTP
 use std::{path::Path, sync::Arc};
 
 pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>) -> Result<(PlayerCanvas, Presentation), String> {
-    begin_offscreen_session_with(app, project, legacy, script_entry, options, gpu, |_| Ok(()))
+    begin_offscreen_session_with(app, project, legacy, script_entry, options, gpu, (None, |_| Ok(())))
 }
 
-fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
-    before_initial_events: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(PlayerCanvas, Presentation), String> {
+pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
+    (writable, before_initial_events): (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>)) -> Result<(PlayerCanvas, Presentation), String> {
     let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
-    begin_player_session(app, project, script_entry)?;
+    if let Some(writable) = writable { crate::begin_player_session_with_roots(app, project, script_entry, None, writable)?; }
+    else { begin_player_session(app, project, script_entry)?; }
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
@@ -37,6 +38,9 @@ fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&P
 }
 
 pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+    if let Some((input, output)) = &options.localization_replay {
+        return crate::localization_replay::run(app, project, script_entry, options, input, output);
+    }
     if let Some(output) = &options.animator_blend_tree_1d_trace {
         let scene = scene.ok_or("Animator blend tree trace requires a fixture scene")?;
         return animator_blend_tree_1d::run(app, project, scene, script_entry, options, output);

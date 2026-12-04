@@ -111,6 +111,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
         ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
         ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
+        ("SettingsCat_Localization", ic::GLOBE, "Localization", SettingsCategory::Localization),
         ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
         ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
         ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
@@ -161,6 +162,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
 
     match state.settings_category {
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
+        SettingsCategory::Localization => crate::localization_settings_ui::build(tree, pane, app, state),
         SettingsCategory::QualityUrp => {
             crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
         }

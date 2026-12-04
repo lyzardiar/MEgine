@@ -50,6 +50,7 @@ mod canvas_scrollbar_input;
 mod canvas_mask;
 mod canvas_input_field;
 mod canvas_layout;
+pub mod canvas_localization;
 mod canvas_nav_input;
 mod canvas_projection;
 mod canvas_screen;

@@ -163,7 +163,22 @@ export interface ActiveRuntimeScene {
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export interface ScriptLocalization {
+  getLocale(): string;
+  getSupportedLocales(): readonly string[];
+  setLocale(tag: string): boolean;
+  resolve(key: string, params?: Readonly<Record<string, string | number>>): string;
+}
+export interface ScriptUiTextLocalization {
+  setLocalizationKey(target: EntityId | null, key: string): void;
+  setLocalizationKey(key: string): void;
+  setLocalizationParam(target: EntityId | null, name: string, value: string | number): void;
+  setLocalizationParam(name: string, value: string | number): void;
+  clearLocalizationParams(target?: EntityId | null): void;
+}
 export interface ScriptHostApi {
+  readonly localization: ScriptLocalization;
+  readonly uiText: ScriptUiTextLocalization;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
@@ -364,5 +379,6 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 declare global {
   const ME: ScriptHostApi;
+  const Localization: ScriptLocalization;
   const me: ScriptHostApi;
 }

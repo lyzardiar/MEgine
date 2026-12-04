@@ -282,11 +282,12 @@ impl CanvasRuntime {
                     }
                     continue;
                 }
-                let display = dropdown.and_then(|value| value.text.or_else(|| value.arrow.filter(|_| world.get::<UiImage>(node.entity).is_none()))).unwrap_or(&text.text);
+                let effective = crate::canvas_localization::effective_ui_text(world, node.entity).unwrap_or_default();
+                let display = dropdown.and_then(|value| value.text.or_else(|| value.arrow.filter(|_| world.get::<UiImage>(node.entity).is_none()))).unwrap_or(effective);
                 if display.is_empty() { continue; }
                 let horizontal = crate::canvas_text_links::text_align(text.h_align);
                 let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
-                let rich = if display == text.text {
+                let rich = if display == effective {
                     let (hover, press) = self.text_link_visual(node.entity);
                     self.frame().rich_paint(world, node.entity, hover, press)
                 } else { None };

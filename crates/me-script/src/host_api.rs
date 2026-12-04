@@ -49,6 +49,9 @@ pub trait ScriptHostAdapter {
     /// Edit an attached group, returning whether it changed. None means no group exists.
     fn apply_canvas_group(&self, _world: &mut World, _entity: Entity, _write: CanvasGroupWrite) -> Option<bool> { None }
 
+    fn supports_localization(&self, _world: &World, _entity: Entity) -> bool { false }
+    fn localization_enabled(&self, _world: &World, _entity: Entity) -> bool { false }
+    fn apply_localized_text(&self, _world: &mut World, _entity: Entity, _write: crate::localization_api::BindingWrite) -> bool { false }
     fn set_text(&self, _world: &mut World, _entity: Entity, _text: String) {}
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}

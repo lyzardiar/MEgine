@@ -69,6 +69,7 @@ pub struct EditorState {
     pub(crate) font_settings: crate::font_settings_ui::Settings,
     pub(crate) font_watcher: crate::font_watcher::Watcher,
     pub(crate) font_ui: crate::inspector_font_ui::FontUi,
+    pub(crate) localization_authoring: crate::localization_actions::Authoring,
     pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
     pub(crate) script_reload: crate::script_hot_reload::ScriptReloadEditorState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
@@ -331,7 +332,7 @@ impl EditorState {
         };
         let mut s = Self {
             font_import: Default::default(), font_settings: Default::default(),
-            font_watcher: Default::default(), font_ui: Default::default(),
+            font_watcher: Default::default(), font_ui: Default::default(), localization_authoring: Default::default(),
             dock,
             show_activity_bar: false,
             dock_drag: None,
@@ -670,6 +671,7 @@ impl EditorState {
         self.camera_follow.picker = None;
         crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
+        self.localization_authoring.picker = None;
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if self.focused_input == FocusedInput::PhysicsBodySearch {

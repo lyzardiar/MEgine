@@ -368,6 +368,7 @@ pub(crate) mod frame_debugger_graph_actions;
 mod frame_debugger_input;
 
 pub struct ToolWindowState {
+    pub(crate) localization: crate::localization_preview::LocalePreview,
     pub(crate) frame_dbg: frame_debugger_actions::FrameDebuggerUiState,
     pub(crate) scene_mask_aperture_preview: bool,
     // Profiler
@@ -421,6 +422,7 @@ impl Default for ToolWindowState {
         let env = me_render::SceneEnvironment::default();
         Self {
             frame_dbg: Default::default(),
+            localization: Default::default(),
             scene_mask_aperture_preview: false,
             prof_frame_counter: 1,
             prof_frames: VecDeque::with_capacity(MAX_PROFILER_FRAMES),

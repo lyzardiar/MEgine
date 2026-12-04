@@ -40,6 +40,8 @@ struct BuildManifest<'a> {
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
     font_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    localization_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_mixer_hash: Option<String>,
 }
@@ -188,6 +190,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     }
     payload.stage(project_dir, out_dir, &summary)?;
     fonts.stage(out_dir)?;
+    let localization_payload = summary.localization.stage(out_dir)?;
     mixer.stage(out_dir).map_err(|error| format!("{PROJECT_AUDIO_MIXER_REL_PATH}: {error}"))?;
     let mixer_path = out_dir.join(PROJECT_AUDIO_MIXER_REL_PATH);
     let audio_mixer_hash = mixer_path.is_file().then(|| hash_payload_file(&mixer_path)).transpose()?;
@@ -254,6 +257,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
         font_payload: fonts.payload_hashes(),
+        localization_payload,
         audio_mixer_hash,
     };
     let manifest_path = out_dir.join("build-manifest.ron");

@@ -8,6 +8,8 @@ use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
 use std::cell::RefCell;
 
+mod localization;
+
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, token: u32, op: &str, a: Option<Value<'js>>, b: Option<Value<'js>>, notify: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
     let (entity, snapshot, reload) = {
         let active = current.borrow();
@@ -17,6 +19,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op.starts_with("localization.") || op.starts_with("uiText.") {
+        return localization::dispatch(ctx, current, op, a, b, notify, entity, &snapshot);
+    }
     if op.starts_with("scene.") {
         return scene_api(ctx, current, op, a, &snapshot);
     }
@@ -138,7 +143,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
-    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    if op.starts_with("localization.") { return op == "localization.setLocale"; }
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {

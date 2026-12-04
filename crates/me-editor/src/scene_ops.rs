@@ -170,6 +170,7 @@ impl EditorState {
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
         self.is_playing = true;
+        crate::localization_preview::install(self, &mut app.world);
         self.is_paused = false;
         self.script_debug.play_changed(true);
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
@@ -300,6 +301,7 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         self.lod_views = Default::default();
         self.is_playing = false;
+        crate::localization_preview::install(self, &mut app.world);
         self.tile_preview_clock.reset();
         self.script_debug.play_changed(false);
         self.is_paused = false;
@@ -945,12 +947,7 @@ impl EditorState {
         }
     }
 
-    pub fn load_mscene_path_into_viewport(
-        &mut self,
-        scene_path: &std::path::Path,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
+    pub fn load_mscene_path_into_viewport(&mut self, scene_path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if let Err(err) = self.try_load_mscene_path_into_viewport(scene_path, app, renderer) {
             self.log("ERR", err);
         }

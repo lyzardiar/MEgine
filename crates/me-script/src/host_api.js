@@ -44,6 +44,19 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            localization: freeze({
+                getLocale: () => call(token, "localization.getLocale"),
+                getSupportedLocales: () => freeze(call(token, "localization.getSupportedLocales")),
+                setLocale: (tag) => call(token, "localization.setLocale", tag),
+                resolve: (key, params) => call(token, "localization.resolve", key, params),
+            }),
+            uiText: freeze({
+                setLocalizationKey: write("uiText.setLocalizationKey"),
+                setLocalizationParam: (...args) => args.length === 2
+                    ? call(token, "uiText.setLocalizationParam", entity, args[0], args[1])
+                    : call(token, "uiText.setLocalizationParam", args[0], args[1], args[2]),
+                clearLocalizationParams: (target = entity) => call(token, "uiText.clearLocalizationParams", target),
+            }),
             scene: freeze({
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),

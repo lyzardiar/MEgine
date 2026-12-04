@@ -31,8 +31,14 @@ mod controls_ctx;
 mod dock_host;
 mod font_importer;
 mod font_settings_ui;
+mod localization_actions;
+mod localization_settings_ui;
+mod localization_table_ui;
+mod localization_ui;
 mod font_watcher;
 mod headless_font_assets;
+mod headless_localization;
+mod localization_preview;
 mod inspector_font_ui;
 mod game_input;
 mod game_nav_bridge;
@@ -679,6 +685,10 @@ fn main() {
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_localization::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Localization verification: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {

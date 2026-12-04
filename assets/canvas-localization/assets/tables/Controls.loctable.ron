@@ -1,0 +1,11 @@
+(
+    schema_version: 1,
+    table_name: "Controls",
+    next_entry_id: 5,
+    entries: [
+        (entry_id: 1, key: "control.name_placeholder", translations: {"en-US": "Enter nickname", "fr-FR": "Votre surnom", "zh-CN": "请输入昵称"}),
+        (entry_id: 2, key: "control.dropdown.quest", translations: {"en-US": "Quest", "fr": "Quete", "fr-FR": "Quete", "zh-CN": "任务"}),
+        (entry_id: 3, key: "control.dropdown.language", translations: {"en-US": "Language", "fr-FR": "Langue", "zh-CN": "语言"}),
+        (entry_id: 4, key: "control.dropdown.select", translations: {"en-US": "Select", "fr-FR": "Choisir", "zh-CN": "选择"}),
+    ],
+)

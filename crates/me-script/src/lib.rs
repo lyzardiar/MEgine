@@ -7,6 +7,7 @@ mod anim_events;
 pub use anim_events::*;
 mod canvas_controls;
 mod canvas_group;
+pub mod localization_api;
 pub mod codegen;
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_control;

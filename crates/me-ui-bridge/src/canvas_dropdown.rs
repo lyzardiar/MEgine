@@ -336,7 +336,7 @@ impl CanvasDropdown {
             let is_open = self.open_dropdown.is_some_and(|state| state.host.entity == entity);
             let binding = |target: Entity, allow_self| valid_part(frame, world, node.canvas, entity, target, allow_self);
             if let Some(target) = caption_text_entity(world, entity).filter(|&target| binding(target, false)) {
-                result.entry(target).or_default().text = Some(caption_text(control));
+                result.entry(target).or_default().text = Some(caption_text(world, entity, control));
             }
             if let Some(target) = control.caption_image.target().filter(|&target| world.get::<UiImage>(target).is_some() && binding(target, false)) {
                 let image = option.filter(|option| has_icon(option)).map_or(DropdownCaptionImage::Hidden, DropdownCaptionImage::Sprite);
@@ -373,8 +373,9 @@ pub(crate) fn caption_text_entity(world: &World, owner: Entity) -> Option<Entity
     me_scene::CanvasBindingSlot::DropdownCaptionText.resolve(world, owner).ok()
 }
 
-pub(crate) fn caption_text(control: &UiDropdown) -> &str {
-    options(control).get(control.effective_value() as usize).map_or(control.placeholder_text.as_str(), |option| option.text.as_str())
+pub(crate) fn caption_text<'a>(world: &'a World, owner: Entity, control: &'a UiDropdown) -> &'a str {
+    let index = control.effective_value() as usize;
+    options(control).get(index).map_or(control.placeholder_text.as_str(), |option| crate::canvas_localization::option_text(world, owner, index, &option.text))
 }
 
 fn valid_part(frame: &CanvasFrame, world: &World, canvas: Entity, owner: Entity, mut target: Entity, allow_self: bool) -> bool {
@@ -460,7 +461,7 @@ impl CanvasDropdown {
                 text_x += font + 6.0;
             }
             let label = UiRect { x: text_x, width: row.x + row.width - text_x - 4.0, ..row };
-            draw(label, list, tint, text(&option.text, TextAlign::Left), None, 0, None);
+            draw(label, list, tint, text(crate::canvas_localization::option_text(world, state.host.entity, index, &option.text), TextAlign::Left), None, 0, None);
         }
         if let Some(track) = layout.scrollbar {
             let track = track.top_down();
