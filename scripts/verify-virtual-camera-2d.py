@@ -77,7 +77,7 @@ def click(xy):
 
 
 def input_event(kind, control):
-    return {"kind": kind, "target_id": control, "camera_id": BASE if control in (101, 111) else {103: OA, 105: OB}.get(control)}
+    return {"kind": kind, "target_id": control, "camera_id": {101: BASE, 103: OA, 105: OB, 111: BASE, 121: OA, 123: OB}.get(control)}
 
 
 def table_input():
@@ -121,7 +121,7 @@ def make_cases():
     add("VC-01-tie-ba", [frame(steps=0)], TABLE[:1], scene="tie-ba")
     add("VC-01-slot-reuse", [frame(steps=0), frame(action("delete", id=TB), action("spawn_reusing_slot", removed_id=TB, id=22, xy=[40, 20])),
                              frame(action("undo_delete", id=TB))],
-        [row(B, START_B), row(A, START_A), row(B, START_B)], scene="reuse")
+        [row(B, START_B), row(A, START_A), row(B, START_B)], scene="reuse", slot_reuse=1)
     add("VC-01-base-and-pixel-perfect", [frame(steps=0), frame(action("active", id=BASE, value=False)),
                                         frame(action("active", id=BASE, value=True)),
                                         frame(action("pixel_perfect", id=BASE, value=True, reference_resolution=SMALL, assets_pixels_per_unit=45)),
@@ -160,8 +160,8 @@ def make_cases():
         frame(action("camera_target", id=OB, value="auxiliary_presented"), *click([160, 90])),
         frame(action("camera_target", id=OB, value="auxiliary_unavailable"), *click([160, 90]))],
         TABLE[:1] * 3, scene="owners", events={0: [input_event("click", 123)], 1: [input_event("click", 121)], 2: [input_event("click", 121)]},
-        owners={0: {"120": OA, "122": OB, "124": BASE, "126": BASE, "130": OA},
-                1: {"120": OA, "124": BASE, "126": BASE, "130": OA}, 2: {"120": OA, "124": BASE, "126": BASE, "130": OA}})
+        owners={0: {"122": OB, "124": BASE, "126": BASE, "130": OA},
+                1: {"124": BASE, "126": BASE, "130": OA}, 2: {"124": BASE, "126": BASE, "130": OA}})
     names = ("select_base", "preview_0", "preview_2", "preview_4", "priority_commit", "duration_drag", "undo", "redo",
              "escape", "save_reopen", "play_stop", "delete_reference", "undo", "roundtrip", "legacy", "prefab_copy")
     add("VC-05-editor", [frame(action("inspector", operation=name), steps=0) for name in names],
@@ -173,16 +173,17 @@ def make_cases():
 def scene_text(name):
     entities = []
 
-    def entity(id, label, xy=(0, 0), z=0, extra=""):
+    def entity(id, label, xy=(0, 0), z=0, extra="", scale=(1.0, 1.0)):
         x, y = map(float, xy)
         entities.append(f'(stable_id: {id}, name: "{label}", tag: "", sibling_index: {len(entities)}, '
-                        f'translation: ({x},{y},{float(z)}), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0), {extra})')
+                        f'translation: ({x},{y},{float(z)}), rotation: (0.0,0.0,0.0,1.0), scale: ({scale[0]},{scale[1]},1.0), {extra})')
 
     def camera(half, clear="0.0,0.0,0.0,1.0"):
-        return f'camera: Some((projection: Orthographic, orthographic_size: {half}, clear_flags: SolidColor, clear_color: ({clear}))),'
+        return (f'camera: Some((projection: Orthographic, orthographic_size: {half}, clear_flags: SolidColor, '
+                f'fov_y_degrees: 60.0, near: 0.1, far: 500.0, clear_color: ({clear}), active: true)),')
 
     def sprite(id, layer, color, size, xy=(0, 0), order=0):
-        entity(id, f"Sprite{id}", xy, extra=f'layer: {layer}, sprite: Some((color: {color}, size: Some({size}), light_mode: Unlit, order_in_layer: {order})),')
+        entity(id, f"Sprite{id}", xy, scale=size, extra=f'layer: {layer}, sprite: Some((color: {color}, light_mode: Unlit, order_in_layer: {order})),')
 
     def button(id, owner, width, color, mode="ScreenSpaceCamera", xy=(0, 0), layer=0, offset=-80.0):
         binding = "Unassigned" if owner is None else f"Entity({owner})"
@@ -194,7 +195,7 @@ def scene_text(name):
         white = "(1.0,1.0,1.0,1.0)"
         rect = 'size_delta: (0.0,0.0), anchor_min: (0.0,0.0), anchor_max: (1.0,1.0)' if is_world else f'size_delta: {extent}, anchored_position: ({offset},0.0)'
         entity(id, f"Button{id}", extra=f'parent_id: Some({id - 1}), layer: {layer}, rect_transform: Some(({rect})), ui_image: Some((color: {color})), '
-               f'ui_button: Some((normal_color: {white}, hovered_color: {white}, pressed_color: {white}, disabled_color: {white})),')
+               f'ui_button: Some((normal_color: {white}, hovered_color: {white}, pressed_color: {white}, focused_color: {white}, disabled_color: {white})),')
 
     overlay = name in ("main", "control", "owners")
     slots = (B, A) if name == "tie-ba" else (A, B)
@@ -218,10 +219,10 @@ def scene_text(name):
     if overlay:
         entity(OA, "OverlayA", z=10, extra=camera(4.5))
         entity(OB, "OverlayB", z=10, extra=camera(4.5, "1.0,0.0,1.0,1.0"))
-        sprite(201, 0, "(0.0,0.0,1.0,1.0)", "(3.0,3.0)" if name == "control" else "(128.0,128.0)")
-        sprite(202, 1, "(1.0,0.0,0.0,0.5)", "(3.0,3.0)")
-        sprite(203, 2, "(0.0,1.0,0.0,0.5)", "(3.0,3.0)")
-        sprite(204, 1, "(1.0,1.0,1.0,1.0)", "(0.3,0.3)", (3, 1.5), 1)
+        sprite(201, 0, "(0.0,0.0,1.0,1.0)", (3.0, 3.0) if name == "control" else (128.0, 128.0))
+        sprite(202, 1, "(1.0,0.0,0.0,0.5)", (3.0, 3.0))
+        sprite(203, 2, "(0.0,1.0,0.0,0.5)", (3.0, 3.0))
+        sprite(204, 1, "(1.0,1.0,1.0,1.0)", (0.3, 0.3), (3, 1.5), 1)
     if name in ("main", "control"):
         button(101, BASE, 64.0, "(1.0,0.0,0.0,1.0)")
         button(103, OA, 48.0, "(1.0,1.0,0.0,1.0)")
@@ -230,17 +231,17 @@ def scene_text(name):
         if name == "main":
             button(109, A, 64.0, "(1.0,0.0,1.0,1.0)")
     if name == "projection":
-        sprite(205, 0, "(1.0,0.0,1.0,1.0)", "(0.3,0.3)", (8, 3))
+        sprite(205, 0, "(1.0,0.0,1.0,1.0)", (0.3, 0.3), (8, 3))
     if name == "world":
         button(111, BASE, 0.5, "(1.0,1.0,1.0,1.0)", "WorldSpace", (8, 3))
     if name == "owners":
         button(121, OA, 40.0, "(1.0,1.0,0.0,1.0)", offset=0.0)
-        button(123, OB, 1.0, "(0.0,1.0,1.0,1.0)", "WorldSpace")
+        button(123, OB, 1.0, "(0.0,1.0,1.0,1.0)", "WorldSpace", layer=2)
         button(125, BASE, 1.0, "(1.0,0.0,0.0,1.0)", "WorldSpace", (4, 2))
         button(127, None, 1.0, "(1.0,1.0,1.0,1.0)", "WorldSpace", (-4, 2))
         button(129, OA, 1.0, "(1.0,0.0,1.0,1.0)", "WorldSpace", layer=5)
-        button(131, OA, 1.0, "(0.0,0.0,1.0,1.0)", "WorldSpace")
-    return f'(schema_version: 52, name: "Virtual Camera 2D {name}", entities: [\n    ' + ",\n    ".join(entities) + ",\n])\n"
+        button(131, OA, 1.0, "(0.0,0.0,1.0,1.0)", "WorldSpace", layer=1)
+    return f'(schema_version: 55, name: "Virtual Camera 2D {name}", entities: [\n    ' + ",\n    ".join(entities) + ",\n])\n"
 
 AUTHOR = [
     {"selected_id": BASE, "slots": [A, B], "blend_ticks": 4, "priorities": [10, 0], "undo": 0, "dirty": False},
@@ -255,10 +256,10 @@ AUTHOR = [
     {"slots": [A, B], "priorities": [10, 11], "blend_ticks": 6, "dirty": False},
     {"slots": [A, B], "priorities": [10, 11], "blend_ticks": 6, "playing": False, "preview_closed": True},
     {"bindings": [{"kind": "entity", "id": A}, {"kind": "missing", "id": B}]},
-    {"bindings": [{"kind": "entity", "id": A}, {"kind": "entity", "id": B}]},
+    {"bindings": [{"kind": "entity", "id": A}, {"kind": "entity", "id": B}], "priorities": [10, 11]},
     {"ron": {"slots": [A, B], "priorities": [10, 11], "blend_ticks": 6},
      "binary": {"slots": [A, B], "priorities": [10, 11], "blend_ticks": 6}, "session_fields_serialized": False},
-    {"legacy_has_rig": False, "legacy_pose": list(BACK)},
+    {"legacy_source_version": 52, "legacy_has_rig": False, "legacy_has_virtual_camera": False, "legacy_pose": list(BACK)},
     {},
 ]
 
@@ -378,8 +379,16 @@ def verify(case, host, scenario_file, directory):
             else:
                 for key in ("world_xyz", "rotation", "ortho_half_height"):
                     exact(sample[key], None, f"{here}.{key}")
+                exact(sample["probes_px"], {"world_8_3": None}, f"{here} projection without a Base")
             if i in checks.get("owners", {}):
                 exact(sample["canvas_owners"], checks["owners"][i], f"{here} WorldSpace Canvas owners")
+            if i == checks.get("slot_reuse"):
+                slot = sample["slot_reuse"]
+                exact(slot["removed_id"], TB, f"{here} removed record")
+                exact(slot["replacement_id"], 22, f"{here} replacement record")
+                exact(slot["replacement_index"], slot["removed_index"], f"{here} ECS index")
+                need(type(slot["removed_generation"]) is int and type(slot["replacement_generation"]) is int and
+                     slot["replacement_generation"] != slot["removed_generation"], f"{here} ECS generation must change")
             if i in checks.get("diagnostics", {}):
                 exact(sample["diagnostics"], checks["diagnostics"][i], f"{here} camera diagnostics")
             if checks.get("stack"):
@@ -391,7 +400,8 @@ def verify(case, host, scenario_file, directory):
         capture = directory / f"frame-{i:03d}.png"
         exact(sample["capture"], capture.name, f"{here} capture name")
         with Image.open(capture) as image:
-            need(image.format == "PNG" and image.mode == "RGBA" and image.size == tuple(extent), f"{here} invalid RGBA8 capture")
+            need(image.format == "PNG" and image.mode == "RGBA" and image.size == tuple(extent),
+                 f"{here} expected PNG RGBA {tuple(extent)}, got {image.format} {image.mode} {image.size}")
             if checks.get("stack"):
                 w, h = extent
                 pixel(image, (w // 2, h // 2), checks.get("centers", {}).get(i, CENTER), here, 1)
@@ -433,7 +443,11 @@ def reconcile(editor, player, locations, case_name):
             vector([left["ortho_half_height"]], [right["ortho_half_height"]], 1e-5, f"{label} half height")
         exact(set(left["probes_px"]), set(right["probes_px"]), f"{label} probe IDs")
         for key in left["probes_px"]:
-            vector(left["probes_px"][key], right["probes_px"][key], 0.5, f"{label}.{key}")
+            a, b = left["probes_px"][key], right["probes_px"][key]
+            if a is None or b is None:
+                exact(a, b, f"{label}.{key}")
+            else:
+                vector(a, b, 0.5, f"{label}.{key}")
         if left["capture"] is not None:
             with Image.open(locations["editor"] / left["capture"]) as a, Image.open(locations["player"] / right["capture"]) as b:
                 delta = ImageChops.difference(a, b)
@@ -464,12 +478,27 @@ def fixture_digests(root):
     return {file.name: digest(file) for file in sorted(root.iterdir()) if file.is_file()}
 
 
-def run_candidate(args, root, cases, report):
+def run_replay(args, root, cases, report):
     binaries = {host: getattr(args, host).resolve(strict=True) for host in ("editor", "player")}
-    manifest = (args.candidate or binaries["editor"].with_name("candidate.json")).resolve(strict=True)
-    report["candidate"] = candidate_identity(manifest, binaries)
+    if args.local_replay:
+        identity_key = "local_binaries"
+
+        def identity():
+            identities = {host: {"path": str(path), "sha256": digest(path)} for host, path in binaries.items()}
+            need(identities["editor"]["sha256"] != identities["player"]["sha256"], "local replay requires two distinct hosts")
+            return identities
+    else:
+        identity_key = "candidate"
+        manifest = (args.candidate or binaries["editor"].with_name("candidate.json")).resolve(strict=True)
+
+        def identity():
+            return candidate_identity(manifest, binaries)
+
+    report[identity_key] = identity()
     fixtures = root / "fixtures"
     for name, case in cases.items():
+        if args.case and name not in args.case:
+            continue
         checks = case[2]
         scenario = fixtures / f"{name}.json"
         entry = report["cases"][name] = {"hosts": {}}
@@ -507,7 +536,7 @@ def run_candidate(args, root, cases, report):
                 entry["image_deltas"] = reconcile(results["editor"], results["player"], locations, name)
             except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
                 report["failures"].append(f"{name}/parity: {error}")
-    exact(candidate_identity(manifest, binaries), report["candidate"], "candidate after replay")
+    exact(identity(), report[identity_key], "binary identity after replay")
     inputs = fixture_digests(fixtures)
     inputs.pop("author-saved.mscene.ron", None)
     exact(inputs, report["fixtures"], "fixture hashes after replay")
@@ -541,10 +570,18 @@ def main():
     parser.add_argument("--player", type=Path)
     parser.add_argument("--candidate", type=Path, help="candidate.json, default beside Editor")
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--case", action="append", choices=make_cases(), help="run a named case; repeat to select multiple cases")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--preflight", action="store_true", help="stage and validate fixtures without launching either host")
     modes.add_argument("--check-receipt", nargs=3, metavar=("HOST", "SCENARIO", "DIRECTORY"), help="check one recorded scenario offline")
+    modes.add_argument("--local-replay", action="store_true", help="run local hosts and record hashes without frozen Release provenance")
     args = parser.parse_args()
+    if args.local_replay and args.candidate:
+        parser.error("--local-replay cannot be combined with --candidate")
+    if args.case and (args.preflight or args.check_receipt):
+        parser.error("--case applies to host replay")
+    if args.case and "VC-05-player" in args.case and "VC-05-editor" not in args.case:
+        args.case.append("VC-05-editor")  # Player consumes the snapshot produced by Editor in this run.
     if args.check_receipt:
         host, scenario_arg, directory = args.check_receipt
         scenario = Path(scenario_arg)
@@ -563,7 +600,8 @@ def main():
         parser.error("provide both --editor and --player or use --preflight")
     root = args.output.resolve() / f"run-{uuid4().hex[:12]}"
     root.mkdir(parents=True)
-    report = {"mode": "preflight" if args.preflight else "candidate", "driver_sha256": digest(Path(__file__)), "cases": {}, "failures": []}
+    mode = "preflight" if args.preflight else "local-replay" if args.local_replay else "candidate"
+    report = {"mode": mode, "driver_sha256": digest(Path(__file__)), "cases": {}, "failures": []}
     try:
         cases = stage(root / "fixtures")
         report["fixtures"] = fixture_digests(root / "fixtures")
@@ -571,7 +609,7 @@ def main():
             preflight(root, cases)
             report.update(case_count=len(cases), frame_count=sum(len(case[0]["frames"]) for case in cases.values()))
         else:
-            run_candidate(args, root, cases, report)
+            run_replay(args, root, cases, report)
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as error:
         report["failures"].append(str(error))
     report["exit_code"] = int(bool(report["failures"]))
