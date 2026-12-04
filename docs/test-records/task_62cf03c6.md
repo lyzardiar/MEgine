@@ -77,7 +77,7 @@ python -B scripts/verify-canvas-sprite-swap-baselines.py --editor "$bins/me-edit
 - SS-04 使用冻结 `f7377eb` Release Editor，SHA-256 `cfae1035ae930cb0bdeb695a0b55c5ae7f789e01c4e5fad819a40836a36f69ac`，用 `--case inspector` 退出 0。成功回执记录 5 个 Button 状态、10 个 Toggle 组合及准确 200 px 栏宽。报告 `tmp/docs-artifacts/task_62cf03c6/ss04-final/report.json` SHA-256 `dc70d446590746141e0cd47d0d424bae8b114af1579d589d4cd88b902de98962`。
 - `cargo build -p me-editor --message-format=short` 退出 0，复用共享 Debug 缓存。Editor SHA-256 `a3a6d2bdc3fae60bba43ce33903c1364c85fe2f89be8de6f3f46b95a42b2f909`。按上文基线命令将该 Editor 与 `3c284ef` Debug Player 配对定向复跑，退出 0。SS-01 的 12 条宿主命令全部退出 0，32 个双端检查点、96 组双端 ROI 零差异。两端各自的 96 个 ROI 与历史哈希相同，SS-04 回执通过。报告 `tmp/docs-artifacts/task_62cf03c6/baselines-current-final/report.json` SHA-256 `2abb11a2cbea84385c129825d54e3a0656a58152ed667536b869a790561f806e`。
 - `python -B scripts/ss04_preflight.py` 退出 0。场景当前版本 55 与魔数一致，文件保留版本 54 读入分支。早期子单的“Inspector 入口缺失”已由源码与实测消项。旧取证 Editor 调 Inspector 命令曾空退出 0，脚本现在必须见到回执文件及五态、十组合和栏宽字段才通过。
-- SS-03 早期阳性对照失败涉及未确认版本的共享 Player，归为证据缺口。相同风险点用固定指纹版专项复跑补证。即时恢复还依赖组件解析测试，运行夹具覆盖重载后的缺图恢复，保留批次对同进程装载的覆盖记录。
+- SS-03 早期阳性对照失败涉及未确认版本的共享 Player，归为证据缺口。相同风险点用固定指纹版专项复跑补证。`cargo test -q -p me-ui-bridge --lib ss03_ --message-format=short` 退出 0，2 项通过，覆盖同一个解析实例中的资源可用性变化、作者图回退和无效目标。双端渲染夹具覆盖重载后的资源恢复。
 
 ### 未关闭项与优先级
 
