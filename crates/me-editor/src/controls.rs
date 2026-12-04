@@ -331,6 +331,7 @@ impl EditorInputController {
         if crate::inspector_panel::trail::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state.is_pressed() && crate::inspector_panel::prefab::apply::pointer(tree, self.cursor_px, button == MouseButton::Left, state, app) { return; }
+        if button == MouseButton::Left && btn_state.is_pressed() && crate::inspector_panel::nested_asset::click(&crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]), state, app) { return; }
         if crate::inspector_components::physics_3d::joint_tool::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::physics_2d::joints_gizmo::active(state) {
             if button == MouseButton::Left && !btn_state.is_pressed() { crate::physics_2d::joints_gizmo::finish(state, app, true); }
