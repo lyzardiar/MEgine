@@ -62,7 +62,8 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
         host.step(false)
     }, |before, after, events| {
         previous(before)?.unchanged(after)?;
-        check(after.runtime_error.is_none() && events.iter().filter(|event| event.fault_kind.is_some() && event.message.contains(THROW)).count() == 1,
+        let faults: Vec<_> = events.iter().filter(|event| event.fault_kind.is_some()).collect();
+        check(after.runtime_error.is_none() && matches!(faults.as_slice(), [fault] if fault.message.contains(THROW)),
             "expected one script exception and no scene transaction error")?;
         trace_messages(events, &[])
     })?;
@@ -115,8 +116,10 @@ fn advance(host: &mut impl Host, callback: &str, inject: bool) -> Result<()> {
     let world = &mut host.app().world;
     let entity = active_probe(world)?;
     let revision = world.resource::<SceneSwitchQueue>().revision;
+    let entity_count = world.entities().len();
     invoke(world, entity, callback)?;
-    check(world.resource::<SceneSwitchQueue>().revision == revision, "scene request committed inside its script callback")?;
+    check(world.resource::<SceneSwitchQueue>().revision == revision && world.entities().len() == entity_count,
+        "scene request committed inside its script callback")?;
     host.step(inject)
 }
 

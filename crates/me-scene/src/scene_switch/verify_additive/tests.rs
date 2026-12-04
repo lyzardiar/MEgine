@@ -24,7 +24,7 @@ fn fixture_preserves_authored_ids_and_faults() -> Result<()> {
         assert!(scene.entities.iter().any(|record| record.stable_id == PROBE_ID && record.parent_id.is_none()));
     }
     let entries = project.scene_list()?.catalog;
-    assert_eq!(entries.enabled[1].path, ADDITIVE);
+    assert_eq!(entries.enabled()[1].path, ADDITIVE);
     assert!(!project.root.join("assets/scenes/MissingFile.mscene.ron").exists());
     let missing = project.root.join("assets/textures/missing.png");
     let corrupt = project.root.join("assets/textures/corrupt.png");
