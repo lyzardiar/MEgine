@@ -60,8 +60,8 @@ impl super::GameInput {
         let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
         let preedit = self.text.preedit.take();
         input.typed_before_preedit = self.text.typed_before_preedit.take().unwrap_or_default();
-        // Windows can close a composition and deliver its Escape in the same event batch.
-        input.ime_preedit = if self.text.preedit_cleared && !(escape && preedit.is_some()) {
+        // Retain the composition boundary until Canvas processes its commit or Escape.
+        input.ime_preedit = if self.text.preedit_cleared && !(preedit.is_some() && (escape || !input.ime_committed.is_empty())) {
             Some((String::new(), None))
         } else { preedit };
         input.ime_disabled = self.text.disabled;
@@ -83,7 +83,11 @@ impl EditorState {
 
     pub(crate) fn game_window_focus(&mut self, app: &mut App, focused: bool) {
         self.game_input.text.window_focused = Some(focused);
+        use me_ui_bridge::{canvas_replay::CanvasEvent, input_actions::CanvasActionFeedback};
+        let event = if focused { CanvasEvent::FocusGained } else { CanvasEvent::FocusLost };
+        self.game_input.actions.event(&mut app.world, event, false, |_, _| CanvasActionFeedback::default());
         if !focused {
+            self.game_input.actions.modifiers = Default::default();
             crate::inspector_panel::tile_inspector_actions::input::suspend(self);
             self.ime_preedit.clear();
             self.game_input.held_keys.clear();
@@ -93,6 +97,7 @@ impl EditorState {
     }
 
     pub(crate) fn route_native_ime(&mut self, app: &mut App, event: Ime) {
+        if self.game_input.actions.listening(&app.world) { return; }
         let owner = self.text_owner(app, app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world));
         if event == Ime::Enabled { self.game_input.text.caret = None; }
         if owner != self.game_input.text.owner || !self.game_input.text.ime.accepts(owner, &event) { return; }
