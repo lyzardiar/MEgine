@@ -44,18 +44,27 @@ WebGPU 首轮在构建排队前采集了原共享 CLI 指纹，实际导出期�
 
 隔离候选 WebGPU 正例通过。实际导出命令为 `crew-build -- <隔离 CLI> build <project> --target web-wasm --release --out <site>`，退出 0，导出清单逐项核对 28 个文件的字节数和 BLAKE3。 `$o/webgpu-r2/forward/mengine-web-manifest.json` 与首轮指纹相同，`pkg/me_web_player_bg.wasm` 为 18,291,491 字节，BLAKE3 `71034d1015c55accc13c66dc24fdf047da5e7d1c6f8f7ea3b88b111b9348f25f`。浏览器启动回执 `$o/webgpu-r2/forward/launch.json` SHA-256 `3c22bd0ab818d4413ef4942eab21a510c40a76b9cb87cf9d10baa81ebbf659ef`，逐步派发、事务计数及状态在同目录的 `F*.json`，浏览器原始日志为 `browser.log`。
 
-正例通过后，余下用例改为一个受管父票据执行完整矩阵，复用同一隔离 CLI 及共享 WASM 增量缓存。仅取消仍排队的本单逐项票据，保留正例和切换说明 `$o/webgpu-r2-batch-transition.txt`。批次入口为 `pwsh -NoProfile -File "$o/run-suite-webgpu-batch.ps1" -Suite webgpu`。
+正例通过后，余下用例改为一个受管父票据执行完整矩阵，复用同一隔离 CLI 及共享 WASM 增量缓存。取消仍排队的本单逐项票据，保留正例和切换说明 `$o/webgpu-r2-batch-transition.txt`。首个父票据捕获了文档提交前的工作树 HEAD，开跑时因 HEAD 断言退出 1，见 `$o/webgpu-batch/receipt.json`。最终入口 `pwsh -NoProfile -File "$o/run-suite-webgpu-final.ps1"` 在拿到父票据后重新校验工作树与冻结源码的非文档差异及产物指纹，再以内层当前 HEAD 执行原验证脚本。
+
+WebGPU 最终批次 10/10，验证脚本和受管父票据均退出 0。回执 `$o/webgpu-final/receipt.json` SHA-256 `29095bae3394c2226c4b2f5bfba87f0174953bd747407e746411eeb942fdb253`，工作树 HEAD 为纯文档提交 `f1b36b813cd09f2127fa4daecdb60431dc98ec9a`，隔离 CLI 指纹与冻结表一致。正例输出和首轮的 manifest 指纹一致。Edge `158.0.4370.45` 从发布包启动，退出 0。至 F60 累计派发 5 次、槽位提交 5 次、跳过和回滚均为 0，F61 未增加派发。逐命令参数、实际退出码、发布目录断言和浏览器数据在回执内。
 
 Android 缺件与容错矩阵入口为 `pwsh -NoProfile -File "$o/run-suite-recheck.ps1" -Suite android -AndroidCases variants`。旧档入口为 `pwsh -NoProfile -File "$o/run-suite-recheck.ps1" -Suite legacy`，分别执行 `cargo test --manifest-path Cargo.toml --locked --offline -q -p <包名> --lib --message-format=short <过滤器>`。
 
 Android 矩阵原始探针退出 1，`$o/android/android-variants.json` SHA-256 `e68322e966cf0797f896068034568f92b499a8e70a6a57d4bb28abcef0ab30bc`。唯一失败断言为 `missing-source-sprite: missing animation diagnostic`。其 `missing-source-sprite.log` 明确记录 `AssetCookFailed`、缺失的 `EventStrip.png` 及其 GUID，CLI 退出 3，发布目录未创建，符合 §1.4。探针要求该日志包含 `Animation`，触发了误判。保留原退出码与日志，通过 `python -B "$o/audit-android-variants.py"` 按各用例实际缺失或损坏对象及原因复核，退出 0，9/9。 `$o/android-variants-audit.json` SHA-256 `06c5728963b69b28dc9bb902a3c5ec4e379d659f67a2cd8b57c206bbf969a086`。三项容错包均通过启动场景及双 ABI 原生库指纹校验。
 
-| Android 用例 | CLI 退出码 | 发布目录 |
-| --- | ---: | --- |
-| 缺直接 Clip、Controller、Controller 状态 Clip、源 Sprite | 各 3 | 均无 |
-| Clip 坏头、Clip 坏 RON | 各 3 | 均无 |
-| 非法单事件、未绑定槽、无脚本目标 | 各 0 | 均有 |
+| Android 与 WebGPU 用例 | Android CLI | WebGPU CLI | 发布目录 |
+| --- | ---: | ---: | --- |
+| 正例 | 0 | 0 | 均有 |
+| 缺直接 Clip、Controller、Controller 状态 Clip、源 Sprite | 各 3 | 各 3 | 均无 |
+| Clip 坏头、Clip 坏 RON | 各 3 | 各 3 | 均无 |
+| 非法单事件、未绑定槽、无脚本目标 | 各 0 | 各 0 | 均有 |
 
 V1 动画旧档测试通过，退出 0，1 passed、0 failed。冻结 V1 片段保留轨道，解码后的事件及诊断为空，规范序列化与旧版写入格式逐字节一致。
 
-截至本次记录，WebGPU 完整发布矩阵和 MSCENE24／49 两项回归已进入受管队列，待本分片补录最终结果。WebGPU 正例和 Android、Windows 已核实证据可供 `task_51e958a6` 汇总。
+MSCENE24 回归通过，退出 0，1 passed、0 failed。冻结旧场景通过当前读取器加载，相机跟随及粒子翻页字段与夹具一致。MSCENE49 回归通过，退出 0，1 passed、0 failed，矩形 Grid、Tilemap、Trail Renderer 与 Sorting Group 均保留。旧档总入口退出 0。 `$o/legacy-controls.json` 含三条完整命令、日志路径和指纹，SHA-256 `8f72ff4dbb044e2debf6b4a57da09faa3c8311b1684f2f04a3a44cd397d68498`。
+
+## 交接结论
+
+`af5fca8` 动画事件发布验证通过。Android 同一 APK 四模式、WebGPU 生产包及浏览器、Windows 打包与独立启动、三项旧档回归均有本轮回执。已复用桌面验收和原夹具，Android 设备副本的 T1 调整详见上文。Android 运行覆盖为 API 36 `x86_64` AVD，`arm64-v8a` 为包体静态覆盖。将本分片和上述原始证据交 `task_51e958a6` 汇总。
+
+核对的正式入口为 `docs/designs/animation-clip-events.md`、`scripts/verify-webgpu-animation-events.py`、`scripts/verify-windows-animation-preflight.py`、`scripts/probe-android-first-frame.py` 与 `assets/animation-clip-events/`。本单 Git 提交仅包含 `docs/test-records/task_e07fc2c2.md`。原始日志、截图、探针和临时打包产物保留在上述证据目录。
