@@ -117,21 +117,14 @@ impl Checkpoint {
             equal("ordered action events", actual.as_slice(), expected.as_slice())?;
         }
         if let Some(expected) = &self.pressed_actions {
-            let asset = evaluator.bindings().effective();
-            let mut actual = Vec::new();
-            for map in &asset.maps {
-                for action in &map.actions {
-                    let id = format!("{}/{}", map.name, action.name);
-                    if evaluator.state(&id).is_some_and(|state| state.is_pressed) { actual.push(id); }
-                }
-            }
+            let mut actual: Vec<_> = evaluator.pressed_actions().collect();
             actual.sort_unstable();
-            let mut expected = expected.clone();
+            let mut expected: Vec<_> = expected.iter().map(String::as_str).collect();
             expected.sort_unstable();
             equal("pressed actions", actual, expected)?;
         }
         for (id, slot, expected) in &self.binding_labels {
-            let actual = evaluator.effective_binding(id, *slot).ok_or_else(|| format!("unknown action binding {id} slot {slot}"))?.label();
+            let actual = evaluator.binding_label(id, *slot).ok_or_else(|| format!("unknown action binding {id} slot {slot}"))?;
             equal(&format!("{id} slot {slot} binding label"), &actual, expected)?;
         }
         Ok(())

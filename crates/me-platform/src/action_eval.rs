@@ -25,7 +25,7 @@ pub struct ActionEvent {
     pub frame: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct LiveAction {
     id: String,
     bindings: [InputBinding; SLOTS_PER_ACTION],
@@ -57,7 +57,7 @@ impl LiveAction {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct LiveMap {
     enabled: bool,
     actions: Vec<LiveAction>,
@@ -74,6 +74,16 @@ pub struct ActionEvaluator {
     now: Duration,
     events: Vec<ActionEvent>,
     unknown_ids: Mutex<HashSet<String>>,
+}
+
+impl Clone for ActionEvaluator {
+    fn clone(&self) -> Self {
+        Self {
+            bindings: self.bindings.clone(), maps: self.maps.clone(), held: self.held.clone(),
+            awaiting_neutral: self.awaiting_neutral.clone(), focused: self.focused, rebind: self.rebind.clone(),
+            frame: self.frame, now: self.now, events: self.events.clone(), unknown_ids: Mutex::new(self.unknown_ids.lock().clone()),
+        }
+    }
 }
 
 impl ActionEvaluator {
@@ -133,6 +143,10 @@ impl ActionEvaluator {
     pub fn effective_binding(&self, action_id: &str, slot: usize) -> Option<InputBinding> {
         self.state(action_id)?;
         self.bindings.effective_binding(action_id, slot)
+    }
+
+    pub fn is_action_map_enabled(&self, map_name: &str) -> bool {
+        self.bindings.baseline().maps.iter().position(|map| map.name == map_name).is_some_and(|index| self.maps[index].enabled)
     }
 
     pub fn set_action_map_enabled(&mut self, map_name: &str, enabled: bool) -> Result<(), BindingError> {
