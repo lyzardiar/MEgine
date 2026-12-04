@@ -130,6 +130,10 @@ fn play(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result
             if state.animator2d.blend.has_tab_stops() { return Err("Play sidebar still has editable tab stops".into()); }
         }
         if step == 4 {
+            // Step pauses the simulation. Resume and pause through the toolbar without advancing it.
+            command("PauseButton", state, app)?;
+            if state.is_paused { return Err("Pause button did not resume Play".into()); }
+            command("PauseButton", state, app)?;
             let mut input = EditorInputController::default();
             key(&mut input, KeyCode::Tab, state, app);
             let paused = capture.frame("pause-f4", state, app)?;
@@ -139,9 +143,11 @@ fn play(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result
         }
         Ok(())
     })?;
-    state.exit_play_mode(app);
+    command("StopButton", state, app)?;
     command("AnimState_0", state, app)?;
     capture.frame("stop", state, app)?;
+    if state.is_playing || state.is_paused || !state.animator2d.blend.has_tab_stops() { return Err("Stop did not restore the authoring sidebar".into()); }
+    check_pair(state, app, 0, -2.0, "/A.anim2d.ron")?;
     Ok(())
 }
 
