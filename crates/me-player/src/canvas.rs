@@ -122,6 +122,7 @@ impl PlayerCanvas {
         (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
+        app.world.resource_mut::<CanvasRuntime>().begin_nav_frame();
         let elapsed = events.iter().filter_map(|(event, _)| match event { CanvasEvent::StepMs(ms) => Some(u64::from(*ms)), _ => None }).sum();
         let frame_dt = if dt == 0.0 && !self.action_frame_open.get() { app.world.resource::<me_app::Time>().fixed_dt } else { dt };
         self.action_time = self.action_time.saturating_add(Duration::try_from_secs_f32(frame_dt).unwrap_or_default()).saturating_add(Duration::from_millis(elapsed));
@@ -180,7 +181,7 @@ impl PlayerCanvas {
             let mut nav = input.clone();
             nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
             nav.keys_just_released.retain(|key| !routed_keys.contains(key));
-            let output = canvas.route_nav_input_with_a11y(world, &nav, |runtime, world, _| dispatch(runtime, world));
+            let output = canvas.route_nav_samples(world, &nav, |runtime, world, _| dispatch(runtime, world));
             let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
             (output, previous, feedback)
         });
@@ -298,7 +299,7 @@ impl PlayerCanvas {
     }
 
     fn route_keyboard_nav(&mut self, world: &mut World, input: &me_ui_bridge::CanvasNavInput) -> me_ui_bridge::CanvasNavOutput {
-        let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_input(world, input));
+        let output = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_nav_samples(world, input, |_, _, _| {}));
         for &click in &output.clicks { self.trace.click(world, click); }
         for diagnostic in &output.diagnostics { self.trace.diagnostic(world, diagnostic.clone()); }
         if let Some(source) = output.canvas_cancel { println!("Canvas navigation cancel: source={source:?}"); }

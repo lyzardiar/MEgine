@@ -195,7 +195,19 @@ impl CanvasRuntime {
     pub fn route_nav_input_with_a11y(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        self.begin_nav_frame();
+        self.route_nav_samples(world, input, dispatch)
+    }
+
+    /// Start a frame for hosts that route ordered edges before the final input sample.
+    pub fn begin_nav_frame(&mut self) {
         self.nav.toggle_confirmed = None;
+    }
+
+    /// Route samples within the current frame, retaining its Toggle confirmation for rendering.
+    pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
+        dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
+    ) -> CanvasNavOutput {
         let mut output = CanvasNavOutput::default();
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
