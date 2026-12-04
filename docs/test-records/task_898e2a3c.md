@@ -1,41 +1,29 @@
 # task_898e2a3c · 共享骨架与部件换装验收
 
-**验收门禁失败，正式 SW-01～05 未执行。** 远端 `rewrite/v2` 为 `3c2fe2d4d9a5c9b9f44934af7eaa9f2f1426a26b`，树 `f7721901c04a7a752ab406ea8510623d5405f685`。`git merge-base --is-ancestor de44a60 3c2fe2d` 退出 0，确认换装原实现已合入。按制作人要求，正式候选须同时包含 Animator 冲突修复，由本单与 `task_b381e379` 共用。
+正式验收通过，范围限定于与 task_b381e379 共用的集成提交 `92e9e49b09e8b9963f34e18b61fb693235c19cfc`。复用冻结 Windows x86_64 MSVC Release，未重新编译或修改业务源码。当前 `origin/rewrite/v2` 为 `3f0f1ebbcae92658378d71a57f3f21d8de3c5d55`，包含该候选但已有后续源码变更，本回执不代表后续提交已验收。换装脚本和夹具与候选一致：`git diff --quiet 92e9e49 HEAD -- scripts/verify-sprite-skinning-2d-swap.py assets/sprite-skinning-2d` 退出 0。
 
-## 合入门禁
+候选 `G:/work/github/MEgine/tmp/shared-release-candidates/92e9e49/`，清单 SHA-256 `2a5ce2e646a4971dfceea1ad681ed83a6b90c2164e109d7626bb6fe0a15eda1a`；Editor `be8490d725780af5a047bdaa7e4edac59ae904747d6adfb7a0e94ed04759afc2`，Player `2ad744b1a3be1c35842d8c2ec8ca4c55377e0d8c8b35451a8efcd1639a2e0b58`，CLI `9067837b5136856333be68d5c1dedd2e61be508e55d85d4dc59194cdf791c356`。换装夹具聚合 SHA-256 `6dae3590904e5a3d89573256eab1ece4b1260ed801410d1fde4dadb71897c894`。旧夹具逐文件指纹见报告。
 
-`git merge-base --is-ancestor ebd1799 3c2fe2d` 退出 1。对 Animator 集成分支 `agentcrew/task_703245f4` 的头提交 `ebd1799bde540d5f8bd4404b5761f7cb9e7c775f` 执行 `git merge-tree --write-tree --name-only -X ignore-cr-at-eol 3c2fe2d ebd1799`，退出 1，报告两个内容冲突：
+实现前同源基线 `e7f8c3ee551912b420010b8d924fd4dbffcb5c3d`：Editor 实际构建来源 `b7a4f1a`，SHA-256 `a76aa38933cd33ebb24298dd040ca96d501ea5e9199079cd7d722a5b4a580619`；Player 来源 `e289dba`，SHA-256 `fcd542f71be2c7f0801094ec9100f3fa3efc9251db3ddf42705e7d5606e81091`。两个来源与基线的 Cargo、源码、依赖及旧蒙皮资产一致，既有基线清单 `G:/work/github/MEgine/tmp/docs-artifacts/task_898e2a3c/baseline/baseline.json` SHA-256 `8db8a6f4cf9199e2827a133ec6c24e36b14b55cfd7e5940ecf2680b1812933d2`。
 
-- `crates/me-editor/src/timeline_2d_actions.rs`
-- `crates/me-scene/src/animation_2d/runtime.rs`
-
-证据根为 `G:/work/github/MEgine/tmp/docs-artifacts/task_898e2a3c/`。`animator-merge-preflight.log` SHA-256 为 `b066b1d0b6ce10d6c1d071ee2175b486527c7885ccc43bae913abe8f96ae076f`。请制作人将冲突交回 Animator 合入任务，合入后以最新主干 SHA 搜索共享清单并核对源码树、锁文件、目标配置和三程序指纹。本轮没有冻结仅含换装的 Release，也没有修改业务源码。
-
-## 实现前基线与定向证据
-
-SW-04 的实现前主干为换装合入提交的第一父提交 `e7f8c3ee551912b420010b8d924fd4dbffcb5c3d`。分别对下列两个产物来源执行 `git diff --quiet <来源> e7f8c3e -- Cargo.toml Cargo.lock crates third_party assets/sprite-skinning-2d`，均退出 0。两个清单的目标均为 Windows x64 MSVC Release，锁文件 SHA-256 均为 `c71a8f58819b61df03a353ab898a53b3e68bd6253bb62f9e27e40866d8d34fb1`，实物与各自清单一致。
-
-| 程序 | 共享目录和实际构建来源 | EXE SHA-256 |
-| --- | --- | --- |
-| Editor | `tmp/shared-release-candidates/b7a4f1a/`，`b7a4f1a5c0b026ea4beb08c5a6b8b1423c698267` | `a76aa38933cd33ebb24298dd040ca96d501ea5e9199079cd7d722a5b4a580619` |
-| Player | `tmp/shared-release-candidates/e289dba/`，`e289dba195f960258453a41a5c92a13ebc9c58b0` | `fcd542f71be2c7f0801094ec9100f3fa3efc9251db3ddf42705e7d5606e81091` |
-
-两个程序硬链接至证据根下的 `baseline/bin/`，本轮未编译。Editor 运行 `--nographics --verify-sprite-skinning-2d <输出>`，退出 0。Player 对隔离项目中的 `Bend.mscene.ron` 和 `PixelPerfect.mscene.ron` 使用 `--headless-capture` 和 `--sprite-skin-report`，5 次均退出 0。两端都在 Vulkan / AMD Radeon RX 6800 XT（vendor 4098，device 29631）抓到 Bend F0、F15、F30（320×180），以及 PixelPerfect F30（1280×720、1025×769）。完整参数、逐文件夹具 SHA-256、各帧 RGBA SHA-256 和适配器见 `baseline/baseline.json`，SHA-256 `8db8a6f4cf9199e2827a133ec6c24e36b14b55cfd7e5940ecf2680b1812933d2`。
-
-`python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only` 退出 0，7 对资产、3 组网格、6 帧探针，换装夹具 SHA-256 `6dae3590904e5a3d89573256eab1ece4b1260ed801410d1fde4dadb71897c894`。沿用 [task_f8195b11](task_f8195b11.md#本次定向验证) 的 Scene 25 项、Cook 1 项及 340／200 px Inspector 定向通过记录，均为前置证据。
-
-## 正式用例状态
-
-| 用例 | 本次结果与退出码 |
-| --- | --- |
-| SW-01 | 未启动，无退出码。待核对 Editor／Player 各 31 步、六帧、F14 排队、F15 生效、F16 拒绝。 |
-| SW-02 | 未启动，无退出码。待跑未知类别、未知部件、其他骨架、缺切片、非法权重、重复类别及未启用损坏部件。 |
-| SW-03 | 未启动，无退出码。待补跑曾遇 E0432 的正式 Release 作者回放，核对事务、保存重开及 GUID、Cook、历史解码、Stop 和再次 Play。 |
-| SW-04 | 基线 Editor 1 次、Player 5 次均退出 0。候选对比及正式候选历史归档读取未启动，无退出码，尚无跨版本 RGBA 差异判定。 |
-| SW-05 | 正式候选两档均未启动，无退出码。前置两档定向运行退出 0。正式 `inspect/`、`inspect-narrow/` 的 PNG 和 `steps.jsonl` 留待共享候选运行后交视觉复核任务。 |
-
-Animator 合入后，若没有匹配产物，由 QA 在对应平台托管工作树用 PATH 中的 Cargo 及共享 `target/` 执行 `cargo build --release --locked --message-format=short -p me-cli -p me-editor -p me-player`，冻结到 `G:/work/github/MEgine/tmp/shared-release-candidates/<shortSha>/` 并登记 `candidate.json`。从对应候选仓库根目录运行下列命令，产出 `report.json` 及分项日志。基线参数填写实现前参考 SHA，两个程序的实际构建 SHA 见上表。
+## 执行和结果
 
 ```powershell
-crew-build -- python -B scripts/verify-sprite-skinning-2d-swap.py --binary-dir G:/work/github/MEgine/tmp/shared-release-candidates/<shortSha> --commit <集成SHA> --baseline-dir G:/work/github/MEgine/tmp/docs-artifacts/task_898e2a3c/baseline/bin --baseline-commit e7f8c3ee551912b420010b8d924fd4dbffcb5c3d --output tmp/docs-artifacts/sprite-skinning-2d-swap/<runId>
+crew-build -- python -B scripts/verify-sprite-skinning-2d-swap.py --binary-dir G:/work/github/MEgine/tmp/shared-release-candidates/92e9e49 --commit 92e9e49b09e8b9963f34e18b61fb693235c19cfc --baseline-dir G:/work/github/MEgine/tmp/docs-artifacts/task_898e2a3c/baseline/bin --baseline-commit e7f8c3ee551912b420010b8d924fd4dbffcb5c3d --output tmp/docs-artifacts/task_898e2a3c/92e9e49
 ```
+
+总退出码 0，15 项检查通过、0 失败；51 条子命令均符合预期，38 条退出 0、13 条负向拒绝退出 1，逐条参数和退出码见报告。首次使用共享绝对输出路径在参数预检退出 2（脚本要求工作树内 `tmp/docs-artifacts`），未执行用例；上述修正命令为正式结果。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| SW-01 | 通过：Editor／Player 各 31 步和 F0、F14、F15、F16、F17、F30 六帧对账，暂停排队、生效、拒绝符合真值，子命令退出 0。 |
+| SW-02 | 通过：未知类别、未知部件、不同骨架、缺失切片、非法权重、重复类别和未启用损坏部件均符合预期诊断及回退；六类损坏 Editor 退出 0、Player 和 Cook 各退出 1，未启用损坏部件 Editor／Player 退出 0、Cook 退出 1。 |
+| SW-03 | 通过：Release 作者 RON／Cook 回放、Undo／Redo、保存重开及 GUID、Stop 恢复和重新 Play，以及 v18～20 历史归档读取；相关子命令退出 0。 |
+| SW-04 | 通过：同 Vulkan / AMD Radeon RX 6800 XT（vendor 4098、device 29631）比较实现前与候选，Editor／Player 的 Bend F0、F15、F30 和 PixelPerfect 两种分辨率 F30 共 10 对全帧 RGBA 差异像素数均为 0；抓帧子命令退出 0。历史归档读取通过。 |
+| SW-05 | 自动检查通过：340 和 200 px 两档各覆盖 14 个交互／截图检查点及正反向键盘焦点，相关子命令退出 0；原始证据交 task_657f81f8 做视觉复核。 |
+
+复用 task_f8195b11 的 Scene 25 项和 Cook 1 项定向通过证据；本次已补跑此前 E0432 未启动的正式 Release 作者回放。无本单失败项；视觉人工判读由 task_657f81f8 执行。
+
+## 证据与交接
+
+共享证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_898e2a3c/92e9e49/`。报告 `report.json` SHA-256 `e2cc83ead6ee6f39f3025a2e76031c35c807b2ed0f733f60efec5cfdd7989334`，含完整子命令、适配器、旧夹具指纹和逐帧 RGBA 指纹。两档截图与交互原始日志分别为 `inspect/`、`inspect-narrow/` 及其 `steps.jsonl`；旧蒙皮对照帧为 `legacy-editor-baseline/`、`legacy-editor-candidate/` 和 `baseline-player-*`、`candidate-player-*`。原始报告中的工作树路径记录执行时位置，共享副本保留了报告、日志与抓帧；隔离项目、打包目录和可执行副本未复制。
