@@ -185,6 +185,8 @@ impl EditorState {
         sync_bodies_and_colliders_3d(&mut app.world);
         audio::lifecycle(app, Lifecycle::GameMute(self.game_mute_audio));
         for error in audio::production::prepare_play(app, &self.project_root) { self.log("WARN", error); }
+        self.mixer.finish_drag(false, app, false);
+        if let Err(error) = self.mixer.sync(app) { self.log("WARN", error); }
         audio::lifecycle(app, Lifecycle::EnterPlay);
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         if let Err(error) = me_vfx::initialize_particle_simulation_3d(&mut app.world) { self.log("ERR", error.to_string()); }

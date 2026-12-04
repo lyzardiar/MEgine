@@ -61,7 +61,7 @@ pub(crate) fn sync_listeners(world: &mut me_ecs::World) {
 
 pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
-        && audio.session_mode() == AudioSessionMode::Edit && audio.preview_slot().is_some() {
+        && audio.session_mode() == AudioSessionMode::Edit && (audio.preview_slot().is_some() || audio.is_snapshot_transitioning()) {
         audio.advance_mock(seconds);
     }
 }

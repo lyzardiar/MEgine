@@ -1,0 +1,25 @@
+# task_cb208f35 音频混音 Editor 作者操作与离屏入口
+
+## 变更路径
+
+- `crates/me-editor/src/audio_mixer_{actions,input,panel}.rs` 管理分组、快照、推子事务、独立撤销、原子保存和写锁，并接入停靠面板与项目设置。
+- `crates/me-editor/src/{inspector_audio,inspector_audio_routing,audio_importer_ui,scene_document}.rs` 接入音源分组拾取、原 ID 保留与重绑、串联增益、场景事务和保存时的名称提示刷新。
+- `crates/me-editor/src/{main,state,theme_ext,tool_state,menus,context_menus,modal_windows,dock_host,control_actions,controls,controls_ctx,keyboard,workspace,scene_ops,editor_audio_host}.rs` 及 `crates/me-editor/src/controls/{wheel,window}.rs` 接入窗口、菜单、输入与共享音频会话。
+- `crates/me-editor/src/headless_audio_mixer.rs` 在夹具的临时副本中执行 AMX-01～11，使用生产 Editor App 和混音服务，逐例记录通过或失败。
+
+## 本次快速检查
+
+| 命令 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| 逐文件 `rustfmt --edition 2024 --emit stdout --config skip_children=true <file>`（丢弃格式化输出） | 25 个修改的 Rust 文件可解析 | 0 |
+| `git diff --cached --check` | 暂存差异检查通过 | 0 |
+| 提交钩子 `python scripts/check-arch.py` | 初次发现 `controls.rs` 超 1000 行。将推子输入移到混音输入模块后重检通过 | 0 |
+| `git grep -n 'pub fn transition_to_snapshot' 2791561 -- crates/me-audio/src` 和 `git grep -n 'pub output_group:' 2791561 -- crates/me-audio/src crates/me-scene/src` | 当前任务基线缺少需要的运行时方法和场景字段。接口来自上游候选 `4562b3939598d9511cf8752dc16fc68b35a4c6cc` | 两项均 1 |
+| `cargo check -p me-editor --message-format=short` | 已提交受管队列，交付时尚无编译回执 | 待回执 |
+
+## 待批次验证与已知限制
+
+- 集成共享运行时及场景迁移后重跑单包检查。上游候选与当前 Editor 工作树的合入涉及 Player、场景迁移等范围，由上游合流处理。
+- 使用同一冻结候选运行 `target/release/me-editor.exe --project assets/audio-mixer-snapshots --nographics --verify-audio-mixer tmp/docs-artifacts/task_cb208f35/editor`。预期产物为该目录中的 `audio-mixer-editor.json` 和 `editor-audio.wav`，本次尚未生成。QA 对账 Editor 与 Player 的 9600 帧立体声采样，并执行 Cook 写锁和视觉走查。
+- 上游 `AudioEngine::play_preview` 固定将唯一试听槽路由到 Master。按所选分组或音源绑定发声需要共享运行时暴露保留试听槽语义的分组入口。
+- 当前面板显示过渡目标、实时增益和暂停状态。逐样本过渡进度、完整键盘滚动及最窄布局需在集成候选核验。
