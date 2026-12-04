@@ -127,7 +127,13 @@ pub(crate) fn iab_01(project: &Path) -> Check<String> {
     let tree = editor.tree();
     host(&tree, Surface::Settings)?;
     require(find_rect(&tree, "InputLegacyBanner").is_some() && !project.join("ProjectSettings").exists(), "legacy preview must be read-only")?;
-    for _ in 0..4 { editor.key(KeyCode::Tab, ModifiersState::empty()); }
+    let input_category = SETTINGS_NAV.iter().position(|entry| entry.3 == SettingsCategory::InputActions).ok_or("Input Actions category missing")?;
+    require(editor.state.input_actions.settings_nav == Some(input_category), "Input Actions category did not receive focus")?;
+    for index in input_category + 1..SETTINGS_NAV.len() {
+        editor.key(KeyCode::Tab, ModifiersState::empty());
+        require(editor.state.input_actions.settings_nav == Some(index), format!("Tab skipped SettingsNav category {}", SETTINGS_NAV[index].0))?;
+    }
+    editor.key(KeyCode::Tab, ModifiersState::empty());
     require(editor.state.input_actions.panel.borrow().focus_id() == Some("Btn_CreateInputActions"), "SettingsNav did not advance to Create")?;
     editor.key(KeyCode::Tab, ModifiersState::SHIFT);
     require(editor.state.input_actions.settings_nav == Some(SETTINGS_NAV.len() - 1), "Shift+Tab did not return to SettingsNav")?;

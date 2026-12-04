@@ -16,7 +16,7 @@
 | `rustfmt --edition 2024 --emit stdout --config skip_children=true <本轮修改的 Rust 文件>` | 7 个文件语法解析通过，退出 0。 |
 | `python scripts/check-arch.py` | 25 个 crate，45 条既有行数告警，退出 0。日志 `tmp/docs-artifacts/task_17bd63db/architecture.log`，SHA-256 `7843c76c891594568deb6eb86980218a7ff6526d05d37e1f91e38983af03e4c2`。 |
 | `npm run check:asset-meta` | 96 个资产检查通过，缺失 0、未跟踪 0、错误 0，退出 0。 |
-| `cargo test --locked -q -p me-editor --bin me-editor input_actions -- --nocapture` | 已进入共享构建队列，待收集实际退出码。日志 `tmp/docs-artifacts/task_17bd63db/editor-input-actions.log`。 |
+| `cargo test --locked -q -p me-editor --bin me-editor input_actions -- --nocapture` | 首轮 11 通过、1 失败、退出 101。IAB-12 含 Play 沙箱断言通过。IAB-01 固定 Tab 次数在合流纳入 Audio Mixer 后少一步，已改为逐项校验实际分类顺序。首轮日志 `tmp/docs-artifacts/task_17bd63db/editor-input-actions-initial.log`，SHA-256 `b412a7b7ca1b954120ef1c05927f27b9e1c9171ad48afebdb877fa7a7443f2cb`。复跑通过共享队列执行，日志 `tmp/docs-artifacts/task_17bd63db/editor-input-actions.log`。 |
 
 分片回执记录数据层 4 项、面板 6 项和三入口 IAB-01／IAB-12 2 项通过。各自验证范围和日志指纹见 `docs/test-records/subtask_7ba65484.md`、`docs/test-records/subtask_f8dc8cfd.md`、`docs/test-records/subtask_1dc5b1e7.md`。
 
