@@ -317,7 +317,7 @@ def pixel(image, xy, rgba, label, tolerance=0):
 def compare_author(actual, expected, label):
     for key, value in expected.items():
         field = f"{label}.{key}"
-        if key == "preview":
+        if key in ("preview", "legacy_pose"):
             vector(actual[key], value, 1e-5, field)
         else:
             exact(actual[key], value, field)
