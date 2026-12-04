@@ -20,7 +20,7 @@ impl Fixture {
                 let path = root.join(&name);
                 fs::create_dir(&path).unwrap();
                 let manifest = ProjectManifest { schema_version: SCHEMA_VERSION, name, engine_version: "2.0.0".into(), engine_build: None,
-                    template: Some(ProjectTemplate::Canvas2D), startup_scene: "Main.mscene.ron".into(), script_entry: "".into() };
+                    template: Some(ProjectTemplate::Canvas2D), startup_scene: "Main.mscene.ron".into(), script_entry: "".into(), scenes: None };
                 atomic_ron(&path.join(PROJECT_FILE), &manifest, false).unwrap();
                 fs::write(path.join("Main.mscene.ron"), b"()").unwrap();
                 let project = Project::open(&path).unwrap();

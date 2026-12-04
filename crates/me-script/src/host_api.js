@@ -44,6 +44,12 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            scene: freeze({
+                load: (path) => call(token, "scene.load", path),
+                loadByIndex: (index) => call(token, "scene.loadByIndex", index),
+                current: () => freeze(call(token, "scene.current")),
+                lastError: () => freeze(call(token, "scene.lastError")),
+            }),
             setCameraFollowTarget,
             snapCameraFollow: (camera = entity) => call(token, "snapCameraFollow", camera),
             setCameraFollowOffset: scopedWrite("setCameraFollowOffset"),
