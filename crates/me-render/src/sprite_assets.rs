@@ -146,7 +146,7 @@ pub enum SpriteSampling {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SamplingUse { Scene, Flipbook, Inline, SourceAlpha }
+enum SamplingUse { Scene, Flipbook, Inline, SourceAlpha, CanvasSwap }
 
 /// Refreshes the asset index and validated atlas catalog together, then resolves scene references.
 /// Mask callers can retain an immutable Alpha snapshot alongside the draw descriptor.
@@ -161,6 +161,7 @@ pub struct SpriteAssets {
     normals: NormalCache,
     watched_sources: HashMap<PathBuf, (Option<FileStamp>, Option<FileStamp>)>,
     catalog_stamp: Option<FileStamp>,
+    refresh_generation: u64,
     inline: inline::InlineSpriteCache,
     atlas_draw_filter: Option<(SpriteKey, me_asset::SpriteFilterMode)>,
 }
@@ -171,7 +172,7 @@ impl SpriteAssets {
         let (atlas, warnings) = open_catalog(project, &index);
         let catalog_stamp = file_stamp(&SpriteAtlasCatalog::index_path(project));
         let mut assets = Self { project: project.to_owned(), index, atlas, resident: ResidentTextures::default(), cache: None, reported: HashSet::new(), warnings: Vec::new(),
-            normals: NormalCache::default(), watched_sources: HashMap::new(), catalog_stamp, inline: Default::default(), atlas_draw_filter: None };
+            normals: NormalCache::default(), watched_sources: HashMap::new(), catalog_stamp, refresh_generation: 0, inline: Default::default(), atlas_draw_filter: None };
         for warning in warnings { assets.warn_once(warning); }
         Ok(assets)
     }
@@ -182,6 +183,7 @@ impl SpriteAssets {
         self.index = index;
         self.atlas = atlas;
         self.catalog_stamp = file_stamp(&SpriteAtlasCatalog::index_path(&self.project));
+        self.refresh_generation = self.refresh_generation.wrapping_add(1);
         self.resident.source_sizes.clear();
         self.normals.refresh(&mut self.resident);
         // Keep the last known path of a GUID-only reference while its source or sidecar is missing.
@@ -193,6 +195,8 @@ impl SpriteAssets {
         for warning in warnings { self.warn_once(warning); }
         Ok(())
     }
+
+    pub fn refresh_generation(&self) -> u64 { self.refresh_generation }
 
     /// Override one atlas draw binding without changing its source-import sampling metadata.
     pub fn set_atlas_draw_filter(&mut self, reference: &SpriteReference, filter: me_asset::SpriteFilterMode) -> Result<(), String> {
@@ -306,6 +310,11 @@ impl SpriteAssets {
         self.resolve_sample(renderer, reference, SamplingUse::Scene)
     }
 
+    /// Resolve an optional Canvas state Sprite through the current source and atlas publication.
+    pub fn resolve_canvas_swap(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSprite, String> {
+        self.resolve_sample(renderer, reference, SamplingUse::CanvasSwap).map(|(sprite, _, _)| sprite)
+    }
+
     /// Resolve through the draw path and share the exact pixels uploaded for that binding.
     pub fn resolve_with_alpha(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<LoadedSpriteAlpha, String> {
         let (sprite, sampling) = self.resolve_with_sampling(renderer, reference)?;
@@ -367,7 +376,7 @@ impl SpriteAssets {
             let rect = entry.content_rect_px;
             let atlas = AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index);
             // Current atlas pages store unrotated RGBA8 copies. A differently sized entry cannot replace the source slice.
-            let page = if usage == SamplingUse::SourceAlpha && (entry.source_size_px != region.rect_px[2..] || rect[2..] != region.rect_px[2..]) {
+            let page = if matches!(usage, SamplingUse::SourceAlpha | SamplingUse::CanvasSwap) && (entry.source_size_px != region.rect_px[2..] || rect[2..] != region.rect_px[2..]) {
                 Err("atlas region does not preserve the source slice dimensions".into())
             } else { load_page(&self.atlas, manifest, entry.page_index, &mut self.resident, renderer) };
             match page {
@@ -386,6 +395,9 @@ impl SpriteAssets {
             self.atlas.stale_entry(key).map(|(manifest, entry, error)| (AtlasSample::from_manifest(&self.atlas, manifest, entry.page_index), error.to_owned()))
         };
 
+        if usage == SamplingUse::CanvasSwap && let Some((atlas, reason)) = &fallback {
+            return Err(format!("atlas {} page {}: {reason}", atlas.guid, atlas.page));
+        }
         let source = self.index.resolve(reference.guid, &reference.path).map_err(|err| err.to_string())?;
         let image = self.resident.load_source(&self.project, &mut self.cache, source, renderer, None).map_err(|error| {
             if usage == SamplingUse::SourceAlpha && let Some((atlas, reason)) = &fallback {
