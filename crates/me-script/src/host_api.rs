@@ -9,6 +9,8 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
 mod staging;
+#[cfg(not(target_arch = "wasm32"))]
+mod actions;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod reload;
