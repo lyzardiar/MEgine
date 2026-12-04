@@ -114,6 +114,9 @@ pub fn try_begin_gizmo_drag(
         return None;
     }
     let e = state.selected?;
+    if state.gizmo_mode == GizmoMode::Translate && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
+        return None;
+    }
     if crate::polygon_vertices::is_editing(state, app, e) { return None; }
     let initial = app.world.get::<LocalTransform>(e).copied()?;
     let origin = gizmo_origin_for(state, app, e).unwrap_or_else(|| Vec3::from_array(initial.translation));
