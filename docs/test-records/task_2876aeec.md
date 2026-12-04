@@ -1,0 +1,77 @@
+# task_2876aeec · 2D 虚拟相机 Release 双端验收
+
+**结论**　共享 Release 已冻结。虚拟相机 VC-01～05 整体验收失败。相机栈 CS-01／03／05／06 共 46/46 通过，含 CS-01 对原始抓帧的独立复核。`task_fba18cd8` 尚未达到通过移交条件。
+
+## 候选与复用范围
+
+本批冻结时 `rewrite/v2` 为 `f7377eb01edb36b809d66f7d5abd8a369392f236`，包含实现 `17b618f` 与夹具 `b57c95e`。共享目录当时无同源候选。通过受管队列，使用 `G:/work/github/MEgine/target` 增量编译一次，冻结脚本核对了构建前后源码和锁文件身份。构建和冻结退出 0，Cargo 用时 8 分 02 秒，含排队和冻结共 521.74 秒。所有回放与补测复用这一组二进制。
+
+交付时远端 `rewrite/v2` 已推进到 `fc3bc3d278ec63a22931ed5d08fcb6037b8ffe6b`，与冻结批次相比含后续 Canvas SpriteSwap 源码与资产差异，`Cargo.lock`、`Cargo.toml` 与 `.cargo` 无差异。本记录的实测范围为 `f7377eb`。
+
+候选目录 `G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb/`，配置为宿主 `x86_64-pc-windows-msvc`、Release、`--locked`，Git tree 为 `7c33ab5054ee8d141e815a5a6f4ad0bdcb7226d9`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `48edfa4c7fcde028d2ec410d067a0eaf72cb104ea998717461a6901af0a9f954` |
+| `me-editor.exe` | `cfae1035ae930cb0bdeb695a0b55c5ae7f789e01c4e5fad819a40836a36f69ac` |
+| `me-player.exe` | `b0845b24590243eaab898ff8c384de591cb1b4e1fbcc5b0450904562fb89a1b3` |
+| `Cargo.lock` | `409ae2d985ef132794c1cb53524617f948264a4442a92bbdd0194a8f9cff64fe` |
+
+## 虚拟相机逐项结果
+
+`docs/designs/camera-virtual-2d.md` §4–5 为验收依据。原驱动离线预检退出 0，生成 21 个用例、134 帧输入。正式回放退出 1，39 次宿主启动均在加载 RON 阶段失败，首个缺失字段为 `Camera3D.fov_y_degrees`。VC-05 Player 因未生成保存件而未启动。补测只在临时目录给 RON 写入缺失的 `fov_y_degrees`、`near`、`far`、`active`，保留冻结二进制和原真值。补测总退出 1，结果如下。
+
+| 用例 | 判定 | 实测 |
+| --- | --- | --- |
+| VC-01 选举与生命周期 | 部分通过 | 两端两档视口各 15 帧取景真值通过，AB/BA 同分首帧、Base 失效恢复及 Pixel Perfect 各端通过。`VC-01-slot-reuse` 两端均退出 1，探针报告替换实体未重用已删除 ECS 索引并取得新代次。槽位防误绑因此未完成验证。 |
+| VC-02 步进与打断 | 补测通过 | 两端逐帧取景、硬切、零固定步与两固定步、源丢失、暂停／单步／Stop 均通过。 |
+| VC-03 双端投影 | 补测通过 | 双端逐端核对 Base、位姿与正交半高，两档投影与实际标记像素通过。F3/F4 的世界标记分别落在 `320×180` 的 `(190,90)`、`400×240` 的 `(240,120)`，独立 Resize 变体通过。 |
+| VC-04 合成与输入 | 失败 | Overlay 对照次序与掩码通过。虚拟驱动 `VC-04-stack` 两端 F2 中心 RGB `[137,188,0]`，规格为 `[137,188,137]`。WorldSpace 跨切镜捕获及失效取消逐端通过。归属用例 F0 两端均实际命中 Overlay A 控件 `121`，规格期望 Overlay B 控件 `123`，夹具期望事件的 `camera_id` 另需由 `null` 纠正为 `40`。Q 四点原夹具漏填 `focused_color`，白色受默认焦点染色。临时补白后 Q 对照、虚拟驱动及大视口均双端通过，Resize 取消变体 Editor 通过，Player F1 零尺寸回执 `base_id=null`，规格驱动期望 `1`。 |
+| VC-05 Inspector 与保存 | 失败 | 完整 Editor 回放在 F14 Legacy 加载退出 1，`unsupported scene schema version 1`，后续 Prefab 未执行。独立补测见下。 |
+
+逐端检查通过后，驱动在 `VC-01-base-and-pixel-perfect` F1 和 `VC-04-world-capture` F5 对账时把双端相等的 `null` 投影传入向量比较，产生两项汇总器失败。两项逐端真值通过，原对账未完成。
+
+### VC-05 独立补证
+
+- 以原输入 F0–F13 无头运行 Editor，宿主退出 0。直接对原状态真值通过 13/14。选择 Base、预演 0／2／4 步、优先级提交、时长拖改、Undo／Redo、Esc、保存重开、Play／Stop、引用删除及 Undo 恢复绑定均通过对应断言。F13 往返回执的 RON 与二进制均为优先级 `[10,null]`，期望 `[10,11]`。F12 Undo 后的回执已出现同一差异，原断言此帧只检查绑定。完整 16 帧回放中 Legacy 探针把场景写成版本 1，loader 拒绝该版本。独立跳过 Legacy 重跑，Prefab／复制的独立 ID 与引用重映射通过，Legacy 仍失败。
+- Inspector 专项离屏图为 `1600×900` RGBA。Editor 的逐帧 `frame-000.png` 实际为 `400×225` RGBA，声明的验收尺寸为 `320×180`，原像素检查因此失败。诊断回执单独核对状态、输入摘要及实际图像元数据。
+- 从上述 Editor 补测取得保存件，验证原始字节 SHA-256 为 `abd095a64c1bc2637d9c80748ca3f0a4011b50cc5d385e8a7598bc4ad30c4e68`，交由同一候选 Player，宿主退出 0，逐帧原真值与像素格式检查通过。
+
+## 相机栈回归
+
+按 `docs/designs/camera-stack-2d.md` §5，复用同候选验证 CS-01／03／05／06。CS-03 6/6，CS-05 12/12，CS-06 12/12。CS-01 原始 16 个宿主均退出 0，汇总器因历史基线使用 `members`、`layer_masks` 而读取不存在的 `snapshots`，整体退出 1。对同一批原始抓帧和事件重新核验相机顺序、掩码、Clear/Load、采样与整图差，CS-01 补审 16/16，退出 0，整图最大通道差为 0。
+
+## 复现命令与证据
+
+在任务 Worktree 执行。候选构建命令在冻结脚本内执行，下面的回放命令为已冻结产物的消费入口。原驱动要求工作树中的源码、锁文件、目标配置及夹具与候选一致，复跑原批次时使用 `f7377eb` 对应的源码。诊断脚本固定清单与双端指纹，回放原批次并核对驱动本身的源码字节。
+
+```powershell
+$proof = 'G:/work/github/MEgine/tmp/docs-artifacts/task_ec440f35'
+$candidate = 'G:/work/github/MEgine/tmp/shared-release-candidates/f7377eb'
+# 已执行一次的受管冻结脚本，内部命令为 cargo build --release --locked -p me-editor -p me-player --message-format=short
+crew-build -- powershell -NoProfile -ExecutionPolicy Bypass -File "$proof/freeze-f7377eb.ps1"
+python -B scripts/verify-virtual-camera-2d.py --preflight --output "$proof"
+python -B scripts/verify-virtual-camera-2d.py --editor "$candidate/me-editor.exe" --player "$candidate/me-player.exe" --candidate "$candidate/candidate.json" --output "$proof"
+python "$proof/diagnose-vc-camera-schema.py"
+python "$proof/diagnose-vc-focus.py"
+python "$proof/diagnose-vc-inspector-prefix.py"
+python "$proof/audit-vc-inspector.py"
+python "$proof/replay-camera-stack-cs.py" --candidate "$candidate/candidate.json" --output "$proof"
+python "$proof/audit-cs01-captures.py"
+```
+
+下表路径均相对于 `$proof`。宿主的完整 `argv`、退出码、场景与逐帧证据指纹见对应回执。补审脚本读取本批固定的原始回执目录。Inspector 的输入记录为 `vc-inspector-prefix-5e17b1aa/fixtures/VC-05-editor.json`，逐帧 Inspector 状态及 PNG 同在 `vc-inspector-prefix-5e17b1aa/VC-05-editor/editor/`。
+
+| 回执或产物 | SHA-256 |
+| --- | --- |
+| `run-3ec6d47b1dbb/receipt.json` | `1d4a049094ac43d11571408e21f049610d16dfb8e73b7188a11315f1953f9507` |
+| `run-a04ce6e766b5/receipt.json` | `444985cba062e4e9f750d370db6c7725643d003acaa17323413db1abf35b917d` |
+| `vc-camera-schema-d8a92ea3/receipt.json` | `74548d9451905ca37b7cfd04a47bef83c44b3361aad4cc6305ad73ebca0237b1` |
+| `vc-focus-4bb7adf0/receipt.json` | `e4ea00a53f9f1111b6284890255c2844e55fc5d54e0574efe840f0fa3a40a022` |
+| `vc-inspector-prefix-5e17b1aa/audit.json` | `451ab41d510272064c972524931c74b9588dbc288136efcc5da228ccc2f839c1` |
+| `vc-inspector-prefix-5e17b1aa/VC-05-editor/editor/frames.json` | `5618142167f0ee5e1eadb5c74c9900152ddde0554d87f2c83fd5e307401dd7cf` |
+| `vc-inspector-prefix-5e17b1aa/VC-05-editor/editor/inspector-preview_2.png` | `aa4a5a49895afc4f5c84f78816135376a3f1a38d47e18a6481beae9a2e56cc42` |
+| `cs-regression-232fa5d0/receipt.json` | `604d336539fe921e4b5d4b23fcead206e2fd1d3b9da8b694f0e765a83f0ad848` |
+| `cs-regression-232fa5d0/cs01-audit.json` | `ede0ee449666a41b1e09cba08d3bb9081b24139d2544022213df7b9f80b3d8a8` |
+
+本任务提交路径为 `docs/test-records/task_2876aeec.md`。失败项目与原输入保留，待程序及夹具修复后以新冻结候选复验。
