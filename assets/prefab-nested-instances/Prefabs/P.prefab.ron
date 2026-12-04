@@ -1,0 +1,53 @@
+(
+    schema_version: 33,
+    name: "P",
+    entities: [
+        (
+            stable_id: 10, name: "Parent", tag: "", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (112.0, 32.0))),
+        ),
+        (
+            stable_id: 20, name: "NestedUnit", tag: "", parent_id: Some(10), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 20, source_entity_id: 10, overridden_fields: [])),
+        ),
+        (
+            stable_id: 21, name: "Graphic", tag: "", parent_id: Some(20), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_image: Some((color: (0.0, 1.0, 0.0, 1.0), draw_mode: Simple, corner_radius: 0.0, raycast_target: false)),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 20, source_entity_id: 11, overridden_fields: ["ui_image.color"])),
+        ),
+        (
+            stable_id: 22, name: "InternalControl", tag: "", parent_id: Some(20), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_slider: Some((target_graphic: Entity(21))),
+            ui_navigation: Some((mode: None)),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 20, source_entity_id: 12, overridden_fields: [])),
+        ),
+        (
+            stable_id: 30, name: "NestedUnit", tag: "", parent_id: Some(10), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (72.0, 0.0), size_delta: (40.0, 32.0))),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 30, source_entity_id: 10, overridden_fields: [])),
+        ),
+        (
+            stable_id: 31, name: "Graphic", tag: "", parent_id: Some(30), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_image: Some((color: (1.0, 0.0, 0.0, 1.0), draw_mode: Simple, corner_radius: 0.0, raycast_target: false)),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 30, source_entity_id: 11, overridden_fields: [])),
+        ),
+        (
+            stable_id: 32, name: "InternalControl", tag: "", parent_id: Some(30), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            rect_transform: Some((anchor_min: (0.0, 1.0), anchor_max: (0.0, 1.0), pivot: (0.0, 1.0), anchored_position: (0.0, 0.0), size_delta: (40.0, 32.0))),
+            ui_slider: Some((target_graphic: Entity(31))),
+            ui_navigation: Some((mode: None)),
+            prefab_link: Some((source: (guid: Some(((56, 218, 90, 46, 1, 9, 86, 145, 145, 198, 159, 200, 190, 81, 194, 211))), path: "assets/prefab-nested-instances/Prefabs/C.prefab.ron"), instance_root_id: 30, source_entity_id: 12, overridden_fields: [])),
+        ),
+    ],
+)
