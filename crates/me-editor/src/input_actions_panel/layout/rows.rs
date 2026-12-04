@@ -75,17 +75,17 @@ impl View<'_> {
         self.parent = self.panel(&id, rect, pk::ZEBRA);
         let local = Box2::new(0.0, 0.0, rect.w, ROW);
         let authoring = self.state.authoring();
-        let runtime = self.state.runtime.as_ref();
+        let runtime = self.state.runtime.is_some();
         let action_id = format!("{}/{}", map.name, action.name);
-        let overridden = runtime.is_some_and(|bindings| (0..2).any(|index| bindings.explicit_binding(&action_id, index).is_some()));
+        let overridden = self.state.runtime.as_ref().is_some_and(|bindings| (0..2).any(|index| bindings.explicit_binding(&action_id, index).is_some()));
         let (name_width, slot_width) = self.columns(rect.w);
         let name_w = if self.size == Size::Wide { name_width - 24.0 } else { rect.w - 48.0 };
         let phase = self.state.phases.get(&action_id).copied().unwrap_or_default();
-        if runtime.is_some() {
+        if runtime {
             let color = if phase.just_canceled { pk::WARN } else if phase.just_pressed { pk::HI } else if phase.is_pressed { pk::OK } else if phase.just_released { pk::INFO } else { pk::DIM };
             self.mark(format!("{id}::phase"), Box2::new(2.0, 8.0, 4.0, 4.0), color);
         }
-        let name_x = if runtime.is_some() { 8.0 } else { 0.0 };
+        let name_x = if runtime { 8.0 } else { 0.0 };
         self.field(format!("Inp_ActionName_{m}_{a}"), &action.name, local.inset(name_x, name_w - name_x), authoring.then_some(Control::ActionName(m, a)));
         self.button(format!("Btn_CopyActionId_{m}_{a}"), "⧉", local.inset(name_w + GAP, 20.0), Some(Control::Copy(m, a)), pk::TEXT);
         for index in 0..2 {
@@ -122,8 +122,8 @@ impl View<'_> {
         let (overridden, baseline) = self.slot_values(action_id, slot.index, binding);
         let cleared = overridden && binding.trigger == InputTrigger::Unbound;
         let host = picker::host_key(binding);
-        let listen = self.state.listen.as_ref().filter(|item| item.slot == slot);
-        let fraction = listen.map(|item| (1.0 - (self.state.now - item.started) / me_platform::action_rebind::DEFAULT_REBIND_TIMEOUT.as_secs_f64()).clamp(0.0, 1.0) as f32);
+        let listen = self.state.listen.as_ref().filter(|item| item.slot == slot).map(|item| item.started);
+        let fraction = listen.map(|started| (1.0 - (self.state.now - started) / me_platform::action_rebind::DEFAULT_REBIND_TIMEOUT.as_secs_f64()).clamp(0.0, 1.0) as f32);
         let feedback = self.state.feedback.as_ref().filter(|feedback| feedback.slot == Some(slot)).map(|feedback| feedback.color);
         let display = if listen.is_some() {
             let prefix = picker::prefix(ModifierMask::from_held(|key| self.state.held.contains(&InputTrigger::Key(key))));

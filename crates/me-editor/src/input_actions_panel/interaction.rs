@@ -384,8 +384,10 @@ impl InputActionsPanelState {
         let consumed = match key {
             Key::Escape if mods == ModifierMask::NONE => { self.escape(); true }
             Key::Tab if !mods.ctrl && !mods.alt => { self.tab(mods.shift); true }
-            Key::Z | Key::Y | Key::S if mods.ctrl && !mods.alt && self.layer() == Layer::Main && self.authoring() => {
-                self.activate(match key { Key::Z => Control::Undo, Key::Y => Control::Redo, _ => Control::Save }, None);
+            Key::Z | Key::Y | Key::S if mods.ctrl && !mods.alt => {
+                if self.layer() == Layer::Main && (self.authoring() || key == Key::S && self.runtime.is_some()) {
+                    self.activate(match key { Key::Z => Control::Undo, Key::Y => Control::Redo, _ => Control::Save }, None);
+                }
                 true
             }
             Key::Backspace if self.edit_text_input("", true) => true,
