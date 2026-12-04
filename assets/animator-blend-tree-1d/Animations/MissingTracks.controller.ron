@@ -1,0 +1,26 @@
+(
+    controller_name: "MissingTracks",
+    entry_pos: (12.0, 96.0), any_state_pos: (12.0, 224.0), exit_pos: (568.0, 224.0),
+    default_state: "Move",
+    states: [
+        (name: "Move", motion: "", motion_2d: Some((guid: ((110, 59, 109, 118, 102, 50, 94, 240, 185, 174, 19, 88, 169, 176, 112, 110)), path: "assets/animator-blend-tree-1d/Animations/A.anim2d.ron")),
+            blend_tree_1d: Some((parameter: "MoveX", children: [
+                (threshold: -2.0, clip: (guid: ((110, 59, 109, 118, 102, 50, 94, 240, 185, 174, 19, 88, 169, 176, 112, 110)), path: "assets/animator-blend-tree-1d/Animations/A.anim2d.ron")),
+                (threshold: 0.0, clip: (guid: ((155, 183, 226, 217, 58, 221, 81, 193, 160, 98, 157, 229, 234, 37, 38, 231)), path: "assets/animator-blend-tree-1d/Animations/B.anim2d.ron")),
+                (threshold: 6.0, clip: (guid: ((43, 31, 207, 32, 157, 219, 81, 230, 149, 144, 197, 208, 244, 27, 192, 184)), path: "assets/animator-blend-tree-1d/Animations/C-MissingTracks.anim2d.ron")),
+            ])),
+            speed: 1.0, duration: 0.13333334, looping: true, position: (158.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+        (name: "StopClip", motion: "", motion_2d: Some((guid: ((192, 177, 81, 120, 199, 22, 83, 100, 147, 170, 7, 190, 138, 211, 137, 161)), path: "assets/animator-blend-tree-1d/Animations/D.anim2d.ron")),
+            speed: 1.0, duration: 0.4, looping: false, position: (364.0, 92.0), bob_amp: 0.0, spin_deg: 0.0),
+    ],
+    transitions: [
+        (from_state: "Move", to_state: "StopClip", duration: 0.0625,
+            blend_2d: (duration_sec: 0.0625, curve: Linear, discrete_switch_weight: 0.5, interruptible: true),
+            has_exit_time: true, exit_time: 1.0, condition: Some((param: "Go", op: IfTrue, threshold: 0.0))),
+        (from_state: "StopClip", to_state: "Move", duration: 0.0,
+            blend_2d: (duration_sec: 0.0, curve: Linear, discrete_switch_weight: 0.5, interruptible: true),
+            has_exit_time: false, exit_time: 0.0, condition: Some((param: "Return", op: IfTrue, threshold: 0.0))),
+    ],
+    parameters: [(name: "MoveX", value: Float(0.0)), (name: "Go", value: Bool(false)), (name: "Return", value: Trigger(false))],
+    current_state: "Move", state_time: 0.0, normalized_time: 0.0, active_transition: None,
+)

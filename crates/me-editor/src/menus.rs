@@ -45,6 +45,7 @@ pub fn attach_active_popover(
     }
     use crate::inspector_panel::prefab;
     if prefab::prefab_ops::is_menu(state.open_menu) { return prefab::inspector_prefab_popup::attach(tree, root, app, state, [win_w, win_h]); }
+    if crate::inspector_skin2d::swap::is_open(state) { return crate::inspector_skin2d::swap::attach(tree, root, state, app, [win_w, win_h]); }
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
@@ -85,6 +86,7 @@ pub fn attach_active_popover(
         }
         OpenMenu::CanvasPicker => {
             let picker = state.canvas_picker.as_deref().unwrap_or("");
+            if crate::inspector_anim2d::blend::picker_open(state) { crate::inspector_anim2d::blend::size_picker(state, win_h); }
             if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
             if picker == crate::inspector_2d::text_overflow::PICK && !crate::inspector_2d::text_overflow::in_view(state) { return; }
             let anchor = if let Some(anchor) = crate::inspector_2d::inspector_ui_mask_actions::picker_anchor(state, picker) { anchor }

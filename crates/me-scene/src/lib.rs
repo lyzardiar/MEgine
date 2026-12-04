@@ -5,6 +5,7 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
+pub mod sprite_parts_2d;
 mod audio;
 pub use audio::{SerializedAudioListener, SerializedAudioSource};
 mod canvas;
@@ -21,12 +22,12 @@ pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
-pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_variants};
+pub use prefab_diff::{PrefabVariantMaterializationError, materialize_scene_prefabs, materialize_scene_variants};
 pub mod prefab_instance;
 pub mod prefab_variant;
 pub use prefab_instance::{
     PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink,
-    capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
+    capture_nested_prefab_subtree, capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
 };
 pub mod skinning_3d;
 pub use skinning_3d::SerializedSkinnedMesh3D;
@@ -43,6 +44,8 @@ pub mod transaction;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;
+pub mod sprite_swap_replay;
+pub mod box_cast_2d_probe;
 
 pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextOverflow};
 mod canvas_effects;

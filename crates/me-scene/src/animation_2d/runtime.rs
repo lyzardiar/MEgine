@@ -1,8 +1,8 @@
 //! Editor and Player share one fixed-step playback session.
 
-use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
+use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventDelivery2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
     events::{self, EventTrace, PendingAnimationEvents2D}, pose::ancestry, valid_speed};
-use crate::EntityRecord;
+use crate::{EntityRecord, sprite_parts_2d::{PreparedSpriteParts2D, SpritePartRuntime2D}};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{FixedClock2D, TrackProperty2D}, controller::AnimatorController};
 use me_app::{App, Plugin, Stage, Time};
@@ -11,7 +11,9 @@ use me_render::QuadVisualOverrides2D;
 use std::collections::HashMap;
 
 mod player;
+mod readout;
 use player::{Playback, PlayerState};
+pub use readout::*;
 
 pub struct AnimationPlugin2D;
 
@@ -19,7 +21,10 @@ impl Plugin for AnimationPlugin2D {
     fn name(&self) -> &'static str { "me.scene.animation2d" }
 
     fn build(&self, app: &mut App) {
-        app.add_systems(Stage::FixedUpdate, fixed_step.after(me_script::ScriptPhysicsEvents)).add_systems(Stage::Animation, AnimationRuntime2D::refresh);
+        app.add_systems(Stage::FixedUpdate, (take_part_requests.before(me_script::ScriptFixedUpdate).before(me_script::ScriptPhysicsEvents)
+            .before(me_app::PhysicsFixedUpdate).before(me_app::ParticleFixedUpdate2D),
+            fixed_step.after(me_script::ScriptFixedUpdate).after(me_script::ScriptPhysicsEvents)).chain())
+            .add_systems(Stage::Animation, AnimationRuntime2D::refresh);
     }
 }
 
@@ -38,9 +43,12 @@ pub struct AnimationRuntime2D {
     players: HashMap<Entity, PlayerState>,
     baselines: HashMap<AnimationChannel2D, AnimationValue2D>,
     diagnostics: Vec<AnimationDiagnostic2D>,
+    tree_diagnostics: Vec<BlendTreeDiagnostic2D>,
     pose: AnimationPose2D,
     pub(super) events: EventTrace,
     has_event_clips: bool,
+    prepared_parts: PreparedSpriteParts2D,
+    ignored_shared_tracks: std::collections::HashSet<(Entity, bool)>,
     initial_events_dispatched: bool,
 }
 
@@ -49,10 +57,12 @@ impl AnimationRuntime2D {
     /// As part of loading, the host validates Sprite sources or performs strict GPU preflight.
     pub fn begin(world: &mut World, assets: AnimationAssets2D) {
         Self::stop(world);
+        SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
-            pose: AnimationPose2D::default(), events: EventTrace::default(), has_event_clips, initial_events_dispatched: false });
+            pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
+            initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
         Self::refresh(world);
     }
 
@@ -63,6 +73,7 @@ impl AnimationRuntime2D {
             for (channel, value) in session.baselines { channel.write(world, &value); }
             AnimationPose2D::default().publish_bone_poses(world, Some);
         }
+        SpritePartRuntime2D::stop(world);
     }
 
     /// Re-evaluate against the current hierarchy and bindings without advancing a clock.
@@ -151,6 +162,19 @@ impl AnimationRuntime2D {
 
     pub fn frame(&self, entity: Entity) -> Option<&AnimationFrame2D> { self.players.get(&entity)?.frame.as_ref() }
 
+    /// The last fixed-step animator readout, retained across rendering and Pause.
+    pub fn animator_fixed_frame(&self, entity: Entity) -> Option<&AnimatorFixedFrame2D> {
+        let player = self.players.get(&entity)?;
+        player.frame.as_ref()?;
+        player.fixed_frame()
+    }
+
+    /// Successful script deliveries for the current fixed step, in dispatch order across players.
+    pub fn delivered_events(&self) -> &[AnimationEventDelivery2D] { &self.events.delivered }
+
+    /// Session diagnostics deduplicated by player, controller, state and fault kind.
+    pub fn blend_tree_diagnostics(&self) -> &[BlendTreeDiagnostic2D] { &self.tree_diagnostics }
+
     pub fn pose(&self) -> &AnimationPose2D { &self.pose }
 
     pub fn assets(&self) -> &AnimationAssets2D { &self.assets }
@@ -162,6 +186,11 @@ impl AnimationRuntime2D {
 
     pub fn animator_mut(&mut self, entity: Entity) -> Option<&mut AnimatorController> {
         self.players.get_mut(&entity)?.animator_mut()
+    }
+
+    pub(super) fn animator_evidence(&self, entity: Entity) -> Option<(&AnimatorController, &[super::AnimationWrite2D])> {
+        let player = self.players.get(&entity)?;
+        Some((player.animator()?, player.frozen_source()))
     }
 
     pub(crate) fn capture_authored_channels(&self, target: Entity, record: &mut EntityRecord) {
@@ -185,12 +214,24 @@ impl AnimationRuntime2D {
                     state.frame = None;
                     continue;
                 }
+                if state.holds_pose() && state.frame.is_some() {
+                    if advance { state.clear_transition_boundaries(); }
+                    state.publish_frozen(&mut pose, world);
+                    continue;
+                }
                 let sweep = pending.as_deref_mut().map(|pending| pending.player(owner, world));
-                match state.sample(&self.assets, valid_speed(player.speed), advance && !fresh, sweep) {
+                match state.sample(&self.assets, owner, valid_speed(player.speed), advance && !fresh, sweep) {
                     Ok(sample) => state.publish_pose(&mut pose, world, owner, player, sample, &self.assets, &self.baselines),
                     Err((guid, detail)) => {
                         state.frame = None;
                         pose.motion_missing(owner, guid, detail);
+                    }
+                }
+                for fault in state.take_tree_faults() {
+                    if !self.tree_diagnostics.iter().any(|prior| prior.player == fault.player && prior.controller == fault.controller
+                        && prior.state == fault.state && prior.kind == fault.kind) {
+                        tracing::warn!(player = ?fault.player, detail = %fault.detail, "2D Animator blend tree fallback");
+                        self.tree_diagnostics.push(fault);
                     }
                 }
             }
@@ -210,26 +251,39 @@ impl AnimationRuntime2D {
 
         self.diagnostics.retain(|diag| pose.has_fault(diag));
         for diag in pose.diagnostics() {
-            if !self.pose.has_fault(diag) {
+            let fresh = if diag.key.kind == super::AnimationFaultKind2D::SharedSpriteTrackIgnored {
+                diag.target.is_some_and(|target| self.ignored_shared_tracks.insert((target, diag.key.property == Some(TrackProperty2D::SpriteFrame))))
+            } else { !self.pose.has_fault(diag) };
+            if fresh {
                 tracing::warn!(fault = ?diag.key, winner = ?diag.winner, sprite = ?diag.sprite, detail = %diag.detail, "2D animation track skipped");
                 self.diagnostics.push(diag.clone());
             }
         }
         pose.publish_visuals(world, Some);
         pose.publish_bone_poses(world, Some);
+        if !advance { SpritePartRuntime2D::refresh_pose(world); }
         self.pose = pose;
+    }
+}
+
+fn take_part_requests(world: &mut World) {
+    if world.contains_resource::<AnimationRuntime2D>() {
+        let prepared = SpritePartRuntime2D::take_step(world);
+        world.resource_mut::<AnimationRuntime2D>().prepared_parts = prepared;
     }
 }
 
 fn fixed_step(world: &mut World) {
     if world.contains_resource::<AnimationRuntime2D>() {
-        let (step, pending) = world.resource_scope(|world, mut runtime: Mut<AnimationRuntime2D>| {
+        let (step, pending, prepared) = world.resource_scope(|world, mut runtime: Mut<AnimationRuntime2D>| {
             runtime.steps += 1;
+            runtime.events.delivered.clear();
             let mut pending = PendingAnimationEvents2D::default();
             let dispatch = runtime.initial_events_dispatched;
             runtime.publish(world, true, dispatch.then_some(&mut pending));
-            (runtime.steps, pending)
+            (runtime.steps, pending, std::mem::take(&mut runtime.prepared_parts))
         });
+        SpritePartRuntime2D::commit_step(world, prepared);
         events::dispatch(world, step, pending);
     }
 }

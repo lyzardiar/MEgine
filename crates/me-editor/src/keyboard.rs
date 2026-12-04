@@ -155,6 +155,8 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(code);
             return;
         }
+        if pressed && !ctrl && !alt && !modifiers.super_key && state.active_modal == ActiveModal::None && let Some(code) = code
+            && crate::inspector_skin2d::swap::key(code, shift, state, app) { return; }
         if pressed && crate::inspector_font_ui::key(state, app, code, text, ctrl, shift, alt) { return; }
         // A focused particle control owns navigation before other Inspector sections offer their Tab stops.
         let particle_focus_key = code.filter(|code| matches!(code, KeyCode::Tab | KeyCode::Enter | KeyCode::Space));
@@ -224,6 +226,8 @@ impl EditorInputController {
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::inspector_particle_2d::collision::popup::key(code, shift, state, app) || crate::inspector_components::physics_3d::navigate(code, shift, state, app) || crate::physics_2d::popup_key(code, shift, state, app) || crate::physics_2d::navigate_focus(code, shift, state, app)) { return; }
 
+        if pressed && !ctrl && !alt && let Some(code) = code
+            && crate::inspector_anim2d::blend::navigate(state, app, code, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && crate::inspector_skin2d::tab(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
@@ -511,6 +515,7 @@ impl EditorInputController {
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
+        if crate::inspector_anim2d::blend::escape(state) { return true; }
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }

@@ -3,6 +3,7 @@
 mod inline_sprites;
 mod motions;
 mod particles;
+mod shared_sprite_parts;
 mod sprite_masks;
 
 use crate::build_cmd::BuildError;
@@ -10,15 +11,17 @@ use me_asset::{AnimationAssetIndex, ImporterKind, SpriteAssetIndex, SpriteKey};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_render::sprite_assets::SpriteReference;
-use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D};
+use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D, reachable_clips};
 use me_scene::{EntityRecord, PrefabSourceRef, PrefabSourceRegistry, SceneAsset};
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Collection { Legacy, Windows, Web }
 
+#[derive(Default)]
 pub(crate) struct AuthoredSprites {
     pub(super) keys: BTreeSet<SpriteKey>,
+    pub(crate) shared_sprite_assets: BTreeSet<String>,
     pub(super) motions: BTreeSet<String>,
     pub(crate) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
@@ -31,11 +34,13 @@ impl AuthoredSprites {
     }
 
     pub(crate) fn collect<'a>(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>, mode: Collection) -> Result<Self, BuildError> {
-        let mut authored = Self { keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new(), tiles: BTreeMap::new() };
+        let mut authored = Self::default();
+        let mut shared_parts = shared_sprite_parts::SharedParts::default();
         let web = matches!(mode, Collection::Web);
         let mut world = World::new();
         let mut drivers = Vec::new();
         for (path, scene) in scenes {
+            shared_parts.collect(project, sprites, path, &scene.entities, &mut authored)?;
             let is_startup = path == startup;
             for record in &scene.entities {
                 authored.collect_tiles(path, record);
@@ -76,6 +81,7 @@ impl AuthoredSprites {
                 let relative = path.strip_prefix(project).expect("Prefab is inside the project");
                 let source = PrefabSourceRef { guid: None, path: relative.to_string_lossy().replace('\\', "/") };
                 if let Some(template) = &registry.register(&source).template {
+                    shared_parts.collect(project, sprites, relative, &template.entities, &mut authored)?;
                     for record in &template.entities {
                         authored.collect_sprite_mask(sprites, relative, record)?;
                         authored.collect_inline_sprites(sprites, relative, record)?;
@@ -140,11 +146,6 @@ impl AuthoredSprites {
 
     fn collect_motions(&mut self, project: &Path, sprites: &SpriteAssetIndex, world: &mut World, drivers: &[AnimationDriver2D]) -> Result<(), String> {
         let animations = AnimationAssets2D::load(world, project)?;
-        for reference in animations.sprite_references() {
-            let context = |error| format!("2D animation Sprite {:?} #{} ({}): {error}", reference.guid, reference.slice_id, reference.path);
-            let source = sprites.resolve(reference.guid, &reference.path).map_err(|error| context(error.to_string()))?;
-            self.add(sprites, source, reference.slice_id).map_err(context)?;
-        }
         let index = AnimationAssetIndex::scan(project)?;
         let mut include = |guid, hint: &str, importer| {
             if let Ok(path) = index.resolve(guid, hint, importer) && let Ok(relative) = path.strip_prefix(project) {
@@ -157,14 +158,15 @@ impl AuthoredSprites {
                 AnimationDriver2D::Timeline(clip) => include(clip.guid, &clip.path, ImporterKind::Animation2DClip),
                 AnimationDriver2D::Animator(controller) => {
                     include(controller.guid, &controller.path, ImporterKind::AnimatorController);
-                    if let Ok(controller) = animations.controller(controller) {
-                        for clip in controller.states.iter().filter_map(|state| state.motion_2d.as_ref()).filter(|clip| animations.clip(clip).is_ok()) {
+                    if let Ok(graph) = animations.controller(controller) {
+                        animations.validate_controller_blend_trees(controller.guid, graph)?;
+                        for clip in reachable_clips(graph).into_iter().filter(|clip| animations.clip(clip).is_ok()) {
                             include(clip.guid, &clip.path, ImporterKind::Animation2DClip);
                         }
                     }
                 }
             }
         }
-        Ok(())
+        self.collect_motion_sprites(sprites, &animations)
     }
 }

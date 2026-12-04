@@ -157,15 +157,15 @@ impl SpriteRig2DAsset {
     /// Strict save gate. Zero-weight slots must have ID 0.
     pub fn validate(&self) -> Result<(), SpriteRigError> {
         self.validate_structure()?;
-        self.checked_weight_sums(true, false)?;
+        self.mesh.checked_weight_sums(&self.skeleton, true, false)?;
         Ok(())
     }
 
     /// Normalize all vertices as one authoring operation, including drafts outside the save tolerance.
     /// A rejected vertex leaves the entire draft untouched.
     pub fn normalize_weights(&mut self) -> Result<(), SpriteRigError> {
-        let sums = self.checked_weight_sums(false, true)?;
-        self.apply_weight_sums(sums);
+        let sums = self.mesh.checked_weight_sums(&self.skeleton, false, true)?;
+        self.mesh.apply_weight_sums(sums);
         Ok(())
     }
 
@@ -192,10 +192,19 @@ impl SpriteRig2DAsset {
         self.skeleton.inverse_bind_matrices()?;
         self.mesh.validate_geometry()
     }
+}
 
-    fn checked_weight_sums(&self, strict_sum: bool, clear_empty_ids: bool) -> Result<Vec<f64>, SpriteRigError> {
-        let ids = self.skeleton.joints.iter().map(|joint| joint.id).collect::<BTreeSet<_>>();
-        self.mesh.vertices.iter().enumerate().map(|(index, vertex)| {
+impl SpriteSkinMesh2D {
+    /// Validate geometry and weights against an already validated skeleton.
+    pub fn validate_for_skeleton(&self, skeleton: &Skeleton2DAsset) -> Result<(), SpriteRigError> {
+        self.validate_geometry()?;
+        self.checked_weight_sums(skeleton, true, false)?;
+        Ok(())
+    }
+
+    fn checked_weight_sums(&self, skeleton: &Skeleton2DAsset, strict_sum: bool, clear_empty_ids: bool) -> Result<Vec<f64>, SpriteRigError> {
+        let ids = skeleton.joints.iter().map(|joint| joint.id).collect::<BTreeSet<_>>();
+        self.vertices.iter().enumerate().map(|(index, vertex)| {
             let mut used = [0; 4];
             let mut sum = 0.0;
             for (slot_index, slot) in vertex.influences.iter().enumerate() {
@@ -224,7 +233,7 @@ impl SpriteRig2DAsset {
     }
 
     fn apply_weight_sums(&mut self, sums: Vec<f64>) {
-        for (vertex, sum) in self.mesh.vertices.iter_mut().zip(sums) {
+        for (vertex, sum) in self.vertices.iter_mut().zip(sums) {
             let slots = &mut vertex.influences;
             for slot in slots.iter_mut() {
                 slot.weight = (f64::from(slot.weight) / sum) as f32;
