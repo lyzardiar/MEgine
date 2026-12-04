@@ -45,7 +45,16 @@ impl CanvasRuntime {
                 self.nav.toggle_confirmed = None;
             }
             let mut event = pointer.cancel(view_id, sample, CanvasCancelReason::Host);
-            if sample.action != PointerAction::Cancel { event.consumed = false; }
+            if sample.action != PointerAction::Cancel {
+                let hit = sample.position.and_then(|point| self.frame.hit_test_detail(point));
+                event.consumed = hit.is_some();
+                if matches!(sample.action, PointerAction::Press(_)) && let Some(focused) = self.focused_input()
+                    && sample.position.and_then(|position| enabled_input(&self.frame, world, hit, position)).map(|target| target.entity) != Some(focused)
+                {
+                    self.pointer_ended_edit = true;
+                    self.set_input_focus(world, None);
+                }
+            }
             return event;
         }
         self.cancels.extend(validate_pointer(&self.frame, world, &mut pointer, view_id, sample));
