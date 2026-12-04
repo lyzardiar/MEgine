@@ -51,8 +51,10 @@ impl GameFrame {
 
         let animations = AnimationAssets2D::load_from_vfs(&mut app.world, &vfs, mounted_paths)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
+        animations.validate_packaged_motions()
+            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
-        let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, animations.sprite_references())?;
+        let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
 
         let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
         app.world.insert_non_send(modules);

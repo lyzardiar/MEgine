@@ -14,4 +14,6 @@ python scripts/verify-animator-blend-tree-1d.py editor.json player.json --identi
 
 每端单独对照规格逐步真值、身份清单、打断冻结源与过渡边界；再比较双端。Loop 状态归一化时间按参考周期回环。连续值绝对误差不大于 1e-5，帧、事件顺序、槽、参数与 GUID 精确相等。缺行、重复步、事件增减及超差失败。`sample` 的 B0 作为新状态进入事件核对。
 
-截至共享运行时提交 `37f484e`，Editor／Player 真实日志入口和格式尚未交付；当前格式是对接契约，并非已验证的原始日志格式。实际入口落地后需要按其格式适配并使用同一固定 Release 候选执行对账；不可把模拟输入当作运行验收。
+Editor 的 `--nographics --project . --verify-animator-blend-tree-1d <原始目录>` 输出全矩阵。Player 用 `--nographics --project . --scene <夹具场景> --animator-blend-tree-1d-trace <原始目录>` 逐场景追加到该端的目录。每端各运行一次 `python scripts/normalize-animator-blend-tree-1d.py <原始目录> <规范化.json>`，再向上面的对账命令传入两份规范化文件。规范化检查原始步序并映射案例、通道、树角色和过渡标记，保留逐步附加观测。打断的 `frozen_source` 取自原始 `transition.frozen_channels` 的 Canvas 槽写入，帧身份与连续值均来源于运行时用于混合的冻结缓冲区。
+
+使用同一固定 Release 候选做双端对账。`invalid-tree.json` 和 `legacy.json` 保留为独立的回退与兼容性证据。
