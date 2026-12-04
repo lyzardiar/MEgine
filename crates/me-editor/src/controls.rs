@@ -808,9 +808,7 @@ impl EditorInputController {
             if preserve_inspector { return; }
         }
 
-        if let Some(kind) = name.strip_prefix("Scrub_")
-            && let Some(e) = state.inspected_entity()
-        {
+        if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {

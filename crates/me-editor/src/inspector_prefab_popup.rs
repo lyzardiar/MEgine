@@ -160,10 +160,10 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         if previous != Some(diff.entity) {
             let id = format!("PrefabOvrNode_{}", stable_id(app, diff.entity));
             let member = linked(app, diff.entity).unwrap();
+            let kind = if member.instance_root == diff.entity { "Root" } else { "Child" };
             let member_label = if let Some(position) = super::scene_position(&app.world, diff.entity) {
                 format!("{} · #{} · {}", position.name, position.position_id, hierarchy_label(app, diff.entity))
             } else {
-                let kind = if member.instance_root == diff.entity { "Root" } else { "Child" };
                 format!("{} ({kind} · src #{})", hierarchy_label(app, diff.entity), member.source_entity_id)
             };
             let row = kit::row(tree, &id, 18.0, 4.0, [1.0, 5.0]);
