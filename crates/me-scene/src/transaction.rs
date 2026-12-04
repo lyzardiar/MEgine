@@ -5,6 +5,7 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+mod history;
 mod dry_run;
 #[path = "audio_transaction.rs"]
 mod audio_transaction;

@@ -76,6 +76,8 @@ pub struct ProjectManifest {
     pub startup_scene: String,
     #[serde(default)]
     pub script_entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenes: Option<Vec<crate::ProjectSceneEntry>>,
 }
 
 fn schema_version() -> u32 { SCHEMA_VERSION }
@@ -158,8 +160,23 @@ impl Project {
     }
 
     pub fn scene(&self, override_path: Option<&Path>, role: Role, nographics: bool) -> Result<SceneLocation> {
-        let mut relative = relative_path(override_path.unwrap_or(Path::new(&self.manifest.startup_scene)))?;
-        let fallback = override_path.is_none() && self.assets == self.root
+        if let Some(path) = override_path { return self.locate_scene(path, role, nographics, false); }
+        let list = self.scene_list()?;
+        for warning in &list.warnings { eprintln!("{warning}"); }
+        let first = list.catalog.startup()?;
+        self.locate_scene(Path::new(&first.path), role, nographics, false).map(|mut scene| {
+            scene.flat_fallback = first.flat_fallback;
+            scene
+        }).map_err(|mut error| {
+            if self.manifest.scenes.is_some() && error.code == "StartupSceneMissing" { error.code = "SceneFileMissing".into(); }
+            if self.manifest.scenes.is_some() && error.code == "UnsupportedSceneForTarget" { error.code = "SceneCorruptOrUnsupported".into(); }
+            error
+        })
+    }
+
+    pub(crate) fn scene_path(&self, path: &Path, allow_flat: bool) -> Result<(PathBuf, bool)> {
+        let mut relative = relative_path(path)?;
+        let fallback = allow_flat && self.assets == self.root
             && matches!(fs::symlink_metadata(self.root.join(&relative)), Err(err) if err.kind() == std::io::ErrorKind::NotFound);
         let mut flat_fallback = false;
         if fallback && let Ok(tail) = relative.strip_prefix("assets/scenes")
@@ -171,11 +188,16 @@ impl Project {
                 flat_fallback = true;
             }
         }
+        Ok((relative, flat_fallback))
+    }
+
+    fn locate_scene(&self, path: &Path, role: Role, nographics: bool, allow_flat: bool) -> Result<SceneLocation> {
+        let (relative, flat_fallback) = self.scene_path(path, allow_flat)?;
         let absolute = contained_file(&self.root, &relative, "StartupSceneMissing")?;
         let name = relative.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         let supported = name.ends_with(".mscene.ron")
             || match role {
-                Role::Editor => name.ends_with(".mscene"),
+                Role::Editor => name.ends_with(".mscene") || name.ends_with(".mscene.bin"),
                 Role::Player => name.ends_with(".mscene.bin"),
                 Role::Cli => false,
             };

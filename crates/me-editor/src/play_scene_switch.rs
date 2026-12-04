@@ -1,0 +1,58 @@
+use me_ecs::World;
+use me_ui_bridge::CanvasRuntime;
+
+pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
+    let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
+    Some((|| {
+        use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};
+        let output = args.get(flag + 1).ok_or("expected an output directory")?;
+        let output = std::path::Path::new(output);
+        let project = me_project::Project::open(&prepare(output)?)?;
+        let scene = project.scene(None, me_project::Role::Editor, true)?;
+        check(scene.relative.to_string_lossy().replace('\\', "/") == OUTPOST, "Editor startup did not use index 0")?;
+        let mut app = crate::build_editor_app(true);
+        let mut state = crate::state::EditorState::for_project(project.root.clone(), project.assets.clone());
+        state.open_scene_document(&scene.absolute, &mut app)?;
+        state.spawn_gameobject("empty", None, &mut app);
+        let name = state.selected.and_then(|entity| app.world.get::<me_scene::SceneName>(entity))
+            .ok_or("unsaved object was not selected")?.0.clone();
+        let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+        state.enter_play_mode(&mut app);
+        check(state.is_playing, "Editor did not enter Play")?;
+        run(&mut app, &project, me_app::App::tick_fixed_once)?;
+        state.exit_play_mode(&mut app);
+        check(!state.is_playing && state.scene_dirty, "Stop lost the unsaved edit state")?;
+        check(app.world.resource::<me_scene::TransactionLog>().undo_len() == history, "Stop changed Undo history")?;
+        check(state.selected.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).is_some_and(|entry| entry.0 == name), "Stop lost the selected edit object")?;
+        check(!app.world.query::<&me_scene::SceneName>().iter(&app.world).any(|entry| entry.0 == "Sanctum"), "Stop retained runtime content")?;
+        check_legacy(output, &project, me_project::Role::Editor, |legacy, path| {
+            let mut app = crate::build_editor_app(true);
+            let mut state = crate::state::EditorState::for_project(legacy.root.clone(), legacy.assets.clone());
+            state.open_scene_document(path, &mut app)?;
+            state.enter_play_mode(&mut app);
+            check(state.is_playing, "legacy Editor did not enter Play")?;
+            state.exit_play_mode(&mut app);
+            Ok(())
+        })?;
+        println!("Editor scene list / Single / Stop checks passed");
+        Ok(())
+    })())
+}
+
+pub(crate) fn frame_boundary(world: &mut World) {
+    if !me_scene::scene_switch::take_switched_before_input(world) { advance(world); }
+}
+
+pub(crate) fn before_input(world: &mut World) {
+    if advance(world) { me_scene::scene_switch::mark_switched_before_input(world); }
+}
+
+fn advance(world: &mut World) -> bool {
+    me_scene::scene_switch::apply_pending(world, |_, _, _| Ok(()), |world| {
+        world.resource_mut::<CanvasRuntime>().reset_interaction();
+        world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
+    }, |world, _| {
+        world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+        for mut timeline in world.query::<&mut me_anim::TimelinePlayer>().iter_mut(world) { timeline.playing = true; }
+    })
+}

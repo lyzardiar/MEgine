@@ -149,6 +149,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     if scripted { canvas.report_step(app, 0); } else { canvas.report_focus(app); }
     let mut aspect_frames = Vec::new();
     for (index, mut frame) in frames.into_iter().enumerate() {
+        if crate::scene_switch::before_input(&mut app.world) {
+            presentation.sync_replaced_scene(app)?;
+            canvas.refresh(app);
+        }
         let old_size = canvas.target_size();
         if let Some(aspect) = &mut frame.aspect {
             aspect.replay(app, &mut canvas, &mut presentation)?;

@@ -23,6 +23,8 @@ struct BuildManifest<'a> {
     target: String,
     player_binary: String,
     startup_scene: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scenes: Vec<me_project::BuiltSceneEntry>,
     textures_cooked: usize,
     meshes_cooked: usize,
     total_triangles: u64,
@@ -121,7 +123,7 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
 }
 
 #[derive(Debug)]
-pub(crate) enum BuildError { AnimationPreflight(String), Other(String) }
+pub(crate) enum BuildError { ScenePreflight(me_project::ProjectError), AnimationPreflight(String), Other(String) }
 
 impl From<String> for BuildError {
     fn from(message: String) -> Self { Self::Other(message) }
@@ -129,7 +131,7 @@ impl From<String> for BuildError {
 
 impl From<BuildError> for String {
     fn from(error: BuildError) -> Self {
-        match error { BuildError::AnimationPreflight(message) | BuildError::Other(message) => message }
+        match error { BuildError::ScenePreflight(error) => error.to_string(), BuildError::AnimationPreflight(message) | BuildError::Other(message) => message }
     }
 }
 
@@ -228,6 +230,10 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
             format!("(build `me-player` next to `me-cli` to bundle {player_name})")
         },
         startup_scene: startup.to_string_lossy().replace('\\', "/"),
+        scenes: scenes.catalog.as_ref().map(|catalog| catalog.enabled().iter().enumerate().map(|(index, entry)| me_project::BuiltSceneEntry {
+            build_index: index as u32, guid: entry.guid, short_name: entry.short_name.clone(), source_path: entry.path.clone(),
+            bundle_path: packaged_scene(out_dir, PathBuf::from(&entry.path)).to_string_lossy().replace('\\', "/"),
+        }).collect()).unwrap_or_default(),
         textures_cooked: summary.textures_cooked,
         meshes_cooked: summary.meshes_cooked,
         total_triangles: summary.total_triangles,
@@ -326,5 +332,30 @@ mod script_package_tests {
         let schema = me_script::query_script_schema(&package, None, &mover).unwrap();
         assert_eq!(schema.fields.len(), 3);
         assert!(packaged.scene(None, me_project::Role::Player, false).unwrap().absolute.is_file());
+
+        let source = me_project::Project::open(&project).unwrap();
+        let first = source.scene_list().unwrap().catalog.startup().unwrap().guid;
+        let mut manifest = source.manifest;
+        let add_scene = |name: &str, enabled: bool| {
+            let path = format!("{pack}/scenes/{name}.mscene.ron");
+            let guid = me_base::AssetGuid::from_hash(path.as_bytes());
+            let absolute = project.join(&path);
+            if enabled { std::fs::copy(project.join(&scene), &absolute).unwrap(); }
+            else { std::fs::write(&absolute, "invalid disabled scene").unwrap(); }
+            std::fs::write(AssetMeta::sidecar_path(&absolute), format!("(guid: {}, importer: Scene)", ron::to_string(&guid).unwrap())).unwrap();
+            me_project::ProjectSceneEntry { guid, path, enabled }
+        };
+        let second = add_scene("ASecond", true);
+        let disabled = add_scene("Draft", false);
+        manifest.scenes = Some(vec![disabled.clone(), me_project::ProjectSceneEntry { guid: first, path: scene, enabled: true }, second.clone()]);
+        me_project::atomic_ron(&project.join(me_project::PROJECT_FILE), &manifest, true).unwrap();
+        let listed_package = stage.path().join("listed-package");
+        build_project(&project, &listed_package, AudioMixerPack::preflight(&project).unwrap()).unwrap();
+        let packaged = me_project::Project::open(&listed_package).unwrap();
+        let catalog = me_project::RuntimeSceneCatalog::from_build(&packaged).unwrap().unwrap();
+        assert_eq!(catalog.enabled().iter().map(|entry| entry.guid).collect::<Vec<_>>(), [first, second.guid]);
+        for entry in catalog.enabled() { assert!(listed_package.join(entry.load_path()).is_file()); }
+        assert!(!listed_package.join(&disabled.path).exists());
+        assert!(!listed_package.join(&disabled.path).with_extension("bin").exists());
     }
 }

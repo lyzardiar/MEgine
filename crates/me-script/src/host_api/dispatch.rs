@@ -17,6 +17,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op.starts_with("scene.") {
+        return scene_api(ctx, current, op, a, &snapshot);
+    }
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
         let name = String::from_js(ctx, a)?;
@@ -135,7 +138,45 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
-    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput")
+    value_supplied || op.starts_with("set") || matches!(op, "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+}
+
+fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
+    use me_project::SceneAddress;
+    match op {
+        "scene.current" => {
+            let Some(scene) = &snapshot.scene else { return Ok(Value::new_null(ctx.clone())); };
+            let object = Object::new(ctx.clone())?;
+            object.set("name", scene.name.as_str())?;
+            object.set("path", scene.path.as_str())?;
+            object.set("buildIndex", scene.build_index.map_or_else(|| Ok(Value::new_null(ctx.clone())), |index| index.into_js(ctx))?)?;
+            object.set("enabledCount", scene.enabled_count)?;
+            Ok(object.into_value())
+        }
+        "scene.lastError" => {
+            let Some((code, message)) = &snapshot.scene_error else { return Ok(Value::new_null(ctx.clone())); };
+            let object = Object::new(ctx.clone())?;
+            object.set("code", code.as_str())?;
+            object.set("message", message.as_str())?;
+            Ok(object.into_value())
+        }
+        "scene.load" | "scene.loadByIndex" => {
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().unwrap();
+            if snapshot.scene.is_none() || invocation.reload.is_some() { return false.into_js(ctx); }
+            let address = if op == "scene.load" {
+                let Ok(path) = String::from_js(ctx, value) else { return false.into_js(ctx); };
+                if path.len() > MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return false.into_js(ctx); }
+                SceneAddress::PathOrName(path)
+            } else {
+                let Some(index) = value.as_number().filter(|index| *index >= 0.0 && *index <= f64::from(u32::MAX) && index.fract() == 0.0) else { return false.into_js(ctx); };
+                SceneAddress::Index(index as u32)
+            };
+            invocation.ops.push(StagedOp::RequestSceneSwitch(address));
+            true.into_js(ctx)
+        }
+        _ => Err(Exception::throw_type(ctx, "unknown scene operation")),
+    }
 }
 
 fn reject(ctx: &Ctx<'_>, invocation: &mut Invocation, op: &str, reason: &str) -> rquickjs::Error {

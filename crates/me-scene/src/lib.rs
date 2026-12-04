@@ -17,6 +17,8 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 pub mod format;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scene_switch;
 pub mod vfs_io;
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;

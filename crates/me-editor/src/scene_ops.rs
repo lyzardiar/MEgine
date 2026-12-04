@@ -146,8 +146,9 @@ impl EditorState {
         me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
-        let script_entry = match me_project::Project::open(&self.project_root) {
-            Ok(project) => Some(project.manifest.script_entry),
+        let project = me_project::Project::open(&self.project_root);
+        let script_entry = match &project {
+            Ok(project) => Some(project.manifest.script_entry.clone()),
             Err(error) if error.code == "ManifestMissing" => me_project::conventional_script_entry(&self.project_root),
             Err(error) => {
                 self.log("ERR", error.to_string());
@@ -155,6 +156,18 @@ impl EditorState {
             }
         };
         let scripts = self.script_debug.configure(me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost));
+        if let Ok(project) = project {
+            match project.scene_list() {
+                Ok(list) => {
+                    let mut runtime_scripts = scripts.clone();
+                    runtime_scripts.project_root = project.root.clone();
+                    let path = self.active_scene_path.as_ref().and_then(|path| path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&self.project_root)).ok())
+                        .map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+                    me_scene::scene_switch::begin(&mut app.world, list.catalog, &path, runtime_scripts, self.asset_index_revision);
+                }
+                Err(error) => self.log("ERR", error.to_string()),
+            }
+        }
         self.pre_play_viewport_tab = self.viewport_tab;
         self.viewport_tab = ViewportTab::Game;
         if self.game_maximize_on_play {
@@ -255,7 +268,9 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         audio::lifecycle(app, Lifecycle::ExitPlay);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
+        me_scene::scene_switch::stop_requests(&mut app.world);
         me_script::end_play_session(&mut app.world);
+        me_scene::scene_switch::clear(&mut app.world);
         self.flush_game_pointer(app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.focus_lost(world));
         self.log_canvas_diagnostics(app);

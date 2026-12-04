@@ -52,6 +52,7 @@ pub(crate) struct CanvasPreview {
     source_previews: HashMap<u32, SourcePreview>,
     normal_preview: ImporterNormalPreview,
     project_root: PathBuf,
+    play_scene_revision: Option<u64>,
 }
 
 mod normal_orbit;
@@ -175,6 +176,23 @@ impl CanvasPreview {
     }
 
     pub(crate) fn sync_mask_assets(&mut self, app: &mut App, state: &mut EditorState, renderer: &mut SceneRenderer) {
+        let revision = app.world.get_resource::<me_script::SceneSwitchQueue>().map(|queue| queue.revision);
+        if self.play_scene_revision != revision && (self.play_scene_revision.is_some_and(|old| old > 1) || revision.is_some_and(|new| new > 1)) {
+            renderer.reset_sprite_assets();
+            state.close_frame_debugger(Some("Runtime scene changed"));
+            self.sprite_assets_epoch += 1;
+            self.textures.clear();
+            self.source_previews.clear();
+            self.normal_preview.clear();
+            self.assets = None;
+            self.tiles = TileAssets::default();
+            self.sprite_masks = SpriteMaskAssets::default();
+            state.sprite_normal_runtime.clear();
+            state.particle_inspector.frame_assets.clear();
+            app.world.remove_resource::<CanvasInlineSpriteAssets>();
+            app.world.remove_resource::<CanvasMaskAssets>();
+        }
+        self.play_scene_revision = revision;
         self.refresh_assets_if_changed(state, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
