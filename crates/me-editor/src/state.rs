@@ -135,6 +135,7 @@ pub struct EditorState {
     pub submenu_id: Option<String>,
     pub nested_submenu_id: Option<String>,
     pub(crate) canvas_picker: Option<String>,
+    pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
     pub(crate) text_overflow_picker_owner: Option<Entity>,
     pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
@@ -159,6 +160,7 @@ pub struct EditorState {
     pub(crate) rect_tool: bool,
     pub(crate) scene_lighting_2d: bool,
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
+    pub(crate) virtual_camera: crate::inspector_virtual_camera_2d::State,
     pub(crate) camera_stack: crate::inspector_camera_stack_2d::State,
     pub(crate) lod_inspector: crate::inspector_lod_group::State,
     pub(crate) camera_follow_gizmo: crate::camera_follow_gizmos::State,
@@ -391,6 +393,7 @@ impl EditorState {
             submenu_id: None,
             nested_submenu_id: None,
             canvas_picker: None,
+            canvas_swap: Default::default(),
             canvas_picker_page: 0,
             text_overflow_picker_owner: None,
             inline_sprite_inspector: Default::default(),
@@ -416,6 +419,7 @@ impl EditorState {
             rect_tool: false,
             scene_lighting_2d: true,
             camera_follow: Default::default(),
+            virtual_camera: Default::default(),
             camera_stack: Default::default(),
             lod_inspector: Default::default(),
             camera_follow_gizmo: Default::default(),
@@ -645,6 +649,7 @@ impl EditorState {
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);
+        crate::inspector_canvas_sprite_swap::close_picker(self);
         crate::physics_2d::interpolation::close_picker(self);
         crate::inspector_panel::trail::close_popup(self);
         if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }

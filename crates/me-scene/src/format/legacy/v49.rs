@@ -141,7 +141,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d,
-            particle_system_3d: None,
+            particle_system_3d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),

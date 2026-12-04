@@ -1,7 +1,8 @@
 use me_app::Time;
-use me_ecs::World;
+use me_ecs::{Entity, World};
 use me_script::ScriptHost;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, ffi::OsString, fs, path::{Path, PathBuf}};
 
 const VERIFY: &str = "--verify-physics-2d-box-cast";
@@ -14,7 +15,7 @@ const CASES: [&str; 5] = ["BC-01", "BC-02", "BC-03", "BC-04", "BC-05"];
 struct CaseResult {
     id: String,
     passed: bool,
-    details: serde_json::Value,
+    details: Value,
 }
 
 #[derive(Serialize)]
@@ -41,7 +42,14 @@ pub fn collect(world: &mut World) -> Report {
             continue;
         }
         match serde_json::from_str::<CaseResult>(payload) {
-            Ok(case) if CASES.contains(&case.id.as_str()) && !report.cases.contains_key(&case.id) => { report.cases.insert(case.id.clone(), case); }
+            Ok(mut case) if CASES.contains(&case.id.as_str()) && !report.cases.contains_key(&case.id) => {
+                if let Err(error) = resolve_hit_ids(world, &mut case.details) {
+                    report.errors.push(format!("{}: {error}", case.id));
+                    case.passed = false;
+                    case.details = Value::String(error);
+                }
+                report.cases.insert(case.id.clone(), case);
+            }
             _ => report.errors.push(format!("invalid or duplicate box cast record: {payload}")),
         }
     }
@@ -50,6 +58,26 @@ pub fn collect(world: &mut World) -> Report {
     }
     if report.frame != 0 || report.fixed_step != 0 { report.errors.push("expected frame zero before any physics step".into()); }
     report
+}
+
+fn resolve_hit_ids(world: &World, details: &mut Value) -> Result<(), String> {
+    match details {
+        Value::Object(hit) if hit.contains_key("entity") => {
+            // Resolve the script's actual hit handle while the Play world is still live.
+            let handle = hit.remove("entity_handle").ok_or_else(|| format!("missing runtime handle for {}", hit["entity"]))?;
+            let [lo, hi]: [u32; 2] = serde_json::from_value(handle).map_err(|error| format!("invalid runtime handle: {error}"))?;
+            let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)).ok_or("invalid box cast hit entity")?;
+            let name = hit["entity"].as_str().ok_or("box cast hit has no entity name")?;
+            let actual_name = world.get::<crate::SceneName>(entity).ok_or("box cast hit entity has no scene name")?;
+            if name != actual_name.0 { return Err(format!("box cast hit name mismatch: expected {name}, got {}", actual_name.0)); }
+            let stable_id = crate::scene_record_id(world, entity).ok_or_else(|| format!("box cast hit {} has no stable_id", actual_name.0))?;
+            hit.insert("stable_id".into(), Value::from(stable_id));
+        }
+        Value::Object(object) => { for value in object.values_mut() { resolve_hit_ids(world, value)?; } }
+        Value::Array(items) => { for item in items { resolve_hit_ids(world, item)?; } }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub fn run_if_requested(args: &[OsString], run: impl FnOnce(&Path) -> Result<Report, String>) -> Option<Result<(), String>> {
@@ -109,4 +137,21 @@ fn box_cast_script_entry_runs_at_f0_in_both_session_modes() {
         reports.push(evidence);
     }
     assert_eq!(reports[0], reports[1]);
+    let report = &reports[0];
+    let expected_hits = [
+        ("BC-01", "/0/hit", "Near wall"), ("BC-01", "/0/endpoint", "Near wall"),
+        ("BC-01", "/1/hit", "Near wall"), ("BC-01", "/1/endpoint", "Near wall"),
+        ("BC-02", "/0/hit", "Initial overlap"), ("BC-02", "/1/hit", "Initial overlap"),
+        ("BC-03", "/nearest", "Absolute nearest"), ("BC-03", "/winner", "Within tolerance"), ("BC-03", "/next", "Outside tolerance"),
+        ("BC-04", "/own", "Caster"), ("BC-04", "/solid", "Layer 31 wall"), ("BC-04", "/withSensor", "Sensor"),
+        ("BC-04", "/sensorOnly", "Sensor"), ("BC-04", "/layer31", "Layer 31 wall"), ("BC-04", "/layer2", "Layer 2 wall"),
+    ];
+    for (case, pointer, name) in expected_hits {
+        let hit = report["cases"][case]["details"].pointer(pointer).unwrap_or_else(|| panic!("missing {case}{pointer}"));
+        let record = scene.entities.iter().find(|record| record.name == name).unwrap();
+        assert_eq!(hit["entity"], name, "{case}{pointer}");
+        assert_eq!(hit["stable_id"], record.stable_id, "{case}{pointer}");
+        assert!(hit.get("entity_handle").is_none(), "{case}{pointer}");
+    }
+    println!("Box Cast 2D F0: Editor and Player reports match; all {} hit names and stable_ids agree with the fixture", expected_hits.len());
 }

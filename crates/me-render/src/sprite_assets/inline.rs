@@ -44,7 +44,7 @@ impl SpriteAssets {
     pub fn resolve_inline_sprite(&mut self, renderer: &mut SceneRenderer, reference: &SpriteReference) -> InlineSpriteSample {
         let (gpu_generation, state) = match self.resolve_sample(renderer, reference, SamplingUse::Inline) {
             Ok((sprite, sampling, _)) => (renderer.frame_2d.sprite_slot_generations.get(&sprite.texture.texture).copied(), InlineSpriteState::Ready { sprite, sampling }),
-            Err(reason) => (None, InlineSpriteState::Missing { reason }),
+            Err(error) => (None, InlineSpriteState::Missing { reason: error.reason }),
         };
         if let Some((published_gpu, published)) = self.inline.samples.get(reference)
             && *published_gpu == gpu_generation && published.state == state {

@@ -109,6 +109,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         let (Some(owner), Some(target)) = (state.inspected_entity(), state.hier_drag_entity) else { return false };
         let Err(reason) = crate::canvas_nav_actions::validate(app, owner, slot, target) else { return false };
         reason.into()
+    } else if let Some(tip) = state.inspected_entity().and_then(|owner| crate::inspector_canvas_sprite_swap::reference_tip(&app.world, owner, id)) {
+        tip
     } else if let Some(tip) = state.inspected_entity().and_then(|owner| crate::inspector_standard_controls::scrollbar::reference_tip(&app.world, owner, id)) {
         tip
     } else {
@@ -125,7 +127,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + 14.0).clamp(20.0, (w - 8.0).max(20.0));
-    let scrollbar = trigger.starts_with("Slot_Scrollbar");
+    let scrollbar = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger);
     let tip = if scrollbar { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
     let height = if scrollbar { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
