@@ -47,6 +47,8 @@ mod composite_archive_tests;
 pub use lod_group::{SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
 #[cfg(test)]
 mod lod_archive_tests;
+pub(crate) mod virtual_camera;
+pub use virtual_camera::SerializedVirtualCameraRig2D;
 pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
 #[cfg(test)]
 mod camera_stack_tests;
@@ -157,7 +159,7 @@ pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
 const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 54;
+pub const SCENE_SCHEMA_VERSION: u32 = 55;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -421,6 +423,10 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_directional_force_2d: Option<AreaDirectionalForce2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_camera_2d: Option<me_render::VirtualCamera2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
 }
 
@@ -497,7 +503,7 @@ type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some());
     if has_id_bindings { assign_document_ids(world); }
@@ -640,6 +646,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         lod_group: world.get::<me_render::LodGroup>(e).map(|group| lod_group::capture(world, group, target_id)),
         composite_collider_2d: world.get::<CompositeCollider2D>(e).copied(),
         composite_member_2d: world.get::<CompositeMember2D>(e).map(|member| composite_2d::capture(world, *member, target_id)),
+        virtual_camera_2d: world.get::<me_render::VirtualCamera2D>(e).copied(),
+        virtual_camera_rig_2d: world.get::<me_render::VirtualCameraRig2D>(e).map(|rig| virtual_camera::capture(world, rig, target_id)),
         camera_stack_2d: world.get::<me_render::CameraStack2D>(e).map(|stack| camera_stack::capture(world, stack, target_id)),
     };
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
@@ -721,7 +729,7 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     };
     let particle_bindings = prefab.entities.iter().any(crate::particle_references::has_slots);
-    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
+    if particle_bindings || prefab.entities.iter().any(|record| record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some() || record.ui_scrollbar.is_some() || record.lod_group.is_some() || record.composite_member_2d.is_some()) { assign_document_ids(world); }
     if particle_bindings {
         let ids = map.iter().map(|(&source, &entity)| (source, record_id(world, entity))).collect();
         crate::particle_references::remap_live(world, map.values().copied(), &ids);

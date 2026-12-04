@@ -14,8 +14,7 @@ use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
 use me_scene::{
-    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive,
-    SceneName, SceneOp, TransactionBatch, TransactionLog,
+    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use me_ui::DockTab;
 
@@ -91,6 +90,7 @@ impl EditorState {
         crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
         crate::inspector_camera_stack_2d::cancel(self);
+        crate::inspector_virtual_camera_2d::enter_play(self);
         crate::polygon_vertices::close(self);
         audio::input::cancel_drag(self, app);
         audio::input::finish_number(self, app, false);

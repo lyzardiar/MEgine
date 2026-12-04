@@ -203,6 +203,25 @@ impl CameraStackPlan2D {
         plan
     }
 
+    pub fn apply_virtual_camera(&mut self, output: crate::VirtualCameraOutput2D, scene: &ExtractedScene) {
+        if !output.overrides_base { return; }
+        let Some(base) = self.members.first_mut().filter(|base| base.entity() == Some(output.base)) else { return; };
+        let [x, y, half] = output.view.map(|value| value as f32);
+        let mut world = base.camera.view.inverse();
+        world.w_axis.x = x;
+        world.w_axis.y = y;
+        base.camera.view = world.inverse();
+        base.camera.position.x = x;
+        base.camera.position.y = y;
+        let aspect = self.target.size[0] as f32 / self.target.size[1] as f32;
+        base.camera.proj.y_axis.y = 1.0 / half;
+        base.camera.proj.x_axis.x = 1.0 / (aspect * half);
+        base.camera.camera_follow_bounds = None;
+        base.frame = if self.mode == CameraStackMode2D::Stacked {
+            FrameCamera::from_stack_camera(&base.camera, output.base, self.target.size)
+        } else { FrameCamera::from_extracted(base.camera, Some(output.base), self.target.size, self.target.max_texture_side, scene.has_3d_draws()) };
+    }
+
     fn single(&mut self, scene: &ExtractedScene, camera: ExtractedCamera, identity: Option<ScreenCameraIdentity2D>) {
         let frame = FrameCamera::from_extracted(camera, identity.map(|id| id.entity), self.target.size, self.target.max_texture_side, scene.has_3d_draws());
         let pure_2d = camera.projection == CameraProjection::Orthographic && camera.clear_flags == crate::CameraClearFlags::SolidColor
@@ -219,6 +238,11 @@ impl CameraStackPlan2D {
 }
 
 impl ScreenCameraCandidate2D<'_> {
+    pub fn admits_base(&self) -> bool {
+        self.stack.is_some_and(|stack| stack.enabled)
+            && self.orthographic_member(CameraStackTarget2D { size: [1, 1], max_texture_side: 1, has_depth: false }, CameraStackRole2D::Base, 0).is_ok()
+    }
+
     fn identity(&self) -> ScreenCameraIdentity2D { ScreenCameraIdentity2D { entity: self.entity, stable_id: self.stable_id } }
 
     fn structural_overlay(&self) -> bool {
