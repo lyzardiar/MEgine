@@ -47,4 +47,7 @@ Player 定向用例使用 `tmp/docs-artifacts/.mengine-stage-*` 存放临时工�
 - 上轮 21 文件冲突的合并提交为 `4bcbaf7`。本轮在同一工作树继续合入 `rewrite/v2` 的 `3f0f1eb`，解决 Player 的场景解析和音频会话，以及 QuickJS 场景接口与混音事务共 7 个文件的冲突。
 - Player 场景切换保留清单寻址和旧场景角色判定。切换时退役旧音源和卸载旧文件，在启动脚本回调前应用新场景快照或工程场景加载策略，并挂载新场景音源。QuickJS 同时保留 `ME.audio` / `ctx.audio`、场景 API 和 `me` 别名。
 - 首次 `cargo check -q -p me-player --locked --tests --message-format=short` 退出码 1，自动合入的 `crates/me-scene/Cargo.toml` 有重复的 `me-project` 依赖。已删除重复项，两份暂存 Cargo 清单解析、`node --check crates/me-script/src/host_api.js` 和受影响三个 Rust 包的暂存差异检查随后通过。
-- Player 受管重试及参数单测的结果待记录。合流前场景迁移、脚本事务和 12 步 WAV 采样沿用上文回执。Release 与双端采样仍归 QA 批次。
+- 受管验证候选 `50dc622a17f68119c371f255bc7a19862885a558`。重试 `cargo check -q -p me-player --locked --tests --message-format=short` 退出码 0，有 3 条未使用项警告。
+- `cargo test --locked -q -p me-player --bin me-player args::tests:: -- --test-threads=1` 退出码 0，16 通过、0 失败、38 过滤，包含 `headless_audio_capture_selects_audio_only_mode` 和 `particles_3d_report_requires_a_distinct_json_and_normal_headless_schedule`。
+- Node 执行真实 JavaScript 桥接工厂，5 项断言通过，覆盖音频与场景方法共存、参数转发及 Web 音频入口门控。参数单测和桥接检查仅产生终端回执。
+- 合流前场景迁移、脚本事务和 12 步 WAV 采样沿用上文回执。Release 与双端采样仍归 QA 批次。Player 定向门禁已通过，可按现有依赖放行 `task_cb208f35`。
