@@ -1,7 +1,7 @@
 use me_asset::string_table::{StringTableAsset, StringTableIndex};
 use me_platform::vfs::{MemoryMount, Vfs};
 use me_project::{Project, localization_settings::ProjectLocalizationSettings};
-use me_scene::{SCENE_SCHEMA_VERSION, encode_scene_bin, load_scene_from_vfs};
+use me_scene::{SCENE_SCHEMA_VERSION, format::encode_scene_bin, load_scene_from_vfs};
 use std::{path::Path, sync::Arc};
 
 #[test]

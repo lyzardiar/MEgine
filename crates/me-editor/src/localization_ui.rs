@@ -226,8 +226,8 @@ fn choices<'a>(world: &'a World, picker: &actions::Picker, query: &str) -> Vec<(
     let sources: Vec<_> = if picker.option.is_some() { catalog.settings.tables.iter().filter_map(|reference| catalog.tables.resolve(reference)).collect() }
         else if let Some(reference) = binding.and_then(|binding| binding.table.as_ref()) { catalog.tables.resolve(reference).into_iter().collect() }
         else { catalog.tables.sources().iter().collect() };
-    let query = query.to_lowercase();
-    sources.into_iter().flat_map(|source| source.table.entries.iter().filter_map(|entry| {
+    let query = &query.to_lowercase();
+    sources.into_iter().flat_map(|source| source.table.entries.iter().filter_map(move |entry| {
         let text = format!("{} #{} {} {}", entry.key, entry.entry_id, entry.translations.get(actions::locale(world)).map_or("", String::as_str),
             entry.translations.get(&catalog.settings.default_locale).map_or("", String::as_str)).to_lowercase();
         query.split_whitespace().all(|term| text.contains(term)).then_some((source, entry))
