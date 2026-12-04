@@ -73,11 +73,17 @@ pub fn initialize_particle_simulation_2d(world: &mut World) -> Result<(), Invali
     reset_particle_simulation_2d(world);
     let simulation = ParticleSimulation2D::new(world.resource::<Time>().fixed_step_seconds())?;
     world.insert_resource(ParticleRuntime2D { simulation, reported: HashMap::new(), budget_reported: HashMap::new() });
+    sync_particle_simulation_2d(world);
+    Ok(())
+}
+
+/// Update emitter membership at a scene boundary while keeping live particle sessions.
+pub fn sync_particle_simulation_2d(world: &mut World) {
+    if !world.contains_resource::<ParticleRuntime2D>() { return; }
     world.run_system_once(|mut runtime: ResMut<ParticleRuntime2D>, emitters: EmitterQuery, hierarchy: SceneHierarchy, records: RecordQuery| {
         runtime.sync(&emitters, &hierarchy, &records);
         runtime.report_diagnostics();
     }).expect("particle initialization has the ParticleRuntime2D resource");
-    Ok(())
 }
 
 /// Clear the snapshot on Stop or scene replacement.

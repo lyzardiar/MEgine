@@ -153,6 +153,7 @@ const CANVAS: &[Component] = &[
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)) },
     component!(ui_text: text, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings;),
+    component!(localized_text: enabled, table, entry_id, key, params;),
     component!(ui_text_links: interactable, underline, underline_thickness, normal_color, hovered_color, pressed_color, disabled_color, on_link_click;),
     super::graphic_effects::SHADOW,
     super::graphic_effects::OUTLINE,

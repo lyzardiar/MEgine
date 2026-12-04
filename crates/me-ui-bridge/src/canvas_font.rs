@@ -315,7 +315,7 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
         if let Some(control) = world.get::<UiDropdown>(owner) && let Some(entity) = caption_text_entity(world, owner)
             && let Some(text) = world.get::<UiText>(entity)
         {
-            overrides.insert(entity, LayoutTextOverride { display: caption_text(control).into(), layout: canvas_text_layout(text, false), edit: false });
+            overrides.insert(entity, LayoutTextOverride { display: caption_text(world, owner, control).into(), layout: canvas_text_layout(text, false), edit: false });
         }
         if let Some(field) = world.get::<UiInputField>(owner) && let Ok(entity) = CanvasBindingSlot::InputText.resolve(world, owner)
             && let Some(text) = world.get::<UiText>(entity)
@@ -330,7 +330,7 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
         if world.get::<UiInputField>(owner).is_some() && let Ok(entity) = CanvasBindingSlot::InputPlaceholder.resolve(world, owner) {
             input_placeholders.insert(entity);
             if let Some(text) = world.get::<UiText>(entity).filter(|text| text.rich_text || text.inline_sprites_enabled) {
-                overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: text.text.as_str().into(), layout: canvas_text_layout(text, false), edit: false });
+                overrides.entry(entity).or_insert_with(|| LayoutTextOverride { display: crate::canvas_localization::effective_ui_text(world, entity).unwrap_or_default().into(), layout: canvas_text_layout(text, false), edit: false });
             }
         }
     }
@@ -347,7 +347,8 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
     for &entity in entities {
         if overrides.contains_key(&entity) || world.get::<SceneName>(entity).is_some_and(|name| input_mirrors.contains(name.0.as_str())) { continue; }
         let Some(text) = world.get::<UiText>(entity) else { continue; };
-        if !text.text.is_empty() && let Some(parsed) = parse_canvas_text(text) { markup.insert(entity, parsed); }
+        let display = crate::canvas_localization::effective_ui_text(world, entity).unwrap_or_default();
+        if !display.is_empty() && let Some(parsed) = parse_canvas_display(text, display) { markup.insert(entity, parsed); }
         if input_placeholders.contains(&entity) { continue; }
         let mode = match world.get::<me_scene::UiTextOverflow>(entity) {
             Some(me_scene::UiTextOverflow::Clip) => me_ui::CanvasVisibleOverflow::Clip,
@@ -359,10 +360,13 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
     LayoutTextInputs { overrides, markup, overflow }
 }
 
-pub(crate) fn parse_canvas_text(text: &UiText) -> Option<ParsedRichText> {
-    if !text.inline_sprites_enabled { return text.rich_text.then(|| me_ui::parse_rich_text(&text.text)); }
+#[cfg(test)]
+pub(crate) fn parse_canvas_text(text: &UiText) -> Option<ParsedRichText> { parse_canvas_display(text, &text.text) }
+
+pub(crate) fn parse_canvas_display(text: &UiText, display: &str) -> Option<ParsedRichText> {
+    if !text.inline_sprites_enabled { return text.rich_text.then(|| me_ui::parse_rich_text(display)); }
     let bindings = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).map(|binding| me_ui::InlineSpriteBinding {
         key: &binding.key, width_em: binding.width_em, height_em: binding.height_em, alt: &binding.alt,
     }).collect::<Vec<_>>();
-    Some(if text.rich_text { me_ui::parse_rich_text_with_sprites(&text.text, &bindings) } else { me_ui::parse_inline_sprites(&text.text, &bindings) })
+    Some(if text.rich_text { me_ui::parse_rich_text_with_sprites(display, &bindings) } else { me_ui::parse_inline_sprites(display, &bindings) })
 }

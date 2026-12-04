@@ -48,6 +48,7 @@ impl HostBridge {
         let factory: Function = ctx.eval(include_str!("../host_api.js"))?;
         let bridge: Object = factory.call((call, check_async, true))?;
         let global = bridge.get::<_, Object>("global")?;
+        ctx.globals().prop("Localization", Property::from(global.get::<_, Object>("localization")?))?;
         ctx.globals().prop("ME", Property::from(global.clone()))?;
         ctx.globals().prop("me", Property::from(global))?;
         Ok(Persistent::save(ctx, bridge))

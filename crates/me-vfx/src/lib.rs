@@ -22,6 +22,8 @@ pub use runtime::{ParticlePlugin2D, ParticleRuntime2D, initialize_particle_simul
 pub use config_3d::ParticleSystem3D;
 pub use simulation_3d::{EmitterInput3D, EmitterSnapshot3D, InvalidParticleFixedStep3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSnapshot3D, ParticleStats3D, MAX_PARTICLES_PER_SESSION_3D, MAX_PARTICLES_PER_PREVIEW_3D};
 pub use runtime_3d::{ParticleRuntime3D, initialize_particle_simulation_3d, particle_fixed_update_3d, reset_particle_simulation_3d};
+pub use runtime::sync_particle_simulation_2d;
+pub use runtime_3d::sync_particle_simulation_3d;
 
 pub use config::{
     ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleLightMode2D, ParticleSeed, ParticleShape,

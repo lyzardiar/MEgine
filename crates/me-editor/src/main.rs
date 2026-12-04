@@ -36,11 +36,18 @@ mod controls_ctx;
 mod dock_host;
 mod font_importer;
 mod font_settings_ui;
+mod localization_actions;
+mod localization_settings_ui;
+mod localization_table_ui;
+mod localization_ui;
 mod font_watcher;
 mod headless_font_assets;
+mod headless_localization;
+mod localization_preview;
 mod inspector_font_ui;
 mod game_actions;
 mod game_input;
+pub mod input_actions_ops;
 mod game_nav_bridge;
 mod screen_reader;
 mod headless_screen_reader;
@@ -99,6 +106,7 @@ mod inspector_standard_controls;
 mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_panel;
+mod input_actions_panel;
 mod inspector_skinned_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
@@ -669,6 +677,10 @@ impl NativeEditorRunner {
 
 fn main() {
     let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = play_scene_switch::verify_additive::run_if_requested(&args_os) {
+        if let Err(error) = result { eprintln!("AdditiveSceneVerificationFailed: {error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = play_scene_switch::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("ProjectSceneListVerificationFailed: {error}"); std::process::exit(1); }
         return;
@@ -694,6 +706,10 @@ fn main() {
     if headless_script_hot_reload::run_if_requested(&args) { return; }
     if let Some(result) = headless_canvas_graphic_effects::run_if_requested(&args) {
         if let Err(error) = result { eprintln!("Canvas graphic effects capture failed: {error}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(result) = headless_localization::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("Localization verification: {error}"); std::process::exit(1); }
         return;
     }
     if let Some(result) = headless_font_assets::run_if_requested(&args) {
