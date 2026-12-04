@@ -262,6 +262,9 @@ fn draft_close_guard_and_runtime_reset_commands() {
     state.set_runtime(Some(&runtime), true);
     let tree = open_slot(&mut state, slot);
     assert!(tree.iter().all(|(_, node)| node.name != "Btn_InputSave" && node.name != "Btn_InputAddMap"));
+    for pressed in [true, false] {
+        assert!(physical(&mut state, InputEdge::Key { key: K::Z, pressed }, false, ModifierMask { ctrl: true, ..ModifierMask::NONE }));
+    }
     click(&tree, &mut state, "Btn_ResetSlot_1_0_1", None);
     assert_eq!(slot_value(&state, slot).trigger, InputTrigger::Key(K::P));
     let tree = render(&mut state, W);
