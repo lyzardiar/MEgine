@@ -262,7 +262,7 @@ impl EditorState {
         audio::importer::invalidate_preview(self, app);
         audio::lifecycle(app, Lifecycle::ExitPlay);
         me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
-        me_scene::scene_switch::stop_requests(&mut app.world);
+        me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);
         me_scene::scene_switch::clear(&mut app.world);
         self.flush_game_pointer(app);

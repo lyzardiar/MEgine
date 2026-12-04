@@ -238,8 +238,13 @@ fn reload_failure<'a>(receipt: &'a ScriptReloadReceipt, log: &ScriptLog) -> Opti
     }
 }
 
+/// The additive verifier consumes lifecycle diagnostics directly from ScriptHost.
+#[derive(me_ecs::Resource)]
+pub(crate) struct AdditiveProbeReadsScriptLogs;
+
 /// Call after session start and each tick, after staged callback writes have settled.
 pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
+    if app.world.contains_resource::<AdditiveProbeReadsScriptLogs>() { return; }
     state.script_ui.reload = if state.is_playing { me_script::script_reload_status(&app.world) } else { Vec::new() };
     let pending = std::mem::take(&mut state.script_ui.schema.get_mut().pending);
     for log in pending { push_log(state, log, false); }
