@@ -62,6 +62,10 @@ fn linked(state: &EditorState, app: &App, entity: Entity) -> bool {
 
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, key: &str, value: &impl Serialize) -> bool {
     if !linked(state, app, entity) { return false; }
+    if crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, key) {
+        state.status_message = "Nested placement is locked in the scene".into();
+        return true;
+    }
     let value = match PrefabFieldValue::new(value) {
         Ok(value) => value,
         Err(error) => { state.log("ERR", error.to_string()); return true; }
