@@ -38,3 +38,9 @@
 - `python -B -m py_compile scripts/ss03-replay.py` 退出 0。`cargo test -q -p me-ui-bridge --lib ss03_ --message-format=short` 在受管队列等待超过 4 分钟后主动中止，退出 1；未进入编译，未得到测试结果。复现直接运行上述命令。
 - 当前共享 `target/release/me-editor.exe` SHA-256 `7e0ee6fd3e806d531f0b51e12b3652312ee283711e8a9c7b73efcbacb46a4bb0`，Player 为 `7d3b68d4e39b96acaf6907e9132c54a9438743b1a0d969249a10bac99f196fd3`，均不同于旧基线指纹；旧 Editor 禁用态对应真值尚未修正或复跑。此前 `tmp/docs-artifacts/sprite-swap-legacy-disabled-bin/` 的六 ROI 零差异是旧 Player 结果，不能替代 Editor 回放通过。
 - 仍需补充 SS-02～05 的可执行五态、故障及恢复、重打包、遮罩／Alpha Hit、Camera／World 和 Inspector 事务样本及逐步独立引用／事件／RGBA 真值；SS-04 入口尚未合入，`python -B scripts/ss04_preflight.py` 在 `5ec302b` 退出 1，`inspector_entry_tracked: FAIL`。当前无冻结双端候选，不得标记完整验收通过。原始已有证据路径见前文；本轮未生成运行抓帧。
+
+## 五态源真值静态核对
+
+- `scripts/check-sprite-swap-source-truth.py` 独立固定 Button、Toggle Off、Toggle On 各五态的切片编号及源 RGBA，核对场景槽位、图集条目、导入矩形和每个切片的全部源像素。`python -B scripts/check-sprite-swap-source-truth.py` 退出 0，15 项通过。
+- 场景目标图使用作者颜色和圆角，源 RGBA 不是屏幕 ROI 真值。此检查不覆盖回放步、交互事件或渲染结果；五态逐步真值和 §7 的专项场景仍须完成，不能据此交付完整候选验收。
+- 重试 `cargo test -q -p me-ui-bridge --lib ss03_ --message-format=short` 时显示受管构建队列等待；会话中断后进程句柄已失效，未取得退出码或测试结果。不得记为通过。
