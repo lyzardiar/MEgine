@@ -7,10 +7,20 @@ use std::{ffi::OsString, path::Path};
 
 pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     let flag = args.iter().position(|arg| arg == "--verify-additive-scene")?;
-    Some((|| run(Path::new(args.get(flag + 1).ok_or("expected an output directory")?)))())
+    Some((|| run(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?)))())
 }
 
 fn run(output: &Path) -> Result {
+    let (mut host, project) = verify_additive::prepare_host("editor", output, || start(output))?;
+    let result = verify_additive::run(&mut host, "editor", &project, output);
+    if host.state.is_playing { host.state.exit_play_mode(&mut host.app); }
+    std::fs::write(output.join("editor-additive-rollback.json"), serde_json::to_vec_pretty(&host.rollback)?)?;
+    result?;
+    println!("Editor additive scene checks passed");
+    Ok(())
+}
+
+fn start(output: &Path) -> Result<(EditorHost, me_project::Project)> {
     let project = verify_additive::prepare(output)?;
     let scene = project.scene(None, me_project::Role::Editor, true)?;
     let mut app = crate::build_editor_app(true);
@@ -23,19 +33,13 @@ fn run(output: &Path) -> Result {
     state.select_entity(Some(selected), &app);
     let edit_before = edit_state(&mut app, &state)?;
     check(state.scene_dirty, "expected an unsaved edit before Play")?;
+    let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
     app.world.insert_resource(crate::script_ui::AdditiveProbeReadsScriptLogs);
     state.enter_play_mode(&mut app);
     check(state.is_playing, "Editor did not enter Play")?;
     app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
-    let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
     let compositor = EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
-    let mut host = EditorHost { app, state, compositor, edit_before, rollback: None };
-    let result = verify_additive::run(&mut host, "editor", &project, output);
-    if host.state.is_playing { host.state.exit_play_mode(&mut host.app); }
-    std::fs::write(output.join("editor-additive-rollback.json"), serde_json::to_vec_pretty(&host.rollback)?)?;
-    result?;
-    println!("Editor additive scene checks passed");
-    Ok(())
+    Ok((EditorHost { app, state, compositor, edit_before, rollback: None }, project))
 }
 
 struct EditorHost {

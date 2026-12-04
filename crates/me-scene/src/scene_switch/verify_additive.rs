@@ -12,6 +12,15 @@ mod tests;
 
 pub use fixture::{MAIN, prepare};
 
+/// Save a report for startup errors before the first frame can be observed.
+pub fn prepare_host<T>(role: &str, output: &Path, start: impl FnOnce() -> Result<T>) -> Result<T> {
+    let result = start();
+    if let Err(error) = &result {
+        write_report(role, output, false, &[observe::setup_failure(error.as_ref())])?;
+    }
+    result
+}
+
 /// Adapter for the real Editor or Player frame boundary and renderer.
 pub trait Host {
     fn app(&mut self) -> &mut App;
@@ -30,14 +39,19 @@ pub trait Host {
 
 /// Run on a started host, and write the completed steps even if a check fails.
 pub fn run(host: &mut impl Host, role: &str, project: &Project, output: &Path) -> Result<()> {
-    fs::create_dir_all(output)?;
     let mut report = observe::Report::new(host);
     let result = flow::run(&mut report, role, project);
     if let Err(error) = &result {
         report.record_setup_failure(error.as_ref());
     }
-    fs::write(output.join("verification.json"), serde_json::to_vec_pretty(&json!({
-        "schemaVersion": 1, "host": role, "passed": result.is_ok(), "steps": report.steps,
-    }))?)?;
+    write_report(role, output, result.is_ok(), &report.steps)?;
     result
+}
+
+fn write_report(role: &str, output: &Path, passed: bool, steps: &[Value]) -> Result<()> {
+    fs::create_dir_all(output)?;
+    fs::write(output.join("verification.json"), serde_json::to_vec_pretty(&json!({
+        "schemaVersion": 1, "host": role, "passed": passed, "steps": steps,
+    }))?)?;
+    Ok(())
 }

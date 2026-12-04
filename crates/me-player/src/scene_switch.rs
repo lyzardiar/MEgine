@@ -81,17 +81,15 @@ pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World,
         me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)
             .map_err(|errors| format!("SpriteSkin2D preflight failed: {errors:?}"))?;
         preflight(world, project)
-    }, |world, kind| {
-        if kind == SceneChangeKind::Single {
+    }, |world, _, project, replacement| {
+        if let Some(scene) = replacement {
             world.resource_mut::<CanvasRuntime>().reset_interaction();
-            crate::audio_session::release_scene(world);
+            if let Err(error) = crate::audio_session::reset_for_scene(world, project, scene.audio_startup_snapshot) { tracing::error!(%error, "could not reset Player scene mixer"); }
         }
     }, |world, project, kind| {
         if kind == SceneChangeKind::Single {
             world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
-            crate::audio_session::begin_world(world, project, None);
-        } else {
-            crate::audio_session::sync_world(world, project, None);
         }
+        crate::audio_session::sync_world(world, project, None);
     })
 }

@@ -157,13 +157,63 @@ export type ScriptTriggerEvent3D = Readonly<{
   other: EntityId;
 }>;
 
+export type ScriptAudioCurve = "linear" | "smoothstep" | "equalpower";
+
+/** QuickJS mixer API. Getters read committed state. Writes commit in call order after a successful callback. */
+export interface ScriptAudioApi {
+  getGroupVolume(group: string): number | null;
+  isGroupMuted(group: string): boolean | null;
+  /** Volume is in [0, 2]. The default fade is 0.005 seconds. */
+  setGroupVolume(group: string, volume: number, fadeSeconds?: number): boolean;
+  /** The default fade is 0.005 seconds. */
+  setGroupMuted(group: string, muted: boolean, fadeSeconds?: number): boolean;
+  getActiveSnapshot(): string;
+  getActiveSnapshotId(): string;
+  isSnapshotTransitioning(): boolean;
+  /** Defaults to an immediate, linear transition. */
+  transitionToSnapshot(snapshot: string, durationSeconds?: number, curve?: ScriptAudioCurve): boolean;
+  /** Returns the explicitly bound stable group ID. The omitted target is the callback entity. */
+  getSourceOutputGroup(target?: EntityId | null): string | null;
+  /** A null group clears the explicit route. The one-argument form targets the callback entity. */
+  setSourceOutputGroup(group: string | null): boolean;
+  setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
+}
+
 export interface ActiveRuntimeScene {
   readonly name: string;
   readonly path: string;
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export type ScriptActionSlot = 0 | 1;
+export type ScriptRebindPolicy = "Reject" | "Swap" | "UnbindExisting";
+export interface ScriptRebindState {
+  readonly status: "Idle" | "Listening" | "Completed" | "Canceled" | "Conflict";
+  readonly actionId?: string;
+  readonly slot?: ScriptActionSlot;
+  readonly candidateLabel?: string;
+  readonly conflictingAction?: string;
+  readonly reason?: string;
+}
+export interface ScriptActionInput {
+  isActionPressed(actionId: string): boolean;
+  wasActionJustPressed(actionId: string): boolean;
+  wasActionJustReleased(actionId: string): boolean;
+  wasActionJustCanceled(actionId: string): boolean;
+  isActionMapEnabled(mapName: string): boolean;
+  getActionBindingLabel(actionId: string, slot: ScriptActionSlot): string | null;
+  getRebindState(): ScriptRebindState;
+  setActionMapEnabled(mapName: string, enabled: boolean): void;
+  startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
+  cancelInteractiveRebind(): void;
+  bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
+  resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
+  saveInputOverrides(): void;
+}
 export interface ScriptHostApi {
+  /** Action mapping for the QuickJS runtime. */
+  readonly input: ScriptActionInput;
+  readonly audio: ScriptAudioApi;
   readonly scene: {
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;

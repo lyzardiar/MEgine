@@ -26,7 +26,10 @@ fn advance(world: &mut World, request: SceneSwitchTarget, expected_count: usize,
     apply_pending_with(world, |scratch, _, _, kind| {
         assert_eq!(target_entities(scratch).len(), expected_count, "{kind:?}");
         if fail { Err("injected presentation failure".into()) } else { Ok(()) }
-    }, |_, _| seen.set(seen.get() + 1), |world, _, kind| {
+    }, |_, kind, _, replacement| {
+        assert_eq!(replacement.is_some(), kind == SceneChangeKind::Single);
+        seen.set(seen.get() + 1);
+    }, |world, _, kind| {
         assert_eq!(target_entities(world).len(), expected_count, "{kind:?}");
         seen.set(seen.get() + 1);
     })

@@ -101,11 +101,11 @@ pub fn preflight_particle_textures(world: &mut World, renderer: &mut me_render::
 pub fn apply_pending(
     world: &mut World,
     preflight: impl FnOnce(&mut World, &Path, &Path) -> Result<(), String>,
-    teardown: impl FnOnce(&mut World),
+    teardown: impl FnOnce(&mut World, &Path, &SceneAsset),
     ready: impl FnOnce(&mut World, &Path),
 ) -> bool {
     apply_pending_with(world, |scratch, project, scene, _| preflight(scratch, project, scene),
-        |world, kind| { if kind == SceneChangeKind::Single { teardown(world); } },
+        |world, _, project, replacement| { if let Some(scene) = replacement { teardown(world, project, scene); } },
         |world, project, kind| { if kind == SceneChangeKind::Single { ready(world, project); } }).is_some()
 }
 
@@ -194,7 +194,7 @@ fn prepare_change(
 pub fn apply_pending_with(
     world: &mut World,
     preflight: impl FnOnce(&mut World, &Path, &Path, SceneChangeKind) -> Result<(), String>,
-    teardown: impl FnOnce(&mut World, SceneChangeKind),
+    teardown: impl FnOnce(&mut World, SceneChangeKind, &Path, Option<&SceneAsset>),
     ready: impl FnOnce(&mut World, &Path, SceneChangeKind),
 ) -> Option<SceneChangeKind> {
     let request = world.get_resource_mut::<SceneSwitchQueue>()?.take_request()?;
@@ -213,12 +213,12 @@ pub fn apply_pending_with(
         Change::Single { scene, animations, scripts, active } => {
             remove_additive_for_teardown(world);
             me_script::end_play_session(world);
-            teardown(world, SceneChangeKind::Single);
+            teardown(world, SceneChangeKind::Single, &project, Some(scene.asset()));
             replace_scene(world, scene, animations, scripts, active, &project, asset_revision);
             (SceneChangeKind::Single, None)
         }
         Change::Load { scene, animations, entry, active } => {
-            teardown(world, SceneChangeKind::AdditiveLoad);
+            teardown(world, SceneChangeKind::AdditiveLoad, &project, None);
             let generation = instances::next_generation(world);
             let entities = scene.append(world, generation);
             world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").additive = Some(AdditiveScene { entry, generation });
@@ -232,7 +232,7 @@ pub fn apply_pending_with(
         }
         Change::Unload { entities } => {
             me_script::destroy_scene_entities(world, &entities);
-            teardown(world, SceneChangeKind::AdditiveUnload);
+            teardown(world, SceneChangeKind::AdditiveUnload, &project, None);
             finish_unload(world, &entities);
             (SceneChangeKind::AdditiveUnload, None)
         }

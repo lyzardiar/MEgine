@@ -102,7 +102,7 @@ pub(crate) fn frame_boundary(world: &mut World) {
 }
 
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
-    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, kind| {
+    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, kind, _, _| {
         if kind == SceneChangeKind::Single { world.resource_mut::<CanvasRuntime>().reset_interaction(); }
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
     }, |world, _, kind| {

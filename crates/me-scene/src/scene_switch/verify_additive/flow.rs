@@ -9,6 +9,7 @@ const INIT: &[&str] = &["awake:Outpost", "enable:Outpost", "start:Outpost", "fir
 const LOAD: &[&str] = &["awake:Additive", "enable:Additive", "start:Additive", "firstTick:Additive"];
 const UNLOAD: &[&str] = &["disable:Additive", "destroy:Additive", "reentry:false,false,false"];
 const DESTROY_MAIN: &[&str] = &["disable:Outpost", "destroy:Outpost"];
+type RetiredEntities = BTreeSet<(String, u64)>;
 
 pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Project) -> Result<()> {
     check(role.eq_ignore_ascii_case("editor") || role.eq_ignore_ascii_case("player"), "expected Editor or Player verification host")?;
@@ -33,8 +34,8 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
     let mut retired = unload(report, "A2", "unload-and-reentry", &main_residency)?;
     request(report, "A2", "unload-empty-slot", "probeUnload", None)?;
     for (load_step, unload_step) in [("reload-by-path", "unload-again"), ("load-third-cycle", "unload-third-cycle")] {
-        load(report, "A2", load_step, "probeLoadPath", Some(&retired))?;
-        retired.extend(unload(report, "A2", unload_step, &main_residency)?);
+        load(report, "A3", load_step, "probeLoadPath", Some(&retired))?;
+        retired.extend(unload(report, "A3", unload_step, &main_residency)?);
     }
 
     for (step, callback, code, target) in [
@@ -42,19 +43,19 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
         ("missing-dependency", "probeMissingDependency", CORRUPT, "MissingDependency.mscene.ron"),
         ("corrupt-asset", "probeCorruptAsset", CORRUPT, "CorruptAsset.mscene.ron"),
     ] {
-        report.step("A3", step, |host| advance(host, callback, false), |before, after, events| {
+        report.step("A4", step, |host| advance(host, callback, false), |before, after, events| {
             preserved(before, after, events, Some(code))?;
             check(after.runtime_error.as_ref().and_then(|error| error["path"].as_str()).is_some_and(|path| path.ends_with(target)),
                 &format!("preflight diagnostic did not identify {target}"))
         })?;
     }
     injected_failure(report, "host-load-preflight-failure", "probeLoadIndex")?;
-    load(report, "A3", "load-for-unload-preflight", "probeLoadIndex", Some(&retired))?;
+    load(report, "A4", "load-for-unload-preflight", "probeLoadIndex", Some(&retired))?;
     injected_failure(report, "host-unload-preflight-failure", "probeUnload")?;
-    retired.extend(unload(report, "A3", "unload-after-rejected-preflight", &main_residency)?);
+    retired.extend(unload(report, "A4", "unload-after-rejected-preflight", &main_residency)?);
 
-    load(report, "A4", "load-for-callback-rollback", "probeLoadIndex", Some(&retired))?;
-    report.step("A4", "throwing-callback", |host| {
+    load(report, "A5", "load-for-callback-rollback", "probeLoadIndex", Some(&retired))?;
+    report.step("A5", "throwing-callback", |host| {
         let world = &mut host.app().world;
         let entity = active_probe(world)?;
         let error = invoke(world, entity, "probeThrow").err().ok_or("throwing callback returned success")?;
@@ -67,7 +68,7 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
             "expected one script exception and no scene transaction error")?;
         trace_messages(events, &[])
     })?;
-    report.step("A4", "increment-preserved-main", click, |before, after, events| {
+    report.step("A5", "increment-preserved-main", click, |before, after, events| {
         let mut expected = previous(before)?.clone();
         expected.main_script_count = Some(2.0);
         expected.unchanged(after)?;
@@ -128,7 +129,7 @@ fn request<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback
 }
 
 fn injected_failure<H: Host>(report: &mut Report<'_, H>, step: &str, callback: &str) -> Result<()> {
-    report.step("A3", step, |host| advance(host, callback, true), |before, after, events| {
+    report.step("A4", step, |host| advance(host, callback, true), |before, after, events| {
         preserved(before, after, events, Some(CORRUPT))?;
         check(after.runtime_error.as_ref().and_then(|error| error["message"].as_str())
             .is_some_and(|message| message.to_ascii_lowercase().contains("injected")), "expected the host's injected preflight diagnostic")
@@ -153,21 +154,25 @@ fn layout(state: &State, names: &[&str]) -> Result<()> {
     check(fixture_count == SCENE_ENTITIES * names.len(), "unexpected fixture entity count")?;
     let record_ids: BTreeSet<_> = state.entities.values().filter_map(|entity| entity.record_id).collect();
     check(record_ids.len() == state.entities.len(), "runtime record IDs collide")?;
+    let mut generations = BTreeSet::new();
     for name in names {
         let root = state.entities.get(*name).ok_or("missing probe root")?;
+        let generation = root.instance_generation.ok_or("probe root has no scene instance")?;
+        check(generations.insert(generation) && root.local_id == Some(PROBE_ID), "scene roots must have distinct generations and the same authored ID")?;
         if *name != "Additive" { check(root.record_id == Some(PROBE_ID), "main probe lost its local record ID")?; }
         let child = state.entities.get(&format!("{name} Child")).ok_or("missing probe child")?;
+        check(child.local_id == Some(CHILD_ID), "probe child lost its authored ID")?;
         if *name != "Additive" { check(child.record_id == Some(CHILD_ID), "main child lost its local record ID")?; }
         for suffix in ["Child", "Texture 103", "Texture 104"] {
             let member = state.entities.get(&format!("{name} {suffix}")).ok_or("missing internal reference target")?;
-            check(member.parent_handle.as_ref() == Some(&root.handle), "internal parent reference crossed scene ownership")?;
+            check(member.instance_generation == Some(generation) && member.parent_handle.as_ref() == Some(&root.handle), "internal parent reference crossed scene ownership")?;
         }
-        check(state.entities.contains_key(&format!("{name} Camera")), "missing scene camera")?;
+        check(state.entities.get(&format!("{name} Camera")).is_some_and(|camera| camera.instance_generation == Some(generation)), "missing camera for scene instance")?;
     }
     Ok(())
 }
 
-fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &str, retired: Option<&BTreeSet<String>>) -> Result<()> {
+fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &str, retired: Option<&RetiredEntities>) -> Result<()> {
     report.step(case, step, |host| advance(host, callback, false), |before, after, events| {
         let before = previous(before)?;
         check(after.has_paths(MAIN, Some(ADDITIVE)) && after.additive["name"] == "Additive" && after.additive["buildIndex"] == 1
@@ -177,13 +182,15 @@ fn load<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, callback: &
             && before.entities.iter().all(|(name, entity)| after.entities.get(name) == Some(entity)), "additive load replaced a main entity or reset its script")?;
         check(after.residency.len() == 3 && before.residency.is_subset(&after.residency), "additive load did not add exactly one exclusive texture")?;
         if let Some(retired) = retired {
-            check(after.entities.values().all(|entity| !retired.contains(&entity.handle)), "additive reload revived a retired entity handle")?;
+            check(after.entities.values().all(|entity| retired.iter().all(|(handle, generation)| {
+                entity.handle != *handle && entity.instance_generation != Some(*generation)
+            })), "additive reload reused a retired handle or scene generation")?;
         }
         trace(events, LOAD)
     })
 }
 
-fn unload<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, main_residency: &BTreeSet<Slot>) -> Result<BTreeSet<String>> {
+fn unload<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, main_residency: &BTreeSet<Slot>) -> Result<RetiredEntities> {
     let mut retired = BTreeSet::new();
     report.step(case, step, |host| {
         advance(host, "probeUnload", false)?;
@@ -195,7 +202,11 @@ fn unload<H: Host>(report: &mut Report<'_, H>, case: &str, step: &str, main_resi
         check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count && after.main_script_count == before.main_script_count
             && after.entities.iter().all(|(name, entity)| before.entities.get(name) == Some(entity)), "unload changed a main entity or reset its script")?;
         check(&after.residency == main_residency, "unload did not retain both main textures and release the exclusive additive texture")?;
-        retired.extend(before.entities.iter().filter(|(name, _)| !after.entities.contains_key(*name)).map(|(_, entity)| entity.handle.clone()));
+        for (name, entity) in &before.entities {
+            if !after.entities.contains_key(name) {
+                retired.insert((entity.handle.clone(), entity.instance_generation.ok_or("unloaded entity has no scene generation")?));
+            }
+        }
         trace(events, UNLOAD)
     })?;
     Ok(retired)

@@ -1,0 +1,210 @@
+use crate::ScriptActionState;
+use me_ecs::World;
+use me_platform::{
+    KeyCode, MouseButton,
+    action_eval::ActionEvaluator,
+    action_model::{BindingError, ConflictPolicy, InputBinding, InputTrigger, ModifierMask},
+    action_rebind::RebindStatus,
+};
+use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Value, object::Property};
+use serde::{Deserialize, de::value::{Error, StrDeserializer}};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct ActionTransaction {
+    // A callback shares the live snapshot until its first mutation. Dropping
+    // the private evaluator also drops any staged edges and listener changes.
+    evaluator: Option<Arc<ActionEvaluator>>,
+    changed: bool,
+    save_requested: bool,
+}
+
+impl ActionTransaction {
+    pub(super) fn capture(&mut self, state: &ScriptActionState) { self.evaluator = Some(state.snapshot()); }
+
+    pub(super) fn commit(self, world: &mut World) {
+        if (self.changed || self.save_requested) && let Some(mut state) = world.get_resource_mut::<ScriptActionState>() {
+            state.commit(self.evaluator.filter(|_| self.changed), self.save_requested);
+        }
+    }
+
+    fn update(&mut self, ctx: &Ctx<'_>, f: impl FnOnce(&mut ActionEvaluator) -> Result<(), BindingError>) -> rquickjs::Result<bool> {
+        let evaluator = self.evaluator.as_mut().ok_or_else(|| Exception::throw_range(ctx, "input actions are unavailable"))?;
+        match f(Arc::make_mut(evaluator)) {
+            Ok(()) => { self.changed = true; Ok(true) }
+            Err(BindingError::SameMapExactConflict { .. }) => Ok(false),
+            Err(error) => Err(Exception::throw_range(ctx, &error.to_string())),
+        }
+    }
+}
+
+pub(super) fn is_write(op: &str) -> bool {
+    matches!(op, "input.setActionMapEnabled" | "input.startInteractiveRebind" | "input.cancelInteractiveRebind" | "input.bindAction" | "input.resetActionBindings" | "input.saveInputOverrides")
+}
+
+pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, op: &str, args: Array<'js>) -> rquickjs::Result<Value<'js>> {
+    let transaction = &mut invocation.actions;
+    let evaluator = transaction.evaluator.as_deref();
+    match op {
+        "isActionPressed" | "wasActionJustPressed" | "wasActionJustReleased" | "wasActionJustCanceled" => {
+            let id = string(ctx, &args, 0)?;
+            let state = evaluator.and_then(|evaluator| evaluator.state(&id)).unwrap_or_default();
+            return match op {
+                "isActionPressed" => state.is_pressed,
+                "wasActionJustPressed" => state.just_pressed,
+                "wasActionJustReleased" => state.just_released,
+                _ => state.just_canceled,
+            }.into_js(ctx);
+        }
+        "isActionMapEnabled" => {
+            let map = string(ctx, &args, 0)?;
+            return evaluator.is_some_and(|evaluator| evaluator.is_action_map_enabled(&map)).into_js(ctx);
+        }
+        "getActionBindingLabel" => {
+            let id = string(ctx, &args, 0)?;
+            let slot = slot(ctx, &args, 1)?;
+            return match evaluator.and_then(|evaluator| evaluator.effective_binding(&id, slot)) {
+                Some(binding) => binding.label().into_js(ctx),
+                None => Ok(Value::new_null(ctx.clone())),
+            };
+        }
+        "getRebindState" => return rebind_state(ctx, evaluator.map_or(&RebindStatus::Idle, ActionEvaluator::rebind_status)),
+        "setActionMapEnabled" => {
+            let map = string(ctx, &args, 0)?;
+            let enabled = argument(ctx, &args, 1)?.as_bool().ok_or_else(|| Exception::throw_type(ctx, "expected a boolean enabled flag"))?;
+            transaction.update(ctx, |evaluator| evaluator.set_action_map_enabled(&map, enabled))?;
+        }
+        "startInteractiveRebind" => {
+            let id = string(ctx, &args, 0)?;
+            let slot = slot(ctx, &args, 1)?;
+            let policy = policy(ctx, &args, 2)?;
+            transaction.update(ctx, |evaluator| evaluator.start_interactive_rebind(&id, slot, policy, None))?;
+        }
+        "cancelInteractiveRebind" => {
+            if matches!(evaluator.map(ActionEvaluator::rebind_status), Some(RebindStatus::Listening { .. })) {
+                transaction.update(ctx, |evaluator| { evaluator.cancel_interactive_rebind(); Ok(()) })?;
+            }
+        }
+        "bindAction" => {
+            let id = string(ctx, &args, 0)?;
+            let slot = slot(ctx, &args, 1)?;
+            let spec = string(ctx, &args, 2)?;
+            let binding = parse_binding(&spec).ok_or_else(|| Exception::throw_range(ctx, "invalid input binding spec"))?;
+            let policy = policy(ctx, &args, 3)?;
+            return transaction.update(ctx, |evaluator| evaluator.bind_action(&id, slot, binding, policy))?.into_js(ctx);
+        }
+        "resetActionBindings" => {
+            let id = argument(ctx, &args, 0)?;
+            let slot_value = argument(ctx, &args, 1)?;
+            if id.is_undefined() {
+                if !slot_value.is_undefined() { return Err(Exception::throw_type(ctx, "a binding slot requires an action ID")); }
+                if evaluator.is_some() { transaction.update(ctx, |evaluator| evaluator.reset_all_bindings(None))?; }
+            } else {
+                let id = required_string(ctx, id)?;
+                if slot_value.is_undefined() {
+                    transaction.update(ctx, |evaluator| evaluator.reset_action_bindings(&id))?;
+                } else {
+                    let slot = checked_slot(ctx, slot_value)?;
+                    transaction.update(ctx, |evaluator| evaluator.reset_binding_slot(&id, slot))?;
+                }
+            }
+        }
+        "saveInputOverrides" => transaction.save_requested = evaluator.is_some(),
+        _ => return Err(Exception::throw_type(ctx, "unknown input action operation")),
+    }
+    Ok(Value::new_undefined(ctx.clone()))
+}
+
+fn argument<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<Value<'js>> {
+    if i < args.len() { args.get(i) } else { Ok(Value::new_undefined(ctx.clone())) }
+}
+
+fn required_string(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<String> {
+    value.as_string().ok_or_else(|| Exception::throw_type(ctx, "expected a string"))?.to_string()
+}
+
+fn string<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<String> {
+    required_string(ctx, argument(ctx, args, i)?)
+}
+
+fn slot<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<usize> {
+    checked_slot(ctx, argument(ctx, args, i)?)
+}
+
+fn checked_slot(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<usize> {
+    match value.as_number() {
+        Some(0.0) => Ok(0),
+        Some(1.0) => Ok(1),
+        Some(_) => Err(Exception::throw_range(ctx, "binding slot must be 0 or 1")),
+        None => Err(Exception::throw_type(ctx, "binding slot must be a number")),
+    }
+}
+
+fn policy<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<ConflictPolicy> {
+    let value = argument(ctx, args, i)?;
+    if value.is_undefined() { return Ok(ConflictPolicy::Reject); }
+    match required_string(ctx, value)?.as_str() {
+        "Reject" => Ok(ConflictPolicy::Reject),
+        "Swap" => Ok(ConflictPolicy::Swap),
+        "UnbindExisting" => Ok(ConflictPolicy::UnbindExisting),
+        _ => Err(Exception::throw_range(ctx, "invalid rebind conflict policy")),
+    }
+}
+
+fn parse_binding(spec: &str) -> Option<InputBinding> {
+    let mut parts = spec.rsplit('+').map(str::trim);
+    let name = parts.next()?;
+    let trigger = if name == "Unbound" {
+        InputTrigger::Unbound
+    } else if let Some(button) = name.strip_prefix("Mouse") {
+        InputTrigger::Mouse(MouseButton::deserialize(StrDeserializer::<Error>::new(button)).ok()?)
+    } else {
+        let key = name.strip_prefix("Key").filter(|key| key.len() == 1).unwrap_or(name);
+        InputTrigger::Key(KeyCode::deserialize(StrDeserializer::<Error>::new(key)).ok()?)
+    };
+    let mut modifiers = ModifierMask::NONE;
+    for part in parts {
+        let flag = match part {
+            "Ctrl" | "Control" => &mut modifiers.ctrl,
+            "Shift" => &mut modifiers.shift,
+            "Alt" => &mut modifiers.alt,
+            _ => return None,
+        };
+        if std::mem::replace(flag, true) { return None; }
+    }
+    if trigger == InputTrigger::Unbound && modifiers != ModifierMask::NONE { return None; }
+    Some(InputBinding { trigger, modifiers }.normalized())
+}
+
+fn rebind_state<'js>(ctx: &Ctx<'js>, status: &RebindStatus) -> rquickjs::Result<Value<'js>> {
+    let state = Object::new(ctx.clone())?;
+    let name = match status {
+        RebindStatus::Idle => "Idle",
+        RebindStatus::Listening { action_id, slot, .. } => {
+            state.prop("actionId", Property::from(action_id.as_str()).enumerable())?;
+            state.prop("slot", Property::from(*slot).enumerable())?;
+            "Listening"
+        }
+        RebindStatus::Completed { action_id, slot, binding } => {
+            state.prop("actionId", Property::from(action_id.as_str()).enumerable())?;
+            state.prop("slot", Property::from(*slot).enumerable())?;
+            state.prop("candidateLabel", Property::from(binding.label()).enumerable())?;
+            "Completed"
+        }
+        RebindStatus::Canceled { reason } => {
+            state.prop("reason", Property::from(format!("{reason:?}")).enumerable())?;
+            "Canceled"
+        }
+        RebindStatus::RejectedConflict { candidate, conflicting_action, .. } => {
+            state.prop("candidateLabel", Property::from(candidate.label()).enumerable())?;
+            state.prop("conflictingAction", Property::from(conflicting_action.as_str()).enumerable())?;
+            "Conflict"
+        }
+        RebindStatus::Failed { error } => {
+            state.prop("reason", Property::from(error.to_string()).enumerable())?;
+            "Canceled"
+        }
+    };
+    state.prop("status", Property::from(name).enumerable())?;
+    Ok(state.into_value())
+}

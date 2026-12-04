@@ -100,8 +100,9 @@ struct Producer {
 }
 
 impl Producer {
-    fn pump(&mut self, prewarm: bool) {
-        if self.decoder.is_none() || (!prewarm && self.shared.state() != PlaybackState::Playing)
+    fn pump(&mut self, prewarm: bool, session_step: bool) {
+        let stepping = session_step && self.shared.session_suspended.load(Acquire);
+        if self.decoder.is_none() || (!prewarm && !stepping && self.shared.state() != PlaybackState::Playing)
             || STREAM_RING_CAPACITY_FRAMES - self.ring.available() < STREAM_CHUNK_FRAMES { return; }
         let window = if prewarm { STREAM_CHUNK_FRAMES.min(self.total as usize) } else { STREAM_CHUNK_FRAMES };
         let count = if self.loop_start.is_some() { window } else { window.min((self.end - self.cursor) as usize) };
@@ -209,7 +210,7 @@ impl StreamPool {
             cursor, end: region.map_or(file.header.total_frames, |r| r[1]), total: file.header.total_frames, loop_start: region.map(|r| r[0]),
             seam: None, previous: None, tiny_loop: None, clip_id: file.header.guid.to_string(), error: None,
         };
-        producer.pump(true);
+        producer.pump(true, false);
         if let Some(error) = producer.error.take() { return Err(error); }
         let slot = Arc::new(Mutex::new(producer));
         self.slots.lock().unwrap()[index] = Some(slot.clone());
@@ -230,9 +231,13 @@ impl StreamPool {
 
     pub fn ring_bytes(&self) -> usize { self.rings.iter().flatten().count() * RING_BYTES }
 
-    pub fn pump(&self) {
+    pub fn pump(&self) { self.pump_slots(false); }
+
+    pub fn pump_for_session_step(&self) { self.pump_slots(true); }
+
+    fn pump_slots(&self, session_step: bool) {
         let slots = self.slots.lock().unwrap().clone();
-        for slot in slots.into_iter().flatten() { slot.lock().unwrap().pump(false); }
+        for slot in slots.into_iter().flatten() { slot.lock().unwrap().pump(false, session_step); }
     }
 
     pub fn start_worker(&mut self) -> std::io::Result<()> {
@@ -243,7 +248,7 @@ impl StreamPool {
         let thread = thread::Builder::new().name("me-audio-stream".into()).spawn(move || {
             while !stop_thread.load(Acquire) {
                 let snapshot = slots.lock().unwrap().clone();
-                for slot in snapshot.into_iter().flatten() { slot.lock().unwrap().pump(false); }
+                for slot in snapshot.into_iter().flatten() { slot.lock().unwrap().pump(false, false); }
                 thread::park_timeout(Duration::from_millis(2));
             }
         })?;

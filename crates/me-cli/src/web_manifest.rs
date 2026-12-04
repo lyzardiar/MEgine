@@ -192,12 +192,13 @@ impl ScenePlan {
         let required_bytes = files.values().filter(|entry| entry.required).map(|entry| entry.bytes).sum::<u64>();
         let total_bytes = files.values().map(|entry| entry.bytes).sum::<u64>();
         let startup_build_index = self.scenes.iter().find(|scene| scene.path == self.startup).and_then(|scene| scene.build_index);
+        let input_actions_hash = files.get(me_platform::action_model::INPUT_ACTIONS_PATH).map(|entry| entry.blake3.clone());
         let index = serde_json::json!({
             "schema_version": 1, "project_name": self.project.name, "engine_version": ENGINE_VERSION, "build_id": build_id,
             "target": "web-wasm", "graphics_api": "webgpu", "startup_scene": slash(&required_scene), "startup_build_index": startup_build_index,
             "script_entry": Some(self.project.script_entry.as_str()).filter(|entry| !entry.is_empty()),
             "total_bytes": total_bytes, "required_bytes": required_bytes, "scenes": scenes, "files": files.into_values().collect::<Vec<_>>(),
-            "font_payload": fonts.payload_hashes(), "sprite_payload": sprite_payload,
+            "font_payload": fonts.payload_hashes(), "sprite_payload": sprite_payload, "input_actions_hash": input_actions_hash,
         });
         let path = stage.join("mengine-web-manifest.json");
         fs::write(&path, serde_json::to_vec_pretty(&index).map_err(WebBuildError::io)?).map_err(WebBuildError::io)?;

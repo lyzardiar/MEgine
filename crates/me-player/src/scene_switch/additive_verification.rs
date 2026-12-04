@@ -12,14 +12,16 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<VerificationResult> 
     let flag = args.iter().position(|arg| arg == "--verify-additive-scene")?;
     Some((|| {
         let output = Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?);
-        me_base::init_telemetry(false);
-        let project = if let Some(flag) = args.iter().position(|arg| arg == "--project") {
-            Project::open(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected a verification project directory")?))?
-        } else {
-            verify_additive::prepare(output)?
-        };
-        let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
-        let mut host = PlayerSession::start(&project.root, output, &gpu, SIZE)?;
+        let (mut host, project) = verify_additive::prepare_host("player", output, || {
+            me_base::init_telemetry(false);
+            let project = if let Some(flag) = args.iter().position(|arg| arg == "--project") {
+                Project::open(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected a verification project directory")?))?
+            } else {
+                verify_additive::prepare(output)?
+            };
+            let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
+            Ok((PlayerSession::start(&project.root, output, &gpu, SIZE)?, project))
+        })?;
         verify_additive::run(&mut host, "player", &project, output)
     })())
 }
@@ -41,7 +43,7 @@ impl PlayerSession {
         ])?.ok_or("missing Player verification options")?;
         let mut reporter = StartupReporter::new(None, Role::Player, project, None).map_err(|error| error.to_string())?;
         let PlayerStartup { mut app, project, legacy, script_entry, .. } =
-            crate::prepare_player_startup(&options, &mut reporter).map_err(|error| error.to_string())?;
+            crate::prepare_player_startup(&options, &mut reporter, None).map_err(|error| error.to_string())?;
         let (canvas, presentation) = match headless_capture::begin_offscreen_session(&mut app, &project, legacy.as_deref(), script_entry, &options, gpu) {
             Ok(session) => session,
             Err(error) => { crate::end_player_session(&mut app); return Err(error); }

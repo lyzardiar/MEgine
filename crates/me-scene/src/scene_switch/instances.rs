@@ -64,6 +64,8 @@ impl PreparedScene {
         Ok(Self { scene, tiles, ids, last_record_id })
     }
 
+    pub(super) fn asset(&self) -> &SceneAsset { &self.scene }
+
     pub(super) fn spawn(&self, world: &mut World) -> HashMap<u64, Entity> {
         me_physics::set_physics_settings_2d(world, self.scene.physics_2d);
         me_physics::set_physics_settings_3d(world, self.scene.physics_3d);

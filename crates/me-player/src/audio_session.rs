@@ -5,6 +5,7 @@ use me_asset::{AssetError, AssetMeta, AudioAssetIndex, CookCache, CookedAudioCli
 use me_audio::{AudioClipRef, AudioEngine, AudioFileClip, AudioListener, AudioSource};
 use me_base::AssetGuid;
 use me_ecs::{Entity, Resource, World, bevy_ecs};
+use me_project::audio_mixer::MixerSnapshotId;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 #[derive(Default, Resource)]
@@ -13,17 +14,30 @@ struct MountedAudio {
     hosts: Vec<Entity>,
 }
 
+#[derive(Resource)]
+struct ProjectMixerLoaded;
+
 pub(crate) fn engine(world: &World) -> &AudioEngine { world.non_send::<AudioEngine>() }
 
 pub(crate) fn engine_mut(world: &mut World) -> &mut AudioEngine { world.non_send_mut::<AudioEngine>().into_inner() }
 
-pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) {
-    begin_world(&mut app.world, project, copy_to);
+fn load_project_mixer(world: &mut World, project: &Path) -> Result<(), String> {
+    if !world.contains_resource::<ProjectMixerLoaded>() {
+        engine_mut(world).load_project_mixer(project).map_err(|error| error.to_string())?;
+        world.insert_resource(ProjectMixerLoaded);
+    }
+    Ok(())
 }
 
-pub(crate) fn begin_world(world: &mut World, project: &Path, copy_to: Option<&Path>) {
-    sync_world(world, project, copy_to);
+pub(crate) fn begin(app: &mut App, project: &Path, copy_to: Option<&Path>) -> Result<(), String> {
+    let world = &mut app.world;
+    load_project_mixer(world, project)?;
     me_audio::begin_play_session(world);
+    if let Some(startup) = world.get_resource::<me_scene::SceneStartupSnapshot>().map(|snapshot| snapshot.0) {
+        engine_mut(world).reset_mixer_for_scene(Some(startup)).map_err(|error| error.to_string())?;
+    }
+    sync_world(world, project, copy_to);
+    Ok(())
 }
 
 /// Reconcile clip mounts and removed voices without restarting the play session.
@@ -90,9 +104,11 @@ pub(crate) fn copy_file(project: &Path, source: &Path, staged: &Path) -> Result<
     Ok(path)
 }
 
-pub(crate) fn release_scene(world: &mut World) {
+pub(crate) fn reset_for_scene(world: &mut World, project: &Path, startup: Option<MixerSnapshotId>) -> Result<(), String> {
     me_audio::stop_all_scene_voices(world);
     unmount(world);
+    load_project_mixer(world, project)?;
+    engine_mut(world).reset_mixer_for_scene(startup).map_err(|error| error.to_string())
 }
 
 fn unmount(world: &mut World) {

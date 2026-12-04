@@ -2,7 +2,7 @@
 
 use super::{AssetInfo, AudioHost, Bus, BusView, Clip, ImportError, ImportSettings, Lifecycle, Mutation, Owner, Playback, Source, Transport, Voice};
 use me_app::App;
-use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioListener, AudioSessionMode, AudioSource, BusState, PlaybackState, VoiceParams};
+use me_audio::{AudioBus, AudioClipRef, AudioEngine, AudioListener, AudioSessionMode, AudioSource, BusState, MixerGroupRef, PlaybackState, VoiceParams};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, WorldTransform};
 use me_scene::TransactionBatch;
@@ -26,7 +26,15 @@ pub(crate) fn install(app: &mut App, headless: bool) {
     app.world.insert_non_send(Runtime { headless, ..Default::default() });
 }
 
-pub(crate) fn prepare_play(app: &mut App, root: &Path) -> Vec<String> {
+pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
+    super::lifecycle(app, Lifecycle::GameMute(state.game_mute_audio));
+    for error in prepare_play(app, &state.project_root) { state.log("WARN", error); }
+    state.mixer.finish_drag(false, app, false);
+    if let Err(error) = state.mixer.sync(app) { state.log("WARN", error); }
+    super::lifecycle(app, Lifecycle::EnterPlay);
+}
+
+fn prepare_play(app: &mut App, root: &Path) -> Vec<String> {
     if app.world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
     let mut refs: Vec<_> = app.world.query::<&AudioSource>().iter(&app.world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, .. } => Some(*guid),
@@ -61,7 +69,7 @@ pub(crate) fn sync_listeners(world: &mut me_ecs::World) {
 
 pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
-        && audio.session_mode() == AudioSessionMode::Edit && audio.preview_slot().is_some() {
+        && audio.session_mode() == AudioSessionMode::Edit && (audio.preview_slot().is_some() || audio.is_snapshot_transitioning()) {
         audio.advance_mock(seconds);
     }
 }
@@ -101,6 +109,7 @@ fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
     };
     AudioSource {
         clip, clip_id, bus: audio_bus(value.bus), play_on_awake: value.awake, looping: value.looping,
+        output_group: previous.and_then(|source| source.output_group.clone()),
         loop_region: value.region, priority: value.priority, volume: value.volume, pitch: f64::from(value.pitch),
         spatial: value.spatial, min_distance: value.min, max_distance: value.max,
         play_requested: previous.is_some_and(|source| source.play_requested),
@@ -162,7 +171,12 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> 
         return audio.play_entity_voice(*entity, &source, gain, pan).map(|_| ()).map_err(|error| error.to_string());
     }
     let params = VoiceParams::from_source(&source, gain, pan);
-    audio.play_preview(&clip, params).map_err(|error| error.to_string())?;
+    if matches!(owner, Owner::Source(_)) {
+        let group = source.output_group.unwrap_or_else(|| MixerGroupRef { id: source.bus.into(), name_hint: String::new() });
+        audio.play_group_preview(&clip, params, group)
+    } else {
+        audio.play_preview(&clip, params)
+    }.map_err(|error| error.to_string())?;
     app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
     Ok(())
 }

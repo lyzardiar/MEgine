@@ -1,5 +1,5 @@
 use super::{Host, Result, check};
-use crate::SceneName;
+use crate::{SceneName, scene_switch::SceneInstance};
 use me_ecs::{Entity, LocalTransform, ParentEntity, SceneRecordId, World};
 use me_project::ProjectError;
 use me_script::{SceneSwitchQueue, ScriptHost, ScriptLog};
@@ -29,6 +29,8 @@ pub(super) struct EntityEvidence {
     pub handle: String,
     pub generation: u32,
     pub record_id: Option<u64>,
+    pub instance_generation: Option<u64>,
+    pub local_id: Option<u64>,
     pub parent_handle: Option<String>,
 }
 
@@ -98,12 +100,16 @@ impl<'a, H: Host> Report<'a, H> {
 
     pub fn record_setup_failure(&mut self, error: &dyn std::error::Error) {
         if self.steps.last().is_none_or(|step| step["ok"] == true) {
-            self.steps.push(json!({
-                "case": "A1", "step": "setup", "ok": false, "before": null, "after": null,
-                "error": { "assertion": error.to_string() }, "events": []
-            }));
+            self.steps.push(setup_failure(error));
         }
     }
+}
+
+pub(super) fn setup_failure(error: &dyn std::error::Error) -> Value {
+    json!({
+        "case": "A1", "step": "setup", "ok": false, "before": null, "after": null,
+        "error": { "assertion": error.to_string() }, "events": []
+    })
 }
 
 fn row(case: &str, name: &str, before: &impl Serialize, after: &impl Serialize, events: &[ScriptLog], runtime: Option<&Value>, result: &Result<()>) -> Value {
@@ -135,10 +141,11 @@ fn observe(host: &mut impl Host) -> (State, Vec<ScriptLog>, Result<()>) {
         state.runtime_error = queue.last_error.as_ref().map(runtime_error);
     }
     let mut main_probe = None;
-    for (entity, name, id, parent, transform) in world.query::<(Entity, &SceneName, Option<&SceneRecordId>, Option<&ParentEntity>, Option<&LocalTransform>)>().iter(world) {
+    for (entity, name, id, instance, parent, transform) in world.query::<(Entity, &SceneName, Option<&SceneRecordId>, Option<&SceneInstance>, Option<&ParentEntity>, Option<&LocalTransform>)>().iter(world) {
         state.entities.insert(name.0.clone(), EntityEvidence {
             handle: handle(entity), generation: entity.generation().to_bits(),
-            record_id: id.map(|id| id.0), parent_handle: parent.map(|parent| handle(parent.0)),
+            record_id: id.map(|id| id.0), instance_generation: instance.map(|scene| scene.generation),
+            local_id: instance.map(|scene| scene.local_id), parent_handle: parent.map(|parent| handle(parent.0)),
         });
         if state.main["name"] == name.0 {
             main_probe = Some(entity);

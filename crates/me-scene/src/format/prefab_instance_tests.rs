@@ -194,7 +194,7 @@ fn prefab_exports_subtree_and_transacts_external_binding_in_place() {
     root.translation = [1.0, 2.0, 3.0];
     let later = record(200, "Later", "Some(100)", "sibling_index: 5, rect_transform: Some(())");
     let earlier = record(201, "Earlier", "Some(100)", "sibling_index: 1");
-    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Export".into(), physics_2d: Default::default(), physics_3d: Default::default(), entities: vec![outside, root, later, earlier] };
+    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Export".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![outside, root, later, earlier] };
     let mut world = World::new();
     let ids = restore_scene_snapshot(&mut world, &scene);
     let root = ids[&100];
