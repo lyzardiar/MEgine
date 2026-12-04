@@ -6,6 +6,7 @@ use me_script::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget, ScriptS
 use std::path::Path;
 
 pub mod verify;
+pub mod verify_additive;
 
 struct RuntimeScenes {
     catalog: RuntimeSceneCatalog,
