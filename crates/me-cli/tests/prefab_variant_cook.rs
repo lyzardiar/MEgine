@@ -173,3 +173,86 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     assert_eq!(fs::read(frozen_package.join(&binary)).unwrap(), fs::read(project.join(&binary)).unwrap());
     assert!(frozen_package.join(SPRITE).is_file() && frozen_package.join(FONT).is_file());
 }
+
+/// PN-05: freeze the effective nested record and retain the published directory on preflight failure.
+#[test]
+fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
+    const PARENT: &str = "assets/prefabs/Parent.prefab.ron";
+    const CHILD: &str = "assets/prefabs/Child.prefab.ron";
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/task_39a6ed2c");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = StagingDir::new(&artifacts).unwrap();
+    let project = stage.path().join("project");
+    let package = stage.path().join("package");
+    for dir in ["assets/scenes", "assets/levels", "assets/prefabs"] { fs::create_dir_all(project.join(dir)).unwrap(); }
+
+    let mut scene: SceneAsset = ron::from_str(r#"(
+        schema_version: 31, name: "Nested Cook", entities: [(
+            stable_id: 1, name: "Panel", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+        )],
+    )"#).unwrap();
+    scene.schema_version = SCENE_SCHEMA_VERSION;
+    let root = scene.entities[0].clone();
+    let mut image = root.clone();
+    let blue = [0.0, 0.0, 1.0, 1.0];
+    image.ui_image = Some(UiImage { color: blue, ..Default::default() });
+    let mut child = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Child".into(), entities: vec![image.clone()] };
+    let child_bytes = ron::to_string(&child).unwrap();
+    fs::write(project.join(CHILD), &child_bytes).unwrap();
+    let child_guid = sidecar(&project, CHILD, ImporterKind::Prefab).guid;
+    let child_link = PrefabSourceRef { guid: Some(child_guid), path: CHILD.into() };
+    image.stable_id = 2;
+    image.parent_id = Some(1);
+    image.ui_image.as_mut().unwrap().color = [1.0, 0.0, 0.0, 1.0];
+    image.prefab_link = Some(SerializedPrefabLink { source: child_link, instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    let parent = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Parent".into(), entities: vec![root, image.clone()] };
+    let parent_bytes = ron::to_string(&parent).unwrap();
+    fs::write(project.join(PARENT), &parent_bytes).unwrap();
+    let parent_guid = sidecar(&project, PARENT, ImporterKind::Prefab).guid;
+    let parent_link = PrefabSourceRef { guid: Some(parent_guid), path: PARENT.into() };
+    save_scene_ron(&project.join(MAIN), &scene).unwrap();
+    let main_meta = sidecar(&project, MAIN, ImporterKind::Scene);
+    let mut active = linked(scene, 10, parent_link.clone());
+    image.stable_id = 11;
+    image.parent_id = Some(10);
+    image.prefab_link = Some(SerializedPrefabLink { source: parent_link.clone(), instance_root_id: 10, source_entity_id: 2, overridden_fields: Default::default() });
+    active.entities.push(image);
+    save_scene_ron(&project.join(ENABLED), &active).unwrap();
+    let active_meta = sidecar(&project, ENABLED, ImporterKind::Scene);
+    write_settings(&project, main_meta.guid, ENABLED, active_meta.guid);
+
+    let build = || run(&project, "build", &["--target", "windows", "--out", package.to_str().unwrap()]);
+    status(run(&project, "cook", &[]), true);
+    status(build(), true);
+    let cooked = load_scene_bin(&package.join(Path::new(ENABLED).with_extension("bin"))).unwrap();
+    assert_eq!(cooked.entities.iter().find(|record| record.stable_id == 11).unwrap().ui_image.as_ref().unwrap().color, blue);
+    for source in [PARENT, CHILD] {
+        assert!(!package.join(source).exists() && !AssetMeta::sidecar_path(&package.join(source)).exists());
+    }
+    assert_eq!(fs::read_to_string(project.join(PARENT)).unwrap(), parent_bytes);
+    assert_eq!(fs::read_to_string(project.join(CHILD)).unwrap(), child_bytes);
+    let mut published = BTreeMap::new();
+    package_fingerprints(&package, &package, &mut published);
+
+    fs::remove_file(project.join(CHILD)).unwrap();
+    for output in [status(run(&project, "cook", &[]), false), status(build(), false)] {
+        for location in [ENABLED, PARENT, CHILD, "position 2", "Missing"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
+    }
+    let mut after = BTreeMap::new();
+    package_fingerprints(&package, &package, &mut after);
+    assert_eq!(after, published);
+
+    let mut edge = child.entities[0].clone();
+    edge.stable_id = 3;
+    edge.parent_id = Some(1);
+    edge.prefab_link = Some(SerializedPrefabLink { source: parent_link, instance_root_id: 3, source_entity_id: 1, overridden_fields: Default::default() });
+    child.entities.push(edge);
+    fs::write(project.join(CHILD), ron::to_string(&child).unwrap()).unwrap();
+    for output in [status(run(&project, "cook", &[]), false), status(build(), false)] {
+        for location in [ENABLED, PARENT, CHILD, "position 2", "Cycle"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
+    }
+    after.clear();
+    package_fingerprints(&package, &package, &mut after);
+    assert_eq!(after, published);
+}

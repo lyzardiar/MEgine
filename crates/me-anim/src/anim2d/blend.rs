@@ -60,6 +60,8 @@ pub struct AnimatorBlendFrame2D {
     pub source_state_index: usize,
     /// A live pose tick. Empty and frozen poses both have no live tick.
     pub source_tick: Option<f64>,
+    /// Unwrapped state time of the live source, including when its pose is empty.
+    pub source_seconds: Option<f64>,
     pub target_tick: Option<f64>,
     pub source_is_frozen: bool,
 }
@@ -89,6 +91,7 @@ impl ActiveBlend2D {
         let progress = if progress >= 1.0 - 1e-8 { 1.0 } else { progress };
         AnimatorBlendFrame2D { transition_index: self.transition_index, steps: self.steps, progress,
             weight: self.config.curve.weight(progress), source_state_index: self.source_state_index,
-            source_tick, target_tick, source_is_frozen: self.source_clock.is_none() }
+            source_tick, source_seconds: self.source_clock.as_ref().map(FixedClock2D::seconds),
+            target_tick, source_is_frozen: self.source_clock.is_none() }
     }
 }

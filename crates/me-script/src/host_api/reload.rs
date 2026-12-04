@@ -82,6 +82,7 @@ impl ReloadAccess {
 
     pub(super) fn check(&self, op: &str, write: bool) -> Result<(), &'static str> {
         if op == "raycast3D" { return Err("reload callbacks require snapshot reads; live raycasts are unavailable"); }
+        if op == "boxCast2D" { return Err("reload callbacks require snapshot reads; live box casts are unavailable"); }
         let log = matches!(op, "info" | "warn" | "error");
         if !write && !log { return Ok(()); }
         match self {

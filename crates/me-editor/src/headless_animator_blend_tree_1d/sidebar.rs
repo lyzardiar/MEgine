@@ -1,0 +1,206 @@
+//! Replay the authoring and Play sidebar against an isolated copy of the BT1 fixture.
+
+use super::{Replay, SCENES, open, start};
+use crate::{compositor::EditorCompositor, control_actions::handle_unity_command, controls::EditorInputController, inspector_anim2d as doc, keyboard::EditorKeyInput, state::EditorState, workspace};
+use me_app::App;
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+use me_ui::{DockNode, DockTab, UiTree, WidgetKind};
+use serde_json::{Value, json};
+use std::{fs, path::{Path, PathBuf}, sync::Arc};
+use winit::keyboard::KeyCode;
+
+const FIXTURE: &str = "assets/animator-blend-tree-1d";
+const CONTROLLER: &str = "assets/animator-blend-tree-1d/Animations/BlendTree.controller.ron";
+
+pub(super) fn run(project: &Path, output: &Path) -> Result<(), String> {
+    fs::create_dir_all(output).map_err(|e| e.to_string())?;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|e| e.to_string())?;
+    for width in [228, 200] {
+        let path = output.join(width.to_string());
+        fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        let scratch = me_project::StagingDir::new(output).map_err(|e| e.to_string())?;
+        let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
+        copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|e| e.to_string())?;
+        let mut capture = Capture::new(gpu.clone(), path, width);
+        let (mut state, mut app) = open_sidebar(&root)?;
+        author(&mut capture, &mut state, &mut app, &root.join(CONTROLLER))?;
+        let (mut reopened, mut app) = open_sidebar(&root)?;
+        capture.frame("reopened", &reopened, &mut app)?;
+        check_pair(&reopened, &app, 2, 8.0, "/A.anim2d.ron")?;
+        long_name(&mut capture, &mut reopened, &mut app)?;
+        fs::copy(project.join(CONTROLLER), root.join(CONTROLLER)).map_err(|e| e.to_string())?;
+        (reopened, app) = open_sidebar(&root)?;
+        play(&mut capture, &mut reopened, &mut app)?;
+    }
+    Ok(())
+}
+
+fn copy_fixture(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let dst = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() { copy_fixture(&entry.path(), &dst)?; }
+        else { fs::copy(entry.path(), dst)?; }
+    }
+    Ok(())
+}
+
+fn open_sidebar(root: &Path) -> Result<(EditorState, App), String> {
+    let (mut state, mut app) = open(root, &root.join(SCENES[0]))?;
+    state.show_activity_bar = false;
+    state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("animator", "Animator", true)], active: 0 };
+    state.dock.floating.clear();
+    state.dock.maximized = None;
+    state.select_by_name(&mut app, "PlayerHost");
+    doc::sync_controller(&mut state, &app);
+    command("AnimState_0", &mut state, &mut app)?;
+    Ok((state, app))
+}
+
+fn command(id: &str, state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    handle_unity_command(id, state, app, None).then_some(()).ok_or_else(|| format!("unhandled command {id}"))
+}
+
+fn check_pair(state: &EditorState, app: &App, row: usize, threshold: f32, suffix: &str) -> Result<(), String> {
+    let tree = doc::controller(state, app).and_then(|ctrl| ctrl.states.first()).and_then(|node| node.blend_tree_1d.as_ref()).ok_or("missing Move blend tree")?;
+    tree.children.get(row).is_some_and(|child| child.threshold == threshold && child.clip.path.ends_with(suffix))
+        .then_some(()).ok_or_else(|| format!("expected {threshold} / {suffix} in child {row}"))
+}
+
+fn key(input: &mut EditorInputController, code: KeyCode, state: &mut EditorState, app: &mut App) {
+    for pressed in [true, false] {
+        input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, state, app, None);
+    }
+}
+
+fn author(capture: &mut Capture, state: &mut EditorState, app: &mut App, graph: &Path) -> Result<(), String> {
+    let original = fs::read(graph).map_err(|e| e.to_string())?;
+    let mut input = EditorInputController::default();
+    capture.frame("author", state, app)?;
+    for (name, anchor) in [("float-picker", "AnimBtParam"), ("clip-picker", "AnimBtClip_0")] {
+        for _ in 0..2 { key(&mut input, KeyCode::Tab, state, app); }
+        key(&mut input, KeyCode::Enter, state, app);
+        if state.canvas_picker.as_deref() != Some(anchor) { return Err(format!("Tab did not open {anchor}")); }
+        capture.frame(name, state, app)?;
+        key(&mut input, KeyCode::Escape, state, app);
+    }
+    let history = doc::controller_history_lengths(state).ok_or("missing authoring Controller")?;
+    for (value, name) in [("0", "duplicate-zero"), ("-0", "duplicate-negative-zero"), ("8", "sorted")] {
+        command("Input_AnimBtThreshold_0", state, app)?;
+        state.numeric_draft = value.into();
+        key(&mut input, KeyCode::Enter, state, app);
+        let report = capture.frame(name, state, app)?;
+        if value == "8" {
+            check_pair(state, app, 2, 8.0, "/A.anim2d.ron")?;
+            if report["focus"] != "Input_AnimBtThreshold_2" { return Err("sort lost the threshold focus".into()); }
+            key(&mut input, KeyCode::Tab, state, app);
+            if state.animator2d.blend.focus() != Some("AnimBtClip_2") { return Err("Tab did not follow the sorted child".into()); }
+            capture.frame("sorted-tab", state, app)?;
+        } else {
+            check_pair(state, app, 0, -2.0, "/A.anim2d.ron")?;
+            check_pair(state, app, 1, 0.0, "/B.anim2d.ron")?;
+            if report["focus"] != "Input_AnimBtThreshold_0" || report["error"].is_null()
+                || doc::controller_history_lengths(state) != Some(history) || fs::read(graph).map_err(|e| e.to_string())? != original {
+                return Err(format!("{name} changed authoring state or lacked inline feedback"));
+            }
+            key(&mut input, KeyCode::Escape, state, app);
+            capture.frame(&format!("{name}-escape"), state, app)?;
+        }
+    }
+    for (code, name, row, threshold) in [(KeyCode::KeyZ, "undo", 0, -2.0), (KeyCode::KeyY, "redo", 2, 8.0)] {
+        doc::key(code, true, state, app);
+        check_pair(state, app, row, threshold, "/A.anim2d.ron")?;
+        capture.frame(name, state, app)?;
+    }
+    command("AnimSaveAssetBtn", state, app)?;
+    Ok(())
+}
+
+fn play(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    let replay = Replay::Weights;
+    let initial = start(replay, state, app)?;
+    let output = capture.output.clone();
+    let mut step = 0;
+    replay.record(app, initial, &output, |app| {
+        state.step_play_frame(app);
+        step += 1;
+        if matches!(step, 2 | 4) {
+            capture.frame(&format!("play-f{step}"), state, app)?;
+            if state.animator2d.blend.has_tab_stops() { return Err("Play sidebar still has editable tab stops".into()); }
+        }
+        if step == 4 {
+            let mut input = EditorInputController::default();
+            key(&mut input, KeyCode::Tab, state, app);
+            let paused = capture.frame("pause-f4", state, app)?;
+            if !state.is_paused || !paused["labels"].as_array().is_some_and(|labels| labels.iter().any(|label| label == "F4 · MoveX = 3")) {
+                return Err("Pause did not retain the F4 publication".into());
+            }
+        }
+        Ok(())
+    })?;
+    state.exit_play_mode(app);
+    command("AnimState_0", state, app)?;
+    capture.frame("stop", state, app)?;
+    Ok(())
+}
+
+fn long_name(capture: &mut Capture, state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    doc::edit_controller(state, app, |_, controller| {
+        if let Some(tree) = controller.states.first_mut().and_then(|node| node.blend_tree_1d.as_mut()) {
+            let clip = &mut tree.children[2].clip;
+            clip.path = clip.path.replace("/A.anim2d.ron", "/A-Long-Name-For-Checking-Sidebar-Truncation.anim2d.ron");
+        }
+    }).ok_or("missing Controller for long-label replay")?;
+    let mut short = Capture::with_height(capture.gpu.clone(), capture.output.clone(), capture.sidebar_width, 300);
+    command("AnimBtClip_2", state, app)?;
+    let mut input = EditorInputController::default();
+    key(&mut input, KeyCode::Escape, state, app);
+    short.frame("short-long-name", state, app)?;
+    Ok(())
+}
+
+struct Capture {
+    gpu: Arc<GpuDevice>,
+    compositor: EditorCompositor,
+    target: OffscreenCaptureTarget,
+    output: PathBuf,
+    sidebar_width: u32,
+    size: [u32; 2],
+}
+
+impl Capture {
+    fn new(gpu: Arc<GpuDevice>, output: PathBuf, sidebar_width: u32) -> Self {
+        Self::with_height(gpu, output, sidebar_width, 480)
+    }
+
+    fn with_height(gpu: Arc<GpuDevice>, output: PathBuf, sidebar_width: u32, height: u32) -> Self {
+        let size = [(sidebar_width as f32 / 0.48).ceil() as u32, height];
+        let target = OffscreenCaptureTarget::new(&gpu, size[0], size[1]);
+        let compositor = EditorCompositor::new(gpu.clone(), target.format);
+        Self { gpu, compositor, target, output, sidebar_width, size }
+    }
+
+    fn frame(&mut self, name: &str, state: &EditorState, app: &mut App) -> Result<Value, String> {
+        let tree = workspace::layout_published_workspace(app, state, self.sidebar_width as f32 / 0.48, self.size[1] as f32);
+        let sidebar = workspace::find_rect(&tree, "AnimatorSidebar").ok_or("missing Animator sidebar")?;
+        if (sidebar.width - self.sidebar_width as f32).abs() > 0.02 { return Err(format!("unexpected sidebar width {}", sidebar.width)); }
+        let paint = self.compositor.collect_ui_paint(&tree);
+        self.compositor.render_frame(&[], crate::overlay_cfg(app, state), false, &paint, &self.target.view, self.size);
+        let pixels = self.target.readback_rgba8(&self.gpu).map_err(|e| e.to_string())?;
+        image::RgbaImage::from_raw(self.size[0], self.size[1], pixels).ok_or("invalid offscreen buffer")?
+            .save(self.output.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+        let report = json!({"sidebar_width": sidebar.width, "focus": state.animator2d.blend.focus(),
+            "error": state.animator2d.blend.issue(), "picker": state.canvas_picker,
+            "scroll": state.animator2d.blend.scroll.get(), "labels": labels(&tree)});
+        fs::write(self.output.join(format!("{name}.json")), serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        Ok(report)
+    }
+}
+
+fn labels(tree: &UiTree) -> Vec<&str> {
+    tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } => Some(text.as_str()),
+        _ => None,
+    }).collect()
+}
