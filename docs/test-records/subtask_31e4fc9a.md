@@ -7,3 +7,9 @@
 - 在固定源码下执行 `pwsh -NoProfile -File G:/work/github/MEgine/tmp/docs-artifacts/task_e07fc2c2/e289dba/run-legacy.ps1`。旧 V1 片段与 MSCENE24 测试分别退出 0，各 1 passed；MSCENE49 长时间等待受管队列，主动中断，总进程退出 1，不判通过。逐项结果 `tmp/docs-artifacts/task_e07fc2c2/e289dba/legacy-controls.json`。
 - Windows 预检命令：`crew-build -- python -B scripts/verify-windows-animation-preflight.py --cli G:/work/github/MEgine/tmp/shared-release-candidates/e289dba/me-cli.exe --out G:/work/github/MEgine/tmp/docs-artifacts/subtask_31e4fc9a/windows-preflight-r2`。首次在无 Git 对象库的快照中退出 1，提取夹具失败；修正对象库引用后第一次重试因首轮遗留输出目录存在而退出 1；换目录重试持续排队，主动中断退出 1，未进入用例。缺件、坏档退出 3 和容错退出 0 尚未在本候选实测，不得沿用旧候选冒充新结果。
 - 风险与待补：重新执行上述预检和 MSCENE49 定向测试，记录逐项退出码及回执；期间避免候选源码目录变动。仅发现驱动证据布局问题与队列未完成，未形成产品缺陷判定。
+
+## 返工补验（覆盖以上待补结论）
+
+- 固定源码快照和同一 e289dba Release 候选，使用继承的共享 Cargo 缓存。`cargo test --manifest-path Cargo.toml --locked --offline -q -p me-scene --lib --message-format=short isometric_schema_reads_frozen_v49_grid_and_later_components` 退出 0，1 passed、0 failed；日志 `G:/work/github/MEgine/tmp/docs-artifacts/subtask_31e4fc9a/legacy-v49-rerun.log` SHA-256 `5cfbe546d23f17785b3d5a049caeb2f040860bf9bafd234eb06950c6632f7e0d`。连同上次 V1 和 MSCENE24 实测，三项旧档对照均通过。
+- 在固定源码快照执行 `crew-build -- python -B scripts/verify-windows-animation-preflight.py --cli G:/work/github/MEgine/tmp/shared-release-candidates/e289dba/me-cli.exe --out G:/work/github/MEgine/tmp/docs-artifacts/subtask_31e4fc9a/windows-preflight-r3`，退出 0，13/13 通过。正常出包退出 0；六项启用场景缺件或坏档及两项启动场景缺件对照均退出 3 且无输出目录；损坏事件容错、未绑定槽、无脚本目标和禁用次场景缺控制器均退出 0。逐项命令、退出码及日志见 `G:/work/github/MEgine/tmp/docs-artifacts/subtask_31e4fc9a/windows-preflight-r3/windows-repro.json`，SHA-256 `1f1050d742af5a5b52ac85fc259e649bda8e482750d2ee872058db0581d062a6`。
+- 本任务 Windows 发布与旧档差量验收通过；旧候选桌面回执的沿用范围仍以本记录前述为准。本次未修改产品代码。
