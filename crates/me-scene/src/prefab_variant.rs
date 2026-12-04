@@ -239,6 +239,14 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
                 _ => None,
             })
         }
+        "virtual_camera_rig_2d.cameras" => {
+            let cameras: [SceneEntityBinding; 2] = value.decode()?;
+            cameras.into_iter().find_map(|binding| match binding {
+                SceneEntityBinding::Entity(id) if !ids.contains(&id) => Some((id, false)),
+                SceneEntityBinding::Missing(id) => Some((id, true)),
+                _ => None,
+            })
+        }
         "camera_stack_2d.overlays" => {
             let overlays: Vec<crate::SerializedCameraStackOverlay2D> = value.decode()?;
             overlays.into_iter().find_map(|row| match row.camera {

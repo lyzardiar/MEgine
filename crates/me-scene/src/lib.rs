@@ -40,6 +40,7 @@ mod particle_references;
 pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideError};
 mod record_keys;
 pub mod camera_follow_2d;
+pub mod virtual_camera_2d;
 mod script_host;
 pub use script_host::SceneScriptHost;
 pub mod transaction;
