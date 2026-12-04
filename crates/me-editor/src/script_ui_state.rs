@@ -3,7 +3,7 @@
 use crate::state::{EditorState, FocusedInput};
 use me_app::App;
 use me_base::AssetGuid;
-use me_ecs::Entity;
+use me_ecs::{Entity, bevy_ecs};
 use me_script::{CachedTsTranspileLoader, ScriptComponents, ScriptError, ScriptFaultKind, ScriptFieldValue, ScriptHost, ScriptLog, ScriptLogLevel, ScriptLogOrigin, ScriptReloadFailure, ScriptReloadGate, ScriptReloadPendingReason, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, ScriptSchema, ScriptSchemaCache, ScriptSourceLoader};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, path::Path, sync::Arc, time::Instant};
 
