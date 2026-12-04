@@ -129,6 +129,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
         fonts.stage(stage).map_err(WebBuildError::io)?;
         mixer.stage(stage).map_err(WebBuildError::io)?;
+        crate::build_cmd::stage_input_actions(&root, stage).map_err(WebBuildError::io)?;
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;

@@ -46,6 +46,8 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
 Capture and event script paths are relative to the current directory.
+--event-script RON is an alias for --canvas-event-script RON.
+--input-overrides PATH selects the local action overrides file (default: Save/input_overrides.ron under the project or executable directory).
 Capture advances N fixed steps (default: 1, 0 captures the initial state).
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
 Frame Debugger writes report.ron and preview.png (default: last step).
@@ -58,6 +60,8 @@ Clicks and script pointer events use top-left physical pixels.";
 
 pub struct Options {
     pub project: PathBuf,
+    pub explicit_project: bool,
+    pub input_overrides: Option<PathBuf>,
     pub scene: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
@@ -115,6 +119,8 @@ impl Options {
     fn parse_with_audio_report(args: impl IntoIterator<Item = OsString>, audio_report: Option<PathBuf>) -> Result<Option<Self>, String> {
         let mut options = Self {
             project: PathBuf::from("."),
+            explicit_project: false,
+            input_overrides: None,
             scene: None,
             width: 1280,
             height: 720,
@@ -156,7 +162,6 @@ impl Options {
         let mut samples = None;
         let mut args = args.into_iter().peekable();
         let mut output_dir: Option<PathBuf> = None;
-        let mut explicit_project = false;
         let mut explicit_viewport = false;
         let mut joint_case = None;
         let mut joint_report = None;
@@ -171,7 +176,8 @@ impl Options {
             };
             match flag {
                 "--help" | "-h" => return Ok(None),
-                "--project" => { options.project = value()?.into(); explicit_project = true; }
+                "--project" => { options.project = value()?.into(); options.explicit_project = true; }
+                "--input-overrides" => options.input_overrides = Some(value()?.into()),
                 "--scene" => options.scene = Some(value()?.into()),
                 "--hub-result" => options.hub_result = Some(value()?.into()),
                 "--width" => { options.width = dimension(value()?, flag)?; explicit_viewport = true; }
@@ -247,7 +253,7 @@ impl Options {
                     options.animated_tiles_report = Some(dir.into());
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
-                "--canvas-event-script" => options.event_script = Some(value()?.into()),
+                "--canvas-event-script" | "--event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
                 "--canvas-rect-mask-softness-report" => options.canvas_rect_mask_softness_report = Some(value()?.into()),
                 "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
@@ -286,7 +292,7 @@ impl Options {
             return Err("Cooked physics reports require separate runs".into());
         }
         if let Some(flag) = options.cooked_physics_report_flag() {
-            if !options.nographics || !explicit_project {
+            if !options.nographics || !options.explicit_project {
                 return Err(format!("{flag} requires --nographics --project COOKED_DIR"));
             }
             if options.scene.is_some() || output_dir.is_some() || explicit_viewport || frames.is_some() || warmup.is_some() || samples.is_some()
@@ -558,6 +564,14 @@ fn click_position(value: OsString) -> Result<Vec2, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_action_replay_and_explicit_overrides() {
+        let options = parse(&["--headless-capture", "frame.png", "--event-script", "reopen-k.ron", "--input-overrides", "local save/f16.ron"]).unwrap().unwrap();
+        assert_eq!(options.event_script.as_deref(), Some(std::path::Path::new("reopen-k.ron")));
+        assert_eq!(options.input_overrides.as_deref(), Some(std::path::Path::new("local save/f16.ron")));
+        assert!(parse(&["--input-overrides", "--nographics"]).is_err());
+    }
 
     fn parse(args: &[&str]) -> Result<Option<Options>, String> {
         Options::parse_with_audio_report(args.iter().map(OsString::from), None)

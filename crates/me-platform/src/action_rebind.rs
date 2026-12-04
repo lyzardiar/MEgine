@@ -26,7 +26,7 @@ pub enum RebindStatus {
     Failed { error: BindingError },
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RebindSession {
     status: RebindStatus,
     started_at: Duration,
