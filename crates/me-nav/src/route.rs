@@ -2,7 +2,7 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 
 use me_base::Vec3;
 
-use super::{NavMesh3D, SurfacePoint, geometry::distance_squared};
+use super::{NavMesh3D, SurfacePoint, geometry::{distance_squared, segment_edge_interval}};
 
 #[derive(Clone, Copy)]
 pub(super) struct Portal {
@@ -22,6 +22,10 @@ struct Node {
 
 fn quant_um(value: f64) -> u64 {
     (value.max(0.0) * 1e6).round() as u64
+}
+
+pub(super) fn path_length_key(points: &[SurfacePoint]) -> u64 {
+    quant_um(points.windows(2).map(|p| distance_squared(p[0].position, p[1].position).sqrt()).sum())
 }
 
 fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
@@ -64,6 +68,43 @@ pub(super) fn search(mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint) -
             let key = quant_um(if other == end.poly { g } else { g + h });
             *next = Node { g, entry: middle, parent: id, portal: Some(Portal { right, left, next_poly: other }), open: Some(key) };
             pending.push(Reverse((key, other)));
+        }
+    }
+    None
+}
+
+/// Checks a straight XZ corridor by walking shared edges in segment order.
+/// Convexity keeps the segment between consecutive intersections inside each face.
+pub(super) fn straight_corridor(mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint) -> Option<Vec<Portal>> {
+    let mut entries = vec![(f64::INFINITY, None); mesh.polygons().len()];
+    entries[start.poly as usize].0 = 0.0;
+    let mut pending = BinaryHeap::from([Reverse((0, start.poly))]);
+    while let Some(Reverse((key, id))) = pending.pop() {
+        let t = entries[id as usize].0;
+        // For finite nonnegative f64, unsigned bit order equals numeric order.
+        if t.abs().to_bits() != key { continue; }
+        if id == end.poly {
+            let mut portals = Vec::new();
+            let mut cursor = id;
+            while let Some((parent, portal)) = entries[cursor as usize].1 {
+                portals.push(portal);
+                cursor = parent;
+            }
+            portals.reverse();
+            return Some(portals);
+        }
+        let poly = &mesh.polygons()[id as usize];
+        for (edge, &next_poly) in poly.neighbors.iter().enumerate() {
+            let Some(next_poly) = next_poly else { continue };
+            let right = mesh.vertex(poly.vertex_indices[edge]);
+            let left = mesh.vertex(poly.vertex_indices[(edge + 1) % poly.vertex_indices.len()]);
+            let Some((first, last)) = segment_edge_interval(start.position, end.position, right, left) else { continue };
+            let crossing = t.max(first);
+            let entry = &mut entries[next_poly as usize];
+            if crossing <= last && crossing < entry.0 {
+                *entry = (crossing, Some((id, Portal { right, left, next_poly })));
+                pending.push(Reverse((crossing.abs().to_bits(), next_poly)));
+            }
         }
     }
     None

@@ -1,4 +1,5 @@
 use crate::{MAX_VOXEL_AXIS_DIM, NavBakeError, NavBakeSettings3D, NavTriangle3D};
+use crate::solid_volume::{self, Crossing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SolidSpan {
@@ -17,7 +18,7 @@ pub(crate) struct SolidHeightfield {
 type Point = [f64; 3];
 
 pub(crate) fn rasterize(triangles: &[NavTriangle3D], settings: NavBakeSettings3D) -> Result<Option<SolidHeightfield>, NavBakeError> {
-    let sources = triangles.iter().filter_map(|triangle| {
+    let sources = triangles.iter().enumerate().filter_map(|(id, triangle)| {
         let normal = unit_normal(triangle)?;
         let mut poly = ClipPoly::triangle(triangle.map(|p| p.map(f64::from)));
         if let Some((min, max)) = settings.world_bounds_override {
@@ -25,10 +26,10 @@ pub(crate) fn rasterize(triangles: &[NavTriangle3D], settings: NavBakeSettings3D
                 poly = poly.clip(axis, f64::from(min[axis]), true).clip(axis, f64::from(max[axis]), false);
             }
         }
-        (poly.len > 0).then_some((poly, normal))
+        (poly.len > 0).then_some((id, poly, normal))
     });
     let mut bounds = None::<([f32; 3], [f32; 3])>;
-    for (poly, _) in sources.clone() {
+    for (_, poly, _) in sources.clone() {
         if let Some(override_bounds) = settings.world_bounds_override {
             bounds = Some(override_bounds);
             break;
@@ -57,22 +58,32 @@ pub(crate) fn rasterize(triangles: &[NavTriangle3D], settings: NavBakeSettings3D
 
     let mut field = SolidHeightfield { bounds_min, bounds_max, dims, columns: vec![Vec::new(); (dims[0] * dims[2]) as usize] };
     let min_ny = settings.max_slope_deg.to_radians().cos();
-    for (mut poly, normal) in sources {
+    let shells = solid_volume::shell_ids(triangles, |triangle| unit_normal(triangle).is_some());
+    let mut crossings = Vec::new();
+    for (id, mut poly, normal) in sources {
         let wall = normal[1].abs() <= 1e-6;
         for p in &mut poly.vertices[..poly.len] {
             for axis in 0..3 {
                 let grid = (p[axis] - f64::from(bounds_min[axis])) / f64::from(step[axis]);
-                // A grid line authored in f32 can fall to either side after widening the operands.
-                let authored = (p[axis] as f32 - bounds_min[axis]) / step[axis];
-                p[axis] = if axis != 1 && authored.fract() == 0.0 { f64::from(authored) } else { grid };
+                // Widened f32 geometry can straddle a grid line by a few
+                // millionths of a cell. Snap before testing open-area overlap.
+                let nearest = grid.round();
+                p[axis] = if axis != 1 && (grid - nearest).abs() <= 1e-5 { nearest } else { grid };
                 if wall && axis != 1 {
                     p[axis] -= 1e-5 * normal[axis];
                 }
             }
         }
         let ny = normal[1] as f32;
-        field.write_polygon(poly, wall, ny > 0.0 && ny >= min_ny);
+        field.write_polygon(poly, wall, ny > 0.0 && ny >= min_ny, |column, min, max| {
+            if let Some(shell) = shells[id].filter(|_| !wall) {
+                crossings.push(Crossing { column, shell, min, max, upward: ny > 0.0 });
+            }
+        });
     }
+    solid_volume::solid_intervals(crossings, |column, min, max| {
+        merge_span(&mut field.columns[column], SolidSpan { min, max, walkable: false });
+    });
     Ok(Some(field))
 }
 
@@ -150,7 +161,7 @@ fn touched_columns(poly: &ClipPoly, axis: usize, dim: u32) -> std::ops::RangeInc
 }
 
 impl SolidHeightfield {
-    fn write_polygon(&mut self, poly: ClipPoly, wall: bool, walkable: bool) {
+    fn write_polygon(&mut self, poly: ClipPoly, wall: bool, walkable: bool, mut fragment: impl FnMut(usize, u32, u32)) {
         let [nx, ny, nz] = self.dims;
         let (wall_x_min, wall_x_max) = poly.range(0);
         let (wall_z_min, wall_z_max) = poly.range(2);
@@ -174,7 +185,9 @@ impl SolidHeightfield {
                 let (lo, hi) = cell.range(1);
                 let min = ((lo + 1e-5).floor() as u32).min(ny);
                 let max = ((hi - 1e-5).ceil() as u32).clamp(min, ny);
-                merge_span(&mut self.columns[(z * nx + x) as usize], SolidSpan { min, max, walkable });
+                let column = (z * nx + x) as usize;
+                merge_span(&mut self.columns[column], SolidSpan { min, max, walkable });
+                fragment(column, min, max);
             }
         }
     }

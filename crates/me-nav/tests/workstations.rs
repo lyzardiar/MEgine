@@ -71,11 +71,24 @@ fn bits(path: &NavPathResult3D) -> Vec<[u32; 3]> {
     path.waypoints.iter().map(|p| p.to_array().map(f32::to_bits)).collect()
 }
 
+fn islands(baked: &BakedNavMesh3D) -> Vec<([f32; 3], [f32; 3], f32)> {
+    let mut islands = vec![([f32::INFINITY; 3], [f32::NEG_INFINITY; 3], 0.0); baked.island_count as usize];
+    for poly in &baked.polygons {
+        let (min, max, area) = &mut islands[poly.island_id as usize];
+        for axis in 0..3 {
+            min[axis] = min[axis].min(poly.aabb_min[axis]);
+            max[axis] = max[axis].max(poly.aabb_max[axis]);
+        }
+        *area += poly.area_m2;
+    }
+    islands
+}
+
 #[test]
 fn n1_and_n4_paths_match_archive_reload_bit_for_bit() {
     let triangles = geometry(false);
     let baked = bake(&triangles);
-    assert_eq!(baked.island_count, 3);
+    let islands = islands(&baked);
     let archive = NavMeshArchiveV1::from_baked(baked.clone(), [7; 32]);
     let bytes = encode_navmesh(&archive).unwrap();
     assert_eq!(bytes, encode_navmesh(&NavMeshArchiveV1::from_baked(bake(&triangles), [7; 32])).unwrap());
@@ -107,6 +120,7 @@ fn n1_and_n4_paths_match_archive_reload_bit_for_bit() {
     assert_eq!(partial.status, NavPathStatus3D::Partial);
     assert_eq!(partial.waypoints.len(), 2);
     assert!(partial.waypoints[1].distance(Vec3::new(9.4, 0.0, 0.0)) < 1e-5, "{partial:?}");
+    assert_eq!(islands.len(), 3, "{islands:?}");
 }
 
 #[test]
@@ -119,12 +133,12 @@ fn n2_routes_through_wide_door_until_plugged() {
     assert!((17.5..18.0).contains(&length(&path)), "{path:?}");
     assert!(path.waypoints.iter().any(|p| (3.79..=4.21).contains(&p.z)), "{path:?}");
     let plugged = bake(&geometry(true));
-    assert_eq!(plugged.island_count, 4);
+    assert_eq!(plugged.island_count, 4, "{:?}", islands(&plugged));
     assert_eq!(query(&NavMesh3D::from_baked(plugged), start, goal, false).status, NavPathStatus3D::Unreachable);
 }
 
 #[test]
-fn n3_ramp_retains_surface_height_and_low_beam_blocks_ground() {
+fn n3_gentle_ramp_retains_surface_height() {
     let mesh = NavMesh3D::from_baked(bake(&geometry(false)));
     let path = query(&mesh, [-45.8, 0.0, 4.0], [-45.8, 2.0, -3.0], false);
     assert_eq!(path.status, NavPathStatus3D::Complete);
@@ -132,9 +146,25 @@ fn n3_ramp_retains_surface_height_and_low_beam_blocks_ground() {
     let segment = path.waypoints.windows(2).find(|p| p[0].z >= 1.0 && p[1].z <= 1.0).unwrap();
     let y = segment[0].lerp(segment[1], (1.0 - segment[0].z) / (segment[1].z - segment[0].z)).y;
     assert!((0.85..=1.15).contains(&y), "{path:?}");
+    assert!(path.waypoints.iter().any(|p| (2.59999..=2.80001).contains(&p.z) && (0.0..=0.10001).contains(&p.y)), "{path:?}");
+    assert!(path.waypoints.iter().any(|p| (-1.00001..=-0.79999).contains(&p.z) && p.y == 2.0), "{path:?}");
+    assert!(path.waypoints.windows(2).all(|p| p[0].y <= p[1].y), "{path:?}");
+    let middle = path.waypoints.windows(2).find(|p| p[0].z >= 1.0 && p[1].z <= 1.0).unwrap();
+    let t = (1.0 - middle[0].z) / (middle[1].z - middle[0].z);
+    assert!((0.85..=1.15).contains(&middle[0].lerp(middle[1], t).y), "{path:?}");
+}
+
+#[test]
+fn n3_steep_ramp_requires_the_western_detour() {
+    let mesh = NavMesh3D::from_baked(bake(&geometry(false)));
     let steep = query(&mesh, [-34.2, 0.0, 4.0], [-34.2, 2.0, -3.0], false);
     assert_eq!(steep.status, NavPathStatus3D::Complete);
     assert!(steep.waypoints.iter().any(|p| p.x <= -44.2) && length(&steep) >= 24.5, "{steep:?}");
+}
+
+#[test]
+fn n3_low_beam_blocks_ground() {
+    let mesh = NavMesh3D::from_baked(bake(&geometry(false)));
     let under = mesh.find_path(Vec3::new(-40.0, 0.0, 4.0), Vec3::new(-40.0, 0.0, -3.0),
         NavQueryOptions3D { query_extents: [0.4, 0.5, 0.4], allow_partial: false });
     assert_eq!(under.status, NavPathStatus3D::InvalidTarget);

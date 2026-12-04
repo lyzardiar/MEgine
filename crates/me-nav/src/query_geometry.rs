@@ -1,5 +1,26 @@
 use me_base::Vec3;
 
+pub(super) fn segment_edge_interval(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Option<(f64, f64)> {
+    let difference = |to: Vec3, from: Vec3| [f64::from(to.x) - f64::from(from.x), f64::from(to.z) - f64::from(from.z)];
+    let cross = |u: [f64; 2], v: [f64; 2]| u[0] * v[1] - u[1] * v[0];
+    let path = difference(b, a);
+    let edge = difference(d, c);
+    let offset = difference(c, a);
+    let determinant = cross(path, edge);
+    if determinant != 0.0 {
+        let t = cross(offset, edge) / determinant;
+        let s = cross(offset, path) / determinant;
+        return ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&s)).then_some((t, t));
+    }
+    if path == [0.0; 2] || cross(offset, path) != 0.0 { return None; }
+    let axis = usize::from(path[1].abs() > path[0].abs());
+    let t0 = offset[axis] / path[axis];
+    let t1 = difference(d, a)[axis] / path[axis];
+    let first = t0.min(t1).max(0.0);
+    let last = t0.max(t1).min(1.0);
+    (first <= last).then_some((first, last))
+}
+
 type Point = [f64; 3];
 
 pub(super) fn distance_squared(a: Vec3, b: Vec3) -> f64 {

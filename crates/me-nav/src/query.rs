@@ -116,6 +116,10 @@ impl NavMesh3D {
         }
         let Some(portals) = route::search(self, start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
         let mut points = funnel::pull(&portals, start, end);
+        if points.len() > 2 && let Some(straight) = route::straight_corridor(self, start, end) {
+            let candidate = funnel::pull(&straight, start, end);
+            if route::path_length_key(&candidate) < route::path_length_key(&points) { points = candidate; }
+        }
         if points.len() > MAX_PATH_WAYPOINTS {
             points.truncate(MAX_PATH_WAYPOINTS);
             status = Partial;

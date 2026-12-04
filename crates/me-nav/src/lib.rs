@@ -9,6 +9,7 @@ mod polymesh;
 mod query;
 mod regions;
 mod settings;
+mod solid_volume;
 mod source_hash;
 mod spatial;
 mod voxel;
