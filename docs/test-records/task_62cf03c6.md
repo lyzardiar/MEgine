@@ -23,3 +23,11 @@
 - 步 `disabled-1-initial`：Button 同上；Toggle 目标为 `e31dcfd798b12efdf44c05659cbe8a94bce5afefc8aaa271cdcb71440c3aec73`，勾选图为 `07870bd1288992f2568f47ac287028e28d10979efdaca28bc55bd380882379b6`。坐标左上含、右下不含；原始帧、日志及逐步报告在 `tmp/docs-artifacts/sprite-swap-legacy-disabled/`，报告 SHA-256 `381b43a1056bfe47d7af900c3ae8e90367549b2d1ad2874cfb523f1d70121243`。
 - 与 `task_3036e1d3` 工作树核对的待合入字段：Button `transition`、`sprites`；Toggle 另有 `on_sprites`；槽字段为 `normal`、`hovered`、`focused`、`pressed`、`disabled`。该实现核对时尚未提交到本分支，字段以最终合入版本为准。
 - 待补：冻结 BIN 的禁用态、候选回放与比较，以及 SS-02～05 的专用场景、逐步期望引用／事件／输出 ROI 真值、资源恢复与重打包、Alpha Hit／遮罩、Inspector 事务、Camera／World 输入。本次两帧并不能替代这些验收；不应交给候选单作为完整夹具。
+
+## 禁用态 BIN 及状态场景补充
+
+- 新增 `assets/canvas-sprite-swap/LegacyDisabled-0.mscene.bin`（Off，SHA-256 `e89f83b307ece14b69a282f6ff61ab2249d1e1d431f9a5b83f681c2a72a5ee79`）和 `LegacyDisabled-1.mscene.bin`（On，`a1b155679cffc4e11f9ccf0135fa7a82ca46268b3c23466ec769968c8eb3a0be`），各有独立 sidecar；保留原冻结 BIN。变更前 Editor 从上节的派生 RON 生成并验证存档往返，再用变更前 Player 离屏采样。`crew-build -- python scripts/capture-canvas-sprite-swap-disabled-bin.py` 退出 0；Off/On 的 Button、Toggle 目标和勾选图共 6 个 ROI 与对应 RON 帧均为差异像素 0、最大通道差 0。逐 ROI 指纹与日志在 `tmp/docs-artifacts/sprite-swap-legacy-disabled-bin/`，报告 SHA-256 `b47d99fbfc1d63b62c701d31d4d614d6f728959408f91993f8a26fbc59015dad`。
+- 旧 Editor 的标准控件验证进程两次均退出 101：存档往返所在 group 1 和 group 2 已通过；后续默认交互回放仍按原场景真值检查，Off 在第 14 步预期聚焦已禁用的 Mute，On 在第 0 步预期 Mute 为 Off，分别断言失败。该结果不是完整 Editor 验证通过；见 `editor-0.log`、`editor-1.log`。
+- `assets/canvas-sprite-swap/States.mscene.ron` 基于旧场景按 `466d32b` 字段配置 Button 切片 1–5、Toggle Off 6–10、On 11–15；`scripts/capture-canvas-sprite-swap-states.py` 可用指定 Player、项目和输出目录逐前缀抓取既有 0–13 步的 ROI 哈希与事件观察值。场景及脚本静态语法和槽位编号检查通过；观察值不是独立真值，场景尚未完成候选运行预检。
+- 在 `task_3036e1d3` 工作树执行 `cargo build -p me-player --message-format=short`，等待受管构建队列期间手动中止，退出码 1；无构建及运行结论。
+- 仍待：完整五态逐步实际引用、事件与独立输出真值，资源失败与恢复、重新打包、Alpha Hit／遮罩、Inspector 事务、Camera／World 样本及正式双端比较。已有状态场景和回放不可作为完整 SS-02～05 验收夹具。
