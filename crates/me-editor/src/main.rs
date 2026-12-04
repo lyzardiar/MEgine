@@ -3,6 +3,11 @@
 
 mod agent_panel;
 mod animator_panel;
+mod audio_mixer_actions;
+mod audio_mixer_input;
+mod audio_mixer_panel;
+mod inspector_audio_routing;
+mod headless_audio_mixer;
 mod animator_skin3d_ext;
 mod asset_cache;
 mod asset_db;
@@ -40,6 +45,7 @@ mod headless_font_assets;
 mod headless_localization;
 mod localization_preview;
 mod inspector_font_ui;
+mod game_actions;
 mod game_input;
 mod game_nav_bridge;
 mod screen_reader;
@@ -48,6 +54,7 @@ mod gizmo_drag;
 mod headless;
 mod headless_canvas;
 mod headless_anim2d_events;
+mod headless_input_actions;
 mod headless_animator_blend_tree_1d;
 mod headless_canvas_graphic_effects;
 mod headless_canvas_alpha_hit;
@@ -313,7 +320,7 @@ impl NativeEditorRunner {
         match action {
             WindowAction::Minimize => w.set_minimized(true),
             WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
-            WindowAction::Close => event_loop.exit(),
+            WindowAction::Close => self.request_close(event_loop),
             WindowAction::Drag => { let _ = w.drag_window(); }
         }
     }
@@ -408,12 +415,18 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
 }
 
 impl NativeEditorRunner {
+    fn request_close(&mut self, event_loop: &ActiveEventLoop) {
+        if audio_mixer_actions::request_leave(&mut self.editor_state, &mut self.app, audio_mixer_actions::MixerLeave::Exit) {
+            if let Some(window) = &self.window { window.request_redraw(); }
+            return;
+        }
+        crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
+        event_loop.exit();
+    }
+
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => {
-                crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => self.request_close(event_loop),
             WindowEvent::Focused(true) => {
                 script_hot_reload::focus_changed(&mut self.editor_state);
                 self.editor_state.game_window_focus(&mut self.app, true);
@@ -450,7 +463,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.controls.modifiers = mods.state();
-                if self.editor_state.game_capture_owned() { self.editor_state.game_input.platform.modifiers = me_platform::Modifiers::from_winit(mods.state()); }
+                self.editor_state.game_modifiers(&mut self.app, me_platform::Modifiers::from_winit(mods.state()));
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
@@ -519,6 +532,7 @@ impl NativeEditorRunner {
                     return;
                 }
                 if let Some(tree) = &self.last_tree {
+                    self.editor_state.track_uncaptured_game_mouse(&mut self.app, tree, self.controls.cursor_px, button, state.is_pressed());
                     let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                     self.controls.handle_mouse_button(button, state, tree, &mut self.editor_state, &mut self.app, renderer);
                 }
@@ -576,6 +590,7 @@ impl NativeEditorRunner {
                         self.last_frame_instant = Instant::now();
                         self.controls.active_drag = None;
                     }
+                    self.editor_state.flush_game_action_save(&mut self.app);
                     if close { event_loop.exit(); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
@@ -778,6 +793,10 @@ fn main() {
         }
         return;
     }
+    if let Some(result) = headless_audio_mixer::run_if_requested(&args) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+        return;
+    }
     if let Some(result) = headless_audio_ue::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Audio verification failed: {error}");
@@ -788,6 +807,13 @@ fn main() {
     if let Some(result) = headless_anim2d_events::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("Animation Event Editor verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(result) = headless_input_actions::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Editor input actions verification failed: {error}");
             std::process::exit(1);
         }
         return;
@@ -828,6 +854,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics {
         let mut app = build_editor_app(true);
+        if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
         if let Some(path) = startup_scene && let Err(err) = state.open_scene_document(&path, &mut app) {
             let err = me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err);
             if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
@@ -847,12 +874,14 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         err
     })?;
     state.script_debug.enable_native_controls();
+    let mut app = build_editor_app(false);
+    if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
     let mut runner = NativeEditorRunner {
         #[cfg(windows)]
         screen_reader: None,
         #[cfg(windows)]
         event_proxy: event_loop.create_proxy(),
-        app: build_editor_app(false),
+        app,
         startup_scene,
         startup_reporter: reporter,
         startup_error: None,

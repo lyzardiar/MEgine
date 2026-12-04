@@ -1,0 +1,6 @@
+(
+    schema_version: 2,
+    guid: ((42, 117, 209, 84, 163, 58, 71, 212, 148, 91, 16, 230, 105, 44, 183, 12)),
+    importer: Scene,
+    texture: (srgb: true, normal_map: false, generate_mips: true, max_size: 4096),
+)

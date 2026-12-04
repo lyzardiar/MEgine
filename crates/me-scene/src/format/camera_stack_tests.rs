@@ -20,7 +20,7 @@ fn scene() -> SceneAsset {
         SerializedCameraStackOverlay2D { camera: Disk::Entity(20), layer_mask: 8 },
         SerializedCameraStackOverlay2D { camera: Disk::Missing(20), layer_mask: 4 },
     ] });
-    SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Stack".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+    SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Stack".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![base, record(20, Some(10)), record(30, None)] }
 }
 

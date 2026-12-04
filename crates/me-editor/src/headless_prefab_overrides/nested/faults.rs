@@ -1,7 +1,7 @@
 use super::*;
 use super::replay::disabled_action;
 use me_asset::ImporterKind;
-use me_scene::{PrefabSourceRegistry, prefab_instance::nested::{NestedPrefabFailure as Failure, scene_position}};
+use me_scene::{PrefabSourceRegistry, prefab_instance::nested::{NestedPrefabFailure as Failure, NestedPrefabIssue, scene_position}};
 
 pub(super) const MODES: [&str; 8] = ["self-cycle", "two-cycle", "depth", "variant-source", "missing", "foreign-guid", "illegal-path", "topology"];
 
@@ -48,7 +48,7 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
     require(scene_position(&replay.editor.app.world, selected).and_then(|position| position.issue).is_some(), "nested Inspector lost the failed position identity")?;
     require(replay.editor.scene().entities == scene.entities, "fault changed materialized values, stable IDs or override keys")?;
     require(after_scan == injected && extra.as_ref().map(|path| asset_pair(path)).transpose()? == extra_digest, "fault rescan wrote author files")?;
-    let ui = invalid_feedback(replay, selected_id);
+    let ui = invalid_feedback(replay, selected_id, &issue);
     fs::write(&parent, p_bytes)?;
     if let Some(path) = extra {
         fs::remove_file(AssetMeta::sidecar_path(&path))?;
@@ -73,12 +73,26 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
     ui
 }
 
-fn invalid_feedback(replay: &mut Replay<'_>, selected_id: u64) -> Result {
+fn invalid_feedback(replay: &mut Replay<'_>, selected_id: u64, issue: &NestedPrefabIssue) -> Result {
     for (size, width) in [([1600, 900], 360.0), ([880, 640], 200.0)] {
         replay.editor.layout(size, width);
         replay.editor.select(selected_id)?;
         replay.frame("invalid-source", size, width)?;
         let text = replay.text(&["InspPrefabBanner", "PrefabSource", "PrefabNested", "PrefabOverridesBtn"]);
+        if issue.failure == Failure::Missing {
+            let banner = replay.visible_text("InspectorBody", &["PrefabNestedUnavailable", "InspPrefabBanner::stored", "PrefabNestedIssue::",
+                "PrefabNestedIssueChild", "PrefabOverridesBtn::lbl", "PrefabRescanSourceBtn::lbl"])?;
+            replay.note("missing-source-banner", json!({"width": width, "text": banner, "issue": issue.to_string()}));
+            require(banner.contains("Nested dependency unavailable") && banner.contains("Stored (1)")
+                && banner.contains("Revert & Apply disabled while the nested dependency is unavailable")
+                && banner.contains(&format!("Position #{} · Child Prefab missing", issue.position))
+                && banner.replace(' ', "").contains(&format!("C:{}", issue.child.path).replace(' ', "")) && !text.contains("Corrupt Prefab"),
+                format!("{width} px missing-source banner omitted the dependency diagnosis: {banner}"))?;
+            let before = replay.fingerprints()?;
+            replay.click(RESCAN)?;
+            require(replay.text(&["PrefabNestedUnavailable"]).contains("Nested dependency unavailable"), "rescan cleared the missing dependency before C was restored")?;
+            require(replay.fingerprints()? == before, "missing-source rescan wrote author files")?;
+        }
         replay.click("PrefabOverridesBtn")?;
         replay.frame("stored-overrides", size, width)?;
         disabled_action(replay, "PrefabPopupRevertAllBtn")?;

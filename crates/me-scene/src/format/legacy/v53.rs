@@ -1,9 +1,10 @@
 //! Frozen MSCENE53 layout from rewrite/v2 with shared sprite skeletons.
 
-use super::{Archive, Deserialize, canvas_sprite_swap::{ButtonV52, ToggleV52}};
+use super::{Archive, Deserialize, common::AudioSourceV51, canvas_sprite_swap::{ButtonV52, ToggleV52}};
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(Default, rkyv::Serialize))]
 struct EntityV53 {
     stable_id: u64,
     name: String,
@@ -65,7 +66,7 @@ struct EntityV53 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -88,6 +89,7 @@ struct EntityV53 {
 }
 
 #[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
 struct SceneV53 {
     schema_version: u32,
     name: String,
@@ -100,7 +102,7 @@ pub(in crate::format) fn decode_bin_v53(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV53, rkyv::rancor::Error>(payload).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
     if scene.schema_version != 53 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
 }
@@ -166,7 +168,7 @@ impl From<EntityV53> for EntityRecord {
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
@@ -209,4 +211,40 @@ fn canvas_sprite_swap_reads_published_v53_shared_parts() {
     let rewritten = encode_scene_bin(&scene).unwrap();
     assert!(rewritten.starts_with(super::super::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&rewritten).unwrap(), scene);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_audio::AudioBus;
+    use me_base::AssetGuid;
+    use me_project::audio_mixer::MixerGroupId;
+    use me_render::sprite_skin::SpritePartMember2D;
+
+    #[test]
+    fn audio_scene_reads_published_mscene53_shared_skeleton_and_legacy_bus() {
+        let skeleton = SharedSpriteSkeleton2D { library_guid: AssetGuid([53; 16]), library_path: "assets/Old.spriteparts.ron".into() };
+        let member = SpritePartMember2D { group_root_id: 10, category_id: 20, part_id: 30 };
+        let archived = SceneV53 {
+            schema_version: 53, name: "Shared skeleton baseline".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+            entities: vec![
+                EntityV53 { stable_id: 10, name: "Skeleton".into(), shared_sprite_skeleton_2d: Some(skeleton.clone()), ..Default::default() },
+                EntityV53 { stable_id: 11, name: "Part and audio".into(), parent_id: Some(10),
+                    sprite_skin_2d: Some(SerializedSpriteSkin2D { shared_member: Some(member), ..Default::default() }),
+                    audio_source: Some(SerializedAudioSource { bus: AudioBus::Music, volume: 0.375, ..Default::default() }.into()),
+                    ..Default::default() },
+            ],
+        };
+        let mut bytes = b"MSCENE53".to_vec();
+        bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&archived).unwrap());
+        let scene = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+        assert_eq!((scene.schema_version, scene.name.as_str(), scene.audio_startup_snapshot), (SCENE_SCHEMA_VERSION, "Shared skeleton baseline", None));
+        assert_eq!(scene.entities[0].shared_sprite_skeleton_2d.as_ref(), Some(&skeleton));
+        assert_eq!(scene.entities[1].parent_id, Some(10));
+        assert_eq!(scene.entities[1].sprite_skin_2d.as_ref().unwrap().shared_member, Some(member));
+        let source = scene.entities[1].audio_source.as_ref().unwrap();
+        assert_eq!((source.bus, source.volume, &source.output_group), (AudioBus::Music, 0.375, &None));
+        assert_eq!(MixerGroupId::from(source.bus), MixerGroupId::MUSIC);
+        assert_eq!(crate::format::binary::decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap(), scene);
+    }
 }

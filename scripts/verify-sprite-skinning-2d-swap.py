@@ -321,6 +321,20 @@ def fault_reason(record):
     return next(iter(reason)) if isinstance(reason, dict) else reason
 
 
+def missing_slice_inspector(directory):
+    root = next((row for row in records(directory, "inspector") if row["checkpoint"] == "fault-root"), None)
+    require(root is not None, "missing fault-root Inspector capture")
+    for category, expected in ((10, ("Ready · Green #101",)),
+                               (20, ("Invalid Binding", "Amber #202", "missing slice ID 999", "Fallback: static SpriteRenderer"))):
+        lines = [control for control in root["controls"] if control["text"] and
+                 re.fullmatch(rf"SkinSwap::Category{category}::\d+(?:::line_\d+)?", control["id"])]
+        text = " ".join(control["text"] for control in lines)
+        require(all(fragment in text for fragment in expected), f"{root['width']}px category #{category}: {text!a}")
+        require(all(0 <= y and y + height <= (640 if root["width"] < 224 else 900)
+                    for _, y, _, height in (control["rect"] for control in lines)),
+                f"{root['width']}px category #{category}: summary outside capture")
+
+
 def fault_case(run, label):
     reason, cook_diagnostic, affected = FAULTS[label]
     project = run.project(label)
@@ -342,6 +356,9 @@ def fault_case(run, label):
     if label in {"missing-slice", "inactive-bad-part"}:
         narrow, _ = run.route(f"narrow-{label}", "me-editor", "fault-narrow", project)
         require(one(narrow, "fault") == fault, "narrow Inspector changed runtime fault results")
+        if label == "missing-slice":
+            missing_slice_inspector(editor)
+            missing_slice_inspector(narrow)
     player, stdout = run.route(f"player-{label}", "me-player", "fault", project, expected=int(bool(affected)))
     if affected:
         match = re.search(r'preflight failed:\s*(\{"code":"SpritePartPreflightFailed".*)', stdout)
@@ -402,7 +419,7 @@ def inspection(run, narrow):
     sources = run.info["sources"]
     schedule(directory, sources, editor=True)
     states = {row["checkpoint"]: row for row in records(directory, "inspector")}
-    expected = {"edit-root", "edit-member", "tab-forward", "tab-reverse", "play-f0-member", "play-f0-root",
+    expected = {"edit-root", "edit-member", "select-root-focus", "tab-forward", "tab-reverse", "play-f0-member", "play-f0-root",
                 "pause-f14-queued", "play-f15-member", "play-f15-root", "play-f16-member", "play-f16-root",
                 "pre-stop-queued", "stop-root", "stop-member"}
     require(expected <= states.keys(), "Inspector screenshots or interaction checkpoints are missing")

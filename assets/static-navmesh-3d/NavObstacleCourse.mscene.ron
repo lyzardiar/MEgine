@@ -1,0 +1,126 @@
+(
+    schema_version: 57,
+    name: "NavObstacleCourse",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera", tag: "MainCamera", active: true, is_static: false, parent_id: None, sibling_index: 0,
+            translation: (0.0, 18.0, 5.0), rotation: (-0.5948228, 0.0, 0.0, 0.8038569), scale: (1.0, 1.0, 1.0),
+            camera: Some((projection: Perspective, clear_flags: SolidColor, fov_y_degrees: 45.0, near: 0.1, far: 100.0, clear_color: (0.045, 0.055, 0.075, 1.0), active: true)),
+        ),
+        (
+            stable_id: 2, name: "DirectionalSun", tag: "", active: true, is_static: false, parent_id: None, sibling_index: 1,
+            translation: (0.0, 20.0, 0.0), rotation: (-0.4829629, -0.2241439, -0.1294095, 0.8365163), scale: (1.0, 1.0, 1.0),
+            dir_light: Some((color: (1.0, 1.0, 1.0), intensity: 3.2, cast_shadows: true)),
+        ),
+        (
+            stable_id: 3, name: "Surface", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 2,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+            navmesh_surface_3d: Some((
+                enabled: true,
+                asset_guid: Some(((93, 184, 34, 210, 77, 19, 68, 142, 155, 12, 201, 45, 88, 160, 7, 31))),
+                asset_path: "assets/static-navmesh-3d/NavObstacleCourse_Surface.navmesh.bin",
+                bake_settings: (
+                    agent_radius: 0.50, agent_height: 2.00, max_slope_deg: 45.0, max_step_height: 0.40,
+                    cell_size: 0.20, cell_height: 0.10, min_region_area: 1.0, world_bounds_override: None, include_static_colliders: true,
+                ),
+            )),
+        ),
+        (
+            stable_id: 4, name: "SubgradeAnchor", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 3,
+            translation: (0.0, -0.50, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.0, 1.0, 2.0),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 10, name: "ObstacleWall", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 4,
+            translation: (0.0, 1.25, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 2.5, 6.0),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.88, 0.025, 0.045, 1.0), metallic: 0.0, roughness: 0.78, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
+        ),
+        (
+            stable_id: 11, name: "PatrolAgent", tag: "", active: true, is_static: false, parent_id: None, sibling_index: 5,
+            translation: (-4.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            scripts: [
+                (
+                    slot_id: 1, enabled: true,
+                    script_guid: Some(((181, 63, 140, 29, 214, 95, 76, 38, 162, 179, 51, 108, 240, 17, 85, 196))),
+                    script_path: "assets/static-navmesh-3d/scripts/NavGoalDriver.js",
+                    fields: [(name: "targetPos", value: Vec3((4.0, 0.0, 0.0))), (name: "allowPartial", value: Bool(false))],
+                ),
+            ],
+            nav_agent_3d: Some((
+                enabled: true, speed: 4.0, acceleration: 12.0, angular_speed_deg: 360.0,
+                stopping_distance: 0.10, auto_braking: true, base_offset: 0.0,
+            )),
+        ),
+        (
+            stable_id: 12, name: "PatrolAgent_Visual", tag: "", active: true, is_static: false, parent_id: Some(11), sibling_index: 0,
+            translation: (0.0, 1.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.00, 0.80),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.025, 0.82, 0.095, 1.0), metallic: 0.0, roughness: 0.65, emissive: (0.0, 0.0, 0.0), shading_model: 2)),
+        ),
+        (
+            stable_id: 20, name: "WestWingGround", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 6,
+            translation: (-20.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 21, name: "N2_Wall_OuterNorth", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 7,
+            translation: (-18.0, 1.25, -7.175), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.50, 5.65),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.43, 0.31, 0.25, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 22, name: "N2_Wall_Middle", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 8,
+            translation: (-18.0, 1.25, -0.275), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.50, 6.75),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.43, 0.31, 0.25, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 23, name: "N2_Wall_OuterSouth", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 9,
+            translation: (-18.0, 1.25, 7.450), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.50, 5.10),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.43, 0.31, 0.25, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 24, name: "N2_DoorPlug", tag: "", active: false, is_static: true, parent_id: None, sibling_index: 10,
+            translation: (-18.0, 1.25, 4.000), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.50, 1.80),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.74, 0.33, 0.11, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 30, name: "WestSlopeGround", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 11,
+            translation: (-40.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 31, name: "HighPlatform_Left", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 12,
+            translation: (-45.6, 0.50, -3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (8.80, 3.00, 4.00),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.39, 0.41, 0.44, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 32, name: "LowBeamLintel", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 13,
+            translation: (-40.0, 1.60, -3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (2.40, 0.80, 4.00),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.61, 0.41, 0.19, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 33, name: "HighPlatform_Right", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 14,
+            translation: (-34.4, 0.50, -3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (8.80, 3.00, 4.00),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.39, 0.41, 0.44, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 34, name: "N3_BackWall_East", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 15,
+            translation: (-30.0, 1.25, -7.5), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.80, 2.50, 5.00),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.43, 0.31, 0.25, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 35, name: "SlopeRamp30", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 16,
+            translation: (-45.8, 0.7267949, 0.8052559), rotation: (0.2588190, 0.0, 0.0, 0.9659258), scale: (4.40, 0.40, 4.40),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.39, 0.41, 0.44, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 36, name: "SlopeRamp60", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 17,
+            translation: (-34.2, 0.7741670, -0.5232051), rotation: (0.5000000, 0.0, 0.0, 0.8660254), scale: (4.40, 0.40, 2.60),
+            mesh: Some((mesh_id: 0, enabled: true, base_color: (0.50, 0.34, 0.28, 1.0), metallic: 0.0, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+        (
+            stable_id: 40, name: "FloatingIsland", tag: "", active: true, is_static: true, parent_id: None, sibling_index: 18,
+            translation: (16.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.30, 1.00, 0.30),
+            mesh: Some((mesh_id: 2, enabled: true, base_color: (0.28, 0.30, 0.34, 1.0), metallic: 0.05, roughness: 0.85, emissive: (0.0, 0.0, 0.0), shading_model: 0)),
+        ),
+    ],
+)

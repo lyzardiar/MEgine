@@ -7,7 +7,7 @@
 pub mod animation_2d;
 pub mod sprite_parts_2d;
 mod audio;
-pub use audio::{SerializedAudioListener, SerializedAudioSource};
+pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
 mod canvas;
 mod canvas_group;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};

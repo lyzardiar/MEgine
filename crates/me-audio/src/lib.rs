@@ -2,18 +2,25 @@
 
 mod decoder;
 mod engine;
-mod mixer;
+mod headless_backend;
+mod mixer_graph;
+mod mixer_session;
+mod mixer_snapshot;
 mod ogg_input;
 mod render_sound;
 mod residency;
 mod scene;
 mod streaming;
 mod voice;
+mod voice_routing;
 mod vorbis;
 
 pub use kira::Frame;
 pub use me_asset::AudioLoadType;
-pub use mixer::{AudioDeviceStatus, MOCK_SAMPLE_RATE};
+pub use headless_backend::{HeadlessAudioBackend, MOCK_SAMPLE_RATE};
+pub use me_project::audio_mixer::{MixerGroupId, MixerGroupRef, MixerSnapshotId};
+pub use mixer_graph::AudioDeviceStatus;
+pub use mixer_snapshot::MixerCurve;
 pub use residency::AudioFileClip;
 pub use scene::{AudioPlugin, AudioVoiceCommand, ListenerTelemetry, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
 pub use streaming::{COMPRESSED_SLOT_BUDGET_BYTES, STREAM_CHUNK_FRAMES, STREAM_POOL_BUDGET_BYTES, STREAM_READAHEAD_BYTES, STREAM_RING_CAPACITY_FRAMES, STREAM_SLOT_BUDGET_BYTES, STREAM_VOICE_LIMIT};
@@ -44,6 +51,12 @@ pub enum AudioError {
     BackendCommandOverflow { operation: &'static str },
     #[error("audio preview is only available in Edit mode")]
     InvalidSession,
+    #[error("audio mixer group {0:?} not found")]
+    MixerGroupNotFound(MixerGroupId),
+    #[error("audio mixer snapshot `{0}` not found")]
+    SnapshotNotFound(String),
+    #[error("invalid audio mixer configuration: {0}")]
+    InvalidMixer(String),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -166,6 +179,7 @@ pub struct AudioListener;
 
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct AudioSource {
+    pub output_group: Option<MixerGroupRef>,
     pub clip: AudioClipRef,
     pub clip_id: String,
     pub bus: AudioBus,
@@ -184,7 +198,7 @@ pub struct AudioSource {
 impl Default for AudioSource {
     fn default() -> Self {
         Self {
-            clip: AudioClipRef::None, clip_id: String::new(), bus: AudioBus::Sfx, volume: 1.0, pitch: 1.0,
+            output_group: None, clip: AudioClipRef::None, clip_id: String::new(), bus: AudioBus::Sfx, volume: 1.0, pitch: 1.0,
             looping: false, loop_region: None, priority: 128, play_on_awake: false, spatial: true,
             min_distance: 1.0, max_distance: 40.0, play_requested: false,
         }

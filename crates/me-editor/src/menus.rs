@@ -238,6 +238,7 @@ pub fn attach_active_popover(
                     "Rendering",
                     vec![item_ex("Win_Lighting", Some(ic::SUN), "Lighting", "", true, state.dock.is_tab_active("lighting"))],
                 ),
+                submenu("win-audio", Some(ic::MUSIC), "Audio", vec![item_ex("Win_AudioMixer", Some(ic::MUSIC), "Audio Mixer", "", true, state.dock.is_tab_active("audio_mixer"))]),
                 submenu(
                     "win-analysis",
                     Some(ic::ACTIVITY),

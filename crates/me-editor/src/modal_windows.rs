@@ -43,6 +43,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 430.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
+        ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
     let mw = mw.min((win_w - 40.0).max(320.0));
@@ -88,6 +89,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
         ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
+        ActiveModal::AudioMixerLeave => crate::audio_mixer_panel::leave_dialog(tree, dlg, state, mw),
         ActiveModal::None => {}
     }
 
@@ -112,6 +114,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
         ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
         ("SettingsCat_Localization", ic::GLOBE, "Localization", SettingsCategory::Localization),
+        ("SettingsCat_AudioMixer", ic::MUSIC, "Audio Mixer", SettingsCategory::AudioMixer),
         ("SettingsCat_Time", ic::HISTORY, "Time", SettingsCategory::Time),
         ("SettingsCat_Editor", ic::GRID_3X3, "Editor & Grid", SettingsCategory::Editor),
         ("SettingsCat_Tags", ic::TAG, "Tags & Layers", SettingsCategory::TagsLayers),
@@ -161,6 +164,10 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
+        SettingsCategory::AudioMixer => {
+            let mixer = crate::audio_mixer_panel::build(tree, app, state, (mw - nav_w - 37.0).max(200.0), (h - 100.0).max(120.0));
+            tree.add_child(pane, mixer);
+        }
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
         SettingsCategory::Localization => crate::localization_settings_ui::build(tree, pane, app, state),
         SettingsCategory::QualityUrp => {

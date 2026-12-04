@@ -40,6 +40,7 @@ pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, wid
 }
 
 fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
+    state.mixer.focus_order.borrow_mut().clear();
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
     crate::inspector_image_fill_actions::cancel_if_stale(state, app);
     crate::inspector_2d::inspector_ui_mask_actions::UiMaskCutoffDragSession::cancel_if_stale(state, app);

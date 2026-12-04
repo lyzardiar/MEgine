@@ -156,5 +156,5 @@ struct SceneV5 {
 pub(in crate::format) fn decode_bin_v5(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     let scene = rkyv::from_bytes::<SceneV5, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 5 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset { schema_version: 5, name: scene.name, physics_2d: Default::default(), physics_3d: Default::default(), entities: scene.entities.into_iter().map(Into::into).collect() })
+    Ok(SceneAsset { schema_version: 5, name: scene.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: scene.entities.into_iter().map(Into::into).collect() })
 }

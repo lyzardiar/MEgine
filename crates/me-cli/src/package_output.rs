@@ -168,6 +168,8 @@ struct PreviousPayload {
     localization_payload: BTreeMap<String, String>,
     #[serde(default)]
     audio_mixer_hash: Option<String>,
+    #[serde(default)]
+    input_actions_hash: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,11 +185,15 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
         ron::from_str(&text).map_err(|err| error(err.to_string()))?
     };
     let mut obsolete = BTreeSet::new();
-    if let Some(hash) = old.audio_mixer_hash.filter(|_| desktop) {
-        let relative = Path::new(me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH);
+    for (hash, relative, error_code) in [
+        (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
+        (old.input_actions_hash, me_platform::action_model::INPUT_ACTIONS_PATH, "InputActionsPackageFileChanged"),
+    ] {
+        let Some(hash) = hash else { continue; };
+        let relative = Path::new(relative);
         if !stage.join(relative).is_file() && let Some(path) = regular_source(output, relative)? {
             if hash_payload_file(&path)? != hash {
-                return Err(format!("AudioMixerPackageFileChanged: {}", path.display()));
+                return Err(format!("{error_code}: {}", path.display()));
             }
             obsolete.insert(path);
         }

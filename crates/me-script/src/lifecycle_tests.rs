@@ -5,6 +5,9 @@ use me_base::AssetGuid;
 use me_ecs::{Component, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
+#[path = "action_input_tests.rs"]
+mod action_input_tests;
+
 #[path = "anim_events_tests.rs"]
 mod anim_events_tests;
 
@@ -23,6 +26,8 @@ mod canvas_link_tests;
 
 #[path = "image_fill_tests.rs"]
 mod image_fill_tests;
+#[path = "audio_mixer_tests.rs"]
+mod audio_mixer_tests;
 
 #[path = "joints_2d_tests.rs"]
 mod joints_2d_tests;

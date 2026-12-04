@@ -187,6 +187,7 @@ pub(in crate::format) fn decode_bin_v11(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV11, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != 11 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: 11, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
         physics_3d: Default::default(),
         entities: scene.entities.into_iter().map(Into::into).collect(),

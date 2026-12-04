@@ -300,10 +300,12 @@ pub enum ActiveModal {
     BuildSettings,
     UndoHistory,
     SpriteDraftLeave,
+    AudioMixerLeave,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SettingsCategory {
+    AudioMixer,
     TextFonts,
     Localization,
     #[default]

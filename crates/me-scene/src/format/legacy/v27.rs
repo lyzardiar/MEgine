@@ -188,11 +188,11 @@ pub(in crate::format) fn decode_bin_v27(payload: &[u8]) -> Result<SceneAsset, Sc
         (Err(prefab), Err(joints)) => return Err(SceneFormatError::Binary(format!("invalid MSCENE27 scene (Prefab: {prefab}; joints: {joints})"))),
     };
     let scene = if let Some(scene) = prefab {
-        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
             entities: scene.entities.into_iter().map(|row| { let link = row.prefab_link.clone(); row.into_current(link, None, None) }).collect() }
     } else {
         let scene = joints.expect("one v27 layout decoded");
-        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
+        SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
             entities: scene.entities.into_iter().map(|row| { let (fixed, hinge) = (row.fixed_joint_3d, row.hinge_joint_3d); row.into_current(None, fixed, hinge) }).collect() }
     };
     if scene.schema_version != 27 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }

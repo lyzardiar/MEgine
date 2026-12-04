@@ -41,6 +41,7 @@ mod canvas_group;
 mod canvas_fit_scroll;
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
+pub mod input_actions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_alpha_hit_replay;
 pub mod canvas_replay_trace;

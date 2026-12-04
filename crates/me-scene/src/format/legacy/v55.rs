@@ -1,4 +1,4 @@
-//! Frozen MSCENE55 layout before Canvas text bindings.
+//! Frozen MSCENE55 layout before Canvas text bindings and audio mixer routing.
 
 use super::{Archive, Deserialize};
 use crate::format::*;
@@ -66,7 +66,7 @@ struct EntityV55 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<super::common::AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     /// Authored ID for an in-memory snapshot keyed by ECS handles.
     #[doc(hidden)]
@@ -104,6 +104,7 @@ pub(in crate::format) fn decode_bin_v55(payload: &[u8]) -> Result<SceneAsset, Sc
     let scene = rkyv::from_bytes::<SceneV55, rkyv::rancor::Error>(payload).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
     if scene.schema_version != 55 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
+        audio_startup_snapshot: None,
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         entities: scene.entities.into_iter().map(Into::into).collect(),
     })
@@ -170,7 +171,7 @@ impl From<EntityV55> for EntityRecord {
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
@@ -233,4 +234,23 @@ fn mscene55_migrates_literal_and_dropdown_without_authoring_bindings() {
     let label = instantiate_prefab(&mut instance, &prefab, Vec3::ZERO, &[])[0];
     assert_eq!(instance.get::<LocalizedTextBinding>(label), Some(&binding));
     assert_eq!(instance.get::<UiDropdown>(label).unwrap().options[1].localization_key, "hud.choice");
+}
+
+#[cfg(test)]
+#[test]
+fn mscene55_preserves_virtual_camera_and_legacy_audio() {
+    let source = SerializedAudioSource::default();
+    let camera = me_render::VirtualCamera2D::default();
+    let scene = SceneV55 {
+        schema_version: 55, name: "Virtual camera with audio".into(),
+        physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV55 { stable_id: 1, virtual_camera_2d: Some(camera), audio_source: Some(source.clone().into()), ..Default::default() }],
+    };
+    let mut bytes = b"MSCENE55".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    let migrated = crate::format::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(migrated.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(migrated.audio_startup_snapshot.is_none());
+    assert_eq!(migrated.entities[0].virtual_camera_2d, Some(camera));
+    assert_eq!(migrated.entities[0].audio_source.as_ref(), Some(&source));
 }

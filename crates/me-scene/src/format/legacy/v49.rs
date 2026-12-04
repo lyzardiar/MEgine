@@ -1,4 +1,5 @@
 //! Frozen rkyv layout of the scene archive before isometric grids and directional area forces.
+use super::common::AudioSourceV51;
 use super::v9::GridV9;
 use super::{Archive, Deserialize};
 use crate::format::*;
@@ -63,7 +64,7 @@ struct EntityV49 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
@@ -97,7 +98,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
         schema_version: scene.schema_version,
         name: scene.name,
         physics_2d: scene.physics_2d,
-        physics_3d: scene.physics_3d,
+        physics_3d: scene.physics_3d, audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
             stable_id: row.stable_id,
             name: row.name,
@@ -157,7 +158,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
@@ -216,7 +217,7 @@ pub(in crate::format) fn encode_v49_for_test(scene: SceneAsset) -> Vec<u8> {
             shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(|skin| super::SpriteSkinV49 { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path }), camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
-            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source, audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
+            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into), audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter, lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d, sorting_group: row.sorting_group,

@@ -158,8 +158,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-const AUDIO_SCHEMA_VERSION: u32 = 25;
-pub const SCENE_SCHEMA_VERSION: u32 = 56;
+pub const SCENE_SCHEMA_VERSION: u32 = 57;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -442,6 +441,9 @@ pub struct SceneAsset {
     pub physics_2d: PhysicsSettings2D,
     #[serde(default)]
     pub physics_3d: PhysicsSettings3D,
+    /// Explicit initial mixer snapshot override, resolved by the scene load caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>,
     pub entities: Vec<EntityRecord>,
 }
 
@@ -537,6 +539,7 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
         name,
         physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
         physics_3d: world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default(),
+        audio_startup_snapshot: world.get_resource::<crate::SceneStartupSnapshot>().map(|snapshot| snapshot.0),
         entities: entities.into_iter().map(|(_, record)| record).collect(),
     }
 }
@@ -685,6 +688,11 @@ pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Resu
         tracing::warn!(%err, "invalid particle emitter retained for repair");
     }
     me_audio::stop_all_scene_voices(world);
+    if let Some(snapshot) = scene.audio_startup_snapshot {
+        world.insert_resource(crate::SceneStartupSnapshot(snapshot));
+    } else {
+        world.remove_resource::<crate::SceneStartupSnapshot>();
+    }
     AnimationRuntime2D::stop(world);
     reset_particle_simulation_2d(world);
     reset_particle_simulation_3d(world);

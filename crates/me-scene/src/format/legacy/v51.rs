@@ -1,10 +1,11 @@
 //! Frozen MSCENE51 rkyv layout with isometric grids, before 3D particles and shared Sprite bindings.
 
 use super::{Archive, Deserialize};
+use super::common::AudioSourceV51;
 use crate::format::*;
 
 #[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[cfg_attr(test, derive(rkyv::Serialize, Default))]
 struct EntityV51 {
     stable_id: u64,
     name: String,
@@ -24,6 +25,7 @@ struct EntityV51 {
     sprite: Option<SerializedSpriteRenderer>,
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
+    /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
     ui_text: Option<SerializedUiText>,
@@ -44,6 +46,7 @@ struct EntityV51 {
     ui_input_field: Option<SerializedUiInputField>,
     ui_navigation: Option<SerializedUiNavigation>,
     scripts: Vec<ScriptSlot>,
+    /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
@@ -63,8 +66,10 @@ struct EntityV51 {
     collider_3d: Option<Collider3D>,
     fixed_joint_3d: Option<SerializedFixedJoint3D>,
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
-    audio_source: Option<SerializedAudioSource>,
+    audio_source: Option<AudioSourceV51>,
     audio_listener: Option<SerializedAudioListener>,
+    /// Authored ID for an in-memory snapshot keyed by ECS handles.
+    #[doc(hidden)]
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
@@ -94,11 +99,13 @@ struct SceneV51 {
 
 pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     let scene = rkyv::from_bytes::<SceneV51, rkyv::rancor::Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if scene.schema_version != 51 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
     Ok(SceneAsset {
         schema_version: scene.schema_version,
         name: scene.name,
         physics_2d: scene.physics_2d,
         physics_3d: scene.physics_3d,
+        audio_startup_snapshot: None,
         entities: scene.entities.into_iter().map(|row| EntityRecord {
             stable_id: row.stable_id,
             name: row.name,
@@ -158,7 +165,7 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
             collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d,
             hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source,
+            audio_source: row.audio_source.map(Into::into),
             audio_listener: row.audio_listener,
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
@@ -181,6 +188,23 @@ pub(in crate::format) fn decode_bin_v51(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 #[cfg(test)]
+pub(in crate::format) fn encode_v51_audio_for_test(source: SerializedAudioSource) -> Vec<u8> {
+    let scene = SceneV51 {
+        schema_version: 51, name: "Legacy audio".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![
+            EntityV51 {
+                stable_id: 1, name: "Legacy source".into(), active: true, audio_source: Some(source.into()),
+                audio_listener: Some(SerializedAudioListener), sorting_group: Some(me_render::SortingGroup::default()), ..Default::default()
+            },
+            EntityV51 { stable_id: 2, name: "No source".into(), active: true, ..Default::default() },
+        ],
+    };
+    let mut bytes = b"MSCENE51".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    bytes
+}
+
+#[cfg(test)]
 pub(in crate::format) fn encode_v51_for_test(scene: SceneAsset) -> Vec<u8> {
     let legacy = SceneV51 {
         schema_version: 51,
@@ -199,7 +223,7 @@ pub(in crate::format) fn encode_v51_for_test(scene: SceneAsset) -> Vec<u8> {
             shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(|skin| super::SpriteSkinV49 { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path }), camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
-            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source, audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
+            fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source.map(Into::into), audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter, lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d, sorting_group: row.sorting_group, area_directional_force_2d: row.area_directional_force_2d,
