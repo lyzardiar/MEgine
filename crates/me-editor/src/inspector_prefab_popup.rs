@@ -20,7 +20,7 @@ pub(super) fn item_id(app: &App, entity: Entity, key: &str) -> String {
 pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, key: &str) -> Vec<MenuEntry> {
     let Some(node) = linked(app, entity) else { return Vec::new(); };
     let Some(added) = marked_component(app, node, key) else { return Vec::new(); };
-    let target = if super::prefab_ops::variant_base(app, node).is_some() { "Variant" } else { "Prefab" };
+    let target = super::revert_target(app, entity, node);
     let (id, text) = if added { ("CompCtx_RemoveAddedComp", "Revert Added Component".into()) }
         else { ("CompCtx_RevertComp", format!("Revert Component to {target}")) };
     let reason = key.parse().ok().map_or(Some("Unsupported Prefab component"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Component(key)));
@@ -51,13 +51,15 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
         OpenMenu::PrefabFieldContext => {
             let [x, y] = state.prefab_ui.anchor;
             let placement = target.parse::<PrefabFieldId>().is_ok_and(|field| field.is_root_placement(entity == node.instance_root));
-            let entries = if placement {
+            let entries = if super::prefab_ops::nested_placement_locked(app, entity, target) {
+                vec![item_ex("FieldCtx_RevertField", Some(ic::MAP_PIN), "Position inherited from P", "Nested placement is locked in the scene", false, false)]
+            } else if placement {
                 let value = super::prefab_ops::origin_preview(app, entity, &node, target);
                 let text = value.as_ref().map_or_else(|| "Revert Position to Prefab Origin".into(), |src| format!("Revert Position to Prefab Origin ({src})"));
                 vec![item_ex("FieldCtx_RevertRootOrigin", Some(ic::MAP_PIN), text, "", can_revert && value.is_some(), false)]
             } else {
                 let text = title(target);
-                let direct = if super::prefab_ops::variant_base(app, &node).is_some() { "Variant" } else { "Prefab" };
+                let direct = super::revert_target(app, entity, &node);
                 vec![
                     item_ex("FieldCtx_RevertField", Some(ic::ROTATE_CCW), format!("Revert '{text}' to {direct}"), "", can_revert && node.overridden_fields.contains(target), false),
                     {
@@ -103,7 +105,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         _ => None,
     };
     let max_height = (win[1] - 12.0).clamp(100.0, 280.0);
-    let reason = apply::disabled(state, link, rows.iter().any(|row| row.key != "name" || row.entity != link.instance_root));
+    let reason = apply::scope_reason(app, state, link.instance_root, &PrefabApplyScope::Instance);
     let locate_base = super::base_path(app, state, link).is_some();
     *state.prefab_ui.apply.actions.borrow_mut() = [(reason.is_none(), apply::ALL), (locate_base, "PrefabPopupSelectBaseBtn")]
         .into_iter().filter_map(|(enabled, id)| enabled.then_some(id)).collect();
@@ -159,10 +161,15 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
             let id = format!("PrefabOvrNode_{}", stable_id(app, diff.entity));
             let member = linked(app, diff.entity).unwrap();
             let kind = if member.instance_root == diff.entity { "Root" } else { "Child" };
+            let member_label = if let Some(position) = super::scene_position(&app.world, diff.entity) {
+                format!("{} · #{} · {}", position.name, position.position_id, hierarchy_label(app, diff.entity))
+            } else {
+                format!("{} ({kind} · src #{})", hierarchy_label(app, diff.entity), member.source_entity_id)
+            };
             let row = kit::row(tree, &id, 18.0, 4.0, [1.0, 5.0]);
             let icon = kit::icon(tree, format!("{id}::ic"), if kind == "Root" { ic::PACKAGE } else { ic::CORNER_DOWN_RIGHT }, 11.0, pk::PREFAB_BLUE);
             tree.add_child(row, icon);
-            label(tree, row, &format!("{id}::lbl"), &format!("{} ({kind} · src #{})", hierarchy_label(app, diff.entity), member.source_entity_id), pk::HI);
+            label(tree, row, &format!("{id}::lbl"), &member_label, pk::HI);
             tree.add_child(card, row);
             previous = Some(diff.entity);
         }

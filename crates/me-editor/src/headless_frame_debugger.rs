@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod camera_stack_probe;
+mod virtual_camera_2d;
 pub(crate) use camera_stack_probe::capture_trail_legacy;
 mod camera_stack_inspector;
 mod graph_checks;
@@ -33,6 +34,7 @@ const FULL: [u32; 2] = [1600, 900];
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
     if let Some(result) = static_mesh_lod::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_inspector::run_if_requested(args) { return Some(result); }
+    if let Some(result) = virtual_camera_2d::run_if_requested(args) { return Some(result); }
     if let Some(result) = camera_stack_probe::run_if_requested(args) { return Some(result); }
     if let Some(result) = image_mask::run_if_requested(args) { return Some(result); }
     if let Some(result) = sprite_mask_authoring::run_if_requested(args) { return Some(result); }

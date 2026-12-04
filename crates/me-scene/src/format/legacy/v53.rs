@@ -182,6 +182,7 @@ impl From<EntityV53> for EntityRecord {
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
+            virtual_camera_2d: None, virtual_camera_rig_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
         }
     }
@@ -206,6 +207,6 @@ fn canvas_sprite_swap_reads_published_v53_shared_parts() {
         assert_eq!((member.group_root_id, member.category_id, member.part_id), (2, category_id, part_id));
     }
     let rewritten = encode_scene_bin(&scene).unwrap();
-    assert!(rewritten.starts_with(b"MSCENE54"));
+    assert!(rewritten.starts_with(super::super::SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&rewritten).unwrap(), scene);
 }

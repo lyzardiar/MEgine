@@ -23,6 +23,7 @@ use crate::{kit, state::{CompKind, EditorState, FocusPanel, OpenMenu}, theme_ext
 use me_app::App;
 use me_ecs::{Entity, HierarchyOrder, ParentEntity};
 use me_scene::{EntityRecord, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneName, prefab_diff::PrefabFieldId, prefab_instance::{PrefabVariantSourceFailure, RegisteredPrefabSource, RegisteredPrefabVariant}};
+use me_scene::prefab_instance::nested::scene_position;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 use std::path::{Component, Path, PathBuf};
@@ -72,9 +73,22 @@ pub(crate) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str
 
 fn template_origin_label(app: &App, node: &PrefabInstanceNode, field: &PrefabFieldId) -> &'static str {
     if !resolved(node) { return "Stored"; }
+    if let Some(link) = registered_source(app, node).and_then(|source| source.nested.as_ref())
+        .and_then(|nested| nested.authored.entities.iter().find(|record| record.stable_id == node.source_entity_id))
+        .and_then(|record| record.prefab_link.as_ref()) {
+        if node.source_entity_id == link.instance_root_id && field.is_root_placement(true)
+            || link.overridden_fields.contains(field.as_str())
+            || field.component_key().is_some_and(|key| link.overridden_fields.contains(key)) { return "P"; }
+        return "C";
+    }
     let effective = registered_source(app, node).and_then(|source| source.variant.as_ref())
         .and_then(|variant| variant.effective_keys.get(&node.source_entity_id));
     if effective.is_some_and(|keys| keys.contains(field) || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" }
+}
+
+fn revert_target(app: &App, entity: Entity, node: &PrefabInstanceNode) -> String {
+    if let Some(position) = scene_position(&app.world, entity) { return format!("P / {}", position.name); }
+    if prefab_ops::variant_base(app, node).is_some() { "Variant".into() } else { "Prefab".into() }
 }
 
 pub(super) fn base_path(app: &App, state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
@@ -175,6 +189,8 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let path = node.source_state.resolved_source().map_or_else(|| node.source.path.clone(), |source| source.path);
     let file = path.rsplit(['/', '\\']).next().unwrap_or(&path);
     let entry = registered_source(app, node);
+    let position = scene_position(&app.world, entity);
+    let nested_issue = entry.and_then(|source| source.nested_issue.as_ref());
     let variant = entry.and_then(|source| source.variant.as_ref());
     let issue = entry.and_then(|source| source.variant_issue.as_ref());
     let is_variant = variant.is_some() || issue.is_some();
@@ -196,14 +212,18 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let icon = kit::icon(tree, "PrefabSourceRow::ic", if resolved(node) { ic::PACKAGE } else { ic::TRIANGLE_ALERT }, 13.0, tint);
     tree.add_child(source, icon);
     label(tree, source, "PrefabSourceRow::lbl", &title, tint);
-    button(tree, state, source, "PrefabSelectAssetBtn", if narrow { "" } else { "Select" }, narrow.then_some(ic::LINK), [if narrow { 22.0 } else { 48.0 }, 20.0], prefab_ops::source_path(state, node).is_some(), false);
+    let nested_parent = nested_issue.is_some() || app.world.get_resource::<PrefabSourceRegistry>()
+        .is_some_and(|registry| registry.nested_document(&node.source).is_some());
+    let (select, icon, select_width) = if nested_parent { ("Select P", None, 53.0) }
+        else if narrow { ("", Some(ic::LINK), 22.0) } else { ("Select", None, 48.0) };
+    button(tree, state, source, "PrefabSelectAssetBtn", select, icon, [select_width, 20.0], prefab_ops::source_path(state, node).is_some(), false);
     if let Some(text) = upgraded { notice(tree, banner, "InspPrefabBanner::upgraded", &text, pk::MUTED, pad); }
     if !resolved(node) {
         let text = "Stored scene values · Revert & Apply disabled";
         if is_variant { wrapped_notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, width, pad); }
         else { notice(tree, banner, "InspPrefabBanner::stored", text, pk::MUTED, pad); }
     }
-    if !is_variant && let PrefabSourceState::InvalidAsset { reason } = &node.source_state {
+    if !is_variant && nested_issue.is_none() && let PrefabSourceState::InvalidAsset { reason } = &node.source_state {
         let max = ((width - pad * 2.0) / 5.8) as usize;
         let mut chars = reason.chars();
         for line in 0..2 {
@@ -221,7 +241,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let toggle = if !resolved(node) { format!("Stored ({total})") } else if narrow { format!("Ovr ({total})") }
         else if compact { format!("Overrides ({total})") } else { format!("Overrides ({total}) ▾") };
     let widths = if narrow { [48.0, 54.0, 18.0, 56.0] } else if compact { [84.0, 52.0, 18.0, 48.0] } else { [105.0, 68.0, 18.0, 58.0] };
-    let stored_width = if is_variant { (kit::measure(&toggle, 10.5, FontKind::Sans) + 6.0).max(60.0) } else { 60.0 };
+    let stored_width = if is_variant || nested_parent { (kit::measure(&toggle, 10.5, FontKind::Sans) + 6.0).max(60.0) } else { 60.0 };
     let toggle = button(tree, state, row, "PrefabOverridesBtn", &toggle, None, [if resolved(node) { widths[0] } else { stored_width }, 20.0], true, state.open_menu == OpenMenu::PrefabOverrides);
     if total == 0 && state.open_menu != OpenMenu::PrefabOverrides {
         let id = tree.get(toggle).unwrap().children[0];
@@ -229,16 +249,17 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     space(tree, row, "PrefabBannerActions::gap1", if resolved(node) { 4.0 } else { 6.0 });
     if resolved(node) {
-        button(tree, state, row, "PrefabRevertAllBtn", if compact { "Revert" } else { "Revert All" }, None, [widths[1], 20.0], can_revert, false);
+        let revert_text = if position.is_some() { "Revert P" } else if compact { "Revert" } else { "Revert All" };
+        button(tree, state, row, "PrefabRevertAllBtn", revert_text, None, [widths[1], 20.0], can_revert, false);
         space(tree, row, "PrefabBannerActions::gap2", 2.0);
         button(tree, state, row, "PrefabRevertMenuBtn", "", Some(ic::CHEVRON_DOWN), [widths[2], 20.0], can_revert, state.open_menu == OpenMenu::PrefabRevertAll);
         space(tree, row, "PrefabBannerActions::gap3", 4.0);
-    } else if !is_variant && !confirming && !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+    } else if !is_variant && !nested_parent && !confirming && !matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
         button(tree, state, row, "PrefabRescanSourceBtn", "Re-scan", None, [62.0, 20.0], !state.is_playing, false);
         space(tree, row, "PrefabBannerActions::gap3", 6.0);
     }
     button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], !state.is_playing, false);
-    if is_variant && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
+    if (is_variant || nested_parent) && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
     if is_variant {
         wrapped_notice(tree, banner, "PrefabVariantPath", &format!("Variant: {path}"), pk::MUTED, width, pad);
         let base = issue.map(|issue| issue.base.clone()).or_else(|| variant.map(|variant| PrefabSourceRef::from(&variant.base)));
@@ -265,13 +286,27 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         tree.add_child(banner, pending);
         label(tree, pending, "PrefabApplyPendingRow::label", "Saved · refresh pending", pk::WARN);
         // The unresolved source banner already has a Re-scan action.
-        if resolved(node) || !is_variant && matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
+        if resolved(node) || !is_variant && !nested_parent && matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
             button(tree, state, pending, apply::RESCAN, "Re-scan", None, [62.0, 24.0], !state.is_playing, false);
         }
     } else if let Some(message) = apply::success(state, node) {
         for (index, line) in confirm::wrap(message, width - pad * 2.0).iter().enumerate() {
             notice(tree, banner, &format!("InspPrefabBanner::applied{index}"), line, pk::HI, pad);
         }
+    }
+    if let Some(position) = position {
+        wrapped_notice(tree, banner, "PrefabNestedPosition", &format!("{} · Position #{}", position.name, position.position_id), pk::HI, width, pad);
+        wrapped_notice(tree, banner, "PrefabNestedOrigin", "C → P → Scene", pk::PREFAB_BLUE, width, pad);
+        wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
+        wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
+        wide_button(tree, state, banner, "PrefabSelectNestedChildBtn", "Select C", width, pad, prefab_ops::nested_child_path(state, &position).is_some());
+        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, can_revert);
+        wrapped_notice(tree, banner, "PrefabNestedLock", "Scene structure and position root placement are locked", pk::MUTED, width, pad);
+    } else if nested_parent {
+        wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);
+    }
+    if let Some(issue) = nested_issue {
+        wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {:?} · C: {}", issue.position, issue.failure, issue.child.path), pk::ERR, width, pad);
     }
     let divider = kit::hline(tree, "InspPrefabBanner::divider");
     tree.add_child(banner, divider);
@@ -288,10 +323,14 @@ pub(crate) fn hover_status(app: &App, state: &EditorState) -> Option<String> {
         let base = &registered_source(app, node)?.variant.as_ref()?.base;
         return Some(base.guid.map_or_else(|| base.relative.clone(), |guid| format!("{} · GUID {guid}", base.relative)));
     }
+    if state.hovered == "PrefabSelectNestedChildBtn" {
+        let source = scene_position(&app.world, entity)?.child;
+        return Some(source.guid.map_or_else(|| source.path.clone(), |guid| format!("{} · GUID {guid}", source.path)));
+    }
     if let Some(key) = state.hovered.strip_prefix("PrefabOrigin_") { return fields::origin_status(app, entity, node, key); }
     let key = state.hovered.strip_prefix("RevertField_")?.parse().ok()?;
     if !revertible(state, node) { return None; }
-    let target = if registered_source(app, node).is_some_and(|source| source.variant.is_some()) { "Variant" } else { "Prefab" };
+    let target = revert_target(app, entity, node);
     if state.hovered == "RevertField_tilemap.cells" { return Some(format!("Revert Painted Cells to {target}")); }
     let value = me_scene::prefab_diff::read_prefab_field(source_record(app, node)?, &key).ok()??;
     let preview = value.as_ron().chars().take(60).collect::<String>();
@@ -406,7 +445,8 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         }
         if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
             let id = order.remove(index);
-            if let Some(unpack) = order.iter().position(|id| id == "PrefabUnpackBtn") { order.insert(unpack + 1, id); }
+            let after_unpack = order.iter().position(|id| id == "PrefabUnpackBtn").map_or(index, |unpack| unpack + 1);
+            order.insert(after_unpack, id);
         }
     }
     let target = prefab_ops::focus_target(state, &order);

@@ -81,6 +81,7 @@ mod inspector_anim2d;
 mod inspector_2d_actions;
 mod inspector_sprite_mask;
 mod inspector_canvas_controls;
+mod inspector_canvas_sprite_swap;
 mod inspector_canvas_control_actions;
 mod inspector_canvas_group;
 mod inspector_canvas_group_actions;
@@ -108,6 +109,7 @@ mod headless_trail_renderer_2d;
 mod camera_follow_editor_tests;
 mod inspector_camera_follow_2d;
 mod inspector_camera_stack_2d;
+mod inspector_virtual_camera_2d;
 mod inspector_lod_group;
 mod lighting_2d_geometry;
 mod lighting_2d_input;
@@ -576,6 +578,7 @@ impl NativeEditorRunner {
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
+                    comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));

@@ -127,7 +127,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let prefab_reveal = if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
+        crate::inspector_panel::nested_asset::place_focus(&mut tree, state)
+    } else { crate::inspector_panel::prefab::place_focus(&mut tree, app, state) };
+    if prefab_reveal { tree.compute_layout(width, height); }
     if crate::inspector_anim2d::blend::layout(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
@@ -147,7 +150,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
             if !settings && (node.name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_tilemap::tab_control(&node.name) && !node.style.hit_test_transparent) && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name)) {
+            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
                 return Some((node.name.clone(), node.computed_rect));
             }
             if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_skin2d::swap::tab_control(&node.name) {

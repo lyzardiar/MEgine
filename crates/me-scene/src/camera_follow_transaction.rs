@@ -80,7 +80,9 @@ impl CameraFollowDryRun {
         let entity = self.live_entity(world, bits)?;
         let has_follow = self.follows.get(&entity).copied().unwrap_or_else(|| world.get::<CameraFollow2D>(entity).is_some());
         let has_camera = !self.removed_cameras.contains(&entity) && world.get::<Camera3D>(entity).is_some();
-        if !has_camera && !matches!(op, SceneOp::RemoveCameraFollow2D { .. }) { return Err(TxError::CameraFollowRequiresCamera(bits)); }
+        let virtual_host = world.get::<me_render::VirtualCamera2D>(entity).is_some();
+        if !has_camera && !(virtual_host && matches!(op, SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. }))
+            && !matches!(op, SceneOp::RemoveCameraFollow2D { .. }) { return Err(TxError::CameraFollowRequiresCamera(bits)); }
         match op {
             SceneOp::AddCameraFollow2D { .. } if has_follow => Err(TxError::DuplicateCameraFollow(bits)),
             SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
@@ -102,7 +104,7 @@ impl CameraFollowDryRun {
                 self.follows.insert(entity, false);
                 Ok(())
             }
-            SceneOp::RemoveCamera3D { .. } if has_follow => Err(TxError::CameraFollowBlocksCameraRemoval),
+            SceneOp::RemoveCamera3D { .. } if has_follow && !virtual_host => Err(TxError::CameraFollowBlocksCameraRemoval),
             SceneOp::RemoveCamera3D { .. } => {
                 self.removed_cameras.insert(entity);
                 Ok(())

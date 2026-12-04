@@ -21,7 +21,11 @@ pub(super) fn run_if_requested(args: &[String]) -> bool {
     let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d") else { return false; };
     assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-physics-2d requires --nographics");
     let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-physics-2d requires an output directory");
-    verify(Path::new(output)).expect("Physics 2D editor verification");
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().name("physics-2d-verification".into()).stack_size(8 * 1024 * 1024);
+        let job = worker.spawn_scoped(scope, || verify(Path::new(output)).expect("Physics 2D editor verification")).expect("spawn Physics 2D editor verification");
+        if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+    });
     true
 }
 

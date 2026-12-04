@@ -2,7 +2,7 @@
 
 use super::{AnimationChannel2D, AnimationDriver2D, AnimationPlayer2D, AnimationRuntime2D, AnimationValue2D, BlendTreeRole2D};
 use bevy_ecs::prelude::*;
-use me_anim::{anim2d::{AnimatorBlendFrame2D, TrackProperty2D}, controller::AnimatorParamValue};
+use me_anim::{anim2d::{AnimationEventParam2D, AnimatorBlendFrame2D, TrackProperty2D}, controller::AnimatorParamValue};
 use me_app::App;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -185,7 +185,8 @@ fn read_step(world: &World, owner: Entity, step: u64, input: Value) -> Result<Va
     if events.iter().any(|event| event.step != step || event.player != owner) { return Err("unexpected fixed-step event delivery".into()); }
     let events = events.iter().map(|event| json!({
         "sequence": event.sequence, "state": event.state, "clip_guid": event.clip.to_string(), "tick": event.marker.tick,
-        "marker_index": event.marker_index, "function": event.marker.function, "slot": event.marker.slot, "parameter": event.marker.param,
+        "marker_index": event.marker_index, "function": event.marker.function, "slot": event.marker.slot,
+        "parameter": match &event.marker.param { AnimationEventParam2D::None => None, param => Some(param) },
     })).collect::<Vec<_>>();
     let diagnostics = runtime.blend_tree_diagnostics().iter().filter(|entry| entry.player == owner).map(|entry| json!({
         "controller_guid": entry.controller.to_string(), "state": entry.state, "kind": format!("{:?}", entry.kind), "detail": entry.detail,
