@@ -244,8 +244,9 @@ impl EditorState {
         let [width, height] = size.map(|axis| axis as f32);
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
+        crate::inspector_virtual_camera_2d::sync_preview_focus(app, self);
         let mut tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
-        if crate::inspector_skin2d::scroll_to_issue(&tree, self) {
+        if crate::inspector_skin2d::scroll_to_issue(&tree, self) || crate::inspector_virtual_camera_2d::reveal_focus(&tree, self) {
             tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
         }
         let mut paint = collect(&tree);

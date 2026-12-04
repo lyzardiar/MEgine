@@ -85,6 +85,20 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(rig) = &mut record.virtual_camera_rig_2d {
+        for binding in &mut rig.cameras {
+            let (id, missing) = match *binding {
+                SceneEntityBinding::Entity(id) => (id, false),
+                SceneEntityBinding::Missing(id) => (id, true),
+                SceneEntityBinding::Unassigned => continue,
+            };
+            *binding = match map("virtual_camera_rig_2d.cameras", id, missing) {
+                Some((id, false)) => SceneEntityBinding::Entity(id),
+                Some((id, true)) => SceneEntityBinding::Missing(id),
+                None => SceneEntityBinding::Missing(id),
+            };
+        }
+    }
     if let Some(group) = &mut record.lod_group {
         group.map_members(&mut map);
     }
