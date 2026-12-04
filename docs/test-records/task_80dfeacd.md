@@ -69,3 +69,32 @@
 - 复现命令为 `crew-build -- python -B tmp/docs-artifacts/task_80dfeacd/rework/fixture/verify.py player-check scene-audio player-capture`。同目录保留 `verified-head.txt`、退出码和原始日志。`scene-audio.log` SHA-256 为 `7a9e18202af13fba2988162bf091f30ac4ab7df4f67147bf027fdb91c00a496a`，`player-capture.log` SHA-256 为 `3724a426a88fcbc65d5a86aba41edf40e11e3c1b9cc9faf3b44afb171e9141b3`。
 - 对 `af8fe2c` 和当时远端 `rewrite/v2` 的 `af5fca8` 重跑合入预检，两次退出 0，代码候选合入树均为 `39582865a68b2484757d4511df58f94236d3943c`。`git diff --check af5fca8` 退出 0。最终回执提交仅更新本分片。
 - 技术验证已完成，供制作人复审后放行 `task_5513687f`。Editor 作者入口与回放由该任务接续，Release Cook、双端 MX-01～MX-08 和 Canvas 归档合流回归纳入后续批次。
+
+
+## MSCENE54／55 发布布局与 MSCENE56 混音集成
+
+- 基线为 `3f0f1ebbcae92658378d71a57f3f21d8de3c5d55`，保留 `8bdb32c` 及其旧档回执。合流提交 `e40ed47` 冻结 MSCENE54 SpriteSwap 与 MSCENE55 虚拟相机／Rig 的读取布局，由 MSCENE56 写入启动快照和显式混音分组。延续 MSCENE52 双布局读取与 MSCENE53 发布版读取。Player Single 场景切换沿用 `4e88172` 的混音重置接线。
+- 样本及回归提交 `cdb66f24633e69a70b77fe37645962b8d5b96ec2`。`crates/me-scene/src/format/audio_tests.rs` 使用 `format/fixtures/audio_released_v54.{bin,ron}` 和 `audio_released_v55.{bin,ron}`。旧版的公开 RON 加载、BIN 保存及 RON 保存 API 由 `crew-build -- python -B tmp/docs-artifacts/task_80dfeacd/scene-archive/produce.py` 调用，两次写盘均退出 0。提交的 RON 统一为 LF，BIN 与原始输出逐字节相同。
+- MSCENE54 写入器为 `35a0493`，BIN 9,480 字节，SHA-256 `acacdb513c4f9a9b738adcf19ae5ee4225c7439fdb73bc9d7a3144cc2b1639e4`。MSCENE55 写入器为 `1fd0024`，BIN 9,624 字节，SHA-256 `7b6b0478585b2bbe0bd04e7170e38f0c5a83b151883c3c1fc8f160220809ba5a`。原始样本和写入日志位于 `tmp/docs-artifacts/task_80dfeacd/scene-archive/`。
+- `crates/me-player/src/audio_capture/tests.rs` 保留 12 步 WAV 检查，并通过已 Cook 场景清单和 Player Single 切换入口检查旧语音退役、启动快照和新场景首帧采样。
+- 首轮四条定向命令均退出 101，原始日志位于 `tmp/docs-artifacts/task_80dfeacd/scene-archive/first-candidate/`。候选 `a6a0ad05d03d017762a7705ef856b24612e410c1` 修正 `crates/me-script/src/host_api/staging.rs` 的布尔返回和 `crates/me-scene/src/format/legacy/v53.rs` 的冻结音源导入。
+- 第二轮四条定向命令退出 101，定位到脚本音频适配器返回 `()`。提交 `3efc4521a41d90c3f2d925cb4e272e5bae6fcd29` 保留语句分支，激活差异仍由 `Active` 分支报告。第二轮日志位于 `tmp/docs-artifacts/task_80dfeacd/scene-archive/second-candidate/`。
+- 第三轮的 Player 编译、10 项场景定向和 1 项 Player 采样均退出 0。Editor 退出 101，缺少嵌套 Prefab 回放夹具的 `audio_startup_snapshot` 默认字段。该修复随 `406a21d` 纳入当前候选。第三轮日志位于 `tmp/docs-artifacts/task_80dfeacd/scene-archive/pre-baseline/`。
+- 接续 `406a21d4afc9e0463349f92b4c859afe94a4c15` 时，与主线新合入的 `task_d3e5421e` 重叠。采用主线 MSCENE54／55 冻结读布局和 MSCENE56 写版本，保留 MSCENE52 双布局校验、历史 RON 音频字段及归档回归。Player Single 在替换场景并安装脚本前重置启动快照，重挂载由新场景就绪回调处理。
+
+
+### 最新候选复验
+
+验证候选为 `a2c96239b57b10d2dd2c9814d2640fc51d6e4e59`，基线为 `406a21d64afc9e0463349f92b4c859afe94a4c15`。所有命令复用受管共享 target，Player 运行定向用例使用无设备后端。
+
+| 执行命令 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| `cargo check -p me-editor --locked --message-format=short` | 编译通过，2 条未使用项警告 | 0 |
+| `cargo check -p me-player --locked --tests --message-format=short` | 编译通过，3 条共享离屏验证代码的未使用项警告 | 0 |
+| `cargo test --locked -q -p me-scene --lib audio_scene_ -- --test-threads=1` | 10 通过、0 失败、346 过滤。旧 RON 的 Music／Sfx／Ui、Bgm 别名及省略 bus 时的 Sfx 默认值通过。MSCENE51／52／53、MSCENE54 SpriteSwap、MSCENE55 相机和 Rig 均成功读回。MSCENE56 往返保留上述组件、启动快照、孤儿混音组 ID 和名称提示，运行时解析回退 Master | 0 |
+| `cargo test --locked -q -p me-player --bin me-player cooked_startup_captures_twelve_production_steps -- --test-threads=1` | 1 通过、0 失败、53 过滤。48 kHz 双声道 Float32 WAV 共 12 步、9,600 帧、76,844 字节。初始首帧 0.25／0.32，经 Single 切换后旧语音清零，快照为 CombatFocus，下一步 800 帧首样本 0.50／0.10，容差 1e-5，脚本回调断言通过 | 0 |
+| `git merge-tree --write-tree origin/rewrite/v2 a2c9623` | 合入树 `bd4e48639be9e2fb307b421017eb66ab3e9dff52`，无冲突 | 0 |
+| `git diff --check origin/rewrite/v2 a2c9623` | 通过 | 0 |
+
+- 复现命令为 `crew-build -- python -B tmp/docs-artifacts/task_80dfeacd/scene-archive/verify-final.py editor-check player-check scene-audio player-capture`。原始命令日志、退出码和测试 SHA 位于 `tmp/docs-artifacts/task_80dfeacd/scene-archive/final/`。场景日志 SHA-256 为 `227b02a3a9dcec2716158b809d654176642b1086f95c5eefbd8d29289c72faee`，Player 采样日志 SHA-256 为 `b551844b3973547c72fc6411e35f5209d838653f5fc3dadfa794d178629bb5d3`。
+- 本单放行条件已满足，`task_5513687f` 可接续 Editor 作者入口和无头回放。Release 双端 MX-01～MX-08 纳入下游批次。
