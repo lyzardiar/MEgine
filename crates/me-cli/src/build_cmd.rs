@@ -32,6 +32,8 @@ struct BuildManifest<'a> {
     rule_tile_variants: &'a [RuleTileVariantDependency],
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     rule_tile_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    shared_sprite_payload: std::collections::BTreeMap<String, String>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -198,6 +200,13 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         }
     }
 
+    let mut shared_sprite_payload = std::collections::BTreeMap::new();
+    for relative in &payload.authored.shared_sprite_assets {
+        for path in [relative.clone(), format!("{relative}.meta")] {
+            shared_sprite_payload.insert(path.clone(), hash_payload_file(&out_dir.join(&path))?);
+        }
+    }
+
     let player_name = if cfg!(windows) {
         "me-player.exe"
     } else {
@@ -234,6 +243,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         animation_assets: payload.authored.animation_payload_files(),
         rule_tile_variants: &summary.rule_tile_variant_dependencies,
         rule_tile_payload,
+        shared_sprite_payload,
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),

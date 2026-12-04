@@ -1,4 +1,4 @@
-//! Frozen MSCENE52 layout.
+//! Frozen MSCENE52 rkyv layout from rewrite/v2, including 3D particles and independent Sprite rigs.
 
 use super::{Archive, Deserialize};
 use crate::format::*;
@@ -58,7 +58,7 @@ struct EntityV52 {
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
@@ -153,7 +153,7 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d,
+            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
             camera_follow_2d: row.camera_follow_2d,
             rigid_body_3d: row.rigid_body_3d,
             collider_3d: row.collider_3d,
@@ -174,6 +174,7 @@ pub(in crate::format) fn decode_bin_v52(payload: &[u8]) -> Result<SceneAsset, Sc
             composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
+            shared_sprite_skeleton_2d: None,
             area_directional_force_2d: row.area_directional_force_2d,
         }).collect(),
     })
@@ -236,4 +237,37 @@ fn canvas_sprite_swap_migrates_legacy_ron_and_v52_bin_and_round_trips() {
         assert!(buttons.iter().all(|button| button.transition == SelectableTransition::ColorTint && button.sprites.is_empty()));
         assert!(toggles.iter().all(|toggle| toggle.transition == SelectableTransition::ColorTint && toggle.sprites.is_empty() && toggle.on_sprites.is_empty()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mscene52_preserves_3d_particles_and_independent_sprite_rig() {
+    let rig_guid = me_base::AssetGuid([52; 16]);
+    let particles = SerializedParticleSystem3D { rate_per_second: 27.0, sprite_path: "assets/Spark.png".into(), sprite_slice_id: 7, ..Default::default() };
+    let scene = SceneV52 {
+        schema_version: 52, name: "MSCENE52".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV52 {
+            stable_id: 7, name: "Emitter with rig".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
+            particle_system_3d: Some(particles.clone()),
+            sprite_skin_2d: Some(super::SpriteSkinV49 { enabled: false, rig_guid: Some(rig_guid), rig_path: "assets/Old.spriterig.ron".into() }),
+            grid_2d: Some(SerializedGrid2D { layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0] }),
+            ..Default::default()
+        }],
+    };
+    let mut bytes = b"MSCENE52".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    let decoded = super::super::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(decoded.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &decoded.entities[0];
+    assert_eq!(row.particle_system_3d.as_ref(), Some(&particles));
+    assert_eq!(row.grid_2d.as_ref(), scene.entities[0].grid_2d.as_ref());
+    assert!(row.shared_sprite_skeleton_2d.is_none());
+    let skin = row.sprite_skin_2d.as_ref().unwrap();
+    assert!(!skin.enabled);
+    assert_eq!(skin.rig_guid, Some(rig_guid));
+    assert_eq!(skin.rig_path, "assets/Old.spriterig.ron");
+    assert!(skin.shared_member.is_none());
+    let rewritten = super::super::encode_scene_bin(&decoded).unwrap();
+    assert!(rewritten.starts_with(b"MSCENE53"));
+    assert_eq!(super::super::decode_scene_bin(&rewritten).unwrap(), decoded);
 }

@@ -1,6 +1,6 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
-use crate::sprite_skin::{ExtractedSpriteSkin2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
+use crate::sprite_skin::{ExtractedSpriteSkin2D, SharedSpriteDraw2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 use crate::frame_2d::sprite_normals;
 use crate::lighting_frame_2d::{LitQuadRange, quad_visible};
 use crate::{LightMode2D, QuadChannel2D, QuadVisualOverrides2D, sorting_layer_rank};
@@ -104,29 +104,34 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
     (sorting_layer_rank(layer), order_in_layer, (z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0))
 }
 
-pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>)>;
+pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>, Option<&'static SharedSpriteDraw2D>)>;
 
 pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
     hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
 ) {
     out.clear();
     receivers.clear();
-    for (entity, sprite, transform, order, skin, pose) in sprites {
+    for (entity, sprite, transform, order, skin, pose, shared) in sprites {
         if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
         let model = crate::display_transform(display, entity, transform).to_mat4();
         if !model.is_finite() { continue; }
         let sort_key = world_sort_key(&sprite.sorting_layer, sprite.order_in_layer, model.w_axis.z, entity, order);
-        let missing = visuals.and_then(|visuals| visuals.missing_frame(entity, QuadChannel2D::Sprite));
-        let (sprite_guid, sprite_path, sprite_slice_id) = missing.map_or_else(
+        let member = skin.is_some_and(|skin| skin.shared_member.is_some());
+        let missing = if member { None } else { visuals.and_then(|visuals| visuals.missing_frame(entity, QuadChannel2D::Sprite)) };
+        let shared = shared.filter(|_| member && skin.is_some_and(|skin| skin.enabled) && sprite.draw_mode == SpriteDrawMode::Simple);
+        let (sprite_guid, sprite_path, sprite_slice_id) = if let Some(shared) = shared {
+            let mesh = &shared.0.rig.asset().mesh;
+            (Some(mesh.source_sprite_guid), mesh.source_sprite_path.clone(), mesh.source_sprite_slice_id)
+        } else { missing.map_or_else(
             || (sprite.sprite_guid, sprite.sprite_path.clone(), sprite.sprite_slice_id),
             |frame| (frame.guid, frame.path.clone(), frame.slice_id),
-        );
+        ) };
         let color = visuals.map_or(sprite.color, |visuals| visuals.tint(entity, QuadChannel2D::Sprite, sprite.color));
-        let skin = skin.filter(|binding| binding.enabled).and_then(|binding| rigs?.resolve(binding).ok())
-            .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default() });
+        let skin = shared.map(|draw| draw.0.clone()).or_else(|| skin.filter(|binding| binding.enabled && !member).and_then(|binding| rigs?.resolve(binding).ok())
+            .map(|rig| ExtractedSpriteSkin2D { rig: rig.clone(), pose: pose.cloned().unwrap_or_default(), shared: None }));
         if !sprite.mask_interaction.is_none() { receivers.insert(entity, sprite.mask_interaction); }
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
-            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
+            draw_mode: sprite.draw_mode, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
     }
     out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));

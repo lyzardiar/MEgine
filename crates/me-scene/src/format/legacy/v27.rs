@@ -61,7 +61,7 @@ macro_rules! entity_v27 {
             fixed_joint_2d: Option<SerializedFixedJoint2D>,
             hinge_joint_2d: Option<SerializedHingeJoint2D>,
             skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-            sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+            sprite_skin_2d: Option<super::SpriteSkinV49>,
             camera_follow_2d: Option<SerializedCameraFollow2D>,
             rigid_body_3d: Option<RigidBody3D>,
             collider_3d: Option<Collider3D>,
@@ -71,7 +71,7 @@ macro_rules! entity_v27 {
         impl $name {
             fn into_current(self, prefab_link: Option<crate::SerializedPrefabLink>,
                 fixed_joint_3d: Option<SerializedFixedJoint3D>, hinge_joint_3d: Option<SerializedHingeJoint3D>) -> EntityRecord {
-                EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, area_directional_force_2d: None,
+                EntityRecord { trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, area_directional_force_2d: None,
                     stable_id: self.stable_id,
                     name: self.name,
                     tag: self.tag,
@@ -127,7 +127,7 @@ macro_rules! entity_v27 {
                     fixed_joint_2d: self.fixed_joint_2d,
                     hinge_joint_2d: self.hinge_joint_2d,
                     skinned_mesh_3d: self.skinned_mesh_3d,
-                    sprite_skin_2d: self.sprite_skin_2d,
+                    sprite_skin_2d: self.sprite_skin_2d.map(Into::into),
                     camera_follow_2d: self.camera_follow_2d,
                     rigid_body_3d: self.rigid_body_3d,
                     collider_3d: self.collider_3d,

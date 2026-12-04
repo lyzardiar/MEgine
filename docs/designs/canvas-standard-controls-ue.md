@@ -209,3 +209,124 @@
 | `SC-12` | `Blocker` 防穿透与全退出路径 | 点击浮层外由 `Blocker` 独占吞没收起，严禁同次点击穿透触发底下 `Under_Popup_Btn`（步 `22`）；`Esc / East` 收起浮层且在 Editor Play 下保持 `game_input.captured == true`；展开中途失活／裁空／`Resize(0,0)` 同帧干净收起。 |
 | `SC-13` | `200 px` 极窄栏响应式布局 | 在 `1024×720`、`880×640` 及 `200 px` 宽 Inspector 下，四组件字段、拾取槽、滑轨与 `Options` 卡片自动堆叠折行，最小数值框 `>= 64 px`、槽位框 `>= 120 px`，零横向裁切重叠。 |
 | `SC-14` | 双端日志同构与 `Play -> Stop` 还原 | `720p` 与 `540p` 下 Editor 与 `me-player` 输出完全相同的 `29` 行事件日志与终态计数 `(8, 4, 2, 1)`；浮层展开且滑块按住中途执行 `Stop` 后，场景组件值、撤销栈与 `scene_dirty == false` `100%` 还原。 |
+
+---
+
+## 7. Sprite Swap Inspector 图例（SS-04）
+
+适用 `UI Button` 与 `Toggle`。目标、引用、状态和回退规则见 [功能规格 §7.1–7.4](canvas-standard-controls.md#7-button-与-toggle-的-spriteswap)。
+
+### 7.1 模式与面板排布
+
+在既有五态颜色字段的位置插入 `Transition` 下拉，选项为 `Color Tint` 和 `Sprite Swap`，默认 `Color Tint`。颜色模式在下拉后显示既有五态色块。换图模式在同一区域依次显示目标、状态槽、预览。Toggle 沿用原位的 `Target Graphic` 绑定槽，在其下就地显示目标诊断，换图区只读回显目标。沿用组件头、属性行、选择器、色块、次级文字、诊断色和焦点样式。两种模式都从过渡区域下方进入原有事件设置。
+
+```text
+UI Button
+  Interactable  [✓]
+  Transition    [Color Tint ▾]
+  Normal        [色块]
+  Hovered       [色块]
+  Focused       [色块]
+  Pressed       [色块]
+  Disabled      [色块]
+  On Click ()   [None ▾]
+```
+
+```text
+UI Button
+  Interactable  [✓]
+  Transition    [Sprite Swap ▾]
+  Target        Self / UI Image
+  Sprite Slots
+    Normal      [button.png ▾] [×]
+    Hovered     [None (Empty) ▾] [×]
+    Focused     [None (Empty) ▾] [×]
+    Pressed     [None (Empty) ▾] [×]
+    Disabled    [None (Empty) ▾] [×]
+  Preview       [Hovered ▾]
+  Actual Sprite [缩略图] button_base.png
+  Fallback      Hovered · Empty → Author Sprite
+  On Click ()   [None ▾]
+```
+
+```text
+Toggle
+  Is On           [✓]
+  Group           [...]
+  Graphic         [...]
+  Target Graphic  [Background ⌖ ×]
+  Transition      [Sprite Swap ▾]
+  Target          Background / UI Image
+  Off Slots (Shared)
+    Normal        [switch.png / Idle #11 ▾] [×]
+    Hovered       [None (Empty) ▾] [×]
+    Focused       [None (Empty) ▾] [×]
+    Pressed       [switch.png / Down #23 ▾] [×]
+    Disabled      [None (Empty) ▾] [×]
+  On Slots
+    Normal        [switch.png / On #31 ▾] [×]
+    Hovered       [None (Empty) ▾] [×]
+    Focused       [None (Empty) ▾] [×]
+    Pressed       [Missing Slice #27 ▾] [×]
+    Disabled      [None (Empty) ▾] [×]
+  Preview         [Off] [On ✓] [Pressed ▾]
+  Actual Sprite   [缩略图] switch.png / Down #23
+  Fallback        On Pressed · Missing Slice #27 → Off Pressed
+  On Value Changed (Boolean) [None ▾]
+```
+
+普通宽度用现有双列属性行，Button 为一组五槽，Toggle 的 Off（共用）和 On 两组各五槽纵排。沿用标准控件 UE §5 的 `260 px` 窄栏断点。在 `200 px` 宽度下，标签在上，字段与清除按钮在下一行。Toggle 的 Off／On 开关与交互态下拉可分行，缩略图与实际结果名同组显示，原因独立折行。长资源名可省略，完整引用可通过现有悬停提示查看，切片 `#id` 和清除按钮保持可辨。Tab 按画面顺序进入下拉、槽选择器和可用的清除按钮，再进入预览控件。只读目标、缩略图和原因跳过 Tab，选项确认或 Esc 取消后焦点回到发起选择的字段。
+
+### 7.2 槽位和图集切片选择
+
+| 槽位内容 | 字段呈现 | 交互 |
+| --- | --- | --- |
+| 未配置 | `None (Empty)`，普通次级文字 | 可打开选择器，`×` 灰显 |
+| 已配置、可用 | 单图 `button.png`，或切片 `switch.png / Down #23` | 可替换或清除 |
+| 已配置、暂未就绪 | 保留引用名，显示 `Not Ready` | 可替换或清除，导入就绪后自动重求值 |
+| 已配置、失效 | 复用现有诊断图标和描边，显示 `Missing Sprite`、`Missing Slice #27` 或 `Atlas Unavailable`，完整已存引用可悬停查看 | 可替换或清除，保留原引用供资源恢复 |
+
+选择器复用 `UiImage` 的 Sprite 列表、分页、整图项和命名方式。例如多切片源文件列出 `switch.png / Whole Sprite #0`、`switch.png / Down #23` 与 `switch.png / On #31`，首项使用 `None (Empty)`，其语义与槽右侧 `×` 一致。确认选择才提交源 Sprite 的资产 GUID、兼容路径和稳定 `slice_id`。列表排序、页号和 UV 只用于当次选择或解析。资源重新打包后，预览用当前图集页和 UV 显示原来选中的切片。打开、分页和取消均为只读操作。
+
+Button 只读回显 `Self / UI Image`。自身缺少 `UiImage` 时显示 `No Target · Add UI Image to this object`。Toggle 的目标必须是同一 Canvas 下有效的后代 `UiImage`，空绑定显示 `No Target · Assign Target Graphic`，删除目标、跨 Canvas、非后代或缺 `UiImage` 时在原绑定槽保留既有引用显示，并用 `Invalid Target Graphic` 说明校验失败。目标缺失或无效时槽位仍可编辑。
+
+### 7.3 实际预览与回退
+
+预览选择器覆盖 Button 的五态及 Toggle 的 Off／On × 五态，状态下拉按 `Normal / Hovered / Focused / Pressed / Disabled` 排列。首次进入默认 Normal，Toggle 的预览开关以当前 `Is On` 为初值，随后可独立选择十种组合。预览选择是当前检视器的临时状态，保持场景、Toggle 组、事件和撤销记录原样。实际 Sprite 使用与运行绘制相同的解析结果，按源切片比例显示缩略图，文字给出实际资产及切片 ID。原因行按尝试顺序列出失败节点和最后命中的来源，提示文字与缩略图同步刷新。
+
+```text
+200 px 窄栏 · Toggle（局部）
+
+On Slots
+Pressed
+[Missing Slice #27 ▾] [×]
+Preview
+[Off] [On ✓]
+[Pressed ▾]
+Actual Sprite
+[缩略图] switch.png
+        Down #23
+Fallback
+On Pressed · Missing Slice #27
+→ Off Pressed
+```
+
+| 预览条件 | Actual Sprite 与原因行 |
+| --- | --- |
+| 有效目标，首选槽有效 | 显示该槽切片与名称，来源为对应状态槽，省略 Fallback 行。 |
+| Button Hovered 为空，作者图有效 | 显示作者图缩略图。 `Fallback · Hovered · Empty → Author Sprite`。 |
+| Toggle On Pressed 无效，同态 Off Pressed 有效 | 显示 Off Pressed 切片。 `Fallback · On Pressed · Missing Slice #27 → Off Pressed`。On 槽仍显示原失效引用。 |
+| Toggle On Pressed 未就绪，Off Pressed 为空 | 显示作者图结果。 `Fallback · On Pressed · Not Ready → Off Pressed · Empty → Author Sprite`。即使 Normal 槽已填，回退也限于 Pressed。资源就绪后显示原 On Pressed 切片。 |
+| 已回退到作者图，作者 Sprite 为空或失效 | 原因行保留已尝试槽和 `Author Sprite`，结果区显示 `Author Sprite · None (Solid Quad)` 或 `Author Sprite · Missing`，预览沿用 `UiImage` 对应的纯色或缺图表现。 |
+| 无有效替换目标 | 结果区显示 `No Target` 与目标诊断，无缩略图，场景按原规则绘制。 |
+| Toggle 的 Graphic 与 Target Graphic 为同一图，预览 Off | 结果区显示 `Hidden · Graphic is Off`，无缩略图。预览 On 时按同态 On → Off → 作者图，使用作者 RGBA。独立 Graphic 的显隐和禁用乘色沿用功能规格 §7.2。 |
+
+### 7.4 SS-04 无头回放检查表
+
+| 步骤 | 通过条件 |
+| --- | --- |
+| 模式与布局 | Button 和 Toggle 分别从 Color Tint 切到 Sprite Swap，核对五槽／十槽、原有事件入口，以及常规宽度和 `200 px` 宽度下的字段、原因折行与可操作焦点。旧场景缺模式字段时首显 Color Tint。 |
+| 目标提示 | 分别制造 Button 自身缺图、Toggle 无绑定或绑定无效、Toggle 同图 Off。观察 `No Target` 或 `Hidden` 与正常作者图回退的结果区差异。 |
+| 选图与回退 | 为同一源图选择非首切片并核对 `#id`，依次替换、清除、注入失效切片及恢复资源。至少记录一个空槽回作者图、一个失效 On 槽回同态 Off、一个同态两槽都不可用回作者图的结果。每步同时对照槽值、实际图和原因，确认已填的异态 Normal 没有参与回退。 |
+| 本地预览 | Button 五态和 Toggle 全十种组合逐项切换，含当前不可达状态。核对结果与共享解析规则一致，组件值和同组成员状态一致，回调与新增事务计数均为 0。 |
+| 撤销与持久化 | 每次提交模式变更、选择／替换、清除分别新增 1 个场景事务，一次 Undo/Redo 恢复／重做对应操作并刷新实际预览。取消选择与重复确认原值新增事务数为 0。执行 Color Tint ⇄ Sprite Swap、RON 及当前 BIN 保存重载，检查两套配置及槽引用可恢复，序列化数据无预览状态。 |

@@ -3,6 +3,7 @@
 mod inline_sprites;
 mod motions;
 mod particles;
+mod shared_sprite_parts;
 mod sprite_masks;
 
 use crate::build_cmd::BuildError;
@@ -17,8 +18,10 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 #[derive(Clone, Copy)]
 pub(crate) enum Collection { Legacy, Windows, Web }
 
+#[derive(Default)]
 pub(crate) struct AuthoredSprites {
     pub(super) keys: BTreeSet<SpriteKey>,
+    pub(crate) shared_sprite_assets: BTreeSet<String>,
     pub(super) motions: BTreeSet<String>,
     pub(crate) animation_sources: BTreeSet<String>,
     pub(crate) required: BTreeSet<AssetGuid>,
@@ -31,11 +34,13 @@ impl AuthoredSprites {
     }
 
     pub(crate) fn collect<'a>(project: &Path, sprites: &SpriteAssetIndex, startup: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>, mode: Collection) -> Result<Self, BuildError> {
-        let mut authored = Self { keys: BTreeSet::new(), motions: BTreeSet::new(), animation_sources: BTreeSet::new(), required: BTreeSet::new(), tiles: BTreeMap::new() };
+        let mut authored = Self::default();
+        let mut shared_parts = shared_sprite_parts::SharedParts::default();
         let web = matches!(mode, Collection::Web);
         let mut world = World::new();
         let mut drivers = Vec::new();
         for (path, scene) in scenes {
+            shared_parts.collect(project, sprites, path, &scene.entities, &mut authored)?;
             let is_startup = path == startup;
             for record in &scene.entities {
                 authored.collect_tiles(path, record);
@@ -77,6 +82,7 @@ impl AuthoredSprites {
                 let relative = path.strip_prefix(project).expect("Prefab is inside the project");
                 let source = PrefabSourceRef { guid: None, path: relative.to_string_lossy().replace('\\', "/") };
                 if let Some(template) = &registry.register(&source).template {
+                    shared_parts.collect(project, sprites, relative, &template.entities, &mut authored)?;
                     for record in &template.entities {
                         authored.collect_sprite_mask(sprites, relative, record)?;
                         authored.collect_inline_sprites(sprites, relative, record)?;

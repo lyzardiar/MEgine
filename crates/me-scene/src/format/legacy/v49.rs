@@ -57,7 +57,7 @@ struct EntityV49 {
     fixed_joint_2d: Option<SerializedFixedJoint2D>,
     hinge_joint_2d: Option<SerializedHingeJoint2D>,
     skinned_mesh_3d: Option<SerializedSkinnedMesh3D>,
-    sprite_skin_2d: Option<SerializedSpriteSkin2D>,
+    sprite_skin_2d: Option<super::SpriteSkinV49>,
     camera_follow_2d: Option<SerializedCameraFollow2D>,
     rigid_body_3d: Option<RigidBody3D>,
     collider_3d: Option<Collider3D>,
@@ -151,7 +151,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
             fixed_joint_2d: row.fixed_joint_2d,
             hinge_joint_2d: row.hinge_joint_2d,
             skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d,
+            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
             camera_follow_2d: row.camera_follow_2d,
             rigid_body_3d: row.rigid_body_3d,
             collider_3d: row.collider_3d,
@@ -172,6 +172,7 @@ pub(in crate::format) fn decode_bin_v49(payload: &[u8]) -> Result<SceneAsset, Sc
             composite_member_2d: row.composite_member_2d,
             trail_renderer_2d: row.trail_renderer_2d,
             sorting_group: row.sorting_group,
+            shared_sprite_skeleton_2d: None,
             area_directional_force_2d: None,
         }).collect(),
     })
@@ -214,7 +215,7 @@ pub(in crate::format) fn encode_v49_for_test(scene: SceneAsset) -> Vec<u8> {
             ui_input_field: row.ui_input_field, ui_navigation: row.ui_navigation, scripts: row.scripts, scripts_next_slot_id: row.scripts_next_slot_id, light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d, particle_system_2d: row.particle_system_2d, content_size_fitter: row.content_size_fitter, ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into),
             ui_toggle_group: row.ui_toggle_group, ui_dropdown: row.ui_dropdown, ui_canvas_group: row.ui_canvas_group, fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
-            skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d, camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
+            skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(|skin| super::SpriteSkinV49 { enabled: skin.enabled, rig_guid: skin.rig_guid, rig_path: skin.rig_path }), camera_follow_2d: row.camera_follow_2d, rigid_body_3d: row.rigid_body_3d, collider_3d: row.collider_3d,
             fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d, audio_source: row.audio_source, audio_listener: row.audio_listener, snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link, ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, camera_stack_2d: row.camera_stack_2d,
             aspect_ratio_fitter: row.aspect_ratio_fitter, lod_group: row.lod_group, ui_text_overflow: row.ui_text_overflow, composite_collider_2d: row.composite_collider_2d, composite_member_2d: row.composite_member_2d,
@@ -224,4 +225,33 @@ pub(in crate::format) fn encode_v49_for_test(scene: SceneAsset) -> Vec<u8> {
     let mut bytes = b"MSCENE49".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).unwrap());
     bytes
+}
+
+#[cfg(test)]
+#[test]
+fn sprite_skin_2d_frozen_v49_retains_independent_rig_and_sorting_group() {
+    let guid = me_base::AssetGuid([49; 16]);
+    let scene = SceneV49 {
+        schema_version: 49, name: "Frozen v49".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        entities: vec![EntityV49 {
+            stable_id: 7, name: "Member".into(), active: true, scale: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0],
+            sprite_skin_2d: Some(super::SpriteSkinV49 { enabled: false, rig_guid: Some(guid), rig_path: "assets/old.spriterig.ron".into() }),
+            sorting_group: Some(me_render::SortingGroup::default()),
+            trail_renderer_2d: Some(me_render::TrailRenderer2D::default()),
+            ..Default::default()
+        }],
+    };
+    let mut bytes = b"MSCENE49".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
+    let loaded = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &loaded.entities[0];
+    assert_eq!(row.stable_id, 7);
+    assert!(row.sorting_group.is_some() && row.trail_renderer_2d.is_some());
+    assert!(row.shared_sprite_skeleton_2d.is_none());
+    let skin = row.sprite_skin_2d.as_ref().unwrap();
+    assert!(!skin.enabled);
+    assert_eq!(skin.rig_guid, Some(guid));
+    assert_eq!(skin.rig_path, "assets/old.spriterig.ron");
+    assert!(skin.shared_member.is_none());
 }

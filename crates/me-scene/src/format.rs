@@ -23,7 +23,7 @@ pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
 use me_physics::{AreaDirectionalForce2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpriteRenderer};
-use me_render::sprite_skin::SpriteSkin2D;
+use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
 #[cfg(test)]
 use me_script::model::ScriptEntityRef;
@@ -420,6 +420,8 @@ pub struct EntityRecord {
     pub sorting_group: Option<me_render::SortingGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_directional_force_2d: Option<AreaDirectionalForce2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
 }
 
 #[derive(
@@ -552,6 +554,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let mut record = EntityRecord {
         trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
         sorting_group: world.get::<me_render::SortingGroup>(e).cloned(),
+        shared_sprite_skeleton_2d: world.get::<SharedSpriteSkeleton2D>(e).cloned(),
         stable_id: id_of(world, e),
         name: sname.map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity_{}", e.index_u32())),
         tag: stag.map(|t| t.0.clone()).unwrap_or_default(),
