@@ -20,3 +20,23 @@
 ## 证据
 
 共享目录 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/8ae893a/` 中有 `inspect/`、`inspect-narrow/`、`fault/`、`fault-narrow/` 的帧、`steps.jsonl` 和各进程日志。上述四个 steps SHA-256 依次为 `8b89a7c2d3136e4107df3810f13a8e65eb17d2ded8b313f32998bdb20b1fae08`、`67f5a69cc70615059648ac069c5980ee924d816532deb443f004f61c965df9b3`、`f70f60c17c725ef40e19abb50688e0debfb7f0a5a8525cbd151bb4771ac17a5d`、`b0661ca69ce9cd3a92f1a3f3a44d9e2eb3c11826bf5e3b402cf5743afee7756d`。未唤醒 `task_657f81f8`：其指定的完整取证尚未就绪。
+
+## 后续候选核对
+
+# task_e2171de3 · SW-05 共享 Release 复验
+
+## 实际结果
+
+未通过交付验收：本次没有取得与当前源码匹配的 Release 候选，未执行本轮 SW-05 复验。`task_898e2a3c` 的 SW-01～05 结论仅适用于其候选 `92e9e49b09e8b9963f34e18b61fb693235c19cfc`，不能替代修复后的本轮复验。
+
+当前任务工作树 `5d24a95a3ae57cbd0c049b2c66b82cb534bdff41`，本地 `rewrite/v2` 和 `origin/rewrite/v2` 均为 `3d01ab103eb1432d5226363af9ebfa91fc6e4e05`；工作树包含修复 `a1c0ccf08b811f726fd2218869484a4f83525771`，相对主干 `crates/me-editor/src/headless_skinning_2d/swap.rs` 另有补帧探针。锁文件 SHA-256 `6438a987dfca13b7aabe0214a3cb8574034ee5917209185e3fb4371d118d4f98`。
+
+共享候选 `8ae893aef4ed1f9598a4e16eea7996df5afb6c41` 包含修复，但与当前工作树在 Cargo 清单、锁文件及 `crates` 范围内有 192 个不同路径，不能用于当前候选签收。其清单和程序在 `G:/work/github/MEgine/tmp/shared-release-candidates/8ae893a/`；Editor SHA-256 `03202856ba2d986720f2d295f9ae5ae58dc6e7fbdc82884076b8d41817561707`，Player SHA-256 `706aed782e87b3706005935fd750542c47b4f35694b59b37f5c4b97aae281502`。旧的两档 inspect/fault 日志和帧在 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/8ae893a/`，只能作历史诊断。
+
+## 构建和待补证据
+
+在任务工作树执行 `cargo build --release --locked --offline --message-format=short -p me-editor --bin me-editor -p me-player --bin me-player`，Cargo 受管代理输出“正在受管构建队列排队等待前置编译释放锁”，等待约四分钟未进入编译，取消后退出码 1。没有生成本轮 candidate.json、二进制或新帧。应检查构建队列并在当前集成源码上完成一次受管增量构建和冻结，记录二进制及清单指纹。
+
+现有探针 `crates/me-editor/src/headless_skinning_2d/swap.rs` 已添加 F14 组根、F16 滚动和再次 Play F0 抓帧，但尚未覆盖完整双向焦点链、Stop 焦点落点及按钮 `::` 子节点命中；必须补足探针并在最终候选两档执行，核验 F16 组根与成员拒绝区均实际入镜、两处修复、F14 组根和再次 Play F0。之后将同一冻结 Editor、日志与抓帧交 task_657f81f8 视觉复审。不得据旧记录宣称本轮通过。
+
+本次夹具 `assets/sprite-skinning-2d-swap/` 逐文件 SHA-256 清单位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/fixture-sha256.txt`，清单文件 SHA-256 `4803667b921a1b816b999cae12c0cb840e2d9f02b9ae12762f1ddcdc9d8df0c1`；未修改业务源码。未执行全库测试。
