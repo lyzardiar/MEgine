@@ -67,6 +67,13 @@ struct MaterialRonAsset {
 }
 
 impl EditorState {
+    pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
+        let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
+        let source = index.resolve_strict(None, &self.rel_path(path)).map_err(|error| error.to_string())?;
+        if source.guid.is_none() { return Err("Parent Prefab needs an asset GUID".into()); }
+        Ok(source.into())
+    }
+
     pub(crate) fn inspect_prefab_asset(&self, path: &Path) -> Ref<'_, PrefabAssetInspection> {
         if !self.prefab_asset_inspection.borrow().as_ref().is_some_and(|cached| cached.path == path
             && cached.project == self.project_root && cached.revision == self.asset_index_revision)
@@ -767,7 +774,10 @@ impl EditorState {
         let mut registry = app.world.get_resource::<PrefabSourceRegistry>().cloned().unwrap_or_default();
         registry.reload_preserving(&self.project_root, |requested, _| requested != &reference).map_err(|error| error.to_string())?;
         let entry = registry.register(&reference);
-        let prefab = entry.template.clone().ok_or_else(|| entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", reference.path, entry.state), ToString::to_string))?;
+        let prefab = entry.template.clone().ok_or_else(|| {
+            if let Some(issue) = &entry.nested_issue { issue.to_string() }
+            else { entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", reference.path, entry.state), ToString::to_string) }
+        })?;
         app.world.insert_resource(registry);
         let source_path = source.path.clone();
         let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
