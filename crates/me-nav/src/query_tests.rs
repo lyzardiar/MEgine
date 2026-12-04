@@ -58,7 +58,7 @@ fn portal_astar_tie_uses_northern_corridor() {
 
 #[test]
 fn three_dimensional_funnel_retains_slope_foot_and_crest() {
-    let mesh = mesh((0..4).map(|x| (x, 0, [x.saturating_sub(1).min(2) as f32, x.min(2) as f32])));
+    let mesh = mesh((0u32..4).map(|x| (x, 0, [x.saturating_sub(1).min(2) as f32, x.min(2) as f32])));
     let start = Vec3::new(0.25, 0.0, 0.5);
     let end = Vec3::new(3.75, 2.0, 0.5);
     let path = mesh.find_path(start, end, NavQueryOptions3D::default());

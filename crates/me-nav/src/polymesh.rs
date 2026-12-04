@@ -90,10 +90,12 @@ fn merge(points: &[Point], mut faces: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
         for (edge, pair) in edges(vertices).enumerate() { directed.insert(pair, (face, edge)); }
     }
     for i in 0..faces.len() {
-        while let Some((j, face)) = edges(&faces[i]).enumerate().find_map(|(edge, (a, b))| {
-            let &(j, other_edge) = directed.get(&(b, a))?;
-            merged(points, &faces[i], &faces[j], edge, other_edge).map(|face| (j, face))
-        }) {
+        loop {
+            let candidate = edges(&faces[i]).enumerate().find_map(|(edge, (a, b))| {
+                let &(j, other_edge) = directed.get(&(b, a))?;
+                merged(points, &faces[i], &faces[j], edge, other_edge).map(|face| (j, face))
+            });
+            let Some((j, face)) = candidate else { break };
             for pair in edges(&faces[i]).chain(edges(&faces[j])) { directed.remove(&pair); }
             for (edge, pair) in edges(&face).enumerate() { directed.insert(pair, (i, edge)); }
             faces[i] = face;
