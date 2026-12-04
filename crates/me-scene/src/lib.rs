@@ -56,6 +56,8 @@ pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, Canv
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
 mod canvas_text_links;
+pub mod localization;
+pub use localization::{LocalizedParamValue, LocalizedTextBinding, StringTableRef};
 pub use canvas_text_links::{TextLinkClickBinding, UiTextLinks};
 mod canvas_inline_sprites;
 pub use canvas_inline_sprites::{InlineSpriteBinding, InlineSpriteBindingError, InlineSpriteRef, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, is_valid_inline_sprite_key};

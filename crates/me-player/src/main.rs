@@ -15,6 +15,7 @@ mod virtual_camera_2d_replay;
 mod headless_canvas_alpha_hit;
 mod headless_inline_sprites;
 mod headless_screen_reader;
+mod localization_replay;
 mod legacy_scene;
 mod canvas_events;
 mod action_input;
@@ -122,6 +123,11 @@ fn begin_player_session(app: &mut App, project: &Path, script_entry: Option<Stri
 }
 
 fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>) -> Result<(), String> {
+    begin_player_session_with_roots(app, project, script_entry, audio_copy, project)
+}
+
+fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>, writable: &Path) -> Result<(), String> {
+    me_ui_bridge::canvas_localization::install(&mut app.world, project, Some(writable), false);
     action_input::begin(&mut app.world, project)?;
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
