@@ -1,0 +1,27 @@
+# task_3cf381fb Canvas SpriteSwap 专项回放
+
+## 变更与范围
+
+- `scripts/verify-canvas-sprite-swap.py` 延续 `92d7f02` 的分步回调真值和 `fd13541` 的同态回退探针，生成 320×180 夹具并记录输入、累计回调、实际切片与图集页、UV、RGBA ROI。每个宿主的取样分别与固定颜色对账，双端另做逐像素对账。
+- `crates/me-editor/src/headless_canvas_standard_controls.rs` 使用 Editor Game 正常 Play 输入和离屏帧。`crates/me-player/src/{args.rs,headless_capture.rs}` 逐步记录 Player 同一输入序列。可发布夹具使用 Cook 后的场景 BIN，坏 GUID 与失效切片使用源项目验证运行时回退。
+- `crates/me-ui-bridge/src/{canvas_sprite_swap.rs,canvas_sprite_swap_probe.rs}` 与 `crates/me-render/src/sprite_assets.rs` 记录发布给绘制端的图集 GUID、代际和页，并用绘制提取命令核对实际切片和 UV。资源恢复同时使用保持组件不变的发布测试与相同场景的真实资源恢复前后帧。
+
+## 定向命令
+
+```powershell
+cargo build -q --message-format=short -p me-editor --bin me-editor
+cargo build -q --message-format=short -p me-player --bin me-player
+cargo build -q --message-format=short -p me-cli --bin me-cli
+cargo test -q --message-format=short -p me-ui-bridge canvas_sprite_swap
+crew-build -- python scripts/verify-canvas-sprite-swap.py --editor <Editor.exe> --player <Player.exe> --cli <CLI.exe> --output <新建输出目录>
+```
+
+输出目录使用主工作区 `tmp/docs-artifacts/task_3cf381fb/` 下的新目录。脚本支持 `--case matrix|fallback|recovery|camera|world|repack` 单项重放。完整回放中的 `matrix` 与 `repack` 一并核对图集代际和 UV。每项的 `*-command.json` 保存命令、退出码和原始日志路径。
+
+## 首轮离屏冒烟
+
+- Player 定向 Debug 构建退出 0。源项目矩阵回放退出 0，13 条回调与固定顺序吻合。日志在 `player-smoke/matrix-player.log`。
+- Camera、World 各两次 Player 离屏运行均退出 0。两种模式在同一 ROI 的有效状态为 `(255,0,0,255)`，空槽回退为 `(255,255,255,255)`。原始 PNG、日志与命令在 `camera-smoke/`、`world-smoke/`。
+- 源项目 Overlay 的八个前缀均退出 0。离屏帧确认禁用、组仲裁、遮罩左侧保留子图、右侧对换图保持裁剪、透明位置按压无回调。原始证据在 `player-smoke/`。
+
+正式冻结 Release 候选的双端对账留待任务 `task_62cf03c6`。
