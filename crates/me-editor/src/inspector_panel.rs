@@ -46,6 +46,8 @@ use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 #[path = "inspector_prefab.rs"]
 pub(crate) mod prefab;
+#[path = "inspector_prefab_nested_asset.rs"]
+pub(crate) mod nested_asset;
 
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
 use me_ui::icons::lucide as ic;
@@ -79,6 +81,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     {
         return panel;
     }
+    if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
     if state.script_debug.paused.is_none() && !state.inspector_locked
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor) || state.anim2d.read_only && state.selected.is_none())
         && let Some(ref asset_path) = state.selected_asset

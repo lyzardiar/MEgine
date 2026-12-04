@@ -619,10 +619,18 @@ impl EditorState {
             Ok(saved) => saved,
             Err(error) => { self.log("ERR", format!("Save Prefab {relative} failed: {error}")); return; }
         };
+        let nested_parent = saved.links.iter().any(|(member, _)| app.world.get::<me_scene::PrefabInstanceNode>(*member).is_some());
         let batch = TransactionBatch { label: "Save As Prefab".into(), ops: vec![SceneOp::SetPrefabLinks(saved.links)] };
         if self.commit_tx(app, batch).is_none() { return; }
         self.refresh_assets();
-        self.selected_asset = Some(saved.asset.path);
+        if nested_parent {
+            crate::control_actions::inspect_asset(self, saved.asset.path);
+            self.focus_panel = crate::state::FocusPanel::Inspector;
+            self.prefab_asset_focus = true;
+            self.open_dock_panel("inspector", "Inspector", &["lighting"]);
+        } else {
+            self.selected_asset = Some(saved.asset.path);
+        }
         self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 

@@ -127,7 +127,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_panel::prefab::place_focus(&mut tree, app, state) { tree.compute_layout(width, height); }
+    let prefab_reveal = if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
+        crate::inspector_panel::nested_asset::place_focus(&mut tree, state)
+    } else { crate::inspector_panel::prefab::place_focus(&mut tree, app, state) };
+    if prefab_reveal { tree.compute_layout(width, height); }
     if crate::inspector_anim2d::blend::layout(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
     if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
