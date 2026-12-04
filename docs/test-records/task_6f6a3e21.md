@@ -100,3 +100,40 @@ python -B "$out/audit-release.py" $bins $out
 基线报告 `sprite-swap-baselines/report.json` SHA-256 `a02dcef31f4d71596cf6c43ecf0f9994b8877ed4d983e31c21e071c19a2182b4`。矩阵报告 `sprite-swap-matrix/report.json` SHA-256 `15b87287ba95447c029b7f2b3c9435f1d071b5f619a31fdcc86fd03b6afd62c5`。补充 Cook 报告 `cooked-fallback/report.json` SHA-256 `4e90ee44caf0dd49c6c73f314b89c08c80fce95983b9e8418e705a2013183305`。矩阵和补充 Cook 各场景目录的双端 `step-NN.{json,png}` 及 `*-command.json` 保留逐步引用、离屏帧与退出码。
 
 仅复现门禁缺口时，直接运行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/e480287/audit-release.py G:/work/github/MEgine/tmp/shared-release-candidates/e480287 G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/e480287`。报告 `release-audit.json` SHA-256 `84246ad9f65763a9c046acc382566aa1f19ced67d7514ab8e69e4f8b3e31997c`，逐项缺口见 `fixed_truth_missing`。最小例为矩阵 `cases.matrix.steps[0].roi.RadioOld` 缺少 `truth`。补充 Cook 后所有应打包步骤均有报告。
+
+
+## 主干 `c85ba26` 复验
+
+远端 `rewrite/v2` 两次取样均为 `c85ba264d8d3ca360a6eb38182b25df5a13e24cd`，树为 `3c73cbd44a7a4fa39e79888dec5fd797477c4e01`。较上一候选，Editor／Player 的 Canvas 输入与 CLI 打包源码有改动。SpriteSwap 规格、验收脚本及 Cargo.lock blob `948a66a1ad00fbe03841a3bd0fdc911f80ff9454` 一致。工作树构建输入 `8f3d4564fabff497a0ba0fb877e0909e1263ff70` 与取样主干仅差三份 QA 记录。未找到匹配的冻结候选，使用受管队列和共享 `target/` 做一次增量构建，原生 `x86_64-pc-windows-msvc` Release。构建退出 `0`，Cargo 报告耗时 11 分 22 秒。
+
+下列候选和证据目录相对于 `G:/work/github/MEgine/`。候选位于 `tmp/shared-release-candidates/c85ba26/`，本轮原始证据位于 `tmp/docs-artifacts/task_6f6a3e21/c85ba26/`。已核对 PE x64、内嵌候选提交和文件指纹。
+
+| 候选文件 | SHA-256 |
+| --- | --- |
+| `candidate.json` | `3bb1eb72e38516572687ae727e58102f4eb3ed3292028d196df8038f1ed7761e` |
+| `me-editor.exe` | `0157b47038726563fc96fb051afcd9343c172110a2c47a1480063b594fbd6a49` |
+| `me-player.exe` | `96bd744cacaacfc99f028c458ff5d4e4d627a56b055004381bdb8d26964d0775` |
+| `me-cli.exe` | `809f08ade98a5c8fbd7ce48b83950fc3735956121de9b9dd1d19fdbfb4cf8374` |
+
+从任务工作树执行 `crew-build -- python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/c85ba26/run-candidate-verification.py`。冻结脚本调用 `cargo build --locked --offline --release --message-format=short --manifest-path Cargo.toml -p me-editor -p me-player -p me-cli`，随后并行运行 `scripts/verify-canvas-sprite-swap-baselines.py` 以及包含 `scripts/verify-canvas-sprite-swap.py` 和补充 Cook 的回放脚本。冻结、基线／Inspector、主矩阵、补充 Cook 依次记为 `0`、`0`、`1`、`0`。整条包装命令退出 `1`。所有使用的 Editor、Player、场景打包子命令均退出 `0`，矩阵脚本因断言失败退出 `1`。
+
+| 用例 | 本轮实测 |
+| --- | --- |
+| SS-01 | 通过。AMD Radeon RX 6800 XT／Vulkan 下，旧 RON 和冻结 BIN 共 32 个双端检查点，96 组 ROI 的差异像素数和最大通道差均为 0。192 次各端历史 RGBA 哈希和 64 次回调对账均通过。变更前 Editor 的禁用 Off／On 未复跑，保留两次历史退出码 `101`。 |
+| SS-02 | 失败。42 步 Overlay 主场景仅 `keyboard` 步出现偏差，涉及控制提取、Player 状态和切片、双端像素、Player 真值四条断言。Toggle 的 On 布尔值和回调序列一致。下一步 `keyboard-up` 两端均为 Focused／切片 13。 |
+| SS-03 | 已执行的回退、缺资源、重载恢复、重打包、Alpha Hit 和遮罩断言通过。补充 Cook 回放回退 5 步及缺资源 1 步，16 组双端 ROI 和 16 次各端独立真值比较均为零差异。应打包的步骤均有执行记录。进程内资源恢复沿用上游解析探针，正式候选实测覆盖场景重载。 |
+| SS-04 | 通过。Inspector 200 px，Button 五态与 Toggle 十组合及 RON／BIN、撤销／重做检查通过。两张 880×640 离屏帧与上一候选对应帧 SHA-256 一致。路径为 `sprite-swap-baselines/inspector/inspector.png` 和 `sprite-swap-baselines/inspector/inspector-narrow-fallback.png`。 |
+| SS-05 | 发布门禁未通过。55 步、359 组双端 ROI 中 1 组有差异。304 次各端独立真值比较中 1 次有差异，均指向同一键盘按下样本。Camera 和 World 的有效换图及回退均通过。Overlay 另有 207 组 ROI 缺少独立真值。 |
+
+**P1 回归**。Overlay `keyboard` 步输入 `KeyDown(Space)`。Editor 和固定真值均为 Pressed／切片 14，RGBA `[255,128,128,255]`。打包 Player 为 Focused／切片 13，RGBA `[128,128,255,255]`。矩形 `[98,30,104,38)` 中 48 个像素有差异，最大通道差 127。正式逐步证据在 `sprite-swap-matrix/report.json` 的 `cases.matrix.steps[22]` 及 `sprite-swap-matrix/matrix/{editor,player}/step-22.{json,png}`。复用正式回放的项目与打包目录，在后台运行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/c85ba26/repro-keyboard.py` 即可复现。事件为对 Toggle 连续点按两次，再按下 Space。两端进程退出 `0`，五事件复现脚本因 Player 状态偏差退出 `1`，命令和实测值见 `keyboard-short/report.json`。
+
+**P1 验收覆盖缺口**。单独执行 `python -B G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/c85ba26/audit-release.py G:/work/github/MEgine/tmp/shared-release-candidates/c85ba26 G:/work/github/MEgine/tmp/docs-artifacts/task_6f6a3e21/c85ba26`，退出 `1`。覆盖缺口的最小例为矩阵报告 `cases.matrix.steps[0].roi.RadioOld` 缺少 `truth` 字段。完整清单位于 `release-audit.json` 的 `fixed_truth_missing`。
+
+| 本轮证据文件 | SHA-256 |
+| --- | --- |
+| `sprite-swap-baselines/report.json` | `1c00e69aa46f922349317725730f77e10f56c7e176932e88c30d55b57782c3e2` |
+| `sprite-swap-matrix/report.json` | `1d15347e9693cd67f61d576285dbf0ed04b1275ac2f20d0e069758bfbda6730d` |
+| `cooked-fallback/report.json` | `9ff5c09169b7a06263364cab69f7e60bf196dd7d7f27da7383269e009fbb949d` |
+| `sprite-swap-baselines/inspector/ss-04.json` | `03b72db655176763f59702b09819a4d5a371d3ae3bb07d3aa71c5162064896e9` |
+| `release-audit.json` | `726bc72d15004333af484689ce885c0c8e7de2596766cf07240206b1b0716e60` |
+| `keyboard-short/report.json` | `32afdb75fddaa4486ffcba45c12d82d2aff2900e8dc1db7439caaf7ed78583e5` |
