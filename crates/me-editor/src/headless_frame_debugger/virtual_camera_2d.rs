@@ -55,7 +55,10 @@ fn run(scenario_path: &Path, output: &Path) -> Result {
                 Action::Session { value: Session::Step } => { step = true; }
                 Action::Session { value: Session::Stop } => { editor.state.exit_play_mode(&mut editor.app); }
                 Action::Pointer { phase, xy } => events.push((phase, xy)),
-                Action::Inspector { operation } => { author_sample = Some(author.apply(&mut editor, output, &operation)?); }
+                Action::Inspector { operation } => {
+                    author_sample = Some(author.apply(&mut editor, output, &operation)?);
+                    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+                }
                 edit => edits.apply(&mut editor.app.world, &edit)?,
             }
         }
@@ -85,6 +88,7 @@ fn run(scenario_path: &Path, output: &Path) -> Result {
         let presented = editor.app.world.get_resource::<crate::game_input::GameScreenPlan>().and_then(|plan| plan.0.clone());
         let mut sample = evidence.sample(&mut editor.app.world, index, steps, extent, last_extent, limit, presented.as_deref());
         sample["capture"] = serde_json::json!(capture);
+        if let Some(slot) = edits.take_slot_reuse() { sample["slot_reuse"] = slot; }
         if let Some(author) = author_sample { sample["author"] = author; }
         samples.push(sample);
     }
