@@ -15,3 +15,11 @@
 - `assets/canvas-sprite-swap/legacy-events.ron` 及 `scripts/capture-canvas-sprite-swap-legacy.py`：在 1280×720 对旧 RON／BIN 分别重放 0–13 步；命令 `python scripts/capture-canvas-sprite-swap-legacy.py` 退出码 0，14 步的 Button `[600,180,960,260]`、Toggle 目标 `[84,500,108,524]`、勾选图 `[89,505,103,519]`，每步对比差异像素 0，Button/Toggle 事件日志一致。每步 PNG、日志、ROI 原始 RGBA 哈希与差异统计在 `tmp/docs-artifacts/sprite-swap-legacy/`，报告 SHA-256 `630e7f4c05fd56499b810dc10037f3595563d1b5abd5d4efb372a7bc50f5b282`。ROI 坐标为左上含、右下不含。
 - `assets/canvas-sprite-swap/states.png` 和图集／sidecar 提供 15 个相邻 16×16 独色切片；`source-rgba.txt` 逐项标出源纹理 RGBA。Pillow 像素检查通过：15 切片全部独色、互不相同，图集含 15 项。源纹理 RGBA 不等同 GPU 输出真值。
 - 仍未完成：SpriteSwap 实际场景及可执行槽位配置、五态完整回放和逐步输出 RGBA 真值、禁用态旧版采集、坏引用／切片恢复／图集重打包、遮罩与 Alpha Hit、Inspector 撤销及 Camera/World 样本。该批证据不能判定 SS-01～SS-05 全部通过；现有状态不能直接作为完整冻结候选验收夹具。
+
+## 禁用态补采（旧 RON 派生）
+
+- `crew-build -- python scripts/capture-canvas-sprite-swap-disabled-legacy.py`，退出码 0；1280×720，变更前 Player SHA-256 `1c0891af7f6b3ab77be89957c03933e0711d465fdec7ce6032bd229e7a30f313`。脚本校验原场景与 Player 指纹，从旧 RON 派生两个场景，将 Button 和 Mute Toggle 设为不可交互，分别采集 Toggle Off/On 的初始帧；不改原场景。生成场景与报告均不纳入 Git。
+- 步 `disabled-0-initial`：Button ROI `[600,180,960,260]` 原始 RGBA SHA-256 `790922a0288da9405d8435d5fc613e4cf910bc016c225efa2215edaeedf6e0c0`；Toggle 目标 `[84,500,108,524]` 为 `dd1d3302ee61d2851cf7763e36fd5d00251a922e2b0e2b92f5fce74f89c7d09a`；勾选图 `[89,505,103,519]` 为 `34fb75e1f2147267d0d7258e993aaf3b93405b5cc2eb73aea8b2e84f52c1b6f7`。
+- 步 `disabled-1-initial`：Button 同上；Toggle 目标为 `e31dcfd798b12efdf44c05659cbe8a94bce5afefc8aaa271cdcb71440c3aec73`，勾选图为 `07870bd1288992f2568f47ac287028e28d10979efdaca28bc55bd380882379b6`。坐标左上含、右下不含；原始帧、日志及逐步报告在 `tmp/docs-artifacts/sprite-swap-legacy-disabled/`，报告 SHA-256 `381b43a1056bfe47d7af900c3ae8e90367549b2d1ad2874cfb523f1d70121243`。
+- 与 `task_3036e1d3` 工作树核对的待合入字段：Button `transition`、`sprites`；Toggle 另有 `on_sprites`；槽字段为 `normal`、`hovered`、`focused`、`pressed`、`disabled`。该实现核对时尚未提交到本分支，字段以最终合入版本为准。
+- 待补：冻结 BIN 的禁用态、候选回放与比较，以及 SS-02～05 的专用场景、逐步期望引用／事件／输出 ROI 真值、资源恢复与重打包、Alpha Hit／遮罩、Inspector 事务、Camera／World 输入。本次两帧并不能替代这些验收；不应交给候选单作为完整夹具。
