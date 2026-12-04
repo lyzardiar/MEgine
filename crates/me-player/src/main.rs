@@ -464,6 +464,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = scene_switch::additive_verification::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("AdditiveSceneVerificationFailed", error.to_string()));
+    }
     if let Some(result) = scene_switch::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("ProjectSceneListVerificationFailed", error.to_string()));
     }
@@ -523,47 +526,7 @@ fn run() -> me_project::Result<()> {
     };
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
-    let prepared = (|| {
-        let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
-        if !project.is_dir() {
-            return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
-        }
-        let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
-        let cooked_physics_report = options.cooked_physics_report_flag();
-        let (scene, script_entry, runtime) = if cooked_physics_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
-            let project = Project::open(&project)?;
-            let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
-            let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
-            let selected = options.scene.as_deref().or(bundled);
-            // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
-            let legacy_start = selected.is_none() && project.manifest.scenes.is_none() && legacy_scene::is_legacy(Path::new(&project.manifest.startup_scene));
-            let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
-            let scene = project.scene(selected, role, false)?;
-            if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
-                return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
-            }
-            reporter.resolved(&project, &scene)?;
-            let catalog = match built { Some(catalog) => catalog, None => project.scene_list()?.catalog };
-            let relative = scene.relative.to_string_lossy().replace('\\', "/");
-            let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
-            (Some(scene.absolute), Some(project.manifest.script_entry), Some((catalog, active)))
-        } else {
-            let scene = options.scene.clone().or_else(|| {
-                let default = PathBuf::from("scenes/Main.mscene.ron");
-                ((options.nographics || options.audio_report.is_some()) && project.join(&default).is_file()).then_some(default)
-            });
-            (scene, me_project::conventional_script_entry(&project), None)
-        };
-        reporter.acquire_project_activity(&project)?;
-        let mut app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
-        if let Some((catalog, path)) = runtime {
-            let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
-            me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
-        }
-        let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
-        Ok((app, project, scene, legacy, script_entry))
-    })();
-    let (mut app, project, scene, legacy, script_entry) = match prepared {
+    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -615,8 +578,57 @@ fn run() -> me_project::Result<()> {
     }
 }
 
+struct PlayerStartup {
+    app: App,
+    project: PathBuf,
+    scene: Option<PathBuf>,
+    legacy: Option<PathBuf>,
+    script_entry: Option<String>,
+}
+
+fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter) -> me_project::Result<PlayerStartup> {
+    let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
+    if !project.is_dir() {
+        return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
+    }
+    let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
+    let cooked_physics_report = options.cooked_physics_report_flag();
+    let (scene, script_entry, runtime) = if cooked_physics_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        let project = Project::open(&project)?;
+        let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
+        let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
+        let selected = options.scene.as_deref().or(bundled);
+        // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
+        let legacy_start = selected.is_none() && project.manifest.scenes.is_none() && legacy_scene::is_legacy(Path::new(&project.manifest.startup_scene));
+        let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
+        let scene = project.scene(selected, role, false)?;
+        if let Some(flag) = cooked_physics_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
+            return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
+        }
+        reporter.resolved(&project, &scene)?;
+        let catalog = match built { Some(catalog) => catalog, None => project.scene_list()?.catalog };
+        let relative = scene.relative.to_string_lossy().replace('\\', "/");
+        let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
+        (Some(scene.absolute), Some(project.manifest.script_entry), Some((catalog, active)))
+    } else {
+        let scene = options.scene.clone().or_else(|| {
+            let default = PathBuf::from("scenes/Main.mscene.ron");
+            ((options.nographics || options.audio_report.is_some()) && project.join(&default).is_file()).then_some(default)
+        });
+        (scene, me_project::conventional_script_entry(&project), None)
+    };
+    reporter.acquire_project_activity(&project)?;
+    let mut app = load_app(&project, scene.as_deref(), options.is_headless()).map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
+    if let Some((catalog, path)) = runtime {
+        let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
+        me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
+    }
+    let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
+    Ok(PlayerStartup { app, project, scene, legacy, script_entry })
+}
+
 fn end_player_session(app: &mut App) {
-    me_scene::scene_switch::stop_requests(&mut app.world);
+    me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
     me_render::TrailRuntime2D::end_session(&mut app.world);
     me_vfx::reset_particle_simulation_3d(&mut app.world);
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);

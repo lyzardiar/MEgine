@@ -42,6 +42,7 @@ Omit --frames to replay all checkpoints. An optional PNG captures the final chec
        me-player --nographics --project DIR --script-execution-priority-report DIR
        me-player --nographics --project COOKED_DIR --rigidbody-2d-interpolation-report DIR
        me-player --nographics --project COOKED_DIR --physics-2d-mvp-report JSON
+       me-player --verify-additive-scene DIR [--project VERIFICATION_PROJECT]
        me-player --project DIR [--scene PATH] [--nographics] [--width PIXELS] [--height PIXELS]
                  --canvas-screen-reader-script RON --canvas-screen-reader-report JSON [--canvas-screen-reader-evidence]
 Relative scene paths start at --project (default: current directory).
