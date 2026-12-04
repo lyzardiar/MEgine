@@ -115,6 +115,28 @@ impl AnimationAssets2D {
 
     pub fn sprite_references(&self) -> &BTreeSet<SpriteReference> { &self.sprite_references }
 
+    /// Player preflight skips SpriteFrame tracks whose scene slot is a shared part member.
+    pub fn scene_sprite_references(&self, world: &mut World) -> BTreeSet<SpriteReference> {
+        let mut references = BTreeSet::new();
+        for (owner, player) in world.query::<(Entity, &AnimationPlayer2D)>().iter(world) {
+            let clips = match &player.driver {
+                AnimationDriver2D::Timeline(reference) => vec![reference.clone()],
+                AnimationDriver2D::Animator(reference) => self.controller(reference).map_or_else(|_| Vec::new(), reachable_clips),
+                AnimationDriver2D::Unassigned => continue,
+            };
+            for clip in clips.iter().filter_map(|reference| self.clip(reference).ok()) {
+                for track in &clip.tracks {
+                    if matches!(track.kind, me_anim::anim2d::TrackKind2D::SpriteFrame { .. }) {
+                        let target = if track.slot == 0 { Some(owner) } else { player.bindings().get(&track.slot).and_then(|target| target.target(world)) };
+                        if target.and_then(|entity| world.get::<me_render::SpriteSkin2D>(entity)).is_some_and(|skin| skin.shared_member.is_some()) { continue; }
+                    }
+                    references.extend(track.kind.sprite_frames().map(sprite_reference_2d));
+                }
+            }
+        }
+        references
+    }
+
     pub fn sprite_faults(&self) -> &SpriteFaults2D { &self.sprite_faults }
 
     /// Packaged Player startup requires all referenced motion data to be usable.

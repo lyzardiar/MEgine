@@ -67,6 +67,19 @@ fn area_force_transaction_capture_copy_and_binary_roundtrip() {
     let document = capture_scene_document(&mut world, "Area force roundtrip");
     let archive = encode_scene_bin(&document).unwrap();
     assert!(archive.starts_with(SCENE_BIN_MAGIC));
+    let mut historical = document.clone();
+    historical.entities.iter_mut().find(|row| row.stable_id == probe::TARGET_ID).unwrap().sprite_skin_2d = Some(SerializedSpriteSkin2D {
+        enabled: false, rig_guid: Some(me_base::AssetGuid([50; 16])), rig_path: "assets/old.spriterig.ron".into(), shared_member: None,
+    });
+    let v50 = legacy::encode_v50_for_test(historical.clone());
+    assert_eq!(&v50[..8], b"MSCENE50");
+    assert_eq!(decode_scene_bin(&v50).unwrap(), historical);
+    historical.entities.iter_mut().find(|row| row.stable_id == probe::TARGET_ID).unwrap().grid_2d = Some(SerializedGrid2D {
+        layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0],
+    });
+    let v51 = legacy::encode_v51_for_test(historical.clone());
+    assert_eq!(&v51[..8], b"MSCENE51");
+    assert_eq!(decode_scene_bin(&v51).unwrap(), historical);
     let text = ron::to_string(&document).unwrap();
     for restored in [decode_scene_bin(&archive).unwrap(), decode_scene_ron(&text).unwrap()] {
         let mut copy = World::new();

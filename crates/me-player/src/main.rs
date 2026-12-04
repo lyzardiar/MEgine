@@ -34,6 +34,7 @@ mod particle_noise_replay;
 mod particles_3d_report;
 mod polygon_collider_replay;
 mod sprite_mask_evidence;
+mod sprite_swap_replay;
 mod trail_evidence;
 mod script_execution_priority;
 mod tilemap_capture;
@@ -105,6 +106,7 @@ fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_s
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
+    presentation::prepare_shared_sprite_parts(&mut app.world, project)?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
     Ok(())
 }
@@ -447,6 +449,9 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
 
 fn run() -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
+        return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
+    }
     if let Some(result) = trail_evidence::run_if_requested(&args) {
         return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
     }

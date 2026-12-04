@@ -1,0 +1,7 @@
+(
+    version: 1,
+    skeleton: (next_joint_id: 3, joints: [
+        (id: 1, name: "Root", parent_id: None, bind_pose: (translation: (0.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+        (id: 2, name: "Forearm", parent_id: Some(1), bind_pose: (translation: (1.0, 0.0), rotation_deg: 0.0, scale: (1.0, 1.0))),
+    ]),
+)
