@@ -4,7 +4,7 @@ use crate::font_pack::{is_loose_font, reparse};
 use crate::build_cmd::BuildError;
 use me_base::AssetGuid;
 use me_project::{PROJECT_FILE, Project, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
-use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_variants, save_scene_bin};
+use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_prefabs, save_scene_bin};
 use serde::Deserialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
@@ -130,7 +130,7 @@ pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &
         if registry.is_none() {
             *registry = Some(PrefabSourceRegistry::scan(project).map_err(|error| format!("{}: {error}", path.display()))?);
         }
-        materialize_scene_variants(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
+        materialize_scene_prefabs(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(scene)

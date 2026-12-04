@@ -3,11 +3,16 @@ use crate::{EntityRecord, prefab_image_fill::{PrefabImageFillField, merge_prefab
 use std::collections::BTreeSet;
 
 pub(super) fn inherit(instance: &mut EntityRecord, source: &EntityRecord) -> Result<(), Error> {
+    inherit_with_keys(instance, source, false)
+}
+
+pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityRecord, retain_keys: bool) -> Result<(), Error> {
     let root = is_root(instance);
     let mut keys = instance.prefab_link.as_mut().map(|link| std::mem::take(&mut link.overridden_fields)).unwrap_or_default();
     if root {
         for key in super::ROOT_PLACEMENT_KEYS { keys.remove(*key); }
     }
+    let authored = retain_keys.then(|| keys.clone());
     for field in fields::HEADER {
         merge_field(instance, source, field.key, root, &mut keys)?;
     }
@@ -15,7 +20,7 @@ pub(super) fn inherit(instance: &mut EntityRecord, source: &EntityRecord) -> Res
         let key = component.whole.key;
         let (local, inherited) = ((component.present)(instance), (component.present)(source));
         if component.optional && keys.contains(key) {
-            if local != inherited { continue; }
+            if retain_keys || local != inherited { continue; }
             let matches = !local || component_matches(instance, source, key, root)?;
             if matches { keys.remove(key); }
             else { continue; }
@@ -53,7 +58,7 @@ pub(super) fn inherit(instance: &mut EntityRecord, source: &EntityRecord) -> Res
     for key in coupled_keys {
         if read_raw(instance, &key)? == read_raw(source, &key)? { keys.remove(&key); }
     }
-    if let Some(link) = &mut instance.prefab_link { link.overridden_fields = keys; }
+    if let Some(link) = &mut instance.prefab_link { link.overridden_fields = authored.unwrap_or(keys); }
     Ok(())
 }
 
