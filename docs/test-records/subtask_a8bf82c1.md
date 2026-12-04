@@ -13,9 +13,11 @@
 | `git diff --check` | 退出 0。 |
 | `python scripts/check-arch.py` | 退出 0，25 个 crate，42 条存量文件行数警告。其中本次接线触及的 `canvas_preview.rs` 仍高于 600 行软上限。报告为 `tmp/docs-artifacts/subtask_a8bf82c1/check-arch.log`。 |
 | `cargo check --locked -p me-render --message-format=short` | 首轮退出 1，模块文档注释位置和三角形数组闭包类型已修正。 |
-| `cargo test --locked -q -p me-render --lib sprite_shape_pass` | 首轮退出 101，帧统计字段调用已修正，复跑在受管队列中。日志为 `tmp/docs-artifacts/subtask_a8bf82c1/me-render-tests.log`。 |
+| `cargo test --locked -q -p me-render --lib sprite_shape_pass` | 首轮退出 101，帧统计字段调用修正后复跑退出 0，4 项通过、0 项失败、88 项过滤。日志为 `tmp/docs-artifacts/subtask_a8bf82c1/me-render-tests.log`，SHA-256 为 `37bbb7ca43b408f1e8b1956184fe5293d4b61cae6e6fc95fe3b5e65868eb46bf`。 |
 
-定向验证依赖父任务已集成的几何 `87b3280` 与 GPU `9d32eac` 接口。本工作树局部验证使用对应的临时源码覆盖，清单为 `tmp/docs-artifacts/subtask_a8bf82c1/upstream-overlay.tsv`。
+覆盖凹形填充裁剪、铺边双 UV 模式、锐角平切、负缩放草顶朝外、画家序、断链通道隔离和非法几何同帧恢复。离屏夹具将图集 padding 从 2 重烘为 8，再删除图集页触发源图回退，两次变化的最近邻像素都与首次抓帧一致，局部网格重剖分增量均为 0。
+
+定向验证依赖父任务已集成的几何 `87b3280` 与 GPU `9d32eac` 接口。本工作树局部验证使用逐文件核验的临时源码覆盖，测试通过后已清除。清单为 `tmp/docs-artifacts/subtask_a8bf82c1/upstream-overlay.tsv`。
 
 ## 待批次验证
 
