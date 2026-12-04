@@ -178,6 +178,7 @@ impl CanvasPreview {
         self.refresh_assets_if_changed(state, renderer);
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
+        me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
     }
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {

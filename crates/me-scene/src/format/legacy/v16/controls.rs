@@ -191,6 +191,7 @@ impl From<ToggleV16> for SerializedUiToggle {
             focused_color: old.focused_color,
             disabled_color: old.disabled_color,
             on_value_changed: old.on_value_changed.into(),
+            ..Self::default()
         }
     }
 }

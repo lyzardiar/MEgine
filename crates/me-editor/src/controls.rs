@@ -720,7 +720,10 @@ impl EditorInputController {
         if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
-
+        if crate::inspector_anim2d::blend::picker_open(state) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+            crate::inspector_2d_actions::handle_command(&name, state, app);
+            return;
+        }
         if let Some((joint, rotate)) = crate::scene_skin2d_overlay::handle_id(&name) && let Some(view) = find_named_rect(tree, "scene_view") {
             state.close_menus();
             self.active_drag = crate::scene_skin2d_overlay::press(state, app, joint, rotate, view, self.cursor_px).map(|drag| ActiveDrag::BoneRotate(Box::new(drag)));
@@ -807,13 +810,11 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::HierReparent { entity, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
-
         if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
-                state.status_message = "Nested placement is locked in the scene".into();
-                return;
+                state.status_message = "Nested placement is locked in the scene".into(); return;
             }
             if kind.starts_with("Uv") {
                 crate::prefab_input::begin(state, app);
