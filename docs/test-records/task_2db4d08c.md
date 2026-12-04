@@ -11,7 +11,8 @@
 
 - `git diff --cached --check` 退出 0。暂存区仅包含本单 Rust 变更与分片记录。
 - `cargo check -p me-editor --tests --message-format=short` 复用主工作区共享缓存。前两次快检各退出 1，依次修正事务类型导入和槽位的可变借用，修正后的快检已提交共享构建队列。
-- `cargo test -q -p me-editor --bin me-editor headless_canvas::canvas_sprite_swap_inspector_offscreen -- --exact --ignored --nocapture` 已提交共享构建队列。用例回放模式、五态和十种组合、200 px 窄栏、键盘焦点、目标诊断、稳定切片 ID 与资源恢复、单步 Undo/Redo、无回调和额外事务以及 RON/BIN 往返。
+- `cargo test -q -p me-editor --bin me-editor headless_canvas::canvas_sprite_swap_inspector_offscreen -- --exact --ignored --nocapture` 首轮退出 1。已验证到作者图回退的实际切片 `#11`，随后断言因 `Author Sprite` 跨行失败。已修正断言以核对折行后的完整回退链，并提交复跑。
+- 首轮产物位于 `tmp/docs-artifacts/task_2db4d08c/631e9ff78121255b23173b8e73802a4f/`。窄栏同态 Off 回退抓帧 `inspector-narrow-fallback.png` 的 SHA-256 为 `1f2eef8aaa739bfb15934d4f31060c26caefdc622ec6ddda7d126d2cf6458054`，回放已断言缩略图采到了蓝色切片。
 - 定向测试产物写入 `tmp/docs-artifacts/task_2db4d08c/<run-id>/`。成功时生成 `ss-04.json`、窄栏回退图及 RON/BIN 场景样本。
 
 ## 批次验证

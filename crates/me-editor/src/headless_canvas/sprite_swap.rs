@@ -137,7 +137,8 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     sample(&mut editor, &output)?;
     preview(&mut editor, toggle, TOGGLE, 3, 11);
     let tree = editor.tree();
-    assert!(label(&tree, "SwapToggleFallback").contains("Author Sprite"));
+    let fallback = label(&tree, "SwapToggleFallback").split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(fallback.contains("On Pressed · Missing Slice #27 → Off Pressed · Empty → Author Sprite"), "{fallback}");
 
     meta.sprite.slices.push(SpriteSlice { id: 27, name: "Recovered".into(), ..pressed });
     meta.write(&path)?;
