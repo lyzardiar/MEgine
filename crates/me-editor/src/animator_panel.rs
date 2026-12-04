@@ -99,6 +99,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
     let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", Some(ic::SAVE), "Save", false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
+        if state.is_playing && state.animator2d.active.is_some() && (b == add_s || b == save_b) { continue; }
         tree.add_child(bar, b);
     }
     tree.add_child(root, bar);
@@ -143,7 +144,8 @@ fn build_animator_sidebar(
     w: f32,
     h: f32,
 ) -> UiNodeId {
-    let side = tree.spawn(
+    let is_2d = skin3d.is_none() && state.animator2d.active.is_some();
+    let viewport = tree.spawn(
         "AnimatorSidebar",
         WidgetKind::Panel,
         UiStyle {
@@ -151,7 +153,7 @@ fn build_animator_sidebar(
             width: Some(w),
             height: Some(h),
             gap: 5.0,
-            pad: Some([10.0, 8.0, 10.0, 8.0]),
+            pad: if is_2d { None } else { Some([10.0, 8.0, 10.0, 8.0]) },
             fill_color: pk::SIDE,
             clip_children: true,
             flex_shrink: 0.0,
@@ -159,6 +161,19 @@ fn build_animator_sidebar(
         },
     );
 
+    let side = if is_2d {
+        let content = tree.spawn("Animator2dSidebarContent", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, width: Some(w), gap: 5.0, pad: Some([10.0, 8.0, 10.0, 8.0]),
+            absolute_pos: Some([0.0, -state.animator2d.blend.scroll.get()]), ..Default::default()
+        });
+        tree.add_child(viewport, content);
+        content
+    } else { viewport };
+    let selection = if is_2d {
+        let column = tree.spawn("Animator2dState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, ..Default::default() });
+        tree.add_child(side, column);
+        column
+    } else { side };
     if state.tools.anim_sidebar == AnimatorSidebarTab::Layers {
         let hdr = kit::text(tree, "AnimLay::hdr", "CONTROLLER LAYERS", 10.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(side, hdr);
@@ -190,10 +205,10 @@ fn build_animator_sidebar(
         tree.add_child(card, t1);
         tree.add_child(card, t2);
         tree.add_child(side, card);
-    } else {
+    } else if !is_2d || !state.is_playing {
         let add_row = kit::row(tree, "AnimParamAddRow", 22.0, 4.0, [0.0, 0.0]);
         let ph = kit::text_grow(tree, "AnimParam::hdr", "PARAMS", 10.0, pk::MUTED, FontKind::SansSemibold);
-        tree.add_child(add_row, ph);
+        if !is_2d || w >= 215.0 { tree.add_child(add_row, ph); }
         for (id, lbl) in [
             ("AnimAddParam_Float", "+Float"),
             ("AnimAddParam_Bool", "+Bool"),
@@ -218,6 +233,11 @@ fn build_animator_sidebar(
                     ..Default::default()
                 },
             );
+            if is_2d {
+                crate::inspector_anim2d::blend::parameter(tree, state, box_n, pi, p, w - 28.0);
+                tree.add_child(side, box_n);
+                continue;
+            }
             match p.value {
                 AnimatorParamValue::Float(v) => {
                     slider_row(tree, box_n, &format!("Slider_AnimParam_{pi}"), &p.name, v, 0.0, 2.0);
@@ -262,24 +282,31 @@ fn build_animator_sidebar(
 
     let ssp = kit::spacer(tree, "AnimSide::sp");
     let sln = kit::hline(tree, "AnimSide::line");
-    tree.add_child(side, ssp);
-    tree.add_child(side, sln);
+    if !is_2d { tree.add_child(side, ssp); }
+    tree.add_child(selection, sln);
 
     // Selected Node / Transition Mini-Inspector
-    match state.tools.anim_selected {
+    let selected = if is_2d && state.is_playing && state.tools.anim_selected == AnimatorSelection::None {
+        ctrl.states.iter().position(|node| node.name == ctrl.current_state).map_or(AnimatorSelection::None, AnimatorSelection::State)
+    } else { state.tools.anim_selected };
+    let side = selection;
+    match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
             let st = &ctrl.states[si];
-            let hdr = kit::text(tree, "AnimSel::hdr", &format!("STATE: {}", st.name), 10.5, pk::WARN, FontKind::SansSemibold, None);
+            let name = if is_2d { crate::inspector_anim2d::short(&st.name, ((w - 62.0) / 6.0).max(4.0) as usize) } else { st.name.clone() };
+            let hdr = kit::text(tree, "AnimSel::hdr", &format!("STATE: {name}"), 10.5, pk::WARN, FontKind::SansSemibold, None);
             let mot = kit::text(tree, "AnimSel::mot", &format!("Motion: {}", st.motion), 10.0, pk::MUTED, FontKind::Mono, None);
             tree.add_child(side, hdr);
             if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
-            else if state.animator2d.active.is_some() { crate::inspector_anim2d::animator_state(tree, state, side, st.motion_2d.as_ref(), w - 20.0); }
-            else { tree.add_child(side, mot); }
+            else if is_2d { crate::inspector_anim2d::blend::build(tree, state, app, side, st, w - 20.0); }
+            if is_2d && state.is_playing { return viewport; }
+            if !is_2d && skin3d.is_none() { tree.add_child(side, mot); }
             slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0);
             checkbox_row(tree, side, "AnimStateLoopToggle", "Loop Time", st.looping);
             let acts = kit::row(tree, "AnimSel::acts", 22.0, 4.0, [0.0, 0.0]);
-            let mk = kit::text_btn(tree, state, "AnimBeginTransBtn", Some(ic::ARROW_RIGHT), "Transition", false, 20.0, true, false, pk::INFO);
-            let df = kit::text_btn(tree, state, "AnimSetDefaultBtn", Some(ic::STAR), "Set Default", false, 20.0, true, ctrl.default_state == st.name, COL_DEFAULT);
+            let icons = !is_2d || w > 215.0;
+            let mk = kit::text_btn(tree, state, "AnimBeginTransBtn", icons.then_some(ic::ARROW_RIGHT), "Transition", false, 20.0, true, false, pk::INFO);
+            let df = kit::text_btn(tree, state, "AnimSetDefaultBtn", icons.then_some(ic::STAR), "Set Default", false, 20.0, true, ctrl.default_state == st.name, COL_DEFAULT);
             tree.add_child(acts, mk);
             tree.add_child(acts, df);
             tree.add_child(side, acts);
@@ -291,8 +318,10 @@ fn build_animator_sidebar(
             let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, None);
             tree.add_child(side, hdr);
             tree.add_child(side, cl);
-            if skin3d.is_none() && state.animator2d.active.is_some() { crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0); }
-            else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
+            if is_2d {
+                crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0);
+                if state.is_playing { return viewport; }
+            } else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
             let toggle = checkbox_box(tree, "AnimTransExitToggle", tr.has_exit_time);
@@ -306,7 +335,7 @@ fn build_animator_sidebar(
         }
     }
     if skin3d.is_some() { crate::animator_skin3d_ext::guard(tree, side, w - 20.0); }
-    side
+    viewport
 }
 
 fn build_graph_canvas(
@@ -455,7 +484,7 @@ fn build_graph_canvas(
         tree.add_child(card, hdr);
 
         let body = kit::row(tree, format!("{id}::b"), 22.0, 4.0, [8.0, 8.0]);
-        let clip_short = if state.animator2d.active.is_some() { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) } else { st.motion.rsplit('/').next().unwrap_or(&st.motion) };
+        let clip_short = if state.animator2d.active.is_some() && st.blend_tree_1d.is_some() { "1D Blend Tree" } else if state.animator2d.active.is_some() { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) } else { st.motion.rsplit('/').next().unwrap_or(&st.motion) };
         let sub = kit::text_grow(tree, format!("{id}::m"), clip_short, 10.0, pk::TEXT, FontKind::Mono);
         tree.add_child(body, sub);
         tree.add_child(card, body);

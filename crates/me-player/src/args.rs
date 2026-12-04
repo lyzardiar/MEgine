@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N] [--no-gpu-timestamps]]
+                 [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
                  [--particles-3d-report JSON]
@@ -59,6 +60,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub animator_blend_tree_1d_trace: Option<PathBuf>,
     pub sprite_skin_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
     pub static_mesh_lod_plan: Option<PathBuf>,
@@ -114,6 +116,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            animator_blend_tree_1d_trace: None,
             sprite_skin_report: None,
             frame_debug_capture: None,
             static_mesh_lod_plan: None,
@@ -188,6 +191,11 @@ impl Options {
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
+                "--animator-blend-tree-1d-trace" => {
+                    let dir = value()?;
+                    if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
+                    options.animator_blend_tree_1d_trace = Some(dir.into());
+                }
                 "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
@@ -335,7 +343,7 @@ impl Options {
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
             (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
                 && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.static_mesh_lod_plan.is_none()
-                && options.cooked_physics_report_flag().is_none() => return Err("--nographics requires --out DIR".into()),
+                && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
             (false, Some(_)) => return Err("--out requires --nographics".into()),
             (false, None) => {}
@@ -489,6 +497,18 @@ impl Options {
                 return Err("--static-mesh-lod-plan owns the frame schedule and requires its own capture outputs".into());
             }
         }
+        if options.animator_blend_tree_1d_trace.is_some() {
+            let scene = options.scene.as_deref().ok_or("--animator-blend-tree-1d-trace requires --scene FIXTURE")?;
+            me_scene::animation_2d::blend_tree_evidence::Replay::for_scene(scene)?;
+            if options.capture.is_some() || options.frame_debug_capture.is_some() || options.static_mesh_lod_plan.is_some()
+                || options.audio_report.is_some() || options.cooked_physics_report_flag().is_some() || options.physics_3d_joints_replay.is_some()
+                || options.animated_tiles_report.is_some() || options.screen_reader_replay.is_some() || options.camera_follow_report.is_some()
+                || options.platformer_state_report.is_some() || options.particle_2d_collision_report.is_some() || options.particle_2d_subemitters_report.is_some()
+                || frames.is_some() || options.event_script.is_some() || !options.clicks.is_empty()
+            {
+                return Err("--animator-blend-tree-1d-trace requires its own fixed-step schedule and output directory".into());
+            }
+        }
         if let Some(frames) = frames { options.frames = frames; }
         Ok(Some(options))
     }
@@ -499,7 +519,7 @@ impl Options {
         else { None }
     }
 
-    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
+    pub fn is_headless(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.cooked_physics_report_flag().is_some() }
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {

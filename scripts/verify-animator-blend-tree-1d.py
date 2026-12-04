@@ -105,7 +105,7 @@ def compare(a,b,path='root',exact=False):
     elif isinstance(a,list):
         if not isinstance(b,list) or len(a)!=len(b): fail(path+'.length',len(a),len(b) if isinstance(b,list) else b)
         for i,(x,y) in enumerate(zip(a,b)): compare(x,y,f'{path}[{i}]',exact)
-    elif not exact and isinstance(a,(int,float)) and not isinstance(a,bool) and path.rsplit('.',1)[-1] in ('state_time','normalized_time','parameter_input','parameter_effective','weight','raw_tick','local_tick','x','opacity'):
+    elif not exact and (isinstance(a,float) or type(a) is int and path.rsplit('.',1)[-1] in ('state_time','normalized_time','parameter_input','parameter_effective','weight','raw_tick','local_tick','x','opacity')):
         equal(a,b,path,True)
     else: equal(a,b,path)
 

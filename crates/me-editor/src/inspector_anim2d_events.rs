@@ -37,6 +37,10 @@ fn read_clip(path: &Path) -> Option<(AnimationClip2D, Vec<ClipDiagnostic2D>)> {
     AnimationClip2D::from_ron(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+pub(super) fn stored_clip_available(state: &EditorState, reference: &ClipRef) -> bool {
+    motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip).is_some_and(|path| read_clip(&path).is_some())
+}
+
 fn clip<'a>(state: &'a EditorState, reference: &ClipRef) -> Option<Cow<'a, AnimationClip2D>> {
     if let Some(doc) = state.anim2d.documents.get(&reference.guid) { return Some(Cow::Borrowed(&doc.value)); }
     let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
@@ -227,7 +231,7 @@ pub(crate) fn animator_transition(tree: &mut UiTree, state: &EditorState, parent
         label(tree, parent, "AnimSel::instant", "Instant Cut → tick 0", CYAN, width);
     }
     let rule = if tr.has_exit_time {
-        let from = controller.states.iter().find(|node| node.name == tr.from_state).and_then(|node| node.motion_2d.as_ref()).and_then(|motion| clip(state, motion));
+        let from = controller.states.iter().find(|node| node.name == tr.from_state && node.blend_tree_1d.is_none()).and_then(|node| node.motion_2d.as_ref()).and_then(|motion| clip(state, motion));
         from.map_or_else(|| "Source events through exit time".into(), |clip| {
             let tick = (f64::from(tr.exit_time.max(0.0)) * f64::from(clip.duration_ticks)).floor() as u64;
             format!("Source events through T{tick}")
