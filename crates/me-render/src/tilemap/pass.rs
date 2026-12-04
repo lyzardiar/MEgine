@@ -200,7 +200,7 @@ enum WorldBatch {
     Stream(Range<usize>, QuadBlend, Option<crate::sprite_mask::MaskDraw>),
     Triangles(Range<usize>, Option<i32>, Option<crate::sprite_mask::MaskDraw>),
     TileBlock(ChunkKey, Option<i32>, usize),
-    External(usize),
+    External(usize, Option<i32>),
 }
 
 pub(crate) struct WorldStream<'a> {
@@ -345,7 +345,11 @@ impl TilemapCache {
                         let range = start..quads.len();
                         ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: range.clone() });
                         self.batches.push(WorldBatch::Stream(range, blend, None));
-                    } else { self.batches.push(WorldBatch::External(index)); }
+                    } else {
+                        let rank = (lighting.is_some() && order.kind() == World2dDrawKind::SpriteShape && external.light_mode.is_some_and(|mode| mode.is_lit()))
+                            .then(|| stream.sorting_groups.root_layer_rank(order));
+                        self.batches.push(WorldBatch::External(index, rank));
+                    }
                     continue;
                 }
             };
@@ -392,7 +396,7 @@ impl TilemapCache {
 
     pub(crate) fn lit_layers(&self) -> u8 {
         self.batches.iter().fold(0, |bits, batch| match batch {
-            WorldBatch::TileBlock(_, Some(rank), _) | WorldBatch::Triangles(_, Some(rank), _) => bits | rank_bit(*rank),
+            WorldBatch::TileBlock(_, Some(rank), _) | WorldBatch::Triangles(_, Some(rank), _) | WorldBatch::External(_, Some(rank)) => bits | rank_bit(*rank),
             _ => bits,
         })
     }
@@ -427,7 +431,10 @@ impl TilemapCache {
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
                 OrderedQuadDraw::Cached(lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer))
             }
-            WorldBatch::External(index) => external[*index].draw,
+            WorldBatch::External(index, rank) => match external[*index].draw {
+                OrderedQuadDraw::Primitives { primitives, light_slice } => OrderedQuadDraw::Primitives { primitives, light_slice: rank.and_then(|rank| plan.slice(rank)).or(light_slice) },
+                draw => draw,
+            },
         }).collect()
     }
 

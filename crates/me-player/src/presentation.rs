@@ -302,6 +302,7 @@ impl Presentation {
             CanvasScreenPresentation::report_diagnostics(&mut app.world, Some(&screen));
             app.world.insert_resource(PlayerScreenPlan(Some(screen)));
         }
+        self.renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &self.project);
         let masks_changed = self.sync_canvas_mask_assets(app);
         if (scene_changed || masks_changed || screen_changed) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
