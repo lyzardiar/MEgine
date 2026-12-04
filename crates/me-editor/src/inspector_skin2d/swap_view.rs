@@ -153,7 +153,8 @@ pub(crate) fn member(tree: &mut UiTree, state: &EditorState, app: &App, frame: U
     let showing_draft = state.skin2d.swap.draft.is_some_and(|draft| draft.entity == entity);
     let root_name = context.root.map(|root| format!("{} #{}", name(app, root), stable_id(app, root)))
         .or_else(|| stored.map(|member| format!("#{}", member.group_root_id)));
-    let root_links = [(SELECT_ROOT, "Select Root", 70.0)];
+    let select_root = "Select Root";
+    let root_links = [(SELECT_ROOT, select_root, kit::measure(select_root, 12.0, FontKind::Sans) + 18.0)];
     let links = if context.root.is_some() { root_links.as_slice() } else { &[] };
     field_with_links(tree, state, frame, ROOT, "Group Root", root_name.as_deref().unwrap_or("Choose group root"), !state.is_playing, width, links);
     let library = context.root.and_then(|root| group_library(state, app, root));
@@ -194,7 +195,8 @@ fn fault(app: &App, entity: Entity, binding: SpritePartMember2D, library: Option
 fn status(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeId, entity: Entity, binding: SpritePartMember2D, library: Option<&assets::Library>,
           cat: Option<&SpritePartCategory2D>, id: &str, width: f32, summary: bool) {
     if let Some(error) = fault(app, entity, binding, library, cat) {
-        wrapped(tree, frame, id, &format!("✖ Invalid Binding · {error} · Fallback: static SpriteRenderer"), pk::ERR, width);
+        let detail = if summary { format!("{} · {error}", part_name(cat, binding.part_id)) } else { error };
+        wrapped(tree, frame, id, &format!("✖ Invalid Binding · {detail} · Fallback: static SpriteRenderer"), pk::ERR, width);
     } else if app.world.get::<SpriteSkin2D>(entity).is_some_and(|skin| !skin.enabled) {
         wrapped(tree, frame, id, "Disabled · Static SpriteRenderer", pk::MUTED, width);
     } else if !state.is_playing {
