@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, de::{IgnoredAny, MapAccess, Visitor}};
 use std::{collections::HashSet, io, path::Path};
 
 #[derive(Deserialize)]
-pub(super) struct Header {
+pub(crate) struct Header {
     pub schema_version: u32,
     #[serde(default, deserialize_with = "present_base")]
     pub base: Option<Box<RawValue>>,
@@ -97,7 +97,7 @@ pub(super) fn failed_variant(variant: PrefabSourceRef, base: PrefabSourceRef, fa
         PrefabVariantSourceFailure::Direct(state @ PrefabSourceState::UnsupportedVersion { .. }) => state.clone(),
         _ => invalid_state(&issue),
     };
-    RegisteredPrefabSource { state, template: None, variant: None, variant_issue: Some(issue) }
+    RegisteredPrefabSource { state, template: None, variant: None, variant_issue: Some(issue), nested: None, nested_issue: None }
 }
 
 pub(super) fn read_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source: &PrefabAssetLocation, version: u32, base: &RawValue) -> RegisteredPrefabSource {
@@ -107,34 +107,54 @@ pub(super) fn read_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef
     let result = resolve_variant(index, requested, source, version, base);
     match result {
         Ok((variant, template)) => RegisteredPrefabSource {
-            state: resolved_state(&identity, variant.document.schema_version), template: Some(template), variant: Some(variant), variant_issue: None,
+            state: resolved_state(&identity, variant.document.schema_version), template: Some(template), variant: Some(variant), variant_issue: None, nested: None, nested_issue: None,
         },
-        Err(failure) => failed_variant(if requested.guid.is_some() && requested.guid != identity.guid { requested.clone() } else { identity }, initial_base, failure),
+        Err(ResolveVariantFailure::Nested(issue)) => super::unavailable_nested(issue),
+        Err(ResolveVariantFailure::Variant(failure)) => failed_variant(if requested.guid.is_some() && requested.guid != identity.guid { requested.clone() } else { identity }, initial_base, failure),
     }
 }
 
-fn resolve_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source: &PrefabAssetLocation, version: u32, base: Result<PrefabSourceRef, ron::error::SpannedError>) -> Result<(RegisteredPrefabVariant, PrefabAsset), PrefabVariantSourceFailure> {
+enum ResolveVariantFailure {
+    Variant(PrefabVariantSourceFailure),
+    Nested(super::nested::NestedPrefabIssue),
+}
+
+impl From<PrefabVariantSourceFailure> for ResolveVariantFailure {
+    fn from(failure: PrefabVariantSourceFailure) -> Self { Self::Variant(failure) }
+}
+
+fn resolve_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source: &PrefabAssetLocation, version: u32, base: Result<PrefabSourceRef, ron::error::SpannedError>) -> Result<(RegisteredPrefabVariant, PrefabAsset), ResolveVariantFailure> {
     use PrefabVariantSourceFailure::{Base, Direct, PrefabVariantCycle, PrefabVariantParentNotBase};
     index.resolve_strict(requested.guid, &requested.path).map_err(|error| Direct(index_state(error)))?;
-    if version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(Direct(version_state(version))); }
+    if version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(Direct(version_state(version)).into()); }
     let base_ref = base.map_err(|error| Direct(invalid_state(error)))?;
     let source_revision = source.read_revision().map_err(|error| Direct(io_state(error)))?;
     let source_text = revision_text(&source_revision).map_err(Direct)?;
     // A change between the header read and revision capture cannot resolve using a stale base.
     let header: Header = ron::from_str(source_text).map_err(|error| Direct(invalid_state(error)))?;
     if header.schema_version != version || header.base.and_then(|base| base.into_rust().ok()).as_ref() != Some(&base_ref) {
-        return Err(Direct(invalid_state("Prefab variant header changed during scan")));
+        return Err(Direct(invalid_state("Prefab variant header changed during scan")).into());
     }
     let base = index.resolve_strict(base_ref.guid, &base_ref.path).map_err(|error| Base(index_state(error)))?;
-    if base == source { return Err(PrefabVariantCycle); }
+    if base == source { return Err(PrefabVariantCycle.into()); }
     let base_revision = base.read_revision().map_err(|error| Base(io_state(error)))?;
     let base_text = revision_text(&base_revision).map_err(Base)?;
     let base_header: Header = ron::from_str(base_text).map_err(|error| Base(invalid_state(error)))?;
     if let Some(next) = base_header.base {
-        return Err(if has_cycle(index, source, base, &next) { PrefabVariantCycle } else { PrefabVariantParentNotBase });
+        if has_cycle(index, source, base, &next) { return Err(PrefabVariantCycle.into()); }
+        if let Some(issue) = super::nested::variant_nested_cycle(index, source, &base_ref) { return Err(ResolveVariantFailure::Nested(issue)); }
+        return Err(PrefabVariantParentNotBase.into());
     }
-    if base_header.schema_version > crate::format::SCENE_SCHEMA_VERSION { return Err(Base(version_state(base_header.schema_version))); }
+    if base_header.schema_version > crate::format::SCENE_SCHEMA_VERSION { return Err(Base(version_state(base_header.schema_version)).into()); }
     let base_template = read_base(base_text).map_err(|error| Base(invalid_state(error)))?;
+    if super::nested::has_links(&base_template) {
+        let base_ref = PrefabSourceRef::from(base);
+        let issue = super::nested::variant_nested_cycle(index, source, &base_ref).unwrap_or_else(|| {
+            let (position, child) = super::nested::first_position(&base_template);
+            super::nested::NestedPrefabIssue { parent: base_ref, position, child, failure: super::nested::NestedPrefabFailure::UnsupportedType }
+        });
+        return Err(ResolveVariantFailure::Nested(issue));
+    }
     let document = PrefabVariantDocument::from_ron(source_text).map_err(|error| Direct(match error {
         PrefabVariantError::UnsupportedVersion(version) => version_state(version),
         error => invalid_state(error),
