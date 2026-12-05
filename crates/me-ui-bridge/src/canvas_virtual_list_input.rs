@@ -1,0 +1,176 @@
+use super::*;
+use crate::{CanvasVirtualListAlign, CanvasVirtualListScroll, CanvasVirtualRowIdentity};
+use me_platform::NavDirection;
+use me_scene::{InputContentType, UiInputField, UiVirtualList, VirtualListRuntimeData, VirtualListRowInstance, VirtualRowKey};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PressedRowIdentity {
+    pub pressed_entity: Entity,
+    pub row_entity: Entity,
+    pub list_owner: Entity,
+    pub pressed_row_key: VirtualRowKey,
+    pub pressed_generation: u64,
+}
+
+impl PressedRowIdentity {
+    pub(crate) fn capture(frame: &CanvasFrame, world: &World, pressed_entity: Entity) -> Option<Self> {
+        let row = frame.virtual_row_identity(world, pressed_entity)?;
+        Some(Self { pressed_entity, row_entity: row.row_entity, list_owner: row.list_entity, pressed_row_key: row.key, pressed_generation: row.generation })
+    }
+
+    fn stale(&self, world: &World) -> bool {
+        let Some(config) = world.get::<UiVirtualList>(self.list_owner).filter(|config| config.enabled) else { return true; };
+        let Some(row) = world.get::<VirtualListRowInstance>(self.row_entity) else { return true; };
+        row.list_owner != self.list_owner || row.bound_key.as_ref() != Some(&self.pressed_row_key) || row.generation != self.pressed_generation
+            || crate::canvas_virtual_list::ancestors(world, self.row_entity).any(|entity| world.get::<me_scene::SceneActive>(entity).is_some_and(|active| !active.0))
+            || !key_exists(world, self.list_owner, &self.pressed_row_key, config.item_count as usize)
+    }
+
+    fn invalid(&self, frame: &CanvasFrame, world: &World) -> Option<CanvasCancelReason> {
+        if self.stale(world) { return Some(CanvasCancelReason::RowIdentityStale); }
+        if frame.row_owners.get(&self.pressed_entity) != Some(&self.row_entity)
+            || frame.node(self.pressed_entity).is_none_or(|node| !frame.active_in_world(world, self.pressed_entity, node.canvas))
+            || !frame.group_interactable(self.pressed_entity) || !frame.control_interactable(world, self.pressed_entity)
+            || frame.clipped_screen_rect(self.pressed_entity).is_none()
+        { return Some(CanvasCancelReason::ReceiverInvalid); }
+        None
+    }
+}
+
+fn key_exists(world: &World, owner: Entity, key: &VirtualRowKey, static_count: usize) -> bool {
+    if let Some(data) = world.get::<VirtualListRuntimeData>(owner) { return data.key_to_index.contains_key(key); }
+    key.0.strip_prefix("row_").and_then(|digits| digits.parse::<usize>().ok())
+        .is_some_and(|index| index < static_count && VirtualRowKey::for_index(index) == *key)
+}
+
+impl CanvasRuntime {
+    fn cancel_virtual_inputs(&mut self, reason: impl Fn(&PressedRowIdentity) -> Option<CanvasCancelReason>) {
+        let view_id = self.frame.view().map_or(0, |view| view.id);
+        let mut cancelled = Vec::new();
+        for (&id, pointer) in &mut self.pointers {
+            let Some(identity) = &pointer.pressed_row else { continue; };
+            let Some(reason) = reason(identity) else { continue; };
+            let sample = CanvasPointerSample { pointer_id: id, action: PointerAction::Cancel, position: pointer.position, time: pointer.time };
+            let capture = Some(CanvasReceiver { entity: identity.pressed_entity, canvas: self.frame.owners.get(&identity.pressed_entity).copied().unwrap_or(identity.list_owner) });
+            self.cancels.push(pointer.cancel_event(view_id, sample, capture, reason));
+            cancelled.push(identity.list_owner);
+            if pointer.left_down { pointer.suppress(); } else { *pointer = RoutedPointer::default(); }
+        }
+        if self.nav.submit.is_none() { self.virtual_submit = None; }
+        if let Some(latch) = &self.virtual_submit && let Some(reason) = reason(latch) {
+            let capture = CanvasReceiver { entity: latch.pressed_entity, canvas: self.frame.owners.get(&latch.pressed_entity).copied().unwrap_or(latch.list_owner) };
+            let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action: PointerAction::Cancel, position: None, time: 0 };
+            self.cancels.push(RoutedPointer::default().cancel_event(view_id, sample, Some(capture), reason));
+            cancelled.push(latch.list_owner);
+            self.virtual_submit = None;
+            self.nav.submit = None;
+        }
+        for owner in cancelled { self.record_virtual_cancel(owner); }
+    }
+
+    pub(crate) fn cancel_virtual_list_presses(&mut self, owner: Entity, reason: CanvasCancelReason) {
+        self.cancel_virtual_inputs(|identity| (identity.list_owner == owner).then_some(reason));
+    }
+
+    pub(crate) fn release_virtual_row(&mut self, world: &mut World, row: Entity) {
+        self.cancel_virtual_inputs(|identity| (identity.row_entity == row).then_some(CanvasCancelReason::RowIdentityStale));
+        let owns = |entity| self.frame.row_owners.get(&entity) == Some(&row);
+        let clear = self.focused_input().is_some_and(owns) || self.focused_entity().is_some_and(owns);
+        let close = self.open_dropdown().is_some_and(|popup| owns(popup.host.entity));
+        if close {
+            let result = self.standard.dropdown.close(false, Default::default());
+            self.apply_dropdown(world, result);
+        }
+        if clear { self.blur_virtual_focus(); }
+    }
+
+    fn blur_virtual_focus(&mut self) {
+        self.pointer_ended_edit |= self.focused_input().is_some();
+        self.inputs.cancel_preedit();
+        self.clear_focus();
+    }
+
+    pub(crate) fn refresh_virtual_input(&mut self, world: &mut World) {
+        // Precompute invalidity so cancellation can clear all captures without borrowing the frame.
+        let reasons: HashMap<_, _> = self.pointers.values().filter_map(|pointer| pointer.pressed_row.as_ref())
+            .chain(self.virtual_submit.iter()).filter_map(|row| Some((row.pressed_entity, row.invalid(&self.frame, world)?))).collect();
+        self.cancel_virtual_inputs(|row| reasons.get(&row.pressed_entity).copied());
+        let clipped = |entity| self.frame.row_owners.contains_key(&entity) && self.frame.clipped_screen_rect(entity).is_none();
+        let close = self.open_dropdown().is_some_and(|popup| clipped(popup.host.entity));
+        let clear = self.focused_input().is_some_and(clipped) || self.focused_entity().is_some_and(clipped);
+        if close {
+            let result = self.standard.dropdown.close(false, Default::default());
+            self.apply_dropdown(world, result);
+        }
+        if clear { self.blur_virtual_focus(); }
+    }
+
+    pub(crate) fn forget_virtual_control(&mut self, entity: Entity) {
+        self.history.remove(&entity);
+        self.standard.forget_virtual_control(entity);
+        self.inputs.forget_virtual_control(entity);
+        self.confirmed_this_tick.remove(&entity);
+        self.semantic_confirmed_this_tick.remove(&entity);
+        self.link_counts.retain(|(target, _, _), _| *target != entity);
+    }
+
+    pub(crate) fn move_virtual_focus(&mut self, world: &mut World, direction: NavDirection) -> bool {
+        if !matches!(direction, NavDirection::Up | NavDirection::Down) || self.input_is_composing() { return false; }
+        let Some(control) = self.focused_entity() else { return false; };
+        let Some(row) = self.frame.virtual_row_identity(world, control) else { return false; };
+        let Some(view) = self.frame.view() else { return false; };
+        if let Some(target) = self.direction_target_in_row(world, control, direction, row.row_entity)
+            && self.frame.row_owners.get(&target) == Some(&row.row_entity)
+        {
+            self.select_focus(world, target, false);
+            return true;
+        }
+        let navigation = world.get::<me_scene::UiNavigation>(control);
+        if navigation.is_some_and(|nav| matches!(nav.mode,
+            me_scene::NavigationMode::None | me_scene::NavigationMode::Horizontal | me_scene::NavigationMode::Explicit))
+        { return false; }
+        let Some(slot) = self.virtual_slot(&row, control) else { return false; };
+        let count = world.get::<VirtualListRuntimeData>(row.list_entity).map_or_else(
+            || world.get::<UiVirtualList>(row.list_entity).map_or(0, |list| list.item_count as usize),
+            |data| data.items.len(),
+        );
+        let eligible = |index: &usize| world.get::<VirtualListRuntimeData>(row.list_entity).is_none_or(|data| data.items[*index].interactable);
+        let before = row.index.min(count);
+        let after = row.index.saturating_add(1).min(count);
+        let index = match direction {
+            NavDirection::Down => (after..count).find(eligible),
+            NavDirection::Up => (0..before).rev().find(eligible),
+            _ => None,
+        };
+        let index = index.or_else(|| {
+            if !navigation.is_some_and(|nav| nav.wrap_around) { return None; }
+            match direction {
+                NavDirection::Down => (0..before).find(eligible),
+                NavDirection::Up => (after..count).rev().find(eligible),
+                _ => None,
+            }
+        });
+        let Some(index) = index else { return false; };
+        self.request_virtual_list_scroll(row.list_entity, CanvasVirtualListScroll::Index(index, CanvasVirtualListAlign::Nearest));
+        self.relayout(world, view);
+        if let Some(target) = self.virtual_control_at(world, row.list_entity, index, slot) { self.select_focus(world, target, false); }
+        true
+    }
+
+    pub(crate) fn virtual_focus_replacement(&self, world: &World, owner: Entity, count: usize, slots: &HashMap<Entity, Vec<Entity>>) -> Option<(usize, usize)> {
+        let control = self.focused_entity()?;
+        let row: CanvasVirtualRowIdentity = self.frame.virtual_row_identity(world, control)?;
+        if row.list_entity != owner || key_exists(world, owner, &row.key, count) || count == 0 { return None; }
+        Some((row.index.min(count - 1), slots.get(&row.row_entity)?.iter().position(|&entity| entity == control)?))
+    }
+
+    pub(crate) fn record_virtual_text_result(&mut self, world: &mut World, result: &CanvasTextResult) {
+        if !result.value_changed { return; }
+        let Some(entity) = result.focused.or_else(|| self.focused_input()) else { return; };
+        let Some(field) = world.get::<UiInputField>(entity) else { return; };
+        let value = if field.content_type == InputContentType::Password {
+            me_ui::text_edit::TextEdit::default().display(&field.text, me_ui::text_edit::InputContentType::Password, true).text
+        } else { field.text.clone() };
+        self.record_virtual_value(world, entity, crate::CanvasVirtualRowControlValue::InputText(value));
+    }
+}

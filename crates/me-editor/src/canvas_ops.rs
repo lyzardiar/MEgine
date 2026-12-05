@@ -253,6 +253,7 @@ impl EditorState {
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
         if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
+            crate::inspector_virtual_list_actions::CREATE => crate::inspector_virtual_list_actions::create(self, app),
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
             "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {
                 let auto_fit = command == crate::canvas_layout_actions::content_fit::CREATE;
@@ -365,7 +366,7 @@ impl EditorState {
     }
 }
 
-fn append_event_system(world: &World, records: &mut Vec<CanvasSpawn>, created_canvas: bool) {
+pub(crate) fn append_event_system(world: &World, records: &mut Vec<CanvasSpawn>, created_canvas: bool) {
     if !world.archetypes().iter().flat_map(|a| a.entities()).any(|entry| {
         let entity = entry.id();
         parent_of(world, entity).is_none() && world.get::<me_scene::SceneName>(entity).is_some_and(|name| name.0 == "EventSystem")

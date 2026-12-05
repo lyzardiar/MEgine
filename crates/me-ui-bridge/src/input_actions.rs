@@ -138,17 +138,34 @@ impl GameActionRuntime {
 
         if let CanvasEvent::Modifiers(modifiers) = event { self.modifiers = modifiers; }
         let listening = actions(world).is_some_and(|eval| eval.rebind_owns_input());
+        // A scene can opt a visible Canvas button into L1 listening cancellation.
+        // All other pointer presses remain binding candidates.
+        if listening && let CanvasEvent::Pointer(PointerAction::Press(MouseButton::Left), Some(position)) = event
+            && world.get_resource::<CanvasRuntime>().and_then(|canvas| canvas.frame().hit_test(position))
+                .and_then(|hit| hit.button).is_some_and(|button| world.get::<me_scene::SceneTag>(button).is_some_and(|tag| tag.0 == "InputRebindCancel"))
+        {
+            self.rebind_holds.insert(InputTrigger::Mouse(MouseButton::Left));
+            if let Some(eval) = actions(world) {
+                eval.cancel_interactive_rebind();
+                eval.process_edge_with_modifiers(InputEdge::Mouse { button: MouseButton::Left, pressed: true }, true, hardware);
+            }
+            return Ok(());
+        }
+        let conflict_escape = hardware == ModifierMask::NONE
+            && matches!(edge, Some(InputEdge::Key { key: me_platform::KeyCode::Escape, pressed: true }))
+            && actions(world).is_some_and(|eval| eval.rebind_owns_escape());
+        let rebind_edge = listening || conflict_escape;
         if let Some(edge) = edge {
             let (trigger, pressed) = trigger_edge(edge);
             let captured = if pressed {
-                if listening && !repeat { self.rebind_holds.insert(trigger); }
+                if rebind_edge && !repeat { self.rebind_holds.insert(trigger); }
                 self.rebind_holds.contains(&trigger)
             } else {
                 self.rebind_holds.remove(&trigger)
             };
-            if listening || captured {
+            if rebind_edge || captured {
                 if let InputEdge::Mouse { button, pressed: false } = edge { self.mouse_presses.remove(&button); }
-                if let Some(eval) = actions(world).filter(|_| !repeat) { eval.process_edge_with_modifiers(edge, !listening, hardware); }
+                if let Some(eval) = actions(world).filter(|_| !repeat) { eval.process_edge_with_modifiers(edge, !rebind_edge, hardware); }
                 return Ok(());
             }
         } else if listening && matches!(event, CanvasEvent::Text(_) | CanvasEvent::Ime(_) | CanvasEvent::Modifiers(_)) {

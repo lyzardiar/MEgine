@@ -321,6 +321,34 @@ fn game_canvas_focus_step_advances_repeat_once_by_fixed_dt() {
     assert!(after.is_some_and(|entity| Some(entity) != before));
     editor.state.flush_game_input_frame(&mut editor.app, 0.500, &[], None);
     assert_eq!(editor.runtime().focused_entity(), after);
+
+    editor.key_edge(NativeKey::Tab, false, None);
+    editor.key_edge(NativeKey::Tab, true, None);
+    for _ in 0..32 { editor.state.step_play_frame(&mut editor.app); }
+    assert_eq!(editor.runtime().focused_entity(), after);
+    assert_eq!(editor.state.play_step_count, 33);
+}
+
+#[test]
+fn game_canvas_drag_escape_suppresses_release_and_accepts_first_click() {
+    use me_ui_bridge::{CanvasDragCapture, MOUSE_POINTER_ID};
+    let mut editor = Editor::new();
+    editor.app.world.entity_mut(editor.confirm).insert(me_scene::UiDragSource { drag_threshold_px: Some(6.0), ..Default::default() });
+    let [x, y] = editor.point(editor.confirm);
+    editor.mouse([x, y], ElementState::Pressed);
+    editor.controls.handle_cursor_moved(x + 20.0, y, Some(&editor.tree), &mut editor.state, &mut editor.app);
+    editor.flush();
+    assert_eq!(editor.runtime().canvas_drag_status(MOUSE_POINTER_ID).capture, CanvasDragCapture::DragCapture);
+
+    editor.key(NativeKey::Escape, None);
+    editor.flush();
+    assert_eq!(editor.runtime().canvas_drag_status(MOUSE_POINTER_ID).capture, CanvasDragCapture::SuppressedUntilRelease);
+    editor.mouse([x, y], ElementState::Released);
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 0);
+    editor.click([x, y]);
+    editor.flush();
+    assert_eq!(editor.runtime().click_count(editor.confirm), 1);
 }
 
 #[test]

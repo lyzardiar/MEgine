@@ -190,6 +190,7 @@ impl QuickJsVm {
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
+                    SlotArgs::VirtualRow(identity, event) => crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?,
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
                     SlotArgs::Physics3D(event, sequence) => {
                         let freeze = bridge.get::<_, Function>("freeze")?;

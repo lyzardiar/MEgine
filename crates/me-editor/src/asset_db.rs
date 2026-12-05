@@ -772,6 +772,19 @@ impl EditorState {
     }
 
     pub(crate) fn open_prefab_asset(&mut self, path: &Path, app: &mut App, root_offset: Vec3) -> Result<(), String> {
+        let (prefab, reference, source_path) = self.prepare_prefab_instance(path, app)?;
+        let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
+            prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(), canvas_parent: None,
+        }] };
+        let spawned = self.commit_tx(app, batch).ok_or("Prefab instance transaction failed")?;
+        let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();
+        self.particle_inspector.prefab.register(&source_path, &prefab, &by_source);
+        self.select_entity(spawned.first().copied(), app);
+        self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
+        Ok(())
+    }
+
+    pub(crate) fn prepare_prefab_instance(&self, path: &Path, app: &mut App) -> Result<(me_scene::PrefabAsset, PrefabSourceRef, std::path::PathBuf), String> {
         let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
         let source = index.resolve(None, &self.rel_path(path)).map_err(|error| error.to_string())?.source;
         let reference = PrefabSourceRef::from(source);
@@ -783,15 +796,6 @@ impl EditorState {
             else { entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", reference.path, entry.state), ToString::to_string) }
         })?;
         app.world.insert_resource(registry);
-        let source_path = source.path.clone();
-        let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
-            prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(),
-        }] };
-        let spawned = self.commit_tx(app, batch).ok_or("Prefab instance transaction failed")?;
-        let by_source = spawned.iter().map(|&entity| (app.world.get::<PrefabInstanceNode>(entity).unwrap().source_entity_id, entity)).collect();
-        self.particle_inspector.prefab.register(&source_path, &prefab, &by_source);
-        self.select_entity(spawned.first().copied(), app);
-        self.log("INFO", format!("Instantiated Prefab '{}' ({} entities)", prefab.name, spawned.len()));
-        Ok(())
+        Ok((prefab, reference, source.path.clone()))
     }
 }

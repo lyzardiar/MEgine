@@ -183,7 +183,7 @@ macro_rules! archived_v56 {
                     virtual_camera_rig_2d: row.virtual_camera_rig_2d,
                     shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
                     localized_text,
-                    camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None,
+                    camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
                 }
             }
         }
