@@ -252,7 +252,16 @@ impl CanvasRuntime {
     }
 
     fn route_nav_frame(&mut self, world: &mut World, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], pointer_clicked: bool, output: &mut CanvasNavOutput) {
+        if !input.keys_just_pressed.is_empty() || !input.keys_just_released.is_empty() || !input.typed_chars.is_empty()
+            || input.ime_preedit.is_some() || !input.ime_committed.is_empty() || input.ime_disabled
+            || pads.iter().any(|(_, pad)| pad.just_pressed != GamepadButtonSet::EMPTY || pad.just_released != GamepadButtonSet::EMPTY || pad.left_stick != me_base::Vec2::ZERO)
+        { self.tooltip_require_move(); }
         let cancel = input.cancel_source(pads);
+        if cancel == Some(CanvasCancelSource::Escape) && self.consume_canvas_drag_cancel(world, crate::CanvasDragCancel::Escape) {
+            output.consumption.keys.insert(KeyCode::Escape);
+            output.cancel_consumed = true;
+            return;
+        }
         let script_canvas = if self.standard.playing {
             let stacked = self.frame().screen.as_ref().is_some_and(|plan| plan.stacked);
             let focused_root = self.focused_entity().and_then(|entity| self.frame().node(entity)).map(|node| node.canvas);
