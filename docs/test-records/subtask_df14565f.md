@@ -19,12 +19,13 @@
 | Python 静态对账 | 退出 0。双尺寸各 34 帧，前 28 帧全部字段与独立真值 `316874d:scripts/canvas-virtual-list-truth.json` 一致，另核对两种重排释放断言。 |
 | Python 合成日志采集 | 退出 0。确认报告指纹一致、导出 28 帧，并拒绝缺少 F33 PASS 的输出。 |
 | `cargo check -p me-editor --message-format=short` | 退出 101。当前验收分支的基线缺少 `TransientSceneEntity`、`UiVirtualList`、`VirtualListRowInstance`、`VirtualListRuntimeData`、`RowIdentityStale` 和 `CanvasRuntime::virtual_list_state`。运行态接口参考上游 `b52562b`，场景组件和归档需随上游集成。 |
+| `cargo check -p me-script --message-format=short` | 受管命令退出 1。共享 Debug 缓存缺少 `quote`、`syn` 的 rlib，`regex-syntax` 也无法写入依赖文件。编译停在依赖阶段，脚本包类型检查待在共享队列修复后复跑。 |
 
 ## 集成后复测
 
 已对照 task_df4c06b5 的资产提交 `f9b407a`，场景、工程清单与 Prefab 待合入当前分支。F19 由脚本把行数据的 `color` 写至三节点模板的根底板，待候选离屏像素确认。UE-VL-05 在独立打开的验收场景中给行模板加两个本地探针控件，运行后检查 IME、文本保留、Dropdown 和跟焦。UE-VL-06 的辅助线污染由 F19 三个像素旁证，完整画面由候选 QA 走查。
 
-先重跑上表失败的单包命令，再用冻结候选执行。下例使用候选目录下的二进制，按两组尺寸执行 Player 参数。
+合入上游并恢复共享构建缓存后，先重跑上表失败的单包命令，再用冻结候选执行。下例使用候选目录下的二进制，按两组尺寸执行 Player 参数。
 
 ```powershell
 $out = 'tmp/docs-artifacts/subtask_df14565f'
