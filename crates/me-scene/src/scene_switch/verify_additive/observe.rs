@@ -1,5 +1,6 @@
 use super::{Host, Result, check};
 use crate::{SceneName, scene_switch::SceneInstance};
+use bevy_ecs::resource::IsResource;
 use me_ecs::{Entity, LocalTransform, ParentEntity, SceneRecordId, World};
 use me_project::ProjectError;
 use me_script::{SceneSwitchQueue, ScriptHost, ScriptLog};
@@ -131,9 +132,13 @@ fn runtime_error(error: &ProjectError) -> Value {
     json!({ "code": error.code, "message": error.message, "path": error.path })
 }
 
+pub(super) fn live_entity_count(world: &World) -> u32 {
+    world.iter_entities().filter(|entity| !entity.contains::<IsResource>()).count() as u32
+}
+
 fn observe(host: &mut impl Host) -> (State, Vec<ScriptLog>, Result<()>) {
     let world = &mut host.app().world;
-    let mut state = State { entity_count: world.entities().len(), ..State::default() };
+    let mut state = State { entity_count: live_entity_count(world), ..State::default() };
     if let Some(queue) = world.get_resource::<SceneSwitchQueue>() {
         let current = &queue.current;
         state.main = json!({ "name": current.name, "path": current.path, "buildIndex": current.build_index, "enabledCount": current.enabled_count });

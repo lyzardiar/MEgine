@@ -482,6 +482,12 @@ impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
+        if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
+        {
+            return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
+        }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }

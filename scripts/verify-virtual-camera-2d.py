@@ -582,7 +582,8 @@ def inspector_replay(editor, root, report):
     def focused(control):
         return f"Virtual2D_{control}"
 
-    add("select_base", slots=[None, None], undo=0, status="Base fallback · No eligible virtual camera")
+    fallback = "Base fallback · No eligible virtual camera"
+    add("select_base", slots=[None, None], undo=0, status=fallback, fallback_layout=(1, "Unassigned", "Unassigned"))
     add("click:Fold", focus=focused("Fold"))
     add("key:enter", focus=focused("Fold"))
     add("key:tab", focus=focused("RigEnabled"))
@@ -661,7 +662,11 @@ def inspector_replay(editor, root, report):
     add("click:Endpoint10", focus=focused("To"), preview=BACK, preview_step=0, hard_cut=True)
     add("delete_reference", slots=[A, B], issue="Missing reference")
     add("spawn_same_name", slots=[A, B], replacement_id=220, issue="Missing reference")
-    add("observe", events=(action("active", id=A, value=False),), status="Base fallback · No eligible virtual camera", preview=None)
+    add("observe", events=(action("active", id=A, value=False),), slots=[A, B], status=fallback, preview=None,
+        fallback_layout=(2, "Candidate or ancestor inactive", "Missing reference"))
+    add("click:Clear0", focus=focused("Slot0"), slots=[None, B])
+    add("click:Clear1", focus=focused("Slot1"), slots=[None, None], status=fallback,
+        fallback_layout=(2, "Unassigned", "Unassigned"))
 
     stimulus = root / f"{name}.json"
     write(stimulus, scenario)
@@ -689,6 +694,10 @@ def inspector_replay(editor, root, report):
         bx, by, bw, bh = outer
         return bx - 0.01 <= x and by - 0.01 <= y and x + w <= bx + bw + 0.01 and y + h <= by + bh + 0.01
 
+    def status_lines(controls):
+        continuation = sorted((n for n in controls if n.startswith("Status::line_")), key=lambda n: int(n.rsplit("_", 1)[1]))
+        return [controls[n] for n in ("Status", *continuation)]
+
     for i, (sample, expected) in enumerate(zip(samples, checks)):
         author = sample["author"]
         ui, op = author["ui"], author["operation"]
@@ -705,8 +714,33 @@ def inspector_replay(editor, root, report):
         for key, value in expected.items():
             if key == "preview" and value is not None:
                 vector(author[key], value, 0.0001, f"{here} preview")
-            elif key in ("status", "readonly", "issue", "duration_label"):
-                control = controls[{"status": "Status", "readonly": "ReadOnly", "issue": "Issue1", "duration_label": "Duration"}[key]]
+            elif key == "status":
+                lines = status_lines(controls)
+                exact(" ".join(line["text"] for line in lines), value, f"{here} status")
+                if "readonly" in expected:
+                    need(all(visible(line["rect"], ui["body"]) for line in lines), f"{here} clipped status")
+            elif key == "fallback_layout":
+                count, *issues = value
+                lines = status_lines(controls)
+                exact(len(lines), count, f"{here} fallback line count")
+                x, y, width, height = ui["body"]
+                if count > 1:
+                    exact(width, 200.0, f"{here} Inspector width")
+                else:
+                    need(width > 200, f"{here} expected a wide Inspector")
+                content = [x + 8, y, width - 16, height]
+                bottom = y
+                for line in lines:
+                    rect = line["rect"]
+                    need(visible(rect, content) and rect[1] >= bottom, f"{here} clipped or overlapping status line {line}")
+                    need(line["text_width"] <= rect[2], f"{here} truncated status line {line}")
+                    bottom = rect[1] + rect[3]
+                for slot, issue in enumerate(issues):
+                    control = controls[f"Issue{slot}"]
+                    exact(control["text"], issue, f"{here} Slot {slot + 1} diagnosis")
+                    need(visible(control["rect"], content), f"{here} clipped Slot {slot + 1} diagnosis")
+            elif key in ("readonly", "issue", "duration_label"):
+                control = controls[{"readonly": "ReadOnly", "issue": "Issue1", "duration_label": "Duration"}[key]]
                 exact(control["text"], value, f"{here} {key}")
                 if key == "readonly" or "readonly" in expected:
                     need(visible(control["rect"], ui["body"]), f"{here} clipped {key}")
