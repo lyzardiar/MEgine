@@ -196,7 +196,7 @@ pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, Sc
 
 #[test]
 fn render_texture_v58_bin_preserves_bindings() {
-    let target_path = "assets/monitor.rendertexture".to_owned();
+    let target_path = "assets/Monitor.rendertexture.ron".to_owned();
     let row = EntityV58 {
         stable_id: 1,
         name: "Monitor".into(),

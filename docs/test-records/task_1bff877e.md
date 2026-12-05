@@ -18,6 +18,10 @@
 | --- | ---: | --- |
 | `python scripts/check-arch.py` | 0 | MSCENE59 集成树检查 26 个 crate，45 条文件行数软告警。 |
 | `git diff --cached --check` | 0 | 合并暂存区通过空白检查。 |
+| `git merge-tree --write-tree --name-only origin/rewrite/v2 50eb97e` | 0 | 与最新主干 `d7ee032` 无冲突，主干归档仍为 MSCENE58，预检树指纹 `2e66d977747f0997373389564d2e221d5c7195db`。 |
+| `cargo --config profile.dev.package.me-script.debug=1 test --locked -q -p me-scene --lib drag_drop render_texture` | 1 | Cargo 拒绝第二个位置参数，未运行测试。 |
+| `cargo --config profile.dev.package.me-script.debug=1 test --locked -q -p me-scene --lib -- drag_drop render_texture` | 0 | 8 过，0 失败，361 项过滤。覆盖 MSCENE57 真实旧档、MSCENE58 渲染纹理迁移、MSCENE59 往返、Prefab 每实例绑定和事务撤销重做。 |
+| MSCENE59 合并提交钩子 | 0 | 资产侧车检查 118 项，缺失、未跟踪和错误均为 0。 |
 
 ## MSCENE58 集成点快速检查
 
