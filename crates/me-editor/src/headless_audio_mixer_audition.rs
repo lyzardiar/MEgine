@@ -54,7 +54,7 @@ impl Editor {
         require(master_rms > 0.001 && music_error <= 1e-5, "Mixer PCM did not follow the selected Music gain")?;
         self.command(&format!("MixerSolo_{}", self.group("Weapons")?.0))?;
         let mixer_solo_error = constant(&self.audition_pcm(STEP)?, [0.0, 0.0])?;
-        self.command("MixerClearSolo")?;
+        self.command("Btn_MixerClearAllSolo")?;
 
         self.command("AudioSrcPreviewPlayPauseBtn")?;
         let inspector_again = audio(&self.app).preview_slot().ok_or("Inspector could not reclaim preview")?;
