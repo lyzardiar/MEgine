@@ -311,7 +311,7 @@ impl EditorInputController {
                 if crate::state::audio::input::mouse_press(tree, self.cursor_px, state, app) { return; }
             } else if crate::state::audio::input::finish_drag(state, app, self.cursor_px[0]) { return; }
         }
-        if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) {
+        if btn_state.is_pressed() && state.game_input.captured && !crate::game_input::game_view_hit(tree, self.cursor_px) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) {
             state.release_game_input();
             state.flush_game_pointer(app);
         }
@@ -336,7 +336,7 @@ impl EditorInputController {
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
-        if !editor_release && !self.canvas_range_drag(state) && let Some(button) = crate::game_input::mouse_button(button) {
+        if !editor_release && !self.canvas_range_drag(state) && !state.game_stop_press(tree, self.cursor_px, button, btn_state) && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
             if state.game_pointer(tree, self.cursor_px, action) {
@@ -700,7 +700,7 @@ impl EditorInputController {
         if matches!(name.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover") {
             return;
         }
-        if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+        if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
             crate::inspector_2d_actions::handle_command(&name, state, app);
             return;
         }
@@ -899,7 +899,7 @@ impl EditorInputController {
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
         if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
-        let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline");
+        let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD);
         if !keep_group_menu && !keep_physics_menu && !keep_audio_menu && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }

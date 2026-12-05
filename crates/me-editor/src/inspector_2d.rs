@@ -57,6 +57,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     crate::inspector_canvas_group::build(tree, state, parent, world, entity);
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
     crate::inspector_standard_controls::build(tree, app, state, parent, entity);
+    crate::inspector_drag_drop::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
         && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
