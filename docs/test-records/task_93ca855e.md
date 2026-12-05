@@ -79,3 +79,12 @@ Windows 包清单启动项为烘焙场景 `scenes/MixerVerify.mscene.bin`，包�
 - Player 输出 `SceneMetaMissing: scenes\MixerVerify.mscene.bin: expected a scene sidecar`，但退出 0 且 PCM 对账通过；提示来自 `crates/me-project/src/scene_list.rs:193`，包 manifest 的 startup_scene 指向烘焙场景，需排查包内 sidecar 告警，不将退出 0 当作告警不存在。
 - AMX-DESK-01：物理声卡试听交叉淡化、原生拖拽停靠缩放、USB 热插拔、蓝牙热插拔均未执行；本任务禁止前台 GUI／键鼠注入，且物理音频外设不可由无头探针模拟为真实设备。离屏几何与设备失效模拟如上，不能替代这些原生实测。
 - 资产包为临时产物，供本次复核；不提交原始图像、WAV、JSON 或包。初次 Editor 输出使用共享绝对路径时退出 1（output must be within tmp/docs-artifacts），改用工作树相对路径后通过。
+
+## 制作人返工复核：同候选整窗前置缺失
+
+- 复核时任务分支 HEAD `df0780dc996b7a6b7000aaa5d3207248aeb88dba`，本地 `origin/rewrite/v2` 为 `3ab8d0f9cf16927d1b8b322234a75e7ce20c273e`；`git merge-base --is-ancestor ca1fbf5 HEAD` 退出 0。共享候选 `b13f91f` 与当前集成源码不一致，不能作为当前版本冻结产物。
+- 当前源码 `crates/me-editor/src/headless_audio_mixer.rs:28` 的 `--verify-audio-mixer` 只运行混音数值／PCM 验证，未合入 `subtask_45a7e626` 临时整窗探针；`crates/me-editor/src/main.rs:866` 的通用 `--capture-editor` 未提供混音夹具与停靠状态。缺少同候选三档 Mixer 和 200 px Inspector 整窗图，不能以 3c8c9e6 临时探针图冒充。应合入正式离屏 amx-capture，再冻结包含该提交的共享 Release，并同候选补跑 V1～V3 与 MX-04～08，交 task_a7e4fc46。
+- 排队命令 `cargo build --locked --offline --release --message-format=short -p me-editor -p me-player -p me-cli`：确认前置缺失后在受管队列等待阶段取消，未产出新候选，不能声称构建通过。复现定位：`rg -n 'capture-editor|verify-audio-mixer' crates/me-editor/src/main.rs crates/me-editor/src/headless_audio_mixer.rs`。
+- 旧 `9cb4be5` 三端指纹、AMX-01～11 与 MX-01～08 结果见上文；`3c8c9e6` 临时探针图按原版本归档于 `G:/work/github/MEgine/tmp/docs-artifacts/task_93ca855e/visual/`，不得当成 9cb4be5 或新候选图。
+- 原显式 `--scene` 的 `SceneMetaMissing` 告警见上文。另复核 `G:/work/github/MEgine/tmp/docs-artifacts/task_93ca855e/producer-668-default-startup/`：`exit-code.txt` 为 0，`player.log` 空，`verify.log` 记录 MX-01～08 通过、MX-07 9600 帧最大差 0；`player.wav` SHA-256 `9f59948d4f300c8b2b64509bdeb682641a30866805de5849e8baecb0a1a7b734`，与原 PCM 一致。
+- AMX-DESK-01 声卡听感、原生停靠与 DPI、USB 和蓝牙设备热插拔继续逐项未执行，原因见上表；离屏数值结果不能替代物理设备实测。
