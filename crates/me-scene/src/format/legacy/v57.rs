@@ -1,10 +1,9 @@
-//! Frozen MSCENE57 layout, before the drag/drop components were appended.
-
+//! Frozen MSCENE57 layout, including the pre-render-texture image payload.
 use crate::format::*;
-use rkyv::{Archive, Deserialize};
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(Default, rkyv::Serialize))]
+use super::UiImageBeforeRenderTexture;
+
+#[derive(Archive, RkyvDeserialize)]
 struct EntityV57 {
     stable_id: u64,
     name: String,
@@ -25,7 +24,7 @@ struct EntityV57 {
     rect_transform: Option<SerializedRectTransform>,
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -66,6 +65,7 @@ struct EntityV57 {
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<SerializedAudioSource>,
     audio_listener: Option<SerializedAudioListener>,
+    #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
     ui_mask: Option<SerializedUiMask>,
@@ -86,8 +86,7 @@ struct EntityV57 {
     localized_text: Option<crate::LocalizedTextBinding>,
 }
 
-#[derive(Archive, Deserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+#[derive(Archive, RkyvDeserialize)]
 struct SceneV57 {
     schema_version: u32,
     name: String,
@@ -95,33 +94,6 @@ struct SceneV57 {
     physics_3d: PhysicsSettings3D,
     audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>,
     entities: Vec<EntityV57>,
-}
-
-#[cfg(test)]
-pub(in crate::format) fn drag_drop_v57_fixture() -> Vec<u8> {
-    let scene = SceneV57 {
-        schema_version: 57, name: "Frozen layout".into(), physics_2d: Default::default(), physics_3d: Default::default(),
-        audio_startup_snapshot: None,
-        entities: vec![EntityV57 {
-            stable_id: 7, name: "Frozen layout".into(),
-            localized_text: Some(crate::LocalizedTextBinding { key: "hud.title".into(), ..Default::default() }),
-            ..Default::default()
-        }],
-    };
-    let mut bytes = b"MSCENE57".to_vec();
-    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap());
-    bytes
-}
-
-pub(in crate::format) fn decode_bin_v57(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV57, rkyv::rancor::Error>(payload)
-        .map_err(|err| SceneFormatError::Binary(err.to_string()))?;
-    if scene.schema_version != 57 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    Ok(SceneAsset {
-        schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d,
-        physics_3d: scene.physics_3d, audio_startup_snapshot: scene.audio_startup_snapshot,
-        entities: scene.entities.into_iter().map(Into::into).collect(),
-    })
 }
 
 impl From<EntityV57> for EntityRecord {
@@ -146,7 +118,7 @@ impl From<EntityV57> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -205,8 +177,20 @@ impl From<EntityV57> for EntityRecord {
             virtual_camera_rig_2d: row.virtual_camera_rig_2d,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
             localized_text: row.localized_text,
-            ui_drag_source: None,
-            ui_drop_zone: None,
+            camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None,
         }
     }
 }
+
+pub(in crate::format) fn decode_bin_v57(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    let row = rkyv::from_bytes::<SceneV57, rkyv::rancor::Error>(payload)
+        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    if row.schema_version != 57 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+    Ok(SceneAsset {
+        schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
+        audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

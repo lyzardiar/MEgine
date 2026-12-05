@@ -16,6 +16,8 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, Sp
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
+    CameraTargetTexture(Option<crate::CameraTargetTexture>),
+    ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
     /// when absent, or the current renderer cloned with its draw mode set to Simple.
     Sprite(Option<SpriteRenderer>),
@@ -64,6 +66,16 @@ pub enum CanvasComponentEdit {
 impl CanvasComponentEdit {
     pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
+            Self::CameraTargetTexture(Some(value)) => {
+                let mut canonical = value.clone();
+                canonical.set_target(value.target());
+                if canonical == *value { Cow::Borrowed(self) } else { Cow::Owned(Self::CameraTargetTexture(Some(canonical))) }
+            }
+            Self::ImageRenderTexture(value) if value.guid.is_some_and(|guid| guid.is_zero()) || value.path != value.path.trim() => {
+                Cow::Owned(Self::ImageRenderTexture(me_asset::RenderTextureRef {
+                    guid: value.guid.filter(|guid| !guid.is_zero()), path: value.path.trim().into(),
+                }))
+            }
             Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
             Self::TextOverflow(Some(UiTextOverflow::Legacy)) => Cow::Owned(Self::TextOverflow(None)),
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
@@ -90,6 +102,8 @@ impl CanvasComponentEdit {
 
     fn validate_author_value(&self) -> Result<(), TxError> {
         match self {
+            Self::CameraTargetTexture(Some(value)) => validate_render_texture_path(&value.target_path),
+            Self::ImageRenderTexture(value) => validate_render_texture_path(&value.path),
             Self::AspectRatioFitter(Some(value)) if value.validated_ratio().is_none() => Err(TxError::InvalidAspectRatio),
             Self::Shadow(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Shadow")),
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
@@ -111,6 +125,14 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
+            Self::ImageRenderTexture(value) => {
+                let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };
+                let before = image.render_texture();
+                image.render_texture_guid = value.guid;
+                image.render_texture_path.clone_from(&value.path);
+                Self::ImageRenderTexture(before)
+            }
             Self::Sprite(value) => Self::Sprite(swap(&mut entity, value)),
             Self::SpriteMask2D(value) => Self::SpriteMask2D(swap(&mut entity, value)),
             Self::LightMode2D(value) => Self::LightMode2D(swap(&mut entity, value)),
@@ -220,6 +242,11 @@ pub(super) enum AddedDependency {
     TextLinks { had_text: bool, had_rect: bool },
 }
 
+fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
+    if !path.trim().is_empty() { me_asset::render_texture::normalized_path(path)?; }
+    Ok(())
+}
+
 pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
@@ -231,6 +258,8 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     }
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
+        CanvasComponentEdit::CameraTargetTexture(value) => live.get::<crate::CameraTargetTexture>() == value.as_ref(),
+        CanvasComponentEdit::ImageRenderTexture(value) => live.get::<UiImage>().ok_or(TxError::MissingRenderTextureImage(entity_bits))?.render_texture() == *value,
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
         CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
         CanvasComponentEdit::Dropdown(value) => live.get::<UiDropdown>() == value.as_ref(),

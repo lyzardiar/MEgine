@@ -39,11 +39,10 @@ fn previous_archives_and_new_bindings_roundtrip() {
     let old_ron = ron::to_string(&old).unwrap();
     assert!(!old_ron.contains("ui_drag_source") && !old_ron.contains("ui_drop_zone"));
 
-    let old_bin = super::legacy::drag_drop_v57_fixture();
-    let decoded = binary::decode_scene_bin(&old_bin).unwrap();
+    let old_bin = include_bytes!("fixtures/render_texture_v57.mscene.bin");
+    let decoded = binary::decode_scene_bin(old_bin).unwrap();
     assert_eq!(decoded.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(decoded.entities[0].name, "Frozen layout");
-    assert_eq!(decoded.entities[0].localized_text.as_ref().unwrap().key, "hud.title");
+    assert_eq!(decoded.entities[0].ui_image.as_ref().unwrap().sprite_path, "assets/legacy.png");
     assert!(decoded.entities[0].ui_drag_source.is_none() && decoded.entities[0].ui_drop_zone.is_none());
 
     let mut world = World::new();
@@ -57,7 +56,7 @@ fn previous_archives_and_new_bindings_roundtrip() {
     assert_eq!(ron.matches("ui_drop_zone:").count(), 1);
     let authored = decode_scene_ron(&ron).unwrap();
     let bytes = binary::encode_scene_bin(&document).unwrap();
-    assert!(bytes.starts_with(b"MSCENE58"));
+    assert!(bytes.starts_with(b"MSCENE59"));
     let binary = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(authored, binary);
     let host = binary.entities.iter().find(|row| row.stable_id == 11).unwrap();

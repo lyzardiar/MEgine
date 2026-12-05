@@ -26,7 +26,7 @@ struct EntityV55 {
     ui_canvas: Option<SerializedUiCanvas>,
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
-    ui_image: Option<SerializedUiImage>,
+    ui_image: Option<super::UiImageBeforeRenderTexture>,
     ui_text: Option<SerializedUiText>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
@@ -132,7 +132,7 @@ impl From<EntityV55> for EntityRecord {
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image,
+            ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text,
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
@@ -190,8 +190,7 @@ impl From<EntityV55> for EntityRecord {
             virtual_camera_2d: row.virtual_camera_2d,
             virtual_camera_rig_2d: row.virtual_camera_rig_2d,
             shared_sprite_skeleton_2d: row.shared_sprite_skeleton_2d,
-            localized_text: None,
-            ui_drag_source: None, ui_drop_zone: None,
+            localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None,
         }
     }
 }

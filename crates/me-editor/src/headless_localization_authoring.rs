@@ -1,7 +1,7 @@
 use super::{Editor, LARGE, Result, expect};
 use crate::{localization_actions as actions, localization_preview, localization_settings_ui, localization_table_ui as table};
 use me_project::localization_settings::{PROJECT_LOCALIZATION_REL_PATH, ProjectLocalizationSettings, StartupLocalePolicy, save_user_locale};
-use me_scene::LocalizedTextBinding;
+use me_scene::{LocalizedTextBinding, RuntimeCanvasEntityBinding, UiDropdown, UiImage};
 use me_script::localization_api::LocalizationRuntime;
 use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
 use me_ui_bridge::canvas_localization::effective_ui_text;
@@ -205,6 +205,7 @@ fn scene_transactions(editor: &mut Editor, report: &mut Value, failures: &mut Ve
 
 fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, failures: &mut Vec<String>) -> Result {
     const WINDOW: [f32; 2] = [880.0, 640.0];
+    const CAPTION_ACTIONS: [&str; 2] = ["Btn_DropdownCaptionImagePing", "Btn_DropdownCaptionImageClear"];
     let tabs = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
     let dock = editor.state.dock.clone();
     let activity = editor.state.show_activity_bar;
@@ -214,10 +215,11 @@ fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, fai
         first: tabs("game_view", "Game"), second: tabs("inspector", "Inspector") };
     let build = |editor: &mut Editor| crate::workspace::build_live_editor_ui_tree(&mut editor.app, &editor.state, WINDOW[0], WINDOW[1]);
     let mut layouts = serde_json::Map::new();
-    for (name, roots, required) in [
-        ("StringTable", &["StringTableInspector"][..], "LocTableAddEntryBtn"),
-        ("Content", &["Fold_UiText", "Fold_UiTextBody"][..], "Pick_UiTextLocKey"),
-        ("LocaleDropdown", &["Fold_UiDropdown", "Fold_UiDropdown::Body"][..], "Pick_DropdownOptLocKey_0"),
+    for (name, roots, required, bound) in [
+        ("StringTable", &["StringTableInspector"][..], "LocTableAddEntryBtn", false),
+        ("Content", &["Fold_UiText", "Fold_UiTextBody"][..], "Pick_UiTextLocKey", false),
+        ("LocaleDropdown", &["Fold_UiDropdown", "Fold_UiDropdown::Body"][..], "Pick_DropdownOptLocKey_0", false),
+        ("LocaleDropdown", &["Fold_UiDropdown", "Fold_UiDropdown::Body"][..], "Pick_DropdownOptLocKey_0", true),
     ] {
         if name == "StringTable" {
             editor.state.selected_asset = Some(project.join("assets/tables/UiQuest.loctable.ron"));
@@ -229,11 +231,20 @@ fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, fai
             editor.state.select_entity(Some(entity), &editor.app);
             editor.state.focus_panel = crate::state::FocusPanel::Inspector;
         }
+        let temporary_binding = if bound {
+            let owner = editor.entity(name)?;
+            let caption = editor.entity("DropdownCaption")?;
+            editor.app.world.entity_mut(caption).insert(UiImage::default());
+            let mut dropdown = editor.app.world.get_mut::<UiDropdown>(owner).ok_or("fixture missing dropdown")?;
+            let original = std::mem::replace(&mut dropdown.caption_image, RuntimeCanvasEntityBinding::bind(caption));
+            Some((owner, caption, original))
+        } else { None };
         editor.state.insp_scroll = 0.0;
         let tree = build(editor);
         let bounds = widget(&tree, "InspectorBody").map(|node| node.computed_rect);
         let (mut checks, targets) = audit_surface(&tree, roots, bounds.unwrap_or_default());
         let mut misses = Vec::new();
+        let mut caption_bubbles = Vec::new();
         for id in &targets {
             editor.state.insp_scroll = 0.0;
             let mut tree = build(editor);
@@ -246,6 +257,13 @@ fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, fai
                 }
             }
             if !hit_control(&tree, id) { misses.push(id); }
+            if bound && CAPTION_ACTIONS.contains(&id.as_str()) && let Some(icon) = widget(&tree, &format!("{id}::ic")) {
+                let rect = icon.computed_rect;
+                let hit = tree.hit_test(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+                if hit.and_then(|hit| tree.get(hit)).is_some_and(|node| node.name == icon.name)
+                    && hit.and_then(|hit| crate::controls_ctx::resolve_hit(&tree, hit)).is_some_and(|(name, _)| name == *id)
+                { caption_bubbles.push(id); }
+            }
         }
         let width = if name == "StringTable" { widget(&tree, "StringTableInspector").map_or(0.0, |node| node.computed_rect.width) }
             else { bounds.map_or(0.0, |rect| rect.width) };
@@ -254,14 +272,29 @@ fn narrow_inspector(editor: &mut Editor, project: &Path, report: &mut Value, fai
             let pad = node.style.pad.unwrap_or([node.style.padding; 4]);
             node.computed_rect.width - pad[0] - pad[2]
         });
-        let pass = checks["pass"] == true && (width - 200.0).abs() <= 0.05 && (inner_width - 184.0).abs() <= 0.05 && targets.iter().any(|id| id == required) && misses.is_empty();
+        let mut pass = checks["pass"] == true && (width - 200.0).abs() <= 0.05 && (inner_width - 184.0).abs() <= 0.05 && targets.iter().any(|id| id == required) && misses.is_empty();
+        if name == "LocaleDropdown" {
+            if bound {
+                pass &= caption_bubbles.len() == CAPTION_ACTIONS.len();
+                checks["caption_icon_bubbles"] = json!(caption_bubbles);
+            } else {
+                let disabled_names = CAPTION_ACTIONS.map(|id| format!("{id}::Disabled"));
+                pass &= disabled_names.iter().all(|id| widget(&tree, id).is_some_and(|node| node.style.hit_test_transparent));
+                checks["caption_disabled_display_names"] = json!(disabled_names.iter().filter(|id| widget(&tree, id).is_some()).collect::<Vec<_>>());
+            }
+        }
         checks["inspector_width"] = json!(width);
         checks["inspector_inner_width"] = json!(inner_width);
         checks["hit_misses"] = json!(misses);
         checks["required_control_present"] = json!(targets.iter().any(|id| id == required));
         checks["pass"] = json!(pass);
+        let name = if bound { "LocaleDropdownBound" } else { name };
         expect(failures, &format!("UE-LC-06 880x640 {name} geometry and hit bubbling"), pass);
         layouts.insert(name.into(), checks);
+        if let Some((owner, caption, original)) = temporary_binding {
+            editor.app.world.get_mut::<UiDropdown>(owner).unwrap().caption_image = original;
+            editor.app.world.entity_mut(caption).remove::<UiImage>();
+        }
     }
     editor.state.dock = dock;
     editor.state.show_activity_bar = activity;

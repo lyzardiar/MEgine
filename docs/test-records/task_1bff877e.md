@@ -1,16 +1,25 @@
 # Canvas 拖放实现与候选验证
 
-任务 `task_1bff877e`。以 `db1296b` 为六个子单的集成点，基线 `rewrite/v2` 为 `ab5ca59`。正式夹具来自 `task_1a94f7a2` 的 `e4d89d8`，场景入口为 `assets/canvas-drag-drop/scenes/Main.mscene.ron`。
+任务 `task_1bff877e`。以 `db1296b` 为六个子单的集成点，最终集成基于 `rewrite/v2` 的 `3c8c9e6`，原始定向检查基线为 `ab5ca59`。正式夹具来自 `task_1a94f7a2` 的 `e4d89d8`，场景入口为 `assets/canvas-drag-drop/scenes/Main.mscene.ron`。
 
 ## 变更路径与验证范围
 
-- `crates/me-ui/src/drag_drop.rs`、`crates/me-scene/src/{canvas_drag_drop.rs,canvas_transaction.rs,format/}`。共享清洗与轴向裁决、组件注册、RON/BIN、`MSCENE57` 到 `MSCENE58`、场景及 Prefab 两遍重绑、撤销重做。
+- `crates/me-ui/src/drag_drop.rs`、`crates/me-scene/src/{canvas_drag_drop.rs,canvas_transaction.rs,format/}`。共享清洗与轴向裁决、组件注册、RON/BIN、`MSCENE58` 到 `MSCENE59`、场景及 Prefab 两遍重绑、撤销重做。
 - `crates/me-ui-bridge/src/{canvas_drag_drop.rs,canvas_drag_input.rs,canvas_draw/drag.rs}`。共享拖放会话、捕获仲裁、命中与透传、取消和投递配平、提示抑制边界、瞬态幽灵与颜色、回放 Trace。
 - `crates/me-base/src/script_hooks.rs`、`crates/me-script/src/{drag_drop.rs,lifecycle/drag_drop.rs,host_api/dispatch/drag_drop.rs,sdk_behavior.d.ts}`。八钩子、根画布路由、冻结事件、脚本宿主读写与否决时的暂存回滚。
 - `crates/me-editor/src/{controls.rs,game_input.rs,game_nav_bridge.rs,scene_ops.rs,inspector_drag_drop.rs,inspector_drag_drop_actions.rs,headless_canvas/drag_drop.rs}`、`crates/me-player/src/canvas.rs`。双端输入消费、Stop 静默恢复、作者入口、窄栏布局与无头验收。集成时将工具栏 Stop 判定放在 Game 输入模块，`controls.rs` 对基线零净增。
 - `crates/me-ui-bridge/src/canvas_nav_input.rs` 和 `canvas_drag_drop/tests.rs`。保留文本和 IME 对 Esc 的优先级，并覆盖预编辑、文本编辑、拖放依次消费 Esc 的路径。
 
-## 快速检查
+## MSCENE59 合入
+
+主干先用 MSCENE58 引入渲染纹理。本次合入将拖放升为 MSCENE59，保留 MSCENE57 的原始图片布局和 MSCENE58 的渲染纹理布局。MSCENE58 冻结结构逐项比对主干，实体的 80 项字段及归档属性、场景的 6 个字段一致。旧档迁移时拖放字段为空。
+
+| 命令 | 退出码 | 实际结果 |
+| --- | ---: | --- |
+| `python scripts/check-arch.py` | 0 | MSCENE59 集成树检查 26 个 crate，45 条文件行数软告警。 |
+| `git diff --cached --check` | 0 | 合并暂存区通过空白检查。 |
+
+## MSCENE58 集成点快速检查
 
 | 命令 | 退出码 | 实际结果 |
 | --- | ---: | --- |
@@ -33,5 +42,5 @@
 
 - `task_d4f324bc` 冻结候选后运行 Editor `--nographics --verify-canvas-drag-drop <out>`，再按 `docs/designs/canvas-drag-drop-ue.md` §4.2 跑 Player 回放并对账 DD-08。覆盖 DD-01～DD-07、Esc／右键动作消费、失焦首点恢复、200 px Inspector 与 Stop 前后的场景和视觉结果。`task_56a2173a` 使用同一候选走查视觉。
 - 当前代码树包含 `CanvasRuntime::tooltip_input_boundary()` 和其定向断言。提示解析器尚未接入该接口，提示气泡的实际冷计时需要在提示功能合流后验证。
-- `crates/me-editor/src/game_input/text/tests.rs:321` 的 `game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 在宿主子单和最终候选均失败。用 `cargo test --locked -q -p me-editor game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 复现。暂停切入清理按键保持，固定步后焦点未推进。集成保留文本 Esc 结束编辑后的选中态，对应用例已通过。
+- `crates/me-editor/src/game_input/text/tests.rs:321` 的 `game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 在宿主子单和 `808b877` 快检均失败。用 `cargo test --locked -q -p me-editor game_canvas_focus_step_advances_repeat_once_by_fixed_dt` 复现。暂停切入清理按键保持，固定步后焦点未推进。集成保留文本 Esc 结束编辑后的选中态，对应用例已通过。
 - QA 原始证据写入 `tmp/docs-artifacts/testing-batches/canvas-drag-drop/`，本次架构检查输出为控制台摘要。

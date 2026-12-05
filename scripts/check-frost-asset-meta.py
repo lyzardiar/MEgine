@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -25,21 +25,31 @@ RT_FIXTURE_TYPES = {
     '.mscene.ron': 'Scene', '.png': 'Sprite', '.rendertexture.ron': 'RenderTexture',
     '.js': 'Script', 'pixel-probes.json': 'Raw',
 }
+SPATIAL_AUDIO_FIXTURES = 'assets/spatial-audio-mvp/'
+SPATIAL_AUDIO_FIXTURE_TYPES = {'.mscene.ron': 'Scene', '.wav': 'Audio', '.json': 'Raw'}
 
 
-def rt_fixture_importer(relative):
-    if relative.startswith(RT_FIXTURES):
-        return next((importer for suffix, importer in RT_FIXTURE_TYPES.items() if relative.endswith(suffix)), None)
-    return None
+def fixture_metadata(relative):
+    for prefix, family, types in (
+        (RT_FIXTURES, 'camera-render-texture', RT_FIXTURE_TYPES),
+        (SPATIAL_AUDIO_FIXTURES, 'spatial-audio', SPATIAL_AUDIO_FIXTURE_TYPES),
+    ):
+        if relative.startswith(prefix):
+            for suffix, importer in types.items():
+                if relative.endswith(suffix):
+                    return f'{family}-{importer.lower()}', importer
+    return None, None
 
 
 def asset_kind(relative):
     path = pathlib.PurePosixPath(relative)
     if any(part.startswith('.') for part in path.parts) or path.name.lower().endswith(('.sprite.json', '.d.ts')):
         return None
-    fixture_importer = rt_fixture_importer(relative)
-    if fixture_importer:
-        return 'camera-render-texture-' + fixture_importer.lower()
+    fixture_kind, _ = fixture_metadata(relative)
+    if fixture_kind:
+        return fixture_kind
+    if path.name.endswith('.rendertexture.ron'):
+        return 'render-texture'
     if relative.startswith(NATIVE_PREFIX):
         name = path.name.lower()
         if name.endswith('.spriterig.ron'):
@@ -79,7 +89,7 @@ def validate_metadata(raw):
         raise ValueError('invalid GUID or schema version')
 
 
-def validate_rt_fixture_metadata(raw, fixture_importer):
+def validate_fixture_metadata(raw, fixture_importer):
     source = raw.decode('utf-8-sig')
     schema = re.search(r'(?:^|[(,])\s*schema_version\s*:\s*2\s*(?=[,)])', source)
     importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', source)
@@ -98,14 +108,14 @@ def check(root, write=False):
     report = dict(assets=len(assets), created=[], missing=[], untracked=[], errors=[], byImporter={})
     for relative in sorted(tracked):
         if relative.endswith('.meta') and relative[:-5] not in tracked:
-            native_type = rt_fixture_importer(relative[:-5]) or NATIVE_TYPES.get(asset_kind(relative[:-5]))
+            native_type = fixture_metadata(relative[:-5])[1] or NATIVE_TYPES.get(asset_kind(relative[:-5]))
             if native_type:
                 report['errors'].append(dict(path=relative, error=f'{native_type} sidecar has no staged asset'))
     with subprocess.Popen(['git', 'cat-file', '--batch'], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
         try:
             for asset in assets:
                 kind = asset_kind(asset)
-                fixture_importer = rt_fixture_importer(asset)
+                _, fixture_importer = fixture_metadata(asset)
                 native_type = None if kind == 'font' and asset.startswith(PREFIX) else NATIVE_TYPES.get(kind)
                 report['byImporter'][kind] = report['byImporter'].get(kind, 0) + 1
                 relative = asset + '.meta'
@@ -136,15 +146,19 @@ def check(root, write=False):
                         raw = target.read_bytes()
                         report['untracked'].append(relative)
                     if fixture_importer:
-                        validate_rt_fixture_metadata(raw, fixture_importer)
+                        validate_fixture_metadata(raw, fixture_importer)
                     elif not native_type:
                         validate_metadata(raw)
                     elif not raw.strip():
                         raise ValueError(f'empty {native_type} sidecar')
-                    elif native_type in {'RuleTileVariant', 'StringTable'}:
+                    elif native_type in {'RuleTileVariant', 'StringTable', 'RenderTexture'}:
                         importer = re.search(r'(?:^|[(,])\s*importer\s*:\s*([A-Za-z_]\w*)\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
                         if not importer or importer[1] != native_type:
                             raise ValueError(f'expected {native_type} sidecar importer')
+                        if native_type == 'RenderTexture':
+                            schema = re.search(r'(?:^|[(,])\s*schema_version\s*:\s*2\s*(?=[,)])', raw.decode('utf-8-sig'), re.MULTILINE)
+                            if not schema or len(raw) > 64 * 1024:
+                                raise ValueError('expected RenderTexture sidecar schema version 2 and at most 64 KiB')
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                     report['errors'].append(dict(path=relative, error=str(error)))
         finally:
