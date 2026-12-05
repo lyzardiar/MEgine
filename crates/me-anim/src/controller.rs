@@ -9,6 +9,8 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
+mod blend_tree_2d_directional;
+pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
 pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,6 +84,8 @@ pub struct AnimatorStateNode {
     pub motion_2d: Option<ClipRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend_tree_1d: Option<BlendTree1D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_tree_2d_directional: Option<BlendTree2DDirectional>,
     pub speed: f32,
     pub duration: f32,
     pub looping: bool,
@@ -143,6 +147,7 @@ impl AnimatorController {
                     motion: "Clips/Idle_Breathe.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
@@ -155,6 +160,7 @@ impl AnimatorController {
                     motion: "Clips/Walk_Forward.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
@@ -167,6 +173,7 @@ impl AnimatorController {
                     motion: "Clips/Run_Sprint.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
@@ -179,6 +186,7 @@ impl AnimatorController {
                     motion: "Clips/Jump_Arc.anim".into(),
                     motion_2d: None,
                     blend_tree_1d: None,
+                    blend_tree_2d_directional: None,
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
