@@ -218,7 +218,13 @@ impl PlayerCanvas {
         match event {
             CanvasEvent::Pointer(action, position) => {
                 let sample = CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
+                let overrides = |world: &World| world.get_resource::<me_script::ScriptActionState>().map(|state| state.evaluator().bindings().overrides());
+                let before = matches!(action, PointerAction::Release(me_platform::MouseButton::Left)).then(|| overrides(world)).flatten();
                 let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_pointer(world, sample));
+                if result.click.is_some() && world.get_resource::<me_script::ScriptActionState>().is_some_and(|state| state.evaluator().rebind_owns_input() || before != overrides(world)) {
+                    // Match Editor: binding controls hand the next physical edge back to the action router.
+                    world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
+                }
                 observe(world, RoutedCanvasInput::Pointer(&result));
                 me_ui_bridge::canvas_text_overflow_report::TextOverflowEventTrace::record(world, &result, false);
                 me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(world, &result, false);
