@@ -1,7 +1,7 @@
 use super::{PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, binary, capture_scene_document, decode_scene_ron, instantiate_prefab_with_map, scene_for_save, try_restore_scene_snapshot, upgrade_scene};
 use crate::{CanvasBindingSlot, CanvasComponentEdit, CanvasEntityBinding, PrefabSourceRef, RectTransform, SceneOp, TransactionBatch, TransactionLog, UiDragSource, UiDropZone, instantiate_linked_prefab};
 use bevy_ecs::{entity::Entity, world::World};
-use glam::Vec3;
+use me_base::Vec3;
 use me_ecs::LocalTransform;
 
 const SLOTS: [CanvasBindingSlot; 4] = [
