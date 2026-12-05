@@ -50,3 +50,13 @@ AMX 11/11。AMX-01 的旧工程无配置打开保持无文件、场景干净，�
 旧工程副本省略 `AudioMixer.ron` 和场景音源的 `output_group`，保留旧 `bus` 字段。Cook 与 Player 均退出 0，构建包未创建混音配置，旧场景源文件指纹保持一致。Player 的 9,600 帧全部符合内置默认混音 `(+0.50, +0.40)`，左右声道最大误差分别为 `0`、`5.96e-9`。见 `manifest-legacy.ron`、`legacy-check.json`、`player-legacy.wav`。运行后清理了两个包内的临时 Player 副本，留存包清单、可执行文件指纹及采样。证据索引 `evidence-sha256.json` 的 SHA-256 为 `a55c8439348e821a7b260b5d14f74865f1f266ad60985a7d0cfbfc9e21c4cafa`。
 
 本单矩阵全部执行，通过项无待重测。验证使用无设备路径，未纳入实体声卡热拔插。
+
+## 最新主干候选复验（返工）
+
+- 验收基线 `origin/rewrite/v2@50f0525099873a342b5306f9da00a55a63283af2`；工作树 HEAD `c23d11b512fb7c62e4806f72e7d995022f93180c` 与该主干除文档外无差异。锁文件 SHA-256 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
+- 组合冻结清单 `G:/work/github/MEgine/tmp/shared-release-candidates/50f0525-audio/candidate.json`，SHA-256 `ee3eb6767a345c8c976bc9c9c6427272126dcd52bff275fd240e030d2bb0bcab`，Windows x86_64 MSVC Release。Editor 来自同 SHA 候选 `50f0525`；Player 与 CLI 来自 `4da3040c1008a8fc3371a42553e76da9575c8612`，两版本非文档差异仅为 `crates/me-editor/src/headless_canvas.rs` 和 `crates/me-editor/src/headless_canvas/sprite_swap.rs`，Player、CLI 与其共享依赖源码及锁文件未变。各来源构建成功，故复用二进制，无重复 Release 编译。尝试单独构建 CLI 时发现可复用候选，排队中取消，未将该取消计作构建成功。
+- Editor SHA-256 `0b67421003513bdb29656af651dfcd4dc543dd1865f50ee555d23cfbe4a48e11`；Player 和包内 Player 均为 `9d21d332f4a9ede2da44980818779bd9e3234eeeb773fe9ddf831a420abdf789`；CLI 为 `36ea1e400e59c886cdd00d79cf3edb7557cdc5d84d36fba93b5ea3c5678452de`。
+- 原始回执复制到 `G:/work/github/MEgine/tmp/docs-artifacts/task_88eebf1e-50f0525/`；实际运行在本工作树 `tmp/docs-artifacts/task_88eebf1e-50f0525/`，大体积 Cook 包及夹具副本不留存。`run-audio-qa.py` 的 `editor`、`pack`、`verify` 模式分别以候选目录为参数执行，退出均为 0；Cook 均通过 `crew-build -- <候选>/me-cli.exe build ...` 排队运行。首次 Editor 尝试使用主工作区输出路径被入口拒绝、退出 1，改用本工作树 tmp 后退出 0。
+- AMX-01～11 全通过。正式 Cook、包内 Player 和旧工程 Cook／Player 均退出 0；坏档及 schema 99 的 Cook 均按预期退出 3，诊断及源文件不变、无输出目录检查通过。旧工程左／右最大误差 `0 / 5.960464455334602e-9`，旧源文件不变。
+- `python scripts/verify-audio-mixer-snapshots.py --editor <本工作树证据>/editor --player <本工作树证据>/player-release.wav` 等价的脚本 verify 模式退出 0，MX-01～08 全通过。MX-01～05、08 最大逐样本误差分别为 `2.26e-8, 2.26e-8, 2.98e-9, 3.68e-8, 5.23e-8, 2.26e-8`；MX-05 左右跳变 `9.12249088e-5 / 4.58657742e-5`。MX-06 左右 RMS 衰减比 `0.312485 / 0.312527`，均符合 `0.3125 ± 0.010`，真实 `cached_bytes=0`、`underrun_count=0`。MX-07 双端各 9600 帧，最大绝对差 0；二次 Play 首帧正确，场景不脏、配置哈希不变，源流和烘焙流 Stop 后均可写开并删除。双端 WAV SHA-256 均为 `9f59948d4f300c8b2b64509bdeb682641a30866805de5849e8baecb0a1a7b734`；对账日志 SHA-256 `346557c300d20df2f332467e77c54bc67f94ae1d5415be926b4be3e89397d5fe`。
+- 本矩阵无失败项及待测项；实体声卡热拔插不在本次无设备验收范围。
