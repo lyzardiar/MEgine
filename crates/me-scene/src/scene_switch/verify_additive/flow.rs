@@ -1,4 +1,4 @@
-use super::{Host, MAIN, Result, check, fixture::{ADDITIVE, CHILD_ID, NEXT, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke}};
+use super::{Host, MAIN, Result, check, fixture::{ADDITIVE, CHILD_ID, NEXT, PROBE_ID, SCENE_ENTITIES}, observe::{Report, Slot, State, active_probe, invoke, live_entity_count}};
 use me_project::Project;
 use me_script::{SceneSwitchQueue, ScriptLog};
 use std::collections::BTreeSet;
@@ -117,9 +117,9 @@ fn advance(host: &mut impl Host, callback: &str, inject: bool) -> Result<()> {
     let world = &mut host.app().world;
     let entity = active_probe(world)?;
     let revision = world.resource::<SceneSwitchQueue>().revision;
-    let entity_count = world.entity_count();
+    let entity_count = live_entity_count(world);
     invoke(world, entity, callback)?;
-    check(world.resource::<SceneSwitchQueue>().revision == revision && world.entity_count() == entity_count,
+    check(world.resource::<SceneSwitchQueue>().revision == revision && live_entity_count(world) == entity_count,
         "scene request committed inside its script callback")?;
     host.step(inject)
 }
