@@ -12,9 +12,10 @@
 | 命令 | 实际结果 | 退出码 | 原始日志（相对产物目录） |
 | --- | --- | --- | --- |
 | `cargo test --locked -q -p me-editor game_canvas_` | 9 项通过、0 项失败。覆盖 `game_canvas_focus_step_advances_repeat_once_by_fixed_dt`、失焦清理、文本／IME 优先级、Stop 恢复及拖放取消后首点。 | `0` | `me-editor-game_canvas.log` |
-| `cargo test --locked -q -p me-ui-bridge --test action_routing` | 补充检查已进入受管队列，待核对输入中立门禁和重绑。 | 待返回 | `me-ui-bridge-action_routing.log` |
+| `cargo test --locked -q -p me-ui-bridge --test action_routing` | 4 项通过、0 项失败、1 项默认忽略。通过项覆盖失焦中立门禁、宿主输入归属与重绑。默认忽略项 `parses_authoritative_fixture` 依赖指定的 RON 夹具。 | `0` | `me-ui-bridge-action_routing.log` |
 
 Editor 原始日志 SHA-256 为 `06968e7ebbad9aa664227cfdafcff1bdf36de617db2cb6fdf608196f51188a14`。
+动作路由原始日志 SHA-256 为 `09b45cdc106b13636aaeb6277a815223a42b53f4029271681f04c1f8caed2130`。受测实现提交为 `f7efb2fd85672c1c63ad3c75ef80fb12cb603e0f`。
 
 ## 待批次验证与风险
 
