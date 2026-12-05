@@ -264,8 +264,10 @@ fn play(editor: &mut Verification, output: &Path, log: &mut File, inspect: bool)
     let frame = step(editor, root)?;
     replay::record(log, "restart", frame)?;
     if inspect {
+        select(editor, "Swap Root");
         inspector(editor, output, log, "restart-f0-root")?;
         select(editor, "Sleeve");
+        reveal(editor, "SkinSwap::Member::Active");
         inspector(editor, output, log, "restart-f0-member")?;
     }
     replay::record(log, "stop", json!({"selected_id": replay::ROOT, "author": 201, "edit_tick": restored.tick, "undo": saved.0, "redo": saved.1, "dirty": saved.2}))?;
@@ -278,6 +280,10 @@ fn reveal_suffix(editor: &mut Verification, suffix: &str) {
     let id = tree.iter().find(|(_, node)| node.name.starts_with("SkinSwap::") && node.name.ends_with(suffix))
         .unwrap_or_else(|| panic!("missing status {suffix}")).1.name.clone();
     reveal(editor, &id);
+    let tree = editor.tree();
+    let bounds = rect(&tree, "InspectorBody");
+    let field = rect(&tree, &id);
+    assert!(field.y >= bounds.y && field.y + field.height <= bounds.y + bounds.height, "status {id} is outside InspectorBody after scrolling");
 }
 
 fn inspector(editor: &mut Verification, output: &Path, log: &mut File, checkpoint: &str) -> VerifyResult {

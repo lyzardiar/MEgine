@@ -1,5 +1,17 @@
 # task_e2171de3 · SW-05 共享 Release 复验
 
+## 本轮返工（集成基线 b994b1d）
+
+**验收未通过，退回补探针及构建。** 当前 HEAD `b994b1db73c4fd50c5335c8353160b420085ff4c` 已包含修复 `a1c0ccf`，`origin/rewrite/v2` 为 `ec54a54b068b8c5e3315105944e832068375e73d`。共享候选 `26904f0` 与当前源码、Cargo.lock 不匹配，不可用于本轮签收；本轮没有匹配候选、帧或逐帧日志。
+
+- 在 `crates/me-editor/src/headless_skinning_2d/swap.rs` 修正再次 Play F0 前选择组根、成员 Active 滚动，以及状态滚动后的 InspectorBody 边界断言。这些变更尚未编译或运行验证；F16 实际可见性仍需以抓帧核对。
+- `python -B scripts/verify-sprite-skinning-2d-swap.py --fixture-only`：退出 0，7 对资产、3 组网格、6 个探针帧，夹具聚合 SHA-256 `6dae3590904e5a3d89573256eab1ece4b1260ed801410d1fde4dadb71897c894`。
+- `git diff --check`：退出 0。当前 Cargo.lock SHA-256 `99bfb8ba5c861735d036624d34deee80ba6cba4cd899a5c0d5214b3a25f69cb3`。
+- `cargo check --locked --offline -p me-editor --bin me-editor --message-format=short`：受管队列持续提示等待前置编译释放锁，等待超过两分钟后取消，退出 1；未开始编译，不能视作编译通过或失败。
+- **仍缺：** 两档完整正反焦点链、Stop 焦点落点、按钮 `::` 子节点点击探针；须补全并合入后在匹配集成提交上通过受管队列构建和冻结 Editor／Player，执行两档抓帧核验 F14 组根、再次 Play F0 与 F16 两个拒绝区，再将候选及证据交 `task_657f81f8` 视觉复审。未唤醒该任务，因为输入尚不完整。
+
+历史 `8ae893a` 诊断帧及日志位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e2171de3/8ae893a/`，只适用于历史候选。`task_898e2a3c` 的通过结论只适用于 `92e9e49`，不覆盖本轮。
+
 **结果：未整体验收通过。** 两档修复的自动断言通过；新增证据发现重新 Play 的组根帧取错实体、200 px 成员 F16 拒绝区未显示，全链焦点和子节点点击未覆盖。需要修复无头取证后重跑并交视觉复审。
 
 ## 候选和配置
