@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod geometry;
+mod render_texture;
 pub(crate) use geometry::{PreviewCamera, PreviewTransform};
 
 #[derive(Default)]
@@ -54,6 +55,10 @@ pub(crate) struct CanvasPreview {
     project_root: PathBuf,
     play_scene_revision: Option<u64>,
     play_scene_changed: bool,
+    render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_edit_frame: u64,
+    render_texture_logged: Option<(Option<u64>, bool)>,
+    pub(crate) render_texture_preview: Option<AssetGuid>,
 }
 
 mod normal_orbit;
@@ -339,6 +344,7 @@ impl CanvasPreview {
         {
             state.remember_game_view(game_view(&app.world, view.rect, [*width, *height], scene).viewport);
         }
+        self.prepare_render_textures(app, state, paint, &mut resources, &playing_particles, &scene_particles_3d);
         let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut app.world);
         let scene_only = scenes[1].as_ref().is_none_or(|slot| slot.is_none()) || !paint.viewports.iter().any(|slot| slot.view_id == 2);
         for (index, slot) in scenes.into_iter().enumerate().rev() {

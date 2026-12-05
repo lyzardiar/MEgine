@@ -29,6 +29,7 @@ impl ScriptTime {
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(super) struct Snapshot {
+    pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
     pub(super) names: HashMap<String, Entity>,
@@ -70,6 +71,7 @@ impl Snapshot {
         let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
+        snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             snapshot.language = runtime.snapshot();
             snapshot.localization_available = true;
@@ -117,6 +119,7 @@ impl Snapshot {
 }
 
 pub(super) enum StagedOp {
+    ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
     Locale(String),
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
     LocalizedText(Entity, crate::localization_api::BindingWrite),
@@ -147,7 +150,7 @@ impl StagedOp {
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
-            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) => None,
+            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
         }
     }
 
@@ -246,6 +249,7 @@ impl StagedOp {
             Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
+            Self::ResizeRenderTexture(target, size) => world.get_resource_or_init::<crate::RenderTextureResizes>().0.push((target, size)),
             Self::Active(entity, value) => {
                 if let Ok(mut entity) = world.get_entity_mut(entity) {
                     if let Some(mut active) = entity.get_mut::<SceneActive>() {

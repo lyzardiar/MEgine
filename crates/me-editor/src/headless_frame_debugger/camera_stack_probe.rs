@@ -181,7 +181,7 @@ fn replay_inputs(editor: &mut Editor, slot: &mut UiRect, tree: &mut UiTree, even
     Ok(GameInputReport { wheels, pointers, clicks })
 }
 
-fn game_slot(editor: &mut Editor, [width, height]: [u32; 2]) -> (UiRect, UiTree) {
+pub(super) fn game_slot(editor: &mut Editor, [width, height]: [u32; 2]) -> (UiRect, UiTree) {
     let slot = UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
     let mut tree = UiTree::new();
     let root = tree.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },

@@ -103,7 +103,11 @@ impl CanvasRuntime {
                     append_effect(out, image_effect, &paint, parent_depth);
                     let replacement = commands.iter().copied().filter(|command| command.is_image_source() && !command.mask_source);
                     self.emit_quads(world, replacement, gpu, atlas, engine, &mut glyphs, |command, quad| {
+                        let start = out.len();
                         paint.draw(command, quad, parent_depth, out);
+                        if out.len() != start && matches!(command.primitive, CanvasPrimitive::RenderTextureFeedback) {
+                            crate::render_texture::note_feedback(world, command.entity);
+                        }
                     });
                     out.push(push);
                     pops.push(Some(pop));
@@ -115,7 +119,11 @@ impl CanvasRuntime {
                 let commands = commands.iter().copied().filter(|command| !command.mask_source && !(mask.is_some() && command.is_image_source()));
                 self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }
+                    let start = out.len();
                     paint.draw(command, quad, depth, out);
+                    if out.len() != start && matches!(command.primitive, CanvasPrimitive::RenderTextureFeedback) {
+                        crate::render_texture::note_feedback(world, command.entity);
+                    }
                 });
                 append_effect(out, text_effect, &paint, depth);
             }

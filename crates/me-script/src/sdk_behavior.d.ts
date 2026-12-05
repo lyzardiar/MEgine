@@ -235,6 +235,8 @@ export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number 
 export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
 
 export interface ScriptHostApi {
+  resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
+  getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
   readonly localization: ScriptLocalization;
   readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */
