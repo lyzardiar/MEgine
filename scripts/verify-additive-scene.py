@@ -2,8 +2,9 @@
 """Independently reconcile additive probe evidence from frozen executables."""
 import argparse
 import json
+import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from verify_scene_startup import execute, file_sha256, run_startup_checks
 
@@ -23,8 +24,16 @@ PRESERVE = set(ERRORS) | {"duplicate-load", "unload-empty-slot", "throwing-callb
 UNLOAD_STEPS = {"unload-and-reentry", "unload-again", "unload-third-cycle", "unload-after-rejected-preflight"}
 MEMBERS = {"": 100, " Child": 101, " Camera": 102, " Texture 103": 103, " Texture 104": 104}
 OUTPOST = "assets/scenes/Outpost.mscene.ron"
+ADDITIVE = "assets/scenes/Additive.mscene.ron"
 SANCTUM = "assets/scenes/Sanctum.mscene.ron"
-ERROR_PATHS = {"missing-scene-file": "MissingFile.mscene.ron", "missing-dependency": "MissingDependency.mscene.ron", "corrupt-asset": "CorruptAsset.mscene.ron"}
+ERROR_PATHS = {
+    "missing-scene-file": "assets/scenes/MissingFile.mscene.ron",
+    "missing-dependency": "assets/scenes/MissingDependency.mscene.ron",
+    "corrupt-asset": "assets/scenes/CorruptAsset.mscene.ron",
+    "single-failure-with-additive": "assets/scenes/MissingFile.mscene.ron",
+}
+ERROR_ASSETS = {"missing-dependency": "assets/textures/missing.png", "corrupt-asset": "assets/textures/corrupt.png"}
+ERROR_CAUSES = {"missing-dependency": "missing Sprite source or sidecar", "corrupt-asset": "image decode error"}
 FAILURES = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RuntimeError)
 
 def require(condition, message):
@@ -87,11 +96,25 @@ def badge(scene):
 def pixel_matches(actual, expected):
     return len(actual) == len(expected) and all(abs(a - b) <= 3 for a, b in zip(actual, expected))
 
-def reconcile(report, role):
+def cooked_path(path):
+    return str(Path(path).with_suffix(".bin").as_posix())
+
+
+def scene_matches(scene, path, index, packaged):
+    allowed = (path, cooked_path(path)) if packaged else (path,)
+    return scene["path"] in allowed and scene["name"] == Path(path).name.split(".")[0] and scene["buildIndex"] == index
+
+
+def reconcile(report, role, package=None):
     require(report.get("schemaVersion") == 1 and report.get("host") == role and report.get("passed") is True, "invalid report header")
     expected = [(case, name) for case, names in STEPS.items() for name in names.split()]
     rows = report["steps"]
     require([(r["case"], r["step"]) for r in rows] == expected, "missing, duplicate or reordered steps")
+    # Packaged Player exposes the catalog's source path even when it loads the archive.
+    dependency = next(row for row in rows if row["step"] == "missing-dependency")
+    dependency_path = dependency["after"]["runtimeError"]["path"].replace("\\", "/")
+    packaged = role == "player" and (package is not None or rows[0]["after"]["main"]["path"] == cooked_path(OUTPOST)
+                                    or dependency_path == cooked_path(ERROR_PATHS["missing-dependency"]))
     retired_handles, retired_generations = set(), set()
     previous = None
     for row in rows:
@@ -126,12 +149,20 @@ def reconcile(report, role):
             error = after["runtimeError"]
             require(error["code"] == ERRORS[name], name + ": wrong error")
             if name in ERROR_PATHS:
-                require(error["path"].replace("\\", "/").rsplit("/", 1)[-1] == ERROR_PATHS[name], name + ": wrong error path")
+                expected_path = cooked_path(ERROR_PATHS[name]) if packaged else ERROR_PATHS[name]
+                actual_path = error["path"].replace("\\", "/")
+                absolute_match = actual_path == (package / expected_path).as_posix() if package else (
+                    (actual_path.startswith("/") or PureWindowsPath(actual_path).is_absolute()) and actual_path.endswith("/" + expected_path)
+                )
+                require(actual_path == expected_path or absolute_match, name + ": wrong error path")
+            if name in ERROR_ASSETS:
+                message = error["message"].replace("\\", "/")
+                require(ERROR_ASSETS[name] in message and ERROR_CAUSES[name] in message, name + ": wrong asset diagnostic")
             if name.startswith("host-"):
                 require("injected" in error["message"].lower(), name + ": missing injected failure")
         if name == "startup":
             layout(after, "Outpost")
-            require(after["main"]["path"] == OUTPOST and after["main"]["buildIndex"] == 0 and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, "startup state drift")
+            require(scene_matches(after["main"], OUTPOST, 0, packaged) and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, "startup state drift")
             main_slots = slots(after)
             require(len(main_slots) == 2 and trace(row) == INIT, "startup residency or event order")
         if name in {"increment-main", "increment-preserved-main"}:
@@ -146,7 +177,7 @@ def reconcile(report, role):
             require(added == {"Additive" + suffix for suffix in MEMBERS} and after["entityCount"] - before["entityCount"] == 5, name + ": expected 5 additional live entities")
             require(all(entities[k]["handle"] not in retired_handles and entities[k]["instanceGeneration"] not in retired_generations for k in added), name + ": retired identity reused")
             require(after["mainScriptCount"] == before["mainScriptCount"] and after["main"] == before["main"] and after["revision"] == before["revision"] and all(entities.get(k) == v for k, v in before["entities"].items()), name + ": main state drift")
-            require(before["additive"] is None and after["additive"]["name"] == "Additive" and after["additive"]["buildIndex"] == 1 and after["runtimeError"] is None and len(slots(after)) == 3 and slots(before) < slots(after), name + ": additive slot or residency drift")
+            require(before["additive"] is None and scene_matches(after["additive"], ADDITIVE, 1, packaged) and after["runtimeError"] is None and len(slots(after)) == 3 and slots(before) < slots(after), name + ": additive slot or residency drift")
         if name in UNLOAD_STEPS:
             require(trace(row) == UNLOAD, name + ": unload event order")
             layout(after, "Outpost")
@@ -162,7 +193,7 @@ def reconcile(report, role):
             expected = UNLOAD + DESTROY + [event.replace("Outpost", scene) for event in INIT] if into_sanctum else ["disable:Sanctum", "destroy:Sanctum"] + INIT
             layout(after, scene)
             require(trace(row) == expected, name + ": Single event order")
-            require(after["main"]["path"] == path and after["main"]["buildIndex"] == index and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, name + ": Single state drift")
+            require(scene_matches(after["main"], path, index, packaged) and after["additive"] is None and after["mainScriptCount"] == 0 and after["runtimeError"] is None, name + ": Single state drift")
             require(len(slots(after)) == 2 and len(slots(after) & slots(before)) == 1, name + ": Single residency drift")
             require(not ({e["handle"] for e in before["entities"].values()} & {e["handle"] for e in entities.values()}), name + ": Single reused a live handle")
             if not into_sanctum:
@@ -198,6 +229,47 @@ def probe(command, log, reports, validate):
     except FAILURES as exc:
         row["reason"] = str(exc)
     return row
+
+
+def prepare_package_faults(package, destination):
+    require(not destination.is_relative_to(package), "fault copy must be outside the original package")
+    missing_scene = cooked_path(ERROR_PATHS["missing-scene-file"])
+    missing_asset = ERROR_ASSETS["missing-dependency"]
+    corrupt_asset = ERROR_ASSETS["corrupt-asset"]
+    removed = [missing_scene, missing_asset, missing_asset + ".meta"]
+    for path in ["meproject.ron", "build-manifest.ron", *removed, corrupt_asset, corrupt_asset + ".meta",
+                 *(cooked_path(path) for path in (OUTPOST, ADDITIVE, SANCTUM, *ERROR_PATHS.values()))]:
+        require((package / path).is_file(), f"healthy cooked fixture is missing {path}")
+    shutil.copytree(package, destination, ignore=shutil.ignore_patterns("*.pdb"))
+    for path in removed:
+        (destination / path).unlink()
+    (destination / corrupt_asset).write_bytes(b"invalid PNG for the additive scene probe")
+    return {"removed": removed, "corrupted": [corrupt_asset]}
+
+
+def run_package(package, output):
+    package, output = package.resolve(), output.resolve()
+    require(not output.is_relative_to(package), "output must be outside the original package")
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / "package-faults"
+    summary = {"package": str(package), "fixture": str(destination), "passed": False}
+    try:
+        binary_name = "me-player.exe" if sys.platform == "win32" else "me-player"
+        fingerprint = file_sha256(package / binary_name)
+        summary["faults"] = prepare_package_faults(package, destination)
+        binary = destination / binary_name
+        require(file_sha256(binary) == fingerprint, "fault copy Player differs from the packaged Player")
+        summary["playerSha256"] = fingerprint
+        report = output / "verification.json"
+        command = [str(binary), "--nographics", "--verify-additive-scene", str(output), "--project", str(destination)]
+        summary["additive"] = probe(command, output / "packaged-additive", [report], lambda: reconcile(read_report(report), "player", destination))
+        summary["passed"] = summary["additive"]["passed"]
+    except FAILURES as exc:
+        summary["reason"] = str(exc)
+    path = output / "summary.json"
+    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Packaged additive verification {'passed' if summary['passed'] else 'failed'}: {path}")
+    return int(not summary["passed"])
 
 
 def run(candidate, output):
@@ -252,7 +324,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("candidate", type=Path, nargs="?")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--reconcile", nargs=2, type=Path, metavar=("EDITOR_JSON", "PLAYER_JSON"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reconcile", nargs=2, type=Path, metavar=("EDITOR_JSON", "PLAYER_JSON"))
+    mode.add_argument("--package", type=Path, help="run Player A1-A5 on a fault-injected copy of a healthy cooked fixture")
     args = parser.parse_args()
     if args.reconcile:
         if args.candidate or args.output:
@@ -266,6 +340,14 @@ def main():
                 failed = True
                 print(f"{role}: {exc}", file=sys.stderr)
         return int(failed)
+    if args.package is not None:
+        if args.candidate is not None or args.output is None:
+            parser.error("--package requires --output and cannot be combined with candidate")
+        try:
+            return run_package(args.package, args.output)
+        except FAILURES as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     if args.candidate is None or args.output is None:
         parser.error("candidate and --output are required to launch probes")
     return run(args.candidate, args.output)
