@@ -325,6 +325,7 @@ pub enum SceneOp {
     /// Packed Bevy entity identity (including generation) and one ordered brush stroke.
     #[serde(skip)]
     PatchTileCells { entity_bits: u64, edits: Vec<TileCellEdit> },
+    SetCameraActive { entity_bits: u64, active: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -704,6 +705,7 @@ fn apply_single_op(
         SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::RemoveCamera3D { .. } =>
             camera_follow_transaction::apply(world, op, spawned),
+        SceneOp::SetCameraActive { entity_bits, active } => camera_follow_transaction::set_active(world, *entity_bits, *active),
         SceneOp::SetVirtualCamera2D { entity_bits, camera, rig } => {
             let (entity, before) = crate::virtual_camera_2d::validate_author(world, *entity_bits, *camera, *rig)?;
             if before == (*camera, *rig) { return Ok(InverseOp::Noop); }
@@ -936,9 +938,7 @@ fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option
         InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
         InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
         InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
-        InverseOp::RestoreCamera3D(entity, previous) => {
-            if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); }
-        }
+        InverseOp::RestoreCamera3D(entity, previous) => if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); },
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
         InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
